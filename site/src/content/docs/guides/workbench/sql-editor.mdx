@@ -28,11 +28,18 @@ and autocomplete fed from the active connection's introspected schema.
   `Ctrl+Enter` (`Cmd+Enter` on macOS).
 - **Results, limits, and timeouts.** Each statement produces its own result
   block with elapsed time in milliseconds. Queries render a scrollable grid with
-  **Export CSV** and **Export JSON** buttons; non-query statements (`INSERT`,
-  `UPDATE`, `DELETE`, and DDL such as `CREATE TABLE`, `ALTER`, and `DROP`)
-  report `<n> row(s) affected`. Result sets cap at 1,000 rows by default
-  (cancelling the command and marking the header `(truncated)` when more rows
-  exist). Default timeouts are 30 seconds for the database command and 60
+  **Export CSV** and **Export JSON** buttons (named by statement, such as
+  **Export CSV, Statement 2**, for assistive technology); a query that returns
+  no rows still exports its header row, or `[]` as JSON. Decimal values and
+  integers past ±(2^53 − 1) arrive as their exact text, so the grid and both
+  exports show the database's digits; a float NaN or infinity reads `NaN`,
+  `Infinity` or `-Infinity`, and JSON writes those cells as strings. A column
+  name used twice is keyed `n`, `n_2` in Export JSON. Non-query statements
+  (`INSERT`, `UPDATE`, `DELETE`, and DDL such as `CREATE TABLE`, `ALTER`, and
+  `DROP`) report `<n> rows affected` (`1 row affected`), or `Statement
+  completed` when the database reports no count. Result sets cap at 1,000 rows
+  by default (cancelling the command and saying the result has more rows than
+  shown). Default timeouts are 30 seconds for the database command and 60
   seconds for the bridge request.
 - **Transactions and error handling.** Each split statement runs in its own
   `exec-sql` call on a fresh connection with no wrapping transaction
@@ -42,8 +49,9 @@ and autocomplete fed from the active connection's introspected schema.
   PostgreSQL does), and remaining statements are reported as not run.
 - **Recent history.** Each executed statement is recorded in the browser's
   `localStorage` (`bifrostql_sql_history`, newest-first, up to 50 entries,
-  de-duplicating consecutive repeats of the head entry). There is no history
-  recall UI yet, and the SQL console does not save statements to
+  de-duplicating consecutive repeats of the head entry). The **History** picker
+  puts one back in the editor; a long statement shows its start and its end,
+  and its full text on hover. The SQL console does not save statements to
   `/_saved-objects`.
 
 ### How statements are split
@@ -77,12 +85,12 @@ batch, and `GO` itself is omitted. When Statement 3 fails, execution stops and
 Statement 4 is skipped:
 
 ```text
-Statement 1 · -1 row(s) affected · 12 ms
-Statement 2 · 42 row(s) · 6 ms
+Statement 1 · Statement completed · 12 ms
+Statement 2 · 42 rows · 6 ms
 (result grid with Export CSV and Export JSON)
 Statement 3 · error at line 6 · 4 ms
 Invalid object name 'dbo.MissingTable'.
-Stopped at the error: 1 later statement(s) were not run.
+Stopped at the error: 1 later statement was not run.
 ```
 
 ## Availability

@@ -53,6 +53,21 @@ The npm packages `@bifrostql/react` and `@bifrostql/types` are released on their
 To upgrade across several builds, read every section from your build up to the target and
 apply each breaking or behaviour-change step on the way.
 
+## Unreleased
+
+### Changed
+
+- **Desktop UI SQL console and query builder: exact numbers arrive as text.** The bridge results (`exec-sql`, `build-and-exec`) now send every `decimal`/`numeric`/`money` cell, and any integer past ±(2^53 − 1) (a `bigint`, an unsigned `bigint`), as its exact decimal text, the way the GraphQL `BigInt` and `Decimal` scalars write them. A NaN or infinity in a float column is sent as `"NaN"`, `"Infinity"` or `"-Infinity"`. The console's **Export JSON** therefore writes those cells as JSON strings (`"1234567890123456.78"`) where it wrote a rounded number, and a script reading `/_bridge/exec-sql` (the E2E helper `sqlRows`) sees the same strings. Integers a double holds exactly stay JSON numbers.
+
+### Fixed
+
+- **SQL console: big integers, decimals and non-finite floats show and export exactly (A-01, A-03, A-13).** `9007199254740993` showed and exported as `…992`, and a MySQL `decimal(18,2)` `1234567890123456.78` as `…456.80` (CSV `…456.8`): the webview parsed the bridge's JSON numbers as doubles. A PostgreSQL `'NaN'::float8` or `'infinity'::float8` failed the whole statement with `Bridge request "exec-sql" failed`, because the bridge's serializer refused the value; both bridge transports now write the `WireJson` spellings. CSV keeps `-Infinity` as written (it got a formula-guard apostrophe).
+- **SQL console: Export JSON keeps every column of a repeated name (A-02).** `select 1 as n, 2 as n` exported `{"n": 2}`; a later column with a name already used is keyed `n_2`, `n_3`, … (the first suffix no other column uses), and the shared `buildJson` does the same for every export.
+- **SQL console and query builder: a result with columns and no rows exports (A-16).** Export CSV writes the header row and Export JSON `[]`; both were disabled.
+- **SQL console: each result block's export buttons say which statement they export (A-18).** With two statements, every button was named "Export CSV"; they read **Export CSV, Statement 2**, and the results region **Statement 2 results, 1 row**.
+- **SQL console: History shows the end of a long statement (A-21).** Options kept the first 79 characters, so statements that differ only at the end read the same; a long one now shows its start and its end around an ellipsis, with the whole statement as its title.
+- **SQL console: counts read "1 row" (A-24).** Every summary read "1 row(s)"; summaries, affected counts and the "later statements were not run" notice now use the singular for one.
+
 ## 0.4.46 — 2026-12-11 (citext[] and enum-array writes, native enums, desktop UI bug hunt, acronym labels)
 
 Tag `v0.4.46` · NuGet pending.

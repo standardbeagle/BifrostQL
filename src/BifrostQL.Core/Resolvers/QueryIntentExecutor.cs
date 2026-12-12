@@ -134,7 +134,7 @@ public interface IQueryIntentExecutor
     /// Executes a pivot intent through <see cref="ISqlExecutionManager.ResolvePivotIntentAsync"/>:
     /// the GraphQL <c>&lt;table&gt;Pivot</c> field's execution, with the same model resolution,
     /// stale-model and hidden-column refusals as <see cref="ExecuteAsync"/>. Returns the
-    /// <c>{ pivotColumn, rowKeys, columns, rows, truncated }</c> payload. Implementations that
+    /// <c>{ pivotColumn, rowKeys, columns, nullColumn, rows, truncated }</c> payload. Implementations that
     /// predate the pivot seam throw <see cref="NotSupportedException"/>.
     /// </summary>
     Task<IReadOnlyDictionary<string, object?>> ExecutePivotAsync(PivotIntent intent, CancellationToken cancellationToken = default)

@@ -63,7 +63,7 @@ Cross-tab total order `amount` by `region` (rows) against `quarter` (columns):
 }
 ```
 
-The result is a `JSON!` scalar with the shape `{ pivotColumn, rowKeys, columns, rows, truncated }`:
+The result is a `JSON!` scalar with the shape `{ pivotColumn, rowKeys, columns, nullColumn, rows, truncated }`:
 
 ```json
 {
@@ -72,6 +72,7 @@ The result is a `JSON!` scalar with the shape `{ pivotColumn, rowKeys, columns, 
       "pivotColumn": "quarter",
       "rowKeys": ["region"],
       "columns": ["Q1", "Q2", "Q3", "Q4"],
+      "nullColumn": null,
       "rows": [
         {
           "region": "east",
@@ -93,7 +94,7 @@ plus a `cells` object with one entry per label in `columns`.
 
 To narrow the input rows before discovery and aggregation, pass `filter`. When
 matching rows contain a `NULL` pivot value, it appears in `columns` and `cells`
-under the literal label `"_null_"`:
+under the literal label `"_null_"`, and `nullColumn` names that label:
 
 ```graphql
 {
@@ -114,6 +115,7 @@ under the literal label `"_null_"`:
       "pivotColumn": "quarter",
       "rowKeys": ["region"],
       "columns": ["_null_", "Q1", "Q2"],
+      "nullColumn": "_null_",
       "rows": [
         {
           "region": "east",
@@ -191,7 +193,9 @@ Pivot column '<pivotColumn>' must not appear in group-by columns. (Parameter 'gr
 ### Label rules
 
 `NULL` pivot values render under the literal label `"_null_"` in `columns` and
-`cells`, distinct from the empty string `""`.
+`cells`, distinct from the empty string `""`. `nullColumn` is that label when a
+`NULL` pivot value is in scope and `null` otherwise, so a client tells the
+`NULL` column from a text value `"_null_"` by `nullColumn`, never by the label.
 
 An empty label, a label of any length, and labels that differ only in accents,
 kana type, or width each get their own column, matched under the pivot column's

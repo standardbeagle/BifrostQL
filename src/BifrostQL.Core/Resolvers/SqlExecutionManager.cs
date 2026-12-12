@@ -32,7 +32,7 @@ namespace BifrostQL.Core.Resolvers
         /// isolation, soft-delete, policy row/column scope) as row queries constrain
         /// BOTH the distinct-value discovery and the pivot, so cross-tenant column
         /// headers and cell values can never leak. Returns the JSON payload
-        /// <c>{ pivotColumn, rowKeys, columns, rows, truncated }</c>; <c>rows</c> holds at
+        /// <c>{ pivotColumn, rowKeys, columns, nullColumn, rows, truncated }</c>; <c>rows</c> holds at
         /// most the model's max-query-rows, ordered by the row keys, and <c>truncated</c>
         /// says more rows exist.
         /// </summary>
@@ -712,7 +712,10 @@ namespace BifrostQL.Core.Resolvers
             var readChain = await TableReadChain.ForAsync(
                 services, _dbModel, table, scopedContext, ReadProjection.Client, cancellationToken: cancellationToken);
 
-            return BuildPivotPayload(config, request, labels, pivotIndex, pivotRows, truncated, readChain);
+            // The label of the NULL pivot value, when one is in scope: a client tells
+            // the NULL column from a text equal to the label by this, not by the label.
+            var nullColumn = pivotValues.Contains(null) ? config.NullLabel : null;
+            return BuildPivotPayload(config, request, labels, nullColumn, pivotIndex, pivotRows, truncated, readChain);
         }
 
         /// <summary>
@@ -780,11 +783,12 @@ namespace BifrostQL.Core.Resolvers
         /// client contract; the pivot cell at position i is read from the positional alias
         /// <see cref="PivotSqlGenerator.ColumnAlias"/>(i) and keyed by <paramref name="labels"/>[i]
         /// (the value's string form, or the config's null label for NULL), already verified
-        /// collision-free by the caller.
+        /// collision-free by the caller. <paramref name="nullColumn"/> is the entry of
+        /// <paramref name="labels"/> that stands for SQL NULL, or null when no pivot value is NULL.
         /// </summary>
         private static IReadOnlyDictionary<string, object?> BuildPivotPayload(
             PivotQueryConfig config, PivotRequest request,
-            IReadOnlyList<string> labels,
+            IReadOnlyList<string> labels, string? nullColumn,
             IDictionary<string, int> index, IList<object?[]> rows, bool truncated,
             TableReadChain readChain)
         {
@@ -808,6 +812,7 @@ namespace BifrostQL.Core.Resolvers
                 ["pivotColumn"] = request.PivotColumnGraphQlName,
                 ["rowKeys"] = request.RowKeyGraphQlNames,
                 ["columns"] = labels,
+                ["nullColumn"] = nullColumn,
                 ["rows"] = outRows,
                 ["truncated"] = truncated,
             };

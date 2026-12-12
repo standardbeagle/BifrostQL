@@ -99,7 +99,10 @@ public sealed class PivotEndToEndTests : IAsyncLifetime
             """
             INSERT INTO tags(id, tenant_id, grp, label) VALUES
                 (1, 1, 'x', NULL),
-                (2, 1, 'x', '_null_')
+                (2, 1, 'x', '_null_'),
+                (3, 2, 'x', NULL),
+                (4, 2, 'x', ''),
+                (5, 3, 'x', '_null_')
             """);
 
         await Exec("DROP TABLE IF EXISTS labels");
@@ -318,5 +321,37 @@ public sealed class PivotEndToEndTests : IAsyncLifetime
         cells.GetProperty(LongLabelOne).GetDouble().Should().Be(10);
         cells.GetProperty(LongLabelTwo).GetDouble().Should().Be(20);
         cells.GetProperty("grp").GetDouble().Should().Be(30);
+    }
+
+    [Fact]
+    public async Task Pivot_NamesItsNullColumn_SoTheTextOfTheNullLabelIsNotNull()
+    {
+        // Tenant 2 pivots a NULL and an empty string: the "_null_" column is the NULL
+        // one, and nullColumn says so. Tenant 3 pivots only the TEXT '_null_': the
+        // payload's column is the same label, and nullColumn is null, so a client can
+        // tell the two apart (A-09's column-key sibling).
+        var withNull = await TagsPivotAsTenantAsync(tenantId: 2);
+        withNull.GetProperty("columns").EnumerateArray().Select(c => c.GetString())
+            .Should().BeEquivalentTo(new[] { "_null_", "" });
+        withNull.GetProperty("nullColumn").GetString().Should().Be("_null_");
+        var cells = withNull.GetProperty("rows")[0].GetProperty("cells");
+        cells.GetProperty("_null_").GetDouble().Should().Be(1);
+        cells.GetProperty("").GetDouble().Should().Be(1);
+
+        var textOnly = await TagsPivotAsTenantAsync(tenantId: 3);
+        textOnly.GetProperty("columns").EnumerateArray().Select(c => c.GetString())
+            .Should().Equal("_null_");
+        textOnly.GetProperty("nullColumn").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    private async Task<JsonElement> TagsPivotAsTenantAsync(int tenantId)
+    {
+        var execution = await ExecuteAsTenantAsync(
+            """
+            { tagsPivot(rowKeys: [grp], pivotColumn: label, valueColumn: id, aggregate: count) }
+            """, tenantId);
+        execution.Errors.Should().BeNullOrEmpty();
+        return JsonDocument.Parse(new GraphQLSerializer().Serialize(execution))
+            .RootElement.GetProperty("data").GetProperty("tagsPivot").Clone();
     }
 }

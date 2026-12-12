@@ -125,8 +125,9 @@ type databaseInput {
   `_avg`, `_min`, and `_max` objects (`<table>_aggregateFields`). `Decimal` and `BigInt` columns
   aggregate as `Decimal`; other numeric columns aggregate as `Float`.
 - **Pivot.** `<table>Pivot` returns a `JSON!` object with
-  `{ pivotColumn, rowKeys, columns, rows, truncated }`. Each entry in `rows` holds its `rowKeys`
-  values plus a `cells` map keyed by each label in `columns` (`NULL` pivot values use `"_null_"`).
+  `{ pivotColumn, rowKeys, columns, nullColumn, rows, truncated }`. Each entry in `rows` holds its `rowKeys`
+  values plus a `cells` map keyed by each label in `columns` (`NULL` pivot values use `"_null_"`,
+  and `nullColumn` names that label when a `NULL` value is in scope, else it is `null`).
   A pivot column with more than 100 distinct values is refused with an error, and `rows` obeys `max-query-rows` with `truncated: true`
   when more rows exist.
 

@@ -20,7 +20,7 @@ test('Ctrl+Shift+F finds a column across tables, filters by type and opens the t
   await expect(input).toBeFocused();
   await input.fill('_id');
 
-  await expect(palette.getByRole('status').filter({ hasNotText: /^Loading/ })).toContainText(/columns in \d+ tables/, { timeout: 20_000 });
+  await expect(palette.getByRole('status').filter({ hasNotText: /^Loading/ })).toContainText(/columns? in \d+ tables?/, { timeout: 20_000 });
   const orders = palette.getByRole('region', { name: 'main.orders' });
   await expect(orders.getByText('customer_id', { exact: true })).toBeVisible();
   await expect(orders.getByText('→ customers.customer_id')).toBeVisible();

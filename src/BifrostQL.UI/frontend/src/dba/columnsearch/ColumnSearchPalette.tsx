@@ -4,6 +4,7 @@ import { useDbaNavigation } from '../dba-navigation';
 import { DbaRequestStatus, DbaUnavailableCard } from '../DbaUnavailableCard';
 import type { DbaColumnHit, DbaColumnMatch, DbaTypeFamily } from '../types';
 import { useDbaRequest } from '../useDbaRequest';
+import { plural } from '../../lib/plural';
 
 export const TYPE_FAMILIES: readonly DbaTypeFamily[] = ['text', 'number', 'date', 'binary', 'bool', 'json', 'uuid', 'other'];
 const MATCHES: readonly [DbaColumnMatch, string][] = [['contains', 'Contains'], ['prefix', 'Starts with'], ['exact', 'Exact']];
@@ -149,7 +150,7 @@ export function ColumnSearchPalette({ open, onClose }: { open: boolean; onClose:
               <p role="status" className="dba-dt-count">
                 {result.rows.length === 0
                   ? 'No column matches.'
-                  : `${result.rows.length}${result.truncated ? '+' : ''} columns in ${groups.length} ${groups.length === 1 ? 'table' : 'tables'}`}
+                  : `${result.truncated ? `${result.rows.length.toLocaleString()}+ columns` : plural(result.rows.length, 'column')} in ${plural(groups.length, 'table')}`}
                 {result.truncated && ' (showing the first ones; narrow the search to see the rest)'}
               </p>
               {groups.map((group) => (

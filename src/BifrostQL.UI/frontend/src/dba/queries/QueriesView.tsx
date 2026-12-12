@@ -6,6 +6,7 @@ import { useDbaRequest } from '../useDbaRequest';
 import { PlanDialog, type PlanTarget } from '../plan/PlanDialog';
 import { formatStat, isNumericColumn } from './format';
 import './queries.css';
+import { plural } from '../../lib/plural';
 
 const WINDOWS: [DbaTopQueryWindow, string][] = [
   ['1h', 'Last hour'],
@@ -194,7 +195,7 @@ export function Sparkline({ series }: { series: DbaRuntimeSeries }) {
       height={SPARK_H}
       viewBox={`0 0 ${SPARK_W} ${SPARK_H}`}
       role="img"
-      aria-label={`${label} over ${values.length} intervals: from ${formatStat(values[0], unit)} to ${formatStat(values[values.length - 1], unit)}, peak ${formatStat(max, unit)}`}
+      aria-label={`${label} over ${plural(values.length, 'interval')}: from ${formatStat(values[0], unit)} to ${formatStat(values[values.length - 1], unit)}, peak ${formatStat(max, unit)}`}
     >
       <polyline points={points} fill="none" stroke="currentColor" strokeWidth={1.5} />
     </svg>

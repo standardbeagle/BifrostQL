@@ -17,6 +17,7 @@ import type {
 } from '../types';
 import './advisor.css';
 import { formatTimestamp } from '../time';
+import { plural } from '../../lib/plural';
 
 type Level = 1 | 2 | 3;
 type ReadMostlyChoice = 'auto' | 'on' | 'off';
@@ -145,7 +146,7 @@ export function AdvisorView() {
             {recordingId && !recordings?.some((r) => r.recordingId === recordingId) && <option value={recordingId}>{recordingId}</option>}
             {(recordings ?? []).map((r) => (
               <option key={r.recordingId} value={r.recordingId}>
-                Recording {formatTimestamp(r.startedAt)} ({r.eventCount} events)
+                Recording {formatTimestamp(r.startedAt)} ({plural(r.eventCount, 'event')})
               </option>
             ))}
           </select>
@@ -308,9 +309,9 @@ function TradeOff({ summary, count }: { summary: DbaAdvisorSummary; count: numbe
     <section className="dba-advisor__summary" aria-label="Trade-off">
       <p>
         {summary.readMostlyReason}{' '}
-        {summary.statementsAnalyzed} statements analysed: {count} {count === 1 ? 'index serves' : 'indexes serve'}{' '}
+        {plural(summary.statementsAnalyzed, 'statement')} analysed: {count} {count === 1 ? 'index serves' : 'indexes serve'}{' '}
         {summary.statementsServed}
-        {summary.statementsAlreadyServed > 0 ? `, ${summary.statementsAlreadyServed} already have a good index` : ''}.
+        {summary.statementsAlreadyServed > 0 ? `, ${summary.statementsAlreadyServed.toLocaleString()} already ${summary.statementsAlreadyServed === 1 ? 'has' : 'have'} a good index` : ''}.
       </p>
       <dl className="dba-advisor__bars">
         <div>

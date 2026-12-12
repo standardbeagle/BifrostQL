@@ -6,6 +6,7 @@ import { bridgeErrorText } from '../../lib/native-bridge';
 import { formatBytes } from '../bytes';
 import { formatCount } from '../monitor/format';
 import { flowCsv, flowRows, type Flow } from './flows';
+import { plural } from '../../lib/plural';
 
 const formatFlowValue = (flow: Flow, value: number) =>
   flow.unit === 'bytes' ? formatBytes(value) : `${formatCount(value)} ${flow.unit}`;
@@ -66,7 +67,7 @@ export function SankeyFlow({ flow, title, fileName }: { flow: Flow; title: strin
           </tbody>
         </table>
       ) : (
-        <figure id={tableId} className="dba-flow__figure" aria-label={`${title}: ${rows.length} flows. Use "Show as table" for the values.`} data-theme-palette="tokens">
+        <figure id={tableId} className="dba-flow__figure" aria-label={`${title}: ${plural(rows.length, 'flow')}. Use "Show as table" for the values.`} data-theme-palette="tokens">
           <ResponsiveContainer width="100%" height={height}>
             <Sankey
               data={{ nodes: flow.nodes.map((node) => ({ name: node.name })), links: flow.links }}

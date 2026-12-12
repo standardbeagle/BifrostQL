@@ -10,12 +10,11 @@ import { TablePicker, useBuilderSchema, type PickedTable } from '../datatools/Ta
 import type { DbaColumnProfile, DbaValue } from '../types';
 import { useDbaRequest } from '../useDbaRequest';
 import { Heatmap } from '../viz/Heatmap';
+import { plural } from '../../lib/plural';
 
 type Finder = 'orphans' | 'duplicates' | 'profile';
 const FINDERS: readonly [Finder, string][] = [['orphans', 'Orphans'], ['duplicates', 'Duplicates'], ['profile', 'Profile']];
 
-/** "1 row", "2 rows": a count with its noun in the right number. */
-export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 
 /**
@@ -97,7 +96,7 @@ function OrphansPanel({ schema, table }: { schema: BuilderSchema | null; table: 
       {result && (
         <>
           <p role="status" className="dba-dt-count">
-            {result.links.filter((l) => l.orphanRows > 0).length} of {result.linksChecked} links have orphans.
+            {orphanLinksText(result.links.filter((l) => l.orphanRows > 0).length, result.linksChecked)}
           </p>
           <ul className="dba-dt-cards">
             {result.links.map((link) => {
@@ -125,10 +124,10 @@ function OrphansPanel({ schema, table }: { schema: BuilderSchema | null; table: 
                           return (
                             <li key={v.values.map(dbaValueString).join('\u0000')}>
                               <span>{orphanText(v.values, parentLabel)}</span>
-                              <span className="dba-dt-muted"> in {v.count} {v.count === 1 ? 'row' : 'rows'}</span>
+                              <span className="dba-dt-muted"> in {plural(v.count, 'row')}</span>
                               {filter && child && nav.openTable && (
                                 <button type="button" className="dba-dt-button dba-dt-button--small"
-                                  aria-label={`Open rows: the ${v.count} ${link.child.name} rows holding ${v.values.map(dbaValueString).join(' · ')}`}
+                                  aria-label={`Open rows: the ${plural(v.count, `${link.child.name} row`)} holding ${v.values.map(dbaValueString).join(' · ')}`}
                                   onClick={() => nav.openTable!(child.graphQlName, filter)}>Open rows</button>
                               )}
                             </li>
@@ -228,15 +227,20 @@ function DuplicatesPanel({ schema, table }: { schema: BuilderSchema | null; tabl
   );
 }
 
+/** "Orphans in 1 of 3 links.", "Orphans in 0 of 1 link.": no verb to agree with a count. */
+export function orphanLinksText(withOrphans: number, checked: number): string {
+  return `Orphans in ${withOrphans.toLocaleString()} of ${plural(checked, 'link')}.`;
+}
+
 export function statLine(c: DbaColumnProfile): string {
   const parts: string[] = [];
   if (c.min !== null || c.max !== null) parts.push(`${dbaValueString(c.min)} … ${dbaValueString(c.max)}`);
   if (c.mean !== null) parts.push(`mean ${c.mean.toPrecision(4)}`);
   if (c.p50 !== null) parts.push(`median ${c.p50}`);
-  if (c.outliers) parts.push(`${c.outliers} outliers`);
+  if (c.outliers) parts.push(plural(c.outliers, 'outlier'));
   if (c.maxLength !== null) parts.push(`length ${c.minLength ?? 0}–${c.maxLength}`);
-  if (c.blanks) parts.push(`${c.blanks} blank`);
-  if (c.futureCount) parts.push(`${c.futureCount} in the future`);
+  if (c.blanks) parts.push(`${c.blanks.toLocaleString()} blank`);
+  if (c.futureCount) parts.push(`${c.futureCount.toLocaleString()} in the future`);
   // The count is of placeholder dates: 1970-01-01 and anything earlier (0001-01-01, 1900-01-01).
   if (c.epochZeroCount) parts.push(`${c.epochZeroCount.toLocaleString()} on or before 1970-01-01`);
   return parts.join('; ');

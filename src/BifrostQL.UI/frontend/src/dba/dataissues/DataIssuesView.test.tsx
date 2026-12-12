@@ -63,7 +63,8 @@ vi.mock('../../lib/builder-bridge', () => ({
   }),
 }));
 
-const { DataIssuesView, NullMap, isGroupable, orphanRowsFilter, orphanText, plural, sparkline, statLine } = await import('./DataIssuesView');
+const { DataIssuesView, NullMap, isGroupable, orphanLinksText, orphanRowsFilter, orphanText, sparkline, statLine } = await import('./DataIssuesView');
+const { plural } = await import('../../lib/plural');
 const bridge = await import('../dba-bridge');
 const { DbaNavigationContext } = await import('../dba-navigation');
 
@@ -108,7 +109,7 @@ describe('DataIssuesView orphans', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open rows: the 2 sales rows holding 17' }));
     expect(openTable).toHaveBeenCalledWith('sales', [{ column: 'productId', operator: '_eq', value: 17 }]);
 
-    fireEvent.click(screen.getByRole('button', { name: /Open rows: the 1 lines rows/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Open rows: the 1 lines row holding/ }));
     expect(openTable).toHaveBeenLastCalledWith('lines', [
       { column: 'orderRegion', operator: '_eq', value: 'eu' },
       { column: 'orderNo', operator: '_eq', value: '9007199254740993' },
@@ -207,6 +208,33 @@ describe('wording', () => {
     const top = row.lastElementChild as HTMLElement;
     expect(top.textContent).toBe('NULL (2), NULL (2)');
     expect(within(top).getAllByText('NULL').map((c) => c.className)).toEqual(['dba-null', 'dba-dt-value']);
+  });
+
+  // A-12: H-21 pluralised the finders' counts but the profile's statistics line kept a
+  // fixed "outliers": Rating with one outlier read "1 outliers".
+  it('says 1 outlier and 2 outliers in the statistics line (A-12)', () => {
+    const rating = (outliers: number) => ({ column: 'rating', rows: 9, nulls: 0, min: 1, max: 99, mean: 3.2, p50: 3.14159, outliers, maxLength: null } as DbaColumnProfile);
+    expect(statLine(rating(1))).toContain('; 1 outlier');
+    expect(statLine(rating(1))).not.toContain('1 outliers');
+    expect(statLine(rating(2))).toContain('; 2 outliers');
+    expect(statLine(rating(0))).not.toContain('outlier');
+  });
+
+  it('shows the singular outlier count in the rendered profile table (A-12)', async () => {
+    const column = { column: 'rating', dataType: 'float', family: 'number', rows: 9, nulls: 0, distinct: 5, distinctApprox: false, min: 1, max: 99, mean: 12.1, p50: 3.14159, outliers: 1, maxLength: null, minLength: null, blanks: 0, histogram: [], note: null,
+      topValues: [] } as unknown as DbaColumnProfile;
+    vi.mocked(bridge.dbaProfileColumns).mockImplementation(() => Promise.resolve({ status: 'ok', data: { rows: 9, sampled: false, sampleNote: null, columns: [column] }, unavailable: null, partial: [] }) as never);
+    render(<DataIssuesView focus={{ tab: 'dataissues', schema: 'main', table: 'sales', nonce: 1 }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Profile' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Profile sales' }));
+    const row = (await screen.findByRole('rowheader', { name: 'rating' })).closest('tr')!;
+    expect(row.textContent).toContain('median 3.14159; 1 outlier');
+    expect(row.textContent).not.toContain('1 outliers');
+  });
+
+  it('counts links with orphans without a plural verb to get wrong (A-12 sibling)', () => {
+    expect(orphanLinksText(1, 1)).toBe('Orphans in 1 of 1 link.');
+    expect(orphanLinksText(0, 3)).toBe('Orphans in 0 of 3 links.');
   });
 
   it('labels the placeholder-date count as on or before 1970-01-01, not at it (H-20)', () => {

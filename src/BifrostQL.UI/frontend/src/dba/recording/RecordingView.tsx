@@ -20,6 +20,7 @@ import {
 import { deleteRecording, duplicateNameText, listRecordings, recordingStore, renameRecording, sameName, saveRecording, type SavedRecordingEntry } from './recording-store';
 import './recording.css';
 import { formatTimeOfDay, formatTimestamp } from '../time';
+import { plural } from '../../lib/plural';
 
 /** The newest rows the live table renders; the rest stay in memory for families, the heatmap and saving. */
 export const TABLE_ROW_LIMIT = 500;
@@ -258,7 +259,7 @@ export function RecordingView() {
           )}
           <span role="status" className="dba-recording__status">
             {running
-              ? `Recording${polling.paused ? ' (paused while the pane is hidden)' : ''}: ${shown.events.length} statements`
+              ? `Recording${polling.paused ? ' (paused while the pane is hidden)' : ''}: ${plural(shown.events.length, 'statement')}`
               : active && !opened
                 ? `Stopped: ${STOP_REASON_TEXT[captured.stopReason ?? 'user']}. ${stopNote ?? ''}`
                 : ''}
@@ -336,8 +337,8 @@ function SavedRecordings({ current, opened, onOpen }: {
       const saved = toSavedRecording(current);
       await saveRecording(recordingStore, name.trim(), saved);
       setNote(saved.events.length < saved.totalEvents
-        ? `Saved the newest ${saved.events.length} of ${saved.totalEvents} statements (a saved recording holds up to 240 KB).`
-        : `Saved ${saved.events.length} statements.`);
+        ? `Saved the newest ${saved.events.length.toLocaleString()} of ${plural(saved.totalEvents, 'statement')} (a saved recording holds up to 240 KB).`
+        : `Saved ${plural(saved.events.length, 'statement')}.`);
       setName('');
       if (list) void load();
     } catch (err) {
@@ -440,7 +441,7 @@ function SavedRecordingItem({ entry, list, opened, onOpen, onChanged, onError }:
           <button type="button" className="dba-link-button" aria-current={opened ? 'true' : undefined} onClick={onOpen}>
             {entry.name}
           </button>
-          {` ${formatTimestamp(entry.recording.startedAt)} · ${entry.recording.events.length} statements `}
+          {` ${formatTimestamp(entry.recording.startedAt)} · ${plural(entry.recording.events.length, 'statement')} `}
           {mode === 'confirm-delete' ? (
             <span role="group" aria-label={`Delete ${entry.name}?`}>
               {`Delete “${entry.name}”? `}
@@ -509,7 +510,7 @@ function RecordingResults({ events, aggregates, live, labelId }: {
       {display === 'statements' && (
         <>
           <p className="dba-recording__count">
-            {filtered.length > visible.length ? `Showing the newest ${visible.length} of ${filtered.length} statements.` : `${filtered.length} statements.`}
+            {filtered.length > visible.length ? `Showing the newest ${visible.length.toLocaleString()} of ${plural(filtered.length, 'statement')}.` : `${plural(filtered.length, 'statement')}.`}
           </p>
           <div ref={scroller} className="dba-recording__table-wrap" tabIndex={0} role="region" aria-label="Statement table">
             <table className="dba-recording__table">

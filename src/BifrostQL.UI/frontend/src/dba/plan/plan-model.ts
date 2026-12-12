@@ -7,6 +7,7 @@
 import ELK from 'elkjs/lib/elk.bundled.js';
 import type { Edge, Node } from '@xyflow/react';
 import type { DbaPlan, DbaPlanNode } from '../types';
+import { plural } from '../../lib/plural';
 
 /** Actual rows differing from the estimate by more than this factor are outlined. */
 export const MISESTIMATE_FACTOR = 10;
@@ -221,7 +222,7 @@ export function formatRows(rows: number): string {
   if (rows >= 1e9) return `${(rows / 1e9).toFixed(1)}G rows`;
   if (rows >= 1e6) return `${(rows / 1e6).toFixed(1)}M rows`;
   if (rows >= 1e4) return `${(rows / 1e3).toFixed(1)}k rows`;
-  return `${Math.round(rows * 100) / 100} rows`;
+  return plural(Math.round(rows * 100) / 100, 'row');
 }
 
 export function formatPct(pct: number | null): string {

@@ -54,6 +54,7 @@ import { savedQueryStore, SAVED_QUERY_TYPE, listSavedQueries, newQueryId } from 
 import { chooseSaveSlot, findNameClash } from "../lib/saved-names";
 import { useDialogs } from "../lib/dialogs";
 import { useReportUnsavedWork } from "../lib/unsaved-work";
+import { plural } from "../lib/plural";
 
 /** The saved query currently open in the designer (id is stable across renames). */
 interface ActiveQuery {
@@ -566,7 +567,7 @@ export function QueryBuilderPane({
         </button>
         {result && (
           <span style={styles.status}>
-            {result.rows.length} row(s){result.truncated ? " (truncated)" : ""}
+            {plural(result.rows.length, "row")}{result.truncated ? " (truncated)" : ""}
           </span>
         )}
         {!result && status && <span style={styles.status}>{status}</span>}

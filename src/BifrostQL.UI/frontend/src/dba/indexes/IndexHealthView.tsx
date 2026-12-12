@@ -30,6 +30,7 @@ import {
 import './index-health.css';
 import { formatBytes, formatByteTick } from '../bytes';
 import { formatTimestamp } from '../time';
+import { plural } from '../../lib/plural';
 
 const MODES: [DbaScanMode, string, string][] = [
   ['quick', 'Quick', 'Reads allocation metadata only: seconds, even on large databases.'],
@@ -225,7 +226,7 @@ export function IndexHealthView() {
         description={
           <p>
             {totals.totalPages > 0
-              ? `This reads every page of ${formatBytes(totals.totalBytes)} of indexes (${totals.totalPages.toLocaleString()} pages). On a busy server it competes with other work while it runs.`
+              ? `This reads every page of ${formatBytes(totals.totalBytes)} of indexes (${plural(totals.totalPages, 'page')}). On a busy server it competes with other work while it runs.`
               : 'This reads every page of every index. On a large database it can take a long time.'}
           </p>
         }
@@ -450,7 +451,7 @@ function Charts({ rows }: { rows: IndexHealthRow[] }) {
               <tbody>{points.map((p) => <tr key={p.name}><th scope="row">{p.name}</th><td>{formatBytes(p.sizeBytes)}</td><td>{p.reads.toLocaleString()}</td><td>{p.writes.toLocaleString()}</td></tr>)}</tbody>
             </table>
           ) : (
-            <div className="dba-indexes__chart-box" role="img" aria-label={`Scatter of ${points.length} indexes: size against reads. Show as table for the values.`}>
+            <div className="dba-indexes__chart-box" role="img" aria-label={`Scatter of ${plural(points.length, 'index', 'indexes')}: size against reads. Show as table for the values.`}>
               <ResponsiveContainer width="100%" height={260}>
                 {/* The top and right margins leave room for the largest bubble's radius. */}
                 <ScatterChart margin={{ top: 24, right: 28, bottom: 24, left: 16 }}>

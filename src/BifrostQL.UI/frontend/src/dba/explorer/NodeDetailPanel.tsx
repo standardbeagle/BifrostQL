@@ -8,6 +8,7 @@ import { DbaRequestStatus, DbaSectionView, DbaUnavailableCard } from '../DbaUnav
 import type { DbaNode, DbaNodeDetail } from '../types';
 import { useDbaRequest } from '../useDbaRequest';
 import { formatValue, modelTableFor, type ModelTable } from './tree-model';
+import { plural } from '../../lib/plural';
 
 /** Kinds the space map can be rooted at. */
 export const SPACE_ROOT_KINDS = new Set(['database', 'schema', 'table']);
@@ -136,7 +137,7 @@ function ExactCount({ node }: { node: DbaNode }) {
       (section) => {
         if (mine.signal.aborted) return;
         if (section.data) {
-          setState({ running: false, text: `${formatValue('count', section.data.rows)} rows exactly (${formatValue('ms', section.data.elapsedMs)})`, error: null, reason: null });
+          setState({ running: false, text: `${plural(section.data.rows, 'row')} exactly (${formatValue('ms', section.data.elapsedMs)})`, error: null, reason: null });
         } else {
           setState({ running: false, text: null, error: null, reason: section.unavailable });
         }

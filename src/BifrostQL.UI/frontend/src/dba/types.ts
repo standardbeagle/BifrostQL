@@ -524,7 +524,6 @@ export interface DbaDdlOptions {
 // ---- data tools (slice G) ----------------------------------------------------------------
 
 export type DbaTypeFamily = 'text' | 'number' | 'date' | 'binary' | 'bool' | 'json' | 'uuid' | 'other';
-export type DbaColumnMatch = 'contains' | 'prefix' | 'exact';
 
 export interface DbaColumnRef {
   schema: string;

@@ -27,7 +27,6 @@ export const SERVER_TIMEOUT_S = {
   suggestions: 120,
   preview: 30,
   apply: 3600,
-  columnSearch: 30,
   viewDiff: 60,
   finders: 120,
   profile: 120,
@@ -136,18 +135,6 @@ export const dbaDdlApply = (req: { previewToken: string }, o?: DbaCallOptions) =
   call('dba-ddl-apply', { previewToken: req.previewToken, confirm: true }, SERVER_TIMEOUT_S.apply, o);
 
 // ---- data tools (slice G) ---------------------------------------------------------------
-
-export const dbaColumnSearch = (
-  req: {
-    term: string;
-    match?: T.DbaColumnMatch;
-    typeFamilies?: T.DbaTypeFamily[];
-    scope?: { schema?: string };
-    includeHidden?: boolean;
-    limit?: number;
-  },
-  o?: DbaCallOptions,
-) => call('dba-column-search', req, SERVER_TIMEOUT_S.columnSearch, o);
 
 export const dbaViewDiff = (
   req: { schema: string; table: string; profile?: string; limit?: number; offset?: number },

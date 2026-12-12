@@ -200,7 +200,7 @@ In headless mode there is no `window.external` to talk to, so those panes are un
 
 ## Performance pane
 
-The **Performance** pane is a DBA view of the connected database, on SQL Server, PostgreSQL, MySQL and SQLite. Like the SQL console, it runs over the desktop bridge and is shown only when a bridge is available. It has eight tabs: Explorer, Index health, Queries, Recording, Advisor, Monitor, View diff and Data issues, and a **Find column** palette.
+The **Performance** pane is a DBA view of the connected database, on SQL Server, PostgreSQL, MySQL and SQLite. Like the SQL console, it runs over the desktop bridge and is shown only when a bridge is available. It has eight tabs: Explorer, Index health, Queries, Recording, Advisor, Monitor, View diff and Data issues, and a **Find column** button that opens the [database search](/BifrostQL/guides/workbench/search/) on columns.
 
 A view the database can't provide (a missing permission, an extension that isn't installed, a feature the engine doesn't have) shows a note saying why, and the statement that would enable it when there is one, for example `GRANT VIEW SERVER STATE TO <your login>;`. The rest of the pane keeps working. The pane never changes server configuration on its own. Every change it can make (creating, dropping or rebuilding an index, updating statistics) is shown as the exact statements first, and runs only after you confirm. On a read-only connection the statements are still shown, and the confirm button says why it can't apply them.
 
@@ -324,7 +324,7 @@ Below the tiles, **Flows** draws three sankey diagrams. Each one has **Show as t
 
 These tools look at the data rather than the server. They work the same on all four engines.
 
-**Find column** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> in the pane, or the button in its header) searches every table's columns by name: contains, starts with, or exact. You can narrow the search by type (text, number, date, binary, bool, JSON, UUID, other). Results are grouped by table. Each hit shows its type, whether it is a key, the table its foreign key points to, its label, and whether the API hides it. From a hit you can open the table in the Data pane, show it in the ER diagram, or compare it in View diff. The palette shows at most 200 matches and says when there are more. It reads the database catalog, so even a database with hundreds of tables answers in under two seconds.
+**Find column** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> in the pane, or the button in its header) opens the [database search](/BifrostQL/guides/workbench/search/) with `kind:column` filled in, so you search every table's columns by name, comment and type. Add `type:text` (or number, date, binary, bool, json, uuid, other) to narrow by type, or `match:exact` / `match:prefix` to change how names compare. Each column shows its type, whether it is a key, the table its foreign key points to, its label, and whether the API hides it. From a hit you can open the table in the Data pane, show it in the ER diagram, or compare it in View diff.
 
 **View diff** shows one table as the database stores it next to what the API serves, under the default profile or any API profile you pick:
 

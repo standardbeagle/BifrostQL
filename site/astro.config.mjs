@@ -175,6 +175,7 @@ export default defineConfig({
 					items: [
 						{ label: 'Overview', slug: 'guides/workbench' },
 						{ label: 'Filtering the Grid', slug: 'guides/workbench/filtering' },
+						{ label: 'Database Search', slug: 'guides/workbench/search' },
 						{ label: 'Saved Queries', slug: 'guides/workbench/saved-queries' },
 						{ label: 'Forms & Subforms', slug: 'guides/workbench/forms' },
 						{ label: 'Tabular Reports', slug: 'guides/workbench/printable-tables' },

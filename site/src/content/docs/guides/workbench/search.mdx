@@ -1,0 +1,141 @@
+---
+title: "Search a Whole SQL Database in the BifrostQL Workbench"
+description: "Search every table, view, column, index, key, procedure, trigger and sequence of a SQL Server, PostgreSQL, MySQL or SQLite database, and its row data when the database is small, with table:-style operators and facets."
+---
+
+The desktop app's search finds anything in the connected database by name: tables,
+views (materialized ones too), columns, indexes, primary keys, unique, foreign-key and
+check constraints, procedures, functions, triggers, sequences and user types. It also
+reads view, procedure and trigger definitions and the comments on tables and columns.
+When the database is small enough, it searches the row data as well.
+
+Open it with <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>Cmd</kbd>+<kbd>K</kbd> on macOS) or the
+**Search** button in the top bar. It runs over the desktop bridge, so it is there in the
+desktop window (and under `bifrostui --enable-http-bridge`), on SQL Server, PostgreSQL,
+MySQL and SQLite.
+
+## Type a search
+
+Words match names first, then definitions and comments. Results arrive as you type,
+grouped by kind, with the matching text marked. A hit found in a definition or a
+comment shows the text around the match.
+
+| You type | It finds |
+|---|---|
+| `email` | anything whose name, definition or comment contains `email`, and rows holding it |
+| `"acme corp"` | the phrase as written, spaces included |
+| `cust*` | names that start with `cust` (and words in a definition that do) |
+| `email -backup` | `email`, leaving out anything that also matches `backup` |
+| `email OR phone` | either word (`OR` in capitals, or `\|`) |
+| `table:orders OR column:status` | tables named like `orders`, and columns named like `status` |
+
+Every word must match (AND). `OR` joins the words on either side of it into one
+alternative. Letters compare without regard to case.
+
+## Operators
+
+An operator narrows a word to one kind of object. Put a `-` in front to exclude
+instead, such as `-column:id`.
+
+| Operator | Matches the name of |
+|---|---|
+| `table:` | tables |
+| `view:` | views and materialized views |
+| `column:` (`col:`) | columns |
+| `index:` (`idx:`) | indexes that are not a key constraint |
+| `constraint:` | primary keys, unique, foreign-key and check constraints |
+| `fk:` | foreign keys: their name or the table they point to |
+| `proc:` (`procedure:`) | stored procedures |
+| `function:` (`fn:`) | functions |
+| `trigger:` | triggers |
+| `sequence:` (`seq:`) | sequences |
+| `content:` | row data only, never an object name |
+
+Scope operators narrow the whole search:
+
+| Operator | Narrows to |
+|---|---|
+| `kind:table,view` | these kinds of object (`schema`, `table`, `view`, `column`, `index`, `constraint`, `procedure`, `function`, `trigger`, `sequence`, `type`, and `content` for rows) |
+| `schema:sales` | one schema (`-schema:audit` leaves one out) |
+| `in:orders` or `in:sales.orders` | one table: the table, its columns, indexes, constraints and triggers, and its rows |
+| `type:text` | columns of a type family (`text`, `number`, `date`, `binary`, `bool`, `json`, `uuid`, `other`), or whose type name contains the value (`type:varchar`) |
+| `match:prefix` / `match:exact` | how plain words compare with names (the default is contains) |
+| `-content` | no row data |
+| `-hidden` | leave out what the API hides (hidden tables and columns) |
+
+`type:` always means a column's data type. The kind of object is `kind:`.
+
+A scope on its own is a search too: `kind:procedure` lists every procedure, and
+`in:orders` lists everything about the `orders` table.
+
+A word with a colon that is not an operator, such as `foo:bar`, is searched as
+the text `foo:bar`, and a note under the box says so. Nothing you type is dropped.
+
+Each operator shows as a chip under the box. Click a chip's **×** to take it out.
+
+## Advanced search and facets
+
+**Advanced** opens a form with the same scopes as boxes and checkboxes: kinds,
+schema, table, data type, how names match, whether to search row data, and whether to
+include what the API hides. The form and the search box stay in step: changing one
+rewrites the other, and the words you typed stay where they were.
+
+The **Narrow the search** column counts every match (not only the ones shown) by kind,
+schema, table and data type, and counts row hits under **Rows**. Click a count to
+add its operator to the box.
+
+## Row data
+
+Row data is searched only when the database is small enough: up to **500 MB** as the
+Performance pane's **Space** view measures it, the used size of every table and index
+from the engine's own catalog. The
+measurement is cached for a minute. Over the limit, the results say why, for example:
+
+> Content search is off: 4.2 GB is over the 500 MB limit. Add in:&lt;table&gt; to search one table's rows.
+
+`in:<table>` always searches that table's rows, whatever the database's size.
+
+How rows are read:
+
+- Words are compared with text columns. A word that reads as a number is also
+  compared with number columns, a date (`2026-12-01`) with date columns, and a UUID
+  with UUID columns. Binary and JSON columns are not searched.
+- Your text is sent only as a query parameter, never as part of the SQL.
+- Each table returns at most 10 matching rows, in key order, and says when it has
+  more. The search stops after 200 rows in all.
+- The row search has 10 seconds in all and each table's query 5 seconds. A table that
+  does not answer in time is listed with a note, and the results say when the time ran
+  out.
+- Columns the API hides are searched only while **Include what the API hides** is on
+  (the default; `-hidden` turns it off).
+- Views are not read for rows, since they repeat their tables' rows. `in:<view>` reads one.
+
+**Open row** opens the table in the Data pane filtered to that row by its whole key,
+so a composite key or a `bigint` key past 2^53 opens the right row. A row of a table
+with no primary key can be found but not opened.
+
+## Results and keys
+
+Each hit has its actions: **Open table** (Data pane), **Diagram** (the ER diagram),
+**View diff**, and **Definition** for a view, procedure, function, trigger or check
+constraint. The search shows the first 200 objects and says when there are more.
+
+| Key | Does |
+|---|---|
+| <kbd>↓</kbd> / <kbd>↑</kbd> | move from the box through the results and back |
+| <kbd>Enter</kbd> | the result's first action |
+| <kbd>Esc</kbd> | close, returning to where you were |
+
+In a narrow window the facet column sits above the results.
+
+**Find column** in the Performance pane (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>)
+opens this search with `kind:column` filled in.
+
+## Engine notes
+
+- **MySQL** has no sequences or user types. Its check constraints are listed when the
+  server lets the user read `information_schema.CHECK_CONSTRAINTS`.
+- **SQLite** has one schema, `main`, and names its keys itself: a primary key shows as
+  `PRIMARY KEY` and a foreign key as `FOREIGN KEY (column) → table`. It has no
+  procedures, functions, sequences or comments.
+- **PostgreSQL** leaves out objects that belong to an extension.

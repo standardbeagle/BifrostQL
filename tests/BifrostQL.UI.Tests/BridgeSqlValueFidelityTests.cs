@@ -247,4 +247,111 @@ public sealed class BridgeSqlValueFidelityTests : IAsyncLifetime
         Token(result, 0, "exact_id").Should().Be("\"9007199254740993\"");
         Token(result, 0, "cost").Should().Be("\"12.5000\"");
     }
+    // ---- An exact number wider than .NET decimal (28–29 digits): the provider's GetValue threw,
+    // and the whole result was lost. Each engine's widest exact type, with a narrow control row. ----
+
+    private static async Task<JsonElement> BuildAndExecOn(string connectionString, BifrostDbProvider provider)
+    {
+        var state = new ConnectionState();
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["BifrostQL:DisableAuth"] = "true",
+            ["BifrostQL:Path"] = "/graphql",
+        });
+        builder.Services.AddBifrostQL(options =>
+        {
+            state.Options = options;
+            options.BindConnectionString(connectionString)
+                .BindConfiguration(builder.Configuration.GetSection("BifrostQL"));
+        });
+        await using var app = builder.Build();
+        await state.ActivateAsync(app.Services, new ActiveConnection(connectionString, provider), profileSchema: null, CancellationToken.None);
+        HttpBridgeEndpoint.Map(app, state);
+        await app.StartAsync();
+        try
+        {
+            using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            var spec = new
+            {
+                tables = new[] { new { table = "ledger" } },
+                columns = new[]
+                {
+                    new { table = "ledger", column = "id", show = true, sort = "asc", sortOrder = 1 },
+                    new { table = "ledger", column = "amount", show = true, sort = "none", sortOrder = 0 },
+                    new { table = "ledger", column = "whole", show = true, sort = "none", sortOrder = 0 },
+                },
+                joins = Array.Empty<object>(),
+            };
+            return await Post(client, "build-and-exec", spec);
+        }
+        finally
+        {
+            await app.StopAsync();
+        }
+    }
+
+    private sealed record WideFixture(TestEngine Engine, BifrostDbProvider Provider, string Ddl, string Insert, string Amount, string Whole);
+
+    private static WideFixture Wide(TestEngine engine) => engine switch
+    {
+        TestEngine.Postgres => new(engine, BifrostDbProvider.PostgreSql,
+            "CREATE TABLE ledger (id INT PRIMARY KEY, amount NUMERIC(40,2) NULL, whole NUMERIC NULL)",
+            "INSERT INTO ledger VALUES (1, 12345678901234567890123456789012.34, 1234567890123456789012345678901234.5), (2, 12.50, 7)",
+            "12345678901234567890123456789012.34", "1234567890123456789012345678901234.5"),
+        TestEngine.SqlServer => new(engine, BifrostDbProvider.SqlServer,
+            "CREATE TABLE ledger (id INT PRIMARY KEY, amount DECIMAL(38,2) NULL, whole DECIMAL(38,0) NULL)",
+            "INSERT INTO ledger VALUES (1, 123456789012345678901234567890123456.78, 10000000000000000000000000000000000000), (2, 12.50, 7)",
+            "123456789012345678901234567890123456.78", "10000000000000000000000000000000000000"),
+        _ => new(engine, BifrostDbProvider.MySql,
+            "CREATE TABLE ledger (id INT PRIMARY KEY, amount DECIMAL(65,2) NULL, whole DECIMAL(65,0) NULL)",
+            "INSERT INTO ledger VALUES (1, 123456789012345678901234567890123456789012345678901234567890123.45, " +
+            "12345678901234567890123456789012345678901234567890123456789012345), (2, 12.50, 7)",
+            "123456789012345678901234567890123456789012345678901234567890123.45",
+            "12345678901234567890123456789012345678901234567890123456789012345"),
+    };
+
+    public static TheoryData<TestEngine> ServerEngines => new() { TestEngine.Postgres, TestEngine.SqlServer, TestEngine.MySql };
+
+    private static async Task<TestDatabase> WideDatabase(WideFixture fixture)
+    {
+        Skip.IfNot(TestDatabases.IsConfigured(fixture.Engine), TestDatabases.NotConfiguredReason(fixture.Engine));
+        var db = await TestDatabases.CreateAsync(fixture.Engine, "wide decimal");
+        await db.ExecuteAsync(fixture.Ddl);
+        await db.ExecuteAsync(fixture.Insert);
+        return db;
+    }
+
+    private static void AssertWide(JsonElement result, WideFixture fixture)
+    {
+        Token(result, 0, "amount").Should().Be($"\"{fixture.Amount}\"");
+        Token(result, 0, "whole").Should().Be($"\"{fixture.Whole}\"");
+        // Control: a narrow decimal keeps its scale, as before.
+        Token(result, 1, "amount").Should().Be("\"12.50\"");
+        Token(result, 1, "whole").Should().Be("\"7\"");
+    }
+
+    [SkippableTheory]
+    [MemberData(nameof(ServerEngines))]
+    public async Task Exec_sql_returns_a_wide_decimal_exactly(TestEngine engine)
+    {
+        var fixture = Wide(engine);
+        await using var db = await WideDatabase(fixture);
+
+        var result = await ExecOn(db.ConnectionString, fixture.Provider, "select id, amount, whole from ledger order by id");
+
+        AssertWide(result, fixture);
+    }
+
+    [SkippableTheory]
+    [MemberData(nameof(ServerEngines))]
+    public async Task Build_and_exec_returns_a_wide_decimal_exactly(TestEngine engine)
+    {
+        var fixture = Wide(engine);
+        await using var db = await WideDatabase(fixture);
+
+        AssertWide(await BuildAndExecOn(db.ConnectionString, fixture.Provider), fixture);
+    }
 }
+

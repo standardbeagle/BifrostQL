@@ -475,7 +475,7 @@ public sealed class DeferredUndoEngine
         {
             if (string.Equals(pair.Key, token, StringComparison.OrdinalIgnoreCase)) continue;
             var ordinal = reader.GetOrdinal(pair.Key);
-            var actual = reader.IsDBNull(ordinal) ? null : reader.GetValue(ordinal);
+            var actual = reader.IsDBNull(ordinal) ? null : BifrostQL.Core.Resolvers.DbCell.Read(reader, ordinal);
             if (!string.Equals(JsonSerializer.Serialize(actual), pair.Value.GetRawText(), StringComparison.Ordinal)) return false;
         }
         return true;

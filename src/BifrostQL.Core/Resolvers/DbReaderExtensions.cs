@@ -22,8 +22,7 @@ namespace BifrostQL.Core.Resolvers
             var row = new Dictionary<string, object?>(comparer);
             for (var i = 0; i < reader.FieldCount; i++)
             {
-                var value = reader.GetValue(i);
-                row[reader.GetName(i)] = value == System.DBNull.Value ? null : value;
+                row[reader.GetName(i)] = DbCell.ReadOrNull(reader, i);
             }
             return row;
         }

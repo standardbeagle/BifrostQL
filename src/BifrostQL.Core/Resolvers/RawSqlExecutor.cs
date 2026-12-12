@@ -149,8 +149,7 @@ namespace BifrostQL.Core.Resolvers
                 var row = new object?[reader.FieldCount];
                 for (var i = 0; i < reader.FieldCount; i++)
                 {
-                    var val = reader.GetValue(i);
-                    row[i] = val == DBNull.Value ? null : val;
+                    row[i] = DbCell.ReadOrNull(reader, i);
                 }
                 rows.Add(row);
             }

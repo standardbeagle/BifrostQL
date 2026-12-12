@@ -762,7 +762,7 @@ namespace BifrostQL.Core.Resolvers
                 while (await reader.ReadAsync(cancellationToken))
                 {
                     var row = new object?[reader.FieldCount];
-                    reader.GetValues(row!);
+                    DbCell.ReadRow(reader, row);
                     rows.Add(row);
                 }
                 return (index, rows);
@@ -1424,7 +1424,7 @@ namespace BifrostQL.Core.Resolvers
                     while (await reader.ReadAsync(cancellationToken))
                     {
                         var row = new object?[reader.FieldCount];
-                        reader.GetValues(row!);
+                        DbCell.ReadRow(reader, row);
                         result.Add(row);
                     }
 

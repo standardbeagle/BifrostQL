@@ -23,6 +23,13 @@ namespace BifrostQL.Core.Modules.Connectors
         /// <summary>The OAuth refresh token. Never logged.</summary>
         public string? RefreshToken { get; init; }
 
+        /// <summary>
+        /// The <c>refresh_token</c> column's value as stored (ciphertext when encrypted): what
+        /// <see cref="ConnectionStore.WriteTokensAsync"/> compares to tell whether the row still holds
+        /// the refresh token a refresh started from. Never logged.
+        /// </summary>
+        internal object? StoredRefreshToken { get; init; }
+
         /// <summary>When <see cref="AccessToken"/> expires, when known.</summary>
         public DateTimeOffset? TokenExpiresAt { get; init; }
 
@@ -121,6 +128,7 @@ namespace BifrostQL.Core.Modules.Connectors
                 Provider = Text("provider"),
                 AccessToken = Text("access_token"),
                 RefreshToken = Text("refresh_token"),
+                StoredRefreshToken = Column(_table, "refresh_token") is { } r && values.TryGetValue(r.ColumnName, out var rawRefresh) ? rawRefresh : null,
                 TokenExpiresAt = ParseInstant(expiry),
                 ExternalAccountId = Text("external_account_id"),
                 ApiKey = Text("api_key"),
@@ -132,9 +140,18 @@ namespace BifrostQL.Core.Modules.Connectors
         /// Writes refreshed OAuth tokens to row <paramref name="id"/>: the access token, the refresh
         /// token when the provider rotated it (null keeps the stored one), and the expiry. Each
         /// encrypted column is written as ciphertext.
+        /// <para>The write is made only while the row still holds the refresh token the refresh
+        /// started from (<paramref name="refreshedFrom"/>'s <see cref="ConnectionCredentials.StoredRefreshToken"/>).
+        /// A disconnect clears it and a reconnect or another refresh replaces it; then nothing is
+        /// written and this returns false, so a refresh that raced them never puts a token on a
+        /// row the person disconnected or connected again.</para>
         /// </summary>
-        public async Task WriteTokensAsync(string id, string accessToken, string? refreshToken, DateTimeOffset? expiresAt, CancellationToken ct)
+        public async Task<bool> WriteTokensAsync(string id, ConnectionCredentials refreshedFrom, string accessToken, string? refreshToken,
+            DateTimeOffset? expiresAt, CancellationToken ct)
         {
+            var refreshColumn = Column(_table, "refresh_token");
+            if (refreshColumn is null || refreshedFrom.StoredRefreshToken is null)
+                return false;
             var dialect = _factory.Dialect;
             var sets = new List<string>();
             var parameters = new List<(string Name, object? Value)>();
@@ -171,11 +188,12 @@ namespace BifrostQL.Core.Modules.Connectors
                 await SetAsync("refresh_token", refreshToken);
             await SetAsync("token_expires_at", expiresAt);
             if (sets.Count == 0)
-                return;
+                return false;
 
             var idColumn = Column(_table, "id")!;
             var sql = $"UPDATE {dialect.TableReference(_table.TableSchema, _table.DbName)} SET {string.Join(", ", sets)} " +
-                      $"WHERE {dialect.EscapeIdentifier(idColumn.DbName)} = {dialect.CastParameterReference(dialect.ParameterPrefix + "id", idColumn.DataType)}";
+                      $"WHERE {dialect.EscapeIdentifier(idColumn.DbName)} = {dialect.CastParameterReference(dialect.ParameterPrefix + "id", idColumn.DataType)} " +
+                      $"AND {dialect.EscapeIdentifier(refreshColumn.DbName)} = {dialect.CastParameterReference(dialect.ParameterPrefix + "p_refreshed_from", refreshColumn.DataType)}";
             await using var connection = _factory.GetConnection();
             await connection.OpenAsync(ct);
             await using var command = connection.CreateCommand();
@@ -183,7 +201,8 @@ namespace BifrostQL.Core.Modules.Connectors
             foreach (var (name, value) in parameters)
                 Add(command, name, value);
             Add(command, dialect.ParameterPrefix + "id", id);
-            await command.ExecuteNonQueryAsync(ct);
+            Add(command, dialect.ParameterPrefix + "p_refreshed_from", refreshedFrom.StoredRefreshToken);
+            return await command.ExecuteNonQueryAsync(ct) == 1;
         }
 
         private static ColumnDto? Column(IDbTable table, string name)

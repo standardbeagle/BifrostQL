@@ -327,24 +327,36 @@ namespace BifrostQL.Core.Modules.Cdc
                 ["grant_type"] = "refresh_token",
                 ["refresh_token"] = connection.RefreshToken,
             }, provider.ClientId!, provider.ClientSecret!, provider.ClientAuth, ct);
-            await store.WriteTokensAsync(connectionId, token.AccessToken, token.RefreshToken, token.ExpiresAt, ct);
-            _logger?.LogInformation("CDC HTTP sink refreshed the access token of a {Provider} connection.", provider.Name);
-            return token.AccessToken;
+            if (await store.WriteTokensAsync(connectionId, connection, token.AccessToken, token.RefreshToken, token.ExpiresAt, ct))
+            {
+                _logger?.LogInformation("CDC HTTP sink refreshed the access token of a {Provider} connection.", provider.Name);
+                return token.AccessToken;
+            }
+            // The row changed while the provider answered: disconnected (its secrets cleared),
+            // connected again, or refreshed by another delivery. The token just issued is not stored
+            // and not used; the request goes out with what the row holds now, or not at all.
+            _logger?.LogInformation("CDC HTTP sink discarded a refreshed {Provider} token: the connection changed during the refresh.", provider.Name);
+            var now = await store.ReadAsync(connectionId, ct);
+            return now?.AccessToken
+                ?? throw new TokenFailure(Outcome.Unauthorized("the connection was disconnected during the token refresh"));
         }
 
         private async Task<string> ClientCredentialsTokenAsync(ConnectorProvider provider, ConnectionCredentials? connection,
             string? connectionId, bool refresh, CancellationToken ct)
         {
-            var key = connectionId is null ? "provider:" + provider.Name : "connection:" + provider.Name + ":" + connectionId;
-            var now = _time.GetUtcNow();
-            if (!refresh && _tokenCache.TryGetValue(key, out var cached) && cached.ExpiresAt > now)
-                return cached.Token;
-            _tokenCache.TryRemove(key, out _);
-
+            // The credentials are read before the cache, and the cache is keyed by them: a token
+            // cached for a connection's credentials is never served once a disconnect cleared them
+            // or a reconnect replaced them.
             var clientId = connection is null ? provider.ClientId : connection.ApiKey;
             var clientSecret = connection is null ? provider.ClientSecret : connection.ApiSecret;
             if (clientId is null || clientSecret is null)
                 throw new TokenFailure(Outcome.Unauthorized("no client credentials are configured"));
+            var key = (connectionId is null ? "provider:" + provider.Name : "connection:" + provider.Name + ":" + connectionId)
+                      + ":" + CredentialsFingerprint(clientId, clientSecret);
+            var now = _time.GetUtcNow();
+            if (!refresh && _tokenCache.TryGetValue(key, out var cached) && cached.ExpiresAt > now)
+                return cached.Token;
+            _tokenCache.TryRemove(key, out _);
             var token = await TokenRequestAsync(provider.TokenEndpoint!, new Dictionary<string, string>
             {
                 ["grant_type"] = "client_credentials",
@@ -353,6 +365,11 @@ namespace BifrostQL.Core.Modules.Cdc
             _tokenCache[key] = (token.AccessToken, expiresAt);
             return token.AccessToken;
         }
+
+        // A one-way digest of the client credentials, so the cache key holds no secret.
+        private static string CredentialsFingerprint(string clientId, string clientSecret)
+            => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(clientId + "\0" + clientSecret)));
 
         private async Task<TokenResponse> TokenRequestAsync(Uri endpoint, Dictionary<string, string> form,
             string clientId, string clientSecret, string clientAuth, CancellationToken ct)

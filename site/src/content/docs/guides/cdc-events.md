@@ -591,9 +591,9 @@ A row the sink cannot send (no `request`, an unknown provider, a refused path, U
 
 | `Auth` | What the request carries |
 |---|---|
-| `oauth2` | `Authorization: Bearer <access_token>` from the connection row. When `token_expires_at` has passed (30 seconds early), or the provider answers `401`, BifrostQL refreshes it once at `TokenUrl` with the row's `refresh_token` and the provider's client, writes the new tokens back to the row (encrypted, below), and sends again. A `401` after the refresh is final; so is a refresh the token endpoint refuses, which the result function sees as a `401`. |
+| `oauth2` | `Authorization: Bearer <access_token>` from the connection row. When `token_expires_at` has passed (30 seconds early), or the provider answers `401`, BifrostQL refreshes it once at `TokenUrl` with the row's `refresh_token` and the provider's client, writes the new tokens back to the row (encrypted, below), and sends again. The write is made only while the row still holds the refresh token the refresh started from: when a disconnect, a reconnect or another delivery's refresh changed the row meanwhile, the new token is discarded and the request goes with the access token the row holds now, or, after a disconnect, is not sent (`401`). A `401` after the refresh is final; so is a refresh the token endpoint refuses, which the result function sees as a `401`. |
 | `platform-bearer` | `Authorization: Bearer <ApiKey>` (the operator's key) and `AccountHeader: <external_account_id>` of the connection. |
-| `client-credentials` | A token from `TokenUrl`/`TokenPath` by the client-credentials grant: with a connection, its `api_key` and `api_secret`; without, the provider's `ClientId` and `ClientSecret`. Cached until it expires (30 seconds early); a `401` drops it and fetches a new one once. |
+| `client-credentials` | A token from `TokenUrl`/`TokenPath` by the client-credentials grant: with a connection, its `api_key` and `api_secret`; without, the provider's `ClientId` and `ClientSecret`. Cached, for those credentials, until it expires (30 seconds early); a `401` drops it and fetches a new one once. A connection whose credentials were cleared or replaced never gets a token cached for the old ones. |
 | `credentials` | `Authorization: Bearer <api_key>` of the connection. |
 | `none` | Nothing. |
 

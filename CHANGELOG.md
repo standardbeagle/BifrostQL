@@ -14,7 +14,7 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
-| v0.4.46 | 2026-12-11 | pending |
+| v0.4.46 | 2026-12-11 | 0.4.982 |
 | v0.4.45 | 2026-12-11 | 0.4.974 |
 | v0.4.44 | 2026-12-10 | 0.4.935 |
 | v0.4.43 | 2026-12-06 | 0.4.919 |
@@ -53,9 +53,18 @@ The npm packages `@bifrostql/react` and `@bifrostql/types` are released on their
 To upgrade across several builds, read every section from your build up to the target and
 apply each breaking or behaviour-change step on the way.
 
+## Unreleased
+
+On `main` after v0.4.46; not yet on NuGet.
+
+### Fixed
+
+- **The HTTP sink never stores a refreshed token on a connection that was disconnected or connected again during the refresh.** An OAuth refresh wrote the new tokens to the row by its id alone. A disconnect that landed while the provider answered (it revokes the old refresh token and clears every secret) was overwritten, leaving a live, never-revoked token on a `disconnected` row that later events went on using as that person; a reconnect in that window had its new account's tokens replaced by the old one's. The write is now made only while the row still holds the refresh token the refresh started from. Otherwise the new token is discarded and the request goes out with the token the row holds now, or, after a disconnect, is not sent (401 to the result function). Two deliveries refreshing the same connection at once now share the token the first one stored. The token discarded on a lost race is not revoked at the provider (the sink has no revoke endpoint); it lapses at its expiry.
+- **A client-credentials token cached for a connection is not reused once its credentials are gone.** The sink served a cached token for up to its lifetime after a disconnect cleared the connection's `api_key`/`api_secret`, and after a reconnect with other credentials. The credentials are now read before the cache, and the cache is keyed by a digest of them.
+
 ## 0.4.46 — 2026-12-11 (citext[] and enum-array writes, native enums, desktop UI bug hunt, acronym labels)
 
-Tag `v0.4.46` · NuGet pending.
+Tag `v0.4.46` · NuGet 0.4.982.
 
 ### Breaking
 

@@ -422,10 +422,31 @@ describe('buildColumnFilters', () => {
 
     // An unset bound is not a failure — the filter row exists but asserts nothing.
     it('skips filters with empty value without reporting an error', () => {
-        const filters = [{ id: 'name', value: { operator: '_eq', value: '' } as ColumnFilterValue }];
+        const filters = [
+            { id: 'name', value: { operator: '_contains', value: '' } as ColumnFilterValue },
+            { id: 'age', value: { operator: '_eq', value: '' } as ColumnFilterValue },
+        ];
         const result = buildColumnFilters(filters, table);
         expect(result.clauses).toEqual([]);
         expect(result.errors).toEqual([]);
+    });
+
+    // A-10: a chart or pivot drill on the "(empty)" group sends `_eq ""`. On a
+    // text column that is the empty string, a value a row holds, not an unset
+    // bound: skipping it opened the grid on every row.
+    it('keeps equality with the empty string on a text column', () => {
+        const filters = [
+            { id: 'name', value: { operator: '_eq', value: '' } as ColumnFilterValue },
+            { id: 'name', value: { operator: '_neq', value: '' } as ColumnFilterValue },
+        ];
+        const result = buildColumnFilters(filters, table);
+        expect(result.clauses).toEqual([{ name: { _eq: '' } }, { name: { _neq: '' } }]);
+        expect(result.errors).toEqual([]);
+    });
+
+    it('carries an empty-string drill through the cf param into the grid filter', () => {
+        const cf = deserializeColumnFilters(serializeColumnFilters([{ id: 'name', value: { operator: '_eq', value: '' } }]));
+        expect(buildColumnFilters(cf, table).clauses).toEqual([{ name: { _eq: '' } }]);
     });
 
     it('skips filters with null value without reporting an error', () => {

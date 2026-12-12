@@ -393,6 +393,11 @@ export function fkTupleFilterObject(value: unknown, table: Table): Record<string
     return clause ? buildFilterInput(clause) : null;
 }
 
+/** `_eq`/`_neq` "" on a text column: a filter on the empty string, never an unset bound. */
+function isEmptyTextEquality(operator: string, paramType: string | undefined): boolean {
+    return (operator === "_eq" || operator === "_neq") && paramType?.replace("!", "") === "String";
+}
+
 export function buildColumnFilters(columnFilters: ColumnFiltersState, table: Table): ColumnFilterResult {
     const clauses: AdvancedFilter[] = [];
     const errors: string[] = [];
@@ -401,7 +406,11 @@ export function buildColumnFilters(columnFilters: ColumnFiltersState, table: Tab
         const filterValue = cf.value as ColumnFilterValue;
         // An empty value is "the user hasn't typed a bound yet", not a failure —
         // the filter row exists but asserts nothing, so skipping it is honest.
-        if (filterValue.value === undefined || filterValue.value === null || filterValue.value === "") continue;
+        // Except equality on a text column: `_eq ""` is the empty string, a value
+        // a row can hold, and what a chart or pivot drill on the "(empty)" group
+        // sends. Skipping it opened every row (A-10).
+        if (filterValue.value === undefined || filterValue.value === null) continue;
+        if (filterValue.value === "" && !isEmptyTextEquality(filterValue.operator, table.columns.find((c) => c.name === cf.id)?.paramType)) continue;
 
         const col = table.columns.find((c) => c.name === cf.id);
         if (!col) {

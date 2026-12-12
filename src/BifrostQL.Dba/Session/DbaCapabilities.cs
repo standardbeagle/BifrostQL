@@ -24,6 +24,8 @@ public static class DbaFeatures
     public const string ColumnSearch = "columnSearch";
     public const string ViewDiff = "viewDiff";
     public const string DataFinders = "dataFinders";
+    /// <summary>The whole-database search (schema objects and row data).</summary>
+    public const string Search = "search";
 
     public static readonly IReadOnlyList<string> All =
     [

@@ -12,7 +12,8 @@ public sealed class PostgresColumnSearch : ColumnSearchCore
             COALESCE(bt.typname, t.typname)::text AS type_name,
             NOT a.attnotnull AS is_nullable,
             EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = c.oid AND i.indisprimary AND a.attnum = ANY(i.indkey)) AS is_pk,
-            c.relkind IN ('v', 'm') AS is_view
+            c.relkind IN ('v', 'm') AS is_view,
+            col_description(c.oid, a.attnum) AS comment
         FROM pg_attribute a
         JOIN pg_class c ON c.oid = a.attrelid
         JOIN pg_namespace n ON n.oid = c.relnamespace

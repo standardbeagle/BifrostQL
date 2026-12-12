@@ -3,6 +3,7 @@ using BifrostQL.Core.Model;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Dba;
 using BifrostQL.Dba.Contracts;
+using BifrostQL.Dba.DataTools.Search;
 using BifrostQL.Dba.DataTools.ViewDiff;
 using BifrostQL.Dba.Safety;
 using BifrostQL.Dba.Session;
@@ -13,7 +14,7 @@ namespace BifrostQL.UI.NativeBridge
 {
     /// <summary>
     /// The Performance pane's data-tools kinds (spec slice G): column search, the raw-vs-API view
-    /// diff and the data-issue finders. Parsing, table resolution and column validation only; the
+    /// diff, the data-issue finders, and the whole-database search. Parsing, table resolution and column validation only; the
     /// SQL lives in <c>BifrostQL.Dba/DataTools</c>. A table is resolved schema-qualified on the
     /// loaded (raw, default-profile) model, and every column the client names must be one of that
     /// table's <see cref="IDbTable.Columns"/>; a miss is the same client-caused 400 for an unknown
@@ -25,7 +26,7 @@ namespace BifrostQL.UI.NativeBridge
         /// <summary>Every kind this registers, for the registration tests.</summary>
         public static readonly IReadOnlyList<string> Kinds =
         [
-            "dba-column-search", "dba-view-diff", "dba-find-orphans", "dba-find-duplicates", "dba-profile-columns",
+            "dba-column-search", "dba-view-diff", "dba-find-orphans", "dba-find-duplicates", "dba-profile-columns", "dba-search",
         ];
 
         /// <summary>The one refusal for a table the loaded model does not have.</summary>
@@ -37,13 +38,15 @@ namespace BifrostQL.UI.NativeBridge
         /// <summary>Default command timeouts per kind, in seconds.</summary>
         internal static class Timeouts
         {
-            public const int ColumnSearch = 30, ViewDiff = 60, Finders = 120, Profile = 120;
+            public const int ColumnSearch = 30, ViewDiff = 60, Finders = 120, Profile = 120, Search = 30;
         }
 
         private readonly ConnectionState _state;
         private readonly DbaServices _dba;
         private readonly IServiceProvider _services;
         private readonly ViewDiffService _viewDiff;
+        // One per handler set (one per host): it keeps the size measurement for a minute per connection.
+        private readonly DbaSearchGate _searchGate = new();
 
         public DataToolsBridgeHandlers(ConnectionState state, DbaServices dba, IServiceProvider services)
         {
@@ -60,6 +63,7 @@ namespace BifrostQL.UI.NativeBridge
             bridge.Register("dba-find-orphans", FindOrphansAsync);
             bridge.Register("dba-find-duplicates", FindDuplicatesAsync);
             bridge.Register("dba-profile-columns", ProfileColumnsAsync);
+            bridge.Register("dba-search", SearchAsync);
         }
 
         private Task<DbaSession> SessionAsync(int timeoutSeconds, CancellationToken ct)
@@ -77,6 +81,15 @@ namespace BifrostQL.UI.NativeBridge
             var model = await ModelAsync();
             return await Classified(session, DbaFeatures.ColumnSearch,
                 () => session.Provider.ColumnSearch.SearchAsync(session, model, request, ct));
+        }
+
+        private async Task<object?> SearchAsync(JsonElement payload, CancellationToken ct)
+        {
+            var request = DbaPayload.Search(payload);
+            var session = await SessionAsync(Timeouts.Search, ct);
+            var model = await ModelAsync();
+            return await Classified(session, DbaFeatures.Search,
+                () => session.Provider.Search.SearchAsync(session, model, request, _searchGate, ct));
         }
 
         private async Task<object?> ViewDiffAsync(JsonElement payload, CancellationToken ct)

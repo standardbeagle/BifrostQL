@@ -143,6 +143,41 @@ public sealed class DbaPayload
         return list;
     }
 
+    /// <summary>
+    /// An array of up to <paramref name="max"/> distinct non-blank strings of at most
+    /// <paramref name="maxLength"/> characters; absent or empty is an empty list.
+    /// </summary>
+    public IReadOnlyList<string> StringList(string name, int max, int maxLength)
+    {
+        if (!TryGet(name, out var v)) return [];
+        if (v.ValueKind != JsonValueKind.Array || v.GetArrayLength() > max)
+            throw Bad(name, $"an array of at most {max} names");
+        return v.GetArrayLength() == 0 ? [] : OptionalStringList(name, max, maxLength)!;
+    }
+
+    /// <summary>A set drawn from <paramref name="allowed"/>; absent means none of them (unlike <see cref="ChoiceSet"/>).</summary>
+    public IReadOnlySet<string> ChoiceSetOrEmpty(string name, IReadOnlyList<string> allowed) =>
+        TryGet(name, out _) ? ChoiceSet(name, allowed) : new HashSet<string>(StringComparer.Ordinal);
+
+    /// <summary>An array of up to <paramref name="max"/> objects, each strictly read by <paramref name="read"/>; absent is empty.</summary>
+    public IReadOnlyList<T> ObjectList<T>(string name, int max, Func<DbaPayload, T> read)
+    {
+        if (!TryGet(name, out var v)) return [];
+        if (v.ValueKind != JsonValueKind.Array || v.GetArrayLength() > max)
+            throw Bad(name, $"an array of at most {max} objects");
+        var list = new List<T>();
+        var i = 0;
+        foreach (var item in v.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+                throw Bad(name, "an array of objects");
+            var inner = new DbaPayload($"{_kind}.{name}[{i++}]", item);
+            list.Add(read(inner));
+            inner.End();
+        }
+        return list;
+    }
+
     /// <summary>A <c>{ kind, id }</c> node ref, shape-checked only: the codec parses the id against the session's engine.</summary>
     public DbaNodeRef? OptionalNode(string name)
     {
@@ -340,6 +375,41 @@ public sealed class DbaPayload
             var schema = p.Object("scope", s => s.OptionalString("schema", MaxNameLength));
             return new DbaColumnSearchRequest(term, match, families, schema, p.Bool("includeHidden", true),
                 p.Int("limit", DbaColumnSearchRequest.DefaultLimit, 1, DbaColumnSearchRequest.MaxLimit));
+        });
+
+    /// <summary>
+    /// The whole-database search: clauses of terms (every text 1..128 characters, one of the
+    /// closed fields and modes) and the scope lists. A search with no clause and no scope is refused:
+    /// it would list the whole catalog.
+    /// </summary>
+    public static DbaSearchRequest Search(JsonElement payload) =>
+        Read("dba-search", payload, p =>
+        {
+            var clauses = p.ObjectList("clauses", DbaSearchRequest.MaxClauses, c => new DbaSearchClause(
+                c.Bool("negated"),
+                c.ObjectList("anyOf", DbaSearchRequest.MaxAtoms, a => new DbaSearchAtom(
+                    a.Choice("field", DbaSearchRequest.Fields, "any"),
+                    a.RequiredString("text", DbaSearchRequest.MaxTextLength),
+                    a.Choice("mode", DbaSearchRequest.Modes, "contains")))));
+            if (clauses.Any(c => c.AnyOf.Count == 0))
+                throw new ArgumentException("dba-search: 'clauses' must each hold at least one term.");
+            var request = new DbaSearchRequest(
+                clauses,
+                p.ChoiceSetOrEmpty("kinds", DbaSearchRequest.AllKinds),
+                p.ChoiceSetOrEmpty("excludeKinds", DbaSearchRequest.AllKinds),
+                p.StringList("schemas", DbaSearchRequest.MaxScopes, MaxNameLength),
+                p.StringList("excludeSchemas", DbaSearchRequest.MaxScopes, MaxNameLength),
+                p.StringList("tables", DbaSearchRequest.MaxScopes, MaxNameLength * 2 + 1),
+                p.StringList("excludeTables", DbaSearchRequest.MaxScopes, MaxNameLength * 2 + 1),
+                p.StringList("types", DbaSearchRequest.MaxScopes, MaxNameLength),
+                p.StringList("excludeTypes", DbaSearchRequest.MaxScopes, MaxNameLength),
+                p.Bool("content", true),
+                p.Bool("includeHidden", true),
+                p.Int("limit", DbaSearchRequest.DefaultLimit, 1, DbaSearchRequest.MaxLimit));
+            if (request.Clauses.Count == 0 && request.Kinds.Count == 0 && request.Schemas.Count == 0
+                && request.Tables.Count == 0 && request.Types.Count == 0)
+                throw new ArgumentException("dba-search requires a term or a scope.");
+            return request;
         });
 
     public static DbaViewDiffRequest ViewDiff(JsonElement payload) =>

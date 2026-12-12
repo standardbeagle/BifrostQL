@@ -156,6 +156,18 @@ public interface IDbaColumnSearch
 }
 
 /// <summary>
+/// The whole-database search: every kind of schema object by name, definition and comment, and
+/// row data behind the size gate (<see cref="DataTools.Search.DbaSearchGate"/>). Terms are only
+/// ever parameters or matched in memory; only the model's DB names reach SQL text, quoted by the
+/// dialect.
+/// </summary>
+public interface IDbaSearch
+{
+    Task<DbaSection<DbaSearchResult>> SearchAsync(DbaSession session, BifrostQL.Core.Model.IDbModel model, DbaSearchRequest request,
+        DataTools.Search.DbaSearchGate gate, CancellationToken ct);
+}
+
+/// <summary>
 /// The data-issue finders (slice G4) over model tables. The handler has resolved the table
 /// schema-qualified and validated every named column against its <c>Columns</c>; only the
 /// model's DB names reach SQL text, quoted by the dialect.

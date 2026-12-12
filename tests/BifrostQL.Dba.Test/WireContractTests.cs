@@ -168,6 +168,26 @@ public sealed class WireContractTests
                 new DbaColumnHit("dbo", "orders", "customer_id", "int", "number", false, false, new DbaColumnRef("dbo", "customers", "id"), true, true, null, "orders", false),
             ],
             true)),
+        ["dba-search"] = DbaSection<DbaSearchResult>.PartialOf(new DbaSearchResult(
+            [
+                new DbaSearchHit("table", null, "dbo", null, "customers", null, null, null, "name", null, null, false, "customers"),
+                new DbaSearchHit("column", "key", "dbo", "customers", "customer_id", "int", "number", "int", "name", null, null, false, "customers"),
+                new DbaSearchHit("procedure", null, "dbo", null, "refresh_totals", null, null, null, "definition",
+                    "…UPDATE customers SET total = …", "CREATE PROCEDURE refresh_totals AS UPDATE customers SET total = 0", false, null),
+            ],
+            41,
+            true,
+            new DbaSearchFacets(
+                [new DbaSearchFacet("column", 30), new DbaSearchFacet("content", 2), new DbaSearchFacet("table", 1)],
+                [new DbaSearchFacet("dbo", 43)],
+                [new DbaSearchFacet("dbo.customers", 12)],
+                [new DbaSearchFacet("number", 20)]),
+            new DbaSearchContent("searched", null, 52_428_800, DbaSearchRequest.ContentSizeLimitBytes, 7, 9, true, false,
+                [new DbaContentHit("dbo", "order_lines", "note", "text", "ships to customers in Oslo", "9007199254740993, 2",
+                    [new DbaContentKey("order_id", "orderId", "9007199254740993"), new DbaContentKey("line", "line", 2L)], "orderLines")],
+                [new DbaContentTable("dbo", "order_lines", 1, true, null),
+                 new DbaContentTable("dbo", "audit", 0, false, "This table did not answer in time; its rows were not searched.")])),
+            [new DbaUnavailable(DbaReasonCode.NotApplicable, "Check constraints are not listed: the database refused to read them.", null, DbaFeatures.Search)]),
         ["dba-view-diff"] = DbaSection<DbaViewDiff>.Ok(new DbaViewDiff(
             new DbaTableName("dbo", "customers"),
             "default",

@@ -21,4 +21,5 @@ public sealed record DbaProvider(
     IDbaIndexAdvisorSource AdvisorSource,
     IDbaDdlRenderer Ddl,
     IDbaColumnSearch ColumnSearch,
-    IDbaDataFinders Finders);
+    IDbaDataFinders Finders,
+    IDbaSearch Search);

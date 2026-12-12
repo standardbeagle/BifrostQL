@@ -13,10 +13,13 @@ namespace BifrostQL.Dba.DataTools.ColumnSearch;
 /// term, the scope schema and every type name travel as parameters. The window is
 /// <c>limit + 1</c> rows ordered by schema, table and column position, so the extra row is the
 /// <c>truncated</c> sentinel.
+/// <para>The whole-database search reads its <c>column:</c> slice through the same SELECT
+/// (<see cref="ReadInventoryAsync"/>): one catalog query and one <see cref="Enrich"/> per engine,
+/// with the name match applied by the search's matcher instead of in SQL.</para>
 /// </summary>
 public abstract class ColumnSearchCore : IDbaColumnSearch
 {
-    /// <summary>The catalog SELECT with no WHERE: columns schema, table, column, type, nullable, is_pk, is_view.</summary>
+    /// <summary>The catalog SELECT with no WHERE: columns schema, table, column, type, nullable, is_pk, is_view, comment.</summary>
     protected abstract string Select { get; }
 
     /// <summary>Conditions every row of <see cref="Select"/> must meet (user objects only), or null.</summary>
@@ -111,11 +114,43 @@ public abstract class ColumnSearchCore : IDbaColumnSearch
         if (!FamiliesAfterRead && request.TypeFamilies.Count > 0)
             where.Add(FamilyPredicate(engine, request.TypeFamilies, param));
 
-        var limit = SqlWindow(request);
+        return Compose(dialect, where, SqlWindow(request));
+    }
+
+    private string Compose(Core.QueryModel.ISqlDialect dialect, IReadOnlyList<string> where, int limit)
+    {
         var sql = new StringBuilder(Select);
-        sql.Append(" WHERE ").Append(string.Join(" AND ", where));
+        if (where.Count > 0)
+            sql.Append(" WHERE ").Append(string.Join(" AND ", where));
         sql.Append(dialect.Pagination(OrderBy, 0, limit));
         return sql.ToString();
+    }
+
+    /// <summary>Every user column of the database (no name predicate), <paramref name="ceiling"/> + 1 rows at most. Pure, for the golden tests.</summary>
+    public string BuildInventorySql(Core.QueryModel.ISqlDialect dialect, int ceiling) =>
+        Compose(dialect, BaseWhere is { } baseWhere ? [baseWhere] : [], ceiling + 1);
+
+    /// <summary>
+    /// Every user column with what the model says about it and its catalog comment, for the
+    /// whole-database search. <c>Truncated</c>: the catalog holds more than <paramref name="ceiling"/>.
+    /// </summary>
+    public async Task<(IReadOnlyList<(DbaColumnHit Hit, string? Comment)> Columns, bool Truncated)> ReadInventoryAsync(
+        DbaSession session, IDbModel model, int ceiling, CancellationToken ct)
+    {
+        await using var conn = await session.OpenAsync(ct);
+        await using var cmd = session.Command(conn, BuildInventorySql(session.Dialect, ceiling));
+        var columns = new List<(DbaColumnHit, string?)>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            if (columns.Count == ceiling)
+                return (columns, true);
+            var hit = Enrich(session.Engine, model,
+                reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.IsDBNull(3) ? "" : reader.GetString(3),
+                ReadBool(reader, 4), ReadBool(reader, 5), ReadBool(reader, 6));
+            columns.Add((hit, reader.IsDBNull(7) ? null : Convert.ToString(reader.GetValue(7), System.Globalization.CultureInfo.InvariantCulture)));
+        }
+        return (columns, false);
     }
 
     /// <summary><c>LOWER(type) IN (@t0, …)</c> for the named families; <c>other</c> adds "none of the known names".</summary>

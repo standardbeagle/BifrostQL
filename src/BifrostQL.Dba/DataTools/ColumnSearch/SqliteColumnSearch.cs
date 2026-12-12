@@ -8,7 +8,7 @@ namespace BifrostQL.Dba.DataTools.ColumnSearch;
 public sealed class SqliteColumnSearch : ColumnSearchCore
 {
     protected override string Select => """
-        SELECT 'main', m.name, p.name, p.type, p."notnull" = 0, p.pk > 0, m.type = 'view'
+        SELECT 'main', m.name, p.name, p.type, p."notnull" = 0, p.pk > 0, m.type = 'view', NULL
         FROM sqlite_schema m
         JOIN pragma_table_xinfo(m.name) p
         """;

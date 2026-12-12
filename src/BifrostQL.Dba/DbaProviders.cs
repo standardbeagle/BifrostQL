@@ -3,6 +3,7 @@ using BifrostQL.Dba.Advisor;
 using BifrostQL.Dba.Catalog;
 using BifrostQL.Dba.DataTools.ColumnSearch;
 using BifrostQL.Dba.DataTools.Finders;
+using BifrostQL.Dba.DataTools.Search;
 using BifrostQL.Dba.Ddl;
 using BifrostQL.Dba.IndexHealth;
 using BifrostQL.Dba.Maintenance;
@@ -39,7 +40,8 @@ public static class DbaProviders
             new SqlServerAdvisorSource(),
             new DbaDdlRenderer(new SqlServerMaintenanceDdl(), new SqlServerIndexDdl(), new SqlServerRecordingDdl()),
             new SqlServerColumnSearch(),
-            new SqlServerFinders()),
+            new SqlServerFinders(),
+            new SqlServerSearch()),
         BifrostDbProvider.PostgreSql => new DbaProvider(
             engine,
             PostgresDialect.Instance,
@@ -53,7 +55,8 @@ public static class DbaProviders
             new PostgresAdvisorSource(),
             new DbaDdlRenderer(new PostgresMaintenanceDdl(), new PostgresIndexDdl(), new PostgresRecordingDdl()),
             new PostgresColumnSearch(),
-            new PostgresFinders()),
+            new PostgresFinders(),
+            new PostgresSearch()),
         BifrostDbProvider.MySql => new DbaProvider(
             engine,
             MySqlDialect.Instance,
@@ -67,7 +70,8 @@ public static class DbaProviders
             new MySqlAdvisorSource(),
             new DbaDdlRenderer(new MySqlMaintenanceDdl(), new MySqlIndexDdl(), new MySqlRecordingDdl()),
             new MySqlColumnSearch(),
-            new MySqlFinders()),
+            new MySqlFinders(),
+            new MySqlSearch()),
         BifrostDbProvider.Sqlite => new DbaProvider(
             engine,
             SqliteDialect.Instance,
@@ -81,7 +85,8 @@ public static class DbaProviders
             new SqliteAdvisorSource(),
             new DbaDdlRenderer(new SqliteMaintenanceDdl(), new SqliteIndexDdl(), new SqliteRecordingDdl()),
             new SqliteColumnSearch(),
-            new SqliteFinders()),
+            new SqliteFinders(),
+            new SqliteSearch()),
         _ => throw new ArgumentOutOfRangeException(nameof(engine), engine, null),
     };
 }

@@ -24,6 +24,77 @@ public sealed record DbaColumnSearchRequest(
 }
 
 /// <summary>
+/// One term of a whole-database search clause. <paramref name="Field"/> says what it is matched
+/// against: <c>any</c> (an object's name, definition, comment or detail, and row data),
+/// <c>content</c> (row data only), or an object kind (<c>table</c>, <c>column</c>, <c>fk</c> …:
+/// that kind's name or detail). <paramref name="Mode"/> is <c>contains</c>, <c>prefix</c> or <c>exact</c>.
+/// </summary>
+public sealed record DbaSearchAtom(string Field, string Text, string Mode);
+
+/// <summary>Terms of which at least one must match (<c>a OR b</c>); a negated clause must match none of them.</summary>
+public sealed record DbaSearchClause(bool Negated, IReadOnlyList<DbaSearchAtom> AnyOf);
+
+/// <summary>
+/// The whole-database search (the desktop UI's search box, parsed client-side into this form).
+/// Every clause must hold (AND). <see cref="Kinds"/>, <see cref="Schemas"/>, <see cref="Tables"/>
+/// (<c>in:</c>) and <see cref="Types"/> (data type family or type name) narrow the match set, and
+/// their <c>Exclude*</c> twins take from it. <see cref="Content"/> false skips row data.
+/// </summary>
+public sealed record DbaSearchRequest(
+    IReadOnlyList<DbaSearchClause> Clauses,
+    IReadOnlySet<string> Kinds,
+    IReadOnlySet<string> ExcludeKinds,
+    IReadOnlyList<string> Schemas,
+    IReadOnlyList<string> ExcludeSchemas,
+    IReadOnlyList<string> Tables,
+    IReadOnlyList<string> ExcludeTables,
+    IReadOnlyList<string> Types,
+    IReadOnlyList<string> ExcludeTypes,
+    bool Content,
+    bool IncludeHidden,
+    int Limit)
+{
+    /// <summary>The fields a term may target (see <see cref="DbaSearchAtom"/>).</summary>
+    public static readonly IReadOnlyList<string> Fields =
+        ["any", "content", "schema", "table", "view", "column", "index", "constraint", "fk", "procedure", "function", "trigger", "sequence"];
+
+    /// <summary>The object kinds a hit may carry, plus <c>content</c> for row data.</summary>
+    public static readonly IReadOnlyList<string> AllKinds =
+        ["schema", "table", "view", "column", "index", "constraint", "procedure", "function", "trigger", "sequence", "type", "content"];
+
+    public static readonly IReadOnlyList<string> Modes = ["contains", "prefix", "exact"];
+
+    public const int MaxClauses = 16;
+    public const int MaxAtoms = 8;
+    public const int MaxTextLength = 128;
+    public const int MaxScopes = 16;
+    public const int DefaultLimit = 200;
+    public const int MaxLimit = 500;
+
+    /// <summary>
+    /// The largest database (bytes in use, as the Performance pane's space view measures it) whose
+    /// row data the search reads without being asked for a table: 500 MiB. Above it, content is
+    /// searched only in the tables an <c>in:</c> names.
+    /// </summary>
+    public const long ContentSizeLimitBytes = 500L * 1024 * 1024;
+
+    /// <summary>The most rows one table contributes (the statement reads one more, the "more" sentinel).</summary>
+    public const int ContentRowsPerTable = 10;
+
+    /// <summary>The most content hits one search returns; tables after it are not read.</summary>
+    public const int ContentMaxHits = 200;
+
+    /// <summary>The time all content statements of one search may take together.</summary>
+    public static readonly TimeSpan ContentBudget = TimeSpan.FromSeconds(10);
+
+    /// <summary>The command timeout of each content statement, in seconds.</summary>
+    public const int ContentStatementTimeoutSeconds = 5;
+
+    /// <summary>The most catalog rows one inventory query reads (the cap+1 row says the catalog was cut).</summary>
+    public const int InventoryCeiling = 50_000;
+}
+
+/// <summary>
 /// One table's rows as the database holds them beside the same window as the API serves it
 /// (G2). <see cref="Profile"/> null is the profile the Data pane runs under (the default).
 /// </summary>
@@ -92,6 +163,89 @@ public sealed record DbaColumnHit(
     bool IsView);
 
 public sealed record DbaColumnSearchResult(IReadOnlyList<DbaColumnHit> Rows, bool Truncated);
+
+// ---- dba-search ---------------------------------------------------------------------------
+
+/// <summary>
+/// One schema object the search matched. <paramref name="Kind"/> is one of
+/// <see cref="DbaSearchRequest.AllKinds"/> (never <c>content</c>); <paramref name="SubKind"/> refines it
+/// (<c>primary-key</c>, <c>foreign-key</c>, <c>materialized</c>, <c>enum</c> …). <paramref name="Table"/> is the
+/// table a column, index, constraint or trigger belongs to. <paramref name="MatchedIn"/> says where the
+/// terms matched (<c>name</c>, <c>definition</c>, <c>comment</c>, <c>detail</c>, or <c>scope</c> when only
+/// operators selected it), and <paramref name="Snippet"/> is the text around a match outside the name.
+/// <paramref name="Definition"/> is the body or DDL text the catalog gives, cut at 4,000 characters.
+/// </summary>
+public sealed record DbaSearchHit(
+    string Kind,
+    string? SubKind,
+    string Schema,
+    string? Table,
+    string Name,
+    string? DataType,
+    string? Family,
+    string? Detail,
+    string MatchedIn,
+    string? Snippet,
+    string? Definition,
+    bool HiddenInApi,
+    string? GraphQlTable);
+
+/// <summary>A key column of a content hit's row: its DB name, its GraphQL name, and the row's value (exact text past 2^53).</summary>
+public sealed record DbaContentKey(string Column, string GraphQlColumn, object? Value);
+
+/// <summary>
+/// One row whose data matched. <paramref name="Column"/> is the first searched column that matched and
+/// <paramref name="Snippet"/> its value around the match. <paramref name="Key"/> is every key column
+/// (empty when the table has none, and then the row cannot be opened).
+/// </summary>
+public sealed record DbaContentHit(
+    string Schema,
+    string Table,
+    string Column,
+    string Family,
+    string Snippet,
+    string KeyText,
+    IReadOnlyList<DbaContentKey> Key,
+    string? GraphQlTable);
+
+/// <summary>A table the content search read: its hits, whether more rows match, and a note when it could not be read.</summary>
+public sealed record DbaContentTable(string Schema, string Table, int Hits, bool More, string? Note);
+
+/// <summary>
+/// What the content (row data) part of a search did. <paramref name="State"/>: <c>searched</c>,
+/// <c>off</c> (turned off, or the kinds leave it out), <c>no-terms</c> (no term to look for),
+/// <c>too-large</c> (the database is over <paramref name="LimitBytes"/>), <c>size-unknown</c>.
+/// <paramref name="Reason"/> is the sentence to show when it did not run.
+/// </summary>
+public sealed record DbaSearchContent(
+    string State,
+    string? Reason,
+    long? DatabaseBytes,
+    long LimitBytes,
+    int TablesSearched,
+    int TablesTotal,
+    bool TimedOut,
+    bool Truncated,
+    IReadOnlyList<DbaContentHit> Hits,
+    IReadOnlyList<DbaContentTable> Tables);
+
+/// <summary>One facet value and how many matches carry it.</summary>
+public sealed record DbaSearchFacet(string Value, int Count);
+
+/// <summary>Counts over the whole match set (not only the returned page): per kind (with <c>content</c>), schema, table and data-type family.</summary>
+public sealed record DbaSearchFacets(
+    IReadOnlyList<DbaSearchFacet> Kinds,
+    IReadOnlyList<DbaSearchFacet> Schemas,
+    IReadOnlyList<DbaSearchFacet> Tables,
+    IReadOnlyList<DbaSearchFacet> Families);
+
+/// <summary>The search's answer: the first <c>limit</c> object hits of <paramref name="Total"/>, the facets, and the content part.</summary>
+public sealed record DbaSearchResult(
+    IReadOnlyList<DbaSearchHit> Hits,
+    int Total,
+    bool Truncated,
+    DbaSearchFacets Facets,
+    DbaSearchContent Content);
 
 // ---- dba-view-diff ----------------------------------------------------------------------
 

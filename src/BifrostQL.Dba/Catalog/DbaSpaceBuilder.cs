@@ -83,8 +83,8 @@ internal static class DbaSpaceKinds
     /// <summary>The most leaf rows one space call reads; the largest come first (cap+1 sentinel).</summary>
     public const int MaxLeaves = 20_000;
 
-    public static DbaUnavailable Truncated(string feature) => new(
-        DbaReasonCode.NotApplicable,
-        "Showing the largest 20,000 objects; smaller ones are left out of the totals.",
-        null, feature);
+    /// <summary>The note a space tree carries when <see cref="MaxLeaves"/> cut it: its totals are a lower bound.</summary>
+    public const string TruncatedSentence = "Showing the largest 20,000 objects; smaller ones are left out of the totals.";
+
+    public static DbaUnavailable Truncated(string feature) => new(DbaReasonCode.NotApplicable, TruncatedSentence, null, feature);
 }

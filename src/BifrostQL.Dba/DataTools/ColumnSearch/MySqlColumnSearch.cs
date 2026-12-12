@@ -5,7 +5,8 @@ public sealed class MySqlColumnSearch : ColumnSearchCore
 {
     protected override string Select => """
         SELECT c.TABLE_SCHEMA, c.TABLE_NAME, c.COLUMN_NAME, c.DATA_TYPE,
-            c.IS_NULLABLE = 'YES', c.COLUMN_KEY = 'PRI', t.TABLE_TYPE = 'VIEW'
+            c.IS_NULLABLE = 'YES', c.COLUMN_KEY = 'PRI', t.TABLE_TYPE = 'VIEW',
+            NULLIF(c.COLUMN_COMMENT, '')
         FROM information_schema.COLUMNS c
         JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME
         """;

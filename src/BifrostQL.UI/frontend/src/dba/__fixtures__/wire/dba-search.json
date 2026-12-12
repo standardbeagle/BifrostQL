@@ -1,0 +1,146 @@
+{
+  "status": "partial",
+  "data": {
+    "hits": [
+      {
+        "kind": "table",
+        "subKind": null,
+        "schema": "dbo",
+        "table": null,
+        "name": "customers",
+        "dataType": null,
+        "family": null,
+        "detail": null,
+        "matchedIn": "name",
+        "snippet": null,
+        "definition": null,
+        "hiddenInApi": false,
+        "graphQlTable": "customers"
+      },
+      {
+        "kind": "column",
+        "subKind": "key",
+        "schema": "dbo",
+        "table": "customers",
+        "name": "customer_id",
+        "dataType": "int",
+        "family": "number",
+        "detail": "int",
+        "matchedIn": "name",
+        "snippet": null,
+        "definition": null,
+        "hiddenInApi": false,
+        "graphQlTable": "customers"
+      },
+      {
+        "kind": "procedure",
+        "subKind": null,
+        "schema": "dbo",
+        "table": null,
+        "name": "refresh_totals",
+        "dataType": null,
+        "family": null,
+        "detail": null,
+        "matchedIn": "definition",
+        "snippet": "\u2026UPDATE customers SET total = \u2026",
+        "definition": "CREATE PROCEDURE refresh_totals AS UPDATE customers SET total = 0",
+        "hiddenInApi": false,
+        "graphQlTable": null
+      }
+    ],
+    "total": 41,
+    "truncated": true,
+    "facets": {
+      "kinds": [
+        {
+          "value": "column",
+          "count": 30
+        },
+        {
+          "value": "content",
+          "count": 2
+        },
+        {
+          "value": "table",
+          "count": 1
+        }
+      ],
+      "schemas": [
+        {
+          "value": "dbo",
+          "count": 43
+        }
+      ],
+      "tables": [
+        {
+          "value": "dbo.customers",
+          "count": 12
+        }
+      ],
+      "families": [
+        {
+          "value": "number",
+          "count": 20
+        }
+      ]
+    },
+    "content": {
+      "state": "searched",
+      "reason": null,
+      "databaseBytes": 52428800,
+      "limitBytes": 524288000,
+      "tablesSearched": 7,
+      "tablesTotal": 9,
+      "timedOut": true,
+      "truncated": false,
+      "hits": [
+        {
+          "schema": "dbo",
+          "table": "order_lines",
+          "column": "note",
+          "family": "text",
+          "snippet": "ships to customers in Oslo",
+          "keyText": "9007199254740993, 2",
+          "key": [
+            {
+              "column": "order_id",
+              "graphQlColumn": "orderId",
+              "value": "9007199254740993"
+            },
+            {
+              "column": "line",
+              "graphQlColumn": "line",
+              "value": 2
+            }
+          ],
+          "graphQlTable": "orderLines"
+        }
+      ],
+      "tables": [
+        {
+          "schema": "dbo",
+          "table": "order_lines",
+          "hits": 1,
+          "more": true,
+          "note": null
+        },
+        {
+          "schema": "dbo",
+          "table": "audit",
+          "hits": 0,
+          "more": false,
+          "note": "This table did not answer in time; its rows were not searched."
+        }
+      ]
+    }
+  },
+  "unavailable": null,
+  "partial": [
+    {
+      "code": "notApplicable",
+      "sentence": "Check constraints are not listed: the database refused to read them.",
+      "remedy": null,
+      "feature": "search"
+    }
+  ]
+}

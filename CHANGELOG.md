@@ -14,7 +14,8 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
-| v0.4.46 | 2026-12-11 | pending |
+| v0.4.47 | 2026-12-11 | pending |
+| v0.4.46 | 2026-12-11 | 0.4.982 |
 | v0.4.45 | 2026-12-11 | 0.4.974 |
 | v0.4.44 | 2026-12-10 | 0.4.935 |
 | v0.4.43 | 2026-12-06 | 0.4.919 |
@@ -87,9 +88,18 @@ apply each breaking or behaviour-change step on the way.
 
 - **Desktop UI SQL console and query builder: exact numbers arrive as text.** The bridge results (`exec-sql`, `build-and-exec`) now send every `decimal`/`numeric`/`money` cell, and any integer past ±(2^53 − 1) (a `bigint`, an unsigned `bigint`), as its exact decimal text, the way the GraphQL `BigInt` and `Decimal` scalars write them. A NaN or infinity in a float column is sent as `"NaN"`, `"Infinity"` or `"-Infinity"`. The console's **Export JSON** therefore writes those cells as JSON strings (`"1234567890123456.78"`) where it wrote a rounded number, and a script reading `/_bridge/exec-sql` (the E2E helper `sqlRows`) sees the same strings. Integers a double holds exactly stay JSON numbers.
 
+## 0.4.47 — 2026-12-11 (connector token refresh and cache security fixes)
+
+Tag `v0.4.47` · NuGet pending.
+
+### Fixed
+
+- **The HTTP sink never stores a refreshed token on a connection that was disconnected or connected again during the refresh.** An OAuth refresh wrote the new tokens to the row by its id alone. A disconnect that landed while the provider answered (it revokes the old refresh token and clears every secret) was overwritten, leaving a live, never-revoked token on a `disconnected` row that later events went on using as that person; a reconnect in that window had its new account's tokens replaced by the old one's. The write is now made only while the row still holds the refresh token the refresh started from. Otherwise the new token is discarded and the request goes out with the token the row holds now, or, after a disconnect, is not sent (401 to the result function). Two deliveries refreshing the same connection at once now share the token the first one stored. The token discarded on a lost race is not revoked at the provider (the sink has no revoke endpoint); it lapses at its expiry.
+- **A client-credentials token cached for a connection is not reused once its credentials are gone.** The sink served a cached token for up to its lifetime after a disconnect cleared the connection's `api_key`/`api_secret`, and after a reconnect with other credentials. The credentials are now read before the cache, and the cache is keyed by a digest of them.
+
 ## 0.4.46 — 2026-12-11 (citext[] and enum-array writes, native enums, desktop UI bug hunt, acronym labels)
 
-Tag `v0.4.46` · NuGet pending.
+Tag `v0.4.46` · NuGet 0.4.982.
 
 ### Breaking
 

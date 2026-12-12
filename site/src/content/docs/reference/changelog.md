@@ -23,8 +23,6 @@ their fixes are in the full changelog.
 
 ## Unreleased
 
-On `main` after v0.4.46; not yet on NuGet.
-
 ### Added
 
 - **Pivot: the payload names its NULL column.** `<table>Pivot` returns `nullColumn` beside `columns`: the label (`"_null_"`) that stands for SQL NULL when a NULL pivot value is in scope, else `null`. A text value `"_null_"` was indistinguishable from NULL by its label alone. The field is additive; a client that ignores it is unchanged.
@@ -46,14 +44,29 @@ On `main` after v0.4.46; not yet on NuGet.
 - **Desktop UI: the query builder and form builder fit a 375 px window.** The query builder's **Add** buttons and the form builder's field order arrows sat past the pane's right edge, beside a fixed-width table list or field editor, where no pointer could reach them. Below 640 px (the width at which the pane buttons become one select) a pane's side-by-side columns now stack: the table list above the design canvas, the field editor above the preview.
 - **Desktop UI: a number box refuses what it cannot use instead of replacing it.** The query builder's **Row limit** turned `0` into no limit, so **Run** widened the query to the server's cap, and rounded `1.5` down to 1; the ER diagram's **N-hop** box took `-1` and hid every neighbour of the chosen table. Each whole-number box (also the SSH port and the DBA recording thresholds) now says what it accepts (`Row limit must be a whole number of at least 1, or blank.`) and keeps its last valid value, which it shows again when you leave the box.
 - **Desktop UI: counts read "1 outlier", not "1 outliers".** The Data issues profile, the plan view's estimated rows, the query builder's row count (`row(s)`), and the DBA pane's statement, session, page and object counts are worded singular or plural through one formatter.
+- **SQL console: big integers, decimals and non-finite floats show and export exactly (A-01, A-03, A-13).** `9007199254740993` showed and exported as `…992`, and a MySQL `decimal(18,2)` `1234567890123456.78` as `…456.80` (CSV `…456.8`): the webview parsed the bridge's JSON numbers as doubles. A PostgreSQL `'NaN'::float8` or `'infinity'::float8` failed the whole statement with `Bridge request "exec-sql" failed`, because the bridge's serializer refused the value; both bridge transports now write the `WireJson` spellings. CSV keeps `-Infinity` as written (it got a formula-guard apostrophe).
+- **SQL console: Export JSON keeps every column of a repeated name (A-02).** `select 1 as n, 2 as n` exported `{"n": 2}`; a later column with a name already used is keyed `n_2`, `n_3`, … (the first suffix no other column uses), and the shared `buildJson` does the same for every export.
+- **SQL console and query builder: a result with columns and no rows exports (A-16).** Export CSV writes the header row and Export JSON `[]`; both were disabled.
+- **SQL console: each result block's export buttons say which statement they export (A-18).** With two statements, every button was named "Export CSV"; they read **Export CSV, Statement 2**, and the results region **Statement 2 results, 1 row**.
+- **SQL console: History shows the end of a long statement (A-21).** Options kept the first 79 characters, so statements that differ only at the end read the same; a long one now shows its start and its end around an ellipsis, with the whole statement as its title.
+- **SQL console: counts read "1 row" (A-24).** Every summary read "1 row(s)"; summaries, affected counts and the "later statements were not run" notice now use the singular for one.
 
 ### Changed
 
 - **Desktop UI SQL console and query builder: exact numbers arrive as text.** `decimal`/`numeric`/`money` cells and integers past ±(2^53 − 1) are sent as their exact decimal text, and a float NaN or infinity as `"NaN"`, `"Infinity"` or `"-Infinity"`, so the grid and both exports keep the database's value (`9007199254740993` had read `…992`, `1234567890123456.78` `…456.80`, and a PostgreSQL `'NaN'::float8` failed the statement). **Export JSON** now writes those cells as strings, and keys a repeated column name `n_2`, `n_3`, … instead of dropping a value. A header-only result exports too.
 
+## 0.4.47 — 2026-12-11 (connector token refresh and cache security fixes)
+
+Tag `v0.4.47` · NuGet pending.
+
+### Fixed
+
+- **The HTTP sink never stores a refreshed token on a connection that was disconnected or connected again during the refresh.** An OAuth refresh wrote the new tokens to the row by its id alone. A disconnect that landed while the provider answered (it revokes the old refresh token and clears every secret) was overwritten, leaving a live, never-revoked token on a `disconnected` row that later events went on using as that person; a reconnect in that window had its new account's tokens replaced by the old one's. The write is now made only while the row still holds the refresh token the refresh started from. Otherwise the new token is discarded and the request goes out with the token the row holds now, or, after a disconnect, is not sent (401 to the result function). Two deliveries refreshing the same connection at once now share the token the first one stored. The token discarded on a lost race is not revoked at the provider (the sink has no revoke endpoint); it lapses at its expiry.
+- **A client-credentials token cached for a connection is not reused once its credentials are gone.** The sink served a cached token for up to its lifetime after a disconnect cleared the connection's `api_key`/`api_secret`, and after a reconnect with other credentials. The credentials are now read before the cache, and the cache is keyed by a digest of them.
+
 ## 0.4.46 — 2026-12-11 (citext[] and enum-array writes, native enums, desktop UI bug hunt, acronym labels)
 
-Tag `v0.4.46` · NuGet pending.
+Tag `v0.4.46` · NuGet 0.4.982.
 
 ### Breaking
 

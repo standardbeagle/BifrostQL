@@ -83,7 +83,7 @@
 		<!-- Official Anthropic C# SDK — the chat completion service's only LLM
 		     dependency; wrapped behind IChatCompletionService so nothing else in
 		     Core touches the wire types. -->
-		<PackageReference Include="Anthropic" Version="13.17.0" />
+		<PackageReference Include="Anthropic" Version="13.20.0" />
 		<!-- Explicit transitive pin (net9 only; net10/11 use the in-box System.Text.Json).
 		     Anthropic, through Microsoft.Extensions.AI.Abstractions, floors System.Text.Json
 		     at 10.0.6, which GHSA-jhxf-6qff-p2jg covers ([10.0.0, 10.0.15]). Even the newest

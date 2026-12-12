@@ -276,7 +276,7 @@ for (const theme of ['dark', 'light'] as const) {
         await editor.click();
         await page.keyboard.type('SELECT title FROM posts LIMIT 3');
         await page.getByRole('button', { name: /^Run/ }).click();
-        await expect(page.getByText(/\d+ row\(s\)/)).toBeVisible({ timeout: 20_000 });
+        await expect(page.locator('.sql-console').getByText(/\b\d+ rows?\b/)).toBeVisible({ timeout: 20_000 });
         await expectNoSeriousViolations(page, 'sql console');
       });
 

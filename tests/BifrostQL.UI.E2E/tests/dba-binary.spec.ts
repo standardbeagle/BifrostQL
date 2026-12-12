@@ -23,7 +23,7 @@ async function runSql(page: Page, sql: string): Promise<void> {
   await page.keyboard.press('Control+A');
   await page.keyboard.type(sql);
   await page.getByRole('button', { name: /^Run/ }).click();
-  await expect(page.locator('.sql-console').getByText(/\d+ row\(s\)/)).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('.sql-console').getByText(/\b\d+ rows?\b/)).toBeVisible({ timeout: 20_000 });
 }
 
 test('a truncated JPEG explains itself, and Hex view shows its bytes', async ({ page }) => {

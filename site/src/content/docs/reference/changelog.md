@@ -21,6 +21,21 @@ migration step on the way. A host on NuGet `0.4.709` (`v0.4.22`) reads every sec
 to Unreleased. Releases with no section here (0.4.23, 0.4.26, 0.4.27) made no breaking change;
 their fixes are in the full changelog.
 
+## Unreleased
+
+On `main` after v0.4.46; not yet on NuGet.
+
+### Added
+
+- **Pivot: the payload names its NULL column.** `<table>Pivot` returns `nullColumn` beside `columns`: the label (`"_null_"`) that stands for SQL NULL when a NULL pivot value is in scope, else `null`. A text value `"_null_"` was indistinguishable from NULL by its label alone. The field is additive; a client that ignores it is unchanged.
+
+### Fixed
+
+- **Desktop UI: NULL, the empty string and marker-like text stay apart in Charts, Pivot, Reports and dashboard slicers (A-09, A-10, A-11).** Every analysis pane names, identifies and drills a group through one rule: NULL reads **(null)**, the empty string **(empty)**, and a text that reads like either (or like `NULL`, `(blank)` or only spaces) is quoted, such as **'NULL'**. A pivot's NULL and empty row keys were two nameless rows, and its NULL column read `_null_` and drilled to rows holding that text; a chart's empty category drew a blank tick and its **Show rows** opened every row of the table; a text `(null)` category drilled to the NULL rows; a report's NULL and empty groups shared one subtotal. **Show rows** names say "no value (NULL)", "empty string" and "the text 'NULL'". The Pivot pane's empty column, which read "(empty string)", now reads "(empty)", as the other panes do.
+- **Data grid: equality with the empty string is a filter.** A column filter `_eq ""` (or `_neq ""`) on a text column, which a chart or pivot drill on the empty group sends in the `cf` link, was dropped as an unset bound, so the grid showed every row. It now filters to the rows that hold the empty string. An empty bound on any other operator or a non-text column is still ignored.
+- **Desktop UI: an unsaved dashboard, chart, pivot or report is not dropped silently (A-20).** **New dashboard**, opening a saved dashboard, **New chart**, **Open saved chart**, **Open saved pivot**, a chart or pivot handed in by the Assistant, **New report** and picking a saved report asked nothing and replaced a design with unsaved changes. They now ask "Discard unsaved changes?" first, and Cancel keeps the work. The unsaved design is also listed when Disconnect asks about unsaved work. A slicer's chosen value is not counted as a change.
+- **Desktop UI: the Dashboards and Reports editors fit a narrow window (A-22, A-23).** Below 640 px the saved list sits above the editor instead of beside it, so the dashboard Name field and the report Table and Group by selectors no longer run past a 375 px window behind a sideways scrollbar. Long saved names wrap.
+
 ## 0.4.46 — 2026-12-11 (citext[] and enum-array writes, native enums, desktop UI bug hunt, acronym labels)
 
 Tag `v0.4.46` · NuGet pending.

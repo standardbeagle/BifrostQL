@@ -75,6 +75,9 @@ export default defineConfig({
     // and jsdom's window.localStorage is not copied over an existing global.
     execArgv: ['--no-experimental-webstorage'],
     setupFiles: ['./src/test-setup.ts'],
+    // Builds the workspace packages the app imports when one is missing or older
+    // than its sources: `vitest run` resolves them to their dist/.
+    globalSetup: ['./vitest.global-setup.ts'],
     // Vitest replaces every CSS import with '' unless it matches here. Let only
     // explicit `?raw` CSS imports through, so a test can read a stylesheet's text
     // (EditorHeader.test.tsx) while App's plain `import './app.css'` stays stripped.

@@ -62,6 +62,9 @@
 		<!-- ChatErrorSanitizationTests drive the real Anthropic tool loop through the chat
 		     middleware, faking only the SDK's IMessageService (the internal test seam). -->
 		<InternalsVisibleTo Include="BifrostQL.Server.Test" />
+		<!-- The desktop's profile-apply race facts park a request in ProfileModelCache's
+		     OnResolved test hook while the real Apply runs. -->
+		<InternalsVisibleTo Include="BifrostQL.UI.Tests" />
 		<!-- Server wires the CDC NATS sink, whose INatsPublisher seam + sink ctor
 		     are internal (broker-free testability) — the DI factory in
 		     BifrostServiceRegistrar constructs them. -->

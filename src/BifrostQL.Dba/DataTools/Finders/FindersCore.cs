@@ -84,7 +84,7 @@ public abstract class FindersCore : IDbaDataFinders
                         }
                         var parts = new object?[keys];
                         for (var i = 0; i < keys; i++)
-                            parts[i] = DataValues.ToWire(reader.GetValue(i));
+                            parts[i] = DataValues.ToWire(DbCell.Read(reader, i));
                         values.Add(new DbaOrphanValue(parts, DataValues.ToLong(reader.GetValue(keys))));
                     }
                 }
@@ -143,7 +143,7 @@ public abstract class FindersCore : IDbaDataFinders
                     }
                     var values = new object?[columns.Count];
                     for (var i = 0; i < columns.Count; i++)
-                        values[i] = reader.GetValue(i);
+                        values[i] = DbCell.Read(reader, i);
                     groups.Add((values, DataValues.ToLong(reader.GetValue(columns.Count))));
                 }
             }
@@ -354,7 +354,7 @@ public abstract class FindersCore : IDbaDataFinders
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         var values = new object?[reader.FieldCount];
         if (await reader.ReadAsync(ct))
-            reader.GetValues(values!);
+            DbCell.ReadRow(reader, values);
         return values;
     }
 
@@ -364,7 +364,9 @@ public abstract class FindersCore : IDbaDataFinders
         if (offset > int.MaxValue)
             return null;
         await using var cmd = session.Command(conn, FinderSql.NthValue(Dialect, src, c, offset));
-        return DataValues.ToDouble(await cmd.ExecuteScalarAsync(ct));
+        // Not ExecuteScalar: its GetValue throws on a numeric wider than a decimal.
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? DataValues.ToDouble(DbCell.Read(reader, 0)) : null;
     }
 
     private async Task<IReadOnlyList<long>> HistogramAsync(DbaSession session, DbConnection conn, string src, string c, double min, double max, CancellationToken ct)
@@ -392,7 +394,7 @@ public abstract class FindersCore : IDbaDataFinders
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         var top = new List<DbaTopValue>();
         while (await reader.ReadAsync(ct))
-            top.Add(new DbaTopValue(DataValues.ToWire(reader.GetValue(0)), DataValues.ToLong(reader.GetValue(1))));
+            top.Add(new DbaTopValue(DataValues.ToWire(DbCell.Read(reader, 0)), DataValues.ToLong(reader.GetValue(1))));
         return top;
     }
 }

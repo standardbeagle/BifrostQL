@@ -56,7 +56,7 @@ public sealed class ViewDiffService
                 }
                 var values = new object?[columns.Count];
                 for (var i = 0; i < columns.Count; i++)
-                    values[i] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+                    values[i] = reader.IsDBNull(i) ? null : DbCell.Read(reader, i);
                 rawRows.Add(values);
             }
         }

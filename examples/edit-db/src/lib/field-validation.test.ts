@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { validateRow } from '@bifrostql/react';
-import { validateFieldValue, validateRowValues, columnRules, labelFieldMessage, fieldDisplayMessages } from './field-validation';
+import { validateFieldValue, validateRowValues, columnRules, labelFieldMessage, fieldDisplayMessages, columnTextLength, browserLengthBounds } from './field-validation';
 import type { Column } from '../types/schema';
 
 function col(overrides: Partial<Column>): Column {
@@ -142,5 +142,37 @@ describe('labelFieldMessage / fieldDisplayMessages (R2-01)', () => {
     it('shows each message once', () => {
         expect(fieldDisplayMessages('name', 'Name', ['name is required.', 'name is required.', undefined]))
             .toEqual(['Name is required.']);
+    });
+});
+
+// A-14: MySQL's VARCHAR(10) Course Code refused 'TooLong🌻🌻🌻' (ten characters)
+// with a 13/10 counter and "must be at most 10 characters".
+describe('length in the column unit', () => {
+    const value = 'TooLong🌻🌻🌻';
+    const code = (lengthUnit: Column['lengthUnit']) => col({ name: 'course_code', maxLength: 10, lengthUnit });
+
+    it('accepts ten characters on a code-point column, as MySQL stores them', () => {
+        expect(validateFieldValue(code('codePoints'), value, true)).toBeUndefined();
+        expect(validateRowValues([code('codePoints')], { course_code: value })).toEqual([]);
+        expect(validateFieldValue(code('codePoints'), `${value}!`, true)).toBe('course_code must be at most 10 characters.');
+    });
+
+    it('still refuses them on a SQL Server nvarchar(10), which counts UTF-16 units', () => {
+        expect(validateFieldValue(code('utf16CodeUnits'), value, true)).toBe('course_code must be at most 10 characters.');
+    });
+
+    it('counts the counter in the same unit as the refusal', () => {
+        expect(columnTextLength(code('codePoints'), value)).toBe(10);
+        expect(columnTextLength(code('utf16CodeUnits'), value)).toBe(13);
+        expect(columnTextLength(code('utf8Bytes'), value)).toBe(19);
+        expect(columnTextLength(code(undefined), value)).toBe(13);
+    });
+
+    it("keeps only the input bounds the browser's UTF-16 count cannot get wrong", () => {
+        const bounds = (lengthUnit: Column['lengthUnit']) => browserLengthBounds({ minLength: 2, maxLength: 10, lengthUnit });
+        expect(bounds('codePoints')).toEqual({ minLength: 2, maxLength: undefined });
+        expect(bounds('utf16CodeUnits')).toEqual({ minLength: 2, maxLength: 10 });
+        expect(bounds('utf8Bytes')).toEqual({ minLength: undefined, maxLength: 10 });
+        expect(bounds(undefined)).toEqual({ minLength: 2, maxLength: 10 });
     });
 });

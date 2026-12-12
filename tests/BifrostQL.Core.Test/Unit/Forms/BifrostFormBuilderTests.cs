@@ -983,6 +983,24 @@ public class BifrostFormBuilderTests
         Assert.Contains("maxlength=\"50\"", nameSection);
     }
 
+    // A-14's sibling: the browser's maxlength counts UTF-16 units, so on a MySQL, PostgreSQL or
+    // SQLite column (code points) maxlength="10" stopped 'TooLong🌻🌻🌻', which the column holds.
+    [Theory]
+    [InlineData(TextLengthUnit.CodePoints, true, false)]
+    [InlineData(TextLengthUnit.Utf16CodeUnits, true, true)]
+    [InlineData(TextLengthUnit.Utf8Bytes, false, true)]
+    public void GenerateForm_EmitsOnlyTheLengthBoundsTheBrowserCountsSafely(TextLengthUnit unit, bool minLength, bool maxLength)
+    {
+        var metadataConfig = new FormsMetadataConfiguration()
+            .ConfigureColumn("Users", "Name", col => { col.MinLength = 2; col.MaxLength = 10; });
+        var builder = new BifrostFormBuilder(CreateSimpleModel(unit), metadataConfiguration: metadataConfig);
+
+        var nameSection = ExtractFormGroup(builder.GenerateForm("Users", FormMode.Insert), "Name");
+
+        Assert.Equal(minLength, nameSection.Contains("minlength=\"2\""));
+        Assert.Equal(maxLength, nameSection.Contains("maxlength=\"10\""));
+    }
+
     [Fact]
     public void GenerateForm_WithMetadata_AddsTitleWithPattern()
     {
@@ -1095,13 +1113,14 @@ public class BifrostFormBuilderTests
 
     #region Helper Methods
 
-    private static IDbModel CreateSimpleModel()
+    // SQL Server's nvarchar counts UTF-16 code units, as the browser's maxlength does.
+    private static IDbModel CreateSimpleModel(TextLengthUnit textLengthUnit = TextLengthUnit.Utf16CodeUnits)
     {
         return DbModelTestFixture.Create()
             .WithTable("Users", t => t
                 .WithColumn("Id", "int", isPrimaryKey: true)
-                .WithColumn("Name", "nvarchar")
-                .WithColumn("Email", "nvarchar"))
+                .WithColumn("Name", "nvarchar", textLengthUnit: textLengthUnit)
+                .WithColumn("Email", "nvarchar", textLengthUnit: textLengthUnit))
             .Build();
     }
 
@@ -1140,7 +1159,7 @@ public class BifrostFormBuilderTests
             ["Description"] = new ColumnDto
             {
                 ColumnName = "Description", GraphQlName = "description", NormalizedName = "Description",
-                DataType = "ntext", IsNullable = true
+                DataType = "ntext", IsNullable = true, TextLengthUnit = TextLengthUnit.Utf16CodeUnits
             },
             ["Price"] = new ColumnDto
             {

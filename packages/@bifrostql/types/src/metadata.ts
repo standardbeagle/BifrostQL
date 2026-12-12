@@ -186,6 +186,13 @@ export interface DbSchemaColumn extends DbSchemaColumnProjection {
   required: boolean;
   maxLength: number | null;
   minLength: number | null;
+  /**
+   * What `maxLength` and `minLength` count, as the database enforces the
+   * column's length: `codePoints` (MySQL, PostgreSQL, SQLite), `utf16CodeUnits`
+   * (SQL Server `nvarchar`, where an emoji counts two) or `utf8Bytes` (SQL
+   * Server `varchar` under a UTF-8 collation).
+   */
+  lengthUnit: 'codePoints' | 'utf16CodeUnits' | 'utf8Bytes';
   /** Numeric (`"0.01"`) or ISO date lower bound, as a string. */
   min: string | null;
   /** Numeric or ISO date upper bound, as a string. */

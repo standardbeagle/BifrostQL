@@ -280,7 +280,7 @@ namespace BifrostQL.Core.Forms
             sb.Append($"<label for=\"{Encode(columnId)}\">{Encode(FormatLabel(column.ColumnName))}</label>");
             sb.Append($"<textarea id=\"{Encode(columnId)}\" name=\"{Encode(column.ColumnName)}\" rows=\"5\"");
             AppendConstraintAttributes(sb, column, metadata);
-            AppendMetadataAttributes(sb, metadata);
+            AppendMetadataAttributes(sb, column, metadata);
             if (hasError)
                 sb.Append($" aria-invalid=\"true\" aria-describedby=\"{Encode(columnId)}-error\"");
             sb.Append('>');
@@ -298,7 +298,7 @@ namespace BifrostQL.Core.Forms
             if (metadata?.Step == null)
                 TypeMapper.AppendTypeAttributes(sb, column.EffectiveDataType);
             AppendConstraintAttributes(sb, column, metadata);
-            AppendMetadataAttributes(sb, metadata);
+            AppendMetadataAttributes(sb, column, metadata);
             if (value != null)
                 sb.Append($" value=\"{Encode(value)}\"");
             if (hasError)
@@ -419,7 +419,7 @@ namespace BifrostQL.Core.Forms
                 && column.GetMetadataValue(MetadataKeys.AutoPopulate.Marker) == null;
         }
 
-        private static void AppendMetadataAttributes(StringBuilder sb, ColumnMetadata? metadata)
+        private static void AppendMetadataAttributes(StringBuilder sb, ColumnDto column, ColumnMetadata? metadata)
         {
             if (metadata == null) return;
 
@@ -443,9 +443,15 @@ namespace BifrostQL.Core.Forms
                 sb.Append(" max=\"").Append(Encode(metadata.MaxDate)).Append('"');
             if (metadata.Step.HasValue)
                 sb.Append(" step=\"").Append(metadata.Step.Value.ToString(CultureInfo.InvariantCulture)).Append('"');
-            if (metadata.MinLength.HasValue)
+            // The browser's minlength and maxlength count UTF-16 code units. Each is emitted only
+            // where the browser can never refuse a value the column's own unit accepts
+            // (TextLength.Measure): code points never exceed UTF-16 units, which never exceed
+            // UTF-8 bytes. So a code-point column (MySQL, PostgreSQL, SQLite) leaves maxlength to
+            // server validation (ten characters with an emoji among them are thirteen units), and
+            // a UTF-8 byte column leaves minlength to it.
+            if (metadata.MinLength.HasValue && column.TextLengthUnit != TextLengthUnit.Utf8Bytes)
                 sb.Append(" minlength=\"").Append(metadata.MinLength.Value).Append('"');
-            if (metadata.MaxLength.HasValue)
+            if (metadata.MaxLength.HasValue && column.TextLengthUnit != TextLengthUnit.CodePoints)
                 sb.Append(" maxlength=\"").Append(metadata.MaxLength.Value).Append('"');
         }
 

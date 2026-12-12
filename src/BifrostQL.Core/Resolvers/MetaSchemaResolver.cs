@@ -192,6 +192,7 @@ namespace BifrostQL.Core.Resolvers
                                     supportsDateGrain = Schema.AggregateSurface.SupportsDateGrain(c, _dbModel.Dialect),
                                     maxLength = rules.MaxLength,
                                     minLength = rules.MinLength,
+                                    lengthUnit = TextLength.WireName(rules.LengthUnit),
                                     min = effectiveMin,
                                     max = effectiveMax,
                                     step = rules.Step,

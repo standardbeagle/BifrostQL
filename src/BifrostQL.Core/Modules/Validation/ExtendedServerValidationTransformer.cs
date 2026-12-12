@@ -237,10 +237,13 @@ public sealed class ExtendedServerValidationTransformer : IMutationTransformer, 
         if (text == null)
             return;
 
-        if (rules.MinLength is { } minLength && text.Length < minLength)
+        // Counted in the column's own unit: MySQL's VARCHAR(10) holds ten characters however many
+        // UTF-16 units they take, SQL Server's nvarchar(10) ten UTF-16 units.
+        var length = TextLength.Measure(text, rules.LengthUnit);
+        if (rules.MinLength is { } minLength && length < minLength)
             errors.Add($"{column.GraphQlName} must be at least {minLength} characters.");
 
-        if (rules.MaxLength is { } maxLength && text.Length > maxLength)
+        if (rules.MaxLength is { } maxLength && length > maxLength)
             errors.Add($"{column.GraphQlName} must be at most {maxLength} characters.");
     }
 

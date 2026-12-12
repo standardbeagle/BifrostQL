@@ -38,6 +38,15 @@ export interface ColumnRules {
   required?: boolean | null;
   minLength?: number | null;
   maxLength?: number | null;
+  /**
+   * What `minLength` and `maxLength` count, as the database enforces the
+   * column's length (`_dbSchema`'s `lengthUnit`): `codePoints` (MySQL,
+   * PostgreSQL, SQLite), `utf16CodeUnits` (SQL Server `nvarchar`, where an
+   * emoji counts two) or `utf8Bytes` (SQL Server `varchar` under a UTF-8
+   * collation). Absent, lengths count UTF-16 code units, as servers before
+   * `lengthUnit` did. See {@link textLength}.
+   */
+  lengthUnit?: TextLengthUnit | (string & {}) | null;
   /** Numeric (`"0.01"`) or ISO date (`"2020-01-01"`) lower bound. */
   min?: string | null;
   /** Numeric or ISO date upper bound. */
@@ -56,6 +65,32 @@ export interface ColumnRules {
   enumValues?: readonly string[] | null;
   /** `email` or `url`. */
   inputType?: string | null;
+}
+
+/** What a column's declared length counts. See {@link ColumnRules.lengthUnit}. */
+export type TextLengthUnit = 'codePoints' | 'utf16CodeUnits' | 'utf8Bytes';
+
+const utf8 = new TextEncoder();
+
+/**
+ * The length of `text` in a column's length unit, as the server's validator
+ * and the database measure it: code points (a surrogate pair counts one),
+ * UTF-16 code units (`text.length`) or UTF-8 bytes. An unknown or absent unit
+ * counts UTF-16 code units. Use it for a character counter beside an input,
+ * so the counter and the refusal agree.
+ */
+export function textLength(
+  text: string,
+  unit: TextLengthUnit | (string & {}) | null | undefined,
+): number {
+  if (unit === 'codePoints') {
+    let count = 0;
+    // for...of walks code points; a lone surrogate counts one, as on the server.
+    for (const _ of text) count++;
+    return count;
+  }
+  if (unit === 'utf8Bytes') return utf8.encode(text).length;
+  return text.length;
 }
 
 /** A table's validation rules: its `_dbSchema` entry, or any object of the same shape. */
@@ -94,7 +129,7 @@ export interface FieldValidationError {
  * build a {@link TableRules} yourself; `usePolicy(table).rules` already does.
  */
 export const COLUMN_RULE_FIELDS =
-  'graphQlName paramType dbType required minLength maxLength min max step pattern patternMessage precision scale enumValues inputType';
+  'graphQlName paramType dbType required minLength maxLength lengthUnit min max step pattern patternMessage precision scale enumValues inputType';
 
 const DECLARED: ValidationErrorCode = 'BIFROST_EXECUTION_ERROR';
 const TYPE_DERIVED: ValidationErrorCode = 'INVALID_VALUE';
@@ -197,12 +232,15 @@ function checkColumn(
     return errors;
   }
 
-  // Length: the server measures the value's string form, whatever its type.
+  // Length: the server measures the value's string form, whatever its type,
+  // in the column's own unit (MySQL's VARCHAR(10) holds ten characters even
+  // when they take thirteen UTF-16 units).
   if (text !== undefined) {
-    if (isPositive(column.minLength) && text.length < column.minLength) {
+    const length = textLength(text, column.lengthUnit);
+    if (isPositive(column.minLength) && length < column.minLength) {
       declared(`${field} must be at least ${column.minLength} characters.`);
     }
-    if (isPositive(column.maxLength) && text.length > column.maxLength) {
+    if (isPositive(column.maxLength) && length > column.maxLength) {
       declared(`${field} must be at most ${column.maxLength} characters.`);
     }
   }
@@ -371,6 +409,22 @@ const INTEGER_RANGES: Record<string, { min: number; max: number }> = {
 };
 const BIGINT_MIN = -(2n ** 63n);
 const BIGINT_MAX = 2n ** 63n - 1n;
+
+/**
+ * The whole numbers a column's GraphQL integer scalar (`Int`, `Short`, `Byte`,
+ * `BigInt`, with or without `!`) accepts, or `undefined` for any other scalar.
+ * A value outside it is refused by the server before the database sees it:
+ * as a write's validation error, or, as a query variable, as a GraphQL
+ * conversion error. Check typed key text against it first (`Go to record`).
+ */
+export function integerRange(
+  paramType: string | null | undefined,
+): { min: bigint; max: bigint } | undefined {
+  const scalar = baseScalar(paramType);
+  if (scalar === 'BigInt') return { min: BIGINT_MIN, max: BIGINT_MAX };
+  const range = INTEGER_RANGES[scalar];
+  return range ? { min: BigInt(range.min), max: BigInt(range.max) } : undefined;
+}
 const FRACTIONAL_SCALARS = new Set(['Float', 'Decimal']);
 
 function checkTypeDerived(

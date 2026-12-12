@@ -5,7 +5,7 @@
 
 import type { Table, Column, Join, SchemaContextValue, TableIndex } from '../types/schema';
 import type { ColumnFiltersState } from '@tanstack/react-table';
-import { buildFilterInput, tableFilterTypeName as reactTableFilterTypeName, type AdvancedFilter } from '@bifrostql/react';
+import { buildFilterInput, integerRange, tableFilterTypeName as reactTableFilterTypeName, type AdvancedFilter } from '@bifrostql/react';
 import { rowIdOf, buildPkEqFilter, pkEqDeclaration, parsePkRoute, decodePkPart, type PkEqFilterResult, type PkFilter } from './row-id';
 import { coerceForGql, gqlTypeOf } from './fk';
 import { resolveChildJoin, childFieldName } from './polymorphic';
@@ -339,7 +339,19 @@ const INVALID_FILTER_VALUE = Symbol('invalid filter value');
  */
 function coerceFilterValue(value: unknown, gqlType: string, column: string, errors: string[]): unknown {
     try {
-        return coerceForGql(value, gqlType);
+        const coerced = coerceForGql(value, gqlType);
+        // A whole number past the scalar's range (99999 on a smallint `Short`) is
+        // refused by the server as the `$filter` variable, failing the whole grid
+        // query with a conversion error that names GraphQL internals.
+        const range = integerRange(gqlType);
+        const text = typeof coerced === 'number' || typeof coerced === 'string' ? String(coerced) : '';
+        if (range && /^[+-]?\d+$/.test(text)) {
+            const whole = BigInt(text.replace(/^\+/, ''));
+            if (whole < range.min || whole > range.max) {
+                throw new Error(`${text} is outside the column's range (${range.min} to ${range.max}).`);
+            }
+        }
+        return coerced;
     } catch (e) {
         errors.push(`The filter on column '${column}' can't be applied: ${(e as Error).message}`);
         return INVALID_FILTER_VALUE;

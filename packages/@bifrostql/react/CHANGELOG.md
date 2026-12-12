@@ -155,6 +155,16 @@ the call-site update it requires.
 
 ### Added
 
+- **`textLength(text, unit)`, `integerRange(paramType)` and
+  `ColumnRules.lengthUnit`.** `_dbSchema` columns publish `lengthUnit`, what
+  `maxLength`/`minLength` count (`codePoints` on MySQL, PostgreSQL and SQLite;
+  `utf16CodeUnits` on SQL Server `nvarchar`; `utf8Bytes` on SQL Server
+  `varchar` under a UTF-8 collation), and `COLUMN_RULE_FIELDS` selects it.
+  `textLength` counts a value in that unit, for a counter beside an input.
+  `integerRange` gives the whole numbers an `Int`, `Short`, `Byte` or `BigInt`
+  accepts, as `bigint` bounds, so typed key text can be checked before it is
+  sent. The selection needs a server that publishes `lengthUnit`.
+
 - **`tableLabels(tables)` and `tableLabel(table, all)`.** Display labels for a
   list of `{ name, schema }` tables, unique where names collide: two
   `Customer` tables read "Customer (dbo)" and "Customer (sales)"; a table
@@ -484,6 +494,11 @@ the call-site update it requires.
   `writeGroupingToUrl` and `UrlTableState.groupBy` / `groupSum` are new.
 
 ### Fixed
+
+- **`validateRow`/`validateField` count lengths in the column's unit.** A
+  MySQL `VARCHAR(10)` holding `TooLong🌻🌻🌻` (ten characters, thirteen UTF-16
+  units) was refused with `must be at most 10 characters.`, though the server
+  now accepts it. Rules without `lengthUnit` still count UTF-16 code units.
 
 - **A failed refresh of a related search leaves the list standing.** A table
   with `searchVia` whose child read had answered, and then failed when it ran

@@ -34,6 +34,40 @@ public sealed class ServerValidationHardeningTests
         ok.Should().BeEmpty();
     }
 
+    // A-14: a MySQL VARCHAR(10) holds 'TooLong🌻🌻🌻' (ten characters, thirteen UTF-16 units),
+    // which the validator refused because it measured string.Length.
+    [Theory]
+    [InlineData(TextLengthUnit.CodePoints, "TooLong🌻🌻🌻", true)]
+    [InlineData(TextLengthUnit.CodePoints, "TooLong🌻🌻🌻!", false)]
+    [InlineData(TextLengthUnit.Utf16CodeUnits, "TooLong🌻🌻🌻", false)]
+    [InlineData(TextLengthUnit.Utf16CodeUnits, "TooLong🌻", true)]
+    [InlineData(TextLengthUnit.Utf8Bytes, "TooLongé€", false)]
+    [InlineData(TextLengthUnit.Utf8Bytes, "Tooé€", true)]
+    public async Task Length_CountsInTheColumnsUnit(TextLengthUnit unit, string value, bool accepted)
+    {
+        var model = DbModelTestFixture.Create()
+            .WithTable("T", t => t
+                .WithPrimaryKey("Id")
+                .WithColumn("Code", "varchar", isNullable: true, characterMaxLength: 10, textLengthUnit: unit))
+            .Build();
+        var errors = await Run(model.GetTableFromDbName("T"), model, new() { ["Code"] = value });
+        if (accepted)
+            errors.Should().BeEmpty();
+        else
+            errors.Should().Equal("Code must be at most 10 characters.");
+    }
+
+    [Theory]
+    [InlineData("TooLong🌻🌻🌻", TextLengthUnit.CodePoints, 10)]
+    [InlineData("TooLong🌻🌻🌻", TextLengthUnit.Utf16CodeUnits, 13)]
+    [InlineData("TooLong🌻🌻🌻", TextLengthUnit.Utf8Bytes, 19)]
+    public void TextLength_MeasuresEachUnit(string text, TextLengthUnit unit, int expected)
+        => TextLength.Measure(text, unit).Should().Be(expected);
+
+    [Fact]
+    public void TextLength_CountsALoneSurrogateAsOneCodePoint()
+        => TextLength.Measure("a\ud83c", TextLengthUnit.CodePoints).Should().Be(2);
+
     [Fact]
     public async Task Range_EnforcesMax()
     {

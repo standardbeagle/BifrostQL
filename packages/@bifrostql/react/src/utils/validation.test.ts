@@ -3,6 +3,9 @@ import {
   validateRow,
   validateField,
   validationCode,
+  textLength,
+  integerRange,
+  COLUMN_RULE_FIELDS,
   validationMessage,
   type ColumnRules,
   type TableRules,
@@ -173,6 +176,70 @@ describe('validateRow: declared rules, worded as the server words them', () => {
     expect(messages({ graphQlName: 'code', maxLength: 2 }, 123)).toEqual([
       'code must be at most 2 characters.',
     ]);
+  });
+
+  // A-14: 'TooLong🌻🌻🌻' is ten characters, which a MySQL VARCHAR(10) holds,
+  // but thirteen UTF-16 units; the form refused it with "13/10".
+  it("maxLength counts in the column's lengthUnit, as its database does", () => {
+    const value = 'TooLong🌻🌻🌻';
+    const code = (lengthUnit?: string) => ({
+      graphQlName: 'courseCode',
+      maxLength: 10,
+      lengthUnit,
+    });
+    expect(messages(code('codePoints'), value)).toEqual([]);
+    expect(messages(code('codePoints'), value + 'x')).toEqual([
+      'courseCode must be at most 10 characters.',
+    ]);
+    // SQL Server nvarchar(10): byte-pairs, so the same value does not fit.
+    expect(messages(code('utf16CodeUnits'), value)).toEqual([
+      'courseCode must be at most 10 characters.',
+    ]);
+    // SQL Server varchar(10) under a UTF-8 collation: bytes (7 + 3 x 4).
+    expect(messages(code('utf8Bytes'), 'TooLong')).toEqual([]);
+    expect(messages(code('utf8Bytes'), 'TooLongé€')).toEqual([
+      'courseCode must be at most 10 characters.',
+    ]);
+    // A server before lengthUnit counted UTF-16 units: so does an absent unit.
+    expect(messages(code(undefined), value)).toEqual([
+      'courseCode must be at most 10 characters.',
+    ]);
+    // minLength counts the same way.
+    expect(
+      messages(
+        { graphQlName: 'c', minLength: 4, lengthUnit: 'codePoints' },
+        '🌻🌻🌻',
+      ),
+    ).toEqual(['c must be at least 4 characters.']);
+  });
+
+  it('textLength measures code points, UTF-16 units and UTF-8 bytes', () => {
+    const value = 'TooLong🌻🌻🌻';
+    expect(textLength(value, 'codePoints')).toBe(10);
+    expect(textLength(value, 'utf16CodeUnits')).toBe(13);
+    expect(textLength(value, 'utf8Bytes')).toBe(19);
+    expect(textLength(value, null)).toBe(13);
+    // A lone surrogate counts one code point, as the server's rune count does.
+    expect(textLength('a\ud83c', 'codePoints')).toBe(2);
+  });
+
+  it('the schema read selects lengthUnit with the length rules', () => {
+    expect(COLUMN_RULE_FIELDS.split(' ')).toContain('lengthUnit');
+  });
+
+  it('integerRange gives each GraphQL integer scalar its range', () => {
+    expect(integerRange('Short!')).toEqual({ min: -32768n, max: 32767n });
+    expect(integerRange('Byte')).toEqual({ min: 0n, max: 255n });
+    expect(integerRange('Int')).toEqual({
+      min: -2147483648n,
+      max: 2147483647n,
+    });
+    expect(integerRange('BigInt!')).toEqual({
+      min: -(2n ** 63n),
+      max: 2n ** 63n - 1n,
+    });
+    expect(integerRange('Decimal')).toBeUndefined();
+    expect(integerRange('String')).toBeUndefined();
   });
 
   it('min and max compare numbers, also when the value is decimal text', () => {

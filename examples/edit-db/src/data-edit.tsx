@@ -12,7 +12,7 @@ import { useTableMutation } from "./hooks/useTableMutation";
 import { parsePkRoute, buildPkEqFilter, encodeRouteParts, pkColumnsOf, type PkFilter } from "./lib/row-id";
 import { describeRecordKey } from "./lib/record-key";
 import { changedFields } from "./lib/mutation-payload";
-import { fieldDisplayMessages, validateFieldValue } from "./lib/field-validation";
+import { browserLengthBounds, columnTextLength, fieldDisplayMessages, validateFieldValue } from "./lib/field-validation";
 import { tableWriteAccess } from "./lib/table-access";
 import { isComposite } from "./lib/fk";
 import { isDateColumn, isDateTimeColumn, toDateInputValue, preserveUntouchedDateValues } from "./lib/date-input";
@@ -836,8 +836,7 @@ function EditField({ column, join, fkRole, form, schema, isInsert = false }: Edi
                         onChange={(e) => field.handleChange(e.target.value)}
                         onBlur={field.handleBlur}
                         required={isRequired}
-                        maxLength={column.maxLength ?? undefined}
-                        minLength={column.minLength ?? undefined}
+                        {...browserLengthBounds(column)}
                         min={column.min ?? undefined}
                         max={column.max ?? undefined}
                         step={column.step ?? undefined}
@@ -848,7 +847,7 @@ function EditField({ column, join, fkRole, form, schema, isInsert = false }: Edi
                     />
                     {showCharCounter && (
                         <CharacterCounter
-                            current={String(field.state.value ?? '').length}
+                            current={columnTextLength(column, String(field.state.value ?? ''))}
                             max={column.maxLength!}
                         />
                     )}

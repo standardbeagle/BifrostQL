@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, ReactNode } from "react";
-import { useDbSchema, columnLabel, tableLabels } from "@bifrostql/react";
+import { useDbSchema, columnLabel, tableLabels, type TextLengthUnit } from "@bifrostql/react";
 import { SchemaContextValue, Table, Column, TableMetadata, ManyToManyJoin } from '../types/schema';
 import { useEditorConfig } from "./useEditorConfig";
 
@@ -23,6 +23,7 @@ interface DbColumnItem {
     // _dbSchema sends an unset length, bound or step as null (R2-16).
     maxLength?: number | null;
     minLength?: number | null;
+    lengthUnit?: TextLengthUnit | null;
     min?: number | string | null;
     max?: number | string | null;
     step?: number | null;

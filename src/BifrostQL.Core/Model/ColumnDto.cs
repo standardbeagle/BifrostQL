@@ -111,6 +111,15 @@ namespace BifrostQL.Core.Model
         public int? CharacterMaxLength { get; init; }
 
         /// <summary>
+        /// What <see cref="CharacterMaxLength"/> counts for a text column, as the engine enforces
+        /// it: code points (the default: MySQL, PostgreSQL, SQLite), or what a SQL Server reader
+        /// reports in its optional <c>TEXT_LENGTH_UNIT</c> column (<c>utf16</c> for
+        /// <c>nvarchar</c>, <c>utf8</c> for a <c>varchar</c> under a UTF-8 collation). Length
+        /// validation measures values in this unit (<see cref="TextLength.Measure"/>).
+        /// </summary>
+        public TextLengthUnit TextLengthUnit { get; init; } = TextLengthUnit.CodePoints;
+
+        /// <summary>
         /// True for a SQL Server <c>varchar(max)</c>, <c>nvarchar(max)</c> or <c>varbinary(max)</c>
         /// column. The catalog reports such a column's type as the bare <c>varchar</c> /
         /// <c>nvarchar</c> / <c>varbinary</c> with a length of -1, which
@@ -206,6 +215,7 @@ namespace BifrostQL.Core.Model
                 UserDefinedTypeName = ResolveUserDefinedTypeName(reader, dataType),
                 NativeEnumValues = ReadNativeEnumValues(reader),
                 Collation = ReadOptionalString(reader, "COLLATION_NAME"),
+                TextLengthUnit = TextLength.Parse(ReadOptionalString(reader, "TEXT_LENGTH_UNIT")),
                 // INFORMATION_SCHEMA facts the readers already select. SQL Server
                 // reports -1 for MAX types and MySQL reports lengths beyond
                 // int.MaxValue for LONGTEXT/LONGBLOB; both mean "unbounded" → null.

@@ -30,6 +30,7 @@ function column(
     required: false,
     maxLength: null,
     minLength: null,
+    lengthUnit: 'codePoints',
     min: null,
     max: null,
     step: null,

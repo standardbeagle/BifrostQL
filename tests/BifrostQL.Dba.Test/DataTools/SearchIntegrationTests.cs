@@ -250,4 +250,48 @@ public sealed class SearchIntegrationTests
         content.TablesSearched.Should().Be(0);
         content.TablesTotal.Should().BePositive("the control: there were tables left to search");
     }
+
+    /// <summary>
+    /// A clock that moves one second each time the budget is read, and whose timers never fire:
+    /// the budget runs out after a fixed number of tables whatever the machine's speed.
+    /// </summary>
+    private sealed class SteppingClock : TimeProvider
+    {
+        private long _ticks;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => Interlocked.Add(ref _ticks, TimeSpan.TicksPerSecond) - TimeSpan.TicksPerSecond;
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) => new Never();
+
+        private sealed class Never : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+            public void Dispose() { }
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
+    [SkippableTheory]
+    [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
+    public async Task A_budget_spent_partway_keeps_the_rows_read_and_reads_no_further_table(BifrostDbProvider engine)
+    {
+        await using var f = await SeededAsync(engine, "search-budget-partway");
+        // Four tables hold an "o" in a text column, read in name order: contacts, notes, products,
+        // tenant_docs (sales has no text column). The clock reads 0 at the start and one second
+        // more before each table: 1 and 2 are inside 2.5 s, 3 is past it.
+        var request = Request(Term("o", "content")) with { Tables = ["contacts", "notes", "products", "sales", "tenant_docs"] };
+        var partway = new DbaSearchGate(new DbaSearchOptions { ContentBudget = TimeSpan.FromSeconds(2.5), Clock = new SteppingClock() });
+
+        var content = (await RunAsync(f, request, partway)).Data!.Content;
+        content.State.Should().Be("searched");
+        content.TimedOut.Should().BeTrue();
+        content.TablesSearched.Should().Be(2);
+        content.TablesTotal.Should().Be(4);
+        content.Hits.Select(h => h.Table).Distinct().Should().BeEquivalentTo(["contacts", "notes"]);
+
+        // Control: with the whole budget the later tables do have matching rows.
+        var whole = (await RunAsync(f, request, new DbaSearchGate(new DbaSearchOptions { Clock = new SteppingClock() }))).Data!.Content;
+        whole.TimedOut.Should().BeFalse();
+        whole.TablesSearched.Should().Be(4);
+        whole.Hits.Select(h => h.Table).Distinct().Should().BeEquivalentTo(["contacts", "notes", "products", "tenant_docs"]);
+    }
 }

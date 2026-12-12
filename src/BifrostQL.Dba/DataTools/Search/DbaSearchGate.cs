@@ -25,6 +25,7 @@ public sealed record DbaSearchOptions
     /// <summary>How long one size measurement answers for the same connection (each keystroke is a search).</summary>
     public TimeSpan SizeCacheFor { get; init; } = TimeSpan.FromSeconds(60);
 
+    /// <summary>The clock of the size cache and of the content budget.</summary>
     public TimeProvider Clock { get; init; } = TimeProvider.System;
 }
 

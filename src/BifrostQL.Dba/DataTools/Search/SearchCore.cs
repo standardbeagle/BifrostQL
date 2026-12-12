@@ -188,7 +188,12 @@ public abstract class SearchCore : IDbaSearch
         var searched = 0;
         var timedOut = false;
         var truncated = false;
-        using var budget = new CancellationTokenSource(options.ContentBudget, options.Clock);
+        // The budget is read from the options' clock twice: between tables (the elapsed time, so
+        // the search stops before the next table once it is spent) and during a table's read
+        // (the token, so a statement in flight is cancelled when it runs out).
+        var clock = options.Clock;
+        var started = clock.GetTimestamp();
+        using var budget = new CancellationTokenSource(options.ContentBudget, clock);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, budget.Token);
         await using var conn = await session.OpenAsync(ct);
         foreach (var plan in plans)
@@ -198,7 +203,7 @@ public abstract class SearchCore : IDbaSearch
                 truncated = true;
                 break;
             }
-            if (budget.IsCancellationRequested)
+            if (budget.IsCancellationRequested || clock.GetElapsedTime(started) >= options.ContentBudget)
             {
                 timedOut = true;
                 break;

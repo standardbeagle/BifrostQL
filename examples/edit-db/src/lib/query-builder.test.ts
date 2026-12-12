@@ -516,6 +516,22 @@ describe('gridFilterInput', () => {
         expect(JSON.parse(JSON.stringify(result.filter))).toEqual({ entry_id: { _eq: '9007199254740993' } });
     });
 
+    // A-19's sibling: 99999 on a smallint (`Short`) column went out in `$filter`,
+    // and the server's conversion error failed the whole grid query.
+    it('refuses a whole number past its column scalar, instead of sending it', () => {
+        const terms = makeTable({ columns: [makeColumn({ name: 'term', paramType: 'Short!' }), makeColumn({ name: 'level', paramType: 'Byte' })] });
+        const result = gridFilterInput(terms, '', [
+            { id: 'term', value: { operator: '_eq', value: '99999' } as ColumnFilterValue },
+            { id: 'level', value: { operator: '_between', value: [0, 256] } as ColumnFilterValue },
+        ]);
+        expect(result.errors).toEqual([
+            "The filter on column 'term' can't be applied: 99999 is outside the column's range (-32768 to 32767).",
+            "The filter on column 'level' can't be applied: 256 is outside the column's range (0 to 255).",
+        ]);
+        expect(gridFilterInput(terms, '', [{ id: 'term', value: { operator: '_eq', value: '2025' } as ColumnFilterValue }]))
+            .toEqual({ filter: { term: { _eq: 2025 } }, errors: [] });
+    });
+
     it('reports every filter it could not apply, header first', () => {
         const result = gridFilterInput(table, 'not json', [{ id: 'ghost', value: { operator: '_eq', value: 1 } as ColumnFilterValue }]);
         expect(result.errors).toEqual(['The filter in the URL is not valid JSON.', "Column 'ghost' is not on this table."]);

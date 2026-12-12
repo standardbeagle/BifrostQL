@@ -6,7 +6,7 @@ import { Label } from '@/components/ui/label';
 import { useFetcher } from '@/common/fetcher';
 import { buildPkEqFilter, pkColumnsOf, type PkFilter } from '@/lib/row-id';
 import { buildSingleRowQuery } from '@/lib/query-builder';
-import { describeRecordKey, parseRecordKey } from '@/lib/record-key';
+import { describeRecordKey, lookupFailure, parseRecordKey } from '@/lib/record-key';
 import { isNumericScalar } from '@/lib/scalar-types';
 import type { Table } from '@/types/schema';
 
@@ -60,7 +60,9 @@ export function GoToRecordDialog({ table, open, onOpenChange, onFound }: GoToRec
             onFound(parsed.pk);
             reset(false);
         } catch (e) {
-            setError({ message: `Could not look the row up: ${(e as Error).message}` });
+            const failure = lookupFailure(e, columns);
+            setError(failure);
+            if (failure.column) inputs.current.get(failure.column)?.focus();
         } finally {
             setLooking(false);
         }

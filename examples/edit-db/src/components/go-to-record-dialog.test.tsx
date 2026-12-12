@@ -69,4 +69,32 @@ describe('GoToRecordDialog', () => {
         expect(query).not.toHaveBeenCalled();
         expect(onFound).not.toHaveBeenCalled();
     });
+
+    // A-19: the raw GraphQL conversion error was shown verbatim.
+    it('refuses a key past its column range beside that column, without a lookup', async () => {
+        const course: Table = {
+            ...postTags, label: 'Course', primaryKeys: ['code', 'term'],
+            columns: [col('code', 'Course Code', 'String!'), col('term', 'Term', 'Short!')],
+        };
+        render(<GoToRecordDialog table={course} open onOpenChange={vi.fn()} onFound={vi.fn()} />);
+        fireEvent.change(screen.getByLabelText('Course Code'), { target: { value: 'BIO101' } });
+        fireEvent.change(screen.getByLabelText('Term'), { target: { value: '99999' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Go' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent('Term must be between -32768 and 32767.');
+        expect(screen.getByLabelText('Term')).toHaveFocus();
+        expect(screen.getByLabelText('Term')).toHaveAttribute('aria-invalid', 'true');
+        expect(screen.getByLabelText('Course Code')).not.toHaveAttribute('aria-invalid');
+        expect(query).not.toHaveBeenCalled();
+    });
+
+    it("never shows the server's conversion text when the lookup is refused", async () => {
+        const refusal = "Variable '$pk_tag_id' is invalid. Unable to convert '5' to 'Int'";
+        query.mockRejectedValueOnce(Object.assign(new Error(refusal), { errors: [{ message: refusal }] }));
+        setup();
+        fireEvent.click(screen.getByRole('button', { name: 'Go' }));
+        const alert = await screen.findByRole('alert');
+        expect(alert).toHaveTextContent('Tag Id is not a value this key can hold.');
+        expect(alert.textContent).not.toMatch(/Variable|convert/);
+        expect(screen.getByLabelText('Tag Id')).toHaveFocus();
+    });
 });

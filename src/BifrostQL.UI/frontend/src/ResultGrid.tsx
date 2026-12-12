@@ -25,6 +25,7 @@ import { isInspectableBinary, type BinaryCell } from "./BinaryCellDialog.helpers
 // The viewer (and pdf.js behind it) loads only when a binary cell is opened.
 const BinaryCellDialog = lazy(() => import("./BinaryCellDialog").then((m) => ({ default: m.BinaryCellDialog })));
 import { saveTextFile } from "./lib/save-file";
+import { plural } from "./lib/plural";
 
 export interface ResultColumn {
   name: string;
@@ -160,7 +161,7 @@ export function ResultGrid({
         // keyboard: focusable, it scrolls with the arrow and page keys (UI-036).
         tabIndex={0}
         role="region"
-        aria-label={`${label ? `${label} results` : "Query results"}, ${rowCount} row${rowCount === 1 ? "" : "s"}`}
+        aria-label={`${label ? `${label} results` : "Query results"}, ${plural(rowCount, "row")}`}
         style={styles.gridWrap}
         ref={scrollRef}
         onScroll={handleScroll}

@@ -447,6 +447,19 @@ describe("row limit refuses what it cannot run", () => {
   });
 });
 
+// The builder's result count read "1 row(s)" after the SQL console's moved to
+// rowCount (A-24 sibling).
+describe("builder result count", () => {
+  it.each([[1, "1 row"], [2, "2 rows"]])("words %i result rows as %s", async (n, text) => {
+    bridge.buildAndExec.mockResolvedValue({ sql: "SELECT 1", columns: [{ name: "id", type: "int" }], rows: Array.from({ length: n }, (_, i) => [i]), rowsAffected: -1, truncated: false });
+    await openPane(savedQuery());
+    fireEvent.click(button("Run"));
+    const toolbar = document.querySelector<HTMLElement>(".bifrost-qbe-toolbar")!;
+    await waitFor(() => expect(toolbar.textContent).toContain(text));
+    expect(toolbar.textContent).not.toContain("row(s)");
+  });
+});
+
 // A-04: at 375 px the palette's Add button lay past the pane's clip, the
 // palette a fixed 220 px beside the canvas. The palette and canvas are a
 // .bifrost-split, which stacks in a narrow window.

@@ -132,7 +132,7 @@ describe('summarize', () => {
   });
   it('says a capped result shows only its first rows and how to narrow it', () => {
     const text = summarize({ columns: [{ name: 'id', type: 'int' }], rows: Array.from({ length: 1000 }, (_, i) => [i]), rowsAffected: -1, truncated: true } as never);
-    expect(text).toMatch(/^1000 rows: the first 1000 only, the result has more/);
+    expect(text).toMatch(/^1,000 rows: the first 1,000 only, the result has more/);
     expect(text).toMatch(/WHERE or LIMIT/);
   });
 });

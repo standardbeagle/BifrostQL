@@ -3,7 +3,7 @@
 // line beside them kept "1 outliers"; the rest of the DBA pane, the query builder
 // ("row(s)") and the plan view ("1 rows") had their own fixed plurals.
 import { describe, expect, it } from 'vitest';
-import { plural } from './plural';
+import { plural, rowCount } from './plural';
 
 describe('plural', () => {
   it('words one and many', () => {
@@ -14,18 +14,24 @@ describe('plural', () => {
     expect(plural(3, 'index', 'indexes')).toBe('3 indexes');
     expect(plural(1.5, 'row')).toBe('1.5 rows');
   });
+
+  it('counts rows for the SQL console and the query builder', () => {
+    expect(rowCount(1)).toBe('1 row');
+    expect(rowCount(0)).toBe('0 rows');
+    expect(rowCount(1000)).toBe('1,000 rows');
+  });
 });
 
 describe('count labels go through the one formatter', () => {
-  // The panes this cluster owns; SqlConsole joins once its "row(s)" labels move here.
   const sources = import.meta.glob(
-    ['../dba/**/*.{ts,tsx}', '../designer/**/*.{ts,tsx}', '../forms/**/*.{ts,tsx}', '../erd/**/*.{ts,tsx}', '!../**/*.test.{ts,tsx}'],
+    ['../dba/**/*.{ts,tsx}', '../designer/**/*.{ts,tsx}', '../forms/**/*.{ts,tsx}', '../erd/**/*.{ts,tsx}', '../SqlConsole.tsx', '../ResultGrid.tsx', '!../**/*.test.{ts,tsx}'],
     { eager: true, query: '?raw', import: 'default' },
   ) as Record<string, string>;
 
   it('scans the sources it means to', () => {
     expect(Object.keys(sources)).toContain('../dba/dataissues/DataIssuesView.tsx');
     expect(Object.keys(sources)).toContain('../designer/QueryBuilderPane.tsx');
+    expect(Object.keys(sources)).toContain('../SqlConsole.tsx');
   });
 
   it('writes no "(s)" count label', () => {

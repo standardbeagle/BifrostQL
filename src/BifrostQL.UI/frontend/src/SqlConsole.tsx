@@ -21,7 +21,7 @@ import { rowCount } from './lib/plural';
 import { useReportUnsavedWork } from './lib/unsaved-work';
 import type { Provider } from './connection/types';
 import { PlanDialog, type PlanTarget } from './dba/plan/PlanDialog';
-import { isSchemaChangingStatement, reloadSchema, useSchemaReloaded } from './lib/schema-reload';
+import { isSchemaChangingStatement, reloadSchema, useSchemaGeneration, useSchemaReloaded } from './lib/schema-reload';
 
 /**
  * Raw SQL console backed by the Photino `exec-sql` bridge. Runs SQL against the host's
@@ -135,16 +135,13 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
   // History picker. Re-read after each run.
   const [history, setHistory] = useState<SqlHistoryEntry[]>(() => loadSqlHistory());
 
-  // Bumped by every schema reload (this pane's or another's), so completion offers the new tables.
-  const [schemaToken, setSchemaToken] = useState(0);
+  // Changes after every schema reload (this pane's or another's), so completion offers the new tables.
+  const schemaGeneration = useSchemaGeneration();
   // A CREATE/ALTER/DROP/RENAME ran since the last reload: every other pane holds the old schema.
   const [schemaStale, setSchemaStale] = useState(false);
   const [reloading, setReloading] = useState(false);
   const [reloadStatus, setReloadStatus] = useState<{ ok: boolean; text: string } | null>(null);
-  useSchemaReloaded(useCallback(() => {
-    setSchemaStale(false);
-    setSchemaToken((token) => token + 1);
-  }, []));
+  useSchemaReloaded(useCallback(() => setSchemaStale(false), []));
 
   // Fetch the active connection's schema for completion, again after each reload. A failure
   // here only disables autocomplete — the console still runs SQL — so it is not surfaced as an
@@ -160,7 +157,7 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
     return () => {
       cancelled = true;
     };
-  }, [bridgeAvailable, schemaToken]);
+  }, [bridgeAvailable, schemaGeneration]);
 
   const reload = useCallback(async () => {
     setReloading(true);

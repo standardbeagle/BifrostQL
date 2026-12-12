@@ -80,7 +80,7 @@ describe("the Assistant pane", () => {
   it("without chat tables lists the prerequisites the server names as unresolved, ahead of the general checklist (A-25)", async () => {
     const missing = [
       "The profile 'hunt2' does not build: 'dbo.messages' [chat-created-at]: column 'created' does not exist.",
-      "The profile 'hunt2' has rules that mark chat tables, but the schema the assistant reads has none. Apply the profile again, or reload the schema, then check again.",
+      "The profile 'hunt2' marks a chat table with a rule that matches nothing: Selector 'dbo.conversation' matches nothing: it names no table in the database (expected 'schema.table'). The rule would have no effect; check the spelling.",
     ];
     health = { ...health, chat: "no-tables", chatProblems: missing };
     render(<AssistantPane fetcher={server() as never} serverProfile="hunt2" profileLabel="hunt2" />);

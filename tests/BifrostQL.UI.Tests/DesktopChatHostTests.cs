@@ -233,12 +233,47 @@ public sealed class DesktopChatHostTests
             Problems(unknown).Should().Equal(
                 "The profile 'nosuch' is not applied on the server. Save it and press Apply in the Metadata pane, or choose another profile.");
 
-            // Rules that mark the pair over a model that lacks it (the profile was replaced without
-            // its models being reset): the stale model is named, with the way out.
-            host.Registry.ReplaceAll([new BifrostProfile { Name = "explore-only", Metadata = ChatRules }]);
-            Problems(await host.HealthAsync("explore-only")).Should().HaveCount(3).And.HaveElementAt(2,
-                "The profile 'explore-only' has rules that mark chat tables, but the schema the assistant reads has none. " +
-                "Apply the profile again, or reload the schema, then check again.");
+            // Chat rules whose selectors name no table (a profile file edited by hand): the
+            // selector is named, in the Metadata pane's Validate words.
+            host.Registry.ReplaceAll([new BifrostProfile
+            {
+                Name = "typo",
+                Metadata = [ChatRules[0].Replace("main.conversations", "main.conversation"), ChatRules[1].Replace("main.messages", "main.message")],
+            }]);
+            Problems(await host.HealthAsync("typo")).Should().HaveCount(4).And.EndWith(
+            [
+                "The profile 'typo' marks a chat table with a rule that matches nothing: " +
+                    "Selector 'main.conversation' matches nothing: it names no table in the database (expected 'schema.table'). The rule would have no effect; check the spelling.",
+                "The profile 'typo' marks a chat table with a rule that matches nothing: " +
+                    "Selector 'main.message' matches nothing: it names no table in the database (expected 'schema.table'). The rule would have no effect; check the spelling.",
+            ]);
+        }
+        finally
+        {
+            TryDelete(dir);
+        }
+    }
+
+    // A-25: a profile replaced under its own name (the registry rebound, its models never reset)
+    // was answered from the replaced profile's model: chat rules added to an applied profile left
+    // the Assistant at "no chat tables" though the profile validated.
+    [Fact]
+    public async Task A_profile_rebound_with_chat_rules_is_ready_without_a_model_reset()
+    {
+        var dir = NewScratchDir();
+        try
+        {
+            var db = Path.Combine(dir, "a25-rebind.db");
+            await CreateChatDatabaseAsync(db);
+            await using var host = await InProcessHost.StartAsync(db, apiKey: "sk-ant-a25-inproc");
+            host.Registry.ReplaceAll([new BifrostProfile { Name = "hunt2", Metadata = ["main.conversations { chat-connector: explore }"] }]);
+            (await host.HealthChatAsync("hunt2")).Should().Be("no-tables", "the control: the first rules mark no chat pair");
+
+            host.Registry.ReplaceAll([new BifrostProfile { Name = "hunt2", Metadata = ChatRules }]);
+
+            var health = await host.HealthAsync("hunt2");
+            Problems(health).Should().BeEmpty();
+            health.GetProperty("chat").GetString().Should().Be("ready");
         }
         finally
         {

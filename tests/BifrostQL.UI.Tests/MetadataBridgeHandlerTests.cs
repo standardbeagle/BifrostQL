@@ -325,6 +325,39 @@ public sealed class MetadataBridgeHandlerTests : IAsyncLifetime
         _app.Services.GetRequiredService<BifrostProfileRegistry>().Get("sales")!.Metadata.Should().Equal(Expose, HideCost);
     }
 
+    // A-25: a request that resolved the profile before an Apply installed the old profile's model
+    // after the Apply's reset, so every request after it was served the replaced rules.
+    [Fact]
+    public async Task A_request_in_flight_during_Apply_cannot_leave_the_old_rules_behind()
+    {
+        await Call("metadata-profile-save", Profile("sales", Expose));
+        await Call("metadata-apply", new { profileName = "sales" });
+        var cache = (await ProfileActivation.ProfileModelsAsync(_app.Services))!;
+
+        // A tools preview resolves "sales" (without HideCost) and is parked before it reads the memo.
+        using var resolved = new SemaphoreSlim(0, 1);
+        using var release = new SemaphoreSlim(0, 1);
+        var parked = 0;
+        cache.OnResolved = name =>
+        {
+            if (name != "sales" || Interlocked.Exchange(ref parked, 1) == 1)
+                return;
+            resolved.Release();
+            release.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+        };
+        var inFlight = Task.Run(() => Call("assistant-tools-preview", new { profileName = "sales" }));
+        (await resolved.WaitAsync(TimeSpan.FromSeconds(30))).Should().BeTrue();
+
+        // The author saves the hidden column and applies, through the pane's own kinds.
+        await Call("metadata-profile-save", Profile("sales", Expose, HideCost));
+        await Call("metadata-apply", new { profileName = "sales" });
+        release.Release();
+        await inFlight.WaitAsync(TimeSpan.FromSeconds(30));
+
+        AggregateGroupByColumns(await Call("assistant-tools-preview", new { profileName = "sales" }))
+            .Should().Equal(new[] { "id", "name" }, "the request after the Apply reads the applied rules");
+    }
+
     [Fact]
     public async Task A_draft_previews_without_being_saved_or_applied()
     {

@@ -76,7 +76,7 @@ public sealed class ProfileModelCacheTests
         return registry;
     }
 
-    private static async Task<ProfileModelCache> MakeCacheAsync()
+    private static async Task<ProfileModelCache> MakeCacheAsync(BifrostProfileRegistry? registry = null)
     {
         var loader = MakeLoader();
         var read = await loader.ReadAsync();
@@ -85,8 +85,11 @@ public sealed class ProfileModelCacheTests
             read,
             Array.Empty<string>(),
             additionalMetadata: null,
-            registry: MakePolyRegistry());
+            registry: registry ?? MakePolyRegistry());
     }
+
+    private static bool HasPolymorphicLink((IDbModel Model, GraphQL.Types.ISchema Schema) built)
+        => built.Model.GetTableFromDbName("companies").MultiLinks.ContainsKey("notes");
 
     [Fact]
     public async Task GetFor_UnknownOrEmptyProfile_BuildsRawModelWithoutPolymorphicLink()
@@ -252,5 +255,54 @@ public sealed class ProfileModelCacheTests
         var recovered = cache.GetFor("poly");
         recovered.Model.Should().NotBeNull();
         attempts.Should().Be(2);
+    }
+
+    // ---- A-25: a rebound profile is never served from the model of the profile it replaced -------
+
+    [Fact]
+    public async Task GetFor_AfterTheRegistryRebindsAProfile_BuildsTheNewRules_WithoutAReset()
+    {
+        // Arrange — "poly" is built and memoized with its polymorphic rule.
+        var registry = MakePolyRegistry();
+        var cache = await MakeCacheAsync(registry);
+        HasPolymorphicLink(cache.GetFor("poly")).Should().BeTrue("the control: the first rules shape the model");
+
+        // Act — the profile is replaced under the same name, without the rule; nothing resets the cache.
+        registry.ReplaceAll(new[] { new BifrostProfile { Name = "poly", Modules = new[] { "polymorphic" } } });
+
+        // Assert — the replaced profile's model is not served.
+        HasPolymorphicLink(cache.GetFor("poly")).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task GetFor_ResolvedBeforeAnApply_CannotLeaveTheOldModelBehindAfterIt()
+    {
+        // Arrange — the cache has never built "poly". A request resolves the profile (with its
+        // polymorphic rule) and is parked before it reads or installs the memo entry.
+        var registry = MakePolyRegistry();
+        var cache = await MakeCacheAsync(registry);
+        using var resolved = new SemaphoreSlim(0, 1);
+        using var release = new SemaphoreSlim(0, 1);
+        var parked = 0;
+        cache.OnResolved = name =>
+        {
+            if (!string.Equals(name, "poly", StringComparison.OrdinalIgnoreCase) || Interlocked.Exchange(ref parked, 1) == 1)
+                return;
+            resolved.Release();
+            release.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+        };
+        var inFlight = Task.Run(() => cache.GetFor("poly"));
+        (await resolved.WaitAsync(TimeSpan.FromSeconds(30))).Should().BeTrue();
+
+        // Act — an apply lands in that window, exactly as the desktop's does: the registry is
+        // rebound (the rule removed), then the per-profile models are reset.
+        registry.ReplaceAll(new[] { new BifrostProfile { Name = "poly", Modules = new[] { "polymorphic" } } });
+        cache.Reset();
+        release.Release();
+        var raced = await inFlight.WaitAsync(TimeSpan.FromSeconds(30));
+
+        // Assert — the parked request did not install the old profile's model for everyone after it.
+        HasPolymorphicLink(cache.GetFor("poly")).Should().BeFalse("the request after the apply reads the applied rules");
+        HasPolymorphicLink(raced).Should().BeFalse("the parked request is served the profile the registry now holds");
     }
 }

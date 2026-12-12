@@ -12,13 +12,21 @@ namespace BifrostQL.Core.Schema
 {
     /// <summary>
     /// Per-connection cache that turns a single shared DB read into a
-    /// <c>(model, schema)</c> pair per profile, memoized by profile name.
+    /// <c>(model, schema)</c> pair per profile, memoized per registered profile instance.
     /// </summary>
     /// <remarks>
     /// The expensive DB <see cref="SchemaData">read</see> is shared across all
     /// profiles; only the metadata-driven <c>BuildModel</c> + schema generation
     /// re-run per profile (CPU-only, then memoized). Each cache instance is bound
     /// to one read — reconnect creates a new cache (or calls <see cref="Reset"/>).
+    /// <para>A memo entry is keyed by the profile's name but remembers the
+    /// <see cref="BifrostProfile"/> instance it was built from, and serves only while the
+    /// registry still holds that instance. Rebinding the registry (<see cref="BifrostProfileRegistry.ReplaceAll"/>,
+    /// <see cref="BifrostProfileRegistry.Add"/>) makes a new instance, so the next request
+    /// builds the new rules without waiting for a <see cref="Reset"/>, and a request that
+    /// resolved the old instance before the rebind can never leave the old model behind: it
+    /// checks the registry again after installing its entry. The same holds for a cache built
+    /// off to the side by a schema reload and swapped in after a rebind.</para>
     /// </remarks>
     public sealed class ProfileModelCache
     {
@@ -35,11 +43,21 @@ namespace BifrostQL.Core.Schema
         // every profile behind whichever build is in flight — hits included.
         // Lazy<T> with ExecutionAndPublication makes each profile build exactly
         // once while hits and builds for other profiles proceed concurrently.
-        private readonly ConcurrentDictionary<string, Lazy<(IDbModel Model, ISchema Schema)>> _memo =
+        private readonly ConcurrentDictionary<string, Entry> _memo =
             new(StringComparer.OrdinalIgnoreCase);
+
+        // One memo entry: the profile instance it was built from (its version) and the build.
+        private sealed record Entry(BifrostProfile Profile, Lazy<(IDbModel Model, ISchema Schema)> Build);
 
         /// <summary>Test hook: invoked with the profile name at the start of each build.</summary>
         internal Action<string>? OnBuilding { get; set; }
+
+        /// <summary>
+        /// Test hook: invoked with the profile name after <see cref="GetFor"/> resolved the profile
+        /// from the registry and before it reads or installs the memo entry, so a test can rebind the
+        /// registry in exactly that window.
+        /// </summary>
+        internal Action<string>? OnResolved { get; set; }
 
         // The base rules' model, built once and without a schema: the reference every overlay is
         // checked against (ProfileOverlayGuard). It depends only on the read and the base rules.
@@ -74,27 +92,51 @@ namespace BifrostQL.Core.Schema
         /// </summary>
         public (IDbModel Model, ISchema Schema) GetFor(string? profileName)
         {
-            var profile = ResolveProfile(profileName);
-
-            var lazy = _memo.GetOrAdd(
-                profile.Name,
-                _ => new Lazy<(IDbModel Model, ISchema Schema)>(
-                    () => Build(profile),
-                    LazyThreadSafetyMode.ExecutionAndPublication));
-
-            try
+            while (true)
             {
-                return lazy.Value;
-            }
-            catch
-            {
-                // Lazy caches exceptions under ExecutionAndPublication; evict the
-                // failed entry (only if it is still ours) so the next request
-                // retries the build instead of replaying the cached failure.
-                _memo.TryRemove(KeyValuePair.Create(profile.Name, lazy));
-                throw;
+                var profile = ResolveProfile(profileName);
+                OnResolved?.Invoke(profile.Name);
+
+                if (!_memo.TryGetValue(profile.Name, out var entry) || !ReferenceEquals(entry.Profile, profile))
+                {
+                    // A miss, or an entry built from another instance of this profile. When the
+                    // registry has moved on since we resolved, ours is the stale one: start again.
+                    if (!IsCurrent(profileName, profile))
+                        continue;
+                    var fresh = new Entry(profile, new Lazy<(IDbModel Model, ISchema Schema)>(
+                        () => Build(profile), LazyThreadSafetyMode.ExecutionAndPublication));
+                    var installed = entry is null
+                        ? _memo.TryAdd(profile.Name, fresh)
+                        : _memo.TryUpdate(profile.Name, fresh, entry);
+                    if (!installed)
+                        continue;
+                    entry = fresh;
+                }
+
+                // The registry may have been rebound after we resolved: then the entry we found or
+                // installed is the old profile's, and it must not be served or left for the next
+                // reader as if it were current. Start again with the instance the registry holds.
+                if (!IsCurrent(profileName, profile))
+                    continue;
+
+                try
+                {
+                    return entry.Build.Value;
+                }
+                catch
+                {
+                    // Lazy caches exceptions under ExecutionAndPublication; evict the
+                    // failed entry (only if it is still ours) so the next request
+                    // retries the build instead of replaying the cached failure.
+                    _memo.TryRemove(KeyValuePair.Create(profile.Name, entry));
+                    throw;
+                }
             }
         }
+
+        // Whether the registry still resolves profileName to this very instance.
+        private bool IsCurrent(string? profileName, BifrostProfile profile)
+            => ReferenceEquals(ResolveProfile(profileName), profile);
 
         /// <summary>
         /// The profiles whose build has completed successfully, by name (the default profile under
@@ -102,7 +144,7 @@ namespace BifrostQL.Core.Schema
         /// in, so every profile that is serving traffic is proven against the new schema first.
         /// </summary>
         public IReadOnlyList<string> BuiltProfileNames
-            => _memo.Where(entry => entry.Value.IsValueCreated).Select(entry => entry.Key).ToList();
+            => _memo.Where(entry => entry.Value.Build.IsValueCreated).Select(entry => entry.Key).ToList();
 
         /// <summary>
         /// Builds <paramref name="profileName"/> now (as <see cref="GetFor"/> would on its first
@@ -149,7 +191,11 @@ namespace BifrostQL.Core.Schema
         public bool IsRegistered(string? profileName)
             => !string.IsNullOrEmpty(profileName) && _registry?.Get(profileName) != null;
 
-        /// <summary>Clears the per-profile memo (called on reconnect).</summary>
+        /// <summary>
+        /// Clears the per-profile memo (called on reconnect, and by the desktop's profile apply to
+        /// release the replaced models). Not needed for correctness after a registry rebind: an
+        /// entry built from a replaced profile instance is never served.
+        /// </summary>
         public void Reset()
         {
             _memo.Clear();
@@ -164,8 +210,9 @@ namespace BifrostQL.Core.Schema
                     return found;
             }
 
-            // Empty modules = nothing opt-in active (no "no-profile = all-on" path).
-            return new BifrostProfile { Name = ProfileNames.System.Default, Modules = Array.Empty<string>() };
+            // Empty modules = nothing opt-in active (no "no-profile = all-on" path). One shared
+            // instance, so the default's memo entry stays current from call to call.
+            return BifrostProfile.SystemDefault;
         }
 
         /// <summary>

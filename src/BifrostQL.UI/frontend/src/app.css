@@ -381,7 +381,8 @@
   /* A control inside a dense grid (the query builder's criteria). */
   .bifrost-control.bifrost-control--compact { min-height: 1.75rem; padding: 2px 6px; font-size: 12px; }
   .bifrost-pane-toolbar label.bifrost-check, .bifrost-check { display: inline-flex; align-items: center; gap: .35rem; font-size: 13px; color: var(--text-primary); }
-  .bifrost-pane-sidebar { width: 13rem; flex: 0 0 auto; padding: .75rem; border-right: 1px solid var(--void-border); display: flex; flex-direction: column; gap: .25rem; overflow: auto; }
+  /* A pane's saved-object rail; the pane marks it .bifrost-split__side, which sizes it. */
+  .bifrost-pane-sidebar { padding: .75rem; display: flex; flex-direction: column; gap: .25rem; overflow: auto; }
   .bifrost-pane-sidebar h2 { margin: 0 0 .5rem; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-secondary); }
   .bifrost-pane-sidebar > .bifrost-btn { margin-bottom: .5rem; }
   .bifrost-pane-sidebar__item { font: inherit; font-size: 13px; text-align: left; color: var(--text-primary); background: transparent; border: 0; border-radius: 4px; padding: 6px 8px; cursor: pointer; }
@@ -411,13 +412,21 @@
      pointer could reach them. Keep widths, flex and borders the media query
      changes out of inline styles: an inline value outranks this rule. A side
      that is the pane's main work (the form field editor) sets
-     --bifrost-split-narrow-max: none to keep its height when stacked. */
+     --bifrost-split-narrow-max: none to keep its height when stacked. A side
+     after the main column (an inspector on the right) adds
+     .bifrost-split__side--end: its border faces the main column both ways.
+     This is the only copy of the narrow breakpoint for side-by-side columns:
+     a pane's own stylesheet is unlayered and would beat this one, so it sets
+     neither the side's width, flex nor border, nor a 640 px query of its own
+     (split-layout.test.ts scans for one). */
   .bifrost-split { display: flex; flex: 1; min-height: 0; min-width: 0; }
   .bifrost-split__side { flex: 0 0 var(--bifrost-split-size, 13rem); min-width: 0; min-height: 0; overflow: auto; border-right: 1px solid var(--ui-border); }
+  .bifrost-split__side--end { border-right: 0; border-left: 1px solid var(--ui-border); }
   .bifrost-split__main { flex: 1 1 0; min-width: 0; min-height: 0; }
   @media (max-width: 639.98px) {
     .bifrost-split { flex-direction: column; overflow-y: auto; }
-    .bifrost-split > .bifrost-split__side { flex: 0 0 auto; max-height: var(--bifrost-split-narrow-max, 45vh); border-right: 0; border-bottom: 1px solid var(--ui-border); }
+    .bifrost-split > .bifrost-split__side { flex: 0 0 auto; width: auto; max-height: var(--bifrost-split-narrow-max, 45vh); border-right: 0; border-bottom: 1px solid var(--ui-border); }
+    .bifrost-split > .bifrost-split__side--end { border-left: 0; border-bottom: 0; border-top: 1px solid var(--ui-border); }
     .bifrost-split > .bifrost-split__main { flex: 1 0 auto; }
     .bifrost-split > .bifrost-resize-handle--col, .bifrost-split > .bifrost-split__side > .bifrost-resize-handle--col { display: none; }
   }

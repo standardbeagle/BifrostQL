@@ -15,6 +15,7 @@ vi.mock('./report-runner', () => ({
 
 import { ReportsPane } from './ReportsPane';
 import { parseReportDefinition } from './report-definition';
+import { splitProblems } from '../split-layout.testkit';
 
 afterEach(cleanup);
 
@@ -146,5 +147,18 @@ describe('an unsaved report draft', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'New report' }));
     fireEvent.click(screen.getByRole('button', { name: 'New report' }));
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+// A-23: at 375 px the saved-report list kept 13rem beside the editor and the
+// Table selector ran 16 px past the window. The pane is the shared
+// .bifrost-split, which puts the list above the editor below 640 px.
+describe('ReportsPane in a narrow window', () => {
+  it('puts the saved-report list and the editor in the shared split', async () => {
+    render(<ReportsPane fetcher={fetcher as never} store={memoryStore() as never} />);
+    fireEvent.click(screen.getByRole('button', { name: 'New report' }));
+    const side = screen.getByRole('navigation', { name: 'Saved reports' });
+    const main = screen.getByRole('form', { name: 'Report editor' }).parentElement!;
+    expect(splitProblems(side.parentElement!, side, main)).toEqual([]);
   });
 });

@@ -17,6 +17,7 @@ const bridge = vi.hoisted(() => ({
 vi.mock('./metadata-bridge', () => bridge);
 
 import { MetadataPane } from './MetadataPane';
+import { splitProblems } from '../split-layout.testkit';
 
 const STATE: ProfileState = {
   profiles: [],
@@ -124,5 +125,20 @@ describe('MetadataPane table names', () => {
     expect(screen.getByRole('switch', { name: 'Visible: sales.Customer' })).toBeTruthy();
     expect(screen.getByRole('switch', { name: 'Visible: Product' })).toBeTruthy();
     expect(screen.queryByRole('switch', { name: 'Visible: Customer' })).toBeNull();
+  });
+});
+
+// A-06: at 375 px the profiles rail (13rem) and "What the assistant sees"
+// (22rem) sat beside the editor and left it no width. The pane is the shared
+// .bifrost-split: the rail a side, the assistant panel a side after the editor.
+describe('MetadataPane in a narrow window', () => {
+  it('puts the rail, the editor and the assistant panel in the shared split', async () => {
+    await newProfile();
+    const rail = screen.getByRole('navigation', { name: 'Metadata profiles' });
+    const assistant = screen.getByRole('region', { name: 'What the assistant sees' });
+    const main = rail.parentElement!.querySelector<HTMLElement>(':scope > .bifrost-metadata-pane__main')!;
+    expect(splitProblems(rail.parentElement!, rail, main)).toEqual([]);
+    expect(splitProblems(rail.parentElement!, assistant, main)).toEqual([]);
+    expect(assistant.classList.contains('bifrost-split__side--end')).toBe(true);
   });
 });

@@ -6,6 +6,7 @@ import { BridgeError } from '../../lib/native-bridge';
 import type { DbaSection, DbaPlanResult } from '../types';
 import { joinPlan, result, sqlitePlan } from './plan-fixtures.test-util';
 import planCss from './plan.css?raw';
+import { splitProblems } from '../../split-layout.testkit';
 
 const plan = vi.fn();
 vi.mock('../dba-bridge', () => ({ dbaPlan: (...args: unknown[]) => plan(...args) }));
@@ -70,6 +71,20 @@ describe('PlanDialog', () => {
     const zoom = Number(/scale\(([\d.]+)\)/.exec(transform)?.[1]);
     expect(zoom).toBeGreaterThanOrEqual(0.6);
     expect(planCss.replace(/\/\*[\s\S]*?\*\//g, '')).toMatch(/\.dba-plan-dialog\s*\{[^}]*margin:\s*auto/);
+  });
+
+  // At 375 px the dialog is 360 px wide and the operator detail kept a fixed
+  // 300 px beside the plan, leaving the graph about 40 px. The body is a
+  // .bifrost-split, which puts the detail under the plan below 640 px.
+  it('puts the plan and the operator detail in the shared split, sized by the split variable', async () => {
+    plan.mockResolvedValue(ok(result(joinPlan())));
+    render(<PlanDialog target={{ planRef: 'mcp:x', title: 'Plan' }} onClose={() => {}} />);
+    const side = await screen.findByRole('complementary', { name: 'Selected operator' });
+    const main = screen.getByRole('tabpanel');
+    expect(splitProblems(side.parentElement!, side, main)).toEqual([]);
+    const css = planCss.replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(css).toMatch(/\.dba-plan__side\s*\{[^}]*--bifrost-split-size:\s*300px/);
+    expect(css).not.toMatch(/\.dba-plan__side\s*\{[^}]*(?<![-\w])(width|flex|flex-shrink)\s*:/);
   });
 
   it('offers the operator list, icicle and raw text as tabs', async () => {

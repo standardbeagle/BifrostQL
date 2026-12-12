@@ -66,7 +66,7 @@ interface ActiveQuery {
   version: number;
 }
 
-interface QueryBuilderPaneProps {
+export interface QueryBuilderPaneProps {
   /** A saved query the shell's nav asked us to open. */
   openRequest?: SavedObject | null;
   /**
@@ -406,18 +406,18 @@ export function QueryBuilderPane({
 
   if (!available) {
     return (
-      <div className="qbe" style={styles.unavailable}>
+      <div className="qbe bifrost-split__main" style={styles.unavailable}>
         The visual query builder is only available in the BifrostQL desktop app.
       </div>
     );
   }
 
   if (schemaError) {
-    return <div className="qbe" style={styles.unavailable}>Could not load schema: {schemaError}</div>;
+    return <div className="qbe bifrost-split__main" style={styles.unavailable}>Could not load schema: {schemaError}</div>;
   }
 
   if (!schema) {
-    return <div className="qbe" style={styles.unavailable}>Loading schema…</div>;
+    return <div className="qbe bifrost-split__main" style={styles.unavailable}>Loading schema…</div>;
   }
 
   return (

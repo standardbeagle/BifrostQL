@@ -11,8 +11,7 @@ import {
 import { AboutPanel } from './about/AboutPanel';
 import { loadSession } from './connection/session';
 import { SqlConsole } from './SqlConsole';
-import { QueryBuilderPane } from './designer/QueryBuilderPane';
-import { SavedQueryList } from './designer/SavedQueryList';
+import { QueryBuilderWorkspace } from './designer/QueryBuilderWorkspace';
 import { FormBuilderPane } from './forms/FormBuilderPane';
 import { ReportsPane } from './reports/ReportsPane';
 import { ErdPane } from './erd/ErdPane';
@@ -695,21 +694,17 @@ export default function App() {
         );
       case 'builder':
         return (
-          <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
-            <SavedQueryList
-              activeId={activeSavedQueryId}
-              reloadToken={savedQueryListToken}
-              onOpen={handleOpenSavedQuery}
-            />
-            <QueryBuilderPane
-              openRequest={savedQueryToOpen}
-              onOpenHandled={handleSavedQueryOpenHandled}
-              onActiveChange={setActiveSavedQueryId}
-              onStoreChanged={handleSavedQueryStoreChanged}
-              seedTable={builderSeedTable}
-              onSeedHandled={() => setBuilderSeedTable(null)}
-            />
-          </div>
+          <QueryBuilderWorkspace
+            activeId={activeSavedQueryId}
+            reloadToken={savedQueryListToken}
+            onOpenSaved={handleOpenSavedQuery}
+            openRequest={savedQueryToOpen}
+            onOpenHandled={handleSavedQueryOpenHandled}
+            onActiveChange={setActiveSavedQueryId}
+            onStoreChanged={handleSavedQueryStoreChanged}
+            seedTable={builderSeedTable}
+            onSeedHandled={() => setBuilderSeedTable(null)}
+          />
         );
       case 'forms':
         return <FormBuilderPane fetcher={paneFetcher ?? undefined} />;

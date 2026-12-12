@@ -111,15 +111,15 @@ export function ReportsPane({ fetcher, store = reportStore }: { fetcher: GraphQL
   };
   const toggleColumn = (column: string) => setDraft((d) => d && ({ ...d, columns: d.columns.includes(column) ? d.columns.filter((c) => c !== column) : [...d.columns, column] }));
 
-  return <div className="bifrost-reports-pane">
+  return <div className="bifrost-reports-pane bifrost-split">
     {dialogs}
-    <nav aria-label="Saved reports" className="bifrost-pane-sidebar">
+    <nav aria-label="Saved reports" className="bifrost-pane-sidebar bifrost-split__side">
       <h2>Reports</h2>
       <button type="button" className="bifrost-btn bifrost-btn--primary" onClick={() => void guard.replaceDraft(() => { setSelected(null); editDraft(emptyDraft()); }, { action: 'start a new report', confirmLabel: 'Discard and start new' })}>New report</button>
       {reports.length === 0 && <p className="bifrost-pane-empty">No saved reports yet.</p>}
       {reports.map((report) => <button type="button" key={report.id} className="bifrost-pane-sidebar__item" aria-pressed={selected?.id === report.id} onClick={() => void guard.replaceDraft(() => { setSelected(report); editDraft(null); }, { action: `open "${report.name}"`, confirmLabel: 'Discard and open' })}>{report.name}</button>)}
     </nav>
-    <div className="bifrost-reports-pane__main">
+    <div className="bifrost-reports-pane__main bifrost-split__main">
       {error && <p role="alert" className="bifrost-pane-error">{error}</p>}
       {draft ? (
         <form className="bifrost-report-editor" aria-label="Report editor" onSubmit={(e) => { e.preventDefault(); void save(); }}>

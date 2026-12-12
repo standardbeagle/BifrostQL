@@ -283,7 +283,7 @@ export function MetadataPane({ onApplied }: MetadataPaneProps) {
   };
 
   if (loadError) {
-    return <div className="bifrost-metadata-pane"><div className="bifrost-metadata-pane__main">
+    return <div className="bifrost-metadata-pane bifrost-split"><div className="bifrost-metadata-pane__main bifrost-split__main">
       <p role="alert" className="bifrost-pane-error">Profiles could not be read: {loadError}</p>
       <button type="button" className="bifrost-btn" onClick={() => void reload()}>Try again</button>
     </div></div>;
@@ -292,9 +292,9 @@ export function MetadataPane({ onApplied }: MetadataPaneProps) {
   const tables = state?.tables ?? [];
   const selected = tables.find((t) => `${t.schema}.${t.name}` === selectedTable) ?? null;
 
-  return <div className="bifrost-metadata-pane">
+  return <div className="bifrost-metadata-pane bifrost-split">
     {dialogs}
-    <nav aria-label="Metadata profiles" className="bifrost-pane-sidebar">
+    <nav aria-label="Metadata profiles" className="bifrost-pane-sidebar bifrost-split__side">
       <h2>Profiles</h2>
       <button type="button" className="bifrost-btn bifrost-btn--primary" onClick={() => void openNew()}>New profile</button>
       {!state && <p className="bifrost-pane-empty">Loading…</p>}
@@ -319,7 +319,7 @@ export function MetadataPane({ onApplied }: MetadataPaneProps) {
         {reloadingSchema ? 'Reloading…' : 'Reload schema'}
       </button>
     </nav>
-    <div className="bifrost-metadata-pane__main">
+    <div className="bifrost-metadata-pane__main bifrost-split__main">
       {error && <p role="alert" className="bifrost-pane-error">{error}</p>}
       <p role="status" className="bifrost-metadata-pane__status">{status}</p>
       {!draft ? (
@@ -390,7 +390,7 @@ export function MetadataPane({ onApplied }: MetadataPaneProps) {
       )}
     </div>
     {draft && (
-      <section aria-labelledby="bifrost-metadata-assistant-heading" className="bifrost-metadata-assistant">
+      <section aria-labelledby="bifrost-metadata-assistant-heading" className="bifrost-metadata-assistant bifrost-split__side bifrost-split__side--end">
         <h2 id="bifrost-metadata-assistant-heading">What the assistant sees</h2>
         <button type="button" className="bifrost-btn" disabled={busy} onClick={() => void validate()}>Refresh preview</button>
         {previewError && <p className="bifrost-pane-error">{previewError}</p>}

@@ -124,18 +124,17 @@
   gap: var(--sp-3);
 }
 
+/* The body is a .bifrost-split (app.css): the operator detail is its __side, at
+   300 px beside the plan and, below 640 px, under it. Beside it at 375 px, the
+   300 px side left the graph and the operator table about 40 px. */
 .dba-plan__main {
   display: flex;
   flex-direction: column;
-  flex: 1;
-  min-width: 0;
   overflow: auto;
 }
 
 .dba-plan__side {
-  width: 300px;
-  flex-shrink: 0;
-  overflow: auto;
+  --bifrost-split-size: 300px;
   padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--ui-border);
   border-radius: var(--r-md);

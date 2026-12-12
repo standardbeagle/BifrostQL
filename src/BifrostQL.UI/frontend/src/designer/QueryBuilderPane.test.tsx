@@ -44,6 +44,7 @@ vi.mock("./saved-query-store", () => ({
 
 // Imported after the mocks so the pane picks them up.
 const { QueryBuilderPane } = await import("./QueryBuilderPane");
+const { QueryBuilderWorkspace } = await import("./QueryBuilderWorkspace");
 
 /**
  * UI-040: save/rename/delete/discard asked through window.prompt and
@@ -471,6 +472,29 @@ describe("query builder in a narrow window", () => {
     expect(splitProblems(side.parentElement!, side, main)).toEqual([]);
     expect(side.style.getPropertyValue("--bifrost-split-size")).toBe("220px");
     expect(within(side).getByRole("button", { name: "Add Customers" })).toBeTruthy();
+  });
+});
+
+// At 375 px the saved-query list (200 px) sat beside the builder in a plain flex
+// row App.tsx drew, leaving the builder 175 px. The row is a .bifrost-split, so
+// below 640 px the list goes above the builder (narrow-builder-panes.spec.ts
+// measures it in a 375 px window; jsdom has no layout).
+describe("query builder workspace in a 375 px window", () => {
+  it("puts the saved-query list and the builder in the shared split, list as the side", async () => {
+    bridge.getBuilderSchema.mockResolvedValue(schema());
+    render(<QueryBuilderWorkspace activeId={null} reloadToken={0} onOpenSaved={() => {}} />);
+    await screen.findByRole("button", { name: "Add Customers" });
+    const side = screen.getByRole("navigation", { name: "Saved queries" }).parentElement!;
+    const main = document.querySelector<HTMLElement>(".qbe")!;
+    expect(splitProblems(side.parentElement!, side, main)).toEqual([]);
+  });
+
+  it("keeps the builder the main column while its schema loads", () => {
+    bridge.getBuilderSchema.mockReturnValue(new Promise(() => {}));
+    render(<QueryBuilderWorkspace activeId={null} reloadToken={0} onOpenSaved={() => {}} />);
+    const side = screen.getByRole("navigation", { name: "Saved queries" }).parentElement!;
+    const main = screen.getByText("Loading schema…");
+    expect(splitProblems(side.parentElement!, side, main)).toEqual([]);
   });
 });
 

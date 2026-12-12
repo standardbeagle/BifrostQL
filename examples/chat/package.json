@@ -19,9 +19,9 @@
     "@types/react": "^18.3.29",
     "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react-swc": "^4.3.3",
-    "tsrs": "7.1.0-beta.tsrs9",
+    "tsrs": "7.1.0-rc.2",
     "typescript": "^7.0.2",
-    "vite": "^8.4.0",
+    "vite": "^8.4.2",
     "vitest": "^5.1.2"
   }
 }

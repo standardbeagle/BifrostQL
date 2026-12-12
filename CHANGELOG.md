@@ -14,6 +14,7 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
+| v0.4.47 | 2026-12-11 | pending |
 | v0.4.46 | 2026-12-11 | 0.4.982 |
 | v0.4.45 | 2026-12-11 | 0.4.974 |
 | v0.4.44 | 2026-12-10 | 0.4.935 |
@@ -53,9 +54,9 @@ The npm packages `@bifrostql/react` and `@bifrostql/types` are released on their
 To upgrade across several builds, read every section from your build up to the target and
 apply each breaking or behaviour-change step on the way.
 
-## Unreleased
+## 0.4.47 — 2026-12-11 (connector token refresh and cache security fixes)
 
-On `main` after v0.4.46; not yet on NuGet.
+Tag `v0.4.47` · NuGet pending.
 
 ### Fixed
 

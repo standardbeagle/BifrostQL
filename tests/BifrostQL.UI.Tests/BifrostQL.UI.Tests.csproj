@@ -30,6 +30,7 @@
   <ItemGroup>
     <!-- Probe-then-bind with a bounded retry, for listeners that need their port before start. -->
     <Compile Include="../Shared/LoopbackPort.cs" Link="Shared/LoopbackPort.cs" />
+    <None Include="Fixtures/**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

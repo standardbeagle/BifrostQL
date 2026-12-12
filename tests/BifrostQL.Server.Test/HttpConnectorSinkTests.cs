@@ -63,7 +63,7 @@ public sealed class HttpConnectorSinkTests : IAsyncLifetime
     private static readonly string[] Secrets =
     {
         "op-client-secret", "sk_platform_key", "kc-admin-secret", "stored-access", "stored-refresh",
-        "new-access", "new-refresh", "pasted-key", "pasted-secret", "cc-token", "kc-token", "hook-secret",
+        "new-access", "new-refresh", "reconnected-access", "reconnected-refresh", "pasted-key", "pasted-secret", "cc-token", "kc-token", "hook-secret",
         "xero-access",
     };
 
@@ -281,6 +281,74 @@ public sealed class HttpConnectorSinkTests : IAsyncLifetime
             "a final failure the result function handled is consumed, not dead-lettered");
     }
 
+    [SkippableFact]
+    public async Task ARefreshThatRacesADisconnect_StoresNothing_AndSendsNothing()
+    {
+        Skip.If(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        _time.Now = DateTimeOffset.Parse("2026-12-10T14:00:00Z"); // past the stored expiry
+        _http.Respond("POST", "https://auth.qb.example/token", 200,
+            """{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600}""");
+        _http.Default(200, "{}");
+        // The person disconnects while the provider answers the refresh: every secret is cleared.
+        _http.While["https://auth.qb.example/token"] = () => ExecAsync(
+            $"UPDATE integration_connections SET access_token = NULL, refresh_token = NULL, token_expires_at = NULL WHERE id = '{OAuthConnection}'");
+        await QueueAsync("http.quickbooks.get", new { request_id = "raced", connection_id = OAuthConnection,
+            request = new { method = "GET", path = "company/1" } });
+
+        await DrainAsync(Sink());
+
+        (await ScalarAsync($"SELECT access_token IS NULL AND refresh_token IS NULL FROM integration_connections WHERE id = '{OAuthConnection}'"))
+            .Should().Be(true, "a refresh that lost to a disconnect never puts a live token on the disconnected row");
+        _http.Requests.Should().NotContain(r => r.Url == "https://qb.example/v3/company/1", "nothing is sent for a disconnected connection");
+        (await ResultsAsync()).Should().ContainSingle().Which.Status.Should().Be(401);
+        AssertNoSecretLogged();
+    }
+
+    [SkippableFact]
+    public async Task ARefreshThatRacesAReconnect_KeepsTheNewConnectionsTokens_AndSendsWithThem()
+    {
+        Skip.If(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        _time.Now = DateTimeOffset.Parse("2026-12-10T14:00:00Z");
+        _http.Respond("POST", "https://auth.qb.example/token", 200,
+            """{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600}""");
+        _http.Default(200, "{}");
+        var reconnectedAccess = await EncryptAsync("access_token", "reconnected-access");
+        var reconnectedRefresh = await EncryptAsync("refresh_token", "reconnected-refresh");
+        _http.While["https://auth.qb.example/token"] = () => ExecAsync(
+            $"UPDATE integration_connections SET access_token = '{reconnectedAccess}', refresh_token = '{reconnectedRefresh}', " +
+            $"token_expires_at = '2026-12-10T15:00:00Z' WHERE id = '{OAuthConnection}'");
+        await QueueAsync("http.quickbooks.get", new { request_id = "reconnected", connection_id = OAuthConnection,
+            request = new { method = "GET", path = "company/1" } });
+
+        await DrainAsync(Sink());
+
+        var stored = (string)(await ScalarAsync($"SELECT refresh_token FROM integration_connections WHERE id = '{OAuthConnection}'"))!;
+        (await DecryptAsync("refresh_token", stored)).Should().Be("reconnected-refresh", "the stale refresh never overwrites the new connection");
+        _http.Single("https://qb.example/v3/company/1").Authorization.Should().Be("Bearer reconnected-access");
+    }
+
+    [SkippableFact]
+    public async Task AClientCredentialsToken_IsNotServedFromTheCache_OnceADisconnectClearedTheCredentials()
+    {
+        Skip.If(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        _http.Respond("POST", "https://paypal.example/v1/oauth2/token", 200, """{"access_token":"cc-token","expires_in":3600}""");
+        _http.Default(201, "{}");
+        var sink = Sink();
+        await QueueAsync("http.paypal.post", new { request_id = "before", connection_id = ClientCredentialsConnection,
+            request = new { method = "POST", path = "v2/checkout/orders", body = new { intent = "CAPTURE" } } });
+        await DrainAsync(sink);
+
+        await ExecAsync($"UPDATE integration_connections SET api_key = NULL, api_secret = NULL WHERE id = '{ClientCredentialsConnection}'");
+        await QueueAsync("http.paypal.post", new { request_id = "after", connection_id = ClientCredentialsConnection,
+            request = new { method = "POST", path = "v2/checkout/orders", body = new { intent = "CAPTURE" } } });
+        await DrainAsync(sink);
+
+        _http.Requests.Count(r => r.Url == "https://paypal.example/v2/checkout/orders").Should().Be(1,
+            "the cached token is not used for a connection whose credentials are gone");
+        (await ResultsAsync()).Select(r => (r.RequestId, r.Status)).Should().BeEquivalentTo(new[] { ("before", 201), ("after", 401) });
+        AssertNoSecretLogged();
+    }
+
     // ---- retries and the result function ---------------------------------------------------
 
     [SkippableFact]
@@ -483,6 +551,9 @@ public sealed class HttpConnectorSinkTests : IAsyncLifetime
 
         public List<Sent> Requests { get; } = new();
 
+        /// <summary>Runs before a request to the URL is answered: a write that lands while the provider answers.</summary>
+        public Dictionary<string, Func<Task>> While { get; } = new();
+
         public void Respond(string method, string url, int status, string body)
             => Script(url, (status, body, null));
 
@@ -511,6 +582,8 @@ public sealed class HttpConnectorSinkTests : IAsyncLifetime
             Requests.Add(new Sent(request.Method.Method, url, request.Headers.Authorization?.ToString(), headers,
                 request.Content?.Headers.ContentType?.ToString(), body));
 
+            if (While.Remove(url, out var meanwhile))
+                await meanwhile();
             var key = _scripts.ContainsKey(url) ? url : url.Split('?')[0];
             (int Status, string Body, TimeSpan? RetryAfter) answer;
             if (_scripts.TryGetValue(key, out var queue) && queue.Count > 0)

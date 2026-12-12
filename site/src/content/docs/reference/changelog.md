@@ -21,9 +21,18 @@ migration step on the way. A host on NuGet `0.4.709` (`v0.4.22`) reads every sec
 to Unreleased. Releases with no section here (0.4.23, 0.4.26, 0.4.27) made no breaking change;
 their fixes are in the full changelog.
 
+## Unreleased
+
+On `main` after v0.4.46; not yet on NuGet.
+
+### Fixed
+
+- **The HTTP sink never stores a refreshed token on a connection that was disconnected or connected again during the refresh.** An OAuth refresh wrote the new tokens to the row by its id alone. A disconnect that landed while the provider answered (it revokes the old refresh token and clears every secret) was overwritten, leaving a live, never-revoked token on a `disconnected` row that later events went on using as that person; a reconnect in that window had its new account's tokens replaced by the old one's. The write is now made only while the row still holds the refresh token the refresh started from. Otherwise the new token is discarded and the request goes out with the token the row holds now, or, after a disconnect, is not sent (401 to the result function). Two deliveries refreshing the same connection at once now share the token the first one stored. The token discarded on a lost race is not revoked at the provider (the sink has no revoke endpoint); it lapses at its expiry.
+- **A client-credentials token cached for a connection is not reused once its credentials are gone.** The sink served a cached token for up to its lifetime after a disconnect cleared the connection's `api_key`/`api_secret`, and after a reconnect with other credentials. The credentials are now read before the cache, and the cache is keyed by a digest of them.
+
 ## 0.4.46 — 2026-12-11 (citext[] and enum-array writes, native enums, desktop UI bug hunt, acronym labels)
 
-Tag `v0.4.46` · NuGet pending.
+Tag `v0.4.46` · NuGet 0.4.982.
 
 ### Breaking
 

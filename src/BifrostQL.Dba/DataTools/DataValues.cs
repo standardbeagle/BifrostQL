@@ -16,8 +16,10 @@ public static class DataValues
     {
         null or DBNull => null,
         bool b => b,
-        byte or sbyte or short or ushort or int or uint or long => Convert.ToInt64(value, CultureInfo.InvariantCulture),
-        // Past 2^53 a JSON number loses digits: send the exact text.
+        byte or sbyte or short or ushort or int or uint => Convert.ToInt64(value, CultureInfo.InvariantCulture),
+        // Past 2^53 a JSON number loses digits: send the exact text (a bigint key the grid
+        // filters on must survive the trip, .claude/rules/composite-pk-compliance.md).
+        long l => l is >= -(1L << 53) and <= 1L << 53 ? l : l.ToString(CultureInfo.InvariantCulture),
         ulong u => u <= (1UL << 53) ? (long)u : u.ToString(CultureInfo.InvariantCulture),
         decimal d => d is > -9_007_199_254_740_992m and < 9_007_199_254_740_992m && decimal.Truncate(d) == d
             ? (long)d

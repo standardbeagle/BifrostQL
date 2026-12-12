@@ -32,7 +32,7 @@ public sealed class DataToolsUnitTests
     private const string HostileChild = "ch]i\"ld't";
     private const string HostileColumn = "va]l\"ue't";
 
-    private static async Task<IDbModel> SqliteModelAsync(IEnumerable<string> statements, IReadOnlyCollection<string>? rules = null)
+    internal static async Task<IDbModel> SqliteModelAsync(IEnumerable<string> statements, IReadOnlyCollection<string>? rules = null)
     {
         var file = Path.Combine(Path.GetTempPath(), $"bifrost-dt-unit-{Guid.NewGuid():N}.db");
         var cs = new SqliteConnectionStringBuilder { DataSource = file, Pooling = false }.ConnectionString;
@@ -75,7 +75,7 @@ public sealed class DataToolsUnitTests
         [new SqliteFinderDialect(SqliteDialect.Instance)],
     ];
 
-    private static void ShouldBeOneTSqlStatement(string sql)
+    internal static void ShouldBeOneTSqlStatement(string sql)
     {
         var parser = new TSql160Parser(initialQuotedIdentifiers: true);
         var script = (TSqlScript)parser.Parse(new StringReader(sql), out var errors);
@@ -340,5 +340,25 @@ public sealed class DataToolsUnitTests
 
         // Control: the same lookups succeed for names the model holds, hidden ones included.
         DataToolsBridgeHandlers.ResolveColumns(notes, ["body", "secret"], "k").Select(c => c.DbName).Should().Equal("body", "secret");
+    }
+
+    // ---- wire values ----------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(1L)]
+    [InlineData(9_007_199_254_740_992L)]
+    [InlineData(-9_007_199_254_740_992L)]
+    public void A_long_at_or_inside_two_to_the_53_stays_a_number(long value) =>
+        DataValues.ToWire(value).Should().Be(value);
+
+    [Theory]
+    [InlineData(9_007_199_254_740_993L)]
+    [InlineData(-9_007_199_254_740_993L)]
+    [InlineData(long.MaxValue)]
+    public void A_long_past_two_to_the_53_travels_as_its_exact_text(long value)
+    {
+        // A bigint key past 2^53 as a JSON number came back one off: the grid then filtered on
+        // another key (DataIssues "Open rows", the search's "Open row").
+        DataValues.ToWire(value).Should().Be(value.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 }

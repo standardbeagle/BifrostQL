@@ -75,9 +75,10 @@ public abstract class SearchCore : IDbaSearch
         foreach (var (hit, comment) in columns)
         {
             var fk = hit.FkTo is { } to ? $"→ {to.Table}.{to.Column}" : null;
-            var detail = string.Join(" · ", new[] { hit.DataType, fk, hit.Label is { } label ? $"label: {label}" : null }.Where(s => !string.IsNullOrEmpty(s)));
+            // The type travels in DataType; the detail line is what else the column search showed.
+            var detail = string.Join(" · ", new[] { fk, hit.Label is { } label ? $"label: {label}" : null }.Where(s => !string.IsNullOrEmpty(s)));
             objects.Add(new SearchObject(SearchKinds.Column, hit.IsPk ? "key" : null, hit.Schema, hit.Table, hit.Column,
-                detail, null, comment, hit.DataType, hit.Family, hit.HiddenInApi, hit.GraphQlTable));
+                detail.Length == 0 ? null : detail, null, comment, hit.DataType, hit.Family, hit.HiddenInApi, hit.GraphQlTable));
         }
 
         await using var conn = await session.OpenAsync(ct);

@@ -123,6 +123,8 @@ public sealed class SearchIntegrationTests
         (await Find("trigger", "touch")).Should().ContainSingle(h => h.Kind == "trigger" && h.Name == "trg_contacts_touch");
         // The base fixture's orders.customer_id REFERENCES customers: fk: matches the referenced table.
         (await Find("fk", "customers")).Should().Contain(h => h.Kind == "constraint" && h.SubKind == "foreign-key" && h.Table == "orders");
+        // A column's detail line is what the column search showed besides its type: where its key points.
+        (await Find("column", "customer_id")).Should().Contain(h => h.Table == "orders" && h.Detail == "→ customers.id" && h.DataType != null);
         (await Find("column", "id", "exact")).Should().Contain(h => h.Table == "contacts" && h.SubKind == "key");
 
         if (engine != BifrostDbProvider.Sqlite)

@@ -4,6 +4,7 @@ import { bridgeErrorText } from '../../lib/native-bridge';
 import { dbaDdlApply } from '../dba-bridge';
 import { formatBytes } from '../bytes';
 import type { DbaDdlApplyResponse, DbaDdlPreviewResponse } from '../types';
+import { plural } from '../../lib/plural';
 
 export interface DdlPreviewDialogProps {
   /** The preview to confirm; null closes the dialog. */
@@ -77,7 +78,7 @@ export function DdlPreviewDialog({ preview, actionLabel, destructive, onClose, o
       description={
         <div className="dba-ddl-preview">
           <p>
-            {preview.statements.length === 1 ? 'This statement runs' : `These ${preview.statements.length} statements run`}
+            {preview.statements.length === 1 ? 'This statement runs' : `These ${plural(preview.statements.length, 'statement')} run`}
             {preview.runsInTransaction ? ' in one transaction.' : ' one by one, outside a transaction.'}
             {preview.estimate.sizeBytes !== null ? ` Estimated size: ${formatBytes(preview.estimate.sizeBytes)}.` : ''}
             {` Expected time: ${preview.estimate.buildClass}.`}

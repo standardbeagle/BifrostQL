@@ -7,6 +7,7 @@ import { useDbaRequest } from '../useDbaRequest';
 import { breadcrumb, cells, hasFragmentation, nodeAt, toCsv, type SpaceColour, type SpaceMeasure } from '../viz/space-model';
 import { Treemap } from '../viz/Treemap';
 import { formatBytes } from '../bytes';
+import { plural } from '../../lib/plural';
 
 /**
  * The space map (spec 2d): a treemap of one level of `dba-space` (database → schema → table →
@@ -95,7 +96,7 @@ export function SpaceView({ root, rootLabel, onClearRoot }: { root: DbaNodeRef |
                 </p>
                 <div id={tableId} hidden={!showTable}>
                   <table className="dba-props dba-explorer-space__table">
-                    <caption>{`${node.name}: ${level.length} objects`}</caption>
+                    <caption>{`${node.name}: ${plural(level.length, 'object')}`}</caption>
                     <thead>
                       <tr>
                         <th scope="col">Name</th><th scope="col">Kind</th><th scope="col">Reserved</th><th scope="col">Used</th>

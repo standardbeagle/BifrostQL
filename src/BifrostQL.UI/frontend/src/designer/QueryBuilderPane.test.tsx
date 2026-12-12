@@ -19,6 +19,7 @@ import {
   type DesignerState,
 } from "./designer-state";
 import { serializeQuery } from "./saved-query";
+import { splitProblems } from "../split-layout.testkit";
 
 const bridge = vi.hoisted(() => ({
   isBuilderBridgeAvailable: vi.fn(() => true),
@@ -421,6 +422,55 @@ describe("row limit", () => {
     fireEvent.click(button("Run"));
     await waitFor(() => expect(bridge.buildAndExec).toHaveBeenCalledTimes(2));
     expect(bridge.buildAndExec.mock.calls[1][0].rowLimit).toBeNull();
+  });
+});
+
+// A-17: "0" in the row limit cleared it, and Run then asked for the server cap
+// (LIMIT 1001) instead of the 2 rows the design had; "1.5" became 1.
+describe("row limit refuses what it cannot run", () => {
+  it.each(["0", "-1", "1.5"])("keeps the last valid limit for %s, on blur and on Run", async (bad) => {
+    bridge.buildAndExec.mockResolvedValue({ sql: "SELECT 1", columns: [], rows: [], rowsAffected: -1, truncated: false });
+    await openPane(savedQuery());
+    const input = screen.getByLabelText("Row limit") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "2" } });
+
+    fireEvent.change(input, { target: { value: bad } });
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("alert").textContent).toBe("Row limit must be a whole number of at least 1, or blank. Keeping 2.");
+    fireEvent.click(button("Run"));
+    await waitFor(() => expect(bridge.buildAndExec).toHaveBeenCalledTimes(1));
+    expect(bridge.buildAndExec.mock.calls[0][0].rowLimit).toBe(2);
+
+    fireEvent.blur(input);
+    expect(input.value).toBe("2");
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+  });
+});
+
+// The builder's result count read "1 row(s)" after the SQL console's moved to
+// rowCount (A-24 sibling).
+describe("builder result count", () => {
+  it.each([[1, "1 row"], [2, "2 rows"]])("words %i result rows as %s", async (n, text) => {
+    bridge.buildAndExec.mockResolvedValue({ sql: "SELECT 1", columns: [{ name: "id", type: "int" }], rows: Array.from({ length: n }, (_, i) => [i]), rowsAffected: -1, truncated: false });
+    await openPane(savedQuery());
+    fireEvent.click(button("Run"));
+    const toolbar = document.querySelector<HTMLElement>(".bifrost-qbe-toolbar")!;
+    await waitFor(() => expect(toolbar.textContent).toContain(text));
+    expect(toolbar.textContent).not.toContain("row(s)");
+  });
+});
+
+// A-04: at 375 px the palette's Add button lay past the pane's clip, the
+// palette a fixed 220 px beside the canvas. The palette and canvas are a
+// .bifrost-split, which stacks in a narrow window.
+describe("query builder in a narrow window", () => {
+  it("puts the palette and canvas in the shared split, with no inline width to outrank it", async () => {
+    await openPane(savedQuery());
+    const side = document.querySelector<HTMLElement>(".qbe-palette")!;
+    const main = document.querySelector<HTMLElement>(".qbe-canvas")!.closest<HTMLElement>(".bifrost-split__main")!;
+    expect(splitProblems(side.parentElement!, side, main)).toEqual([]);
+    expect(side.style.getPropertyValue("--bifrost-split-size")).toBe("220px");
+    expect(within(side).getByRole("button", { name: "Add Customers" })).toBeTruthy();
   });
 });
 

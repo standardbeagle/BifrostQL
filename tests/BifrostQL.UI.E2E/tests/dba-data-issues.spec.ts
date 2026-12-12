@@ -20,7 +20,7 @@ test('orphans agree with the grid marker and open the orphan rows', async ({ pag
 
   const panel = await openDbaTab(page, 'Data issues');
   await panel.getByRole('button', { name: 'Find orphans in every table' }).click();
-  await expect(panel.getByRole('status').filter({ hasNotText: /^Loading/ })).toContainText(/links have orphans/, { timeout: 60_000 });
+  await expect(panel.getByRole('status').filter({ hasNotText: /^Loading/ })).toContainText(/^Orphans in [\d,]+ of [\d,]+ links?\.$/, { timeout: 60_000 });
 
   const inferred = panel.locator('[data-link-source="inferred"]').filter({ hasText: 'sensor_readings.sensor_id' });
   const declared = panel.locator('[data-link-source="constraint"]').filter({ hasText: 'alerts.sensor_id' });
@@ -31,7 +31,7 @@ test('orphans agree with the grid marker and open the orphan rows', async ({ pag
 
   await expectAxeCleanInBothThemes(page, '.dba-pane');
 
-  await inferred.getByRole('button', { name: /Open rows: the 1 sensor_readings rows holding 9999/ }).click();
+  await inferred.getByRole('button', { name: /Open rows: the 1 sensor_readings row holding 9999/ }).click();
   await gridSettled(page);
   await expect(dataRows(page)).toHaveCount(1, { timeout: 20_000 });
   // The grid's FK marker for the same value reads exactly as the finder did.

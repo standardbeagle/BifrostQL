@@ -1,4 +1,5 @@
 import type { DbaPlanNode, DbaSpaceNode } from '../types';
+import { plural } from '../../lib/plural';
 
 /**
  * The Performance pane's sankey inputs (spec 2d): space (database → filegroup/tablespace →
@@ -284,7 +285,7 @@ export function workloadFlow(items: readonly WorkloadItem[], measure: 'execution
       builder.link(index, kind, weight);
     }
   }
-  if (unresolved > 0) notes.push(`${unresolved} statements have no plan read yet; they flow to "(plan not read)".`);
-  if (noReads > 0) notes.push(`${noReads} statements report no logical reads and are not drawn by reads.`);
+  if (unresolved > 0) notes.push(`${plural(unresolved, 'statement')} ${unresolved === 1 ? 'has' : 'have'} no plan read yet; ${unresolved === 1 ? 'it flows' : 'they flow'} to "(plan not read)".`);
+  if (noReads > 0) notes.push(`${plural(noReads, 'statement')} ${noReads === 1 ? 'reports no logical reads and is' : 'report no logical reads and are'} not drawn by reads.`);
   return builder.build(notes, measure);
 }

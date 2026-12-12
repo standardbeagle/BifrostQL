@@ -9,6 +9,7 @@ import {
   COUNTER_LABELS, fileIo, ioLabelHeader, HEADLINE_COUNTERS, intervalHitPct, isCumulative, topWaits, waitsOverTime,
   type MonitorState, type SeriesPoint,
 } from './monitor-model';
+import { plural } from '../../lib/plural';
 
 /** A tile: a titled region holding one snapshot section (or its unavailable card). */
 export function Tile({ title, section, wide, children }: {
@@ -172,7 +173,7 @@ export function SessionsTile({ state, sessionActions = null }: { state: MonitorS
           </dl>
           <Sparkline points={state.series['sessions.active']} label="Active sessions" format={formatCount} />
           <button type="button" className="dba-link-button" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-            {open ? 'Hide sessions' : `Show ${formatCount(data.rows.length)} sessions`}
+            {open ? 'Hide sessions' : `Show ${plural(data.rows.length, 'session')}`}
           </button>
           {open && <RowTable columns={data.columns} rows={data.rows} caption="Sessions" limit={200}
             actions={sessionActions ? (row) => <SessionActionButtons api={sessionActions} sessionId={row.values.sessionId} /> : undefined}

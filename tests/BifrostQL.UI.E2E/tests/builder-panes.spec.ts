@@ -153,6 +153,10 @@ test.describe('Desktop bridge panes (E-commerce)', () => {
     // appears and the "must show at least one column" validation does not.
     await expect(page.getByText(/must show at least one column/i)).toHaveCount(0);
     await expect(page.locator('.qbe table').first()).toBeVisible({ timeout: 20_000 });
+    // The count is worded by rowCount ("1 row", "N rows"), never "row(s)".
+    const toolbar = page.locator('.bifrost-qbe-toolbar');
+    await expect(toolbar).toContainText(/\d[\d,]* rows?$/);
+    await expect(toolbar).not.toContainText('row(s)');
   });
 
   test('query builder reports an unrelated pair rather than inventing a join', async ({ page }) => {

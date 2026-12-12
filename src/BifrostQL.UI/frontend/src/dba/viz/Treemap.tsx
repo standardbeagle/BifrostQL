@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { formatBytes } from '../bytes';
 import { heatFill, squarify, type SpaceCell } from './space-model';
+import { plural } from '../../lib/plural';
 
 export interface TreemapProps {
   cells: readonly SpaceCell[];
@@ -42,7 +43,7 @@ export function Treemap({ cells, measureLabel, colourLabel, height = 360, onDril
   const largest = shown.slice(0, 3).map((c) => `${c.name} ${c.share.toFixed(0)} %`).join(', ');
   const summary = shown.length === 0
     ? 'Nothing to show at this level.'
-    : `Treemap of ${shown.length} objects by ${measureLabel}, coloured by ${colourLabel}. Largest: ${largest}.`;
+    : `Treemap of ${plural(shown.length, 'object')} by ${measureLabel}, coloured by ${colourLabel}. Largest: ${largest}.`;
 
   return (
     <div ref={box} className="dba-treemap">

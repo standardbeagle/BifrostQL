@@ -309,3 +309,25 @@ describe('ConnectionForm outside the desktop app', () => {
     expect(screen.queryByRole('note')).toBeNull();
   });
 });
+
+// A-15/A-17 sibling: clearing the SSH port sent port 0 (Number("") is 0).
+describe('ConnectionForm SSH port', () => {
+  it('refuses a port it cannot use and connects on the last valid one', async () => {
+    const onConnect = vi.fn(() => Promise.resolve());
+    render(<ConnectionForm provider="sqlserver" onConnect={onConnect} onBack={() => {}} />);
+    fillRequiredFields();
+    fireEvent.click(screen.getByLabelText(/Connect via SSH tunnel/));
+    fireEvent.change(screen.getByLabelText(/SSH Host/), { target: { value: 'bastion' } });
+    fireEvent.change(document.getElementById('sshUsername')!, { target: { value: 'ops' } });
+    const port = document.getElementById('sshPort') as HTMLInputElement;
+    for (const bad of ['', '0', '70000']) {
+      fireEvent.change(port, { target: { value: bad } });
+      expect(port.getAttribute('aria-invalid')).toBe('true');
+    }
+    fireEvent.blur(port);
+    expect(port.value).toBe('22');
+    fireEvent.click(connectButton());
+    await waitFor(() => expect(onConnect).toHaveBeenCalledTimes(1));
+    expect((onConnect.mock.calls[0] as unknown[])[0]).toMatchObject({ ssh: { sshPort: 22, sshHost: 'bastion' } });
+  });
+});

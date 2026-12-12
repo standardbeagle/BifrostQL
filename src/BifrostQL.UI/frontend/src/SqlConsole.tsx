@@ -17,6 +17,7 @@ import { splitSqlStatements } from './lib/sql-statements';
 import { errorBufferLocation, runSqlStatements, type StatementOutcome } from './lib/sql-runner';
 import { historyLabel, loadSqlHistory, recordSqlStatement, type SqlHistoryEntry } from './lib/sql-history';
 import { ResultGrid } from './ResultGrid';
+import { rowCount } from './lib/plural';
 import { useReportUnsavedWork } from './lib/unsaved-work';
 import type { Provider } from './connection/types';
 import { PlanDialog, type PlanTarget } from './dba/plan/PlanDialog';
@@ -423,11 +424,6 @@ function StatementResult({ index, outcome, source }: { index: number; outcome: S
   );
 }
 
-/** "1 row", "2 rows", "0 rows" (A-24: every count read "row(s)"). */
-export function rowCount(n: number): string {
-  return `${n} ${n === 1 ? 'row' : 'rows'}`;
-}
-
 export function summarize(result: SqlResult): string {
   // A driver reports -1 for a statement that changes no rows by count (SQL
   // Server and Postgres DDL): "-1 rows affected" read as a failure.
@@ -436,7 +432,7 @@ export function summarize(result: SqlResult): string {
   // full count without running the query again. Say what was cut and how to
   // see the rest, instead of a bare "(truncated)" (UI-037).
   if (result.truncated) {
-    return `${rowCount(result.rows.length)}: the first ${result.rows.length} only, the result has more. Add WHERE or LIMIT/TOP to narrow it`;
+    return `${rowCount(result.rows.length)}: the first ${result.rows.length.toLocaleString()} only, the result has more. Add WHERE or LIMIT/TOP to narrow it`;
   }
   return rowCount(result.rows.length);
 }

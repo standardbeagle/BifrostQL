@@ -7,6 +7,7 @@ import { fkFlow, planAccesses, spaceFlow, workloadFlow, type FkEdge, type Worklo
 import { SankeyFlow } from '../viz/SankeyFlow';
 import { bridgeErrorText } from '../../lib/native-bridge';
 import { formatTimestamp } from '../time';
+import { plural } from '../../lib/plural';
 
 type FlowKind = 'space' | 'rows' | 'workload';
 
@@ -140,7 +141,7 @@ function WorkloadFlowView({ engine }: { engine: string }) {
       }
     }
     setPlans(next);
-    setPlanStatus(failed > 0 ? `${failed} of the busiest ${Math.min(PLAN_LIMIT, items.length)} statements have no plan.` : null);
+    setPlanStatus(failed > 0 ? `${failed.toLocaleString()} of the busiest ${plural(Math.min(PLAN_LIMIT, items.length), 'statement')} ${failed === 1 ? 'has' : 'have'} no plan.` : null);
   };
 
   return (
@@ -153,7 +154,7 @@ function WorkloadFlowView({ engine }: { engine: string }) {
         <>
           <div className="dba-mon-toolbar">
             <label>Recording <select value={chosen} onChange={(e) => { setRecordingId(e.target.value); setPlans({}); }}>
-              {recordings.map((r) => <option key={r.recordingId} value={r.recordingId}>{formatTimestamp(r.startedAt)} · {r.eventCount} statements · {r.state}</option>)}
+              {recordings.map((r) => <option key={r.recordingId} value={r.recordingId}>{formatTimestamp(r.startedAt)} · {plural(r.eventCount, 'statement')} · {r.state}</option>)}
             </select></label>
             <label>Width <select value={measure} onChange={(e) => setMeasure(e.target.value as 'executions' | 'reads')}>
               <option value="executions">Executions</option><option value="reads">Logical reads</option>

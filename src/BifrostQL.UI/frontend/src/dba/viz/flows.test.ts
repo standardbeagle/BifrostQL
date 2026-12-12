@@ -174,11 +174,11 @@ describe('workload flow', () => {
       { from: '(no index)', to: 'scan', value: 2 },
       { from: 'reporting-app', to: '(plan not read)', value: 5 },
     ]);
-    expect(byExec.notes[0]).toContain('1 statements have no plan read yet');
+    expect(byExec.notes[0]).toContain('1 statement has no plan read yet; it flows to');
 
     const byReads = workloadFlow(items, 'reads');
     expect(flowRows(byReads).find((r) => r.from === 'console')?.value).toBe(9000);
-    expect(byReads.notes).toContain('1 statements report no logical reads and are not drawn by reads.');
+    expect(byReads.notes).toContain('1 statement reports no logical reads and is not drawn by reads.');
   });
 });
 

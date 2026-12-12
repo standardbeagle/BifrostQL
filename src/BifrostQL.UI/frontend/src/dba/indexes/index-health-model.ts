@@ -8,6 +8,7 @@ import { formatBytes } from '../bytes';
 import type { DbaColumnSpec, DbaIndexHealthResponse, DbaNodeRef, DbaRow, DbaUnit, DbaValue } from '../types';
 import type { HeatmapAxis, HeatmapCell } from '../viz/heatmap-model';
 import { formatTimestamp } from '../time';
+import { plural } from '../../lib/plural';
 
 /** One displayed row: the ref to act on and the joined values. */
 export interface IndexHealthRow {
@@ -218,7 +219,7 @@ export function usageHeatmap(rows: IndexHealthRow[], maxTables = 40): { rows: He
         row: t.id,
         column: String(i),
         value: total === 0 ? 0 : (item.reads - item.writes) / total,
-        label: `${item.index}: ${item.reads.toLocaleString()} reads, ${item.writes.toLocaleString()} writes`,
+        label: `${item.index}: ${plural(item.reads, 'read')}, ${plural(item.writes, 'write')}`,
         detail: total === 0 ? 'not used since the counters started' : undefined,
       });
     });
@@ -302,7 +303,7 @@ export function densityHeatmap(rows: IndexHealthRow[], maxTables = 40): { rows: 
       column: String(i),
       value: item.density,
       label: `${item.name}: pages ${item.density.toLocaleString(undefined, { maximumFractionDigits: 1 })} % full`,
-      detail: `${item.pages.toLocaleString()} pages${item.fragmentation === null ? '' : `, ${item.fragmentation.toLocaleString(undefined, { maximumFractionDigits: 1 })} % fragmented`}`,
+      detail: `${plural(item.pages, 'page')}${item.fragmentation === null ? '' : `, ${item.fragmentation.toLocaleString(undefined, { maximumFractionDigits: 1 })} % fragmented`}`,
     }));
   }
   return {

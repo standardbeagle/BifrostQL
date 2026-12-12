@@ -8,12 +8,13 @@
 
 import { createSavedObjectsClient } from "@standardbeagle/edit-db";
 import { migrateFormsToSavedObjects } from "./forms-migration";
+import { plural } from "../lib/plural";
 
 export async function runFormsMigrationOnce(baseUrl = ""): Promise<void> {
   try {
     const result = await migrateFormsToSavedObjects(createSavedObjectsClient(baseUrl));
     if (result.imported > 0) {
-      console.info(`Imported ${result.imported} local form(s) into the saved-object store.`);
+      console.info(`Imported ${plural(result.imported, 'local form')} into the saved-object store.`);
     }
   } catch (error) {
     console.warn("Forms migration to the saved-object store was skipped:", error);

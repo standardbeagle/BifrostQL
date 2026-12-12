@@ -55,6 +55,8 @@ import { chooseSaveSlot, findNameClash } from "../lib/saved-names";
 import { useDialogs } from "../lib/dialogs";
 import { useReportUnsavedWork } from "../lib/unsaved-work";
 import { useSchemaGeneration } from "../lib/schema-reload";
+import { rowCount } from "../lib/plural";
+import { IntegerInput } from "../lib/IntegerInput";
 
 /** The saved query currently open in the designer (id is stable across renames). */
 interface ActiveQuery {
@@ -419,7 +421,7 @@ export function QueryBuilderPane({
   }
 
   return (
-    <div className="qbe" style={styles.root}>
+    <div className="qbe bifrost-split__main" style={styles.root}>
       {dialogs}
       {degraded && drift && (
         <div role="alert" style={styles.drift}>
@@ -431,9 +433,9 @@ export function QueryBuilderPane({
         </div>
       )}
 
-      <div style={styles.top}>
+      <div className="bifrost-split" style={styles.top}>
         <TablePalette schema={schema} onAddTable={onAddTable} />
-        <div style={styles.canvasCol}>
+        <div className="bifrost-split__main" style={styles.canvasCol}>
           <DesignCanvas
             state={state}
             schema={schema}
@@ -526,16 +528,14 @@ export function QueryBuilderPane({
 
         <label style={styles.limitLabel}>
           Row limit
-          <input
-            type="number"
+          <IntegerInput
             min={1}
+            allowBlank
+            fieldName="Row limit"
             placeholder="server cap"
             aria-label="Row limit"
-            value={state.rowLimit ?? ""}
-            onChange={(e) => {
-              const text = e.target.value;
-              setState((s) => setRowLimit(s, text));
-            }}
+            value={state.rowLimit}
+            onValueChange={(n) => setState((s) => setRowLimit(s, n))}
             className="bifrost-control bifrost-qbe-limit"
           />
         </label>
@@ -569,7 +569,7 @@ export function QueryBuilderPane({
         </button>
         {result && (
           <span style={styles.status}>
-            {result.rows.length} row(s){result.truncated ? " (truncated)" : ""}
+            {rowCount(result.rows.length)}{result.truncated ? " (truncated)" : ""}
           </span>
         )}
         {!result && status && <span style={styles.status}>{status}</span>}
@@ -601,9 +601,10 @@ function errMsg(e: unknown): string {
 }
 
 const styles: Record<string, React.CSSProperties> = {
-  root: { display: "flex", flexDirection: "column", height: "100%", minHeight: 0, flex: 1, minWidth: 0 },
-  top: { display: "flex", flex: 1, minHeight: 0, borderBottom: "1px solid var(--ui-border)" },
-  canvasCol: { display: "flex", flexDirection: "column", flex: 1, minWidth: 0, overflow: "auto" },
+  // Flex sizing from .bifrost-split__main / .bifrost-split (app.css): the narrow-window rule (A-04).
+  root: { display: "flex", flexDirection: "column", height: "100%" },
+  top: { borderBottom: "1px solid var(--ui-border)" },
+  canvasCol: { display: "flex", flexDirection: "column", overflow: "auto" },
   ambiguous: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "6px 12px", background: "var(--status-warning-surface)", borderTop: "1px solid var(--status-warning-border)", color: "var(--status-warning-text)", fontSize: 12 },
   drift: { display: "flex", flexDirection: "column", gap: 4, padding: "8px 12px", background: "var(--status-warning-surface)", borderBottom: "1px solid var(--status-warning-border)", color: "var(--status-warning-text)", fontSize: 12 },
   toolbar: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, padding: "8px 12px" },
@@ -614,7 +615,7 @@ const styles: Record<string, React.CSSProperties> = {
   staleOutput: { opacity: 0.45 },
   spacer: { flex: 1 },
   status: { fontSize: 12, color: "var(--ui-muted-foreground)" },
-  limitLabel: { display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--text-secondary)" },
+  limitLabel: { display: "inline-flex", flexWrap: "wrap", alignItems: "center", gap: 6, fontSize: 12, color: "var(--text-secondary)" },
   sql: { margin: "0 12px 12px", padding: 12, background: "var(--ui-secondary)", color: "var(--ui-foreground)", border: "1px solid var(--ui-border)", borderRadius: 6, fontFamily: "var(--font-mono, monospace)", fontSize: 12, whiteSpace: "pre-wrap", overflow: "auto" },
   error: { color: "var(--status-danger-text)", background: "var(--status-danger-surface)", border: "1px solid var(--status-danger-border)", borderRadius: 6, padding: 12, margin: "0 12px 12px", fontFamily: "var(--font-mono, monospace)", fontSize: 12, whiteSpace: "pre-wrap" },
   unavailable: { padding: 24, color: "var(--ui-muted-foreground)" },

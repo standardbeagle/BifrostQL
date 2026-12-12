@@ -457,6 +457,50 @@ export const columnSearch: Decoder<T.DbaSection<T.DbaColumnSearchResult>> = sect
   truncated: bool,
 }));
 
+const facets: Decoder<T.DbaSearchFacet[]> = arr(obj<T.DbaSearchFacet>({ value: str, count: num }));
+
+export const search: Decoder<T.DbaSection<T.DbaSearchResult>> = section(obj<T.DbaSearchResult>({
+  hits: arr(obj<T.DbaSearchHit>({
+    kind: oneOf('schema', 'table', 'view', 'column', 'index', 'constraint', 'procedure', 'function', 'trigger', 'sequence', 'type'),
+    subKind: nullable(str),
+    schema: str,
+    table: nullable(str),
+    name: str,
+    dataType: nullable(str),
+    family: nullable(family),
+    detail: nullable(str),
+    matchedIn: oneOf('name', 'definition', 'comment', 'detail', 'scope'),
+    snippet: nullable(str),
+    definition: nullable(str),
+    hiddenInApi: bool,
+    graphQlTable: nullable(str),
+  })),
+  total: num,
+  truncated: bool,
+  facets: obj<T.DbaSearchFacets>({ kinds: facets, schemas: facets, tables: facets, families: facets }),
+  content: obj<T.DbaSearchContent>({
+    state: oneOf('searched', 'off', 'no-terms', 'too-large', 'size-unknown'),
+    reason: nullable(str),
+    databaseBytes: nullable(num),
+    limitBytes: num,
+    tablesSearched: num,
+    tablesTotal: num,
+    timedOut: bool,
+    truncated: bool,
+    hits: arr(obj<T.DbaContentHit>({
+      schema: str,
+      table: str,
+      column: str,
+      family,
+      snippet: str,
+      keyText: str,
+      key: arr(obj<T.DbaContentKey>({ column: str, graphQlColumn: str, value })),
+      graphQlTable: nullable(str),
+    })),
+    tables: arr(obj<T.DbaContentTable>({ schema: str, table: str, hits: num, more: bool, note: nullable(str) })),
+  }),
+}));
+
 const diffTexts: Decoder<T.DbaViewDiffTexts> = obj<T.DbaViewDiffTexts>({ raw: str, api: str });
 
 export const viewDiff: Decoder<T.DbaSection<T.DbaViewDiff>> = section(obj<T.DbaViewDiff>({
@@ -569,6 +613,7 @@ export const KIND_DECODERS = {
   'dba-find-orphans': orphans,
   'dba-find-duplicates': duplicates,
   'dba-profile-columns': profileColumns,
+  'dba-search': search,
 } as const;
 
 export type DbaKind = keyof typeof KIND_DECODERS;

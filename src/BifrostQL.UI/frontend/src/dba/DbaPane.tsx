@@ -1,7 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { PaneActiveScope } from '../PaneDeck';
 import { AdvisorView } from './advisor/AdvisorView';
-import { ColumnSearchPalette } from './columnsearch/ColumnSearchPalette';
 import { DataIssuesView } from './dataissues/DataIssuesView';
 import { DbaNavigationContext, type DbaNavigation, type DbaTableFocus } from './dba-navigation';
 import { ExplorerView } from './explorer/ExplorerView';
@@ -10,6 +9,7 @@ import { MonitorView } from './monitor/MonitorView';
 import { QueriesView } from './queries/QueriesView';
 import { RecordingView } from './recording/RecordingView';
 import { ViewDiffView } from './viewdiff/ViewDiffView';
+import { FIND_COLUMN_QUERY, useOpenSearch } from '../search/search-context';
 import './dba.css';
 import './datatools.css';
 
@@ -57,7 +57,7 @@ export function DbaPane({ navigation, focus: requestedFocus = null }: DbaPanePro
   const [active, setActive] = useState<DbaTab>(requestedFocus?.tab ?? 'explorer');
   const [shown, setShown] = useState<DbaTab[]>([requestedFocus?.tab ?? 'explorer']);
   const [focus, setFocus] = useState<DbaTableFocus | null>(requestedFocus);
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  const openSearch = useOpenSearch();
   const nonce = useRef(requestedFocus?.nonce ?? 0);
   const tabRefs = useRef(new Map<DbaTab, HTMLButtonElement>());
   const baseId = useId();
@@ -86,11 +86,12 @@ export function DbaPane({ navigation, focus: requestedFocus = null }: DbaPanePro
     },
   }), [navigation]);
 
-  // Ctrl+Shift+F (Cmd+Shift+F) anywhere in the pane opens the Find-column palette.
+  // Ctrl+Shift+F (Cmd+Shift+F) anywhere in the pane opens the whole-database search on columns
+  // (Find column is its column slice; the shell owns the dialog).
   const onPaneKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'f') {
+    if (openSearch && (event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'f') {
       event.preventDefault();
-      setPaletteOpen(true);
+      openSearch(FIND_COLUMN_QUERY);
     }
   };
 
@@ -113,11 +114,12 @@ export function DbaPane({ navigation, focus: requestedFocus = null }: DbaPanePro
     <div className="dba-pane" onKeyDown={onPaneKeyDown}>
       <div className="dba-pane__header">
         <h2 className="dba-pane__title">Performance</h2>
-        <button type="button" className="dba-dt-button" aria-keyshortcuts="Control+Shift+F" onClick={() => setPaletteOpen(true)}>
-          Find column
-        </button>
+        {openSearch && (
+          <button type="button" className="dba-dt-button" aria-keyshortcuts="Control+Shift+F" onClick={() => openSearch(FIND_COLUMN_QUERY)}>
+            Find column
+          </button>
+        )}
       </div>
-      <ColumnSearchPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
       <div role="tablist" aria-label="Performance views" className="dba-tabs" onKeyDown={onKeyDown}>
         {DBA_TABS.map(([tab, label]) => (
           <button

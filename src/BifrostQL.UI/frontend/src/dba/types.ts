@@ -553,6 +553,90 @@ export interface DbaColumnSearchResult {
   truncated: boolean;
 }
 
+// ---- dba-search ---------------------------------------------------------------------------
+
+export type DbaSearchKind =
+  | 'schema' | 'table' | 'view' | 'column' | 'index' | 'constraint'
+  | 'procedure' | 'function' | 'trigger' | 'sequence' | 'type';
+
+export type DbaSearchMatchedIn = 'name' | 'definition' | 'comment' | 'detail' | 'scope';
+
+export interface DbaSearchHit {
+  kind: DbaSearchKind;
+  subKind: string | null;
+  schema: string;
+  table: string | null;
+  name: string;
+  dataType: string | null;
+  family: DbaTypeFamily | null;
+  detail: string | null;
+  matchedIn: DbaSearchMatchedIn;
+  snippet: string | null;
+  definition: string | null;
+  hiddenInApi: boolean;
+  graphQlTable: string | null;
+}
+
+export interface DbaContentKey {
+  column: string;
+  graphQlColumn: string;
+  value: DbaValue;
+}
+
+export interface DbaContentHit {
+  schema: string;
+  table: string;
+  column: string;
+  family: DbaTypeFamily;
+  snippet: string;
+  keyText: string;
+  key: DbaContentKey[];
+  graphQlTable: string | null;
+}
+
+export interface DbaContentTable {
+  schema: string;
+  table: string;
+  hits: number;
+  more: boolean;
+  note: string | null;
+}
+
+export type DbaSearchContentState = 'searched' | 'off' | 'no-terms' | 'too-large' | 'size-unknown';
+
+export interface DbaSearchContent {
+  state: DbaSearchContentState;
+  reason: string | null;
+  databaseBytes: number | null;
+  limitBytes: number;
+  tablesSearched: number;
+  tablesTotal: number;
+  timedOut: boolean;
+  truncated: boolean;
+  hits: DbaContentHit[];
+  tables: DbaContentTable[];
+}
+
+export interface DbaSearchFacet {
+  value: string;
+  count: number;
+}
+
+export interface DbaSearchFacets {
+  kinds: DbaSearchFacet[];
+  schemas: DbaSearchFacet[];
+  tables: DbaSearchFacet[];
+  families: DbaSearchFacet[];
+}
+
+export interface DbaSearchResult {
+  hits: DbaSearchHit[];
+  total: number;
+  truncated: boolean;
+  facets: DbaSearchFacets;
+  content: DbaSearchContent;
+}
+
 export type DbaViewDiffColumnReason = 'hidden' | 'renamed' | 'label';
 export type DbaViewDiffRowReason = 'soft-deleted' | 'tenant-filter' | 'policy-filter' | 'unknown';
 

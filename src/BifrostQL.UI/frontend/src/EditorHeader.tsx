@@ -23,6 +23,8 @@ interface EditorHeaderProps {
   onSelectPane: (pane: EditorPane) => void;
   onShowAbout: () => void;
   onDisconnect: () => void;
+  /** Opens the whole-database search (Ctrl+K); absent where the desktop bridge is not, which hides the button. */
+  onOpenSearch?: () => void;
 }
 
 /**
@@ -45,6 +47,7 @@ export function EditorHeader({
   onSelectPane,
   onShowAbout,
   onDisconnect,
+  onOpenSearch,
 }: EditorHeaderProps) {
   const transportState = transportMode === 'http' ? 'http' : transportConnected ? 'connected' : 'disconnected';
   // Two rows by design: identity and session actions on top, the pane switch
@@ -63,6 +66,12 @@ export function EditorHeader({
           <span className="bifrost-database-info">{connectionInfo.name}</span>
         </>}
         <div className="bifrost-header__spacer" />
+        {onOpenSearch && (
+          <button type="button" className="bifrost-disconnect-button bifrost-header__search" onClick={onOpenSearch}
+            aria-keyshortcuts="Control+K" title="Search every table, column, index, routine and row (Ctrl+K)">
+            Search
+          </button>
+        )}
         <ProfileDropdown
           profiles={apiProfiles}
           activeId={activeProfileId}

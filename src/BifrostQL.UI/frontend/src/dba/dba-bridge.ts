@@ -31,6 +31,7 @@ export const SERVER_TIMEOUT_S = {
   viewDiff: 60,
   finders: 120,
   profile: 120,
+  search: 30,
 } as const;
 
 /** The client waits the host's timeout plus this much. */
@@ -167,3 +168,7 @@ export const dbaProfileColumns = (
   req: { schema: string; table: string; columns?: string[]; sample?: 'auto' | 'full'; limit?: number },
   o?: DbaCallOptions,
 ) => call('dba-profile-columns', req, SERVER_TIMEOUT_S.profile, o);
+
+/** The whole-database search; `payload` is `toPayload(parseQuery(box).request, limit)` from `search/search-query.ts`. */
+export const dbaSearch = (payload: Record<string, unknown>, o?: DbaCallOptions) =>
+  call('dba-search', payload, SERVER_TIMEOUT_S.search, o);

@@ -48,9 +48,11 @@ import { useResolvedTheme } from './hooks/useTheme';
 import { ThemeSwitch } from './ThemeSwitch';
 import { ShellNotice } from './ShellNotice';
 import { DbaPane } from './dba/DbaPane';
+import { GlobalSearch } from './search/GlobalSearch';
+import { GlobalSearchContext } from './search/search-context';
 import { MetadataPane } from './metadata/MetadataPane';
 import { AssistantPane } from './assistant/AssistantPane';
-import type { DbaTableFocus } from './dba/dba-navigation';
+import type { DbaNavigation, DbaTableFocus } from './dba/dba-navigation';
 import { useSchemaReloaded, useSchemaScopedFetcher } from './lib/schema-reload';
 import './lib/pdf-worker';
 import './connection/connection.css';
@@ -121,6 +123,10 @@ export default function App() {
   const [erdFocusTable, setErdFocusTable] = useState<string | null>(null);
   // A table the Data pane's menu asked the Performance pane's data tools to show.
   const [dbaFocus, setDbaFocus] = useState<DbaTableFocus | null>(null);
+  // The whole-database search dialog: open, and the text it opens with (Find column presets one).
+  const [search, setSearch] = useState<{ open: boolean; query: string }>({ open: false, query: '' });
+  const openSearch = useCallback((query = '') => setSearch({ open: true, query }), []);
+  const closeSearch = useCallback(() => setSearch((s) => ({ ...s, open: false })), []);
   // Transient shell notice (bottom-right, auto-dismissing): feedback for shell
   // actions that have no pane of their own — Copy DDL, native saves.
   const [shellNotice, setShellNotice] = useState<string | null>(null);
@@ -148,6 +154,20 @@ export default function App() {
     });
     return () => { cancelled = true; };
   }, []);
+  // Ctrl+K (Cmd+K) anywhere in the editor opens the whole-database search. It rides the
+  // desktop bridge like the Performance pane, so a browser-only host has no shortcut.
+  const searchAvailable = currentView === 'editor' && sqlBridgeAvailable;
+  useEffect(() => {
+    if (!searchAvailable) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        openSearch();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [searchAvailable, openSearch]);
 
   // Saved queries (builder pane). The nav rail lists them and asks the designer
   // to open one; the designer owns save/rename/delete and tells the rail when the
@@ -248,6 +268,15 @@ export default function App() {
       setEditorPane('erd');
     },
   }), [handleOpenTableView]);
+
+  // The search's jumps: the Performance pane's, plus View diff in that pane.
+  const searchNavigation = useMemo<DbaNavigation>(() => ({
+    ...dbaNavigation,
+    focusTable: (focus) => {
+      setDbaFocus((current) => ({ ...focus, nonce: (current?.nonce ?? 0) + 1 }));
+      setEditorPane('dba');
+    },
+  }), [dbaNavigation]);
 
   // The shell's contribution to edit-db's navigation kebab: "Edit as query"
   // opens the visual query builder seeded with the table. The builder rides the
@@ -775,6 +804,7 @@ export default function App() {
           onSelectPane={setEditorPane}
           onShowAbout={handleShowAbout}
           onDisconnect={handleDisconnectClick}
+          onOpenSearch={searchAvailable ? () => openSearch() : undefined}
         />
         {/*
           The Editor from @standardbeagle/edit-db accepts a `fetcher` prop
@@ -799,8 +829,13 @@ export default function App() {
           // Keyed by the connection: a new database starts every pane fresh.
           <UnsavedWorkProvider store={unsavedWork}>
             <GridEditsReport dirty={gridEditsDirty} />
-            <PaneDeck key={editorKey} active={editorPane} render={renderPane} />
+            <GlobalSearchContext.Provider value={searchAvailable ? openSearch : null}>
+              <PaneDeck key={editorKey} active={editorPane} render={renderPane} />
+            </GlobalSearchContext.Provider>
           </UnsavedWorkProvider>
+        )}
+        {searchAvailable && (
+          <GlobalSearch key={editorKey} open={search.open} initialQuery={search.query} onClose={closeSearch} navigation={searchNavigation} />
         )}
         {dialogs}
         {shellNotice && <ShellNotice message={shellNotice} />}

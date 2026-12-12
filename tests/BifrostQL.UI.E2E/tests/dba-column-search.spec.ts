@@ -1,60 +1,55 @@
 import { test, expect } from '@playwright/test';
 import { humanizeTableName, runQuickstart } from './helpers';
-import { expectAxeCleanInBothThemes, openDbaTab, recordDbaAnswers } from './dba-datatools-helpers';
+import { openDbaTab, recordDbaAnswers } from './dba-datatools-helpers';
 
 /**
- * Slice G1: Find column. Ctrl+Shift+F in the Performance pane opens a palette that searches
- * every table's columns by name (the term only ever a bridge parameter), groups hits by table,
- * filters by type family, and jumps to the table in the Data pane.
+ * Find column: Ctrl+Shift+F in the Performance pane (or its Find column button) opens the
+ * database search with `kind:column` filled in. The search's own facts are in
+ * global-search.spec.ts; these pin the pane's way in, the type narrowing column search had,
+ * and the way back out.
  */
-test('Ctrl+Shift+F finds a column across tables, filters by type and opens the table', async ({ page }) => {
+test('Ctrl+Shift+F searches columns, narrows by type and opens the table', async ({ page }) => {
   const answers = recordDbaAnswers(page);
   await runQuickstart(page, 'E-commerce');
   const panel = await openDbaTab(page, 'Explorer');
   await panel.focus();
   await page.keyboard.press('Control+Shift+F');
 
-  const palette = page.getByRole('dialog', { name: 'Find column' });
-  await expect(palette).toBeVisible();
-  const input = palette.getByLabel('Column name');
+  const dialog = page.getByRole('dialog', { name: 'Search the database' });
+  await expect(dialog).toBeVisible();
+  const input = dialog.getByRole('searchbox', { name: 'Search' });
   await expect(input).toBeFocused();
-  await input.fill('_id');
+  await expect(input).toHaveValue('kind:column ');
+  await input.press('End');
+  await input.pressSequentially('customer_id');
 
-  await expect(palette.getByRole('status').filter({ hasNotText: /^Loading/ })).toContainText(/columns? in \d+ tables?/, { timeout: 20_000 });
-  const orders = palette.getByRole('region', { name: 'main.orders' });
-  await expect(orders.getByText('customer_id', { exact: true })).toBeVisible();
-  await expect(orders.getByText('→ customers.customer_id')).toBeVisible();
+  const columns = dialog.getByRole('region', { name: /^Columns \(\d+\)$/ });
+  await expect(columns.locator('[data-kind="column"]').filter({ hasText: 'orders' }).first()).toBeVisible({ timeout: 20_000 });
+  await expect(dialog.getByRole('region', { name: /^Tables/ })).toHaveCount(0);
+  await expect(columns.getByText('→ customers.customer_id').first()).toBeVisible();
 
-  // Type family: a text-only search for "_id" finds nothing (every *_id is an INTEGER).
-  await palette.getByLabel('text', { exact: true }).check();
-  await expect(palette.getByRole('status').filter({ hasNotText: /^Loading/ })).toHaveText('No column matches.', { timeout: 20_000 });
-  await palette.getByLabel('text', { exact: true }).uncheck();
-  await palette.getByLabel('number', { exact: true }).check();
-  await expect(orders.getByText('customer_id', { exact: true })).toBeVisible({ timeout: 20_000 });
+  // Type family: every customer_id is an INTEGER, so text finds none and number finds them.
+  await input.pressSequentially(' type:text');
+  await expect(dialog.getByRole('status')).toHaveText('No schema object matches.', { timeout: 20_000 });
+  await input.fill('kind:column customer_id type:number');
+  await expect(columns.locator('[data-kind="column"]').first()).toBeVisible({ timeout: 20_000 });
 
-  // Keyboard: ArrowDown leaves the input for the first hit.
-  await input.focus();
-  await page.keyboard.press('ArrowDown');
-  await expect(palette.locator('[data-dt-hit]:focus')).toHaveCount(1);
-
-  await expectAxeCleanInBothThemes(page, '.dba-dt-palette');
-
-  await palette.getByRole('button', { name: 'Open table orders in the Data pane' }).first().click();
-  await expect(palette).toBeHidden();
+  await columns.getByRole('button', { name: 'Open table orders in the Data pane' }).first().click();
+  await expect(dialog).toBeHidden();
   await expect(page.getByRole('heading', { name: humanizeTableName('orders'), level: 2 })).toBeVisible({ timeout: 20_000 });
 
-  expect(answers.filter((a) => a.kind === 'dba-column-search').length).toBeGreaterThan(0);
+  expect(answers.filter((a) => a.kind === 'dba-search').length).toBeGreaterThan(0);
   expect(answers.filter((a) => a.status !== 200)).toEqual([]);
 });
 
-test('Escape closes the palette and returns focus to the Find column button', async ({ page }) => {
+test('Escape closes the search and returns focus to the Find column button', async ({ page }) => {
   await runQuickstart(page, 'E-commerce');
   await openDbaTab(page, 'Explorer');
   const opener = page.getByRole('button', { name: 'Find column' });
   await opener.click();
-  const palette = page.getByRole('dialog', { name: 'Find column' });
-  await expect(palette).toBeVisible();
+  const dialog = page.getByRole('dialog', { name: 'Search the database' });
+  await expect(dialog).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(palette).toBeHidden();
+  await expect(dialog).toBeHidden();
   await expect(opener).toBeFocused();
 });

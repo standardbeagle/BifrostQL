@@ -191,8 +191,11 @@ export interface DbSchemaColumn extends DbSchemaColumnProjection {
    * column's length: `codePoints` (MySQL, PostgreSQL, SQLite), `utf16CodeUnits`
    * (SQL Server `nvarchar`, where an emoji counts two) or `utf8Bytes` (SQL
    * Server `varchar` under a UTF-8 collation).
+   *
+   * Absent from servers older than this field; count UTF-16 code units
+   * then, as before (`textLength` in `@bifrostql/react` does).
    */
-  lengthUnit: 'codePoints' | 'utf16CodeUnits' | 'utf8Bytes';
+  lengthUnit?: 'codePoints' | 'utf16CodeUnits' | 'utf8Bytes';
   /** Numeric (`"0.01"`) or ISO date lower bound, as a string. */
   min: string | null;
   /** Numeric or ISO date upper bound, as a string. */

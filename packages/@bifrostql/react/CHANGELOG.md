@@ -10,6 +10,13 @@ the call-site update it requires.
 
 ### Breaking changes
 
+- **The schema read needs a server that publishes `lengthUnit`.**
+  `COLUMN_RULE_FIELDS` now selects `_dbSchema`'s `lengthUnit`, so against a
+  BifrostQL server from before this release the schema query fails with an
+  unknown-field error. Upgrade the server with this package (they ship as a
+  matched version). On `@bifrostql/types`, `DbSchemaColumn.lengthUnit` is
+  optional; a column without it counts UTF-16 code units, as before.
+
 - **`humanizeName`, `humanizeColumnName` and `humanizeTableName` spell
   acronyms and split digits from letters.** `customer_id` and `CustomerID`
   read "Customer ID" (was "Customer Id"); `external_guid` "External GUID";

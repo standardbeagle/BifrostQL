@@ -692,6 +692,8 @@ type dbColumnSchema {
   supportsDateGrain: Boolean!
   maxLength: Int
   minLength: Int
+  "What maxLength and minLength count, as the database enforces the column's length: codePoints (MySQL, PostgreSQL, SQLite: characters), utf16CodeUnits (SQL Server nvarchar: a character outside the Basic Multilingual Plane, such as an emoji, counts two) or utf8Bytes (SQL Server varchar under a UTF-8 collation). Server validation counts a value the same way."
+  lengthUnit: String!
   min: String
   max: String
   step: String

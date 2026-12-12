@@ -33,6 +33,7 @@ public sealed class ColumnDtoCopyTests
         UserDefinedTypeName = "\"dbo\".\"label_kind\"",
         Collation = "SQL_Latin1_General_CP1_CI_AS",
         CharacterMaxLength = 7,
+        TextLengthUnit = TextLengthUnit.Utf8Bytes,
         IsMaxLength = true,
         NumericPrecision = 11,
         NumericScale = 3,

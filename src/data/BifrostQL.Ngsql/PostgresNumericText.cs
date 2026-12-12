@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
 using System.Data.Common;
+using System.Runtime.CompilerServices;
 using System.Text;
+using Npgsql;
 
 namespace BifrostQL.Ngsql;
 
@@ -11,10 +13,16 @@ namespace BifrostQL.Ngsql;
 /// <c>NaN</c> or an infinity; Npgsql has no exact type for a fractional numeric. The cell's raw
 /// bytes are exact, so this decodes them (<c>numeric_send</c>: digit count, weight, sign, display
 /// scale, then base-10000 digits), giving the number with the column's scale. Registered with
-/// <see cref="Core.Resolvers.DbCell"/> by <see cref="PostgresDbConnFactory"/>.
+/// <see cref="Core.Resolvers.DbCell"/> when this assembly loads, so every reader of an
+/// <see cref="NpgsqlDataReader"/> has it, whether or not it came from <see cref="PostgresDbConnFactory"/>.
 /// </summary>
 internal static class PostgresNumericText
 {
+#pragma warning disable CA2255 // A library registering its provider's reader with Core is what the initializer is for.
+    [ModuleInitializer]
+#pragma warning restore CA2255
+    internal static void Register() => Core.Resolvers.DbCell.RegisterExactNumberReader(typeof(NpgsqlDataReader), Read);
+
     private const ushort Positive = 0x0000;
     private const ushort Negative = 0x4000;
     private const ushort NotANumber = 0xC000;

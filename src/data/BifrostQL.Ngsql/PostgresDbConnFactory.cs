@@ -13,12 +13,6 @@ public sealed class PostgresDbConnFactory : IDbConnFactory
 {
     private readonly string _connectionString;
 
-    static PostgresDbConnFactory()
-    {
-        // A numeric past decimal's 28-29 digits (or NaN/infinity) is read as its exact text.
-        Core.Resolvers.DbCell.RegisterExactNumberReader(typeof(NpgsqlDataReader), PostgresNumericText.Read);
-    }
-
     /// <summary>
     /// Creates a new PostgreSQL connection factory.
     /// </summary>

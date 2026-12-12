@@ -13,13 +13,6 @@ public sealed class MySqlDbConnFactory : IDbConnFactory
 {
     private readonly string _connectionString;
 
-    static MySqlDbConnFactory()
-    {
-        // A DECIMAL past decimal's 28-29 digits (MySQL allows 65) is read as its exact text.
-        Core.Resolvers.DbCell.RegisterExactNumberReader(typeof(MySqlDataReader),
-            (reader, ordinal) => ((MySqlDataReader)reader).GetMySqlDecimal(ordinal).ToString());
-    }
-
     /// <summary>
     /// Creates a new MySQL/MariaDB connection factory.
     /// </summary>

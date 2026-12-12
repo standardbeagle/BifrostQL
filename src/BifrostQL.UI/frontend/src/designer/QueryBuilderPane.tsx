@@ -418,7 +418,7 @@ export function QueryBuilderPane({
   }
 
   return (
-    <div className="qbe" style={styles.root}>
+    <div className="qbe bifrost-split__main" style={styles.root}>
       {dialogs}
       {degraded && drift && (
         <div role="alert" style={styles.drift}>
@@ -430,9 +430,9 @@ export function QueryBuilderPane({
         </div>
       )}
 
-      <div style={styles.top}>
+      <div className="bifrost-split" style={styles.top}>
         <TablePalette schema={schema} onAddTable={onAddTable} />
-        <div style={styles.canvasCol}>
+        <div className="bifrost-split__main" style={styles.canvasCol}>
           <DesignCanvas
             state={state}
             schema={schema}
@@ -598,9 +598,10 @@ function errMsg(e: unknown): string {
 }
 
 const styles: Record<string, React.CSSProperties> = {
-  root: { display: "flex", flexDirection: "column", height: "100%", minHeight: 0, flex: 1, minWidth: 0 },
-  top: { display: "flex", flex: 1, minHeight: 0, borderBottom: "1px solid var(--ui-border)" },
-  canvasCol: { display: "flex", flexDirection: "column", flex: 1, minWidth: 0, overflow: "auto" },
+  // Flex sizing from .bifrost-split__main / .bifrost-split (app.css): the narrow-window rule (A-04).
+  root: { display: "flex", flexDirection: "column", height: "100%" },
+  top: { borderBottom: "1px solid var(--ui-border)" },
+  canvasCol: { display: "flex", flexDirection: "column", overflow: "auto" },
   ambiguous: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "6px 12px", background: "var(--status-warning-surface)", borderTop: "1px solid var(--status-warning-border)", color: "var(--status-warning-text)", fontSize: 12 },
   drift: { display: "flex", flexDirection: "column", gap: 4, padding: "8px 12px", background: "var(--status-warning-surface)", borderBottom: "1px solid var(--status-warning-border)", color: "var(--status-warning-text)", fontSize: 12 },
   toolbar: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, padding: "8px 12px" },

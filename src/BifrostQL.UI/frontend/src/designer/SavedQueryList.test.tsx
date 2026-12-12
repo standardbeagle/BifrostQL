@@ -145,3 +145,18 @@ describe("isAbortError", () => {
     expect(isAbortError(new Error("boom"))).toBe(false);
   });
 });
+
+// A-04: the rail's resizable width was an inline width, which outranks the
+// narrow-window rule; it is the split variable on a .bifrost-split__side.
+describe("SavedQueryList width", () => {
+  it("is a split side sized by --bifrost-split-size, not an inline width", async () => {
+    fetchMock.mockResolvedValue(json([]));
+    render(<SavedQueryList activeId={null} reloadToken={0} onOpen={() => {}} />);
+    const outer = screen.getByRole("navigation", { name: "Saved queries" }).parentElement!;
+    expect(outer.classList.contains("bifrost-split__side")).toBe(true);
+    expect(outer.style.width).toBe("");
+    expect(outer.style.flexShrink).toBe("");
+    expect(outer.style.getPropertyValue("--bifrost-split-size")).toBe("200px");
+    await screen.findByText(/No saved queries yet/);
+  });
+});

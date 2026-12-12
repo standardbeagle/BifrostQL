@@ -25,7 +25,7 @@ export function TablePalette({
       || label.toLowerCase().includes(needle)
       || table.qualified.toLowerCase().includes(needle));
   return (
-    <div className="qbe-palette" style={styles.palette}>
+    <div className="qbe-palette bifrost-split__side" style={styles.palette}>
       <div style={styles.header}>Tables</div>
       {schema.tables.length > 0 && (
         <div style={styles.search}>
@@ -68,7 +68,9 @@ export function TablePalette({
 }
 
 const styles: Record<string, React.CSSProperties> = {
-  palette: { width: 220, borderRight: "1px solid var(--ui-border)", overflow: "auto", flexShrink: 0 },
+  // Width, border and scrolling come from .bifrost-split__side (app.css), which
+  // stacks the palette above the canvas in a narrow window (A-04).
+  palette: { "--bifrost-split-size": "220px" } as React.CSSProperties,
   header: { fontWeight: 600, padding: "8px 12px", fontSize: 13, borderBottom: "1px solid var(--ui-border)" },
   search: { padding: "6px 12px", borderBottom: "1px solid var(--ui-border)" },
   // Look (border token, font, padding) from the shared .bifrost-control; only the fit here.

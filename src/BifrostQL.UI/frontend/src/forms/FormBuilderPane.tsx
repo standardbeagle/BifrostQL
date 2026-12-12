@@ -280,8 +280,8 @@ export function FormBuilderPane({
       {!def ? (
         <div style={styles.unavailable}>Choose a table to start a form, or open a saved one.</div>
       ) : (
-        <div style={styles.split}>
-          <div style={{ flex: `0 0 ${editorWidth.size}px`, minWidth: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
+        <div className="bifrost-split" style={styles.split}>
+          <div className="bifrost-split__side" style={{ "--bifrost-split-size": `${editorWidth.size}px`, "--bifrost-split-narrow-max": "none", display: "flex", flexDirection: "column" } as React.CSSProperties}>
             <FieldEditor def={def} setDef={setDef} />
           </div>
           <div
@@ -423,7 +423,7 @@ function FieldEditor({
 function FormPreview({ def }: { def: FormDefinition }) {
   const fields = visibleFields(def);
   return (
-    <div style={styles.preview}>
+    <div className="bifrost-split__main" style={styles.preview}>
       <div style={styles.previewCard}>
         <h2 style={styles.previewTitle}>{def.title}</h2>
         <div style={{ ...styles.previewGrid, gridTemplateColumns: `repeat(${def.columns}, minmax(0, 1fr))` }}>
@@ -469,8 +469,9 @@ const styles: Record<string, React.CSSProperties> = {
   toolLabel: { display: "flex", flexDirection: "column", gap: 2, fontSize: 12, color: "var(--ui-muted-foreground)" },
   spacer: { flex: 1 },
   builderLayer: { display: "flex", flexDirection: "column", flex: 1, minHeight: 0 },
-  split: { display: "flex", flex: 1, minHeight: 0 },
-  editor: { flex: 1, minWidth: 0, overflow: "auto", borderRight: "1px solid var(--ui-border)", padding: 12 },
+  // The editor/preview row: .bifrost-split stacks it in a narrow window (A-05).
+  split: {},
+  editor: { flex: 1, minWidth: 0, overflow: "auto", padding: 12 },
   editorHeader: { display: "flex", gap: 16, marginBottom: 12, flexWrap: "wrap" },
   fieldTable: { width: "100%", borderCollapse: "collapse", fontSize: 13 },
   subforms: { marginTop: 18, borderTop: "1px solid var(--ui-border)", paddingTop: 10 },
@@ -478,7 +479,7 @@ const styles: Record<string, React.CSSProperties> = {
   subformRow: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, fontSize: 13, padding: "4px 0" },
   th: { textAlign: "left", padding: "4px 6px", borderBottom: "1px solid var(--ui-border)", color: "var(--ui-muted-foreground)", fontWeight: 600, whiteSpace: "nowrap" },
   td: { padding: "4px 6px", borderBottom: "1px solid var(--ui-border)", verticalAlign: "middle" },
-  preview: { flex: 1, minWidth: 0, overflow: "auto", padding: 16, background: "var(--ui-background)" },
+  preview: { overflow: "auto", padding: 16, background: "var(--ui-background)" },
   previewCard: { background: "var(--ui-card)", color: "var(--ui-card-foreground)", border: "1px solid var(--ui-border)", borderRadius: 8, padding: 20, maxWidth: 720, margin: "0 auto" },
   previewTitle: { margin: "0 0 16px", fontSize: 18 },
   previewGrid: { display: "grid", gap: 14 },

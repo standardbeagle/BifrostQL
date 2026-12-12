@@ -400,6 +400,29 @@
      legends inherited the browser's 16 px beside the grid's 13 px (R2-14). */
   .bifrost-pane { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; overflow: hidden; font-size: 13px; line-height: 1.45; }
   .bifrost-pane:focus:not(:focus-visible) { outline: none; }
+  /* The one narrow-window rule for a pane's side-by-side columns (A-04, A-05).
+     A pane marks the row .bifrost-split, each fixed-width column
+     .bifrost-split__side (its width in --bifrost-split-size, which a resize
+     handle sets), and the column that takes the rest .bifrost-split__main.
+     Below 640 px, the shell's narrow breakpoint (H-51), the row stacks: each
+     side takes the pane's width above the main column and the resize handle
+     goes. Side by side at 375 px, a 200 px list beside a 220 px palette (or
+     a 560 px field editor) put controls past .bifrost-pane's clip, where no
+     pointer could reach them. Keep widths, flex and borders the media query
+     changes out of inline styles: an inline value outranks this rule. A side
+     that is the pane's main work (the form field editor) sets
+     --bifrost-split-narrow-max: none to keep its height when stacked. */
+  .bifrost-split { display: flex; flex: 1; min-height: 0; min-width: 0; }
+  .bifrost-split__side { flex: 0 0 var(--bifrost-split-size, 13rem); min-width: 0; min-height: 0; overflow: auto; border-right: 1px solid var(--ui-border); }
+  .bifrost-split__main { flex: 1 1 0; min-width: 0; min-height: 0; }
+  @media (max-width: 639.98px) {
+    .bifrost-split { flex-direction: column; overflow-y: auto; }
+    .bifrost-split > .bifrost-split__side { flex: 0 0 auto; max-height: var(--bifrost-split-narrow-max, 45vh); border-right: 0; border-bottom: 1px solid var(--ui-border); }
+    .bifrost-split > .bifrost-split__main { flex: 1 0 auto; }
+    .bifrost-split > .bifrost-resize-handle--col, .bifrost-split > .bifrost-split__side > .bifrost-resize-handle--col { display: none; }
+  }
+  /* IntegerInput's refusal ("Row limit must be a whole number of at least 1"). */
+  .bifrost-input-error { flex-basis: 100%; font-size: 12px; color: var(--status-danger-text); }
   .bifrost-report table { width: 100%; border-collapse: collapse; }
   .bifrost-report th, .bifrost-report td { padding: .45rem; text-align: left; border-bottom: 1px solid var(--void-border); }
   .bifrost-report header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem 1rem; margin-bottom: .5rem; }

@@ -49,7 +49,7 @@ export function SavedQueryList({ activeId, reloadToken, onOpen }: SavedQueryList
   const open = useCallback((q: SavedObject) => onOpen(q), [onOpen]);
 
   return (
-    <div style={{ ...styles.outer, width: width.size }}>
+    <div className="bifrost-split__side" style={{ ...styles.outer, "--bifrost-split-size": `${width.size}px` } as React.CSSProperties}>
       {/* Handle lives on the non-scrolling wrapper so it stays pinned to the
           panel edge when the list itself scrolls. */}
       <div
@@ -92,7 +92,8 @@ export function SavedQueryList({ activeId, reloadToken, onOpen }: SavedQueryList
 }
 
 const styles: Record<string, React.CSSProperties> = {
-  outer: { position: "relative", flexShrink: 0, display: "flex", minHeight: 0, borderRight: "1px solid var(--ui-border)" },
+  // Width (--bifrost-split-size) and border from .bifrost-split__side (app.css).
+  outer: { position: "relative", display: "flex" },
   root: { flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 4, padding: "8px 0", overflow: "auto" },
   heading: { margin: 0, padding: "0 12px 6px", fontSize: 11, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--ui-muted-foreground)" },
   list: { listStyle: "none", margin: 0, padding: 0 },

@@ -19,6 +19,7 @@ import {
   type DesignerState,
 } from "./designer-state";
 import { serializeQuery } from "./saved-query";
+import { splitProblems } from "../split-layout.testkit";
 
 const bridge = vi.hoisted(() => ({
   isBuilderBridgeAvailable: vi.fn(() => true),
@@ -443,6 +444,20 @@ describe("row limit refuses what it cannot run", () => {
     fireEvent.blur(input);
     expect(input.value).toBe("2");
     expect(input.getAttribute("aria-invalid")).toBeNull();
+  });
+});
+
+// A-04: at 375 px the palette's Add button lay past the pane's clip, the
+// palette a fixed 220 px beside the canvas. The palette and canvas are a
+// .bifrost-split, which stacks in a narrow window.
+describe("query builder in a narrow window", () => {
+  it("puts the palette and canvas in the shared split, with no inline width to outrank it", async () => {
+    await openPane(savedQuery());
+    const side = document.querySelector<HTMLElement>(".qbe-palette")!;
+    const main = document.querySelector<HTMLElement>(".qbe-canvas")!.closest<HTMLElement>(".bifrost-split__main")!;
+    expect(splitProblems(side.parentElement!, side, main)).toEqual([]);
+    expect(side.style.getPropertyValue("--bifrost-split-size")).toBe("220px");
+    expect(within(side).getByRole("button", { name: "Add Customers" })).toBeTruthy();
   });
 });
 

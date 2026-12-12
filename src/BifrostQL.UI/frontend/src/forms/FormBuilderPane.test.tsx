@@ -24,6 +24,7 @@ vi.mock("@standardbeagle/edit-db", async (importOriginal) => ({
 }));
 
 const { FormBuilderPane } = await import("./FormBuilderPane");
+const { splitProblems } = await import("../split-layout.testkit");
 
 afterEach(() => { cleanup(); runnerProps.length = 0; window.localStorage.clear(); });
 
@@ -102,6 +103,23 @@ describe("FormBuilderPane accessibility", () => {
 // e87bc1ad's sibling: bifrostui --vault moves saved objects to the vault
 // folder, but forms were written to this WebView's localStorage, outside it
 // and invisible to the form runner's saved-object list.
+// A-05: at 375 px the field editor kept its 560 px basis beside the preview,
+// and the order arrows sat past the pane's clip. The editor and preview are a
+// .bifrost-split, which stacks in a narrow window.
+describe("FormBuilderPane in a narrow window", () => {
+  it("puts the field editor and preview in the shared split, the editor's width only in its variable", async () => {
+    render(<FormBuilderPane store={memoryStore()} />);
+    fireEvent.change(await screen.findByRole("combobox"), { target: { value: "dbo.orders" } });
+    const side = screen.getByRole("button", { name: "Move notes up" }).closest<HTMLElement>(".bifrost-split__side")!;
+    expect(side).not.toBeNull();
+    const row = side.parentElement!;
+    const main = row.querySelector<HTMLElement>(":scope > .bifrost-split__main")!;
+    expect(splitProblems(row, side, main)).toEqual([]);
+    expect(side.style.getPropertyValue("--bifrost-split-size")).toBe("560px");
+    expect(main.querySelector("h2")?.textContent).toBe("Orders");
+  });
+});
+
 describe("FormBuilderPane saved forms", () => {
   it("saves a form to the saved-object store, not localStorage", async () => {
     const store = memoryStore();

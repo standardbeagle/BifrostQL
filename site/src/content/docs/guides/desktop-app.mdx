@@ -416,7 +416,7 @@ bifrostui "Data Source=larkspur.db"
 The **Assistant** pane is the chat's user interface. It asks `/api/health` about the profile selected in the header, and shows one of these states:
 
 - **The assistant needs an API key**: `ANTHROPIC_API_KEY` is not set. Start `bifrostui` with it set.
-- **&lt;profile&gt; has no chat tables**: the profile has no chat table pair. The pane also says that the assistant reads only tables marked `chat-connector: explore`. Add them to a profile in the [Metadata pane](#metadata-pane), or choose a profile that has them. **Check again** asks the server again; so does returning to the pane.
+- **&lt;profile&gt; has no chat tables**: the profile has no usable chat table pair. Under **Still unresolved** the pane names what the server found: the profile is not applied, its schema does not build (and why), there is no conversations or no messages table, or its rules mark chat tables the schema it reads does not have. The general checklist, including that the assistant reads only tables marked `chat-connector: explore`, is folded under **What a chat profile needs**. Add them to a profile in the [Metadata pane](#metadata-pane), or choose a profile that has them. **Check again** asks the server again; so does returning to the pane.
 - **Ask about &lt;database&gt;**: the chat is ready. Type a question and press Enter (Shift+Enter starts a new line), or pick a suggestion.
 
 An answer streams into the conversation. Each tool the assistant runs shows as a chip with its tool name, and each view it shows (`show_grid`, `show_chart`, `show_pivot`, `build_dashboard`) becomes a card:

@@ -86,7 +86,7 @@ namespace BifrostQL.UI.NativeBridge
             return new
             {
                 columns = result.Columns.Select(c => new { name = c.Name, type = c.Type }).ToArray(),
-                rows = result.Rows,
+                rows = SqlResultCells.ToWire(result.Rows),
                 rowsAffected = result.RowsAffected,
                 truncated = result.Truncated
             };

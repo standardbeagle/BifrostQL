@@ -183,6 +183,7 @@ public sealed class ExactDecimalGraphType : ScalarGraphType
             => DecimalCell.ToDecimal(value) switch
             {
                 decimal d => d.ToString(CultureInfo.InvariantCulture),
+                DecimalCell.WideDecimal wide => wide.Text,
                 var notADecimal => ThrowSerializationError(notADecimal),
             },
         JsonElement { ValueKind: JsonValueKind.Number } element => Serialize(element.GetRawText()),

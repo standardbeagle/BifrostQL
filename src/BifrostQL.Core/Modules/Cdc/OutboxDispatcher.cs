@@ -920,7 +920,7 @@ namespace BifrostQL.Core.Modules.Cdc
             {
                 var row = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
                 for (var i = 0; i < reader.FieldCount; i++)
-                    row[reader.GetName(i)] = await reader.IsDBNullAsync(i, ct) ? null : reader.GetValue(i);
+                    row[reader.GetName(i)] = await reader.IsDBNullAsync(i, ct) ? null : BifrostQL.Core.Resolvers.DbCell.Read(reader, i);
                 NormalizeCreatedAt(row);
                 rows.Add(row);
             }

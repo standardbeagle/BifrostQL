@@ -69,6 +69,7 @@ public sealed class AggregateNumberGraphType : ScalarGraphType
         null => null,
         sbyte or byte or short or ushort or int or uint or long => Convert.ToInt64(value, CultureInfo.InvariantCulture),
         decimal d => d.ToString(CultureInfo.InvariantCulture),
+        DecimalCell.WideDecimal wide => wide.Text,
         double d when double.IsFinite(d) => d,
         float f when float.IsFinite(f) => (double)f,
         DecimalCell.NotADecimal => ThrowSerializationError(value),

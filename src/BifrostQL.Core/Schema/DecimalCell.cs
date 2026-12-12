@@ -1,3 +1,4 @@
+using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Utils;
 using System.Globalization;
 using System.Numerics;
@@ -16,6 +17,12 @@ namespace BifrostQL.Core.Schema;
 /// marker through <c>ThrowSerializationError</c>, so the error carries the marker's text and
 /// never the cell's; a raw <c>Convert.ToDecimal</c> would throw an OverflowException instead,
 /// and the stock conversion error embeds the cell.
+///
+/// <para>An exact number wider than a decimal (a PostgreSQL <c>numeric</c>, SQL Server
+/// <c>decimal(38)</c> or MySQL <c>decimal(65)</c> past 28–29 digits) reaches here as its exact
+/// text, which <see cref="DbCell"/> read from the provider. It comes back as
+/// <see cref="WideDecimal"/>, and each scalar writes its text unchanged, so the value is never
+/// rounded or refused.</para>
 /// </summary>
 internal static class DecimalCell
 {
@@ -28,11 +35,12 @@ internal static class DecimalCell
             case BigInteger big:
                 return big >= (BigInteger)decimal.MinValue && big <= (BigInteger)decimal.MaxValue
                     ? (decimal)big
-                    : NotADecimal.Instance;
+                    : new WideDecimal(big.ToString(CultureInfo.InvariantCulture));
             case string text:
-                return decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
-                    ? parsed
-                    : NotADecimal.Instance;
+                var fits = decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed);
+                if (ExactNumberText.IsPlain(text) && !(fits && ExactNumberText.SameDigits(parsed.ToString(CultureInfo.InvariantCulture), text)))
+                    return new WideDecimal(text);
+                return fits ? parsed : NotADecimal.Instance;
             case double or float:
                 var asDouble = Convert.ToDouble(value, CultureInfo.InvariantCulture);
                 return double.IsFinite(asDouble) && Math.Abs(asDouble) < (double)decimal.MaxValue
@@ -42,6 +50,12 @@ internal static class DecimalCell
                 return Convert.ToDecimal(value, CultureInfo.InvariantCulture);
         }
     }
+
+    /// <summary>
+    /// An exact number no decimal holds without rounding, as the plain decimal text
+    /// (<c>-?digits[.digits]</c>) the database returned. The scalars write <see cref="Text"/> as is.
+    /// </summary>
+    internal sealed record WideDecimal(string Text);
 
     /// <summary>
     /// Stands in for a cell <see cref="ToDecimal"/> could not convert. It carries no part of the

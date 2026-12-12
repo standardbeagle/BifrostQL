@@ -368,7 +368,7 @@ internal static class UserContextFunction
                 {
                     row = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
                     for (var i = 0; i < names.Length; i++)
-                        row[names[i]] = await reader.IsDBNullAsync(i, cancellationToken) ? null : reader.GetValue(i);
+                        row[names[i]] = await reader.IsDBNullAsync(i, cancellationToken) ? null : BifrostQL.Core.Resolvers.DbCell.Read(reader, i);
                     if (await reader.ReadAsync(cancellationToken))
                         violation = "it returned more than one row";
                 }

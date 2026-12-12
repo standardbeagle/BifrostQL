@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getBuilderSchema } from '../../lib/builder-bridge';
+import { useSchemaGeneration } from '../../lib/schema-reload';
 import { getTableDdl } from '../../lib/file-bridge';
 import { BridgeError, bridgeErrorText } from '../../lib/native-bridge';
 import { dbaExactCount, dbaNodeDetail } from '../dba-bridge';
@@ -14,18 +15,22 @@ export const SPACE_ROOT_KINDS = new Set(['database', 'schema', 'table']);
 
 const COUNTABLE = new Set(['table', 'partition']);
 
-/** The loaded model's tables, fetched once per mount when a node first offers "Open in grid". */
+/**
+ * The loaded model's tables, fetched when a node first offers "Open in grid", and again for the
+ * next such node after a schema reload (a table made since is then offered).
+ */
 function useModelTables(wanted: boolean): ModelTable[] | null {
   const [tables, setTables] = useState<ModelTable[] | null>(null);
-  const asked = useRef(false);
+  const schemaGeneration = useSchemaGeneration();
+  const asked = useRef<number | null>(null);
   useEffect(() => {
-    if (!wanted || asked.current) return;
-    asked.current = true;
+    if (!wanted || asked.current === schemaGeneration) return;
+    asked.current = schemaGeneration;
     getBuilderSchema().then(
       (schema) => setTables(schema.tables.map((t) => ({ schema: t.schema, name: t.name, graphQlName: t.graphQlName }))),
       () => setTables([]),
     );
-  }, [wanted]);
+  }, [wanted, schemaGeneration]);
   return tables;
 }
 

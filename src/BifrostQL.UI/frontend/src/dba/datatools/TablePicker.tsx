@@ -1,23 +1,25 @@
 import { useEffect, useId, useState } from 'react';
 import { getBuilderSchema, type BuilderSchema } from '../../lib/builder-bridge';
+import { useSchemaGeneration } from '../../lib/schema-reload';
 
 export interface PickedTable {
   schema: string;
   table: string;
 }
 
-/** The model's tables and columns for the data-tools pickers, loaded once per mount. */
+/** The model's tables and columns for the data-tools pickers, loaded on mount and again after each schema reload. */
 export function useBuilderSchema(): { schema: BuilderSchema | null; error: string | null } {
   const [schema, setSchema] = useState<BuilderSchema | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const schemaGeneration = useSchemaGeneration();
   useEffect(() => {
     let live = true;
     getBuilderSchema().then(
-      (s) => { if (live) setSchema(s); },
+      (s) => { if (live) { setSchema(s); setError(null); } },
       (e: unknown) => { if (live) setError(e instanceof Error ? e.message : String(e)); },
     );
     return () => { live = false; };
-  }, []);
+  }, [schemaGeneration]);
   return { schema, error };
 }
 

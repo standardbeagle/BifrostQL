@@ -33,6 +33,7 @@ import { useReportUnsavedWork } from "../lib/unsaved-work";
 import { tableLabel } from "@bifrostql/react";
 import { useDialogs } from "../lib/dialogs";
 import { chooseSaveSlot } from "../lib/saved-names";
+import { useSchemaGeneration } from "../lib/schema-reload";
 
 /** A table option: its shared display label, with the schema added only when two tables would read the same. */
 function tableOptionLabel(t: BuilderTable, all: readonly BuilderTable[]): string {
@@ -127,16 +128,18 @@ export function FormBuilderPane({
     };
   }, [store]);
 
+  const schemaGeneration = useSchemaGeneration();
   useEffect(() => {
     if (!available) return;
     let cancelled = false;
     getBuilderSchema()
-      .then((s) => !cancelled && setSchema(s))
+      .then((s) => { if (!cancelled) { setSchema(s); setSchemaError(null); } })
       .catch((e) => !cancelled && setSchemaError(e instanceof Error ? e.message : String(e)));
     return () => {
       cancelled = true;
     };
-  }, [available]);
+    // Again after each schema reload (another pane's DDL): the design stays, the tables refresh.
+  }, [available, schemaGeneration]);
 
   const sortedTables = useMemo(
     () => (schema ? [...schema.tables].sort((a, b) => a.qualified.localeCompare(b.qualified)) : []),

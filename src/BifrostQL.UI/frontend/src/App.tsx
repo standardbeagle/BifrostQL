@@ -52,7 +52,7 @@ import { DbaPane } from './dba/DbaPane';
 import { MetadataPane } from './metadata/MetadataPane';
 import { AssistantPane } from './assistant/AssistantPane';
 import type { DbaTableFocus } from './dba/dba-navigation';
-import { useSchemaReloaded } from './lib/schema-reload';
+import { useSchemaReloaded, useSchemaScopedFetcher } from './lib/schema-reload';
 import './lib/pdf-worker';
 import './connection/connection.css';
 import './app.css';
@@ -447,6 +447,11 @@ export default function App() {
 
   const { transportMode, toggleTransport, transportConnected, editorFetcher } =
     useTransport(graphqlPath, binaryPath);
+  // Every pane but the Data editor reads the schema through this fetcher, in an effect keyed on
+  // it: a new one after each schema reload re-reads it in every mounted pane (Charts, Pivot, ER
+  // diagram, Reports, Dashboards, Assistant, Form builder) without remounting them, so their
+  // drafts stay. The editor remounts instead (below), behind the unsaved-edits guard.
+  const paneFetcher = useSchemaScopedFetcher(editorFetcher);
   // The Assistant's way out to the panes its cards came from.
   // Each opens under the card's own title, or on the dashboard the card saved (H-48, H-50).
   const handleOpenChart = useCallback((definition: ChartDefinition, title?: string) => {
@@ -677,7 +682,7 @@ export default function App() {
         return (
           <AssistantPane
             key={serverProfile ?? ''}
-            fetcher={editorFetcher}
+            fetcher={paneFetcher}
             serverProfile={serverProfile}
             profileLabel={activeProfile.label}
             connectionName={connectionInfo?.name}
@@ -707,20 +712,20 @@ export default function App() {
           </div>
         );
       case 'forms':
-        return <FormBuilderPane fetcher={editorFetcher ?? undefined} />;
+        return <FormBuilderPane fetcher={paneFetcher ?? undefined} />;
       case 'reports':
-        return editorFetcher ? <ReportsPane fetcher={editorFetcher} /> : connectingPlaceholder;
+        return paneFetcher ? <ReportsPane fetcher={paneFetcher} /> : connectingPlaceholder;
       case 'charts':
-        return editorFetcher
-          ? <ChartPane fetcher={editorFetcher} initialDefinition={chartToOpen?.definition ?? null} initialName={chartToOpen?.title} onInitialDefinitionConsumed={() => setChartToOpen(null)} onDrill={handleOpenTableView} />
+        return paneFetcher
+          ? <ChartPane fetcher={paneFetcher} initialDefinition={chartToOpen?.definition ?? null} initialName={chartToOpen?.title} onInitialDefinitionConsumed={() => setChartToOpen(null)} onDrill={handleOpenTableView} />
           : connectingPlaceholder;
       case 'pivot':
-        return editorFetcher ? <PivotPane fetcher={editorFetcher} initialDefinition={pivotToOpen?.definition ?? null} initialName={pivotToOpen?.title} onInitialDefinitionConsumed={() => setPivotToOpen(null)} onDrill={handleOpenTableView} /> : connectingPlaceholder;
+        return paneFetcher ? <PivotPane fetcher={paneFetcher} initialDefinition={pivotToOpen?.definition ?? null} initialName={pivotToOpen?.title} onInitialDefinitionConsumed={() => setPivotToOpen(null)} onDrill={handleOpenTableView} /> : connectingPlaceholder;
       case 'dashboards':
-        return editorFetcher ? <DashboardPane fetcher={editorFetcher} openDashboardId={dashboardToOpen} onOpenDashboardConsumed={() => setDashboardToOpen(null)} onOpenTable={handleOpenDiagramTable} onDrill={handleOpenTableView} /> : connectingPlaceholder;
+        return paneFetcher ? <DashboardPane fetcher={paneFetcher} openDashboardId={dashboardToOpen} onOpenDashboardConsumed={() => setDashboardToOpen(null)} onOpenTable={handleOpenDiagramTable} onDrill={handleOpenTableView} /> : connectingPlaceholder;
       case 'erd':
-        return editorFetcher
-          ? <ErdPane fetcher={editorFetcher} onOpenTable={handleOpenDiagramTable} initialFilter={erdFocusTable} onInitialFilterConsumed={() => setErdFocusTable(null)} />
+        return paneFetcher
+          ? <ErdPane fetcher={paneFetcher} onOpenTable={handleOpenDiagramTable} initialFilter={erdFocusTable} onInitialFilterConsumed={() => setErdFocusTable(null)} />
           : connectingPlaceholder;
       case 'graphql':
       default:

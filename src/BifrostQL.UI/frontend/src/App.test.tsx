@@ -47,6 +47,7 @@ vi.mock('@standardbeagle/edit-db', async (importOriginal) => {
 // inside the test body counts its load time against the per-test timeout.
 import App from './App';
 import { PROFILE_STORAGE_KEY } from './profiles/api-profiles';
+import { SCHEMA_RELOADED_EVENT } from './lib/schema-reload';
 
 const CONNECTED: ConnectionInfo = {
   id: 'conn-1',
@@ -386,5 +387,63 @@ describe('App connect error banner focus', () => {
     fireEvent.click(dismiss);
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
     expect(document.activeElement?.tagName).toBe('MAIN');
+  });
+});
+
+/**
+ * A-08 (regresses H-53): after a schema reload, the Data editor remounted but
+ * every other pane already shown kept the tables it read when first visited,
+ * until a browser refresh. The panes read `_dbSchema` in an effect keyed on
+ * their fetcher; the shell hands them a new one per reload, so each re-reads
+ * without a remount (a chart's unsaved name survives), on every reload.
+ */
+describe('App panes after a schema reload', () => {
+  it('every pane already shown reads the schema again, twice over, and keeps its draft', async () => {
+    session.loadSession.mockReturnValue(CONNECTED);
+    // The ER diagram's canvas (@xyflow) measures itself; jsdom has no ResizeObserver.
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    let tables = [{ schema: 'main', dbName: 'orders', graphQlName: 'orders', columns: [] as unknown[] }];
+    const schemaReads: string[] = [];
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/api/profiles')) {
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(PROFILES) } as Response);
+      }
+      if (url.includes('/graphql')) {
+        const query = String((JSON.parse(String(init?.body ?? '{}')) as { query?: string }).query ?? '');
+        const name = /query\s+(\w+)/.exec(query)?.[1];
+        if (query.includes('_dbSchema') && name) schemaReads.push(name);
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ data: query.includes('_dbSchema') ? { _dbSchema: tables } : {} }) } as Response);
+      }
+      return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) } as Response);
+    }));
+    render(<App />);
+    await waitFor(() => expect(editorMounts.uiPaths.length).toBe(1));
+
+    for (const pane of ['Charts', 'Pivot', 'ER diagram', 'Reports', 'Dashboards']) {
+      fireEvent.click(screen.getByRole('button', { name: pane }));
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Charts' }));
+    fireEvent.change(await screen.findByLabelText('Chart name'), { target: { value: 'Orders by status' } });
+    const chartTables = () => [...screen.getByLabelText<HTMLSelectElement>('Chart table').options].map((option) => option.value);
+    await waitFor(() => expect(chartTables()).toEqual(['', 'orders']));
+    const counts = () => ({
+      charts: schemaReads.filter((name) => name === 'PaneSchema').length,
+      erd: schemaReads.filter((name) => name === 'ErdSchema').length,
+    });
+    await waitFor(() => expect(counts().erd).toBe(1));
+    const first = counts();
+    // Charts, Pivot, Reports and Dashboards each read the pane schema once.
+    expect(first.charts).toBe(4);
+
+    for (const [round, table] of [[1, 'qa_keys'], [2, 'qa_second']] as const) {
+      tables = [...tables, { schema: 'main', dbName: table, graphQlName: table, columns: [] }];
+      act(() => { window.dispatchEvent(new CustomEvent(SCHEMA_RELOADED_EVENT, { detail: { tables: tables.length } })); });
+      await waitFor(() => expect(counts()).toEqual({ charts: first.charts * (round + 1), erd: round + 1 }));
+      await waitFor(() => expect(chartTables()).toEqual(['', ...tables.map((t) => t.graphQlName)]));
+    }
+
+    // Re-read in place, not remounted: the unsaved chart name is still there.
+    expect(screen.getByLabelText<HTMLInputElement>('Chart name').value).toBe('Orders by status');
   });
 });

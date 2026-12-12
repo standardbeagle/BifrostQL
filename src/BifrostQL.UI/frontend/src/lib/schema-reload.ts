@@ -4,10 +4,12 @@
  * altered in the SQL pane is invisible to every other pane until this runs.
  *
  * A successful reload is announced on `window` as {@link SCHEMA_RELOADED_EVENT}: a pane or shell
- * that caches the schema (the Data editor caches it per mount) listens with
- * {@link useSchemaReloaded} and reads it again.
+ * that caches the schema listens and reads it again. One mechanism: the Data editor remounts
+ * ({@link useSchemaReloaded} in App.tsx); every other pane re-reads in place, keyed on
+ * {@link useSchemaGeneration} (directly, or through the shell's {@link useSchemaScopedFetcher}).
  */
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { GraphQLFetcher } from '@standardbeagle/edit-db';
 import { isAnyBridgeAvailable, sendBridgeRequest } from './native-bridge';
 
 /** The `window` event a successful reload dispatches; its detail is {@link SchemaReloaded}. */
@@ -47,6 +49,32 @@ export function useSchemaReloaded(onReloaded: (detail: SchemaReloaded) => void):
     window.addEventListener(SCHEMA_RELOADED_EVENT, listener);
     return () => window.removeEventListener(SCHEMA_RELOADED_EVENT, listener);
   }, []);
+}
+
+/**
+ * A number that changes after every successful {@link reloadSchema}, from any pane. A schema
+ * read keyed on it (an effect dependency) reads again after a reload, without a remount, so a
+ * pane's unsaved draft survives: the builder-bridge readers (Query builder, Form builder, the
+ * Performance pane's pickers) list it in their schema effect, and the shell derives the panes'
+ * GraphQL fetcher from it ({@link useSchemaScopedFetcher}).
+ */
+export function useSchemaGeneration(): number {
+  const [generation, setGeneration] = useState(0);
+  useSchemaReloaded(useCallback(() => setGeneration((value) => value + 1), []));
+  return generation;
+}
+
+/**
+ * The panes' GraphQL fetcher, a new object after every schema reload. Every secondary pane
+ * (Charts, Pivot, ER diagram, Reports, Dashboards, Assistant, Form builder's runner) reads
+ * `_dbSchema` in an effect keyed on its fetcher, so a new fetcher is a re-read of the schema in
+ * every mounted pane at once, with their drafts kept. Requests still go through `fetcher`.
+ * Null while `fetcher` is.
+ */
+export function useSchemaScopedFetcher<T extends GraphQLFetcher>(fetcher: T | null): GraphQLFetcher | null {
+  const generation = useSchemaGeneration();
+  // `generation` is the point: a new identity per reload.
+  return useMemo(() => (fetcher ? { query: fetcher.query.bind(fetcher) } as GraphQLFetcher : null), [fetcher, generation]);
 }
 
 /** A DDL statement (CREATE, ALTER, DROP, RENAME): after one runs, the schema the panes hold is stale. */

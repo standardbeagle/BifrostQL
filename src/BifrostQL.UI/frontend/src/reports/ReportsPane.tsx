@@ -8,6 +8,7 @@ import { openReport, reportStore, REPORT_TYPE, saveReport } from './report-store
 import type { ReportDefinition } from './report-definition';
 import { isBinaryColumn, PANE_SCHEMA_QUERY, toPaneTables, type PaneTable } from '../lib/pane-schema';
 
+import './reports.css';
 /** What the report editor edits: the parts of a ReportDefinition it offers. */
 interface ReportDraft {
   name: string;

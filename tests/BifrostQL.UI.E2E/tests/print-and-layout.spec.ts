@@ -433,6 +433,32 @@ test.describe('Narrow window (375px)', () => {
     await expect(page.locator('#edit-db-main')).toBeFocused();
   });
 
+  // A-22, A-23: beside its saved list, the dashboard's Name field ran 79 px and
+  // the report editor's Table selector 16 px past a 375 px window, reachable
+  // only by scrolling the pane sideways. At 375 and 640 px each fits, with no
+  // sideways scroll in its pane.
+  for (const width of [375, 640]) {
+    test(`the dashboard name and the report table selector fit a ${width} px window`, async ({ page }) => {
+      await runQuickstart(page, 'E-commerce');
+      await page.setViewportSize({ width, height: 667 });
+      const fits = async (control: Locator, pane: Locator) => {
+        await expect(control).toBeVisible({ timeout: 20_000 });
+        expect((await box(control)).right).toBeLessThanOrEqual(width + 0.5);
+        const sideways = await pane.evaluate((el) => [...el.querySelectorAll('*'), el].some((node) => node.scrollWidth > node.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(node).overflowX)));
+        expect(sideways).toBe(false);
+      };
+      await openPane(page, 'Dashboards');
+      await fits(page.getByLabel('Dashboard name'), page.locator('.bifrost-dashboard-pane'));
+      await openPane(page, 'Reports');
+      await page.getByRole('button', { name: 'New report' }).click();
+      const table = page.getByLabel('Report table');
+      // A select is as wide as its longest option, whichever is chosen.
+      await table.selectOption({ index: 1 });
+      await fits(table, page.locator('.bifrost-reports-pane'));
+      await fits(page.getByLabel('Report group by'), page.locator('.bifrost-reports-pane'));
+    });
+  }
+
   test('the SQL history picker stays inside the window', async ({ page }) => {
     await narrow(page);
     await openPane(page, 'SQL');

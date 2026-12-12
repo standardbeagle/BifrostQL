@@ -85,10 +85,31 @@ describe('ResultGrid export', () => {
         );
     });
 
-    it('disables export when there are no rows', () => {
-        render(<ResultGrid columns={columns} rows={[]} />);
-        const btn = screen.getByRole('button', { name: /export csv/i }) as HTMLButtonElement;
-        expect(btn.disabled).toBe(true);
+    // A-16: `select 1 as v where false` knows its column but exported nothing.
+    it('exports a header-only result: the header row in CSV, an empty array in JSON', () => {
+        render(<ResultGrid columns={[{ name: 'v', type: 'int' }]} rows={[]} />);
+        const csv = screen.getByRole('button', { name: /export csv/i }) as HTMLButtonElement;
+        const json = screen.getByRole('button', { name: /export json/i }) as HTMLButtonElement;
+        expect(csv.disabled).toBe(false);
+        expect(json.disabled).toBe(false);
+        fireEvent.click(csv);
+        expect(exportUtil.buildCsv).toHaveBeenCalledWith(['v'], [], expect.objectContaining({ bom: true }));
+        fireEvent.click(json);
+        expect(exportUtil.buildJson).toHaveBeenCalledWith(['v'], []);
+    });
+
+    it('has nothing to export without columns', () => {
+        // Control: a statement with no result set.
+        render(<ResultGrid columns={[]} rows={[]} />);
+        expect((screen.getByRole('button', { name: /export csv/i }) as HTMLButtonElement).disabled).toBe(true);
+    });
+
+    // A-18: every result block's buttons were named just "Export CSV".
+    it('names its export buttons and region by the label it is given', () => {
+        render(<ResultGrid columns={columns} rows={rows} label="Statement 2" />);
+        expect(screen.getByRole('button', { name: 'Export CSV, Statement 2' })).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Export JSON, Statement 2' })).toBeTruthy();
+        expect(screen.getByRole('region', { name: 'Statement 2 results, 2 rows' })).toBeTruthy();
     });
 });
 
@@ -155,5 +176,22 @@ describe('ResultGrid reading', () => {
         expect(cell.getAttribute('title')).toBe(long);
         expect(cell.style.textOverflow).toBe('ellipsis');
         expect(screen.getByText('1').getAttribute('title')).toBeNull();
+    });
+});
+
+// A-01, A-03, A-13: the host sends an integer past 2^53, a decimal and a
+// non-finite float as their exact text; the cell shows that value, never a
+// double's rounding of it.
+describe('ResultGrid exact values', () => {
+    it('shows the digits the host sent for big integers and decimals', () => {
+        render(
+            <ResultGrid
+                columns={[{ name: 'exact_id', type: 'INTEGER' }, { name: 'price', type: 'decimal' }]}
+                rows={[['9007199254740993', '1234567890123456.78']]}
+            />,
+        );
+        // Digits only: the grid may group thousands, it must not change a digit.
+        const digits = screen.getAllByRole('cell').map((c) => (c.textContent ?? '').replace(/[^0-9.]/g, ''));
+        expect(digits).toEqual(['9007199254740993', '1234567890123456.78']);
     });
 });

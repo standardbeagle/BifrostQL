@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { useState } from 'react';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { ContentPanel, type ContentPanelTarget } from './content-panel';
@@ -169,5 +170,61 @@ describe('ContentPanel row context', () => {
     it('names the row it is showing in the header', () => {
         render(<ContentPanel target={{ ...target('x'), rowLabel: 'invoice.pdf' }} onClose={() => {}} onNavigate={() => {}} canNavigatePrev={false} canNavigateNext={false} />);
         expect(screen.getByTestId('content-panel-row')).toHaveTextContent('invoice.pdf');
+    });
+});
+
+// A-07: Escape out of full screen left the panel open with focus on the page
+// behind it (activeElement MAIN): full screen swapped the sheet for a second
+// dialog, and the toggle Escape should return focus to had unmounted with it.
+describe('ContentPanel full screen focus', () => {
+    const png = btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52));
+
+    function Host({ initial }: { initial: ContentPanelTarget }) {
+        const [shown, setShown] = useState<ContentPanelTarget | null>(null);
+        return (
+            <main>
+                <button type="button" onClick={() => setShown(initial)}>Expand content</button>
+                <ContentPanel target={shown} onClose={() => setShown(null)} onNavigate={() => {}} canNavigatePrev={false} canNavigateNext={false} />
+            </main>
+        );
+    }
+
+    // fireEvent does not move focus; a person's click does.
+    const press = (button: HTMLElement) => { button.focus(); fireEvent.click(button); };
+    const escape = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+
+    it.each([
+        ['text', target('plain text value')],
+        ['an image', { ...target(png), dbType: 'varbinary(max)', columnLabel: 'Content' }],
+    ])('keeps focus in the panel after each Escape on %s, then returns it to the opener', async (_kind, value) => {
+        render(<Host initial={value as ContentPanelTarget} />);
+        const opener = screen.getByRole('button', { name: 'Expand content' });
+        press(opener);
+        const panel = await screen.findByRole('dialog');
+        press(within(panel).getByRole('button', { name: 'Full screen' }));
+
+        const fullScreenPanel = await screen.findByRole('dialog', { description: 'Content viewer full screen' });
+        const toggle = within(fullScreenPanel).getByRole('button', { name: 'Exit full screen' });
+
+        // Focus elsewhere inside the viewer: Escape still lands on the toggle.
+        within(fullScreenPanel).getByRole('button', { name: 'Copy' }).focus();
+        escape();
+        const shrunk = await screen.findByRole('dialog', { description: 'Content viewer panel' });
+        await waitFor(() => expect(document.activeElement).toBe(within(shrunk).getByRole('button', { name: 'Full screen' })));
+        expect(document.activeElement).toBe(toggle);
+
+        escape();
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        await waitFor(() => expect(document.activeElement).toBe(opener));
+    });
+
+    it('reopens at its normal size after being closed in full screen', async () => {
+        render(<Host initial={target('x')} />);
+        press(screen.getByRole('button', { name: 'Expand content' }));
+        press(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Full screen' }));
+        press(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Close' }));
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        press(screen.getByRole('button', { name: 'Expand content' }));
+        expect(await screen.findByRole('dialog', { description: 'Content viewer panel' })).toBeInTheDocument();
     });
 });

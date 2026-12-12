@@ -17,13 +17,6 @@ import {
     SheetDescription,
 } from '@/components/ui/sheet';
 import {
-    Dialog,
-    DialogContent,
-    DialogHeader,
-    DialogTitle,
-    DialogDescription,
-} from '@/components/ui/dialog';
-import {
     Braces,
     Code,
     Database,
@@ -112,6 +105,17 @@ export function ContentPanel({
     const [copied, setCopied] = useState(false);
     const [saving, setSaving] = useState(false);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
+    const fullScreenToggle = useRef<HTMLButtonElement>(null);
+    // Leaving full screen by Escape or a click outside keeps the panel open, so
+    // focus goes to the toggle that entered it, wherever it was in the viewer.
+    // The control that opened the panel (a grid cell's Expand content). The panel
+    // has no Radix trigger, and Radix's modal dialog returns focus only to its
+    // trigger, so without this focus fell to the page when the panel closed.
+    const openerRef = useRef<HTMLElement | null>(null);
+    const exitFullScreen = useCallback(() => {
+        setFullScreen(false);
+        fullScreenToggle.current?.focus();
+    }, []);
 
     const value = target?.value ?? '';
     const dbType = target?.dbType;
@@ -149,6 +153,8 @@ export function ContentPanel({
         setEditValue('');
         setCopied(false);
         setSaving(false);
+        // A closed panel reopens at its normal size.
+        if (!target) setFullScreen(false);
     }
 
     // Keyboard navigation
@@ -332,6 +338,7 @@ export function ContentPanel({
                     <ChevronDown className="size-4" />
                 </Button>
                 <Button
+                    ref={fullScreenToggle}
                     type="button"
                     variant="ghost"
                     size="icon-sm"
@@ -405,26 +412,53 @@ export function ContentPanel({
 
     return (
         <>
-            <Sheet open={isOpen && !fullScreen} onOpenChange={(open) => { if (!open) requestClose(); }}>
-                <SheetContent side="right" className="w-[480px] max-w-[90vw]">
+            {/* One dialog for both sizes. Full screen used to swap this sheet for a second
+                dialog: each swap closed one focus scope and opened another, so Escape out
+                of full screen returned focus to a toggle that had unmounted with the first
+                and it fell to the page behind (A-07). Now the toggle stays mounted, Escape
+                in full screen only shrinks the panel and puts focus back on it, and the
+                next Escape closes the panel, returning focus to its opener (openerRef). */}
+            <Sheet open={isOpen} onOpenChange={(open) => { if (!open) requestClose(); }}>
+                <SheetContent
+                    side="right"
+                    data-full-screen={fullScreen ? 'true' : undefined}
+                    className={fullScreen
+                        ? 'inset-0 m-auto h-[90vh] w-[90vw] max-w-[90vw] rounded-lg border'
+                        : 'w-[480px] max-w-[90vw]'}
+                    onOpenAutoFocus={() => {
+                        // Runs as the panel takes focus, before it moves: the opener still has it.
+                        const active = document.activeElement;
+                        openerRef.current = active instanceof HTMLElement && active !== document.body ? active : null;
+                    }}
+                    onCloseAutoFocus={(e) => {
+                        const opener = openerRef.current;
+                        openerRef.current = null;
+                        if (opener?.isConnected) {
+                            e.preventDefault();
+                            opener.focus();
+                        }
+                    }}
+                    onEscapeKeyDown={(e) => {
+                        if (!fullScreen) return;
+                        e.preventDefault();
+                        exitFullScreen();
+                    }}
+                    onPointerDownOutside={(e) => {
+                        if (!fullScreen) return;
+                        e.preventDefault();
+                        exitFullScreen();
+                    }}
+                >
                     <SheetHeader>
                         <SheetTitle>{headerContent}</SheetTitle>
-                        <SheetDescription className="sr-only">Content viewer panel</SheetDescription>
+                        <SheetDescription className="sr-only">
+                            {fullScreen ? 'Content viewer full screen' : 'Content viewer panel'}
+                        </SheetDescription>
                     </SheetHeader>
                     {toolbarContent}
                     {bodyContent}
                 </SheetContent>
             </Sheet>
-            <Dialog open={isOpen && fullScreen} onOpenChange={(open) => { if (!open) setFullScreen(false); }}>
-                <DialogContent className="max-w-[90vw] max-h-[90vh] w-full h-full flex flex-col">
-                    <DialogHeader>
-                        <DialogTitle>{headerContent}</DialogTitle>
-                        <DialogDescription className="sr-only">Content viewer full screen</DialogDescription>
-                    </DialogHeader>
-                    {toolbarContent}
-                    {bodyContent}
-                </DialogContent>
-            </Dialog>
             <ConfirmDialog
                 open={confirmDiscard}
                 onOpenChange={setConfirmDiscard}

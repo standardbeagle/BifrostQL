@@ -277,14 +277,46 @@ namespace BifrostQL.UI.Web
                 $"{whose} has no messages table: no table is marked '{MetadataKeys.Chat.Messages}: {MetadataKeys.Chat.Enabled}' with its " +
                     $"{MetadataKeys.Chat.Role}, {MetadataKeys.Chat.Content}, {MetadataKeys.Chat.ConversationFk} and {MetadataKeys.Chat.CreatedAt} columns.",
             };
-            // Rules that mark the pair, but a model without it: the model the chat reads is not the
-            // one those rules build.
-            var rules = profile?.Metadata ?? Array.Empty<string>();
-            if (rules.Any(rule => rule.Contains(MetadataKeys.Chat.Conversations, StringComparison.OrdinalIgnoreCase)
-                                  || rule.Contains(MetadataKeys.Chat.Messages, StringComparison.OrdinalIgnoreCase)))
-                problems.Add($"{whose} has rules that mark chat tables, but the schema the assistant reads has none. " +
-                             "Apply the profile again, or reload the schema, then check again.");
+            // Rules that mark the pair, but a model without it: a rule whose selector names no table
+            // of this database (a profile file edited by hand, or a table dropped since the apply).
+            // The model is always built from the applied rules (ProfileModelCache never serves a
+            // replaced profile's model), so the selector is the cause to name.
+            var chatRules = (profile?.Metadata ?? Array.Empty<string>())
+                .Where(rule => rule.Contains(MetadataKeys.Chat.Conversations, StringComparison.OrdinalIgnoreCase)
+                               || rule.Contains(MetadataKeys.Chat.Messages, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (chatRules.Count > 0)
+                problems.AddRange(await UnmatchedChatRulesAsync(services, chatRules, whose));
             return problems;
+        }
+
+        /// <summary>
+        /// For rules that mark a chat table yet left the model without one: each selector that matches
+        /// nothing in this database, by the runtime's own matching (as the Metadata pane's Validate
+        /// reports it), or one line saying the rules match tables the schema read does not show.
+        /// </summary>
+        private static async Task<IReadOnlyList<string>> UnmatchedChatRulesAsync(
+            IServiceProvider services, IReadOnlyList<string> chatRules, string whose)
+        {
+            var cache = await ProfileActivation.ProfileModelsAsync(services);
+            IReadOnlyList<string> unmatched;
+            try
+            {
+                unmatched = cache?.UnmatchedSelectors(chatRules) ?? Array.Empty<string>();
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or FormatException)
+            {
+                return new[] { $"{whose} has a chat rule the metadata loader cannot read: {ex.Message}" };
+            }
+            if (unmatched.Count > 0)
+                return unmatched
+                    .Select(selector => $"{whose} marks a chat table with a rule that matches nothing: {MetadataLoader.UnmatchedSelectorMessage(selector)}")
+                    .ToList();
+            return new[]
+            {
+                $"{whose} has rules that mark chat tables, but the schema the assistant reads has no such tables. " +
+                "Reload the schema, then check again.",
+            };
         }
 
         /// <summary>

@@ -301,3 +301,28 @@ describe("an unsaved chart", () => {
     await waitFor(() => expect((screen.getByLabelText("Chart name") as HTMLInputElement).value).toBe("Untitled chart"));
   });
 });
+
+// The KPI/gauge Target box turned text it could not read ("1e", which the
+// browser reports as "" with validity.badInput) into no target, silently. It is
+// the refusing decimal box now: it keeps 50 and says why; "" is a real blank.
+describe("chart target", () => {
+  it("keeps the last target for text that is not a number, takes a decimal, and clears on a real blank", async () => {
+    const kpi = { kind: "bifrost.chart", version: 2, source: { kind: "table", table: "orders" }, dimension: { column: "region" }, measures: [{ op: "count" }], chartType: "kpi", target: 50 } as unknown as ChartDefinition;
+    render(<ChartPane fetcher={fetcher() as never} initialDefinition={kpi} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+    const target = await screen.findByRole("spinbutton", { name: "Chart target" }) as HTMLInputElement;
+    expect(target.value).toBe("50");
+    Object.defineProperty(target, "validity", { configurable: true, value: { badInput: true } });
+    fireEvent.change(target, { target: { value: "" } });
+    expect(target.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("alert").textContent).toBe("Target must be a number, or blank. Keeping 50.");
+    fireEvent.blur(target);
+    expect(target.value).toBe("50");
+    Object.defineProperty(target, "validity", { configurable: true, value: { badInput: false } });
+    fireEvent.change(target, { target: { value: "12.5" } });
+    expect(target.getAttribute("aria-invalid")).toBeNull();
+    expect(target.value).toBe("12.5");
+    fireEvent.change(target, { target: { value: "" } });
+    expect(target.getAttribute("aria-invalid")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});

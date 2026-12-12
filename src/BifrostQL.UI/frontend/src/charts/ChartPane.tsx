@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { DecimalInput, IntegerInput } from "../lib/IntegerInput";
 import { mimeFor } from "@standardbeagle/edit-db";
 import { chartCsv } from "./chart-export";
 import { renderElementPng } from "./export-image";
@@ -261,7 +262,7 @@ export function ChartPane({ fetcher, initialDefinition, initialName, onInitialDe
       {definition.chartType === "sankey" && <label>Flow to <select aria-label="Sankey target dimension" value={definition.series?.column ?? ""} onChange={(e) => update({ series: e.target.value ? { column: e.target.value } : undefined })}><option value="">Choose a column</option>{selectedTable?.columns.map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.label}</option>)}</select></label>}
       {chartUsesSeries(definition.chartType) && definition.chartType !== "sankey" && <label>Split by <select aria-label="Chart series" value={definition.series?.column ?? ""} onChange={(e) => update({ series: e.target.value ? { column: e.target.value } : undefined })}><option value="">Choose a column</option>{selectedTable?.columns.filter((column) => column.graphQlName !== definition.dimension?.column).map((column) => <option key={column.graphQlName} value={column.graphQlName}>{column.label}</option>)}</select></label>}
       <label>Type <select aria-label="Chart type" value={definition.chartType} onChange={(e) => update({ chartType: e.target.value as ChartType })}>{typeChoices.map((type) => <option key={type} value={type}>{CHART_TYPE_LABEL[type] ?? type}</option>)}</select></label>
-      {(definition.chartType === "kpi" || definition.chartType === "gauge") && <label>Target <input aria-label="Chart target" type="number" inputMode="decimal" value={definition.target ?? ""} onChange={(e) => { const value = e.target.value === "" ? undefined : Number(e.target.value); update({ target: value !== undefined && Number.isFinite(value) ? value : undefined }); }} /></label>}
+      {(definition.chartType === "kpi" || definition.chartType === "gauge") && <label>Target <DecimalInput aria-label="Chart target" fieldName="Target" allowBlank value={definition.target ?? null} onValueChange={(value) => update({ target: value ?? undefined })} /></label>}
       {capabilities.orderBy && definition.chartType !== "sankey" && <SortControls definition={definition} onChange={update} />}
       <button type="button" onClick={addMeasure}>Add measure</button>
       <button type="button" aria-label="Refresh chart data" title="Re-run the aggregate over the current data" onClick={() => setReloadToken((token) => token + 1)}>Refresh</button>
@@ -331,7 +332,7 @@ function SortControls({ definition, onChange }: { definition: ChartDefinitionV2;
       <option key={`${index}:desc`} value={`${index}:desc`}>Measure {index + 1}, largest first</option>,
       <option key={`${index}:asc`} value={`${index}:asc`}>Measure {index + 1}, smallest first</option>,
     ])}</select></label>
-    {order && <label>Top <input aria-label="Top N groups" type="number" min={1} max={MAX_CHART_CATEGORIES} value={definition.topN ?? ""} placeholder="All" onChange={(e) => { const n = e.target.value === "" ? undefined : Math.trunc(Number(e.target.value)); onChange({ topN: n !== undefined && n >= 1 && n <= MAX_CHART_CATEGORIES ? n : undefined }); }} /></label>}
+    {order && <label>Top <IntegerInput aria-label="Top N groups" fieldName="Top" min={1} max={MAX_CHART_CATEGORIES} allowBlank placeholder="All" value={definition.topN ?? null} onValueChange={(n) => onChange({ topN: n ?? undefined })} /></label>}
   </>;
 }
 

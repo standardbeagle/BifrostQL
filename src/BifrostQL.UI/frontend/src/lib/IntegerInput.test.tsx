@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
-import { IntegerInput, parseIntegerInRange } from './IntegerInput';
+import { DecimalInput, IntegerInput, parseDecimalInRange, parseIntegerInRange } from './IntegerInput';
 
 afterEach(cleanup);
 
@@ -48,5 +48,44 @@ describe('IntegerInput', () => {
     fireEvent.change(input, { target: { value: '' } });
     expect(onValue.mock.calls).toEqual([[7], [null]]);
     expect(input.getAttribute('aria-invalid')).toBeNull();
+  });
+});
+
+describe('parseDecimalInRange', () => {
+  it('takes a plain decimal in range and refuses everything else', () => {
+    expect(parseDecimalInRange('12.5')).toBe(12.5);
+    expect(parseDecimalInRange('-2')).toBe(-2);
+    expect(parseDecimalInRange('.5')).toBe(0.5);
+    expect(parseDecimalInRange('1e3')).toBe(1000);
+    expect(parseDecimalInRange('')).toBeNull();
+    expect(parseDecimalInRange('1e')).toBeNull();
+    expect(parseDecimalInRange('Infinity')).toBeNull();
+    expect(parseDecimalInRange('0x10')).toBeNull();
+    expect(parseDecimalInRange('1e999')).toBeNull();
+    expect(parseDecimalInRange('-0.1', 0)).toBeNull();
+    expect(parseDecimalInRange('1.1', 0, 1)).toBeNull();
+    expect(parseDecimalInRange('0.5', 0, 1)).toBe(0.5);
+  });
+});
+
+describe('DecimalInput', () => {
+  function DecimalHost({ onValue }: { onValue: (n: number | null) => void }) {
+    const [value, setValue] = useState<number | null>(0.5);
+    return <DecimalInput aria-label="Ratio" fieldName="Ratio" min={0} max={1} value={value} onValueChange={(n) => { setValue(n); onValue(n); }} />;
+  }
+
+  it('refuses text out of range or unreadable, keeps the last value, and takes a fraction', () => {
+    const onValue = vi.fn();
+    render(<DecimalHost onValue={onValue} />);
+    const input = screen.getByLabelText('Ratio') as HTMLInputElement;
+    for (const bad of ['2', '-1', '']) fireEvent.change(input, { target: { value: bad } });
+    expect(onValue).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toBe('Ratio must be a number from 0 to 1. Keeping 0.5.');
+    fireEvent.blur(input);
+    expect(input.value).toBe('0.5');
+    fireEvent.change(input, { target: { value: '0.25' } });
+    expect(onValue.mock.calls).toEqual([[0.25]]);
+    expect(input.step).toBe('any');
+    expect(input.inputMode).toBe('decimal');
   });
 });

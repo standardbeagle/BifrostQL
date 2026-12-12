@@ -83,7 +83,7 @@ for (const [width, height] of [[375, 667], [640, 360]] as const) {
     await runQuickstart(page, 'CRM');
     await page.setViewportSize({ width, height });
     // Under 640 px the pane buttons fold into one select.
-    if (width < 640) await page.getByLabel('Editor pane').selectOption({ label: 'Metadata' });
+    if (width < 640) await page.getByRole('combobox', { name: 'Editor pane' }).selectOption({ label: 'Metadata' });
     else await openMetadata(page);
     const pane = page.locator('.bifrost-metadata-pane');
     await pane.getByRole('button', { name: 'New profile' }).click();

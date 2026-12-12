@@ -53,6 +53,18 @@ The npm packages `@bifrostql/react` and `@bifrostql/types` are released on their
 To upgrade across several builds, read every section from your build up to the target and
 apply each breaking or behaviour-change step on the way.
 
+## Unreleased
+
+### Added
+
+- **`_dbSchema` columns publish `lengthUnit`: what `maxLength` and `minLength` count.** `codePoints` on MySQL, PostgreSQL and SQLite (characters), `utf16CodeUnits` on SQL Server `nchar`/`nvarchar` and on `char`/`varchar` with a single-byte code page (an emoji counts two), `utf8Bytes` on SQL Server `char`/`varchar` under a `_UTF8` collation. `@bifrostql/react` selects it in `COLUMN_RULE_FIELDS` and exports `textLength(text, unit)`, which counts a value the same way, and `integerRange(paramType)`, the whole numbers an `Int`, `Short`, `Byte` or `BigInt` accepts. `@bifrostql/types`' `DbSchemaColumn` has the field.
+
+### Fixed
+
+- **A MySQL or PostgreSQL `VARCHAR(10)` no longer refuses ten characters that take more than ten UTF-16 units (A-14).** Server validation, the server-rendered form validator, `validateRow`/`validateField` and the editor's character counter all counted UTF-16 code units, so `TooLong🌻🌻🌻` showed `13/10` and was refused with `must be at most 10 characters.` although the column stores it. Each now counts in the column's `lengthUnit`. The HTML form builder and the editor's inputs leave out a `maxlength` the browser would count wrongly (a code-point column) and a `minlength` likewise (a UTF-8 byte column); validation still enforces both. A client that omits `lengthUnit` counts UTF-16 units, as before.
+- **Editor: Go to record checks a key against its column's range (A-19).** Term `99999` on a `SMALLINT` key showed `Could not look the row up: Variable '$pk_term' is invalid. Unable to convert '99999' to 'Short'`. The dialog now says `Term must be between -32768 and 32767.` beside Term, without a lookup, for every integer key (`Byte`, `Short`, `Int`, `BigInt`). A lookup the server refuses never shows the server's text: a refused key variable is put on its column, anything else reads `Could not look the row up: the server refused the request.` A grid column filter past its column's range is refused the same way (`The filter on column 'term' can't be applied: 99999 is outside the column's range (-32768 to 32767).`) instead of failing the grid query.
+- **Editor: Escape out of the content viewer's full screen keeps focus in the viewer (A-07).** Full screen swapped the side panel for a second dialog, so Escape returned focus to a button that had gone and it fell to the page behind. The panel is now one dialog in both sizes: Escape (or a click outside) in full screen shrinks it and puts focus on **Full screen**, and the next Escape closes it and returns focus to the cell's opener. The same holds for text, image, PDF and hex views. **Close** in full screen now closes the panel (it only left full screen), and a panel reopens at its normal size.
+
 ## 0.4.46 — 2026-12-11 (citext[] and enum-array writes, native enums, desktop UI bug hunt, acronym labels)
 
 Tag `v0.4.46` · NuGet pending.

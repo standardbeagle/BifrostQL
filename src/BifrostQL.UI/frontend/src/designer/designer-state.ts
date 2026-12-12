@@ -450,13 +450,14 @@ export function parseCriterionValue(operator: VisualFilterOperator, text: string
 }
 
 /**
- * Sets the row limit from the toolbar input. Blank, zero, negative or non-numeric
- * text clears it (the server then applies its row cap and reports truncation);
- * fractions round down.
+ * Sets the row limit: a whole number of at least 1, or null for the server's
+ * row cap (the server then reports truncation). Anything else is refused and
+ * the design keeps its limit: "0" or "1.5" used to clear or round it, and a Run
+ * after "0" asked for the server cap instead of the 2 rows on screen (A-17).
+ * The toolbar's IntegerInput refuses such text before it gets here.
  */
-export function setRowLimit(state: DesignerState, text: string): DesignerState {
-  const n = Math.floor(Number(text));
-  const rowLimit = text.trim() !== "" && Number.isFinite(n) && n > 0 ? n : null;
+export function setRowLimit(state: DesignerState, rowLimit: number | null): DesignerState {
+  if (rowLimit !== null && !(Number.isSafeInteger(rowLimit) && rowLimit >= 1)) return state;
   return state.rowLimit === rowLimit ? state : { ...state, rowLimit };
 }
 

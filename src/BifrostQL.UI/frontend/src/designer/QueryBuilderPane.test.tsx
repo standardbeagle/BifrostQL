@@ -424,6 +424,28 @@ describe("row limit", () => {
   });
 });
 
+// A-17: "0" in the row limit cleared it, and Run then asked for the server cap
+// (LIMIT 1001) instead of the 2 rows the design had; "1.5" became 1.
+describe("row limit refuses what it cannot run", () => {
+  it.each(["0", "-1", "1.5"])("keeps the last valid limit for %s, on blur and on Run", async (bad) => {
+    bridge.buildAndExec.mockResolvedValue({ sql: "SELECT 1", columns: [], rows: [], rowsAffected: -1, truncated: false });
+    await openPane(savedQuery());
+    const input = screen.getByLabelText("Row limit") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "2" } });
+
+    fireEvent.change(input, { target: { value: bad } });
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("alert").textContent).toBe("Row limit must be a whole number of at least 1, or blank. Keeping 2.");
+    fireEvent.click(button("Run"));
+    await waitFor(() => expect(bridge.buildAndExec).toHaveBeenCalledTimes(1));
+    expect(bridge.buildAndExec.mock.calls[0][0].rowLimit).toBe(2);
+
+    fireEvent.blur(input);
+    expect(input.value).toBe("2");
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+  });
+});
+
 // UI-039: the builder named its controls with database tokens and let the
 // canvas collapse under the grid.
 describe("query builder labels and canvas", () => {

@@ -331,3 +331,37 @@ describe('ErdPane initialFilter (Open in ERD)', () => {
     expect(onConsumed).toHaveBeenCalledTimes(1);
   });
 });
+
+// A-15: replacing the N-hop 1 with -1 hid every neighbour (Number("-1") went
+// straight to the neighbourhood) and -1 stayed in the box; 11 went past the max.
+describe('ErdPane N-hop box', () => {
+  it.each(['-1', '0', '11', '1.5'])('refuses %s and keeps the last valid neighbourhood', async (bad) => {
+    const fetcher = { query: vi.fn().mockResolvedValue({ _dbSchema: liveSchemaFixture }) };
+    render(<ErdPane fetcher={fetcher as never} onOpenTable={vi.fn()} />);
+    await screen.findByTitle('Open orderItems in editor');
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'orderItems' } });
+    const hops = screen.getByLabelText('N-hop neighbors') as HTMLInputElement;
+    expect(screen.getByTitle('Open orders in editor')).toBeTruthy();
+
+    fireEvent.change(hops, { target: { value: bad } });
+    expect(hops.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByRole('alert').textContent).toBe('N-hop must be a whole number from 1 to 10. Keeping 1.');
+    expect(screen.getByTitle('Open orders in editor')).toBeTruthy();
+
+    fireEvent.blur(hops);
+    expect(hops.value).toBe('1');
+    expect(hops.getAttribute('aria-invalid')).toBeNull();
+    expect(screen.getByTitle('Open orders in editor')).toBeTruthy();
+  });
+
+  it('takes a valid hop count', async () => {
+    const fetcher = { query: vi.fn().mockResolvedValue({ _dbSchema: liveSchemaFixture }) };
+    render(<ErdPane fetcher={fetcher as never} onOpenTable={vi.fn()} />);
+    await screen.findByTitle('Open orderItems in editor');
+    const hops = screen.getByLabelText('N-hop neighbors') as HTMLInputElement;
+    fireEvent.change(hops, { target: { value: '3' } });
+    expect(hops.getAttribute('aria-invalid')).toBeNull();
+    fireEvent.blur(hops);
+    expect(hops.value).toBe('3');
+  });
+});

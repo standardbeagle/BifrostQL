@@ -258,3 +258,37 @@ describe('RecordingView', () => {
     expect(screen.getByText(/Nothing would be recorded: Server capture is off\./)).toBeTruthy();
   });
 });
+
+// A-15/A-17 sibling: "Slower than" turned "-5" into 0 and "Sample every" clamped
+// each keystroke ("1" on the way to "150" became 100). Refused text keeps the
+// last valid value.
+describe('RecordingView number fields', () => {
+  it('starts with the last valid threshold when the box holds refused text', async () => {
+    bridge.dbaRecordingPoll.mockResolvedValue(poll([]));
+    render(<RecordingView />);
+    await screen.findByRole('button', { name: 'Start recording' });
+    const slower = screen.getByRole('spinbutton', { name: /^Slower than/ }) as HTMLInputElement;
+    fireEvent.change(slower, { target: { value: '25' } });
+    fireEvent.change(slower, { target: { value: '-5' } });
+    expect(slower.getAttribute('aria-invalid')).toBe('true');
+    // A pointer on Start leaves the box first (jsdom's click does not).
+    fireEvent.blur(slower);
+    expect(slower.value).toBe('25');
+    fireEvent.click(screen.getByRole('button', { name: 'Start recording' }));
+    await waitFor(() => expect(bridge.dbaRecordingStart).toHaveBeenCalledWith(expect.objectContaining({ minDurationMs: 25 })));
+  });
+
+  it('keeps what is typed in the sample interval, and starts with the last valid one', async () => {
+    bridge.dbaCapabilities.mockResolvedValue(caps('postgres'));
+    bridge.dbaRecordingPoll.mockResolvedValue(poll([]));
+    render(<RecordingView />);
+    const sample = await screen.findByRole('spinbutton', { name: /^Sample every/ }) as HTMLInputElement;
+    for (const text of ['1', '15']) fireEvent.change(sample, { target: { value: text } });
+    expect(sample.value).toBe('15');
+    expect(sample.getAttribute('aria-invalid')).toBe('true');
+    fireEvent.blur(sample);
+    expect(sample.value).toBe('200');
+    fireEvent.click(screen.getByRole('button', { name: 'Start recording' }));
+    await waitFor(() => expect(bridge.dbaRecordingStart).toHaveBeenCalledWith(expect.objectContaining({ sampleIntervalMs: 200 })));
+  });
+});

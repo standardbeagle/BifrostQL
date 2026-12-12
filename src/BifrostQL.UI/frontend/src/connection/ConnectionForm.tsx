@@ -18,6 +18,7 @@ import {
 import { parseAdoConnectionString } from './sanitize-connection';
 import { PROVIDER_ADAPTERS } from './provider-adapters';
 import { CredentialCancelledError, DESKTOP_ONLY_SERVER_CONNECT, canSaveServerConnection } from '../lib/credential-prompt';
+import { IntegerInput } from '../lib/IntegerInput';
 
 const DEFAULT_SSH: SshConfig = { enabled: false, sshHost: '', sshPort: 22, sshUsername: '', identityFile: '' };
 const DEFAULT_WP: WpConfig = { enabled: false, wpPath: 'wp', wpRoot: '' };
@@ -453,8 +454,8 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
               <div className="conn-form__row">
                 <div className="conn-form__group conn-form__group--half">
                   <label htmlFor="sshPort" className="conn-form__label">SSH Port</label>
-                  <input id="sshPort" type="number" value={sshConfig.sshPort}
-                    onChange={(e) => updateSshField('sshPort', Number(e.target.value))}
+                  <IntegerInput id="sshPort" fieldName="SSH port" min={1} max={65535} value={sshConfig.sshPort}
+                    onValueChange={(port) => { if (port !== null) updateSshField('sshPort', port); }}
                     disabled={isDisabled} placeholder="22"
                     className="conn-form__input" />
                 </div>

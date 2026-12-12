@@ -55,6 +55,7 @@ import { chooseSaveSlot, findNameClash } from "../lib/saved-names";
 import { useDialogs } from "../lib/dialogs";
 import { useReportUnsavedWork } from "../lib/unsaved-work";
 import { plural } from "../lib/plural";
+import { IntegerInput } from "../lib/IntegerInput";
 
 /** The saved query currently open in the designer (id is stable across renames). */
 interface ActiveQuery {
@@ -524,16 +525,14 @@ export function QueryBuilderPane({
 
         <label style={styles.limitLabel}>
           Row limit
-          <input
-            type="number"
+          <IntegerInput
             min={1}
+            allowBlank
+            fieldName="Row limit"
             placeholder="server cap"
             aria-label="Row limit"
-            value={state.rowLimit ?? ""}
-            onChange={(e) => {
-              const text = e.target.value;
-              setState((s) => setRowLimit(s, text));
-            }}
+            value={state.rowLimit}
+            onValueChange={(n) => setState((s) => setRowLimit(s, n))}
             className="bifrost-control bifrost-qbe-limit"
           />
         </label>
@@ -612,7 +611,7 @@ const styles: Record<string, React.CSSProperties> = {
   staleOutput: { opacity: 0.45 },
   spacer: { flex: 1 },
   status: { fontSize: 12, color: "var(--ui-muted-foreground)" },
-  limitLabel: { display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--text-secondary)" },
+  limitLabel: { display: "inline-flex", flexWrap: "wrap", alignItems: "center", gap: 6, fontSize: 12, color: "var(--text-secondary)" },
   sql: { margin: "0 12px 12px", padding: 12, background: "var(--ui-secondary)", color: "var(--ui-foreground)", border: "1px solid var(--ui-border)", borderRadius: 6, fontFamily: "var(--font-mono, monospace)", fontSize: 12, whiteSpace: "pre-wrap", overflow: "auto" },
   error: { color: "var(--status-danger-text)", background: "var(--status-danger-surface)", border: "1px solid var(--status-danger-border)", borderRadius: 6, padding: 12, margin: "0 12px 12px", fontFamily: "var(--font-mono, monospace)", fontSize: 12, whiteSpace: "pre-wrap" },
   unavailable: { padding: 24, color: "var(--ui-muted-foreground)" },

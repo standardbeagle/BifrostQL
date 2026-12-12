@@ -21,6 +21,7 @@ import { deleteRecording, duplicateNameText, listRecordings, recordingStore, ren
 import './recording.css';
 import { formatTimeOfDay, formatTimestamp } from '../time';
 import { plural } from '../../lib/plural';
+import { IntegerInput } from '../../lib/IntegerInput';
 
 /** The newest rows the live table renders; the rest stay in memory for families, the heatmap and saving. */
 export const TABLE_ROW_LIMIT = 500;
@@ -217,8 +218,8 @@ export function RecordingView() {
         <div className="dba-recording__fields">
           <label>
             Slower than (ms)
-            <input type="number" min={0} max={600000} value={minDurationMs} disabled={running}
-              onChange={(e) => setMinDurationMs(Math.max(0, Number(e.target.value) || 0))} />
+            <IntegerInput fieldName="Slower than" min={0} max={600000} value={minDurationMs} disabled={running}
+              onValueChange={(ms) => { if (ms !== null) setMinDurationMs(ms); }} />
           </label>
           <label>
             Databases
@@ -238,8 +239,8 @@ export function RecordingView() {
           {engine === 'postgres' && (
             <label>
               Sample every (ms)
-              <input type="number" min={100} max={5000} step={50} value={sampleIntervalMs} disabled={running}
-                onChange={(e) => setSampleIntervalMs(Math.min(5000, Math.max(100, Number(e.target.value) || 200)))} />
+              <IntegerInput fieldName="Sample every" min={100} max={5000} step={50} value={sampleIntervalMs} disabled={running}
+                onValueChange={(ms) => { if (ms !== null) setSampleIntervalMs(ms); }} />
             </label>
           )}
         </div>
@@ -492,7 +493,7 @@ function RecordingResults({ events, aggregates, live, labelId }: {
       <div className="dba-recording__filters" role="group" aria-label="Filter statements">
         <label>Text contains <input type="search" value={filter.text} onChange={(e) => set('text', e.target.value)} /></label>
         <label>Application or user <input type="search" value={filter.app} onChange={(e) => set('app', e.target.value)} /></label>
-        <label>At least (ms) <input type="number" min={0} value={filter.minDurationMs} onChange={(e) => set('minDurationMs', Math.max(0, Number(e.target.value) || 0))} /></label>
+        <label>At least (ms) <IntegerInput fieldName="At least" min={0} value={filter.minDurationMs} onValueChange={(ms) => { if (ms !== null) set('minDurationMs', ms); }} /></label>
         <label><input type="checkbox" checked={filter.own} onChange={(e) => set('own', e.target.checked)} /> bifrostui's own</label>
         <label><input type="checkbox" checked={filter.server} onChange={(e) => set('server', e.target.checked)} /> Server</label>
         <label><input type="checkbox" checked={merge} onChange={(e) => setMerge(e.target.checked)} /> Merge own statements with the server's measurement</label>

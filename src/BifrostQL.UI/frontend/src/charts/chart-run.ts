@@ -1,9 +1,10 @@
 import { foreignLabelOf, type ForeignLabelMaps } from "../lib/pane-schema";
 import {
-  chartDefinitionProblem, chartUsesSeries, mapAggregateRows, mapChartData, MAX_CHART_CATEGORIES, measureKey, NULL_CATEGORY_LABEL, toChartDefinitionV2,
+  chartDefinitionProblem, chartUsesSeries, mapAggregateRows, mapChartData, MAX_CHART_CATEGORIES, measureKey, pointKey, toChartDefinitionV2,
   type AggregateCapabilities, type ChartData, type ChartDefinition, type ChartDefinitionV2, type ChartMeasure, type ChartPoint, type ChartSeries, type DateGrain,
 } from "./chart-model";
 import { applyDerivedMeasures } from "./derived-measures";
+import { groupKeyId, groupKeyLabel, groupKeyOf } from "../lib/group-key";
 
 /**
  * The parts of running a chart that the visual families add on top of the
@@ -117,13 +118,14 @@ export function mapSeriesRows(rows: readonly Record<string, unknown>[], definiti
   const pointIndex = new Map<string, ChartPoint>();
   perRow.forEach((mapped, index) => {
     const raw = rows[index][seriesColumn];
-    const value = raw === null || raw === undefined ? NULL_CATEGORY_LABEL : String(raw);
-    let segment = seriesIndex.get(value);
+    // Segments and points are told apart by lib/group-key's id: NULL, "" and the text "(null)" are three.
+    const value = groupKeyOf(raw);
+    let segment = seriesIndex.get(groupKeyId(raw));
     if (!segment) {
-      segment = { key: `s${series.length}`, label: foreignLabelOf(labels, seriesColumn, raw) ?? value, value };
-      series.push(segment); seriesIndex.set(value, segment);
+      segment = { key: `s${series.length}`, label: foreignLabelOf(labels, seriesColumn, raw) ?? groupKeyLabel(value), value };
+      series.push(segment); seriesIndex.set(groupKeyId(raw), segment);
     }
-    const id = mapped.key ?? mapped.range?.[0] ?? mapped.category;
+    const id = mapped.range ? `r${mapped.range[0]}` : groupKeyId(pointKey(mapped));
     let point = pointIndex.get(id);
     if (!point) {
       point = { category: mapped.category, ...(mapped.key !== undefined ? { key: mapped.key } : {}), ...(mapped.range ? { range: mapped.range } : {}), values: {} };

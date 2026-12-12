@@ -5,7 +5,8 @@ import { ChartPreview } from "../charts/ChartPreview";
 import { aggregateCapabilitiesFor, chartGroupFields, measureLabel, parseChartDefinition, type ChartData, type ChartDefinition, type ChartDrillFilter } from "../charts/chart-model";
 import { ChartDataTable, type ChartRowAction } from "../charts/ChartDataTable";
 import { DrillBreadcrumb } from "../charts/DrillBreadcrumb";
-import { andFilters, canDrillDown, currentLevel, drilledDefinition, drillLevels, drillThroughFilters, pointFilter, pointForDrill, type DrillPath } from "../charts/drill-model";
+import { andFilters, canDrillDown, currentLevel, drilledDefinition, drillLevels, drillThroughFilters, pointFilter, pointForDrill, pointSpokenName, type DrillPath } from "../charts/drill-model";
+import { groupKeyLabel } from "../lib/group-key";
 import { tableFilterTypeName } from "../lib/visual-filter";
 import { isTemporalColumn } from "../lib/filter-value";
 import { columnFilter, describeFilter, filtersForTable, filterKey, isSelected, toggleSelection, type ActiveFilter } from "./filter-context";
@@ -22,6 +23,7 @@ import "./dashboard.css";
 import { DashboardExportActions } from "./DashboardExportActions";
 import { usePaneReturn } from "../PaneDeck";
 import { useDialogs } from "../lib/dialogs";
+import { useDraftGuard } from "../lib/draft-guard";
 import { chooseSaveSlot, findNameClash } from "../lib/saved-names";
 import { randomUuid, humanizeTableName, formatNumberForDisplay } from "@bifrostql/react";
 
@@ -141,6 +143,17 @@ function resolveTile(tile: DashboardTile, saved: Map<string, SavedObject>, schem
   return tile.kind === "count" ? { kind: "count", config: config as CountTileConfig } : { kind: "table", config: config as TableTileConfig };
 }
 
+/**
+ * What makes a dashboard unsaved: its name and design. A slicer's chosen value
+ * is left out: picking one while viewing is filtering, not editing, and View
+ * mode has no Save.
+ */
+export function dashboardDesign(name: string, definition: DashboardDefinition): { name: string; definition: DashboardDefinition } {
+  return { name, definition: { ...definition, tiles: definition.tiles.map((tile) => tile.kind === "slicer" && tile.config && "default" in tile.config ? { ...tile, config: { ...(tile.config as SlicerTileConfig), default: undefined } } : tile) } };
+}
+
+const UNTITLED_DASHBOARD = "Untitled dashboard";
+
 export function DashboardPane({ fetcher, store = dashboardStore, openDashboardId, onOpenDashboardConsumed, onOpenTable, onDrill }: { fetcher: GraphQLFetcher; store?: SavedObjectsClient; /** A saved dashboard to show (one the Assistant just saved or pinned to), opened once it is listed. */ openDashboardId?: string | null; onOpenDashboardConsumed?: () => void; onOpenTable?: (table: string) => void; onDrill?: (table: string, filters: ChartDrillFilter[]) => void }) {
   const [objects, setObjects] = useState<SavedObject[]>([]);
   const [active, setActive] = useState<SavedObject | null>(null);
@@ -153,6 +166,8 @@ export function DashboardPane({ fetcher, store = dashboardStore, openDashboardId
   // buttons stay disabled until then rather than minting a tile with table "".
   const { schema, schemaError } = useDashboardSchema(fetcher);
   const { confirm, dialogs } = useDialogs();
+  // A-20: New dashboard and opening another one dropped the draft on the click.
+  const draft = useDraftGuard(dashboardDesign(name, definition), dashboardDesign(UNTITLED_DASHBOARD, blankDashboard()), "dashboard design", confirm, "The dashboard");
   const filtering = useDashboardFilters(fetcher, definition, setDefinition, schema, onDrill);
   const { setSelections, crossFilter, filterContext } = filtering;
   const dashboards = useMemo(() => objects.filter((object) => openDashboard(object) !== null), [objects]);
@@ -167,10 +182,19 @@ export function DashboardPane({ fetcher, store = dashboardStore, openDashboardId
   // Kept mounted across pane switches: pick up charts and queries saved elsewhere meanwhile.
   usePaneReturn(() => { void reload(); });
   const canAddTiles = schema !== null && schema.length > 0;
-  const open = (object: SavedObject) => {
+  const show = (object: SavedObject, parsed: DashboardDefinition) => {
+    setActive(object); setDefinition(parsed); setName(object.name); setEditMode(false); setError(null); setSelections([]);
+    draft.settle(dashboardDesign(object.name, parsed));
+  };
+  // Opening a dashboard over unsaved changes asks first (A-20's sibling).
+  const open = async (object: SavedObject) => {
     const parsed = openDashboard(object);
     if (!parsed) return;
-    setActive(object); setDefinition(parsed); setName(object.name); setEditMode(false); setError(null); setSelections([]);
+    await draft.replaceDraft(() => show(object, parsed), { action: `open "${object.name}"`, confirmLabel: "Discard and open" });
+  };
+  const startNew = () => {
+    setActive(null); setDefinition(blankDashboard()); setName(UNTITLED_DASHBOARD); setSelections([]); setError(null);
+    draft.settle(dashboardDesign(UNTITLED_DASHBOARD, blankDashboard()));
   };
   // "Open in Dashboards" on an Assistant card landed on whatever dashboard was open (H-48).
   // The pane reloads its list on return, so the id waits until the saved dashboard is in it.
@@ -178,8 +202,8 @@ export function DashboardPane({ fetcher, store = dashboardStore, openDashboardId
     if (!openDashboardId) return;
     const object = objects.find((candidate) => candidate.id === openDashboardId);
     if (!object) return;
-    open(object);
     onOpenDashboardConsumed?.();
+    void open(object);
   }, [openDashboardId, objects]);
   const save = async () => {
     try {
@@ -188,7 +212,7 @@ export function DashboardPane({ fetcher, store = dashboardStore, openDashboardId
       if ("cancelled" in choice) return;
       if ("refused" in choice) { setError(choice.refused); return; }
       const object = await saveDashboard(store, { ...choice.slot, name: dashboardName, definition });
-      setActive(object); setName(object.name); await reload();
+      setActive(object); setName(object.name); draft.settle(dashboardDesign(object.name, definition)); await reload();
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
   };
   const rename = async () => {
@@ -196,14 +220,14 @@ export function DashboardPane({ fetcher, store = dashboardStore, openDashboardId
     const dashboardName = name || "Untitled dashboard";
     const clash = findNameClash(dashboards, dashboardName, active.id);
     if (clash) { setError(`Another dashboard is already named "${clash.name}". Choose a different name.`); return; }
-    try { const object = await saveDashboard(store, { ...active, name: dashboardName, definition }); setActive(object); await reload(); }
+    try { const object = await saveDashboard(store, { ...active, name: dashboardName, definition }); setActive(object); setName(object.name); draft.settle(dashboardDesign(object.name, definition)); await reload(); }
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
   };
   const removeDashboard = async () => {
     if (!active) return;
     // Every other pane confirms a delete; this one removed the dashboard on the click.
     if (!(await confirm({ title: "Delete dashboard?", description: `Delete the saved dashboard "${active.name}"? Its tiles go with it; saved charts it shows are kept. This cannot be undone.`, confirmLabel: "Delete", destructive: true }))) return;
-    try { await store.remove(DASHBOARD_SAVED_OBJECT_TYPE, active.id); setActive(null); setDefinition(blankDashboard()); setName("Untitled dashboard"); await reload(); }
+    try { await store.remove(DASHBOARD_SAVED_OBJECT_TYPE, active.id); startNew(); await reload(); }
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
   };
   const updateTile = (id: string, update: (tile: DashboardTile) => DashboardTile) => setDefinition((current) => ({ ...current, tiles: current.tiles.map((tile) => tile.id === id ? update(tile) : tile) }));
@@ -253,7 +277,7 @@ export function DashboardPane({ fetcher, store = dashboardStore, openDashboardId
   const resize = (id: string) => updateTile(id, (tile) => ({ ...tile, layout: { ...tile.layout, w: Math.min(definition.grid.cols, tile.layout.w + 1), h: tile.layout.h + 1 } }));
 
   return <DashboardProviders filterContext={filterContext} reloadToken={reloadToken} schemaAnswered={schema !== null || schemaError !== null}><section className="bifrost-dashboard-pane bifrost-controls" aria-label="Dashboards">{dialogs}
-    <nav className="bifrost-dashboard-list" aria-label="Dashboards"><h2>Dashboards</h2>{editMode && <button type="button" onClick={() => { setActive(null); setDefinition(blankDashboard()); setName("Untitled dashboard"); setSelections([]); }}>New dashboard</button>}{dashboards.map((object) => <button type="button" key={object.id} aria-pressed={active?.id === object.id} onClick={() => open(object)}>{object.name}</button>)}</nav>
+    <nav className="bifrost-dashboard-list" aria-label="Dashboards"><h2>Dashboards</h2>{editMode && <button type="button" onClick={() => void draft.replaceDraft(startNew, { action: "start a new dashboard", confirmLabel: "Discard and start new" })}>New dashboard</button>}{dashboards.map((object) => <button type="button" key={object.id} aria-pressed={active?.id === object.id} onClick={() => void open(object)}>{object.name}</button>)}</nav>
     <section className="bifrost-dashboard-main" aria-label="Dashboard"><div className="bifrost-dashboard-toolbar">{editMode
       ? <><label>Name <input aria-label="Dashboard name" value={name} onChange={(event) => setName(event.target.value)} /></label><button type="button" onClick={() => void save()}>Save dashboard</button>{active && <button type="button" onClick={() => void rename()}>Rename dashboard</button>}{active && <button type="button" onClick={() => void removeDashboard()}>Delete dashboard</button>}</>
       : <h2 className="bifrost-dashboard-title">{name}</h2>}
@@ -485,13 +509,13 @@ function ChartTile({ id, title, fetcher, definition, refreshSeconds, contextKey,
     const point = value && marks[0] ? pointForDrill(value, marks[0]) : undefined;
     if (drillMode && drillable) { if (point) drillInto(point); return; }
     if (crossFilter && point) { choose(point, additive.current); return; }
-    if (crossFilter && marks[0]) { select(selectionOf(marks[0], tableName, String(marks[0].value), id), additive.current); return; }
+    if (crossFilter && marks[0]) { select(selectionOf(marks[0], tableName, groupKeyLabel(marks[0].operator === "_null" ? null : marks[0].value), id), additive.current); return; }
     showRows?.(marks);
   };
   const selection = filters.filter((filter) => filter.origin === id);
-  const drillAction: ChartRowAction = { name: "Drill down", describe: (point) => `Drill down into ${point.category}`, run: (point) => drillInto(point) };
+  const drillAction: ChartRowAction = { name: "Drill down", describe: (point) => `Drill down into ${pointSpokenName(point)}`, run: (point) => drillInto(point) };
   const filterAction: ChartRowAction = {
-    name: "Filter", describe: (point) => `Filter the dashboard by ${point.category}`,
+    name: "Filter", describe: (point) => `Filter the dashboard by ${pointSpokenName(point)}`,
     pressed: (point) => { const filter = filterOf(point); return !!filter && filter.operator !== "_between" && isSelected(filters, id, filter.column, filter.value); },
     run: (point, event) => choose(point, event.ctrlKey || event.metaKey),
   };

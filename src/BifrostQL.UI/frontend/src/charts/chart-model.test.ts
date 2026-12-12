@@ -45,9 +45,10 @@ describe("chart aggregate model", () => {
     expect(() => buildChartAggregateQuery(unsafe)).toThrow("Invalid chart definition");
   });
 
-  it("labels null categories explicitly and preserves empty-string categories", () => {
+  it("labels null and empty-string categories apart, keeping each one's value", () => {
     const values = mapAggregateRows([{ region: null, _sum: { amount: 1 } }, { region: "", _sum: { amount: 2 } }], definition());
-    expect(values.map((v) => v.category)).toEqual([NULL_CATEGORY_LABEL, ""]);
+    expect(values.map((v) => v.category)).toEqual([NULL_CATEGORY_LABEL, "(empty)"]);
+    expect(values.map((v) => v.key)).toEqual([null, ""]);
   });
 
   it("guards high-cardinality aggregates before rendering", () => {
@@ -128,9 +129,10 @@ describe("chart aggregate model", () => {
 
   it("drills a category to _eq and the null node to _null, never to the label text", () => {
     expect(drillFilter("status", "open")).toEqual({ column: "status", operator: "_eq", value: "open" });
-    // "(null)" is a LABEL for SQL NULL — drilling it as _eq would match rows
-    // whose text literally equals the label.
-    expect(drillFilter("status", NULL_CATEGORY_LABEL)).toEqual({ column: "status", operator: "_null", value: true });
+    // NULL drills by the key (null), never by its label: a text "(null)" is that text.
+    expect(drillFilter("status", null)).toEqual({ column: "status", operator: "_null", value: true });
+    expect(drillFilter("status", NULL_CATEGORY_LABEL)).toEqual({ column: "status", operator: "_eq", value: "(null)" });
+    expect(drillFilter("status", "")).toEqual({ column: "status", operator: "_eq", value: "" });
   });
 
   it("routes each chart type to its mapped shape through mapChartData", () => {

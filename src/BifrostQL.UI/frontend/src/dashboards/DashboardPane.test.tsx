@@ -580,3 +580,58 @@ describe("a table tile that shows some of its rows", () => {
     expect(tableTileNote(25, 30)).toBe("Showing 25 of 30 rows.");
   });
 });
+
+// A-20: Add count, then New dashboard, dropped the tile on the click, with no
+// question and no way back. Opening a saved dashboard over edits did the same.
+describe("an unsaved dashboard", () => {
+  async function draftWithCountTile(store = memoryStore()) {
+    render(<DashboardPane fetcher={fetcher() as never} store={store as never} />);
+    await waitFor(() => expect(store.list).toHaveBeenCalled());
+    const addCount = screen.getByRole("button", { name: "Add count" });
+    await waitFor(() => expect((addCount as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(addCount);
+    await screen.findByRole("article", { name: "Count of Orders (dbo) tile" });
+    return store;
+  }
+
+  it("asks before New dashboard discards it, and Cancel keeps the tile", async () => {
+    await draftWithCountTile();
+    fireEvent.click(screen.getByRole("button", { name: "New dashboard" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("The dashboard has unsaved changes. Discard them and start a new dashboard?");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("article", { name: "Count of Orders (dbo) tile" })).toBeTruthy();
+    // Discarding is the user's choice.
+    fireEvent.click(screen.getByRole("button", { name: "New dashboard" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Discard and start new" }));
+    await waitFor(() => expect(screen.queryByRole("article", { name: "Count of Orders (dbo) tile" })).toBeNull());
+  });
+
+  it("asks before opening a saved dashboard over it", async () => {
+    await draftWithCountTile();
+    fireEvent.click(await screen.findByRole("button", { name: "Operations" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain('Discard them and open "Operations"?');
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("article", { name: "Count of Orders (dbo) tile" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Operations" })).toBeNull();
+  });
+
+  it("does not ask once the draft is saved, nor for a dashboard only viewed", async () => {
+    const store = await draftWithCountTile(memoryStore([]));
+    fireEvent.click(screen.getByRole("button", { name: "Save dashboard" }));
+    await waitFor(() => expect(store.put).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "New dashboard" }));
+    await waitFor(() => expect(screen.queryByRole("article", { name: "Count of Orders (dbo) tile" })).toBeNull());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // Control: opening one saved dashboard after another asks nothing.
+    cleanup();
+    render(<DashboardPane fetcher={fetcher() as never} store={memoryStore([dashboard(), { ...dashboard(), id: "dashboard-2", name: "Order review" }]) as never} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Operations" }));
+    fireEvent.click(screen.getByRole("button", { name: "Order review" }));
+    expect(await screen.findByRole("heading", { name: "Order review" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});

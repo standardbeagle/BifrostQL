@@ -1,5 +1,6 @@
-import { NULL_CATEGORY_LABEL, toChartDefinitionV2, type ChartData, type ChartDefinition, type ChartDefinitionV2, type ChartDrillFilter, type ChartField, type ChartPoint, type DateGrain } from "./chart-model";
+import { pointKey, pointValue, toChartDefinitionV2, type ChartData, type ChartDefinition, type ChartDefinitionV2, type ChartDrillFilter, type ChartField, type ChartPoint, type DateGrain } from "./chart-model";
 import { filterValueFor } from "../lib/filter-value";
+import { groupKeyFilter, groupKeyLabel, groupKeySpoken } from "../lib/group-key";
 import { tableFilterTypeName } from "../lib/visual-filter";
 import type { PaneColumn } from "../lib/pane-schema";
 
@@ -48,13 +49,13 @@ export function currentLevel(definition: ChartDefinition, path: DrillPath): Char
 
 /**
  * The filter a point stands for, as a GraphQL filter would take it: a time
- * bucket's whole period, the explicit "(null)" category as `_null`, else the
- * value behind the label (`7` behind "Ada Lovelace") in the column's scalar.
+ * bucket's whole period, a SQL NULL point (key null) as `_null`, else the
+ * value behind the label (`7` behind "Ada Lovelace", "" behind "(empty)") in
+ * the column's scalar.
  */
 export function pointFilter(level: ChartField, point: Pick<ChartPoint, "category" | "key" | "range">, column?: Pick<PaneColumn, "paramType">): ChartDrillFilter {
   if (point.range) return { column: level.column, operator: "_between", value: [...point.range] };
-  if (point.key === undefined && point.category === NULL_CATEGORY_LABEL) return { column: level.column, operator: "_null", value: true };
-  return { column: level.column, operator: "_eq", value: filterValueFor(column, point.key ?? point.category) };
+  return groupKeyFilter(level.column, pointValue(point), (text) => filterValueFor(column, text));
 }
 
 /**
@@ -68,8 +69,8 @@ export function pointForDrill(data: ChartData, filter: ChartDrillFilter): ChartP
     const [from, to] = filter.value as unknown[];
     return data.points.find((point) => point.range?.[0] === from && point.range?.[1] === to);
   }
-  if (filter.operator === "_null") return data.points.find((point) => point.key === undefined && point.category === NULL_CATEGORY_LABEL);
-  return data.points.find((point) => (point.key ?? point.category) === filter.value);
+  if (filter.operator === "_null") return data.points.find((point) => pointKey(point) === null);
+  return data.points.find((point) => pointKey(point) === filter.value);
 }
 
 /** `{ column: { operator: value } }`: one filter as a table filter input. */
@@ -112,4 +113,18 @@ export function drillThroughFilters(path: DrillPath, point: ChartDrillFilter[]):
   const byColumn = new Map<string, ChartDrillFilter>();
   for (const filter of [...path.flatMap((step) => step.filter ? [step.filter] : []), ...point]) byColumn.set(filter.column, filter);
   return [...byColumn.values()];
+}
+
+/**
+ * A point's name in an accessible name ("Show rows for …", "Drill down into
+ * …"): a period or a linked row by its label, a value through lib/group-key's
+ * spoken form, so "(null)", "NULL" and "" do not all sound like nothing or
+ * like each other.
+ */
+export function pointSpokenName(point: Pick<ChartPoint, "category" | "key" | "range">): string {
+  if (point.range) return point.category;
+  const key = pointKey(point);
+  if (key === undefined) return point.category;
+  // A foreign key's linked-row label names the point; only a value's own label is respoken.
+  return point.category === groupKeyLabel(key) ? groupKeySpoken(key) : point.category;
 }

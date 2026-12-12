@@ -1,5 +1,6 @@
 import { Sankey, Tooltip } from "recharts";
 import { drillFilter } from "../chart-model";
+import type { GroupKey } from "../../lib/group-key";
 import { SankeyLinkShape, SankeyNodeShape } from "../sankey-shapes";
 import { ChartBox, showNumber } from "./chart-frame";
 import type { ChartVisualProps } from "./types";
@@ -9,7 +10,7 @@ export function SankeyChart({ data, dimensions, onDrill, fill }: ChartVisualProp
   if (data.kind !== "sankey") return null;
   const [dimension, flowDimension] = dimensions;
   const drillFlow = onDrill && dimension && flowDimension
-    ? (source: string, target: string) => onDrill([drillFilter(dimension, source), drillFilter(flowDimension, target)])
+    ? (source: GroupKey, target: GroupKey) => onDrill([drillFilter(dimension, source), drillFilter(flowDimension, target)])
     : undefined;
   // Recharts lays a sankey out itself from nodes+indexed links; no axes apply.
   return <ChartBox fill={fill}>

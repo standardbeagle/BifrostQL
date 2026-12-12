@@ -1,4 +1,5 @@
 import type { ForeignLabelMaps } from "../lib/pane-schema";
+import { groupKeyLabel, NULL_GROUP_LABEL, type GroupKey } from "../lib/group-key";
 
 export type PivotAggregate = "count" | "sum" | "avg" | "min" | "max";
 
@@ -29,6 +30,13 @@ export interface PivotPayload {
   pivotColumn: string;
   rowKeys: string[];
   columns: string[];
+  /**
+   * The entry of `columns` that stands for SQL NULL (the server's `nullColumn`,
+   * its label "_null_"), or null when no pivot value is NULL. Every other entry
+   * is the value's own text, "" and "(null)" included. Read a header through
+   * {@link pivotColumnKey}.
+   */
+  nullColumn?: string | null;
   rows: Array<Record<string, unknown> & { cells: Record<string, unknown> }>;
   /** True when the server stopped at its row ceiling and more rows exist. */
   truncated: boolean;
@@ -49,7 +57,10 @@ export interface ResolvedSavedQueryPivotSource {
   filterType?: string;
 }
 
-export const NULL_PIVOT_LABEL = "(null)";
+/** What the NULL pivot row or column reads as: lib/group-key's one label. */
+export const NULL_PIVOT_LABEL = NULL_GROUP_LABEL;
+/** The label the server gives a NULL pivot value in `columns` and `cells` (PivotQueryConfig's default). */
+export const SERVER_NULL_PIVOT_LABEL = "_null_";
 const GRAPHQL_NAME = /^[_A-Za-z][_0-9A-Za-z]*$/;
 const aggregateValues: readonly PivotAggregate[] = ["count", "sum", "avg", "min", "max"];
 
@@ -103,17 +114,33 @@ export function parsePivotPayload(value: unknown): PivotPayload {
   const candidate = value as Partial<PivotPayload> | null;
   if (!candidate || !Array.isArray(candidate.rowKeys) || !Array.isArray(candidate.columns) || !Array.isArray(candidate.rows))
     throw new Error("The server returned an invalid pivot result.");
+  // The server names its NULL column in `nullColumn`. A server from before that
+  // field sent only the "_null_" label, which then is the NULL column.
+  const columns = candidate.columns.map((column) => column === null ? SERVER_NULL_PIVOT_LABEL : String(column));
+  const nullColumn = "nullColumn" in candidate
+    ? (typeof candidate.nullColumn === "string" ? candidate.nullColumn : null)
+    : candidate.columns.some((column) => column === null || column === SERVER_NULL_PIVOT_LABEL) ? SERVER_NULL_PIVOT_LABEL : null;
   return {
     pivotColumn: typeof candidate.pivotColumn === "string" ? candidate.pivotColumn : "",
     rowKeys: candidate.rowKeys.filter((key): key is string => typeof key === "string"),
-    columns: candidate.columns.map((column) => column === null ? NULL_PIVOT_LABEL : String(column)),
+    columns,
+    nullColumn,
     rows: candidate.rows.filter((row): row is PivotPayload["rows"][number] => !!row && typeof row === "object" && !Array.isArray(row) && !!(row as { cells?: unknown }).cells && typeof (row as { cells: unknown }).cells === "object"),
     truncated: candidate.truncated === true,
   };
 }
 
-export function displayPivotColumn(value: string, labels?: ForeignLabelMaps, pivotColumn = ""): string {
-  if (value === "") return "(empty string)";
-  if (value === NULL_PIVOT_LABEL) return NULL_PIVOT_LABEL;
-  return labels?.[pivotColumn]?.get(value) ?? value;
+/** The value a pivot column header stands for: null for the NULL column, else the header's own text. */
+export function pivotColumnKey(result: Pick<PivotPayload, "nullColumn">, header: string): GroupKey {
+  return header === result.nullColumn ? null : header;
+}
+
+/**
+ * A pivot column header as the matrix and its CSV head it: the linked row's
+ * label for a foreign key, else lib/group-key's label (NULL "(null)", ""
+ * "(empty)", a marker-like text quoted).
+ */
+export function displayPivotColumn(result: Pick<PivotPayload, "nullColumn" | "labels" | "pivotColumn">, header: string): string {
+  const key = pivotColumnKey(result, header);
+  return (key === null ? undefined : result.labels?.[result.pivotColumn]?.get(key)) ?? groupKeyLabel(key);
 }

@@ -110,3 +110,51 @@ describe("chart order and top N", () => {
     await waitFor(() => expect(String(aggregateCalls(fetcher).slice(-1)[0][0])).toContain("direction: asc"));
   });
 });
+
+// The Keys fixture (A-09/A-10/A-11): a label column holding SQL NULL, the
+// empty string, and texts that read like markers.
+describe("chart groups for NULL, empty and marker-like keys", () => {
+  const keys = [
+    { label: "Colon", _count: 1 }, { label: "", _count: 1 }, { label: null, _count: 1 },
+    { label: "NULL", _count: 1 }, { label: "(blank)", _count: 1 }, { label: "(null)", _count: 1 },
+  ];
+  const byLabel: ChartDefinitionV2 = { kind: "bifrost.chart", version: 2, source: { kind: "table", table: "qa_keys" }, dimension: { column: "label" }, measures: [{ op: "count" }], chartType: "bar", orderBy: { measure: 0, direction: "asc" } };
+  function keysServer() {
+    return { query: vi.fn(async (query: string) => {
+      if (query.includes("PaneSchema")) return { _dbSchema: [{ graphQlName: "qa_keys", columns: [{ graphQlName: "label", paramType: "String" }, { graphQlName: "n", paramType: "Int" }] }] };
+      if (query.includes("ChartServerFeatures")) return { dateGrain: { enumValues: [] } };
+      return { qa_keysAggregate: keys };
+    }) };
+  }
+
+  it("names each group apart, and says NULL and the empty string in each Show rows name", async () => {
+    render(<ChartPane fetcher={keysServer() as never} initialDefinition={byLabel} store={store as never} onDrill={vi.fn()} />);
+    await screen.findByRole("button", { name: "bar Colon" });
+    fireEvent.click(screen.getByRole("button", { name: "Data table" }));
+    const names = screen.getAllByRole("button", { name: /^Show rows for / }).map((button) => button.getAttribute("aria-label"));
+    expect(names).toEqual([
+      "Show rows for Colon", "Show rows for empty string", "Show rows for no value (NULL)",
+      "Show rows for the text 'NULL'", "Show rows for the text '(blank)'", "Show rows for the text '(null)'",
+    ]);
+    const headers = screen.getAllByRole("rowheader").map((cell) => cell.textContent);
+    expect(headers).toEqual(["Colon", "(empty)", "(null)", "'NULL'", "'(blank)'", "'(null)'"]);
+  });
+
+  it("drills the empty group to the empty string, NULL to _null, and the text '(null)' to that text", async () => {
+    const onDrill = vi.fn();
+    render(<ChartPane fetcher={keysServer() as never} initialDefinition={byLabel} store={store as never} onDrill={onDrill} />);
+    await screen.findByRole("button", { name: "bar Colon" });
+    fireEvent.click(screen.getByRole("button", { name: "Data table" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show rows for empty string" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show rows for no value (NULL)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show rows for the text '(null)'" }));
+    // A click on the bar itself drills the same way.
+    fireEvent.click(screen.getByRole("button", { name: "bar '(null)'" }));
+    expect(onDrill.mock.calls).toEqual([
+      ["qa_keys", [{ column: "label", operator: "_eq", value: "" }]],
+      ["qa_keys", [{ column: "label", operator: "_null", value: true }]],
+      ["qa_keys", [{ column: "label", operator: "_eq", value: "(null)" }]],
+      ["qa_keys", [{ column: "label", operator: "_eq", value: "(null)" }]],
+    ]);
+  });
+});

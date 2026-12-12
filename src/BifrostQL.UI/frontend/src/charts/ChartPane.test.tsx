@@ -122,8 +122,10 @@ describe("ChartPane", () => {
 
     fireEvent.change(screen.getByLabelText("Chart type"), { target: { value: "bar" } });
     expect((screen.getByLabelText("Chart type") as HTMLSelectElement).value).toBe("bar");
+    // The changed type is unsaved: opening the saved chart asks first (A-20's sibling).
     fireEvent.change(screen.getByLabelText("Open saved chart"), { target: { value: saved[0].id } });
-    expect((screen.getByLabelText("Chart type") as HTMLSelectElement).value).toBe("line");
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Discard and open" }));
+    await waitFor(() => expect((screen.getByLabelText("Chart type") as HTMLSelectElement).value).toBe("line"));
     expect((screen.getByLabelText("Chart dimension") as HTMLSelectElement).value).toBe("region");
   });
 
@@ -275,5 +277,27 @@ describe("ChartPane", () => {
     expect(query.mock.calls.some(([text]) => String(text).includes("groupBy:"))).toBe(false);
     fireEvent.click(screen.getByTestId("bar"));
     expect(onDrill).toHaveBeenCalledWith("orders", [{ column: "placed_at", operator: "_between", value: ["2025-01-01T00:00:00", "2025-01-31T23:59:59.999"] }]);
+  });
+});
+
+// A-20's sibling: New chart dropped the chart being built on the click.
+describe("an unsaved chart", () => {
+  it("asks before New chart discards it, and keeps it on Cancel", async () => {
+    render(<ChartPane fetcher={fetcher() as never} initialDefinition={initial} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+    fireEvent.change(await screen.findByLabelText("Chart type"), { target: { value: "bar" } });
+    fireEvent.click(screen.getByRole("button", { name: "New chart" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("The chart has unsaved changes. Discard them and start a new chart?");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect((screen.getByLabelText("Chart type") as HTMLSelectElement).value).toBe("bar");
+  });
+
+  it("starts a new chart at once when nothing changed", async () => {
+    render(<ChartPane fetcher={fetcher() as never} initialDefinition={initial} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
+    await screen.findByLabelText("Chart type");
+    fireEvent.click(screen.getByRole("button", { name: "New chart" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect((screen.getByLabelText("Chart name") as HTMLInputElement).value).toBe("Untitled chart"));
   });
 });

@@ -3,6 +3,8 @@
  * Performance pane's flow diagrams (dba/viz). Moved here from ChartPane.tsx
  * unchanged.
  */
+import { pointKey } from "./chart-model";
+import type { GroupKey } from "../lib/group-key";
 
 /** A node bar's colour: the Charts pane palette's first entry. */
 export const SANKEY_NODE_FILL = "var(--accent-action)";
@@ -36,13 +38,14 @@ export function SankeyNodeShape(props: {
 export function SankeyLinkShape(props: {
   sourceX?: number; targetX?: number; sourceY?: number; targetY?: number;
   sourceControlX?: number; targetControlX?: number; linkWidth?: number;
-  payload?: { source?: { name?: string; key?: string }; target?: { name?: string; key?: string } };
-  onDrillFlow?: (source: string, target: string) => void;
+  payload?: { source?: { name?: string; key?: string | null }; target?: { name?: string; key?: string | null } };
+  onDrillFlow?: (source: GroupKey, target: GroupKey) => void;
 }) {
   const { sourceX = 0, targetX = 0, sourceY = 0, targetY = 0, sourceControlX = 0, targetControlX = 0, linkWidth = 0, payload, onDrillFlow } = props;
   // A labelled node drills to the value behind it, not to its label.
-  const source = payload?.source?.key ?? payload?.source?.name;
-  const target = payload?.target?.key ?? payload?.target?.name;
+  // A NULL node's key is null: it drills to `_null`, never to its "(null)" label.
+  const source = payload?.source ? pointKey(payload.source) : undefined;
+  const target = payload?.target ? pointKey(payload.target) : undefined;
   const drill = onDrillFlow && source !== undefined && target !== undefined
     ? () => onDrillFlow(source, target)
     : undefined;

@@ -4,6 +4,7 @@ import { formatNumberForDisplay } from "@bifrostql/react";
 import { foreignLabelOf, paneColumnLabel, resolveForeignLabels, type PaneTable } from "../../lib/pane-schema";
 import { filterValueFor, isTextColumn } from "../../lib/filter-value";
 import { NULL_CATEGORY_LABEL } from "../../charts/chart-model";
+import { groupKeyLabel } from "../../lib/group-key";
 import type { FilterValue } from "../filter-context";
 import type { SlicerTileConfig } from "../dashboard-model";
 import { buildSlicerValuesQuery, DATE_PRESETS, datePresetRange, dateRangeValues, dayOf, MAX_SLICER_VALUES, type DatePreset } from "./slicer-model";
@@ -82,7 +83,8 @@ function DropdownSlicer({ fetcher, config, table, contextFilter, orderByCount, o
       const labels = await resolveForeignLabels(fetcher, table, [config.target.column], () => shown.map((row) => row[config.target.column]), controller.signal);
       const options = shown.map((row) => {
         const value = row[config.target.column];
-        const label = value === null || value === undefined ? NULL_CATEGORY_LABEL : foreignLabelOf(labels, config.target.column, value) ?? String(value);
+        // lib/group-key names the NULL option "(null)", the empty one "(empty)", and quotes a text that reads like either.
+        const label = value === null || value === undefined ? NULL_CATEGORY_LABEL : foreignLabelOf(labels, config.target.column, value) ?? groupKeyLabel(value);
         return { value: value ?? null, label, count: Number(row._count ?? 0) };
       });
       if (live) setState({ options, more: rows.length > MAX_SLICER_VALUES });
@@ -105,7 +107,7 @@ function DropdownSlicer({ fetcher, config, table, contextFilter, orderByCount, o
   return <div className="bifrost-slicer" role="group" aria-label={`${name} slicer`}>
     <label>{name} <select aria-label={name} value={held ? (index >= 0 ? String(index) : "held") : ""} disabled={state === null} onChange={(event) => choose(event.target.value)}>
       <option value="">All</option>
-      {held && index < 0 && <option value="held">{held.labels?.[0] ?? String(heldValue)}</option>}
+      {held && index < 0 && <option value="held">{held.labels?.[0] ?? groupKeyLabel(heldValue)}</option>}
       {options.map((option, i) => <option key={i} value={i}>{option.label} ({formatNumberForDisplay(option.count)})</option>)}
     </select></label>
     {state === null && <p className="bifrost-slicer__note" role="status">Loading values…</p>}

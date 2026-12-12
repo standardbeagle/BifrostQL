@@ -3,12 +3,13 @@ import type { GraphQLFetcher, SavedObject, SavedObjectsClient } from '@standardb
 import { ReportRunner } from './report-runner';
 import { usePaneReturn } from '../PaneDeck';
 import { useDialogs } from '../lib/dialogs';
+import { useDraftGuard } from '../lib/draft-guard';
 import { chooseSaveSlot } from '../lib/saved-names';
 import { openReport, reportStore, REPORT_TYPE, saveReport } from './report-store';
 import type { ReportDefinition } from './report-definition';
 import { isBinaryColumn, PANE_SCHEMA_QUERY, toPaneTables, type PaneTable } from '../lib/pane-schema';
-
 import './reports.css';
+
 /** What the report editor edits: the parts of a ReportDefinition it offers. */
 interface ReportDraft {
   name: string;
@@ -57,6 +58,10 @@ export function ReportsPane({ fetcher, store = reportStore }: { fetcher: GraphQL
   const [tables, setTables] = useState<PaneTable[]>([]);
   const [error, setError] = useState<string | null>(null);
   const { confirm, dialogs } = useDialogs();
+  // The editor's draft against the one it opened with: New report and picking a
+  // saved report ask first instead of dropping an edited draft (A-20's sibling).
+  const guard = useDraftGuard<ReportDraft | null>(draft, null, 'report design', confirm, 'The report');
+  const editDraft = (next: ReportDraft | null) => { setDraft(next); guard.settle(next); };
   const fail = (reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason));
   const listReports = () => { void store.list(REPORT_TYPE).then(setReports).catch(fail); };
   useEffect(listReports, [store]);
@@ -90,7 +95,7 @@ export function ReportsPane({ fetcher, store = reportStore }: { fetcher: GraphQL
       const object = await saveReport(store, { ...choice.slot, name, definition: draftToDefinition({ ...draft, name }) });
       setReports((current) => [...current.filter((item) => item.id !== object.id), object]);
       setSelected(object);
-      setDraft(null);
+      editDraft(null);
       setError(null);
     } catch (reason) { fail(reason); }
   };
@@ -110,9 +115,9 @@ export function ReportsPane({ fetcher, store = reportStore }: { fetcher: GraphQL
     {dialogs}
     <nav aria-label="Saved reports" className="bifrost-pane-sidebar">
       <h2>Reports</h2>
-      <button type="button" className="bifrost-btn bifrost-btn--primary" onClick={() => { setSelected(null); setDraft(emptyDraft()); }}>New report</button>
+      <button type="button" className="bifrost-btn bifrost-btn--primary" onClick={() => void guard.replaceDraft(() => { setSelected(null); editDraft(emptyDraft()); }, { action: 'start a new report', confirmLabel: 'Discard and start new' })}>New report</button>
       {reports.length === 0 && <p className="bifrost-pane-empty">No saved reports yet.</p>}
-      {reports.map((report) => <button type="button" key={report.id} className="bifrost-pane-sidebar__item" aria-pressed={selected?.id === report.id} onClick={() => { setSelected(report); setDraft(null); }}>{report.name}</button>)}
+      {reports.map((report) => <button type="button" key={report.id} className="bifrost-pane-sidebar__item" aria-pressed={selected?.id === report.id} onClick={() => void guard.replaceDraft(() => { setSelected(report); editDraft(null); }, { action: `open "${report.name}"`, confirmLabel: 'Discard and open' })}>{report.name}</button>)}
     </nav>
     <div className="bifrost-reports-pane__main">
       {error && <p role="alert" className="bifrost-pane-error">{error}</p>}
@@ -136,13 +141,13 @@ export function ReportsPane({ fetcher, store = reportStore }: { fetcher: GraphQL
           {!canSave && <p className="bifrost-pane-hint">Name the report, choose a table and at least one column to save it.</p>}
           <div className="bifrost-pane-toolbar">
             <button type="submit" className="bifrost-btn bifrost-btn--primary" disabled={!canSave}>Save report</button>
-            <button type="button" className="bifrost-btn" onClick={() => setDraft(null)}>Cancel</button>
+            <button type="button" className="bifrost-btn" onClick={() => editDraft(null)}>Cancel</button>
           </div>
         </form>
       ) : definition && selected ? (
         <>
           <div className="bifrost-pane-toolbar bifrost-report-actions">
-            <button type="button" className="bifrost-btn" onClick={() => setDraft(definitionToDraft(selected.name, definition))}>Edit report</button>
+            <button type="button" className="bifrost-btn" onClick={() => editDraft(definitionToDraft(selected.name, definition))}>Edit report</button>
             <button type="button" className="bifrost-btn bifrost-btn--danger" onClick={() => void remove()}>Delete report</button>
           </div>
           <ReportRunner definition={definition} fetcher={fetcher} presentation={presentation} />

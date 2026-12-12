@@ -126,3 +126,25 @@ describe('ReportsPane binary columns', () => {
     expect(groups).toEqual(['No grouping', 'ID', 'MIME Type']);
   });
 });
+
+// A-20's sibling: New report and picking a saved report dropped an edited draft.
+describe('an unsaved report draft', () => {
+  it('asks before New report discards it, and keeps it on Cancel', async () => {
+    render(<ReportsPane fetcher={fetcher as never} store={memoryStore() as never} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'New report' }));
+    fireEvent.change(screen.getByLabelText('Report name'), { target: { value: 'Draft' } });
+    fireEvent.click(screen.getByRole('button', { name: 'New report' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('The report has unsaved changes. Discard them and start a new report?');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect((screen.getByLabelText('Report name') as HTMLInputElement).value).toBe('Draft');
+  });
+
+  it('opens a new editor without asking when nothing was typed', async () => {
+    render(<ReportsPane fetcher={fetcher as never} store={memoryStore() as never} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'New report' }));
+    fireEvent.click(screen.getByRole('button', { name: 'New report' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});

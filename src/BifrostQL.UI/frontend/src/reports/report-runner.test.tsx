@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { parse } from 'graphql';
-import { buildReportCsv, formatReportTimestamp, reportBandSort, reportCellText, reportFileBase, reportGroupValue, reportPageClass, ReportRunner, runReport } from './report-runner';
+import { buildReportCsv, formatReportTimestamp, reportBandKey, reportBandSort, reportCellText, reportFileBase, reportGroupValue, reportPageClass, ReportRunner, runReport } from './report-runner';
 import type { GraphQLFetcher } from '@standardbeagle/edit-db';
 import { paneCellText, toPaneTables } from '../lib/pane-schema';
 
@@ -45,10 +45,10 @@ describe('runReport', () => {
 
     const result = await runReport({ query } as GraphQLFetcher, definition, 2);
 
-    expect(result.groupTotals.get('east\u0000a')?.['_sum.amount']).toBe(7);
-    expect(result.groupTotals.get('east\u0000b')?.['_sum.amount']).toBe(3);
-    expect(result.groupTotals.get('west\u0000c')?.['_sum.amount']).toBe(11);
-    expect(result.bandTotals[0].get('east')?.['_sum.amount']).toBe(10);
+    expect(result.groupTotals.get(reportBandKey({ region: 'east', owner: 'a' }, ['region', 'owner']))?.['_sum.amount']).toBe(7);
+    expect(result.groupTotals.get(reportBandKey({ region: 'east', owner: 'b' }, ['region', 'owner']))?.['_sum.amount']).toBe(3);
+    expect(result.groupTotals.get(reportBandKey({ region: 'west', owner: 'c' }, ['region', 'owner']))?.['_sum.amount']).toBe(11);
+    expect(result.bandTotals[0].get(reportBandKey({ region: 'east' }, ['region']))?.['_sum.amount']).toBe(10);
     expect(result.grandTotals['_sum.amount']).toBe(21);
     expect(result.rows).toHaveLength(3);
     expect(query.mock.calls.some(([text]) => String(text).includes('ordersAggregate'))).toBe(true);
@@ -463,5 +463,32 @@ describe('report cell and group text', () => {
     expect(reportGroupValue(null)).toBe('(null)');
     expect(reportGroupValue('')).toBe('(empty)');
     expect(reportGroupValue('image/png')).toBe('image/png');
+  });
+
+  // A-09's sibling: a text that reads like a group marker printed as that
+  // marker, so a "(null)" group heading could be NULL or the text.
+  it('quotes a group text that reads like a marker', () => {
+    expect(['NULL', '(null)', '(empty)', '(blank)'].map((value) => reportGroupValue(value))).toEqual(["'NULL'", "'(null)'", "'(empty)'", "'(blank)'"]);
+  });
+
+  // A-09's sibling: subtotals were keyed by String(value ?? ''), so the NULL
+  // group and the empty-text group shared one key and one group's totals.
+  it('keeps the NULL group and the empty-text group to their own subtotals', async () => {
+    const counted = {
+      source: { kind: 'table' as const, table: 'qa_keys' },
+      columns: [{ column: 'part' }, { column: 'label', label: 'Label' }],
+      groupBands: [{ column: 'label', sortDir: 'asc' as const, totals: [{ op: 'count' as const }] }],
+    };
+    const query = vi.fn(async (text: string) => {
+      if (text.includes('qa_keysAggregate')) return { band0: [{ label: null, _count: 2 }, { label: '', _count: 1 }, { label: '(null)', _count: 4 }] };
+      return { qa_keys: { total: 7, data: [
+        { part: 'a', label: null }, { part: 'b', label: null }, { part: 'c', label: '' },
+        { part: 'd', label: '(null)' }, { part: 'e', label: '(null)' }, { part: 'f', label: '(null)' }, { part: 'g', label: '(null)' },
+      ] } };
+    });
+    render(<ReportRunner definition={counted} fetcher={{ query } as GraphQLFetcher} />);
+    await waitFor(() => expect(screen.getByText('Label: (null), Subtotal Count: 2')).toBeTruthy());
+    expect(screen.getByText('Label: (empty), Subtotal Count: 1')).toBeTruthy();
+    expect(screen.getByText("Label: '(null)', Subtotal Count: 4")).toBeTruthy();
   });
 });

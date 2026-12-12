@@ -153,10 +153,13 @@ shape:
   a **Saved query** source; the pane passes that query's filter as the `$filter`
   variable on `<table>Pivot`.
 - **Result grid and empty vs. `NULL` categories.** The result grid renders
-  dynamic pivot-value columns next to the fixed row-key column group. An
-  empty-string pivot value (`""`) renders as `(empty string)`, distinct from
-  `NULL` pivot categories (labeled `_null_` by the server, or `(null)` if a
-  column entry arrives as JSON `null`).
+  dynamic pivot-value columns next to the fixed row-key column group. A `NULL`
+  row key or pivot value reads `(null)` (the column the server names in
+  `nullColumn`), an empty string reads `(empty)`, and a text value that reads
+  like a marker (`NULL`, `(null)`, `(empty)`, `(blank)` or only spaces) is
+  shown quoted, such as `'NULL'`. The Charts and Reports panes name groups the
+  same way. Show rows on a `NULL` group opens the grid filtered to "is null";
+  on an empty one, to rows that equal the empty string.
 - **Foreign keys show their linked row's label.** A row key or pivot column
   that is a single-column foreign key to a table with a label column of its own
   shows each linked row's label, read by key from that table after the pivot

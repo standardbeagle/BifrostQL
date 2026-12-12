@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildPivotTotalsQuery, cellColors, dataBar, keyOf, matrixScale, parsePivotTotals } from "./matrix-format";
+import { groupKeyId } from "../lib/group-key";
 import type { PivotDefinition, PivotPayload } from "./pivot-model";
 
 const payload = (cells: Array<Record<string, unknown>>): Pick<PivotPayload, "rows" | "columns"> => ({ columns: ["Jan", "Feb"], rows: cells.map((c, i) => ({ region: `r${i}`, cells: c })) });
@@ -63,9 +64,11 @@ describe("matrix totals", () => {
       _groupTotals: [{ region: "West", _avg: { total: 25 } }],
     }, definition);
     expect(totals.rows.get(keyOf({ region: "West", rep: "Bo" }, ["region", "rep"]))).toBe(30);
-    expect(totals.columns.get("Jan")).toBe(25);
-    expect(totals.columns.get("(null)")).toBe(7);
+    expect(totals.columns.get(groupKeyId("Jan"))).toBe(25);
+    expect(totals.columns.get(groupKeyId(null))).toBe(7);
+    // The NULL column's total is not the text "(null)"'s.
+    expect(totals.columns.get(groupKeyId("(null)"))).toBeUndefined();
     expect(totals.grand).toBe(21.5);
-    expect(totals.groups?.get("West")).toEqual({ cells: new Map([["Jan", 25]]), total: 25 });
+    expect(totals.groups?.get(groupKeyId("West"))).toEqual({ cells: new Map([[groupKeyId("Jan"), 25]]), total: 25 });
   });
 });

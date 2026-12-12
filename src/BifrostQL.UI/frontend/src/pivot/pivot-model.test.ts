@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildSchema, parse, validate } from "graphql";
-import { buildPivotQuery, NULL_PIVOT_LABEL, parsePivotPayload, type PivotDefinition } from "./pivot-model";
+import { buildPivotQuery, displayPivotColumn, NULL_PIVOT_LABEL, parsePivotPayload, pivotColumnKey, type PivotDefinition } from "./pivot-model";
 import { openPivot, savePivot } from "./pivot-store";
 
 const sales: PivotDefinition = { kind: "bifrost.pivot", version: 1, source: { kind: "table", table: "sales", filterType: "salesFilter", filter: { region: { _eq: "north" } } }, rowKeys: ["region"], pivotColumn: "quarter", valueColumn: "amount", aggregate: "sum" };
@@ -27,9 +27,22 @@ describe("pivot model", () => {
   });
 
   it("keeps NULL pivot categories distinct from empty strings", () => {
-    const payload = parsePivotPayload({ pivotColumn: "quarter", rowKeys: ["region"], columns: [NULL_PIVOT_LABEL, ""], rows: [{ region: "north", cells: { [NULL_PIVOT_LABEL]: 1, "": 2 } }] });
-    expect(payload.columns).toEqual([NULL_PIVOT_LABEL, ""]);
-    expect(payload.rows[0].cells).toEqual({ [NULL_PIVOT_LABEL]: 1, "": 2 });
+    const payload = parsePivotPayload({ pivotColumn: "quarter", rowKeys: ["region"], columns: ["_null_", ""], nullColumn: "_null_", rows: [{ region: "north", cells: { _null_: 1, "": 2 } }] });
+    expect(payload.columns).toEqual(["_null_", ""]);
+    expect(payload.columns.map((column) => pivotColumnKey(payload, column))).toEqual([null, ""]);
+    expect(payload.columns.map((column) => displayPivotColumn(payload, column))).toEqual([NULL_PIVOT_LABEL, "(empty)"]);
+    expect(payload.rows[0].cells).toEqual({ _null_: 1, "": 2 });
+  });
+
+  // The server names its NULL column; a text equal to the "_null_" label, with
+  // no NULL in scope, is that text (A-09's column-key sibling).
+  it("reads the server's \"_null_\" label as NULL only when the server names it", () => {
+    const text = parsePivotPayload({ pivotColumn: "label", rowKeys: ["part"], columns: ["_null_", "(null)"], nullColumn: null, rows: [] });
+    expect(text.columns.map((column) => pivotColumnKey(text, column))).toEqual(["_null_", "(null)"]);
+    expect(text.columns.map((column) => displayPivotColumn(text, column))).toEqual(["_null_", "'(null)'"]);
+    // A server from before `nullColumn` sent only the label.
+    const older = parsePivotPayload({ pivotColumn: "label", rowKeys: ["part"], columns: ["_null_", "a"], rows: [] });
+    expect(older.nullColumn).toBe("_null_");
   });
 
   it("round-trips saved pivots and supports equivalent saved-query sources", async () => {

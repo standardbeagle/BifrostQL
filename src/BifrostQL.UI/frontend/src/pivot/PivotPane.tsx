@@ -7,13 +7,15 @@ import { parseQueryDefinition, type SavedQueryDefinition } from "../designer/sav
 import { toFilter } from "../designer/designer-state";
 import { resolveDesignerSource } from "../lib/visual-filter";
 import { foreignKeyTitle, foreignLabelOf, isNumericColumn, PANE_SCHEMA_QUERY, paneColumnLabel, resolveForeignLabels, toPaneTables, type PaneTable } from "../lib/pane-schema";
-import { buildPivotQuery, displayPivotColumn, NULL_PIVOT_LABEL, parsePivotPayload, type PivotAggregate, type PivotDefinition, type PivotPayload, type ResolvedSavedQueryPivotSource } from "./pivot-model";
+import { buildPivotQuery, displayPivotColumn, parsePivotPayload, pivotColumnKey, type PivotAggregate, type PivotDefinition, type PivotPayload, type ResolvedSavedQueryPivotSource } from "./pivot-model";
 import { openPivot, PIVOT_SAVED_OBJECT_TYPE, pivotStore, savePivot } from "./pivot-store";
 import { formatCellForDisplay, formatMeasureForDisplay } from "@bifrostql/react";
 import { usePaneReturn } from "../PaneDeck";
 import { useDialogs } from "../lib/dialogs";
+import { useDraftGuard } from "../lib/draft-guard";
 import { chooseSaveSlot } from "../lib/saved-names";
 import { aggregateOpName } from "../lib/aggregate-label";
+import { groupKeyFilter, groupKeyId, groupKeyLabel, groupKeyOf, groupKeySpoken } from "../lib/group-key";
 import "./pivot.css";
 
 /** A pivot's measured column type: a sum over money reads as its cells do (`2,755.80`). */
@@ -53,7 +55,7 @@ export async function labelPivotPayload(fetcher: GraphQLFetcher, payload: PivotP
   if (!columns.some((column) => table?.foreignLabels[column]?.lookup)) return payload;
   const pivotType = table?.columns.find((column) => column.graphQlName === payload.pivotColumn)?.dbType ?? "";
   const labels = await resolveForeignLabels(fetcher, table, columns, (column) => column === payload.pivotColumn && !payload.rowKeys.includes(column)
-    ? payload.columns.filter((value) => value !== NULL_PIVOT_LABEL && value !== "").map((value) => pivotHeaderKey(value, pivotType))
+    ? payload.columns.filter((value) => pivotColumnKey(payload, value) !== null && value !== "").map((value) => pivotHeaderKey(value, pivotType))
     : payload.rows.map((row) => row[column]));
   return { ...payload, labels };
 }
@@ -68,17 +70,27 @@ function pivotHeaderKey(header: string, dbType: string): unknown {
   return SMALL_INTEGER.test(dbType.trim()) && /^-?\d+$/.test(header) ? Number(header) : header;
 }
 
-/** The text a pivot row-key cell shows: the linked row's label for a foreign key, else the formatted value. */
+/**
+ * The text a pivot row-key cell shows: the linked row's label for a foreign
+ * key, else lib/group-key's label over the formatted value. NULL and "" both
+ * formatted to "", two nameless rows (A-09); they read "(null)" and "(empty)",
+ * and a text that reads like either is quoted.
+ */
 function rowKeyText(result: PivotPayload, key: string, value: unknown): string {
-  return foreignLabelOf(result.labels, key, value) ?? formatCellForDisplay(value);
+  return foreignLabelOf(result.labels, key, value) ?? groupKeyLabel(value, formatCellForDisplay);
+}
+
+/** A pivot row key in an accessible name: as {@link rowKeyText}, but NULL and "" said in words. */
+function rowKeySpoken(result: PivotPayload, key: string, value: unknown): string {
+  return foreignLabelOf(result.labels, key, value) ?? groupKeySpoken(value, formatCellForDisplay);
 }
 
 /** Export the displayed server matrix through edit-db's shared 3.3 serializer. */
 export async function buildPivotCsv(result: PivotPayload, label: (column: string) => string = (column) => column, totals?: PivotTotals | null): Promise<string> {
-  const headers = [...result.rowKeys.map(label), ...result.columns.map((column) => displayPivotColumn(column, result.labels, result.pivotColumn)), ...(totals ? ["Total"] : [])];
+  const headers = [...result.rowKeys.map(label), ...result.columns.map((column) => displayPivotColumn(result, column)), ...(totals ? ["Total"] : [])];
   // With totals, the server's grand totals close the file: a Total column per row and a Total row.
   const rows = result.rows.map((row) => [...result.rowKeys.map((key) => foreignLabelOf(result.labels, key, row[key]) ?? row[key]), ...result.columns.map((column) => row.cells[column]), ...(totals ? [totals.rows.get(keyOf(row, result.rowKeys)) ?? null] : [])]);
-  if (totals) rows.push([...result.rowKeys.map((_, index) => index === 0 ? "Total" : ""), ...result.columns.map((column) => totals.columns.get(column) ?? null), totals.grand]);
+  if (totals) rows.push([...result.rowKeys.map((_, index) => index === 0 ? "Total" : ""), ...result.columns.map((column) => totals.columns.get(groupKeyId(pivotColumnKey(result, column))) ?? null), totals.grand]);
   const exported = await exportAllRows({
     headers, format: "csv",
     fetchPage: async (offset, limit) => ({ total: rows.length, rows: rows.slice(offset, offset + limit) }),
@@ -86,11 +98,13 @@ export async function buildPivotCsv(result: PivotPayload, label: (column: string
   return exported.content;
 }
 
-/** The grid filters one matrix cell stands for: each row key and the pivot column, by value (never by label). */
+/**
+ * The grid filters one matrix cell stands for: each row key and the pivot
+ * column, by value (never by label). SQL NULL is `_null`; the empty string and
+ * a text "(null)" are `_eq` that text.
+ */
 export function pivotCellFilters(result: PivotPayload, row: Record<string, unknown>, column: string): ChartDrillFilter[] {
-  const filter = (field: string, value: unknown): ChartDrillFilter => value === null || value === undefined || value === NULL_PIVOT_LABEL
-    ? { column: field, operator: "_null", value: true } : { column: field, operator: "_eq", value: String(value) };
-  return [...result.rowKeys.map((key) => filter(key, row[key])), filter(result.pivotColumn, column)];
+  return [...result.rowKeys.map((key) => groupKeyFilter(key, groupKeyOf(row[key]))), groupKeyFilter(result.pivotColumn, pivotColumnKey(result, column))];
 }
 
 export function PivotPane({ fetcher, initialDefinition, initialName, onInitialDefinitionConsumed, store = pivotStore, onDrill }: { fetcher: GraphQLFetcher; initialDefinition?: PivotDefinition | null; /** The name an opened definition comes with (an Assistant card's title). */ initialName?: string | null; /** Called once an opened definition is on screen, so the host can clear it. */ onInitialDefinitionConsumed?: () => void; store?: SavedObjectsClient; onDrill?: (table: string, filters: ChartDrillFilter[]) => void }) {
@@ -112,6 +126,9 @@ export function PivotPane({ fetcher, initialDefinition, initialName, onInitialDe
   const [totals, setTotals] = useState<PivotTotals | null>(null);
   const [totalsError, setTotalsError] = useState<string | null>(null);
   const { confirm, dialogs } = useDialogs();
+  // Open saved pivot and a pivot handed in by another pane replace the one being built: they ask first when it is unsaved (A-20's sibling).
+  const [initialDesign] = useState(() => ({ definition, format, showTotals, name }));
+  const draft = useDraftGuard({ definition, format, showTotals, name }, initialDesign, "pivot design", confirm, "The pivot");
   const savedQueries = useMemo(() => saved.flatMap((object) => {
     const parsed = parseQueryDefinition(object.definition);
     return object.type === PIVOT_SAVED_OBJECT_TYPE && parsed ? [{ object, definition: parsed }] : [];
@@ -133,12 +150,20 @@ export function PivotPane({ fetcher, initialDefinition, initialName, onInitialDe
   useEffect(() => { void fetcher.query<{ _dbSchema: Parameters<typeof toPaneTables>[0] }>(PANE_SCHEMA_QUERY).then((data) => setTables(toPaneTables(data._dbSchema ?? []))).catch((reason) => setError(String(reason))); }, [fetcher]);
   const listSaved = () => { void store.list(PIVOT_SAVED_OBJECT_TYPE).then(setSaved).catch((reason) => setError(String(reason))); };
   useEffect(listSaved, [store]);
+  // Puts a pivot on screen as the design on record: an opened saved pivot, or one handed in.
+  function show(next: PivotDefinition, nextName: string, object: SavedObject | null) {
+    const nextFormat: MatrixFormat = next.format ?? "none";
+    const nextTotals = next.totals !== false;
+    setDefinition(next); setFormat(nextFormat); setShowTotals(nextTotals); setName(nextName); setActivePivot(object); setStatus(null);
+    draft.settle({ definition: next, format: nextFormat, showTotals: nextTotals, name: nextName });
+  }
   // The pane stays mounted across switches: a definition handed in later (Assistant "Open in Pivot") replaces the one on screen.
   useEffect(() => {
     if (!initialDefinition) return;
-    setDefinition(initialDefinition); setFormat(initialDefinition.format ?? "none"); setShowTotals(initialDefinition.totals !== false);
-    setName(initialName || "Untitled pivot"); setActivePivot(null); setStatus(null);
+    const next = initialDefinition;
+    const nextName = initialName || "Untitled pivot";
     onInitialDefinitionConsumed?.();
+    void draft.replaceDraft(() => show(next, nextName, null), { action: `open "${nextName}"`, confirmLabel: "Discard and open" });
   }, [initialDefinition]);
   // Kept mounted across pane switches: pick up queries the builder saved meanwhile.
   usePaneReturn(listSaved);
@@ -191,7 +216,7 @@ export function PivotPane({ fetcher, initialDefinition, initialName, onInitialDe
     if (!active) throw new Error(resolved.error ?? "Choose a saved query source.");
     return { ...shown, source: { kind: "saved-query", table: active.source.table, savedQueryRef: definition.source.savedQueryRef } };
   };
-  const save = async () => { setStatus(null); try { const pivotName = name || "Untitled pivot"; const choice = await chooseSaveSlot({ objects: saved.filter((item) => openPivot(item) !== null), name: pivotName, active: activePivot, noun: "saved pivot", confirm }); if ("cancelled" in choice) return; if ("refused" in choice) { setError(choice.refused); return; } const object = await savePivot(store, { ...choice.slot, name: pivotName, definition: persistable() }); setActivePivot(object); setSaved((items) => [...items.filter((item) => item.id !== object.id), object]); setStatus(`Saved "${object.name}".`); } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); } };
+  const save = async () => { setStatus(null); try { const pivotName = name || "Untitled pivot"; const choice = await chooseSaveSlot({ objects: saved.filter((item) => openPivot(item) !== null), name: pivotName, active: activePivot, noun: "saved pivot", confirm }); if ("cancelled" in choice) return; if ("refused" in choice) { setError(choice.refused); return; } const object = await savePivot(store, { ...choice.slot, name: pivotName, definition: persistable() }); setActivePivot(object); setName(pivotName); draft.settle({ definition, format, showTotals, name: pivotName }); setSaved((items) => [...items.filter((item) => item.id !== object.id), object]); setStatus(`Saved "${object.name}".`); } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); } };
   // Saved pivots had no delete (UI-035).
   const remove = async () => {
     if (!activePivot) return;
@@ -203,7 +228,7 @@ export function PivotPane({ fetcher, initialDefinition, initialName, onInitialDe
       setActivePivot(null);
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
   };
-  const load = (id: string) => { const object = saved.find((item) => item.id === id); const parsed = object && openPivot(object); if (parsed) { setDefinition(parsed); setFormat(parsed.format ?? "none"); setShowTotals(parsed.totals !== false); setName(object.name); setActivePivot(object); setStatus(null); } };
+  const load = (id: string) => { const object = saved.find((item) => item.id === id); const parsed = object && openPivot(object); if (object && parsed) void draft.replaceDraft(() => show(parsed, object.name, object), { action: `open "${object.name}"`, confirmLabel: "Discard and open" }); };
   const exportMatrix = async () => { if (!result) return; try { await saveTextFile(filenameFor(name || "pivot", "csv"), await buildPivotCsv(result, (column) => paneColumnLabel(selected, column), showTotals ? totals : null), mimeFor("csv")); } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); } };
   const drillTable = queried?.source.table;
   const drill = onDrill && drillTable ? (filters: ChartDrillFilter[]) => onDrill(drillTable, filters) : undefined;
@@ -264,8 +289,10 @@ function ValueWell({ fields, value, aggregate, onColumn, onAggregate }: { fields
 export function PivotGrid({ result, measure = null, label = (column) => column, format = "none", totals = null, onDrill }: { result: PivotPayload; measure?: MeasureColumn | null; label?: (column: string) => string; format?: MatrixFormat; totals?: PivotTotals | null; onDrill?: (filters: ChartDrillFilter[]) => void }) {
   const scale = format === "none" ? null : matrixScale(result);
   const show = (value: unknown) => value == null ? "" : formatMeasureForDisplay(value, measure) ?? String(value);
-  const columnName = (column: string) => displayPivotColumn(column, result.labels, result.pivotColumn);
-  const rowName = (row: Record<string, unknown>) => result.rowKeys.map((key) => rowKeyText(result, key, row[key])).join(", ");
+  const columnName = (column: string) => displayPivotColumn(result, column);
+  const columnSpoken = (column: string) => { const key = pivotColumnKey(result, column); const name = columnName(column); return name === groupKeyLabel(key) ? groupKeySpoken(key) : name; };
+  const columnTotal = (column: string) => totals?.columns.get(groupKeyId(pivotColumnKey(result, column)));
+  const rowName = (row: Record<string, unknown>) => result.rowKeys.map((key) => rowKeySpoken(result, key, row[key])).join(", ");
   const bodyCell = (row: Record<string, unknown> & { cells: Record<string, unknown> }, column: string) => {
     const value = row.cells[column];
     const colors = format === "scale" ? cellColors(value, scale) : null;
@@ -273,11 +300,11 @@ export function PivotGrid({ result, measure = null, label = (column) => column, 
     const text = show(value);
     const content = <>{text}{bar && <span className="bifrost-pivot-bar" aria-hidden="true" style={{ width: `${bar.width}%`, background: bar.negative ? NEGATIVE_BAR : "var(--chart-seq-3)" }} />}</>;
     return <td key={column} className={`bifrost-pivot-cell${bar ? " bifrost-pivot-cell--bar" : ""}`} style={colors ? { background: colors.background, color: colors.color } : undefined}>
-      {onDrill && text !== "" ? <button type="button" className="bifrost-pivot-cell__drill" style={colors ? { color: colors.color } : undefined} aria-label={`Show rows for ${rowName(row)}, ${columnName(column)}: ${text}`} onClick={() => onDrill(pivotCellFilters(result, row, column))}>{content}</button> : content}
+      {onDrill && text !== "" ? <button type="button" className="bifrost-pivot-cell__drill" style={colors ? { color: colors.color } : undefined} aria-label={`Show rows for ${rowName(row)}, ${columnSpoken(column)}: ${text}`} onClick={() => onDrill(pivotCellFilters(result, row, column))}>{content}</button> : content}
     </td>;
   };
   const firstKey = result.rowKeys[0];
-  const groupOf = (row: Record<string, unknown>) => row[firstKey] === null || row[firstKey] === undefined ? NULL_PIVOT_LABEL : String(row[firstKey]);
+  const groupOf = (row: Record<string, unknown>) => groupKeyId(row[firstKey]);
   const subtotals = totals?.groups && result.rowKeys.length > 1;
   const body: ReactElement[] = [];
   result.rows.forEach((row, index) => {
@@ -285,10 +312,10 @@ export function PivotGrid({ result, measure = null, label = (column) => column, 
     const next = result.rows[index + 1];
     if (subtotals && (!next || groupOf(next) !== groupOf(row))) {
       const group = totals.groups!.get(groupOf(row));
-      body.push(<tr key={`subtotal-${index}`} className="bifrost-pivot-subtotal"><th scope="row" colSpan={result.rowKeys.length}>{rowKeyText(result, firstKey, row[firstKey])} subtotal</th>{result.columns.map((column) => <td key={column} className="bifrost-pivot-total">{show(group?.cells.get(column))}</td>)}<td className="bifrost-pivot-total">{show(group?.total)}</td></tr>);
+      body.push(<tr key={`subtotal-${index}`} className="bifrost-pivot-subtotal"><th scope="row" colSpan={result.rowKeys.length}>{rowKeyText(result, firstKey, row[firstKey])} subtotal</th>{result.columns.map((column) => <td key={column} className="bifrost-pivot-total">{show(group?.cells.get(groupKeyId(pivotColumnKey(result, column))))}</td>)}<td className="bifrost-pivot-total">{show(group?.total)}</td></tr>);
     }
   });
   return <div className="bifrost-pivot-grid">{result.truncated && <p className="bifrost-pivot-truncated" role="status">Showing the first {result.rows.length} rows: the server's row limit was reached and more rows exist. Narrow the source filter to see the rest.{totals ? " The totals cover every row, shown or not." : ""}</p>}<table><thead><tr><th colSpan={result.rowKeys.length}>Row keys</th><th colSpan={result.columns.length}>{label(result.pivotColumn)}</th>{totals && <th rowSpan={2} scope="col" className="bifrost-pivot-colhead">Total</th>}</tr><tr>{result.rowKeys.map((key) => <th key={key}>{label(key)}</th>)}{result.columns.map((column) => <th key={column} className="bifrost-pivot-colhead" scope="col" title={foreignKeyTitle(result.labels, result.pivotColumn, column)}>{columnName(column)}</th>)}</tr></thead><tbody>{body}</tbody>
-    {totals && <tfoot><tr className="bifrost-pivot-grand"><th scope="row" colSpan={result.rowKeys.length}>Total</th>{result.columns.map((column) => <td key={column} className="bifrost-pivot-total">{show(totals.columns.get(column))}</td>)}<td className="bifrost-pivot-total">{show(totals.grand)}</td></tr></tfoot>}
+    {totals && <tfoot><tr className="bifrost-pivot-grand"><th scope="row" colSpan={result.rowKeys.length}>Total</th>{result.columns.map((column) => <td key={column} className="bifrost-pivot-total">{show(columnTotal(column))}</td>)}<td className="bifrost-pivot-total">{show(totals.grand)}</td></tr></tfoot>}
   </table></div>;
 }

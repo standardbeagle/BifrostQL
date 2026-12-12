@@ -1,5 +1,6 @@
 import { DIVERGING_COLORS, divergingColor, inkFor, sequentialColor } from "../charts/palette";
-import { NULL_PIVOT_LABEL, type PivotAggregate, type PivotDefinition, type PivotPayload } from "./pivot-model";
+import { groupKeyId } from "../lib/group-key";
+import { type PivotAggregate, type PivotDefinition, type PivotPayload } from "./pivot-model";
 
 /**
  * The pivot matrix's formatting and totals.
@@ -108,17 +109,20 @@ export function buildPivotTotalsQuery(definition: PivotDefinition, shown: { rows
 }
 
 export interface PivotTotals {
-  /** By row key (keyOf the row's key values). */
+  /** By row key (keyOf the row's key values). Every map here is keyed by lib/group-key's groupKeyId, so NULL, "" and "(null)" are three keys. */
   rows: Map<string, number | null>;
-  /** By pivot column label, as the matrix heads its columns. */
+  /** By pivot column value (groupKeyId of pivotColumnKey(header)). */
   columns: Map<string, number | null>;
   grand: number | null;
-  /** Subtotals by first-row-key value: per column label, and the group's total. */
+  /** Subtotals by first-row-key value (groupKeyId): per column value, and the group's total. */
   groups?: Map<string, { cells: Map<string, number | null>; total: number | null }>;
 }
 
-const text = (value: unknown) => value === null || value === undefined ? NULL_PIVOT_LABEL : String(value);
-/** A row's identity across the pivot and the totals: its row-key values as text. */
+const text = groupKeyId;
+/**
+ * A row's identity across the pivot and the totals: its row-key values by
+ * lib/group-key's id. As text, a NULL key and the text "(null)" were one row.
+ */
 export const keyOf = (row: Record<string, unknown>, rowKeys: readonly string[]) => JSON.stringify(rowKeys.map((key) => text(row[key])));
 
 function measureOf(row: Record<string, unknown>, aggregate: PivotAggregate, column: string): number | null {

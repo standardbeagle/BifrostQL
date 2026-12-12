@@ -15,7 +15,7 @@ describe("chart run: series, totals and what each visual needs", () => {
     ];
     const data = mapChartRows(rows, def);
     if (data.kind !== "cartesian") throw new Error("cartesian expected");
-    expect(data.series).toEqual([{ key: "s0", label: "open", value: "open" }, { key: "s1", label: "shipped", value: "shipped" }, { key: "s2", label: "(null)", value: "(null)" }]);
+    expect(data.series).toEqual([{ key: "s0", label: "open", value: "open" }, { key: "s1", label: "shipped", value: "shipped" }, { key: "s2", label: "(null)", value: null }]);
     expect(data.points.map((point) => [point.category, point.values])).toEqual([["West", { s0: 2, s1: 5 }], ["East", { s1: 4, s2: 1 }]]);
   });
 

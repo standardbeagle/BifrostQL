@@ -14,6 +14,7 @@ import { DrillBreadcrumb } from "./DrillBreadcrumb";
 import { canDrillDown, currentLevel, dateLevelsBelow, drilledDefinition, drillLevels, drillThroughFilters, pointFilter, pointForDrill, type DrillPath } from "./drill-model";
 import { usePaneReturn } from "../PaneDeck";
 import { useDialogs } from "../lib/dialogs";
+import { useDraftGuard } from "../lib/draft-guard";
 import { chooseSaveSlot } from "../lib/saved-names";
 import { columnLabelsOf, isNumericColumn, PANE_SCHEMA_QUERY, paneColumnLabel, resolveForeignLabels, toPaneTables, type PaneColumn, type PaneTable } from "../lib/pane-schema";
 
@@ -130,6 +131,9 @@ export function ChartPane({ fetcher, initialDefinition, initialName, onInitialDe
   // What this server's aggregates support beyond groupBy; pickers that need more stay hidden.
   const [capabilities, setCapabilities] = useState<AggregateCapabilities>(NO_AGGREGATE_CAPABILITIES);
   const { confirm, dialogs } = useDialogs();
+  // New chart, Open saved chart and a chart handed in by another pane replace the one being built: they ask first when it is unsaved (A-20's sibling).
+  const [initialDesign] = useState(() => ({ definition, chartName }));
+  const draft = useDraftGuard({ definition, chartName }, initialDesign, "chart design", confirm, "The chart");
   // Where the chart is drilled to, kept with the definition it belongs to: any
   // edit to the chart starts it at the top level again.
   const [drill, setDrill] = useState<{ of: ChartDefinitionV2; path: DrillPath }>({ of: definition, path: [] });
@@ -160,7 +164,12 @@ export function ChartPane({ fetcher, initialDefinition, initialName, onInitialDe
   // Consuming the seed lets the shell clear it (mirrors the query builder's
   // onOpenHandled) — otherwise a later visit to the Charts pane re-seeds the
   // stale definition from the last Visualize.
-  useEffect(() => { if (initialDefinition) { setDefinition(toChartDefinitionV2(initialDefinition)); setChartName(initialName || "Untitled chart"); setActiveChart(null); onInitialDefinitionConsumed?.(); } }, [initialDefinition]);
+  useEffect(() => {
+    if (!initialDefinition) return;
+    const next = { definition: toChartDefinitionV2(initialDefinition), chartName: initialName || "Untitled chart" };
+    onInitialDefinitionConsumed?.();
+    void draft.replaceDraft(() => { setDefinition(next.definition); setChartName(next.chartName); setActiveChart(null); draft.settle(next); }, { action: `open "${next.chartName}"`, confirmLabel: "Discard and open" });
+  }, [initialDefinition]);
   useEffect(() => {
     // An incomplete chart clears the preview. Returning early with the old data
     // left the previous chart on screen under the new settings: a sankey with
@@ -190,6 +199,8 @@ export function ChartPane({ fetcher, initialDefinition, initialName, onInitialDe
       if ("refused" in choice) { setError(choice.refused); return; }
       const object = await saveChart(store, { ...choice.slot, name, definition });
       setActiveChart(object);
+      draft.settle({ definition, chartName: name });
+      setChartName(name);
       setSavedCharts((current) => [...current.filter((item) => item.id !== object.id), object]);
       setError(null);
       setStatus(`Saved "${object.name}".`);
@@ -209,7 +220,7 @@ export function ChartPane({ fetcher, initialDefinition, initialName, onInitialDe
   const load = (id: string) => {
     const chart = savedCharts.find((object) => object.id === id);
     const parsed = chart && openChart(chart);
-    if (parsed) { setDefinition(parsed); setChartName(chart.name); setActiveChart(chart); setStatus(null); }
+    if (chart && parsed) void draft.replaceDraft(() => { setDefinition(parsed); setChartName(chart.name); setActiveChart(chart); setStatus(null); draft.settle({ definition: parsed, chartName: chart.name }); }, { action: `open "${chart.name}"`, confirmLabel: "Discard and open" });
   };
   // A type this build can't draw (saved by a newer one) stays selectable as itself.
   const typeChoices = IMPLEMENTED_CHART_TYPES.includes(definition.chartType) ? IMPLEMENTED_CHART_TYPES : [...IMPLEMENTED_CHART_TYPES, definition.chartType];
@@ -257,7 +268,7 @@ export function ChartPane({ fetcher, initialDefinition, initialName, onInitialDe
       <button type="button" aria-pressed={showTable} onClick={() => setShowTable((value) => !value)}>Data table</button>
       <button type="button" disabled={!data || isEmptyChartData(data)} onClick={() => void exportPng()}>Export PNG</button>
       <button type="button" disabled={!data || isEmptyChartData(data)} onClick={() => void exportCsv()}>Export CSV</button></header>
-    <div className="bifrost-chart-save"><label>Chart name <input aria-label="Chart name" value={chartName} onChange={(e) => setChartName(e.target.value)} /></label><button type="button" onClick={() => void save()}>Save chart</button><button type="button" onClick={() => { setDefinition(emptyDefinition("")); setChartName("Untitled chart"); setActiveChart(null); setStatus(null); }}>New chart</button>{activeChart && <button type="button" onClick={() => void remove()}>Delete chart</button>}<label>Open saved chart <select aria-label="Open saved chart" value="" onChange={(e) => load(e.target.value)}><option value="">Open a saved chart</option>{savedCharts.map((chart) => <option key={chart.id} value={chart.id}>{chart.name}</option>)}</select></label></div>
+    <div className="bifrost-chart-save"><label>Chart name <input aria-label="Chart name" value={chartName} onChange={(e) => setChartName(e.target.value)} /></label><button type="button" onClick={() => void save()}>Save chart</button><button type="button" onClick={() => void draft.replaceDraft(() => { const blank = { definition: emptyDefinition(""), chartName: "Untitled chart" }; setDefinition(blank.definition); setChartName(blank.chartName); setActiveChart(null); setStatus(null); draft.settle(blank); }, { action: "start a new chart", confirmLabel: "Discard and start new" })}>New chart</button>{activeChart && <button type="button" onClick={() => void remove()}>Delete chart</button>}<label>Open saved chart <select aria-label="Open saved chart" value="" onChange={(e) => load(e.target.value)}><option value="">Open a saved chart</option>{savedCharts.map((chart) => <option key={chart.id} value={chart.id}>{chart.name}</option>)}</select></label></div>
     <div className="bifrost-chart-measures">{definition.measures.map((measure, index) => <MeasureEditor key={index} index={index} measure={measure} measures={definition.measures} chartType={definition.chartType} columns={selectedTable?.columns ?? []} countDistinct={capabilities.countDistinct} onChange={(next) => update({ measures: definition.measures.map((m, i) => i === index ? next : m) })} onRemove={definition.measures.length > 1 ? () => update({ measures: definition.measures.filter((_, i) => i !== index) }) : undefined} />)}</div>
     {status && <p role="status">{status}</p>}
     {error && <p role="alert">{error}</p>}

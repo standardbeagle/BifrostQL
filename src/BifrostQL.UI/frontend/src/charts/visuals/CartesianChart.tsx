@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ComposedChart, Legend, Line, LineChart, Tooltip, XAxis, YAxis } from "recharts";
-import { drillFilter, type ChartDrillFilter, type ChartMeasure } from "../chart-model";
+import { drillFilter, pointKey, type ChartDrillFilter, type ChartMeasure } from "../chart-model";
+import type { GroupKey } from "../../lib/group-key";
 import { categoryAxisLayout } from "../chart-axis";
 import { formatPercent, formatPlotted, plotKey, plotLabel, plotsPercent } from "../derived-measures";
 import { seriesColor } from "../palette";
@@ -9,25 +10,31 @@ import type { ChartVisualProps } from "./types";
 
 type ClickedEntry = { payload?: { category?: unknown; key?: unknown; range?: [string, string] }; category?: unknown; key?: unknown; range?: [string, string] } | undefined;
 
+/** The value a clicked entry stands for (null is SQL NULL): recharts hands back the point as the entry or as its payload. */
+function clickedKey(entry: ClickedEntry): GroupKey | undefined {
+  const fromPayload = entry?.payload ? pointKey(entry.payload) : undefined;
+  return fromPayload !== undefined ? fromPayload : entry ? pointKey(entry) : undefined;
+}
+
 /** A category's click as a drill: to its key (not its label), or to a time bucket's range. */
 export function categoryClick({ dimensions, onDrill }: Pick<ChartVisualProps, "dimensions" | "onDrill">, extra?: () => ChartDrillFilter[]): ((entry: ClickedEntry) => void) | undefined {
   const dimension = dimensions[0];
   if (!onDrill || !dimension) return undefined;
   return (entry) => {
-    const category = entry?.payload?.key ?? entry?.key ?? entry?.payload?.category ?? entry?.category;
-    if (typeof category === "string") onDrill([drillFilter(dimension, category, entry?.payload?.range ?? entry?.range), ...(extra?.() ?? [])]);
+    const key = clickedKey(entry);
+    if (key !== undefined) onDrill([drillFilter(dimension, key, entry?.payload?.range ?? entry?.range), ...(extra?.() ?? [])]);
   };
 }
 
 /** The mapped points in recharts' row shape: the category fields beside one value per measure key. */
-export function chartRows(points: readonly { category: string; key?: string; range?: [string, string]; values: Record<string, number | null> }[]) {
+export function chartRows(points: readonly { category: string; key?: GroupKey; range?: [string, string]; values: Record<string, number | null> }[]) {
   return points.map((point) => ({ category: point.category, key: point.key, range: point.range, ...point.values }));
 }
 
 const STACKED = new Set(["bar-stacked", "bar-100", "area-stacked"]);
 
 /** What the chart plots: one series per measure, or per segment of a stacked chart's split column. */
-interface PlotSeries { key: string; name: string; color: string; measure: ChartMeasure; as: "bar" | "line" | "area"; axis: "left" | "right"; segment?: string }
+interface PlotSeries { key: string; name: string; color: string; measure: ChartMeasure; as: "bar" | "line" | "area"; axis: "left" | "right"; segment?: GroupKey }
 
 function plotSeries(props: ChartVisualProps): PlotSeries[] {
   const { type, data, measures } = props;
@@ -70,7 +77,7 @@ export function CartesianChart(props: ChartVisualProps) {
     return s && !stacked ? formatPlotted(s.measure, value) : showNumber(value);
   };
   const drawn = series.map((s) => {
-    const click = categoryClick(props, s.segment !== undefined && seriesColumn ? () => [drillFilter(seriesColumn, s.segment!)] : undefined);
+    const click = categoryClick(props, s.segment !== undefined && seriesColumn ? () => [drillFilter(seriesColumn, s.segment as GroupKey)] : undefined);
     const common = { dataKey: s.key, name: s.name, yAxisId: s.axis, isAnimationActive: false };
     if (s.as === "bar") return <Bar key={s.key} {...common} fill={s.color} stackId={stacked ? "stack" : undefined} onClick={click} cursor={click ? "pointer" : undefined} />;
     if (s.as === "area") return <Area key={s.key} {...common} stroke={s.color} fill={s.color} stackId={stacked ? "stack" : undefined} />;

@@ -70,7 +70,9 @@ describe("drill-down levels", () => {
     const category = { column: "category_id" };
     expect(pointFilter(category, { category: "Books", key: "7" }, { paramType: "Int" })).toEqual({ column: "category_id", operator: "_eq", value: 7 });
     expect(pointFilter(category, { category: "Books", key: "9007199254740993" }, { paramType: "BigInt" })).toEqual({ column: "category_id", operator: "_eq", value: "9007199254740993" });
-    expect(pointFilter(category, { category: "(null)" })).toEqual({ column: "category_id", operator: "_null", value: true });
+    expect(pointFilter(category, { category: "(null)", key: null })).toEqual({ column: "category_id", operator: "_null", value: true });
+    // A text "(null)" (no key: its label is its value) is that text, not NULL.
+    expect(pointFilter({ column: "label" }, { category: "(null)" })).toEqual({ column: "label", operator: "_eq", value: "(null)" });
   });
 
   it("finds the drawn point a visual's click names", () => {

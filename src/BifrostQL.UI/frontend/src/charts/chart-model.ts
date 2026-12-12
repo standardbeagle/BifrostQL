@@ -1,6 +1,7 @@
 import { columnLabel } from "@bifrostql/react";
 import { aggregateLabel } from "../lib/aggregate-label";
 import { foreignLabelOf, type ForeignLabelMaps } from "../lib/pane-schema";
+import { groupKeyFilter, groupKeyId, groupKeyLabel, groupKeyOf, NULL_GROUP_LABEL, type GroupKey } from "../lib/group-key";
 
 /**
  * Every chart type a definition can name. The pane draws IMPLEMENTED_CHART_TYPES;
@@ -91,10 +92,12 @@ export interface ChartPoint extends Record<string, unknown> {
   /** What the axis, legend and tooltip show: the value, or a foreign key's linked-row label. */
   category: string;
   /**
-   * The value a labelled category stands for (`7` behind "Ada Lovelace"): a
-   * click drills to it, never to the label. Absent when the category is the value.
+   * The value a labelled category stands for (`7` behind "Ada Lovelace", ""
+   * behind "(empty)", `null`, SQL NULL, behind "(null)"): a click drills to it,
+   * never to the label. Absent when the category is the value. Read it through
+   * {@link pointKey}, never `key ?? category`, which turns NULL into its label.
    */
-  key?: string;
+  key?: GroupKey;
   values: Record<string, number | null>;
   /**
    * The first and last value a time bucket covers ("Jan 9, 2025" holds
@@ -104,12 +107,12 @@ export interface ChartPoint extends Record<string, unknown> {
   range?: [string, string];
 }
 
-/** One segment of a stacked chart: `key` is the point's value key, `value` the series column's value a click drills to. */
-export interface ChartSeries { key: string; label: string; value: string }
+/** One segment of a stacked chart: `key` is the point's value key, `value` the series column's value a click drills to (null for SQL NULL). */
+export interface ChartSeries { key: string; label: string; value: GroupKey }
 
 /** Recharts Sankey shape: links index into the node array. */
-/** `key` as on ChartPoint: the value behind a labelled node, which a click drills to. */
-export interface SankeyNode { name: string; key?: string; }
+/** `key` as on ChartPoint: the value behind a labelled node, which a click drills to (null for SQL NULL). */
+export interface SankeyNode { name: string; key?: GroupKey; }
 export interface SankeyLink { source: number; target: number; value: number; }
 /**
  * What a chart draws. `truncated` is true when the groups shown are not all
@@ -142,7 +145,25 @@ export function chartColumnLabel(column: string, labels?: ChartColumnLabels): st
   return labels?.[column] ?? columnLabel({ dbName: column });
 }
 
-export const NULL_CATEGORY_LABEL = "(null)";
+/** What a NULL category reads as: lib/group-key's one label. */
+export const NULL_CATEGORY_LABEL = NULL_GROUP_LABEL;
+
+/**
+ * The value a point or node stands for: its `key` when it has one (null is SQL
+ * NULL), else the category text, which is then the value itself.
+ */
+export function pointKey(point: { key?: unknown; category?: unknown; name?: unknown }): GroupKey | undefined {
+  if (point.key === null) return null;
+  if (typeof point.key === "string") return point.key;
+  const shown = point.category ?? point.name;
+  return typeof shown === "string" ? shown : undefined;
+}
+
+/** {@link pointKey} of a drawn point or node, which always has its text: never `key ?? category`, which turns NULL into its label. */
+export function pointValue(point: { key?: GroupKey; category: string } | { key?: GroupKey; name: string }): GroupKey {
+  const key = pointKey(point);
+  return key === undefined ? ("category" in point ? point.category : point.name) : key;
+}
 export const MAX_CHART_CATEGORIES = 100;
 
 /**
@@ -412,7 +433,16 @@ function measureValue(row: Record<string, unknown>, measure: ChartMeasure): numb
   return value == null ? null : Number(value);
 }
 
-const categoryLabel = (value: unknown) => value === null || value === undefined ? NULL_CATEGORY_LABEL : String(value);
+/**
+ * A group value as a category: shown through lib/group-key's label (NULL
+ * "(null)", "" "(empty)", a marker-like text quoted), with the value itself as
+ * `key` whenever the label is not that value, so a click drills to the value.
+ */
+function categoryOf(value: unknown): { category: string; key?: GroupKey } {
+  const key = groupKeyOf(value);
+  const category = groupKeyLabel(key);
+  return category === key ? { category } : { category, key };
+}
 
 /** Maps aggregate rows only; it deliberately has no page-row input or summation. */
 export function mapAggregateRows(rows: readonly Record<string, unknown>[], definition: ChartDefinition, labels?: ForeignLabelMaps, autoGrain?: DateGrain): ChartPoint[] {
@@ -424,7 +454,7 @@ export function mapAggregateRows(rows: readonly Record<string, unknown>[], defin
     const values: Record<string, number | null> = {};
     for (const measure of v2.measures) values[measureKey(measure)] = measureValue(row, measure);
     const label = foreignLabelOf(labels, dimension, row[dimension]);
-    return label === undefined ? { category: categoryLabel(row[dimension]), values } : { category: label, key: categoryLabel(row[dimension]), values };
+    return label === undefined ? { ...categoryOf(row[dimension]), values } : { category: label, key: groupKeyOf(row[dimension]), values };
   });
   // The dimension's own grain, or the one the runner chose for it.
   const grain = v2.dimension?.grain ?? autoGrain;
@@ -606,15 +636,17 @@ export function mapSankeyData(rows: readonly Record<string, unknown>[], definiti
   if (rows.length > MAX_CHART_CATEGORIES) throw new Error(`Too many flows (maximum ${MAX_CHART_CATEGORIES}). Refine the chart filter.`);
   const measure = v2.measures[0] ?? { op: "count" as const };
   const nodes: SankeyNode[] = [];
+  // Keyed by lib/group-key's id, so a NULL node and a node for the text "(null)" stay two.
   const sourceIndex = new Map<string, number>();
   const targetIndex = new Map<string, number>();
   // Nodes are told apart by value, and named by label when the value is a labelled foreign key.
   const nodeFor = (index: Map<string, number>, dimension: string, value: unknown) => {
-    const key = categoryLabel(value);
-    let i = index.get(key);
+    const id = groupKeyId(value);
+    let i = index.get(id);
     if (i === undefined) {
       const label = foreignLabelOf(labels, dimension, value);
-      i = nodes.length; nodes.push(label === undefined ? { name: key } : { name: label, key }); index.set(key, i);
+      const shown = categoryOf(value);
+      i = nodes.length; nodes.push(label === undefined ? { name: shown.category, ...("key" in shown ? { key: shown.key } : {}) } : { name: label, key: groupKeyOf(value) }); index.set(id, i);
     }
     return i;
   };
@@ -644,14 +676,13 @@ export function mapChartData(rows: readonly Record<string, unknown>[], definitio
 export interface ChartDrillFilter { column: string; operator: string; value: unknown; }
 
 /**
- * The filter a clicked category means on the GRID: an ordinary equality, except
- * the explicit null node — "(null)" is a LABEL, not a value, so it drills to
- * the grid's `_null` operator rather than matching rows whose text is the label.
+ * The filter a clicked category means on the GRID: equality with the value it
+ * stands for ({@link pointKey}), the empty string included, except SQL NULL
+ * (`null`), which drills to the grid's `_null` operator. The "(null)" label is
+ * never a value: a text "(null)" drills to rows holding that text.
  */
-export function drillFilter(column: string, category: string, range?: [string, string]): ChartDrillFilter {
+export function drillFilter(column: string, value: GroupKey, range?: [string, string]): ChartDrillFilter {
   // A time bucket drills to the period it covers, not to its label.
   if (range) return { column, operator: "_between", value: [...range] };
-  return category === NULL_CATEGORY_LABEL
-    ? { column, operator: "_null", value: true }
-    : { column, operator: "_eq", value: category };
+  return groupKeyFilter(column, value);
 }

@@ -1,5 +1,6 @@
 import { andFilters } from "../charts/drill-model";
 import { paneColumnLabel, type PaneTable } from "../lib/pane-schema";
+import { groupKeyLabel, NULL_GROUP_LABEL } from "../lib/group-key";
 import { filterPath, throughPath } from "./fk-paths";
 
 /**
@@ -86,8 +87,8 @@ export function filtersForTable(table: string, filters: readonly ActiveFilter[],
 export function describeFilter(filter: ActiveFilter, schema?: readonly PaneTable[]): string {
   const table = schema?.find((item) => item.graphQlName === filter.target.table);
   const name = paneColumnLabel(table, filter.target.column);
-  const shown = filter.labels.length ? filter.labels : filter.values.map(String);
-  if (filter.op === "_null") return `${name}: (null)`;
+  const shown = filter.labels.length ? filter.labels : filter.values.map((value) => groupKeyLabel(value));
+  if (filter.op === "_null") return `${name}: ${NULL_GROUP_LABEL}`;
   if (filter.op === "_between") return `${name}: ${shown[0]} to ${shown[1]}`;
   if (filter.op === "_contains") return `${name} contains "${shown[0]}"`;
   return `${name}: ${shown.join(" or ")}`;

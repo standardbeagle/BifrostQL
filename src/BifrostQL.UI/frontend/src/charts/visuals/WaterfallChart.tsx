@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, ReferenceLine, Tooltip, XAxis, YAxis } from "recharts";
 import type { ChartData, ChartMeasure } from "../chart-model";
+import type { GroupKey } from "../../lib/group-key";
 import { categoryAxisLayout } from "../chart-axis";
 import { GAIN_COLOR, LOSS_COLOR, OTHER_COLOR } from "../palette";
 import { formatPlotted, plotKey, plotLabel } from "../derived-measures";
@@ -9,7 +10,7 @@ import { CategoryTick, CHART_MARGIN, ChartBox, showNumber, VALUE_AXIS_WIDTH } fr
 import type { ChartVisualProps } from "./types";
 
 export interface WaterfallStep {
-  category: string; key?: string; range?: [string, string];
+  category: string; key?: GroupKey; range?: [string, string];
   /** The bar's bottom and top. */
   span: [number, number];
   delta: number;

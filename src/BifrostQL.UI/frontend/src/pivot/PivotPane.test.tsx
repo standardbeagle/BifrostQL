@@ -1,14 +1,16 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { buildPivotCsv, PivotPane } from "./PivotPane";
+import { buildPivotCsv, PivotGrid, PivotPane } from "./PivotPane";
+import { parsePivotPayload } from "./pivot-model";
+import { parsePivotTotals } from "./matrix-format";
 import type { PivotDefinition } from "./pivot-model";
 
 afterEach(cleanup);
 // Totals off: these facts count the pivot's own requests; the totals have their own below.
 const definition: PivotDefinition = { kind: "bifrost.pivot", version: 1, source: { kind: "table", table: "sales" }, rowKeys: ["region"], pivotColumn: "quarter", valueColumn: "amount", aggregate: "sum", totals: false };
 const schema = { _dbSchema: [{ schema: "dbo", dbName: "sales", graphQlName: "sales", columns: [{ dbName: "region", graphQlName: "region" }, { dbName: "quarter", graphQlName: "quarter" }, { dbName: "amount", graphQlName: "amount" }] }] };
-const payload = { salesPivot: { pivotColumn: "quarter", rowKeys: ["region"], columns: ["Q1", "Q2", "(null)", ""], rows: [{ region: "north", cells: { Q1: 12, Q2: 7, "(null)": 1, "": 2 } }, { region: "south", cells: { Q1: 3, Q2: 9, "(null)": 0, "": 0 } }] } };
+const payload = { salesPivot: { pivotColumn: "quarter", rowKeys: ["region"], columns: ["Q1", "Q2", "_null_", ""], nullColumn: "_null_", rows: [{ region: "north", cells: { Q1: 12, Q2: 7, _null_: 1, "": 2 } }, { region: "south", cells: { Q1: 3, Q2: 9, _null_: 0, "": 0 } }] } };
 function fetcher(response = payload) { return { query: vi.fn((query: string) => Promise.resolve(query.includes("PaneSchema") ? schema : response)) }; }
 const savedVisualQuery = { id: "north-sales", type: "query", name: "North sales", version: 1, definition: { kind: "bifrost.visual-query", version: 1, state: { tables: [{ table: "dbo.sales", alias: null }], columns: [], joins: [], filter: { op: "leaf", children: null, criterion: { table: "dbo.sales", column: "region", operator: "_eq", value: "north" } }, rowLimit: null } } };
 
@@ -18,7 +20,8 @@ describe("PivotPane", () => {
     render(<PivotPane fetcher={live as never} initialDefinition={definition} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
     await screen.findByText("12");
     expect(screen.getByText("7")).toBeTruthy(); expect(screen.getByText("3")).toBeTruthy(); expect(screen.getByText("9")).toBeTruthy();
-    expect(screen.getByText("(null)")).toBeTruthy(); expect(screen.getByText("(empty string)")).toBeTruthy();
+    expect(screen.getByText("(null)")).toBeTruthy(); expect(screen.getByText("(empty)")).toBeTruthy();
+    expect(screen.queryByText("_null_")).toBeNull();
     const calls = live.query.mock.calls.map((call) => call[0]);
     expect(calls.some((query) => query.includes("salesPivot("))).toBe(true);
     expect(calls.every((query) => !query.includes("Aggregate"))).toBe(true);
@@ -102,7 +105,7 @@ describe("PivotPane", () => {
 
   it("exports the entire rendered matrix with the shared exporter", async () => {
     const csv = await buildPivotCsv({ ...payload.salesPivot, truncated: false });
-    expect(csv.split("\r\n")).toEqual(["region,Q1,Q2,(null),(empty string)", "north,12,7,1,2", "south,3,9,0,0"]);
+    expect(csv.split("\r\n")).toEqual(["region,Q1,Q2,(null),(empty)", "north,12,7,1,2", "south,3,9,0,0"]);
   });
 
   // R2-12 sibling: the aggregate picker read "sum" and "avg"; each option is named.
@@ -121,8 +124,10 @@ describe("PivotPane", () => {
     expect(store.put.mock.calls[0][0].definition).toEqual(definition);
     await screen.findByRole("option", { name: "Quarterly sales" });
     fireEvent.change(screen.getByLabelText("Pivot aggregate"), { target: { value: "count" } });
+    // The changed aggregate is unsaved, so opening asks first (A-20's sibling).
     fireEvent.change(screen.getByLabelText("Open saved pivot"), { target: { value: objects[0].id } });
-    expect((screen.getByLabelText("Pivot aggregate") as HTMLSelectElement).value).toBe("sum");
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Discard and open" }));
+    await waitFor(() => expect((screen.getByLabelText("Pivot aggregate") as HTMLSelectElement).value).toBe("sum"));
   });
 
   it("saves a saved-query-source pivot with its resolved backing table when no table was picked", async () => {
@@ -224,7 +229,7 @@ describe("PivotPane", () => {
 
     it("names the pivot column's headers by label, from the header text back to an Int key", async () => {
       const byStatus: PivotDefinition = { ...byCustomer, rowKeys: ["status"], pivotColumn: "customer_id" };
-      const payload = { ordersPivot: { pivotColumn: "customer_id", rowKeys: ["status"], columns: ["1", "2", "(null)"], rows: [{ status: "Open", cells: { "1": 5, "2": 6, "(null)": 1 } }] } };
+      const payload = { ordersPivot: { pivotColumn: "customer_id", rowKeys: ["status"], columns: ["1", "2", "_null_"], nullColumn: "_null_", rows: [{ status: "Open", cells: { "1": 5, "2": 6, _null_: 1 } }] } };
       const live = fkFetcher(payload);
       const { container } = render(<PivotPane fetcher={live as never} initialDefinition={byStatus} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
       await screen.findByText("Ada");
@@ -309,7 +314,75 @@ describe("PivotPane matrix: totals, formatting and drill-through", () => {
   });
 
   it("writes the totals into the CSV", async () => {
-    const csv = await buildPivotCsv({ ...matrix.salesPivot, truncated: false }, (column) => column, { rows: new Map([['["north"]', 17], ['["south"]', 50]]), columns: new Map([["Q1", 33], ["Q2", 30]]), grand: 31.25 });
+    const csv = await buildPivotCsv({ ...matrix.salesPivot, truncated: false }, (column) => column, parsePivotTotals({ _rowTotals: [{ region: "north", _sum: { amount: 17 } }, { region: "south", _sum: { amount: 50 } }], _columnTotals: [{ quarter: "Q1", _sum: { amount: 33 } }, { quarter: "Q2", _sum: { amount: 30 } }], _grandTotal: [{ _sum: { amount: 31.25 } }] }, { ...withTotals, rowKeys: ["region"], pivotColumn: "quarter", valueColumn: "amount", aggregate: "sum" }));
     expect(csv.trim().split(/\r?\n/)).toEqual(["region,Q1,Q2,Total", "north,10,30,17", "south,50,,50", "Total,33,30,31.25"]);
+  });
+});
+
+// The Keys fixture (A-09): rows Label (NULL, "", 'NULL', '(blank)'), columns
+// Yr, Count. NULL and "" both read as nothing: two nameless rows.
+describe("pivot groups for NULL, empty and marker-like keys", () => {
+  const keys = parsePivotPayload({
+    pivotColumn: "label", rowKeys: ["part"], columns: ["(null)", "_null_", ""], nullColumn: "_null_",
+    rows: [
+      { part: null, cells: { "(null)": 1, _null_: 2, "": 3 } },
+      { part: "", cells: { "(null)": 4, _null_: 5, "": 6 } },
+      { part: "NULL", cells: { "(null)": 7, _null_: 8, "": 9 } },
+      { part: "(blank)", cells: { "(null)": 10, _null_: 11, "": 12 } },
+    ],
+  });
+
+  it("names every row and column key apart", () => {
+    const { container } = render(<PivotGrid result={keys} />);
+    const rowHeads = Array.from(container.querySelectorAll(".bifrost-pivot-grid tbody tr")).map((row) => row.querySelector("td")?.textContent);
+    expect(rowHeads).toEqual(["(null)", "(empty)", "'NULL'", "'(blank)'"]);
+    const colHeads = Array.from(container.querySelectorAll(".bifrost-pivot-grid thead tr:nth-child(2) th")).map((th) => th.textContent);
+    expect(colHeads).toEqual(["part", "'(null)'", "(null)", "(empty)"]);
+  });
+
+  it("drills each cell to its own keys: _null_ for NULL, _eq for the empty string and the text '(null)'", () => {
+    const onDrill = vi.fn();
+    render(<PivotGrid result={keys} onDrill={onDrill} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show rows for empty string, the text '(null)': 4" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show rows for no value (NULL), no value (NULL): 2" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show rows for the text 'NULL', empty string: 9" }));
+    expect(onDrill.mock.calls).toEqual([
+      [[{ column: "part", operator: "_eq", value: "" }, { column: "label", operator: "_eq", value: "(null)" }]],
+      [[{ column: "part", operator: "_null", value: true }, { column: "label", operator: "_null", value: true }]],
+      [[{ column: "part", operator: "_eq", value: "NULL" }, { column: "label", operator: "_eq", value: "" }]],
+    ]);
+  });
+
+  it("puts the NULL column's total under the NULL column, not under the text '(null)'", () => {
+    const definition: PivotDefinition = { kind: "bifrost.pivot", version: 1, source: { kind: "table", table: "qa_keys" }, rowKeys: ["part"], pivotColumn: "label", valueColumn: "n", aggregate: "count" };
+    const totals = parsePivotTotals({
+      _rowTotals: [{ part: null, _count: 6 }, { part: "", _count: 15 }, { part: "NULL", _count: 24 }, { part: "(blank)", _count: 33 }],
+      _columnTotals: [{ label: "(null)", _count: 22 }, { label: null, _count: 26 }, { label: "", _count: 30 }],
+      _grandTotal: [{ _count: 78 }],
+    }, definition);
+    const { container } = render(<PivotGrid result={keys} totals={totals} />);
+    const totalRow = Array.from(container.querySelectorAll("tfoot td")).map((cell) => cell.textContent);
+    expect(totalRow).toEqual(["22", "26", "30", "78"]);
+    const rowTotals = Array.from(container.querySelectorAll("tbody td.bifrost-pivot-total")).map((cell) => cell.textContent);
+    expect(rowTotals).toEqual(["6", "15", "24", "33"]);
+  });
+});
+
+// A-20's sibling: Open saved pivot replaced an edited pivot on the click.
+describe("an unsaved pivot", () => {
+  it("asks before Open saved pivot discards it", async () => {
+    const objects: any[] = [{ id: "pivot-1", type: "query", name: "Quarterly", version: 4, definition }];
+    render(<PivotPane fetcher={fetcher() as never} initialDefinition={definition} store={{ list: vi.fn().mockResolvedValue(objects) } as never} />);
+    await screen.findByRole("option", { name: "Quarterly" });
+    fireEvent.change(screen.getByLabelText("Pivot name"), { target: { value: "My edits" } });
+    fireEvent.change(screen.getByLabelText("Open saved pivot"), { target: { value: "pivot-1" } });
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain('The pivot has unsaved changes. Discard them and open "Quarterly"?');
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect((screen.getByLabelText("Pivot name") as HTMLInputElement).value).toBe("My edits");
+    fireEvent.change(screen.getByLabelText("Open saved pivot"), { target: { value: "pivot-1" } });
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Discard and open" }));
+    await waitFor(() => expect((screen.getByLabelText("Pivot name") as HTMLInputElement).value).toBe("Quarterly"));
   });
 });

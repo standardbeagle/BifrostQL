@@ -4,7 +4,7 @@ import { formatCellForDisplay, formatNumberForDisplay, labelSortTokens, readSort
 import { saveTextFile } from '../lib/save-file';
 import { parseReportDefinition, reportTotalKey, reportTotalLabel, type ReportDefinition, type ReportTotal } from './report-definition';
 import { binaryCellText, foreignLinkFields, foreignLinkSelections, isBinaryColumn, paneCellText, paneCellValue, paneColumnLabel, type PaneForeignLabel, type PaneTable } from '../lib/pane-schema';
-import { NULL_CATEGORY_LABEL } from '../charts/chart-model';
+import { groupKeyId, groupKeyLabel } from '../lib/group-key';
 
 export interface ReportData {
   rows: Record<string, unknown>[];
@@ -57,13 +57,22 @@ export function reportPageClass(definition: Pick<ReportDefinition, 'pageHeader' 
 
 /**
  * A group heading's value: a NULL or empty group says so instead of printing
- * a bare "country:". NULL reads "(null)", as it does in the Charts and Pivot
- * panes; it read "(blank)", which is also what an empty string looks like.
+ * a bare "country:". Through lib/group-key, as in the Charts and Pivot panes:
+ * NULL reads "(null)", the empty string "(empty)", and a text that reads like
+ * either (or "NULL", "(blank)") is quoted, so it never passes for them. A
+ * foreign key reads as its linked row.
  */
 export function reportGroupValue(value: unknown, row?: Record<string, unknown>, column?: string, foreign?: Readonly<Record<string, PaneForeignLabel>>): string {
-  const text = row && column ? paneCellText(row, column, foreign) : formatCellForDisplay(value);
-  if (text !== '') return text;
-  return value === null || value === undefined ? NULL_CATEGORY_LABEL : '(empty)';
+  if (row && column && foreign?.[column]) {
+    const text = paneCellText(row, column, foreign);
+    if (text !== '') return text;
+  }
+  return groupKeyLabel(value, formatCellForDisplay);
+}
+
+/** A band's identity: its values by lib/group-key's id, so a NULL group and an empty-text group keep their own subtotals. */
+export function reportBandKey(row: Record<string, unknown>, columns: readonly string[]): string {
+  return JSON.stringify(columns.map((column) => groupKeyId(row[column])));
 }
 
 /** A report cell's text: a binary column reads as its size, any other as the grid shows it. */
@@ -249,7 +258,7 @@ export async function runReport(fetcher: GraphQLFetcher, definitionInput: Report
     for (const row of aggregate[`band${index}`] ?? []) {
       const values: Record<string, unknown> = {};
       for (const total of band.totals ?? []) values[reportTotalKey(total)] = aggregateValue(row, total);
-      totals.set(columns.map((column) => String(row[column] ?? '')).join('\0'), values);
+      totals.set(reportBandKey(row, columns), values);
     }
     return totals;
   });
@@ -338,7 +347,7 @@ export function ReportRunner({ definition, fetcher, now = new Date(), presentati
   const totalText = (totals: readonly ReportTotal[], values: Record<string, unknown>) => totals
     .map((total) => { const value = values[reportTotalKey(total)]; return `${reportTotalLabel(total, columnLabel)}: ${formatNumberForDisplay(value) ?? String(value ?? '')}`; })
     .join(', ');
-  const groupKey = (row: Record<string, unknown>, depth: number) => bands.slice(0, depth + 1).map((band) => String(row[band.column] ?? '')).join('\0');
+  const groupKey = (row: Record<string, unknown>, depth: number) => reportBandKey(row, bands.slice(0, depth + 1).map((band) => band.column));
   const subtotal = (row: Record<string, unknown>, depth: number): ReactNode => {
     const band = bands[depth];
     const values = data.bandTotals[depth]?.get(groupKey(row, depth));

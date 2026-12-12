@@ -68,7 +68,7 @@ describe('SqlConsole schema reload', () => {
     render(<SqlConsole provider="sqlite" />);
 
     await run("UPDATE posts SET title = 'created'");
-    await screen.findByText(/row\(s\) affected/);
+    await screen.findByText(/\b\d+ rows? affected/);
 
     expect(screen.queryByText(/The schema changed/)).toBeNull();
   });

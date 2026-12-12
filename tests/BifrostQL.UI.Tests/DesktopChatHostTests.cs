@@ -191,6 +191,64 @@ public sealed class DesktopChatHostTests
         }
     }
 
+    // ---- A-25: a profile that is not ready says which prerequisite is unresolved -----------------
+
+    [Fact]
+    public async Task NotReady_HealthNamesEachUnresolvedChatPrerequisite()
+    {
+        var dir = NewScratchDir();
+        try
+        {
+            var db = Path.Combine(dir, "a25-chat.db");
+            await CreateChatDatabaseAsync(db);
+            await using var host = await InProcessHost.StartAsync(db, apiKey: "sk-ant-a25-inproc");
+            host.Registry.ReplaceAll([
+                ChatProfile("chatty"),
+                new BifrostProfile { Name = "explore-only", Metadata = ["main.conversations { chat-connector: explore }"] },
+                new BifrostProfile { Name = "half-pair", Metadata = [ChatRules[0]] },
+            ]);
+
+            // Control: a ready profile lists nothing.
+            var ready = await host.HealthAsync("chatty");
+            ready.GetProperty("chat").GetString().Should().Be("ready");
+            ready.GetProperty("chatProblems").EnumerateArray().Should().BeEmpty();
+
+            // Neither half marked: both are named, by the key that marks them.
+            var none = await host.HealthAsync("explore-only");
+            none.GetProperty("chat").GetString().Should().Be("no-tables");
+            Problems(none).Should().Equal(
+                "The profile 'explore-only' has no conversations table: no table is marked 'chat-conversations: enabled'.",
+                "The profile 'explore-only' has no messages table: no table is marked 'chat-messages: enabled' with its " +
+                    "chat-role, chat-content, chat-conversation-fk and chat-created-at columns.");
+
+            // Half a pair: the profile does not build, and the model validator's own words say why.
+            var half = await host.HealthAsync("half-pair");
+            half.GetProperty("chat").GetString().Should().Be("no-tables");
+            Problems(half).Should().ContainSingle().Which.Should()
+                .StartWith("The profile 'half-pair' does not build: ")
+                .And.Contain("main.conversations").And.Contain("chat-messages");
+
+            // A profile the server does not hold is named as not applied.
+            var unknown = await host.HealthAsync("nosuch");
+            Problems(unknown).Should().Equal(
+                "The profile 'nosuch' is not applied on the server. Save it and press Apply in the Metadata pane, or choose another profile.");
+
+            // Rules that mark the pair over a model that lacks it (the profile was replaced without
+            // its models being reset): the stale model is named, with the way out.
+            host.Registry.ReplaceAll([new BifrostProfile { Name = "explore-only", Metadata = ChatRules }]);
+            Problems(await host.HealthAsync("explore-only")).Should().HaveCount(3).And.HaveElementAt(2,
+                "The profile 'explore-only' has rules that mark chat tables, but the schema the assistant reads has none. " +
+                "Apply the profile again, or reload the schema, then check again.");
+        }
+        finally
+        {
+            TryDelete(dir);
+        }
+    }
+
+    private static List<string?> Problems(JsonElement health) =>
+        health.GetProperty("chatProblems").EnumerateArray().Select(e => e.GetString()).ToList();
+
     // ---- The embedding seam (the desktop E2E suite's scripted model, C5) -------------------------
 
     [Fact]
@@ -392,6 +450,12 @@ public sealed class DesktopChatHostTests
             var path = profile is null ? "/api/health" : $"/api/health?profile={Uri.EscapeDataString(profile)}";
             var text = await Client.GetStringAsync(path);
             return JsonDocument.Parse(text).RootElement.GetProperty("chat").GetString();
+        }
+
+        public async Task<JsonElement> HealthAsync(string? profile)
+        {
+            var path = profile is null ? "/api/health" : $"/api/health?profile={Uri.EscapeDataString(profile)}";
+            return JsonDocument.Parse(await Client.GetStringAsync(path)).RootElement.Clone();
         }
 
         public Task<HttpResponseMessage> PostConversationAsync(string query) =>

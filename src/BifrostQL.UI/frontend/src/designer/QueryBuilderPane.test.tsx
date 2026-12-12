@@ -534,3 +534,32 @@ describe("saved status and join line", () => {
     expect(within(alert).getByRole("button", { name: "Orders.billed_to = Customers.id" })).toBeTruthy();
   });
 });
+
+/**
+ * A-08 (regresses H-53): a schema reload from another pane left the builder on the
+ * tables it read when first opened. It reads them again on `bifrost:schema-reloaded`,
+ * in place: the open design stays, and its drift verdict follows the new schema.
+ */
+describe("after a schema reload", () => {
+  it("reads the tables again, keeps the open design, and lists a table made since", async () => {
+    const { SCHEMA_RELOADED_EVENT } = await import("../lib/schema-reload");
+    await openPane(savedQuery(), withoutOrdersTotal());
+    expect((await screen.findByRole("alert")).textContent).toContain("dbo.orders.total");
+    fireEvent.change(screen.getByPlaceholderText("Search tables"), { target: { value: "qa_" } });
+    expect(screen.getByRole("status").textContent).toContain("No table matches");
+
+    // The column comes back, and a table is made, in the SQL pane; then a reload.
+    const live = schema();
+    live.tables.push({ schema: "dbo", name: "qa_second", qualified: "dbo.qa_second", graphQlName: "qa_second" });
+    live.columns.push({ table: "dbo.qa_second", name: "id", graphQlName: "id", type: "int", nullable: false, isPrimaryKey: true });
+    bridge.getBuilderSchema.mockResolvedValue(live);
+    fireEvent(window, new CustomEvent(SCHEMA_RELOADED_EVENT, { detail: { tables: 3 } }));
+
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(bridge.getBuilderSchema).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("Orders by customer")).toBeTruthy();
+    expect(button(/^run$/i).disabled).toBe(false);
+    expect(screen.queryByText(/No table matches/)).toBeNull();
+    expect(within(screen.getByRole("list", { name: "Tables" })).getAllByRole("listitem").map((item) => item.textContent)).toEqual([expect.stringMatching(/qa.?second/i)]);
+  });
+});

@@ -75,3 +75,48 @@ test('hide a column, apply, and the Data grid under that profile no longer shows
   await openTable(page, 'contacts');
   await expect(dataGrid(page).locator('thead th[data-col-id="email"]')).toBeVisible();
 });
+
+// A-06: at 375 px the profiles rail and "What the assistant sees" kept their widths beside the
+// editor, so a new profile's form had no width at all (its fields clipped to a 32 px strip).
+for (const [width, height] of [[375, 667], [640, 360]] as const) {
+  test(`at ${width}x${height} a new profile's editor has room for its name, tabs and rules`, async ({ page }) => {
+    await runQuickstart(page, 'CRM');
+    await page.setViewportSize({ width, height });
+    // Under 640 px the pane buttons fold into one select.
+    if (width < 640) await page.getByRole('combobox', { name: 'Editor pane' }).selectOption({ label: 'Metadata' });
+    else await openMetadata(page);
+    const pane = page.locator('.bifrost-metadata-pane');
+    await pane.getByRole('button', { name: 'New profile' }).click();
+
+    const editor = page.getByRole('form', { name: 'Profile editor' });
+    const name = pane.getByLabel('Profile name');
+    await name.scrollIntoViewIfNeeded();
+    await expect(name).toBeVisible();
+    const viewport = width;
+    for (const target of [editor, name]) {
+      const box = (await target.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(viewport + 0.5);
+    }
+    // Most of a phone's width; beside the rail on a 640 px window, still a usable form.
+    const usable = Math.min(width * 0.75, 360);
+    expect((await editor.boundingBox())!.width).toBeGreaterThan(usable);
+    expect((await name.boundingBox())!.width).toBeGreaterThan(150);
+    await name.fill('narrow-profile');
+    await expect(name).toHaveValue('narrow-profile');
+
+    // The Rules tab, the finding's sibling: the textarea spans the editor.
+    await pane.getByRole('tab', { name: 'Rules' }).click();
+    const rules = pane.getByLabel('Rules, one per line');
+    await rules.scrollIntoViewIfNeeded();
+    const rulesBox = (await rules.boundingBox())!;
+    expect(rulesBox.width).toBeGreaterThan(usable);
+    expect(rulesBox.x + rulesBox.width).toBeLessThanOrEqual(viewport + 0.5);
+
+    // "What the assistant sees" is still on the page, under the editor rather than beside it.
+    const assistant = page.getByRole('region', { name: 'What the assistant sees' });
+    await assistant.scrollIntoViewIfNeeded();
+    const assistantBox = (await assistant.boundingBox())!;
+    expect(assistantBox.y).toBeGreaterThanOrEqual((await editor.boundingBox())!.y + (await editor.boundingBox())!.height - 1);
+  });
+}

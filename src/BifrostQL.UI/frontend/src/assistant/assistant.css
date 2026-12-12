@@ -19,6 +19,9 @@
 .assistant-notready code { font-family: var(--font-mono, monospace); font-size: 12.5px; padding: 1px 5px; border-radius: 4px; background: var(--void-highlight); border: 1px solid var(--void-border); }
 .assistant-notready__code { margin: .75rem 0; padding: .6rem .8rem; border-radius: .5rem; background: var(--void-highlight); border: 1px solid var(--void-border); font-family: var(--font-mono, monospace); font-size: 13px; color: var(--text-bright); overflow-x: auto; }
 .assistant-notready__fine { color: var(--text-secondary) !important; font-size: 13px !important; }
+.assistant-notready__problems li { overflow-wrap: anywhere; }
+.assistant-notready__checklist { margin: .5rem 0; font-size: 14px; }
+.assistant-notready__checklist > summary { cursor: pointer; color: var(--text-secondary); }
 .assistant-notready__actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
 
 /* The conversation: a scrolling transcript over a composer pinned to the bottom. */

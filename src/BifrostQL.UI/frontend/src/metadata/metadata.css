@@ -48,3 +48,20 @@
 .bifrost-metadata-column--added { color: var(--status-success-text); }
 .bifrost-metadata-column del, .bifrost-metadata-column ins { text-decoration-thickness: 1px; color: inherit; }
 .bifrost-metadata-column ins { text-decoration: none; }
+
+/* Narrow windows (A-06): the profiles rail (13rem) and "What the assistant sees" (22rem) sat
+   beside the editor at every width, so at 375 px the editor got none of it. Below 1024 px the
+   assistant panel moves under the editor; below 640 px the rail goes on top too, and the pane
+   scrolls as one column. */
+@media (max-width: 1023.98px) {
+  .bifrost-metadata-pane { flex-wrap: wrap; overflow: auto; align-content: flex-start; }
+  .bifrost-metadata-pane__main { flex: 1 1 20rem; overflow: visible; }
+  .bifrost-metadata-assistant { width: auto; flex: 1 1 100%; border-left: none; border-top: 1px solid var(--void-border); overflow: visible; }
+  .bifrost-metadata-wide input { min-width: 0; width: 100%; }
+  .bifrost-metadata-panel { overflow-x: auto; }
+}
+@media (max-width: 639.98px) {
+  .bifrost-metadata-pane { flex-direction: column; flex-wrap: nowrap; }
+  .bifrost-metadata-pane > .bifrost-pane-sidebar { width: auto; border-right: none; border-bottom: 1px solid var(--void-border); overflow: visible; }
+  .bifrost-metadata-pane__main, .bifrost-metadata-assistant { flex: 0 0 auto; }
+}

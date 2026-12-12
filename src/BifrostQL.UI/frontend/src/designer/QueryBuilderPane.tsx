@@ -54,6 +54,7 @@ import { savedQueryStore, SAVED_QUERY_TYPE, listSavedQueries, newQueryId } from 
 import { chooseSaveSlot, findNameClash } from "../lib/saved-names";
 import { useDialogs } from "../lib/dialogs";
 import { useReportUnsavedWork } from "../lib/unsaved-work";
+import { useSchemaGeneration } from "../lib/schema-reload";
 
 /** The saved query currently open in the designer (id is stable across renames). */
 interface ActiveQuery {
@@ -138,16 +139,18 @@ export function QueryBuilderPane({
   // In-app confirm/prompt (UI-040): these were window.confirm/window.prompt.
   const { confirm, prompt, dialogs } = useDialogs();
 
+  const schemaGeneration = useSchemaGeneration();
   useEffect(() => {
     if (!available) return;
     let cancelled = false;
     getBuilderSchema()
-      .then((s) => !cancelled && setSchema(s))
+      .then((s) => { if (!cancelled) { setSchema(s); setSchemaError(null); } })
       .catch((e) => !cancelled && setSchemaError(e instanceof Error ? e.message : String(e)));
     return () => {
       cancelled = true;
     };
-  }, [available]);
+    // Again after each schema reload (another pane's DDL): the design stays, the tables refresh.
+  }, [available, schemaGeneration]);
 
   const design = useMemo(() => JSON.stringify(state), [state]);
   const dirty = useMemo(() => {

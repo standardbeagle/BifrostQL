@@ -77,6 +77,31 @@ describe("the Assistant pane", () => {
     expect(onOpenMetadata).toHaveBeenCalled();
   });
 
+  it("without chat tables lists the prerequisites the server names as unresolved, ahead of the general checklist (A-25)", async () => {
+    const missing = [
+      "The profile 'hunt2' does not build: 'dbo.messages' [chat-created-at]: column 'created' does not exist.",
+      "The profile 'hunt2' has rules that mark chat tables, but the schema the assistant reads has none. Apply the profile again, or reload the schema, then check again.",
+    ];
+    health = { ...health, chat: "no-tables", chatProblems: missing };
+    render(<AssistantPane fetcher={server() as never} serverProfile="hunt2" profileLabel="hunt2" />);
+    await screen.findByRole("heading", { name: "hunt2 has no chat tables" });
+    const unresolved = screen.getByRole("list", { name: "Still unresolved:" });
+    expect(within(unresolved).getAllByRole("listitem").map((item) => item.textContent)).toEqual(missing);
+    // The general checklist is still reachable, folded under the specific problems.
+    const checklist = screen.getByText("What a chat profile needs").closest("details")!;
+    expect(checklist.open).toBe(false);
+    expect(within(checklist).getByText("chat-conversations: enabled")).toBeTruthy();
+  });
+
+  it("without a specific problem from the host (an older host) shows the general checklist open, and no unresolved list", async () => {
+    health.chat = "no-tables";
+    render(<AssistantPane fetcher={server() as never} serverProfile="sales" profileLabel="Sales assistant" />);
+    await screen.findByRole("heading", { name: "Sales assistant has no chat tables" });
+    expect(screen.queryByRole("list", { name: "Still unresolved:" })).toBeNull();
+    expect(screen.queryByText("What a chat profile needs")).toBeNull();
+    expect(screen.getByText("chat-conversations: enabled")).toBeTruthy();
+  });
+
   it("when health cannot be read says so and retries", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
     render(<AssistantPane fetcher={server() as never} serverProfile="down" profileLabel="Down" />);

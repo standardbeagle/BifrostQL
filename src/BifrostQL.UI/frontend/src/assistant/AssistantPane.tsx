@@ -38,7 +38,7 @@ export interface AssistantPaneProps {
   onOpenMetadata?: () => void;
 }
 
-type Readiness = { state: "checking" } | { state: "ready"; health: Health } | { state: "no-key" } | { state: "no-tables" } | { state: "unreachable"; error: string };
+type Readiness = { state: "checking" } | { state: "ready"; health: Health } | { state: "no-key" } | { state: "no-tables"; problems: string[] } | { state: "unreachable"; error: string };
 
 /** What the server says about the chat for this profile: ready, or what it needs. */
 function useChatReadiness(serverProfile: string | null | undefined) {
@@ -50,7 +50,7 @@ function useChatReadiness(serverProfile: string | null | undefined) {
     setReadiness((current) => current.state === "ready" ? current : { state: "checking" });
     fetchHealth(serverProfile ?? null).then((health) => {
       if (!live) return;
-      setReadiness(health.chat === "ready" ? { state: "ready", health } : health.chat === "no-tables" ? { state: "no-tables" } : { state: "no-key" });
+      setReadiness(health.chat === "ready" ? { state: "ready", health } : health.chat === "no-tables" ? { state: "no-tables", problems: chatProblems(health) } : { state: "no-key" });
     }).catch((reason) => { if (live) setReadiness({ state: "unreachable", error: reason instanceof Error ? reason.message : String(reason) }); });
     return () => { live = false; };
   }, [serverProfile, token]);
@@ -79,6 +79,7 @@ function useChatReadiness(serverProfile: string | null | undefined) {
 export function AssistantPane({ fetcher, serverProfile, profileLabel, connectionName, store = dashboardStore, client: givenClient, onOpenTable, onOpenChart, onOpenPivot, onOpenDashboards, onOpenMetadata }: AssistantPaneProps) {
   const { readiness, recheck, reloadAndRecheck, reloadError } = useChatReadiness(serverProfile);
   const database = (readiness.state === "ready" ? readiness.health.database : null) ?? connectionName ?? "this database";
+  const unresolvedId = useId();
   return <section className="assistant-pane" aria-labelledby="assistant-pane-title">
     <header className="assistant-pane__header">
       <span className="assistant-pane__mark"><SparklesIcon size={18} /></span>
@@ -95,12 +96,13 @@ export function AssistantPane({ fetcher, serverProfile, profileLabel, connection
         <button type="button" className="bifrost-btn" onClick={recheck}>Check again</button>
       </NotReady>
       : readiness.state === "no-tables" ? <NotReady icon={<TableIcon size={22} />} title={`${profileLabel} has no chat tables`}>
-        <p>The assistant keeps its conversations in this database. A profile it can answer from needs:</p>
-        <ul>
-          <li>a conversations table marked <code>chat-conversations: enabled</code>,</li>
-          <li>a messages table marked <code>chat-messages: enabled</code> with its role, content and conversation columns, and</li>
-          <li>at least one table exposed with <code>chat-connector: explore</code>: the only tables the assistant can read.</li>
-        </ul>
+        {readiness.problems.length > 0 && <>
+          <p id={unresolvedId}>Still unresolved:</p>
+          <ul className="assistant-notready__problems" aria-labelledby={unresolvedId}>
+            {readiness.problems.map((problem) => <li key={problem}>{problem}</li>)}
+          </ul>
+        </>}
+        <ChatChecklist open={readiness.problems.length === 0} />
         <p>Add them to a profile in the Metadata pane, or choose a profile that has them in the Profile picker.</p>
         {reloadError && <p role="alert">The schema could not be reloaded: {reloadError}</p>}
         <div className="assistant-notready__actions">
@@ -116,6 +118,29 @@ export function AssistantPane({ fetcher, serverProfile, profileLabel, connection
       : fetcher ? <Conversation key={serverProfile ?? ""} fetcher={fetcher} serverProfile={serverProfile} profileLabel={profileLabel} database={database} store={store} givenClient={givenClient} onUnavailable={recheck} onOpenTable={onOpenTable} onOpenChart={onOpenChart} onOpenPivot={onOpenPivot} onOpenDashboards={onOpenDashboards} />
       : <p className="assistant-pane__checking" role="status">Connecting…</p>}
   </section>;
+}
+
+/** The host's list of unresolved chat prerequisites: strings only, blanks dropped. */
+function chatProblems(health: Health): string[] {
+  return Array.isArray(health.chatProblems)
+    ? health.chatProblems.filter((problem): problem is string => typeof problem === "string" && problem.trim() !== "")
+    : [];
+}
+
+/**
+ * What any chat profile needs. Open when the host named nothing specific (an older host); folded
+ * under the specific problems otherwise, so the specific ones are what the author reads first.
+ */
+function ChatChecklist({ open }: { open: boolean }) {
+  const list = <>
+    <p>The assistant keeps its conversations in this database. A profile it can answer from needs:</p>
+    <ul>
+      <li>a conversations table marked <code>chat-conversations: enabled</code>,</li>
+      <li>a messages table marked <code>chat-messages: enabled</code> with its role, content and conversation columns, and</li>
+      <li>at least one table exposed with <code>chat-connector: explore</code>: the only tables the assistant can read.</li>
+    </ul>
+  </>;
+  return open ? list : <details className="assistant-notready__checklist"><summary>What a chat profile needs</summary>{list}</details>;
 }
 
 function NotReady({ icon, title, alert, children }: { icon: ReactNode; title: string; alert?: boolean; children: ReactNode }) {

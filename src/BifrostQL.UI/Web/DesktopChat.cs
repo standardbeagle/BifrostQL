@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
 using BifrostQL.Core.Modules.Chat;
 using BifrostQL.Core.Resolvers;
+using BifrostQL.Core.Schema;
 using BifrostQL.Server;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -186,47 +188,132 @@ namespace BifrostQL.UI.Web
         /// The <c>chat</c> field of <c>/api/health</c>: <see cref="StatusNoKey"/>,
         /// <see cref="StatusNoTables"/> or <see cref="StatusReady"/>, for the model a chat request
         /// selecting <paramref name="profileName"/> would run under (null = the raw database).
-        /// Never names the key or why a model failed to load.
+        /// Never names the key.
         /// </summary>
         public async Task<string> StatusAsync(IServiceProvider services, string? profileName)
+            => (await ReadinessAsync(services, profileName)).Status;
+
+        /// <summary>
+        /// The chat's status for <paramref name="profileName"/> (as <see cref="StatusAsync"/>) and,
+        /// when it is <see cref="StatusNoTables"/>, each prerequisite that is still unresolved, in
+        /// words the author can act on: no connection, a profile that is not applied, a profile
+        /// schema that does not build (the model validator's own message, as the Metadata pane's
+        /// Validate shows it), a half-configured chat pair, or no table marked as either half.
+        /// <para>The <c>/_chat</c> gate asks the same question (<see cref="HasChatTablesAsync"/>),
+        /// so the problems listed are exactly why the chat is refused. The messages quote the
+        /// author's own rules and table names back to the author's own loopback window; a fault
+        /// that is not a configuration refusal (the database unreachable) stays generic and goes to
+        /// the log. Never names the key.</para>
+        /// </summary>
+        public async Task<ChatReadiness> ReadinessAsync(IServiceProvider services, string? profileName)
         {
             if (!Enabled)
-                return StatusNoKey;
+                return new ChatReadiness(StatusNoKey, Array.Empty<string>());
             BifrostProfile? profile = null;
             if (profileName is not null)
             {
                 profile = services.GetService<BifrostProfileRegistry>()?.Get(profileName);
                 if (profile is null)
-                    return StatusNoTables;
+                    return new ChatReadiness(StatusNoTables, new[]
+                    {
+                        $"The profile '{profileName}' is not applied on the server. Save it and press Apply in the Metadata pane, or choose another profile.",
+                    });
             }
-            return await HasChatTablesAsync(services, profile) ? StatusReady : StatusNoTables;
+            var problems = await ChatProblemsAsync(services, profile);
+            return new ChatReadiness(problems.Count == 0 ? StatusReady : StatusNoTables, problems);
         }
 
         /// <summary>
         /// Whether the model a request stamped with <paramref name="profile"/> runs under has a valid
-        /// chat table pair. No connection, a model that fails to load and a half-configured pair are
-        /// all "no": the detail goes to the log.
+        /// chat table pair: <see cref="ChatProblemsAsync"/> finds nothing unresolved.
         /// </summary>
         private async Task<bool> HasChatTablesAsync(IServiceProvider services, BifrostProfile? profile)
+            => (await ChatProblemsAsync(services, profile)).Count == 0;
+
+        /// <summary>
+        /// What stands between <paramref name="profile"/>'s model and a chat table pair; empty when
+        /// the pair resolves. The model is the one a chat request runs under
+        /// (<see cref="IQueryIntentExecutor.GetModelAsync(string?, IDictionary{string, object?})"/>).
+        /// </summary>
+        private async Task<IReadOnlyList<string>> ChatProblemsAsync(IServiceProvider services, BifrostProfile? profile)
         {
             if (_state.Active is null)
-                return false;
+                return new[] { "No database is connected." };
             var reads = services.GetService<IQueryIntentExecutor>();
             if (reads is null)
-                return false;
+                return new[] { "The database schema is not loaded yet." };
+            var whose = profile is null ? "The raw database" : $"The profile '{profile.Name}'";
             var userContext = new Dictionary<string, object?>();
             if (profile is not null)
                 userContext[BifrostProfile.UserContextKey] = profile;
+            IDbModel model;
             try
             {
-                var model = await reads.GetModelAsync(null, userContext);
-                return ChatConfig.FromModel(model) is not null;
+                model = await reads.GetModelAsync(null, userContext);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _logger?.LogWarning(ex, "The chat assistant is unavailable: the model could not be loaded or its chat tables are misconfigured.");
-                return false;
+                _logger?.LogWarning(ex, "The chat assistant is unavailable: the model could not be loaded.");
+                return new[] { await BuildFailureAsync(services, profile, whose) };
             }
+
+            ChatModelConfig? pair;
+            try
+            {
+                pair = ChatConfig.FromModel(model);
+            }
+            catch (InvalidOperationException ex)
+            {
+                // A half-configured pair, or two of one half: the message names the tables and keys.
+                _logger?.LogWarning(ex, "The chat assistant is unavailable: its chat tables are misconfigured.");
+                return new[] { $"{whose} has a chat table problem: {ex.Message}" };
+            }
+            if (pair is not null)
+                return Array.Empty<string>();
+
+            var problems = new List<string>
+            {
+                $"{whose} has no conversations table: no table is marked '{MetadataKeys.Chat.Conversations}: {MetadataKeys.Chat.Enabled}'.",
+                $"{whose} has no messages table: no table is marked '{MetadataKeys.Chat.Messages}: {MetadataKeys.Chat.Enabled}' with its " +
+                    $"{MetadataKeys.Chat.Role}, {MetadataKeys.Chat.Content}, {MetadataKeys.Chat.ConversationFk} and {MetadataKeys.Chat.CreatedAt} columns.",
+            };
+            // Rules that mark the pair, but a model without it: the model the chat reads is not the
+            // one those rules build.
+            var rules = profile?.Metadata ?? Array.Empty<string>();
+            if (rules.Any(rule => rule.Contains(MetadataKeys.Chat.Conversations, StringComparison.OrdinalIgnoreCase)
+                                  || rule.Contains(MetadataKeys.Chat.Messages, StringComparison.OrdinalIgnoreCase)))
+                problems.Add($"{whose} has rules that mark chat tables, but the schema the assistant reads has none. " +
+                             "Apply the profile again, or reload the schema, then check again.");
+            return problems;
+        }
+
+        /// <summary>
+        /// Why <paramref name="profile"/>'s model did not load, for the author: the model validator's
+        /// or the overlay guard's refusal, read again from the endpoint's per-profile cache (the
+        /// intent seam sanitizes it away), or a generic line when the cause is not configuration.
+        /// </summary>
+        private static async Task<string> BuildFailureAsync(IServiceProvider services, BifrostProfile? profile, string whose)
+        {
+            if (profile is not null)
+            {
+                var cache = await ProfileActivation.ProfileModelsAsync(services);
+                if (cache is not null && cache.IsRegistered(profile.Name))
+                {
+                    try
+                    {
+                        cache.GetFor(profile.Name);
+                    }
+                    catch (Exception ex) when (ex is ModelConfigValidationException or ProfileOverlayWideningException or ArgumentException)
+                    {
+                        return $"{whose} does not build: {ex.Message}";
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        // Not a configuration refusal: the log has it.
+                    }
+                }
+            }
+            return $"{whose}'s schema could not be loaded. The bifrostui log says why.";
         }
 
         private RequestDelegate? BranchFor(BifrostProfile profile)
@@ -263,4 +350,11 @@ namespace BifrostQL.UI.Web
             await context.Response.WriteAsync(JsonSerializer.Serialize(new { code, message }, Json), context.RequestAborted);
         }
     }
+
+    /// <summary>
+    /// The chat's readiness for one profile: <see cref="Status"/> is <c>/api/health</c>'s
+    /// <c>chat</c>, and <see cref="Problems"/> names each unresolved prerequisite (empty when ready
+    /// or when there is no key).
+    /// </summary>
+    public sealed record ChatReadiness(string Status, IReadOnlyList<string> Problems);
 }

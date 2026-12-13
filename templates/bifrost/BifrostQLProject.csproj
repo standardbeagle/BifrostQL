@@ -9,31 +9,27 @@
 	<!-- Keep every BifrostQL.* package on the same version. See
 	     https://github.com/standardbeagle/BifrostQL#packages -->
 	<ItemGroup>
-		<PackageReference Include="BifrostQL.Server" Version="0.4.919" />
-		<!-- Explicit transitive pin: BifrostQL.Server 0.4.919 resolves Microsoft.Bcl.Cryptography
-		     10.0.2 (via Microsoft.IdentityModel.Tokens), covered by GHSA-jhxf-6qff-p2jg.
-		     Drop it once the BifrostQL pins above reach a build that pins 10.0.16 itself. -->
-		<PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+		<PackageReference Include="BifrostQL.Server" Version="0.4.989" />
 	</ItemGroup>
 
 	<!--#if (UseSqlServer) -->
 	<ItemGroup>
-		<PackageReference Include="BifrostQL.SqlServer" Version="0.4.919" />
+		<PackageReference Include="BifrostQL.SqlServer" Version="0.4.989" />
 	</ItemGroup>
 	<!--#endif -->
 	<!--#if (UsePostgres) -->
 	<ItemGroup>
-		<PackageReference Include="BifrostQL.Ngsql" Version="0.4.919" />
+		<PackageReference Include="BifrostQL.Ngsql" Version="0.4.989" />
 	</ItemGroup>
 	<!--#endif -->
 	<!--#if (UseMySql) -->
 	<ItemGroup>
-		<PackageReference Include="BifrostQL.MySql" Version="0.4.919" />
+		<PackageReference Include="BifrostQL.MySql" Version="0.4.989" />
 	</ItemGroup>
 	<!--#endif -->
 	<!--#if (UseSqlite) -->
 	<ItemGroup>
-		<PackageReference Include="BifrostQL.Sqlite" Version="0.4.919" />
+		<PackageReference Include="BifrostQL.Sqlite" Version="0.4.989" />
 	</ItemGroup>
 	<!--#endif -->
 

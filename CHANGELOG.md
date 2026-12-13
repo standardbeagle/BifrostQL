@@ -14,7 +14,8 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
-| v0.4.47 | 2026-12-11 | pending |
+| v0.4.48 | 2026-12-12 | pending |
+| v0.4.47 | 2026-12-11 | 0.4.989 |
 | v0.4.46 | 2026-12-11 | 0.4.982 |
 | v0.4.45 | 2026-12-11 | 0.4.974 |
 | v0.4.44 | 2026-12-10 | 0.4.935 |
@@ -56,6 +57,12 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+On `main` after v0.4.48; not yet on NuGet.
+
+## 0.4.48 — 2026-12-12 (whole-database search, exact wide numbers, desktop UI review fixes)
+
+Tag `v0.4.48` · NuGet pending.
+
 ### Added
 
 - **Desktop UI: search the whole database (Ctrl+K).** A **Search** button in the top bar (<kbd>Ctrl</kbd>+<kbd>K</kbd>) finds tables, views, columns, indexes, keys and constraints, procedures, functions, triggers, sequences and user types by name, definition or comment, and, on a database of up to 500 MB (as the Performance pane's Space view measures it), the row data too. The box takes operators (`table:`, `view:`, `column:`, `index:`, `fk:`, `constraint:`, `proc:`, `function:`, `trigger:`, `sequence:`, `content:`, `kind:`, `schema:`, `in:<table>`, `type:<family>`, `match:`), `"phrases"`, `-exclusions`, `OR` and `prefix*`; an **Advanced** form edits the same query, and facets count every match by kind, schema, table and data type. Over the size limit the results say why row data was skipped, and `in:<table>` still searches that table's rows. Rows are read with the words as parameters only, at most 10 per table in key order and 200 in all, within 10 seconds; **Open row** opens the exact row by its whole key. On SQL Server, PostgreSQL, MySQL and SQLite. The Performance pane's **Find column** now opens this search with `kind:column`. See [Database Search](/BifrostQL/guides/workbench/search/).
@@ -96,7 +103,7 @@ apply each breaking or behaviour-change step on the way.
 
 ## 0.4.47 — 2026-12-11 (connector token refresh and cache security fixes)
 
-Tag `v0.4.47` · NuGet pending.
+Tag `v0.4.47` · NuGet `0.4.989`.
 
 ### Fixed
 

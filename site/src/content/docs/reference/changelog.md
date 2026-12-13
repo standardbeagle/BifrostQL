@@ -23,11 +23,11 @@ their fixes are in the full changelog.
 
 ## Unreleased
 
-On `main` after v0.4.49; not yet on NuGet.
+On `main` after v0.4.50; not yet on NuGet.
 
-## 0.4.49 — 2026-12-12 (whole-database search, exact wide numbers, desktop UI review fixes)
+## 0.4.50 — 2026-12-12 (whole-database search, exact wide numbers, desktop UI review fixes)
 
-Tag `v0.4.49` · NuGet pending. Carries v0.4.48, whose publish did not run (release tests failed).
+Tag `v0.4.50` · NuGet pending. Carries v0.4.48 and v0.4.49, whose publishes did not run (release tests failed).
 
 ### Added
 
@@ -63,6 +63,7 @@ Tag `v0.4.49` · NuGet pending. Carries v0.4.48, whose publish did not run (rele
 - **SQL console: History shows the end of a long statement (A-21).** Options kept the first 79 characters, so statements that differ only at the end read the same; a long one now shows its start and its end around an ellipsis, with the whole statement as its title.
 - **SQL console: counts read "1 row" (A-24).** Every summary read "1 row(s)"; summaries, affected counts and the "later statements were not run" notice now use the singular for one.
 - **Desktop UI: the Performance pane's Top queries list is in the order of the numbers it shows.** On a busy MySQL server the list could read executions `…, 11, 11, 11, 12, 9, …`: `performance_schema.events_statements_summary_by_digest` is live, and MySQL sorts it by key and row position and then re-reads each row, so a statement that ran in between showed a newer count than the one it was ranked by. The rows the server picks for the cap are kept, and the list is now ordered by the value each row shows for the chosen sort (the per-execution average when **Per execution** is on), ties in the server's order. SQL Server and PostgreSQL lists go through the same step.
+- **Protocol cursors and page tokens accept only the exact text the server issued.** gRPC, OData, S3, RESP and MCP continuation tokens and LDAP page cookies decoded their base64url parts with a decoder that ignores a final character's unused bits, so several texts decoded to the same token. Each now has exactly one accepted spelling; any other is refused like a tampered token. Tokens the server issued are unaffected.
 
 ### Changed
 

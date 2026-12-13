@@ -14,7 +14,8 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
-| v0.4.49 | 2026-12-12 | pending (v0.4.48's publish failed) |
+| v0.4.50 | 2026-12-12 | pending (v0.4.48 and v0.4.49's publishes failed) |
+| v0.4.49 | 2026-12-12 | not published (build tests failed) |
 | v0.4.48 | 2026-12-12 | not published (release tests failed) |
 | v0.4.47 | 2026-12-11 | 0.4.989 |
 | v0.4.46 | 2026-12-11 | 0.4.982 |
@@ -58,11 +59,11 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
-On `main` after v0.4.49; not yet on NuGet.
+On `main` after v0.4.50; not yet on NuGet.
 
-## 0.4.49 — 2026-12-12 (whole-database search, exact wide numbers, desktop UI review fixes)
+## 0.4.50 — 2026-12-12 (whole-database search, exact wide numbers, desktop UI review fixes)
 
-Tag `v0.4.49` · NuGet pending. Carries v0.4.48, whose publish did not run (release tests failed).
+Tag `v0.4.50` · NuGet pending. Carries v0.4.48 and v0.4.49, whose publishes did not run (release tests failed).
 
 ### Added
 
@@ -98,6 +99,7 @@ Tag `v0.4.49` · NuGet pending. Carries v0.4.48, whose publish did not run (rele
 - **Desktop UI: the chart Top N and Target boxes, and the PostgreSQL and MySQL Port box, refuse what they cannot use.** Top N turned `0`, `2.5` or `500` into "All" and dropped the chart's cap; Target turned unreadable text into no target; Port turned a cleared box into `0` and accepted `5432.5`. Each now says what it accepts (`Top must be a whole number from 1 to 100, or blank.`, `Target must be a number, or blank.`) and keeps its last valid value.
 - **Desktop UI: counts read "1 outlier", not "1 outliers".** The Data issues profile, the plan view's estimated rows, the query builder's row count (`row(s)`), and the DBA pane's statement, session, page and object counts are worded singular or plural through one formatter.
 - **Desktop UI: the Performance pane's Top queries list is in the order of the numbers it shows.** On a busy MySQL server the list could read executions `…, 11, 11, 11, 12, 9, …`: `performance_schema.events_statements_summary_by_digest` is live, and MySQL sorts it by key and row position and then re-reads each row, so a statement that ran in between showed a newer count than the one it was ranked by. The rows the server picks for the cap are kept, and the list is now ordered by the value each row shows for the chosen sort (the per-execution average when **Per execution** is on), ties in the server's order. SQL Server and PostgreSQL lists go through the same step.
+- **Protocol cursors and page tokens accept only the exact text the server issued.** gRPC, OData, S3, RESP and MCP continuation tokens and LDAP page cookies decoded their base64url parts with a decoder that ignores a final character's unused bits, so several texts decoded to the same token. Each now has exactly one accepted spelling; any other is refused like a tampered token. Tokens the server issued are unaffected.
 
 ### Changed
 

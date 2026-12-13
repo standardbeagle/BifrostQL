@@ -23,15 +23,11 @@ their fixes are in the full changelog.
 
 ## Unreleased
 
-On `main` after v0.4.48; not yet on NuGet.
+On `main` after v0.4.49; not yet on NuGet.
 
-### Fixed
+## 0.4.49 — 2026-12-12 (whole-database search, exact wide numbers, desktop UI review fixes)
 
-- **Desktop UI: the Performance pane's Top queries list is in the order of the numbers it shows.** On a busy MySQL server the list could read executions `…, 11, 11, 11, 12, 9, …`: `performance_schema.events_statements_summary_by_digest` is live, and MySQL sorts it by key and row position and then re-reads each row, so a statement that ran in between showed a newer count than the one it was ranked by. The rows the server picks for the cap are kept, and the list is now ordered by the value each row shows for the chosen sort (the per-execution average when **Per execution** is on), ties in the server's order. SQL Server and PostgreSQL lists go through the same step.
-
-## 0.4.48 — 2026-12-12 (whole-database search, exact wide numbers, desktop UI review fixes)
-
-Tag `v0.4.48` · NuGet pending.
+Tag `v0.4.49` · NuGet pending. Carries v0.4.48, whose publish did not run (release tests failed).
 
 ### Added
 
@@ -66,6 +62,7 @@ Tag `v0.4.48` · NuGet pending.
 - **SQL console: each result block's export buttons say which statement they export (A-18).** With two statements, every button was named "Export CSV"; they read **Export CSV, Statement 2**, and the results region **Statement 2 results, 1 row**.
 - **SQL console: History shows the end of a long statement (A-21).** Options kept the first 79 characters, so statements that differ only at the end read the same; a long one now shows its start and its end around an ellipsis, with the whole statement as its title.
 - **SQL console: counts read "1 row" (A-24).** Every summary read "1 row(s)"; summaries, affected counts and the "later statements were not run" notice now use the singular for one.
+- **Desktop UI: the Performance pane's Top queries list is in the order of the numbers it shows.** On a busy MySQL server the list could read executions `…, 11, 11, 11, 12, 9, …`: `performance_schema.events_statements_summary_by_digest` is live, and MySQL sorts it by key and row position and then re-reads each row, so a statement that ran in between showed a newer count than the one it was ranked by. The rows the server picks for the cap are kept, and the list is now ordered by the value each row shows for the chosen sort (the per-execution average when **Per execution** is on), ties in the server's order. SQL Server and PostgreSQL lists go through the same step.
 
 ### Changed
 

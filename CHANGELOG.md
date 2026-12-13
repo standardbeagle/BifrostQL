@@ -14,7 +14,8 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
-| v0.4.48 | 2026-12-12 | pending |
+| v0.4.49 | 2026-12-12 | pending (v0.4.48's publish failed) |
+| v0.4.48 | 2026-12-12 | not published (release tests failed) |
 | v0.4.47 | 2026-12-11 | 0.4.989 |
 | v0.4.46 | 2026-12-11 | 0.4.982 |
 | v0.4.45 | 2026-12-11 | 0.4.974 |
@@ -57,15 +58,11 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
-On `main` after v0.4.48; not yet on NuGet.
+On `main` after v0.4.49; not yet on NuGet.
 
-### Fixed
+## 0.4.49 — 2026-12-12 (whole-database search, exact wide numbers, desktop UI review fixes)
 
-- **Desktop UI: the Performance pane's Top queries list is in the order of the numbers it shows.** On a busy MySQL server the list could read executions `…, 11, 11, 11, 12, 9, …`: `performance_schema.events_statements_summary_by_digest` is live, and MySQL sorts it by key and row position and then re-reads each row, so a statement that ran in between showed a newer count than the one it was ranked by. The rows the server picks for the cap are kept, and the list is now ordered by the value each row shows for the chosen sort (the per-execution average when **Per execution** is on), ties in the server's order. SQL Server and PostgreSQL lists go through the same step.
-
-## 0.4.48 — 2026-12-12 (whole-database search, exact wide numbers, desktop UI review fixes)
-
-Tag `v0.4.48` · NuGet pending.
+Tag `v0.4.49` · NuGet pending. Carries v0.4.48, whose publish did not run (release tests failed).
 
 ### Added
 
@@ -100,6 +97,7 @@ Tag `v0.4.48` · NuGet pending.
 - **Desktop UI: the saved-query list and the query plan's operator detail fit a 375 px window.** The Query builder's saved-query list kept 200 px beside the builder, and an explained plan's "Selected operator" panel kept 300 px beside the graph, leaving the plan about 40 px. Below 640 px each now goes above or under its neighbour, like the other panes' side columns.
 - **Desktop UI: the chart Top N and Target boxes, and the PostgreSQL and MySQL Port box, refuse what they cannot use.** Top N turned `0`, `2.5` or `500` into "All" and dropped the chart's cap; Target turned unreadable text into no target; Port turned a cleared box into `0` and accepted `5432.5`. Each now says what it accepts (`Top must be a whole number from 1 to 100, or blank.`, `Target must be a number, or blank.`) and keeps its last valid value.
 - **Desktop UI: counts read "1 outlier", not "1 outliers".** The Data issues profile, the plan view's estimated rows, the query builder's row count (`row(s)`), and the DBA pane's statement, session, page and object counts are worded singular or plural through one formatter.
+- **Desktop UI: the Performance pane's Top queries list is in the order of the numbers it shows.** On a busy MySQL server the list could read executions `…, 11, 11, 11, 12, 9, …`: `performance_schema.events_statements_summary_by_digest` is live, and MySQL sorts it by key and row position and then re-reads each row, so a statement that ran in between showed a newer count than the one it was ranked by. The rows the server picks for the cap are kept, and the list is now ordered by the value each row shows for the chosen sort (the per-execution average when **Per execution** is on), ties in the server's order. SQL Server and PostgreSQL lists go through the same step.
 
 ### Changed
 

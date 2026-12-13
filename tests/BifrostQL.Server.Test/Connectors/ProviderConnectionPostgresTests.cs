@@ -134,7 +134,13 @@ public sealed class ProviderConnectionPostgresTests : IAsyncLifetime
 
         using (var forged = await GetAsync("/connect/fake/callback?code=c&state=forged-state", Ann, cookie))
             forged.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        using (var tampered = await GetAsync($"/connect/fake/callback?code=c&state={Uri.EscapeDataString(state[..^2] + "AA")}", Ann, cookie))
+        // Tamper the protected bytes, not the text: Data Protection's base64url decoder ignores the
+        // last character's unused bits, so rewriting the last characters could leave the bytes
+        // (and so a valid state) unchanged.
+        var stateBytes = WebEncoders.Base64UrlDecode(state);
+        stateBytes[stateBytes.Length / 2] ^= 0x01;
+        var tamperedState = WebEncoders.Base64UrlEncode(stateBytes);
+        using (var tampered = await GetAsync($"/connect/fake/callback?code=c&state={Uri.EscapeDataString(tamperedState)}", Ann, cookie))
             tampered.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         using (var otherPerson = await GetAsync($"/connect/fake/callback?code=c&state={Uri.EscapeDataString(state)}", Bob, cookie))
             otherPerson.StatusCode.Should().Be(HttpStatusCode.BadRequest, "the state is bound to the person who started the flow");

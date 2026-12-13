@@ -86,8 +86,23 @@ namespace BifrostQL.Server
         public static string Encode(byte[] bytes)
             => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
-        /// <summary>Decodes; throws <see cref="FormatException"/> on a malformed value.</summary>
+        /// <summary>
+        /// Decodes; throws <see cref="FormatException"/> on a malformed value, including a
+        /// non-canonical one.
+        /// <para>Canonical only: the BCL decoder ignores a final character's unused bits, so
+        /// several texts decode to the same bytes. Every token decoded here is one this server
+        /// minted with <see cref="Encode"/>, so exactly one text is accepted per byte string, and
+        /// any edit to a token's text is refused (a tamper test cannot pass by luck).</para>
+        /// </summary>
         public static byte[] Decode(string value)
+        {
+            var bytes = DecodeLenient(value);
+            if (!string.Equals(Encode(bytes), value, StringComparison.Ordinal))
+                throw new FormatException("Non-canonical base64url.");
+            return bytes;
+        }
+
+        private static byte[] DecodeLenient(string value)
         {
             var padded = value.Replace('-', '+').Replace('_', '/');
             padded = (padded.Length % 4) switch

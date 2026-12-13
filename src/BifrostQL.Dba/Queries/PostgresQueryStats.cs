@@ -143,7 +143,7 @@ public sealed class PostgresQueryStats : IDbaQueryStats
             TopQueryShape.Metric("spills", "Temp blocks", DbaUnit.Count, per),
             new("user", "User", DbaUnit.Text),
         ];
-        return DbaSection<DbaTopQueries>.PartialOf(new DbaTopQueries(rows, columns, since, truncated, "statements", sources, OrderChoices), partial);
+        return DbaSection<DbaTopQueries>.PartialOf(new DbaTopQueries(TopQueryShape.InShownOrder(rows, order), columns, since, truncated, "statements", sources, OrderChoices), partial);
     }
 
     public async Task<DbaSection<DbaQueryDetail>> QueryDetailAsync(DbaSession session, DbaQueryDetailRequest request, CancellationToken ct)

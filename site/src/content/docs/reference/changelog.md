@@ -25,6 +25,10 @@ their fixes are in the full changelog.
 
 On `main` after v0.4.48; not yet on NuGet.
 
+### Fixed
+
+- **Desktop UI: the Performance pane's Top queries list is in the order of the numbers it shows.** On a busy MySQL server the list could read executions `…, 11, 11, 11, 12, 9, …`: `performance_schema.events_statements_summary_by_digest` is live, and MySQL sorts it by key and row position and then re-reads each row, so a statement that ran in between showed a newer count than the one it was ranked by. The rows the server picks for the cap are kept, and the list is now ordered by the value each row shows for the chosen sort (the per-execution average when **Per execution** is on), ties in the server's order. SQL Server and PostgreSQL lists go through the same step.
+
 ## 0.4.48 — 2026-12-12 (whole-database search, exact wide numbers, desktop UI review fixes)
 
 Tag `v0.4.48` · NuGet pending.

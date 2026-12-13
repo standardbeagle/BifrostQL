@@ -80,6 +80,44 @@ internal static class TopQueryShape
     public static double? Per(double? total, double? executions, bool perExecution) =>
         total is not { } t ? null : perExecution ? (executions is > 0 ? Math.Round(t / executions.Value, 3) : null) : Math.Round(t, 3);
 
+    /// <summary>The row value each sort order shows, where the engine names it the common way.</summary>
+    public static readonly IReadOnlyDictionary<string, string> ShownKeys = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["cpu"] = "cpuMs",
+        ["duration"] = DurationMsKey,
+        ["reads"] = LogicalReadsKey,
+        ["physicalReads"] = "physicalReads",
+        ["writes"] = "writes",
+        ["executions"] = ExecutionsKey,
+        ["rows"] = "rows",
+        ["spills"] = "spills",
+    };
+
+    /// <summary>
+    /// The capped rows in the order of the value each row shows for <paramref name="order"/>
+    /// (the per-execution value when the rows carry it), highest first, missing values last, ties
+    /// in the server's order. The server's <c>ORDER BY ... LIMIT</c> still picks which rows make
+    /// the cap; this makes the shown order agree with the shown numbers.
+    /// <para>
+    /// MySQL's performance_schema tables are live: a filesort over
+    /// <c>events_statements_summary_by_digest</c> carries DIGEST_TEXT (LONGTEXT), so it sorts
+    /// (key, row position) and re-reads each row after the sort, and a statement that ran in
+    /// between returns a COUNT_STAR newer than the one it was sorted on.
+    /// </para>
+    /// </summary>
+    public static List<DbaQueryStat> InShownOrder(IEnumerable<DbaQueryStat> rows, string order, IReadOnlyDictionary<string, string>? rekey = null)
+    {
+        var key = rekey is not null && rekey.TryGetValue(order, out var k) ? k : ShownKeys[order];
+        // OrderBy is a stable sort: equal values keep the server's tie-break.
+        return rows
+            .OrderBy(r => ShownValue(r, key) is null ? 1 : 0)
+            .ThenByDescending(r => ShownValue(r, key) ?? 0)
+            .ToList();
+    }
+
+    private static double? ShownValue(DbaQueryStat row, string key) =>
+        row.Values.TryGetValue(key, out var v) && v is not null ? Convert.ToDouble(v, CultureInfo.InvariantCulture) : null;
+
     // ---- the recording source (every engine) --------------------------------------------------
 
     public static readonly IReadOnlyList<DbaChoice> RecordingOrders = Orders(["duration", "executions", "reads"]);

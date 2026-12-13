@@ -66,6 +66,12 @@ public sealed class MySqlQueryStats : IDbaQueryStats
         ["spills"] = ("SUM_CREATED_TMP_DISK_TABLES", true),
     };
 
+    // MySQL counts rows examined where the other engines count logical reads.
+    private static readonly IReadOnlyDictionary<string, string> ShownKeys = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["reads"] = "rowsExamined",
+    };
+
     private static readonly Dictionary<string, string> OrderLabels = new()
     {
         ["duration"] = "Latency", ["reads"] = "Rows examined", ["writes"] = "Rows affected", ["rows"] = "Rows sent", ["spills"] = "Temp tables on disk",
@@ -151,7 +157,8 @@ public sealed class MySqlQueryStats : IDbaQueryStats
             new("noIndexUsed", "Runs with no index", DbaUnit.Count),
             new("lastExecuted", "Last run", DbaUnit.Time),
         ]);
-        return DbaSection<DbaTopQueries>.PartialOf(new DbaTopQueries(rows, columns, since, truncated, "digest", sources, orders), partial);
+        return DbaSection<DbaTopQueries>.PartialOf(
+            new DbaTopQueries(TopQueryShape.InShownOrder(rows, order, ShownKeys), columns, since, truncated, "digest", sources, orders), partial);
     }
 
     public async Task<DbaSection<DbaQueryDetail>> QueryDetailAsync(DbaSession session, DbaQueryDetailRequest request, CancellationToken ct)

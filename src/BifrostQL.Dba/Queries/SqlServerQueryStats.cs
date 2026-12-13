@@ -285,7 +285,7 @@ public sealed class SqlServerQueryStats : IDbaQueryStats
         partial.Add(new DbaUnavailable(DbaReasonCode.NotApplicable,
             "The plan cache holds statements since their plan was cached; a restart, a recompile or memory pressure drops them.", null, DbaFeatures.TopQueries));
         return DbaSection<DbaTopQueries>.PartialOf(
-            new DbaTopQueries(rows, columns, TopQueryShape.Iso(since), truncated, "cache", sources, orders), partial);
+            new DbaTopQueries(TopQueryShape.InShownOrder(rows, order), columns, TopQueryShape.Iso(since), truncated, "cache", sources, orders), partial);
     }
 
     private async Task<DbaSection<DbaQueryDetail>> CacheDetailAsync(DbaSession session, string queryRef, CancellationToken ct)
@@ -417,7 +417,7 @@ public sealed class SqlServerQueryStats : IDbaQueryStats
             new("lastExecuted", "Last run", DbaUnit.Time),
         ];
         return DbaSection<DbaTopQueries>.PartialOf(
-            new DbaTopQueries(rows, columns, since?.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture), truncated, "querystore", sources, orders), partial);
+            new DbaTopQueries(TopQueryShape.InShownOrder(rows, order), columns, since?.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture), truncated, "querystore", sources, orders), partial);
     }
 
     private async Task<DbaSection<DbaQueryDetail>> StoreDetailAsync(DbaSession session, string queryRef, CancellationToken ct)

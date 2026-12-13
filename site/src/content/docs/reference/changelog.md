@@ -27,7 +27,7 @@ On `main` after v0.4.50; not yet on NuGet.
 
 ## 0.4.50 — 2026-12-12 (whole-database search, exact wide numbers, desktop UI review fixes)
 
-Tag `v0.4.50` · NuGet pending. Carries v0.4.48 and v0.4.49, whose publishes did not run (release tests failed).
+Tag `v0.4.50` · NuGet `0.4.1000`. Carries v0.4.48 and v0.4.49, whose publishes did not run (release tests failed).
 
 ### Added
 

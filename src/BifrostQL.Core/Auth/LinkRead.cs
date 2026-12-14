@@ -53,6 +53,8 @@ public static class LinkRead
     /// </summary>
     public const string RefusedMessage = "This request is not permitted without sign-in.";
 
+    private static readonly PolicyEvaluator Evaluator = new();
+
     /// <summary>The alias of the column the read resolver adds to re-check the link value.</summary>
     internal const string CheckAlias = "bifrost_link_check";
 
@@ -158,8 +160,10 @@ public static class LinkRead
     /// <item>A strict link caller reaches link objects only.</item>
     /// <item>A link object read by a link caller must be a top-level read whose own filter is an
     /// exact link value (<see cref="ValueFromFilter"/>).</item>
-    /// <item>A link object read by anyone else is decided by its policy lines; an object with
-    /// none is refused.</item>
+    /// <item>A link object read by anyone else is decided by its own policy lines: only a
+    /// <c>policy-actions</c> that lists <c>read</c> opens it, to the grants it names. An object
+    /// with none, or with lines that list no actions, is refused to every signed-in caller, the
+    /// admin role included and under <c>policy-default: deny</c> too.</item>
     /// </list>
     /// </summary>
     public static bool TryScope(IDbTable table, QueryTransformContext context, out TableFilter? scope)
@@ -178,7 +182,11 @@ public static class LinkRead
 
         if (caller is null)
         {
-            if (PolicyConfigCollector.FromTable(table).HasPolicy)
+            // Decided here, not left to the policy transformer, so a profile or host that
+            // composes no policy module still refuses it. A link object's policy is closed
+            // until its own policy-actions lists read, for the admin role too (X-26).
+            var identity = PolicyIdentity.FromUserContext(context.UserContext);
+            if (Evaluator.CanAct(PolicyConfigCollector.FromTable(table), PolicyAction.Read, identity).Allowed)
                 return false;
             throw new BifrostExecutionError("Access denied by authorization policy.")
             { ErrorCode = BifrostExecutionError.AccessDeniedCode };

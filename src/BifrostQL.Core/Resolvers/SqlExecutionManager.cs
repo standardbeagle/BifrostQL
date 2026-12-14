@@ -599,6 +599,8 @@ namespace BifrostQL.Core.Resolvers
                 TableName = table.DbName,
                 SchemaName = table.TableSchema,
                 GraphQlName = table.GraphQlName,
+                // An aggregate, so a link read (LinkRead.TryScope) refuses it like <table>Aggregate.
+                QueryType = QueryType.Aggregate,
                 Filter = request.Filter,
                 PredicateColumns = request.ReferencedColumns.ToList(),
             };

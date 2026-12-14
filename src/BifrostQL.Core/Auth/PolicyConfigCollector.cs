@@ -19,7 +19,8 @@ public static class PolicyConfigCollector
 
     /// <summary>
     /// Builds the policy for a single table. Returns <see cref="TablePolicy.None"/>
-    /// when the table carries no policy metadata and the model default is allow.
+    /// when the table carries no policy metadata and the model default is allow, unless the
+    /// table is a link object (<c>link-read</c>): that one is closed until its lines open it.
     /// </summary>
     public static TablePolicy FromTable(IDbTable table)
     {
@@ -60,8 +61,14 @@ public static class PolicyConfigCollector
             selfDenyRaw is not null;
 
         var adminRole = AdminRoleOf(table);
+        // A link object (link-read) is closed to signed-in callers unless its own lines open
+        // it, whatever the model's default: with none it carries an empty-actions policy, which
+        // the evaluator refuses to every caller, the admin role included (X-26).
+        var isLinkObject = !string.IsNullOrWhiteSpace(table.GetMetadataValue(MetadataKeys.Security.LinkRead));
         if (!hasAny)
-            return denyByDefault ? new TablePolicy(forceHasPolicy: true) { AdminRole = adminRole } : TablePolicy.None;
+            return denyByDefault || isLinkObject
+                ? new TablePolicy(forceHasPolicy: true) { AdminRole = adminRole, IsLinkObject = isLinkObject }
+                : TablePolicy.None;
 
         return new TablePolicy(
             actionGrants: ParseActions(actionsRaw),
@@ -83,6 +90,7 @@ public static class PolicyConfigCollector
             selfColumn: selfColumn)
         {
             AdminRole = adminRole,
+            IsLinkObject = isLinkObject,
         };
     }
 

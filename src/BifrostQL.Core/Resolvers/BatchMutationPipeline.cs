@@ -533,8 +533,10 @@ namespace BifrostQL.Core.Resolvers
                 await ctx.Transaction.ReleaseAsync(InsertGroupSavepoint, ctx.Ct);
                 return keys;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException and not BifrostExecutionError)
+            catch (Exception ex) when (ex is not OperationCanceledException and not BifrostExecutionError
+                                       && !BifrostExecutionError.IsDeadlockVictim(ex))
             {
+                // A deadlock victim is not any row's refusal: it propagates, and the batch rolls back.
                 shared = ex;
             }
 

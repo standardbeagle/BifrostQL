@@ -104,6 +104,18 @@ public sealed class SaveTreeBuilderTests
     }
 
     [Fact]
+    public void AForeignKeyWrittenIntoARowUnderANewParent_IsDropped()
+    {
+        var model = BuildModel();
+        var ops = new SaveTreeBuilder().BuildOperations(model.GetTableFromDbName("Blogs"),
+            Node(("Name", "new blog"),
+                ("Posts", new List<object?> { Node(("Title", "child"), ("BlogId", 999)) })));
+
+        ops[1].Data.Should().NotContainKey("BlogId", "the nesting names the parent, not the caller");
+        ops[1].ForeignKeyAssignments.Should().ContainKey("BlogId");
+    }
+
+    [Fact]
     public void UpdateWithoutKey_AndDeleteWithoutKey_AreCleanErrors()
     {
         var model = BuildModel();
@@ -149,4 +161,105 @@ public sealed class SaveTreeBuilderTests
         ops[0].Table.DbName.Should().Be("Posts", "deletes run children-first");
         ops[1].Table.DbName.Should().Be("Blogs");
     }
+
+    /// <summary>
+    /// A write scope judges each row as it is written, so the manager row the same save holds must
+    /// be written before the rows it admits, whichever order the model lists the tables in. The
+    /// scope's table is named with its schema, bare, or in another case.
+    /// </summary>
+    [Theory]
+    [InlineData("dbo.Members", true)]
+    [InlineData("members", true)]
+    [InlineData("dbo.Members", false)]
+    public void MembershipRows_AreInsertedBeforeTheRowsAWriteScopeJudgesByThem(string memberTable, bool feesFirst)
+    {
+        var model = ScopedModel(memberTable, feesFirst, membersScope: null);
+
+        InsertedTables(model).Should().Equal("Projects", "Members", "Fees", "Fees");
+    }
+
+    [Theory]
+    [InlineData(true, "Fees,Fees,Members")]
+    [InlineData(false, "Members,Fees,Fees")]
+    public void TablesWhoseWriteScopesReadEachOther_KeepTheirOrder(bool feesFirst, string expected)
+    {
+        var model = ScopedModel("dbo.Members", feesFirst, membersScope: "ProjectId in dbo.Fees(ProjectId: CreatedBy = {person_id})");
+
+        InsertedTables(model).Should().Equal(("Projects," + expected).Split(','));
+    }
+
+    /// <summary>
+    /// Children of one new project, in the order the model lists them. <c>fk</c> is a foreign key
+    /// from the first table to the second, <c>scope</c> a write scope of the first that reads the
+    /// second.
+    /// </summary>
+    [Theory]
+    // The members the fees are judged by need their role first.
+    [InlineData("Fees,Roles,Members", "Members>Roles", "Fees>Members", "Roles,Members,Fees")]
+    // A foreign key against the scope wins: the scope's other term may admit the row.
+    [InlineData("A,B", "B>A", "A>B", "A,B")]
+    [InlineData("A,B,C", "C>B,B>A", "A>C", "A,B,C")]
+    // A cycle of reads keeps its order, and still comes before a table that reads into it.
+    [InlineData("A,B,C", "", "A>B,B>C,C>A", "A,B,C")]
+    [InlineData("F,A,B", "", "A>B,B>A,F>B", "A,B,F")]
+    // Only what a read needs moves.
+    [InlineData("X,Fees,Y,Members", "", "Fees>Members", "X,Y,Members,Fees")]
+    // No scope read to honour: the order is as given, even against a foreign key.
+    [InlineData("A,B", "A>B", "", "A,B")]
+    [InlineData("A,B,C", "A>B", "B>C,C>B", "A,B,C")]
+    // Foreign keys that form a cycle do not hang the sort.
+    [InlineData("A,B,Fees,Members", "A>B,B>A", "Fees>Members", "A,B,Members,Fees")]
+    public void Siblings_AreOrderedByForeignKeysThenScopeReads_TiesAsGiven(string tables, string fk, string scope, string expected)
+    {
+        static (string From, string To)[] Pairs(string text) => text.Split(',', StringSplitOptions.RemoveEmptyEntries)
+            .Select(pair => (pair.Split('>')[0], pair.Split('>')[1])).ToArray();
+        var names = tables.Split(',');
+        var fixture = DbModelTestFixture.Create()
+            .WithTable("Projects", t => t.WithPrimaryKey("Id").WithColumn("Name", "nvarchar"));
+        foreach (var name in names)
+        {
+            fixture.WithTable(name, t =>
+            {
+                t.WithSchema("dbo").WithPrimaryKey("Id").WithColumn("ProjectId", "int").WithColumn("PersonId", "int").WithColumn("OtherId", "int");
+                var terms = Pairs(scope).Where(read => read.From == name)
+                    .Select(read => $"ProjectId in dbo.{read.To}(ProjectId: PersonId = {{person_id}})").ToList();
+                if (terms.Count > 0)
+                    t.WithMetadata(MetadataKeys.Policy.WriteScope, "PersonId = {person_id} | " + string.Join(" | ", terms));
+            });
+            fixture.WithMultiLink("Projects", "Id", name, "ProjectId");
+        }
+        foreach (var (from, to) in Pairs(fk))
+            fixture.WithSingleLink(from, "OtherId", to, "Id");
+        var root = Node(("Name", "new"));
+        foreach (var name in names)
+            root[name] = new List<object?> { Node(("PersonId", 1)) };
+
+        var ops = new SaveTreeBuilder().BuildOperations(fixture.Build().GetTableFromDbName("Projects"), root);
+
+        ops.Select(op => op.Table.DbName).Should().Equal(("Projects," + expected).Split(','));
+    }
+
+    private static IDbModel ScopedModel(string memberTable, bool feesFirst, string? membersScope)
+    {
+        var fixture = DbModelTestFixture.Create()
+            .WithTable("Projects", t => t.WithPrimaryKey("Id").WithColumn("Name", "nvarchar"))
+            .WithTable("Fees", t => t.WithSchema("dbo").WithPrimaryKey("Id").WithColumn("ProjectId", "int").WithColumn("CreatedBy", "int")
+                .WithMetadata(MetadataKeys.Policy.WriteScope, $"ProjectId in {memberTable}(ProjectId: PersonId = {{person_id}})"))
+            .WithTable("Members", t =>
+            {
+                t.WithSchema("dbo").WithPrimaryKey("Id").WithColumn("ProjectId", "int").WithColumn("PersonId", "int");
+                if (membersScope is not null)
+                    t.WithMetadata(MetadataKeys.Policy.WriteScope, membersScope);
+            });
+        foreach (var child in feesFirst ? new[] { "Fees", "Members" } : new[] { "Members", "Fees" })
+            fixture.WithMultiLink("Projects", "Id", child, "ProjectId");
+        return fixture.Build();
+    }
+
+    private static IEnumerable<string> InsertedTables(IDbModel model)
+        => new SaveTreeBuilder().BuildOperations(model.GetTableFromDbName("Projects"),
+                Node(("Name", "new"),
+                    ("Fees", new List<object?> { Node(("CreatedBy", 1)), Node(("CreatedBy", 1)) }),
+                    ("Members", new List<object?> { Node(("PersonId", 1)) })))
+            .Select(op => op.Table.DbName);
 }

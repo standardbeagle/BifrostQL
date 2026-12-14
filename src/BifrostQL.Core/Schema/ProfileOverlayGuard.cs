@@ -39,7 +39,8 @@ public static class ProfileOverlayGuard
         .Concat(ConstantsOf(typeof(MetadataKeys.Policy)))
         .Concat(ConstantsOf(typeof(MetadataKeys.SoftDelete)))
         // The refusal's wording, not a rule: a profile may word it its own way.
-        .Where(key => !string.Equals(key, MetadataKeys.Policy.WriteRequiresMessage, StringComparison.OrdinalIgnoreCase))
+        .Where(key => !string.Equals(key, MetadataKeys.Policy.WriteRequiresMessage, StringComparison.OrdinalIgnoreCase)
+                      && !string.Equals(key, MetadataKeys.Policy.WriteScopeMessage, StringComparison.OrdinalIgnoreCase))
         .Distinct(StringComparer.OrdinalIgnoreCase)
         .ToArray();
 

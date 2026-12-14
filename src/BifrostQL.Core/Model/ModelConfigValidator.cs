@@ -1018,8 +1018,15 @@ namespace BifrostQL.Core.Model
             List<AutoFilterMapping> mappings;
             try
             {
-                mappings = AutoFilterTransformer.ParseAlternatives(raw, $"{table.TableSchema}.{table.DbName}")
-                    .SelectMany(alternative => alternative).ToList();
+                var alternatives = AutoFilterTransformer.ParseAlternatives(raw, $"{table.TableSchema}.{table.DbName}");
+                mappings = alternatives.SelectMany(alternative => alternative).ToList();
+                // An insert-only alternative says nothing about the parent the new row names: the
+                // write scope, checked in the write's transaction, is what judges that.
+                if (alternatives.Any(alternative => alternative.InsertOnly) && !Auth.WriteScope.AppliesTo(table))
+                    errors.Add(Problem(table, MetadataKeys.Security.AutoFilter, raw,
+                        $"an '{AutoFilterTransformer.InsertOnlyPrefix}' alternative admits a new row under any parent, so the table " +
+                        $"also needs a '{MetadataKeys.Policy.WriteScope}' that says which parents the caller may write under, such as " +
+                        "'policy-write-scope: project_id in public.project_people(project_id: person_id = {person_id}, manages)'"));
             }
             catch (Exception ex)
             {
@@ -1174,6 +1181,19 @@ namespace BifrostQL.Core.Model
                 else if (string.IsNullOrWhiteSpace(raw))
                     errors.Add(Problem(table, MetadataKeys.Policy.WriteScopeExempt, exempt,
                         "policy-write-scope-exempt has no policy-write-scope on the table to exempt from"));
+            }
+
+            // The sentence answers only a row-scope refusal, so one on a table with no row scope
+            // to refuse would never be said.
+            var message = table.GetMetadataValue(MetadataKeys.Policy.WriteScopeMessage);
+            if (message is not null)
+            {
+                if (string.IsNullOrWhiteSpace(message))
+                    errors.Add(Problem(table, MetadataKeys.Policy.WriteScopeMessage, message, "the sentence is empty"));
+                else if (string.IsNullOrWhiteSpace(raw)
+                         && string.IsNullOrWhiteSpace(table.GetMetadataValue(MetadataKeys.Security.AutoFilter)))
+                    errors.Add(Problem(table, MetadataKeys.Policy.WriteScopeMessage, message,
+                        $"the table has no '{MetadataKeys.Security.AutoFilter}' or '{MetadataKeys.Policy.WriteScope}' for the sentence to answer"));
             }
         }
 

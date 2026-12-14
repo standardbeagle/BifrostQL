@@ -25,6 +25,12 @@ namespace BifrostQL.Core.Modules;
 /// alternative, so a mis-provisioned identity is refused instead of silently narrowed. To grant
 /// nothing through one alternative, the identity carries an empty array for its claim.
 ///
+/// An alternative that opens with <c>insert-only</c> admits a new row and nothing else
+/// (<c>project_id:report_project_ids | insert-only created_by:person_id</c>): reads, updates and
+/// deletes use only the other alternatives, so a row the caller created under a parent the claims
+/// do not hold yet (one made earlier in the same save) can be written but not read back or changed
+/// through it. Its claims must still be present, like every other claim the value names.
+///
 /// Admin bypass via model metadata:
 ///   "BifrostQL:Metadata { auto-filter-bypass-role: admin }"
 ///
@@ -85,9 +91,14 @@ public sealed class AutoFilterTransformer : IFilterTransformer, IModuleNamed
 
         var fullTableName = $"{table.TableSchema}.{table.DbName}";
         // Every alternative is built before any is combined, so a missing claim in ANY of them
-        // throws: the fail-closed reading of an alternative whose identity is absent.
+        // throws: the fail-closed reading of an alternative whose identity is absent. An
+        // insert-only alternative is built for that check too, then left out: it scopes no read,
+        // update or delete.
         var alternatives = ParseAlternatives(mappingStr, fullTableName)
-            .Select(alternative => AllOf(model, table, userContext, alternative, fullTableName))
+            .Select(alternative => (alternative.InsertOnly, Filter: AllOf(model, table, userContext, alternative, fullTableName)))
+            .ToList()
+            .Where(built => !built.InsertOnly)
+            .Select(built => built.Filter)
             .ToList();
         return alternatives.Count == 1
             ? alternatives[0]
@@ -231,24 +242,46 @@ public sealed class AutoFilterTransformer : IFilterTransformer, IModuleNamed
         return false;
     }
 
+    /// <summary>The word that opens an alternative which admits inserts only.</summary>
+    internal const string InsertOnlyPrefix = "insert-only";
+
     /// <summary>
     /// Parses an <c>auto-filter</c> value into its alternatives (separated by <c>|</c>, ORed),
-    /// each a list of <c>column:claim</c> mappings (separated by <c>,</c>, ANDed). The one parser:
-    /// the read filter, the write guard, the model-load validator and the claim-key collector
-    /// all call it. An empty alternative (<c>a:x |</c>) or mapping is refused.
+    /// each a list of <c>column:claim</c> mappings (separated by <c>,</c>, ANDed), optionally
+    /// opened by <c>insert-only</c>. The one parser: the read filter, the write guard, the
+    /// model-load validator and the claim-key collector all call it. An empty alternative
+    /// (<c>a:x |</c>) or mapping is refused, and so is a value whose every alternative is
+    /// insert-only (it would scope reads to nothing it says).
     /// </summary>
-    internal static List<List<AutoFilterMapping>> ParseAlternatives(string value, string fullTableName)
+    internal static List<AutoFilterAlternative> ParseAlternatives(string value, string fullTableName)
     {
-        var alternatives = new List<List<AutoFilterMapping>>();
+        var alternatives = new List<AutoFilterAlternative>();
         foreach (var alternative in value.Split('|', StringSplitOptions.TrimEntries))
         {
             if (alternative.Length == 0)
                 throw new BifrostExecutionError(
                     $"Invalid auto-filter '{value}' on table '{fullTableName}': an alternative between '|' separators is empty.");
-            alternatives.Add(ParseMappings(alternative, fullTableName));
+            var insertOnly = StartsWithInsertOnly(alternative);
+            var mappings = insertOnly ? alternative[InsertOnlyPrefix.Length..].Trim() : alternative;
+            if (mappings.Length == 0)
+                throw new BifrostExecutionError(
+                    $"Invalid auto-filter '{value}' on table '{fullTableName}': '{InsertOnlyPrefix}' names no mapping.");
+            var parsed = new AutoFilterAlternative { InsertOnly = insertOnly };
+            parsed.AddRange(ParseMappings(mappings, fullTableName));
+            alternatives.Add(parsed);
         }
+        if (alternatives.All(alternative => alternative.InsertOnly))
+            throw new BifrostExecutionError(
+                $"Invalid auto-filter '{value}' on table '{fullTableName}': every alternative is '{InsertOnlyPrefix}', " +
+                "so nothing scopes reads, updates and deletes; add an alternative without it.");
         return alternatives;
     }
+
+    // "insert-only" followed by whitespace, any case. A column named insert_only (an underscore)
+    // never matches, and "insert-only:claim" is not a mapping (a column name has no '-').
+    private static bool StartsWithInsertOnly(string alternative)
+        => alternative.StartsWith(InsertOnlyPrefix, StringComparison.OrdinalIgnoreCase)
+           && (alternative.Length == InsertOnlyPrefix.Length || char.IsWhiteSpace(alternative[InsertOnlyPrefix.Length]));
 
     private static List<AutoFilterMapping> ParseMappings(string mappingStr, string fullTableName)
     {
@@ -305,3 +338,12 @@ public sealed class AutoFilterTransformer : IFilterTransformer, IModuleNamed
 }
 
 internal readonly record struct AutoFilterMapping(string Column, string Claim);
+
+/// <summary>
+/// One <c>|</c>-separated alternative of an <c>auto-filter</c>: its ANDed mappings, and whether
+/// it admits inserts only (<c>insert-only</c>), in which case no read, update or delete uses it.
+/// </summary>
+internal sealed class AutoFilterAlternative : List<AutoFilterMapping>
+{
+    public bool InsertOnly { get; init; }
+}

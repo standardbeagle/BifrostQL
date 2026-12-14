@@ -43,6 +43,18 @@ internal static class WriteScope
     /// <summary>The refusal every out-of-scope write gets. Names no table, column or key.</summary>
     public const string DeniedMessage = "The write is outside the caller's write scope.";
 
+    /// <summary>
+    /// The sentence a write refused for being outside the row scope of <paramref name="table"/>
+    /// answers: the table's <c>write-scope-message</c>, else <paramref name="fallback"/> (the
+    /// refusing guard's own sentence). The one reader of the key: the <c>auto-filter</c> write guard
+    /// and the write scope both ask it.
+    /// </summary>
+    public static string RefusalFor(IDbTable table, string fallback)
+    {
+        var message = table.GetMetadataValue(MetadataKeys.Policy.WriteScopeMessage)?.Trim();
+        return string.IsNullOrEmpty(message) ? fallback : message;
+    }
+
     /// <summary>The refusal for a write-scope key the caller's user context does not hold.</summary>
     public const string MissingContextMessage =
         "Write-scope authorization context is required but was not provided.";
@@ -192,6 +204,28 @@ internal static class WriteScope
         {
             // Model load refuses such a table; there is no key to protect.
             return Array.Empty<string>();
+        }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="table"/>'s write scope reads <paramref name="other"/> as a
+    /// membership table, so rows of <paramref name="other"/> must be written first. A table that
+    /// reads itself needs no order.
+    /// </summary>
+    public static bool ReadsMembershipFrom(IDbTable table, IDbTable other)
+    {
+        if (!AppliesTo(table) || ReferenceEquals(table, other))
+            return false;
+        try
+        {
+            return Parse(table.GetMetadataValue(MetadataKeys.Policy.WriteScope)).Any(term =>
+                string.Equals(term.MemberTable, other.DbName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(term.MemberTable, $"{other.TableSchema}.{other.DbName}", StringComparison.OrdinalIgnoreCase));
+        }
+        catch (InvalidOperationException)
+        {
+            // Model load refuses such a table, and the write scope itself refuses the write.
+            return false;
         }
     }
 

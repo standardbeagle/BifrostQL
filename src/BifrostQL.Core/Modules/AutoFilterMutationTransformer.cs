@@ -30,6 +30,9 @@ namespace BifrostQL.Core.Modules;
 ///            matches no row.
 ///   DELETE — ANDs the read predicate (the OR of the alternatives) onto the WHERE clause.
 ///
+/// An <c>insert-only</c> alternative counts for an INSERT only; UPDATE and DELETE are judged by
+/// the other alternatives, exactly as reads are.
+///
 /// The model's <c>auto-filter-bypass-role</c> skips it, exactly as it skips the read filter.
 /// A missing or null claim fails closed with an access denial. An empty array claim scopes the
 /// caller to no values: UPDATE and DELETE reach no rows, and an INSERT is refused (no value is
@@ -52,7 +55,7 @@ public sealed class AutoFilterMutationTransformer : IMutationTransformer, IModul
         return !AutoFilterTransformer.HasBypassRole(context.Model, context.UserContext);
     }
 
-    public ValueTask<MutationTransformResult> TransformAsync(
+    public async ValueTask<MutationTransformResult> TransformAsync(
         IDbTable table, MutationType mutationType, Dictionary<string, object?> data, MutationTransformContext context)
     {
         var fullTableName = $"{table.TableSchema}.{table.DbName}";
@@ -66,11 +69,16 @@ public sealed class AutoFilterMutationTransformer : IMutationTransformer, IModul
             return Result(mutationType, data, filter);
 
         var shaped = new Dictionary<string, object?>(data, StringComparer.OrdinalIgnoreCase);
-        var insertHolds = false;
+        AutoFilterAlternative? admittedBy = null;
         var anyMappedColumnWritten = false;
         var afterWrite = new List<TableFilter>();
         var afterWriteUnconditional = false;
-        foreach (var alternative in alternatives)
+        // An insert-only alternative admits a new row and nothing else: an update is judged by
+        // the others alone, as the read predicate is.
+        var scoping = mutationType == MutationType.Insert
+            ? alternatives
+            : alternatives.Where(alternative => !alternative.InsertOnly).ToList();
+        foreach (var alternative in scoping)
         {
             // An alternative is viable when every column it maps that the write sets is inside
             // the claim; its unwritten mappings are what the row must still meet.
@@ -108,8 +116,10 @@ public sealed class AutoFilterMutationTransformer : IMutationTransformer, IModul
                 {
                     foreach (var (column, value) in fills)
                         shaped[column] = value;
-                    insertHolds = true;
-                    break;
+                    admittedBy = alternative;
+                    // A plain alternative decides; an insert-only one only when no other holds.
+                    if (!alternative.InsertOnly)
+                        break;
                 }
                 continue;
             }
@@ -121,22 +131,50 @@ public sealed class AutoFilterMutationTransformer : IMutationTransformer, IModul
         }
 
         if (mutationType == MutationType.Insert)
-            return insertHolds ? Result(mutationType, shaped, null) : Denied(mutationType, data);
+            return admittedBy is not null && !(admittedBy.InsertOnly && await OutOfWriteScopeAsync(table, shaped, context))
+                ? Result(mutationType, shaped, null)
+                : Denied(table, mutationType, data);
 
         // Update: refused when no alternative admits the SET.
         if (!afterWriteUnconditional && afterWrite.Count == 0)
-            return Denied(mutationType, data);
+            return Denied(table, mutationType, data);
 
         // The read predicate already holds the row's unwritten columns in scope when there is one
         // alternative, or when the SET touches no mapped column; otherwise the row must also meet
         // a viable alternative after the write.
-        if (alternatives.Count == 1 || !anyMappedColumnWritten || afterWriteUnconditional)
+        if (scoping.Count == 1 || !anyMappedColumnWritten || afterWriteUnconditional)
             return Result(mutationType, data, filter);
         var after = afterWrite.Count == 1
             ? afterWrite[0]
             : new TableFilter { Or = afterWrite, FilterType = FilterType.Or };
         return Result(mutationType, data, TableFilter.CombineAnd(filter!, after));
     }
+
+    // A row only an insert-only alternative admits names a parent the claims do not hold. Its
+    // policy-write-scope judges it here, before the tenant foreign-key check and the INSERT: those
+    // answer an existing parent and a missing one differently, and a caller with no right to
+    // either must not learn which it named. A scoped column the caller left out is NULL and
+    // matches no term, so leaving one out does not skip this; only a column the server or the
+    // database still fills leaves the row to the check after the INSERT, which always runs.
+    private static async ValueTask<bool> OutOfWriteScopeAsync(
+        IDbTable table, IReadOnlyDictionary<string, object?> data, MutationTransformContext context)
+    {
+        // No connection or dialect: the write scope itself refuses the write, at the chain's end.
+        if (context.Connection is null || context.Dialect is null || !Auth.WriteScope.Binds(table, context.UserContext)
+            || Auth.WriteScope.Resolve(context.Model, table).Any(term =>
+                !data.ContainsKey(term.Column.DbName) && IsFilledLater(table, term.Column)))
+            return false;
+        var scope = await WriteScopeGuard.EvaluateAsync(table, MutationType.Insert, data, null, context);
+        return !await scope.InsertCheck!.ProposedRowInScopeAsync(data);
+    }
+
+    // Whether an insert that omits the column may still store a value in it: the database's own
+    // (default, identity, computed), an audit or host stamp, or the pinned tenant. A trigger's is
+    // not known here.
+    private static bool IsFilledLater(IDbTable table, ColumnDto column)
+        => column.HasDefault || column.IsIdentity || column.IsComputed
+           || MetadataKeys.AutoPopulate.IsServerStamped(column.GetMetadataValue(MetadataKeys.AutoPopulate.Marker))
+           || string.Equals(table.GetMetadataValue(MetadataKeys.Security.TenantFilter)?.Trim(), column.DbName, StringComparison.OrdinalIgnoreCase);
 
     // Claims are coerced to the column's type, but a written value may still arrive as text or
     // another numeric type; compare their text, as the tenant guard compares a captured tenant.
@@ -147,21 +185,23 @@ public sealed class AutoFilterMutationTransformer : IMutationTransformer, IModul
                Convert.ToString(written, System.Globalization.CultureInfo.InvariantCulture),
                StringComparison.OrdinalIgnoreCase);
 
-    private static ValueTask<MutationTransformResult> Result(
+    private static MutationTransformResult Result(
         MutationType mutationType, Dictionary<string, object?> data, TableFilter? filter)
-        => ValueTask.FromResult(new MutationTransformResult
+        => new()
         {
             MutationType = mutationType,
             Data = data,
             AdditionalFilter = filter,
-        });
+        };
 
-    private static ValueTask<MutationTransformResult> Denied(MutationType mutationType, Dictionary<string, object?> data)
-        => ValueTask.FromResult(new MutationTransformResult
+    // The table's write-scope-message when it has one: the refusal is the row scope's alone.
+    private static MutationTransformResult Denied(
+        IDbTable table, MutationType mutationType, Dictionary<string, object?> data)
+        => new()
         {
             MutationType = mutationType,
             Data = data,
-            Errors = new[] { OutOfScopeMessage },
+            Errors = new[] { Auth.WriteScope.RefusalFor(table, OutOfScopeMessage) },
             ErrorCode = BifrostExecutionError.AccessDeniedCode,
-        });
+        };
 }

@@ -161,6 +161,10 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                 catch { /* the per-row path will surface a broken transaction */ }
                 try { await cleanup(); }
                 catch { /* best effort: the temp tables die with the connection */ }
+                // The database ended a deadlock victim's transaction (MySQL and SQL Server roll all of
+                // it back), so the per-row path must not carry on over it.
+                if (BifrostExecutionError.IsDeadlockVictim(ex))
+                    throw;
                 throw new BulkBatchStagingException($"Bulk batch staging failed for '{tableRef}'.", ex);
             }
         }

@@ -417,7 +417,11 @@ namespace BifrostQL.Core.Model
             /// (<c>person_id:visible_person_ids | project_id:managed_project_ids</c>). Reads see only
             /// rows that satisfy an alternative; inserts, updates and deletes are held to the same
             /// scope. A missing or null claim in any alternative refuses the request; an empty array
-            /// claim matches nothing.
+            /// claim matches nothing. An alternative opened by <c>insert-only</c>
+            /// (<c>project_id:report_project_ids | insert-only created_by:person_id</c>) admits an
+            /// insert and nothing else: reads, updates and deletes use the other alternatives. It
+            /// needs a <see cref="Policy.WriteScope"/> on the table, which judges the parent the new row
+            /// names; model load refuses it without one.
             /// <para>Parsed by <c>AutoFilterTransformer.ParseAlternatives</c> (model load, reads,
             /// writes and claim-key collection).</para>
             /// </summary>
@@ -700,6 +704,21 @@ namespace BifrostQL.Core.Model
             /// holders bypass <see cref="WriteScope"/> on that table, like the model admin role.
             /// </summary>
             public const string WriteScopeExempt = "policy-write-scope-exempt";
+
+            /// <summary>
+            /// Table-level sentence a caller is told when a write is refused only because the row is
+            /// outside their <c>auto-filter</c> or <see cref="WriteScope"/> on that table, in place of
+            /// "The write is outside the caller's auto-filter scope." and "The write is outside the
+            /// caller's write scope.". The code stays <c>ACCESS_DENIED</c> and nothing is written. Say
+            /// whose rows the caller may write and what to do otherwise. Every other refusal (a policy
+            /// action, a column grant, <c>policy-self-deny</c>, a claim missing from the caller's
+            /// context) keeps its own sentence, and which writes are refused does not change. Wrap a
+            /// sentence that holds a <c>;</c> in backticks. Example:
+            ///   "public.expenses { write-scope-message: `You can't change this expense. You can change your own expenses; ask an Administrator for anyone else's.` }"
+            /// <para>Model load refuses an empty sentence and one on a table with neither
+            /// <c>auto-filter</c> nor <see cref="WriteScope"/>.</para>
+            /// </summary>
+            public const string WriteScopeMessage = "write-scope-message";
 
             /// <summary>
             /// Model-level (<c>:root</c>) comma-separated list of grant names (roles or

@@ -469,8 +469,9 @@ namespace BifrostQL.Core.Model
             /// object's own columns can be selected: no joins, aggregates, writes or other objects.
             /// No tenant filter, auto-filter or policy applies to such a read, so model load refuses
             /// the key on an object that carries <c>tenant-filter</c> or <c>auto-filter</c> and on a
-            /// column that is not a string. A signed-in caller reads the object only through its
-            /// policy lines, and an object with none is refused to every signed-in caller.
+            /// column that is not a string. A signed-in caller reads the object only through a
+            /// <c>policy-actions</c> of its own that lists <c>read</c>; an object without one is
+            /// refused to every signed-in caller, the admin role included.
             /// <para>Parsed by <c>LinkRead.ColumnFor</c> (model load and every read); enforced in
             /// <c>FilterTransformersWrap.GetCombinedFilter</c>, the read funnel every surface shares.</para>
             /// </summary>

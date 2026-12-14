@@ -243,9 +243,135 @@ public sealed class LinkReadTests
         var model = Model(t => t.WithMetadata(MetadataKeys.Security.LinkRead, "token")
             .WithMetadata(MetadataKeys.Policy.Actions, "read[staff]"));
         var table = model.GetTableFromDbName("invoice_link");
+        var staff = new Dictionary<string, object?> { ["user_id"] = "u1", ["roles"] = new[] { "staff" } };
 
-        LinkRead.TryScope(table, Context(model, new Dictionary<string, object?> { ["user_id"] = "u1" }, null), out _)
-            .Should().BeFalse("the policy transformer decides");
+        LinkRead.TryScope(table, Context(model, staff, null), out _)
+            .Should().BeFalse("the ordinary transformers scope the rows the policy lets it read");
+    }
+
+    [Fact]
+    public void SignedInCaller_WithoutTheGrantItsPolicyLinesName_IsRefused_EvenWithNoPolicyModule()
+    {
+        // Decided at the funnel, so a profile that composes no policy transformer still refuses.
+        var model = Model(t => t.WithMetadata(MetadataKeys.Security.LinkRead, "token")
+            .WithMetadata(MetadataKeys.Policy.Actions, "read[staff]"));
+        var table = model.GetTableFromDbName("invoice_link");
+        var filter = Filter(table, new Dictionary<string, object?> { ["token"] = Op("_eq", Token) });
+        var wrap = new FilterTransformersWrap { Transformers = Array.Empty<IFilterTransformer>() };
+
+        var act = () => wrap.GetCombinedFilter(table, Context(model, new Dictionary<string, object?> { ["user_id"] = "u1" }, filter));
+
+        act.Should().Throw<BifrostExecutionError>().Which.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
+    }
+
+    // X-26: the admin role read every account's link rows when the object carried no read line
+    // of its own, because the empty-actions admin bypass let it through (`policy-default: deny`
+    // forces an empty-actions policy on every table). A link object never takes that bypass.
+    [Theory]
+    [InlineData("no lines, default allow", null, null)]
+    [InlineData("no lines, default deny", "deny", null)]
+    [InlineData("a column deny but no actions", null, "number")]
+    [InlineData("a column deny but no actions, default deny", "deny", "number")]
+    public void AdminCaller_IsRefusedALinkObject_ItsOwnLinesDoNotOpen(string because, string? policyDefault, string? readDeny)
+    {
+        var model = Model(t =>
+        {
+            t.WithMetadata(MetadataKeys.Security.LinkRead, "token").WithMetadata(MetadataKeys.Policy.AdminRole, "admin");
+            if (policyDefault is not null) t.WithMetadata(MetadataKeys.Policy.Default, policyDefault);
+            if (readDeny is not null) t.WithMetadata(MetadataKeys.Policy.ReadDeny, readDeny);
+        });
+        var table = model.GetTableFromDbName("invoice_link");
+        var admin = new Dictionary<string, object?> { ["user_id"] = "u1", ["roles"] = new[] { "admin" } };
+        var filter = Filter(table, new Dictionary<string, object?> { ["token"] = Op("_eq", Token) });
+
+        var act = () => LinkRead.TryScope(table, Context(model, admin, filter), out _);
+
+        act.Should().Throw<BifrostExecutionError>(because).Which.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
+        var policy = PolicyConfigCollector.FromTable(table);
+        foreach (var action in Enum.GetValues<PolicyAction>())
+            new PolicyEvaluator().CanAct(policy, action, PolicyIdentity.FromUserContext(admin)).Allowed
+                .Should().BeFalse($"{because}: {action} is closed on every surface that asks the evaluator");
+    }
+
+    [Fact]
+    public void AdminCaller_ReadsALinkObject_WhoseOwnLinesListRead()
+    {
+        var model = Model(t => t.WithMetadata(MetadataKeys.Security.LinkRead, "token")
+            .WithMetadata(MetadataKeys.Policy.AdminRole, "admin")
+            .WithMetadata(MetadataKeys.Policy.Default, "deny")
+            .WithMetadata(MetadataKeys.Policy.Actions, "read[staff]"));
+        var table = model.GetTableFromDbName("invoice_link");
+        var admin = new Dictionary<string, object?> { ["user_id"] = "u1", ["roles"] = new[] { "admin" } };
+
+        LinkRead.TryScope(table, Context(model, admin, null), out _).Should().BeFalse("its own line opens read, and the admin bypass covers the grant");
+    }
+
+    // A Core-only host may compose a write chain without the policy transformer; a link object
+    // is still closed to a write its own lines do not open (the read funnel's twin).
+    [Theory]
+    [InlineData(MutationType.Update)]
+    [InlineData(MutationType.Insert)]
+    [InlineData(MutationType.Delete)]
+    public async Task AWrite_ToALinkObject_IsRefused_WhenTheChainHasNoPolicyTransformer(MutationType mutationType)
+    {
+        var model = Model(t => t.WithMetadata(MetadataKeys.Security.LinkRead, "token")
+            .WithMetadata(MetadataKeys.Policy.AdminRole, "admin"));
+        var table = model.GetTableFromDbName("invoice_link");
+        var wrap = new MutationTransformersWrap { Transformers = Array.Empty<IMutationTransformer>() };
+        var context = new MutationTransformContext
+        {
+            Model = model,
+            UserContext = new Dictionary<string, object?> { ["user_id"] = "u1", ["roles"] = new[] { "admin" } },
+        };
+
+        var result = await wrap.TransformAsync(table, mutationType,
+            new Dictionary<string, object?> { ["id"] = 1, ["number"] = "INV-9" }, context);
+
+        result.Errors.Should().NotBeEmpty();
+        result.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
+    }
+
+    [Fact]
+    public async Task AWrite_ToALinkObject_ItsOwnLinesOpen_PassesAnEmptyChain()
+    {
+        var model = Model(t => t.WithMetadata(MetadataKeys.Security.LinkRead, "token")
+            .WithMetadata(MetadataKeys.Policy.Actions, "read,update[staff]"));
+        var table = model.GetTableFromDbName("invoice_link");
+        var wrap = new MutationTransformersWrap { Transformers = Array.Empty<IMutationTransformer>() };
+        var context = new MutationTransformContext
+        {
+            Model = model,
+            UserContext = new Dictionary<string, object?> { ["user_id"] = "u1", ["roles"] = new[] { "staff" } },
+        };
+
+        var result = await wrap.TransformAsync(table, MutationType.Update,
+            new Dictionary<string, object?> { ["id"] = 1, ["number"] = "INV-9" }, context);
+
+        result.Errors.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AnOrdinaryTable_KeepsTheEmptyActionsAdminBypass()
+    {
+        var model = Model(t => t.WithMetadata(MetadataKeys.Policy.AdminRole, "admin")
+            .WithMetadata(MetadataKeys.Policy.Default, "deny"));
+        var table = model.GetTableFromDbName("invoice_link");
+        var admin = PolicyIdentity.FromUserContext(new Dictionary<string, object?> { ["user_id"] = "u1", ["roles"] = new[] { "admin" } });
+
+        new PolicyEvaluator().CanAct(PolicyConfigCollector.FromTable(table), PolicyAction.Read, admin).Allowed.Should().BeTrue();
+    }
+
+    [Fact]
+    public void LinkCaller_StillReadsByItsToken_UnderDenyByDefault()
+    {
+        var model = Model(t => t.WithMetadata(MetadataKeys.Security.LinkRead, "token")
+            .WithMetadata(MetadataKeys.Policy.AdminRole, "admin")
+            .WithMetadata(MetadataKeys.Policy.Default, "deny"));
+        var table = model.GetTableFromDbName("invoice_link");
+        var filter = Filter(table, new Dictionary<string, object?> { ["token"] = Op("_eq", Token) });
+
+        LinkRead.TryScope(table, Context(model, LinkCaller(), filter), out var scope).Should().BeTrue();
+        scope!.ColumnName.Should().Be("token");
     }
 
     [Fact]

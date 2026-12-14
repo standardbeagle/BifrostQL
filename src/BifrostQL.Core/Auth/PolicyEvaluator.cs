@@ -50,7 +50,8 @@ public sealed class PolicyEvaluator
     /// admins too — the allow-list is a product surface. An empty-actions
     /// policy (deny columns only, or <c>policy-default: deny</c>) keeps the
     /// historical admin behavior so the mutation transformer's admin probe
-    /// keeps working. The engine identity passes an unlisted action, so an
+    /// keeps working, except on a link object (<see cref="TablePolicy.IsLinkObject"/>),
+    /// where an unlisted action is refused to admins too. The engine identity passes an unlisted action, so an
     /// <c>audit_log { policy-actions: read }</c> table still records the engine's
     /// audit rows. For a listed action, an admin always passes; a non-admin
     /// passes when the action's grant set is empty (unconditional) or the
@@ -74,7 +75,9 @@ public sealed class PolicyEvaluator
             // workflow audit rows) still pass: `policy-actions: read` on audit_log
             // keeps clients from writing audit rows, not the engine. The engine
             // identity comes only from the internal EngineMarker, never a claim.
-            return (isAdmin && policy.AllowedActions.Count == 0) || identity.IsEngine
+            // A link object never takes that bypass (X-26): its rows are every account's
+            // links, so only an action its own policy-actions lists opens it.
+            return (isAdmin && policy.AllowedActions.Count == 0 && !policy.IsLinkObject) || identity.IsEngine
                 ? PolicyDecision.Allow
                 : PolicyDecision.Deny;
         }

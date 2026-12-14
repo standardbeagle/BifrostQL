@@ -123,7 +123,9 @@ to admins too, with the same generic denial. If admins should delete from
 `main.projects` above, declare the action: `delete[projects.manage,invoices.manage]` —
 the admin bypass then covers the bracket; do not rely on it for an unlisted action. The one carve-out is an empty-actions policy
 (column denies only, or `policy-default: deny` with no further metadata): there the
-historical admin bypass is unchanged, so the internal admin probes keep working.
+historical admin bypass is unchanged, so the internal admin probes keep working. A
+`link-read` object never takes it: with no actions of its own listed it is refused to every
+signed-in caller, admins included (see [Link reads](/BifrostQL/guides/link-reads/)).
 
 ## Scope rows to the caller
 

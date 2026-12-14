@@ -190,6 +190,20 @@ namespace BifrostQL.Core.Resolvers
         /// <summary><see cref="ErrorCode"/> set by <see cref="QueryError"/>: the query failed validation.</summary>
         public const string QueryErrorCode = "QUERY_ERROR";
 
+        /// <summary>
+        /// <see cref="ErrorCode"/> for a write the database chose as a deadlock victim
+        /// (<see cref="IsDeadlockVictim"/>): it rolled back whole, nothing of it was saved, and the
+        /// same write may be sent again once the caller has reloaded what it changes. The message
+        /// is <see cref="SaveConflictMessage"/>; the database's own text, which names relations, is
+        /// not forwarded. Every other refusal, a stale <c>concurrency-token</c> (<c>CONFLICT</c>)
+        /// or a state transition, keeps its own code.
+        /// </summary>
+        public const string SaveConflictCode = "SAVE_CONFLICT";
+
+        /// <summary>The message for <see cref="SaveConflictCode"/>.</summary>
+        public const string SaveConflictMessage =
+            "Another save conflicted with yours. Nothing was saved. Reload the document, review the changes and try again.";
+
         /// <summary>Message for a <see cref="StatementTimeoutCode"/> error.</summary>
         public const string StatementTimeoutMessage = "The database cancelled the statement at its time limit.";
         
@@ -480,6 +494,36 @@ namespace BifrostQL.Core.Resolvers
         }
 
         /// <summary>
+        /// True when the exception chain holds a driver error saying the database chose this
+        /// transaction as a deadlock victim and rolled it back. Read from the driver's code, never
+        /// its text: PostgreSQL SQLSTATE <c>40P01</c> <c>deadlock_detected</c>, SQL Server error
+        /// 1205, MySQL error 1213 <c>ER_LOCK_DEADLOCK</c>. A serialization failure (<c>40001</c>)
+        /// or a lock-wait timeout is not a deadlock and is not matched.
+        /// </summary>
+        public static bool IsDeadlockVictim(Exception? ex)
+        {
+            for (var current = ex; current != null; current = current.InnerException)
+            {
+                if (current is not DbException db)
+                    continue;
+                if (db.SqlState == DeadlockDetectedSqlState
+                    || db.Data[SqlServerErrorNumberKey] is SqlServerDeadlockVictimNumber
+                    || db.Data[MySqlServerErrorCodeKey] is MySqlDeadlockErrorCode)
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>PostgreSQL SQLSTATE <c>40P01</c> <c>deadlock_detected</c>.</summary>
+        private const string DeadlockDetectedSqlState = "40P01";
+
+        /// <summary>SQL Server error 1205: the transaction was chosen as the deadlock victim.</summary>
+        private const string SqlServerDeadlockVictimNumber = "1205";
+
+        /// <summary>MySQL error 1213 <c>ER_LOCK_DEADLOCK</c>.</summary>
+        private const int MySqlDeadlockErrorCode = 1213;
+
+        /// <summary>
         /// Wraps an exception raised while executing SQL for client return.
         /// Intentional <see cref="BifrostExecutionError"/>s (validation, tenant,
         /// policy) carry safe, authored messages and pass through unchanged.
@@ -555,6 +599,11 @@ namespace BifrostQL.Core.Resolvers
 
             if (IsPermissionDenied(ex))
                 return new BifrostExecutionError(PermissionDeniedMessage, ex) { ErrorCode = PermissionDeniedCode };
+
+            // A deadlock victim's transaction is already rolled back whole: the caller is told
+            // nothing was saved and to try again, never the database's text.
+            if (IsDeadlockVictim(ex))
+                return new BifrostExecutionError(SaveConflictMessage, ex) { ErrorCode = SaveConflictCode };
 
             if (IsStatementTimeout(ex))
                 return new BifrostExecutionError(StatementTimeoutMessage, ex) { ErrorCode = StatementTimeoutCode };
@@ -840,10 +889,12 @@ namespace BifrostQL.Core.Resolvers
         /// PostgreSQL's <c>RAISE ... USING CONSTRAINT</c> name becomes
         /// <see cref="ConstraintName"/>. Only a listed code is ever answered this way, so a
         /// driver or engine message reaches the client only when the model opts its code in.
+        /// A deadlock victim (<see cref="IsDeadlockVictim"/>) is never answered this way, listed or
+        /// not: it stays <see cref="SaveConflictCode"/>, and no batch replays its rows to name one.
         /// </summary>
         public static BifrostExecutionError? FromListedDatabaseError(Exception ex, IReadOnlyCollection<string> listedCodes)
         {
-            if (listedCodes.Count == 0)
+            if (listedCodes.Count == 0 || IsDeadlockVictim(ex))
                 return null;
             for (var current = ex; current != null; current = current.InnerException)
             {

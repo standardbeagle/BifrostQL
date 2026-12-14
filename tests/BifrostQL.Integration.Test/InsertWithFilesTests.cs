@@ -22,6 +22,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace BifrostQL.Integration.Test;
@@ -466,6 +467,7 @@ public sealed class InsertWithFilesTests
                     decided_at text NULL, reason text NULL);
                 CREATE TABLE __history (
                     id {key}, entity text NOT NULL, entity_id {json} NOT NULL, op text NOT NULL, actor text NULL,
+                    account_id text NULL,
                     changed_at {time} NOT NULL, before {json} NULL, after {json} NULL, changed_columns {json} NULL);
                 CREATE TABLE __outbox (
                     id {key}, aggregate text NOT NULL, op text NOT NULL, payload text NOT NULL, tenant text NULL,
@@ -484,6 +486,7 @@ public sealed class InsertWithFilesTests
             $":root {{ storage: `bucket:{bucket};provider:hooked-local;maxsize:5000`; user-audit-key: user_id; " +
             $"history-table: {schema}.__history; outbox-table: {schema}.__outbox; operation-id-store: {schema}.operation_ids; " +
             "mutation-forms: insert, update, delete }",
+            $"{schema}.operation_ids {{ visibility: hidden }}",
             $"{schema}.invoices {{ tenant-filter: account_id }}",
             $"{schema}.invoice_attachments {{ tenant-filter: account_id; policy-actions: read, create[accounting], delete[accounting]; " +
             "history: enabled; emit-events: insert; event-payload: changed; operation-id: optional }",
@@ -503,12 +506,14 @@ public sealed class InsertWithFilesTests
             for (var i = 0; i < metadata.Length; i++)
                 settings[$"Bifrost:Metadata:{i}"] = metadata[i];
             var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+            var logs = new CapturingLoggerProvider();
             _host = await new HostBuilder().ConfigureWebHost(web =>
             {
                 web.UseTestServer();
                 web.ConfigureServices(services =>
                 {
                     services.AddRouting();
+                    services.AddSingleton<ILoggerProvider>(logs);
                     services.AddBifrostQL(options => options
                         .BindConfiguration(config.GetSection("Bifrost"))
                         .BindConnectionString(connectionString)
@@ -531,6 +536,11 @@ public sealed class InsertWithFilesTests
                 });
             }).StartAsync();
             _client = _host.GetTestClient();
+            // A model refused at load answers every request with one fixed text; only the log names
+            // the problem, and a test that expects a refusal would otherwise pass on it.
+            var ready = await PostAsync("{ __typename }", null);
+            ready.RootElement.TryGetProperty("errors", out _).Should().BeFalse(
+                string.Join(Environment.NewLine, logs.Lines.Select(l => l.Message)));
         }
 
         public async Task<JsonDocument> PostAsync(string query, Caller? caller, object? variables = null, string? idempotencyKey = null)

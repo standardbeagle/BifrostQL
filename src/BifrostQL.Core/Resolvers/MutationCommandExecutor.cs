@@ -40,28 +40,46 @@ namespace BifrostQL.Core.Resolvers
             }
             catch (BifrostExecutionError)
             {
-                if (transaction != null)
-                    await transaction.RollbackAsync();
+                await RollbackAsync(transaction);
                 throw;
             }
             catch (OperationCanceledException)
             {
                 // Propagate request aborts as-is (after rolling back) so the pipeline
                 // can short-circuit; wrapping them would mask the cancellation.
-                if (transaction != null)
-                    await transaction.RollbackAsync();
+                await RollbackAsync(transaction);
                 throw;
             }
             catch (Exception ex)
             {
-                if (transaction != null)
-                    await transaction.RollbackAsync();
+                await RollbackAsync(transaction);
                 throw BifrostExecutionError.FromDatabaseException(ex);
             }
             finally
             {
                 if (transaction != null)
                     await transaction.DisposeAsync();
+            }
+        }
+
+        /// <summary>
+        /// Rolls the write's transaction back without masking the failure that ended it. A
+        /// database that already rolled the transaction back itself (SQL Server's deadlock victim,
+        /// 1205) leaves the driver's transaction completed, and its rollback throws; the original
+        /// error (<c>SAVE_CONFLICT</c>) is the answer, so that throw is dropped.
+        /// </summary>
+        private static async Task RollbackAsync(DbTransaction? transaction)
+        {
+            if (transaction == null)
+                return;
+            try
+            {
+                await transaction.RollbackAsync();
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or DbException)
+            {
+                BifrostErrorSink.Handled(nameof(MutationCommandExecutor),
+                    "Rolling back a failed write's transaction failed; the database had already ended it", ex);
             }
         }
 

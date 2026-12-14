@@ -150,6 +150,8 @@ namespace BifrostQL.Core.Model
             MetadataKeys.Policy.RowScopeExempt,
             MetadataKeys.Policy.WriteScope,
             MetadataKeys.Policy.WriteScopeExempt,
+            // The sentence an out-of-scope write is told (auto-filter or policy-write-scope).
+            MetadataKeys.Policy.WriteScopeMessage,
             MetadataKeys.Policy.SelfDeny,
             MetadataKeys.Policy.SelfColumn,
             // deny-mode is valid at table level (default for all denied columns)

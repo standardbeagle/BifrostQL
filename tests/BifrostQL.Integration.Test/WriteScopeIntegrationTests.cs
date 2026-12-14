@@ -777,6 +777,9 @@ public sealed class WriteScopeIntegrationTests
 
         public IServiceProvider Services => _host.Services;
 
+        /// <summary>The scratch database's connection string, for a test's own side connection.</summary>
+        public string ConnectionString => _connectionString;
+
         /// <summary>Every insert the mutation observers were told of: table and the row's name column.</summary>
         public IReadOnlyCollection<(string Table, string? Name)> Observed => _observer.Inserts;
 

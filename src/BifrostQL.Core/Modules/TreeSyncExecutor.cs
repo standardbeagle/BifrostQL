@@ -163,8 +163,14 @@ public sealed class TreeSyncExecutor
     /// </summary>
     internal const int MaxDeadlockVictimAttempts = 3;
 
-    // Reruns attempt while it fails as a deadlock victim (OperationIdExecution.IsDeadlock reads
-    // the driver code: SQL Server 1205, PostgreSQL 40P01, MySQL 40001), at most
+    /// <summary>The refusal of a tree that nests a row under one an approval gate held back.</summary>
+    internal const string UnwrittenParentMessage =
+        "This save adds a row under a record that needs approval first, so nothing was saved. " +
+        "Save that record on its own, and add the rows under it once it is approved.";
+
+    // Reruns attempt while it fails as a deadlock victim (BifrostExecutionError.IsDeadlockVictim
+    // reads the driver code: SQL Server 1205, PostgreSQL 40P01, MySQL 1213; a 40001 serialization
+    // failure is not one and runs once), at most
     // MaxDeadlockVictimAttempts runs in all. The last failure is rethrown as thrown.
     private static async Task<TreeRun> RetryDeadlockVictimAsync(
         Func<Task<TreeRun>> attempt, CancellationToken cancellationToken)
@@ -177,7 +183,7 @@ public sealed class TreeSyncExecutor
             }
             catch (Exception ex) when (run < MaxDeadlockVictimAttempts
                                        && !cancellationToken.IsCancellationRequested
-                                       && OperationId.OperationIdExecution.IsDeadlock(ex))
+                                       && BifrostExecutionError.IsDeadlockVictim(ex))
             {
                 BifrostErrorSink.Handled(nameof(TreeSyncExecutor),
                     $"Tree sync was chosen as a deadlock victim on run {run} of {MaxDeadlockVictimAttempts}; rerunning it", ex);
@@ -413,7 +419,7 @@ public sealed class TreeSyncExecutor
             cancellationToken.ThrowIfCancellationRequested();
             // Resolve FK links BEFORE transforming so audit / policy see the
             // final data (including the parent PK inserted by an earlier level).
-            ResolveForeignKeys(op, idsByTable, idsByInstance, insertsByInstance);
+            var parentWritten = ResolveForeignKeys(op, idsByTable, idsByInstance, insertsByInstance);
 
             var mutationType = MapMutationType(op.OperationType);
             var logicalMutationType = mutationType;
@@ -513,6 +519,12 @@ public sealed class TreeSyncExecutor
                     divertMessage = message;
                 }
             }
+
+            // A gated node under a diverted parent is queued beside it. An ungated one would be
+            // written now, under no parent: refuse it, and the whole tree (the queued parent too)
+            // rolls back.
+            if (!parentWritten && divertMessage is null)
+                throw new BifrostExecutionError(UnwrittenParentMessage);
 
             return new PreparedNode(op, mutationType, data, clientColumns, additionalFilter,
                 conflictOnNoRows, nodeState, hookContext, divertMessage, transformResult);
@@ -625,7 +637,10 @@ public sealed class TreeSyncExecutor
         _ => throw new ArgumentOutOfRangeException(nameof(type), type, "Unknown tree-sync operation type."),
     };
 
-    private static void ResolveForeignKeys(
+    // Fills the node's link columns from its parents. False when the parent it is nested under was
+    // never inserted: the node must not be written. Its link columns then hold only what the
+    // parent's own row gives (a key the caller chose), for a gated node queued beside that parent.
+    private static bool ResolveForeignKeys(
         TreeSyncOperation op,
         Dictionary<string, object?> idsByTable,
         Dictionary<string, object?> idsByInstance,
@@ -639,21 +654,48 @@ public sealed class TreeSyncExecutor
         var haveInstancePk = op.ParentInstanceId != null
             && idsByInstance.TryGetValue(op.ParentInstanceId, out instancePk);
 
+        TreeSyncOperation? parentOp = null;
+        if (op.ParentInstanceId != null)
+            insertsByInstance.TryGetValue(op.ParentInstanceId, out parentOp);
+
+        // The parent this node belongs under was not inserted (an approval gate diverted it).
+        // Never another parent's key, and never one the caller wrote into this node.
+        if (op.ParentInstanceId != null && !haveInstancePk)
+        {
+            foreach (var column in op.ForeignKeyAssignments.Keys)
+                op.Data.Remove(column);
+            foreach (var (childColumn, parentColumn) in op.ParentColumnAssignments)
+            {
+                if (parentOp != null && parentOp.Data.TryGetValue(parentColumn, out var value) && value != null)
+                    op.Data[childColumn] = value;
+                else
+                    op.Data.Remove(childColumn);
+            }
+            return false;
+        }
+
         foreach (var (fkColumn, parentGraphQlName) in op.ForeignKeyAssignments)
         {
+            // A key the parent's own row holds (one it shares with its parent, linked just before
+            // its insert) is the key: MySQL's LAST_INSERT_ID() reports only a generated one.
             if (haveInstancePk)
-                op.Data[fkColumn] = instancePk;
+                op.Data[fkColumn] = parentOp != null && KeyWritten(parentOp) is { } written ? written : instancePk;
             else if (idsByTable.TryGetValue(parentGraphQlName, out var parentId))
                 op.Data[fkColumn] = parentId;
         }
 
-        if (op.ParentColumnAssignments.Count > 0
-            && op.ParentInstanceId != null
-            && insertsByInstance.TryGetValue(op.ParentInstanceId, out var parentOp))
+        if (parentOp != null)
         {
             foreach (var (childColumn, parentColumn) in op.ParentColumnAssignments)
                 if (parentOp.Data.TryGetValue(parentColumn, out var value))
                     op.Data[childColumn] = value;
+        }
+        return true;
+
+        static object? KeyWritten(TreeSyncOperation parent)
+        {
+            var keys = parent.Table.KeyColumns.ToList();
+            return keys.Count == 1 && parent.Data.TryGetValue(keys[0].ColumnName, out var key) ? key : null;
         }
     }
 

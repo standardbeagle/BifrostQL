@@ -218,7 +218,7 @@ namespace BifrostQL.Core.Modules.OperationId
                         ErrorCode = BifrostExecutionError.ConflictCode,
                     };
                 }
-                catch (Exception ex) when (!deadlockRetried && IsDeadlock(ex))
+                catch (Exception ex) when (!deadlockRetried && BifrostExecutionError.IsDeadlockVictim(ex))
                 {
                     claimDeadlocked = true;
                     throw;
@@ -233,42 +233,6 @@ namespace BifrostQL.Core.Modules.OperationId
 
         /// <summary>The response name a field's record is keyed by: its alias, else its name.</summary>
         internal static string FieldOf(IBifrostFieldContext context) => context.FieldAlias ?? context.FieldName;
-
-        /// <summary>
-        /// Whether <paramref name="ex"/> (or an inner exception) is a driver error saying the
-        /// database chose this transaction as a deadlock victim. Read from the driver's code, never
-        /// its text, so an error that only mentions a deadlock is not retried: SqlState
-        /// <c>40001</c> (MySQL 1213) or <c>40P01</c> (PostgreSQL), and for SQL Server, which
-        /// reports no SqlState, error 1205 in <see cref="Exception.Data"/>. Read through
-        /// <see cref="DbException"/> because this assembly references no driver.
-        /// </summary>
-        internal static bool IsDeadlock(Exception ex)
-        {
-            for (var current = ex; current is not null; current = current.InnerException)
-            {
-                if (current is DbException { SqlState: SerializationFailureSqlState or DeadlockDetectedSqlState })
-                    return true;
-                if (current is DbException { SqlState: null } db
-                    && db.Data[SqlServerErrorNumberKey] is SqlServerDeadlockVictimNumber)
-                    return true;
-            }
-            return false;
-        }
-
-        /// <summary>SQLSTATE 40001, which MySQL reports for deadlock error 1213.</summary>
-        private const string SerializationFailureSqlState = "40001";
-
-        /// <summary>PostgreSQL SQLSTATE 40P01 <c>deadlock_detected</c>.</summary>
-        private const string DeadlockDetectedSqlState = "40P01";
-
-        /// <summary>
-        /// The <see cref="Exception.Data"/> key under which Microsoft.Data.SqlClient's
-        /// <c>SqlException</c> carries the server error number.
-        /// </summary>
-        private const string SqlServerErrorNumberKey = "HelpLink.EvtID";
-
-        /// <summary>SQL Server error 1205: the transaction was chosen as the deadlock victim.</summary>
-        private const string SqlServerDeadlockVictimNumber = "1205";
 
         /// <summary>
         /// Adds every module argument a field carries to a fingerprint's

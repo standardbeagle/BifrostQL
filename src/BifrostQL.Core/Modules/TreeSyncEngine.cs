@@ -1,3 +1,4 @@
+using BifrostQL.Core.Auth;
 using BifrostQL.Core.Utils;
 using System.Globalization;
 using BifrostQL.Core.Model;
@@ -220,21 +221,32 @@ public sealed class TreeSyncEngine
             // ((repo_id, child_sha) -> commits) wires each column from its parent column.
             foreach (var (childColumn, parentColumn) in LinkColumnPairs(parentLink))
             {
-                // A value the parent already has (an existing parent's key, or an inserted
-                // parent's explicit or already-wired column) is written now. Otherwise it
-                // waits for the parent's write: the parent's inserted single key by table
-                // name (the established path), or any other column read off the parent
-                // instance's row once that row's own links are resolved.
-                if (parentKnown != null && parentKnown.TryGetValue(parentColumn, out var known) && known != null)
-                    data[childColumn] = known;
+                // An existing parent's value is written now. Under a parent this tree inserts,
+                // every column waits for that parent's write, a key the caller gave it included:
+                // the insert may be diverted to an approval queue, and then this row must not be
+                // written (TreeSyncExecutor.ResolveForeignKeys). A value the parent's row holds
+                // is read off that instance's row once its own links are resolved; a generated
+                // single key is the one its insert returned. A value the caller wrote into a
+                // waiting column is dropped: the nesting says which parent the row has.
+                var isKnown = parentKnown != null && parentKnown.TryGetValue(parentColumn, out var value) && value != null;
+                if (isKnown && parentInstanceId == null)
+                    data[childColumn] = parentKnown![parentColumn];
+                else if (isKnown)
+                {
+                    data.Remove(childColumn);
+                    parentColumnAssignments[childColumn] = parentColumn;
+                    deferredParentInstanceId = parentInstanceId;
+                }
                 else if (parentKeys.Count == 1
                          && string.Equals(parentKeys[0].ColumnName, parentColumn, StringComparison.OrdinalIgnoreCase))
                 {
+                    data.Remove(childColumn);
                     fkAssignments[childColumn] = parentGraphQlName;
                     deferredParentInstanceId = parentInstanceId;
                 }
                 else if (parentInstanceId != null)
                 {
+                    data.Remove(childColumn);
                     parentColumnAssignments[childColumn] = parentColumn;
                     deferredParentInstanceId = parentInstanceId;
                 }
@@ -533,7 +545,9 @@ public sealed class TreeSyncEngine
     {
         var inserts = operations
             .Where(op => op.OperationType == TreeSyncOperationType.Insert)
-            .OrderBy(op => op.Depth)
+            .GroupBy(op => op.Depth)
+            .OrderBy(level => level.Key)
+            .SelectMany(MembershipFirst)
             .ToList();
 
         var updates = operations
@@ -551,5 +565,69 @@ public sealed class TreeSyncEngine
         ordered.AddRange(updates);
         ordered.AddRange(deletes);
         return ordered;
+    }
+
+    /// <summary>
+    /// The inserts of one depth, with the rows a <c>policy-write-scope</c> reads as membership
+    /// before the rows it judges: a save that creates a project, its manager row and its fees
+    /// writes the manager row first, whichever order the tables are in.
+    ///
+    /// <para>The tables are sorted topologically, ties in their original order. A foreign key
+    /// between two of them holds; a write-scope read that is part of a cycle (two scopes
+    /// that read each other, or a scope against a foreign key) is ignored, as the write may be
+    /// admitted without it. With no read left to honour, the order is exactly the one given.</para>
+    /// </summary>
+    private static IEnumerable<TreeSyncOperation> MembershipFirst(IEnumerable<TreeSyncOperation> level)
+    {
+        var inserts = level.ToList();
+        var tables = inserts.Select(op => op.Table).Distinct().ToList();
+        if (tables.Count < 2 || !tables.Any(WriteScope.AppliesTo))
+            return inserts;
+
+        // For each table, the tables to write before it.
+        var count = tables.Count;
+        var foreignKeys = Edges((table, other) => table.SingleLinks.Values.Any(link =>
+            link.RelationshipKind == TableLinkRelationshipKind.ForeignKey && IsSameTable(link.ParentTable, other)));
+        var reads = Edges(WriteScope.ReadsMembershipFrom);
+        var all = Enumerable.Range(0, count).Select(i => foreignKeys[i].Union(reads[i]).ToHashSet()).ToArray();
+        // Table i reading j closes a cycle when j itself waits, directly or not, for i.
+        var honoured = Enumerable.Range(0, count).Select(i => reads[i].Where(j => !Waits(all, j, i)).ToList()).ToArray();
+        if (honoured.All(edges => edges.Count == 0))
+            return inserts;
+        // No order satisfies foreign keys that form a cycle of their own; those tables tie.
+        for (var i = 0; i < count; i++)
+            honoured[i].AddRange(foreignKeys[i].Where(j => !Waits(foreignKeys, j, i)));
+
+        var order = new List<int>(count);
+        while (order.Count < count)
+            order.Add(Enumerable.Range(0, count).First(i => !order.Contains(i) && honoured[i].All(order.Contains)));
+        // A level no scope reorders keeps its rows interleaved as submitted.
+        return order.SequenceEqual(Enumerable.Range(0, count))
+            ? inserts
+            : inserts.OrderBy(op => order.IndexOf(tables.IndexOf(op.Table)));
+
+        HashSet<int>[] Edges(Func<IDbTable, IDbTable, bool> dependsOn)
+            => Enumerable.Range(0, count)
+                .Select(i => Enumerable.Range(0, count).Where(j => i != j && dependsOn(tables[i], tables[j])).ToHashSet())
+                .ToArray();
+
+        static bool Waits(HashSet<int>[] edges, int from, int target)
+        {
+            var seen = new HashSet<int> { from };
+            var pending = new Queue<int>(seen);
+            while (pending.TryDequeue(out var next))
+            {
+                if (next == target)
+                    return true;
+                foreach (var before in edges[next])
+                    if (seen.Add(before))
+                        pending.Enqueue(before);
+            }
+            return false;
+        }
+
+        static bool IsSameTable(IDbTable a, IDbTable b)
+            => string.Equals(a.DbName, b.DbName, StringComparison.OrdinalIgnoreCase)
+               && string.Equals(a.TableSchema, b.TableSchema, StringComparison.OrdinalIgnoreCase);
     }
 }

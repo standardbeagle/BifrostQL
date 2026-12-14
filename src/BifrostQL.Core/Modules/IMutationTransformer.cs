@@ -471,7 +471,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
             var outcome = await WriteScopeGuard.EvaluateAsync(table, mutationType, currentData, combinedFilter, context);
             if (outcome.Denied)
             {
-                errors = new[] { WriteScope.DeniedMessage };
+                errors = new[] { WriteScope.RefusalFor(table, WriteScope.DeniedMessage) };
                 errorCode = Resolvers.BifrostExecutionError.AccessDeniedCode;
             }
             else if (errors.Length == 0)

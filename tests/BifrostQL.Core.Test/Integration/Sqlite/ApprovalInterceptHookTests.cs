@@ -67,7 +67,7 @@ public sealed class ApprovalInterceptHookTests : IAsyncLifetime
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
 
-        foreach (var drop in new[] { "gated_posts", "ungated_blogs", "scoped_orders", "orders", "pending_changes", "posts", "blogs" })
+        foreach (var drop in new[] { "gated_posts", "ungated_posts", "ungated_blogs", "scoped_orders", "orders", "pending_changes", "posts", "blogs" })
             await Exec($"DROP TABLE IF EXISTS {drop}");
 
         await Exec(
@@ -101,6 +101,15 @@ public sealed class ApprovalInterceptHookTests : IAsyncLifetime
             CREATE TABLE posts (
                 id      INTEGER PRIMARY KEY,
                 blog_id INTEGER NOT NULL REFERENCES blogs(id),
+                title   TEXT NOT NULL
+            )
+            """);
+
+        await Exec(
+            """
+            CREATE TABLE ungated_posts (
+                id      INTEGER PRIMARY KEY,
+                blog_id INTEGER NULL REFERENCES blogs(id),
                 title   TEXT NOT NULL
             )
             """);
@@ -435,6 +444,101 @@ public sealed class ApprovalInterceptHookTests : IAsyncLifetime
         pending.Should().ContainSingle(p => p.Table == "main.gated_posts" && p.Op == "insert");
         Payload(pending.Single().Payload)["blog_id"].GetInt64().Should().BeGreaterThan(0,
             "the queued child retains the resolved FK of the committed ungated parent");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(", blog_id: 5")]
+    public async Task Save_OfAnUngatedChildUnderAGatedNewParent_IsRefusedWhole(string callerKey)
+    {
+        // The parent's insert goes to the queue, so the child has no parent to belong to. The key
+        // the caller wrote is not one either.
+        await Exec("INSERT INTO blogs (id, name) VALUES (5, 'existing')");
+
+        var result = await ExecuteGraphQlAsync(
+            $"mutation {{ blogs(save: {{ name: \"B\", ungated_posts: [{{ title: \"first\"{callerKey} }}] }}) }}");
+
+        result.Errors.Should().ContainSingle().Which.Message.Should().Be(TreeSyncExecutor.UnwrittenParentMessage);
+        (await CountAsync("ungated_posts", "1 = 1")).Should().Be(0, "no child row is committed");
+        (await PendingRowsAsync()).Should().BeEmpty("the tree rolls back whole, the queued parent included");
+    }
+
+    /// <summary>
+    /// The caller gives the new parent its key, free or already taken. Its insert is queued all the
+    /// same, so the child is not written under that key: not under a blog nobody approved, and not
+    /// under the one that already has the id.
+    /// </summary>
+    [Theory]
+    [InlineData("save: { _op: insert, id: 77, name: \"B\", ungated_posts: [{ title: \"first\" }] }")]
+    [InlineData("save: { _op: insert, id: 5, name: \"B\", ungated_posts: [{ title: \"first\" }] }")]
+    [InlineData("sync: { id: 77, name: \"B\", ungated_posts: [{ title: \"first\" }] }")]
+    public async Task AnUngatedChildUnderAGatedNewParentWithItsOwnKey_IsRefusedWhole(string write)
+    {
+        await Exec("INSERT INTO blogs (id, name) VALUES (5, 'existing')");
+
+        var result = await ExecuteGraphQlAsync($"mutation {{ blogs({write}) }}");
+
+        result.Errors.Should().ContainSingle().Which.Message.Should().Be(TreeSyncExecutor.UnwrittenParentMessage);
+        (await CountAsync("ungated_posts", "1 = 1")).Should().Be(0, "no child row is committed");
+        (await PendingRowsAsync()).Should().BeEmpty("the tree rolls back whole, the queued parent included");
+    }
+
+    [Fact]
+    public async Task AGatedChildUnderAGatedNewParentWithItsOwnKey_IsQueuedUnderThatKey()
+    {
+        var result = await ExecuteGraphQlAsync(
+            "mutation { blogs(save: { _op: insert, id: 77, name: \"B\", posts: [{ title: \"first\" }] }) }");
+
+        result.Errors.Should().ContainSingle().Which.Message.Should().Contain("pending approval");
+        var post = (await PendingRowsAsync()).Should().ContainSingle(p => p.Table == "main.posts").Which;
+        Payload(post.Payload)["blog_id"].GetInt64().Should().Be(77);
+    }
+
+    /// <summary>Control: no gate, so the child is written under the key the caller gave its parent.</summary>
+    [Fact]
+    public async Task AChildUnderAnUngatedNewParentWithItsOwnKey_IsWrittenUnderThatKey()
+    {
+        var result = await ExecuteGraphQlAsync(
+            "mutation { ungated_blogs(save: { _op: insert, id: 77, name: \"B\", gated_posts: [{ title: \"first\" }] }) }");
+
+        result.Errors.Should().ContainSingle().Which.Message.Should().Contain("pending approval");
+        (await CountAsync("ungated_blogs", "id = 77")).Should().Be(1);
+        Payload((await PendingRowsAsync()).Should().ContainSingle().Which.Payload)["blog_id"].GetInt64().Should().Be(77);
+    }
+
+    [Fact]
+    public async Task TreeSync_ChildOfAGatedParent_NeverTakesAnotherParentsKey()
+    {
+        // blogs 5 is written by the same tree, so its key is known by table name; the child belongs
+        // under the diverted insert, not under it. Manually built ops carry a forged key too.
+        await Exec("INSERT INTO blogs (id, name) VALUES (5, 'existing')");
+        var factory = new SqliteDbConnFactory(ConnString);
+        var blogs = _model.GetTableFromDbName("blogs");
+        var sibling = new TreeSyncOperation
+        {
+            Table = blogs, OperationType = TreeSyncOperationType.Update, Depth = 0,
+            Data = new Dictionary<string, object?> { ["id"] = 5, ["name"] = "renamed" },
+        };
+        var parent = new TreeSyncOperation
+        {
+            Table = blogs, OperationType = TreeSyncOperationType.Insert, Depth = 0,
+            Data = new Dictionary<string, object?> { ["name"] = "diverted" },
+        };
+        var child = new TreeSyncOperation
+        {
+            Table = _model.GetTableFromDbName("ungated_posts"), OperationType = TreeSyncOperationType.Insert, Depth = 1,
+            Data = new Dictionary<string, object?> { ["title"] = "orphan", ["blog_id"] = 5 },
+            ForeignKeyAssignments = new Dictionary<string, string> { ["blog_id"] = blogs.GraphQlName },
+            ParentInstanceId = parent.InstanceId,
+        };
+
+        var act = () => new TreeSyncExecutor(factory.Dialect).ExecuteAsync(
+            new[] { sibling, parent, child }, factory,
+            new MutationTransformersWrap { Transformers = Array.Empty<IMutationTransformer>() },
+            _model, new Dictionary<string, object?>(), BuildHookProvider());
+
+        (await act.Should().ThrowAsync<BifrostExecutionError>()).Which.Message.Should().Be(TreeSyncExecutor.UnwrittenParentMessage);
+        (await CountAsync("ungated_posts", "1 = 1")).Should().Be(0);
     }
 
     // ---- criterion 3: enqueued payload is the POST-transformer scoped intent ----

@@ -45,6 +45,11 @@ namespace BifrostQL.Server.Pgwire
             BifrostQL.Core.Resolvers.BifrostExecutionError b
                 when b.ErrorCode == BifrostQL.Core.Resolvers.QueryIntentExecutor.StaleModelCode
                 => (PgWireProtocol.SqlStateSerializationFailure, BifrostQL.Core.Resolvers.QueryIntentExecutor.StaleModelMessage),
+            // The database chose the write as a deadlock victim and rolled it back whole: Postgres's
+            // own retryable 40P01, with the core's fixed text (it names no relation; invariant 3).
+            BifrostQL.Core.Resolvers.BifrostExecutionError b
+                when b.ErrorCode == BifrostQL.Core.Resolvers.BifrostExecutionError.SaveConflictCode
+                => (PgWireProtocol.SqlStateDeadlockDetected, BifrostQL.Core.Resolvers.BifrostExecutionError.SaveConflictMessage),
             // The backing database refused the statement (a stale model naming a dropped column,
             // a failed cast in the database). A statement error, not a session error: XX000 made
             // Npgsql break the connection, though the server keeps the session usable.

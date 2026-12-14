@@ -135,6 +135,9 @@ namespace BifrostQL.Server.Pgwire
         /// </summary>
         public const string SqlStateSerializationFailure = "40001";
 
+        /// <summary>deadlock_detected: the write was a deadlock victim and rolled back whole; retryable.</summary>
+        public const string SqlStateDeadlockDetected = "40P01";
+
         /// <summary>
         /// fdw_error: the backing database refused the statement (an untagged
         /// <c>DATABASE_ERROR</c>). Postgres's own code for an error raised by a foreign data

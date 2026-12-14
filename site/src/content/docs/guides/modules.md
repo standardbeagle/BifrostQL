@@ -132,7 +132,7 @@ Use `auto-filter` when a read filter is not strictly a tenant ID, or when one ta
 
 | Key | Scope | Value syntax | Default | Failure on invalid value |
 |-----|-------|--------------|---------|--------------------------|
-| [`auto-filter`](/BifrostQL/reference/metadata-keys/#security) | table (`schema.table`) | Comma-separated `column:claim` pairs (`column` is a database column name; `claim` is a `UserContext` key), optionally in `\|`-separated alternatives | none (off) | Model load fails on malformed syntax, an empty alternative, or a column that does not exist |
+| [`auto-filter`](/BifrostQL/reference/metadata-keys/#security) | table (`schema.table`) | Comma-separated `column:claim` pairs (`column` is a database column name; `claim` is a `UserContext` key), optionally in `\|`-separated alternatives, any of them opened by `insert-only` | none (off) | Model load fails on malformed syntax, an empty alternative, or a column that does not exist |
 | [`auto-filter-bypass-role`](/BifrostQL/reference/metadata-keys/#security) | model (`:root`) | Role name matched case-insensitively against `UserContext["roles"]` | none (no bypass) | Blank value disables bypass |
 
 ```json
@@ -182,7 +182,50 @@ With alternatives, a write needs one alternative that holds:
 - An `UPDATE` that sets a mapped column is refused when no alternative admits the new values. Otherwise the row must still be in scope after the write: its `WHERE` also requires, for some alternative whose written columns are inside their claims, that the row's other mapped columns are inside theirs. An update that would move this row out of every alternative reaches no row.
 - `DELETE` uses the read predicate.
 
-A write outside the claim is refused with `extensions.code: "ACCESS_DENIED"` and `"The write is outside the caller's auto-filter scope."`
+A write outside the claim is refused with `extensions.code: "ACCESS_DENIED"` and `"The write is outside the caller's auto-filter scope."` A table's [`write-scope-message`](/BifrostQL/guides/authorization/#say-whose-rows-the-caller-may-write) replaces that sentence with one that says whose rows the caller may write.
+
+### Insert-only alternatives (`insert-only`)
+
+A claim built at sign-in cannot hold a row created later in the same request. When a `save` creates
+a project and its fees in one transaction, `project_id:report_project_ids` refuses each fee: the
+new project is not in `report_project_ids` yet. Open an alternative with `insert-only` to let such
+an insert past the claim, and let the table's
+[`policy-write-scope`](/BifrostQL/guides/authorization/#scope-writes-through-a-membership-table)
+judge the project it names:
+
+```text
+public.project_fees {
+  auto-filter: project_id:report_project_ids | insert-only created_by:person_id;
+  policy-write-scope: project_id in public.project_people(project_id: person_id = {person_id}, manages)
+}
+```
+
+**`insert-only` needs `policy-write-scope`.** The alternative says who created the row and nothing
+about its parent: alone, it would let a caller add rows under any project. The write scope reads its
+membership table in the save's own transaction, so a manager row written earlier in the same save
+counts: one a trigger on the project wrote, or one the save holds beside the fees, which is inserted
+before them. A project the caller may not write under refuses the whole save. Model load refuses `insert-only` on a table without a write scope.
+
+- An `INSERT` may satisfy any alternative, the insert-only ones included. The fee above passes
+  when its `created_by` is the caller's `person_id` and the caller manages its project; otherwise
+  it is refused and the whole `save` rolls back.
+- A row that only an insert-only alternative admits is judged by the write scope before the `INSERT`,
+  so an existing project and a missing one answer alike. A column the scope reads and the input
+  leaves out counts as empty. So the caller's membership must exist before that row is inserted: a
+  trigger on the row itself cannot grant it. The one exception is a left-out column the database or
+  BifrostQL fills (a default, an identity, a computed or `populate` column, the tenant column): that
+  row is judged after the `INSERT` only, and the answer can then tell an existing project from a
+  missing one.
+- Reads, `UPDATE` and `DELETE` use only the other alternatives. Until the project is in the claim,
+  the creator cannot read, change or delete the fee through the insert-only alternative, and an
+  update cannot use it to move a row into scope.
+- Its claims are still required: a missing or null one refuses the request, read or write, like
+  any other claim the value names.
+- A caller the write scope does not bind (`policy-write-scope-exempt`, the model admin role) may
+  insert under any parent, as that exemption already says.
+
+Model load also refuses a value whose every alternative is `insert-only` (nothing would scope
+reads) and an `insert-only` that names no mapping.
 
 ## Soft delete
 

@@ -81,6 +81,26 @@ public sealed class PostgresDialectTest
         _sut.RequiresTextCast("jsonb").Should().BeFalse();
     }
 
+    // X-22: a citext column reaches a filter by its catalog type name. Cast to text, its
+    // `_contains` compared case-sensitively ("desig" missed "Designer"); uncast, the pattern
+    // compares as the column does. An enum's catalog name still casts.
+    [Theory]
+    [InlineData("\"public\".\"citext\"")]
+    [InlineData("\"extensions\".\"citext\"")]
+    [InlineData("citext")]
+    public void RequiresTextCast_CitextByAnyName_ReturnsFalse(string dataType)
+    {
+        _sut.RequiresTextCast(dataType).Should().BeFalse();
+        _sut.RequiresTextCast(dataType, "String").Should().BeFalse();
+    }
+
+    [Fact]
+    public void RequiresTextCast_AnEnumsCatalogName_StillReturnsTrue()
+    {
+        _sut.RequiresTextCast("\"public\".\"mood\"", "String").Should().BeTrue();
+        _sut.RequiresTextCast("\"trading\".\"Order Side\"", "String").Should().BeTrue();
+    }
+
     [Fact]
     public void TextCast_WrapsExpressionInFormatOutputFunction()
     {

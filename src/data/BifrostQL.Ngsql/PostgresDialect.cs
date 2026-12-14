@@ -256,6 +256,11 @@ public sealed class PostgresDialect : StandardConcatDialectBase
     /// Temporal and other non-character PostgreSQL values that resolve to GraphQL String
     /// are also cast so GraphQL receives an actual CLR string, not a provider-specific
     /// CLR value such as DateTime, Guid, IPAddress, or TimeSpan.
+    /// <para>A character type is never cast, including an extension one named by its
+    /// catalog type (<c>"public"."citext"</c>, the name a filter passes): a pattern then
+    /// compares as the column does, so <c>_contains</c> on a <c>citext</c> column stays
+    /// case-insensitive (X-22). The read projection passes <c>USER-DEFINED</c>, which
+    /// still casts.</para>
     /// </remarks>
     public override bool RequiresTextCast(string dataType) =>
         RequiresTextCast(dataType, PostgresTypeMapper.Instance.GetGraphQlType(dataType));
@@ -271,6 +276,9 @@ public sealed class PostgresDialect : StandardConcatDialectBase
 
         if (IsTemporalType(t) || t is "user-defined")
             return true;
+
+        if (IsCharacterTypeName(t))
+            return false;
 
         return string.Equals(graphQlType, "String", StringComparison.Ordinal)
             && !IsNativeStringType(t);
@@ -386,6 +394,20 @@ public sealed class PostgresDialect : StandardConcatDialectBase
             or "timestamp" or "timestamptz"
             or "timestamp with time zone" or "timestamp without time zone"
             or "interval";
+    }
+
+    /// <summary>
+    /// Whether <paramref name="normalizedType"/> names a character type
+    /// (<see cref="DeclaredTypeFacts.CharacterTypeNames"/>), bare (<c>citext</c>) or as the
+    /// quoted catalog name a user-defined type carries (<c>"public"."citext"</c>).
+    /// </summary>
+    private static bool IsCharacterTypeName(string normalizedType)
+    {
+        var name = normalizedType;
+        var separator = name.LastIndexOf("\".\"", StringComparison.Ordinal);
+        if (separator >= 0)
+            name = name[(separator + 2)..];
+        return DeclaredTypeFacts.IsCharacterType(name.Trim('"'));
     }
 
     private static bool IsNativeStringType(string dataType)

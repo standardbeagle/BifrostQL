@@ -570,8 +570,12 @@ public sealed class TreeSyncEngine
     /// <summary>
     /// The inserts of one depth, with the rows a <c>policy-write-scope</c> reads as membership
     /// before the rows it judges: a save that creates a project, its manager row and its fees
-    /// writes the manager row first, whichever order the tables are in. Otherwise the order is
-    /// kept, and tables that read each other keep it too.
+    /// writes the manager row first, whichever order the tables are in.
+    ///
+    /// <para>The tables are sorted topologically, ties in their original order. A foreign key
+    /// between two of them holds; a write-scope read that is part of a cycle (two scopes
+    /// that read each other, or a scope against a foreign key) is ignored, as the write may be
+    /// admitted without it. With no read left to honour, the order is exactly the one given.</para>
     /// </summary>
     private static IEnumerable<TreeSyncOperation> MembershipFirst(IEnumerable<TreeSyncOperation> level)
     {
@@ -580,20 +584,50 @@ public sealed class TreeSyncEngine
         if (tables.Count < 2 || !tables.Any(WriteScope.AppliesTo))
             return inserts;
 
-        var order = new List<IDbTable>(tables.Count);
-        var visited = new HashSet<IDbTable>();
-        foreach (var table in tables)
-            Visit(table);
-        // A level no scope reorders keeps its rows interleaved as submitted.
-        return order.SequenceEqual(tables) ? inserts : inserts.OrderBy(op => order.IndexOf(op.Table));
+        // For each table, the tables to write before it.
+        var count = tables.Count;
+        var foreignKeys = Edges((table, other) => table.SingleLinks.Values.Any(link =>
+            link.RelationshipKind == TableLinkRelationshipKind.ForeignKey && IsSameTable(link.ParentTable, other)));
+        var reads = Edges(WriteScope.ReadsMembershipFrom);
+        var all = Enumerable.Range(0, count).Select(i => foreignKeys[i].Union(reads[i]).ToHashSet()).ToArray();
+        // Table i reading j closes a cycle when j itself waits, directly or not, for i.
+        var honoured = Enumerable.Range(0, count).Select(i => reads[i].Where(j => !Waits(all, j, i)).ToList()).ToArray();
+        if (honoured.All(edges => edges.Count == 0))
+            return inserts;
+        // No order satisfies foreign keys that form a cycle of their own; those tables tie.
+        for (var i = 0; i < count; i++)
+            honoured[i].AddRange(foreignKeys[i].Where(j => !Waits(foreignKeys, j, i)));
 
-        void Visit(IDbTable table)
+        var order = new List<int>(count);
+        while (order.Count < count)
+            order.Add(Enumerable.Range(0, count).First(i => !order.Contains(i) && honoured[i].All(order.Contains)));
+        // A level no scope reorders keeps its rows interleaved as submitted.
+        return order.SequenceEqual(Enumerable.Range(0, count))
+            ? inserts
+            : inserts.OrderBy(op => order.IndexOf(tables.IndexOf(op.Table)));
+
+        HashSet<int>[] Edges(Func<IDbTable, IDbTable, bool> dependsOn)
+            => Enumerable.Range(0, count)
+                .Select(i => Enumerable.Range(0, count).Where(j => i != j && dependsOn(tables[i], tables[j])).ToHashSet())
+                .ToArray();
+
+        static bool Waits(HashSet<int>[] edges, int from, int target)
         {
-            if (!visited.Add(table))
-                return;
-            foreach (var member in tables.Where(other => WriteScope.ReadsMembershipFrom(table, other)))
-                Visit(member);
-            order.Add(table);
+            var seen = new HashSet<int> { from };
+            var pending = new Queue<int>(seen);
+            while (pending.TryDequeue(out var next))
+            {
+                if (next == target)
+                    return true;
+                foreach (var before in edges[next])
+                    if (seen.Add(before))
+                        pending.Enqueue(before);
+            }
+            return false;
         }
+
+        static bool IsSameTable(IDbTable a, IDbTable b)
+            => string.Equals(a.DbName, b.DbName, StringComparison.OrdinalIgnoreCase)
+               && string.Equals(a.TableSchema, b.TableSchema, StringComparison.OrdinalIgnoreCase);
     }
 }

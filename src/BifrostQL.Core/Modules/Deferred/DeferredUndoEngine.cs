@@ -114,7 +114,7 @@ public sealed class DeferredUndoEngine
                     conflicts.Add(new DeferredUndoConflict(delta.Table, delta.Pk, BifrostExecutionError.ForeignKeyViolationCode));
                     continue;
                 }
-                var result = await _mutations.ExecuteAsync(ToInverseIntent(delta, userContext), cancellationToken);
+                var result = await _mutations.ExecuteAsync(ToInverseIntent(delta, userContext, toWrite: true), cancellationToken);
                 // Every inverse must report exactly one affected row. A null count
                 // has no success semantics; zero includes policy/tenant narrowing,
                 // and any other count means the addressed inverse was not singular.
@@ -230,7 +230,8 @@ public sealed class DeferredUndoEngine
         return (MutationType.Delete, data);
     }
 
-    private MutationIntent ToInverseIntent(Delta delta, IDictionary<string, object?> userContext)
+    /// <param name="toWrite">The intent is for the executor; without it the data is plain values, as a single transformer reads them.</param>
+    private MutationIntent ToInverseIntent(Delta delta, IDictionary<string, object?> userContext, bool toWrite = false)
     {
         var table = FindTable(delta.Table);
         var key = DeserializeObject(delta.Pk, "primary key");
@@ -270,7 +271,8 @@ public sealed class DeferredUndoEngine
         }
 
         // The captured image holds the file references the row itself held.
-        Storage.FilePointerGuard.TrustStored(table, data);
+        if (toWrite)
+            Storage.FilePointerGuard.TrustStored(table, data);
 
         return new MutationIntent
         {

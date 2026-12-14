@@ -124,7 +124,7 @@ namespace BifrostQL.Core.Modules.Crypto
                         ? await _keyManager.GetDataKeyAsync(keyRef, cancellationToken)
                         : await _keyManager.GetDataKeyAsync(keyRef, storedVersion.Value, cancellationToken);
                     var aad = CryptoAad.Build(table.TableSchema, table.DbName, column.ColumnName);
-                    setData[column.GraphQlName] = Storage.FilePointerGuard.AsStored(table, column, FieldCipher.Decrypt(dek, envelope, aad));
+                    setData[column.GraphQlName] = Storage.FilePointerGuard.AsStored(column, FieldCipher.Decrypt(dek, envelope, aad));
                     expectedEnvelopes[column.ColumnName] = envelope;
                 }
 

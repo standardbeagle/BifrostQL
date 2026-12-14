@@ -54,14 +54,16 @@ namespace BifrostQL.Server.Test.Resp
             mapped.Should().NotContain("products").And.NotContain("/graphql");
         }
 
-        [Fact]
-        public void InvalidValue_MapsToItsOwnFixedError_NotInternalError()
+        [Theory]
+        [InlineData(BifrostExecutionError.InvalidValueCode)]
+        [InlineData(BifrostQL.Core.Storage.FileStorageErrors.FileReferenceNotAllowedCode)]
+        public void InvalidValue_MapsToItsOwnFixedError_NotInternalError(string code)
         {
             // A value the column cannot hold is the caller's to fix: "internal error" told the
             // client to retry a command that can never succeed. The authored text can echo the
             // value, so only the fixed reply crosses the wire.
             var invalid = new BifrostExecutionError("'abc' is not a valid integer for main.products.qty")
-                { ErrorCode = BifrostExecutionError.InvalidValueCode };
+                { ErrorCode = code };
 
             var mapped = RespCommandError.Map(invalid);
 

@@ -32,6 +32,18 @@ namespace BifrostQL.Server.Test.Grpc
             status.Detail.Should().NotContain("secret_table").And.NotContain("secret_column");
         }
 
+        [Theory]
+        [InlineData(BifrostExecutionError.InvalidValueCode)]
+        [InlineData(BifrostQL.Core.Storage.FileStorageErrors.FileReferenceNotAllowedCode)]
+        public void A_value_the_caller_may_not_send_is_an_invalid_argument(string code)
+        {
+            var refusal = new BifrostExecutionError("'secret_column' holds a file") { ErrorCode = code };
+
+            var status = GrpcStatusMapper.Map(refusal, new FakeServerCallContext(), NullLogger.Instance);
+
+            status.Should().Be(new Status(StatusCode.InvalidArgument, GrpcStatusMapper.InvalidValueMessage));
+        }
+
         [Fact]
         public void Another_coded_error_still_maps_to_internal()
         {

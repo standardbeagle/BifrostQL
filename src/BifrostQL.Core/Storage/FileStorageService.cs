@@ -56,22 +56,16 @@ namespace BifrostQL.Core.Storage
         /// <summary>
         /// Checks if a column is configured as a file storage column
         /// </summary>
-        public bool IsFileStorageColumn(IDbTable table, ColumnDto column, IDbModel model)
-        {
-            // Check for explicit file tag
-            var fileTag = column.GetMetadataValue(MetadataKeys.FileStorage.File);
-            if (!string.IsNullOrWhiteSpace(fileTag))
-                return true;
+        public bool IsFileStorageColumn(IDbTable table, ColumnDto column, IDbModel model) => IsFileColumn(column);
 
-            // A column or table bucket makes the column a file column. The model-wide and host
-            // default buckets do not: they only say where a file column stores, otherwise every
-            // column of every table would accept uploads.
-            return HasBucket(column.GetMetadataValue(MetadataKeys.Storage.Config))
-                || HasBucket(table.GetMetadataValue(MetadataKeys.Storage.Config));
-        }
-
-        /// <summary>Whether a <c>storage</c> value names a bucket.</summary>
-        internal static bool HasBucket(string? storage) => StorageBucketConfig.FromMetadata(storage) != null;
+        /// <summary>
+        /// Whether the column's own <c>file</c> tag or <c>storage</c> bucket makes it a file column.
+        /// A table, model or host bucket only says where its file columns store: counting every
+        /// column of the table would read text a caller may write as a reference to a stored file.
+        /// </summary>
+        internal static bool IsFileColumn(ColumnDto column)
+            => !string.IsNullOrWhiteSpace(column.GetMetadataValue(MetadataKeys.FileStorage.File))
+                || StorageBucketConfig.FromMetadata(column.GetMetadataValue(MetadataKeys.Storage.Config)) != null;
 
         /// <summary>
         /// Gets the file storage configuration for a column

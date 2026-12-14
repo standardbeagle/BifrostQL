@@ -48,6 +48,9 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         Model = await new DbModelLoader(ConnFactory, new MetadataLoader(new[]
         {
             Deferrable("clients"), Deferrable("projects"), Deferrable("entries"), Deferrable("readings"),
+            $"{TableSchema}.receipts {{ deferrable: enabled; undo-window: 1h; concurrency-token: version; history: enabled; tenant-filter: account_id; " +
+                "storage: `bucket:receipts;provider:local` }",
+            $"{TableSchema}.receipts.attachment {{ file: document }}",
             $"{TableSchema}.clients.attachment {{ file: document }}",
             // Only editors may write notes; anyone may read them.
             $"{TableSchema}.notes {{ deferrable: enabled; undo-window: 1h; concurrency-token: version; history: enabled; " +
@@ -170,6 +173,28 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         (await UndoAsync(deleted)).Should().Be(new DeferredUndoResult(deleted, 1, 0, false));
 
         (await CountAsync("clients", $"attachment = '{pointer}'")).Should().Be(2);
+    }
+
+    /// <summary>The undo's own tenant and policy check reads the captured values, not the wrapper that marks a file reference.</summary>
+    [SkippableFact]
+    public async Task Undo_OnATenantTableWithItsOwnStorage_RestoresTheDeletedRowAndItsFile()
+    {
+        Skip.IfNot(Available, "test database environment variable not set");
+        const string pointer = """{"FileKey":"receipts/attachment/1.pdf"}""";
+        await ExecAsync($"INSERT INTO receipts (id, account_id, name, attachment, version) VALUES (1, 'acme', 'taxi', '{pointer}', 1)");
+        var acme = new Dictionary<string, object?> { ["tenant_id"] = "acme", ["user_id"] = "ann" };
+        await PolicedMutations.ExecuteAsync(new MutationIntent
+        {
+            Table = "receipts", Action = MutationIntentAction.Delete,
+            Data = new Dictionary<string, object?> { ["id"] = 1 }, UserContext = acme,
+        });
+        (await CountAsync("receipts", "1=1")).Should().Be(0);
+        var changeSet = Convert.ToInt64(await ScalarAsync("SELECT MAX(id) FROM change_sets"));
+
+        (await new DeferredUndoEngine(Model, ConnFactory, PolicedMutations).UndoAsync(changeSet, acme))
+            .Should().Be(new DeferredUndoResult(changeSet, 1, 0, false));
+
+        (await CountAsync("receipts", $"account_id = 'acme' AND name = 'taxi' AND attachment = '{pointer}'")).Should().Be(1);
     }
 
     // ---- A database refusal is a conflict row with its reason, and the undo goes on ----
@@ -407,13 +432,14 @@ public sealed class SqliteDeferredUndoDialectTests : DeferredUndoDialectTestBase
     protected override string TableSchema => "main";
 
     protected override string CreateTablesDdl => """
+        CREATE TABLE receipts (id INTEGER PRIMARY KEY, account_id TEXT NOT NULL, name TEXT NULL, attachment TEXT NULL, version INTEGER NOT NULL DEFAULT 1);
         CREATE TABLE clients (id INTEGER PRIMARY KEY, name TEXT NOT NULL, note TEXT NULL, region TEXT NULL, attachment TEXT NULL, version INTEGER NOT NULL DEFAULT 1);
         CREATE TABLE projects (id INTEGER PRIMARY KEY, client_id INTEGER NULL REFERENCES clients(id), parent_id INTEGER NULL REFERENCES projects(id), name TEXT NOT NULL, note TEXT NULL, version INTEGER NOT NULL DEFAULT 1);
         CREATE TABLE entries (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE, minutes INTEGER NOT NULL CHECK (minutes >= 0), note TEXT NULL, version INTEGER NOT NULL DEFAULT 1);
         CREATE TABLE readings (id INTEGER PRIMARY KEY, taken TEXT NULL, amount NUMERIC NULL, version INTEGER NOT NULL DEFAULT 1);
         CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1);
         CREATE TABLE undo_outbox (id INTEGER PRIMARY KEY, aggregate TEXT NOT NULL, op TEXT NOT NULL, payload TEXT NOT NULL, tenant TEXT NULL, created_at TEXT NOT NULL, dispatched_at TEXT NULL, attempts INTEGER NOT NULL DEFAULT 0, dead INTEGER NOT NULL DEFAULT 0, change_set_id INTEGER NULL, state TEXT NULL);
-        CREATE TABLE undo_history (id INTEGER PRIMARY KEY, entity TEXT NOT NULL, entity_id TEXT NOT NULL, op TEXT NOT NULL, actor TEXT NULL, changed_at TEXT NOT NULL, before TEXT NULL, after TEXT NULL, changed_columns TEXT NULL);
+        CREATE TABLE undo_history (id INTEGER PRIMARY KEY, entity TEXT NOT NULL, entity_id TEXT NOT NULL, op TEXT NOT NULL, actor TEXT NULL, changed_at TEXT NOT NULL, before TEXT NULL, after TEXT NULL, changed_columns TEXT NULL, account_id VARCHAR(40) NULL);
         CREATE TABLE change_sets (id INTEGER PRIMARY KEY, state TEXT NOT NULL, undo_window_expires_at TEXT NOT NULL, requester TEXT NULL, tenant TEXT NULL, tables TEXT NOT NULL, created_at TEXT NOT NULL, applied_at TEXT NULL, reversed_at TEXT NULL);
         CREATE TABLE change_set_deltas (id INTEGER PRIMARY KEY, change_set_id INTEGER NOT NULL, "table" TEXT NOT NULL, pk TEXT NOT NULL, op TEXT NOT NULL, inverse_op TEXT NOT NULL, before_image TEXT NULL, after_image TEXT NULL, created_at TEXT NOT NULL)
         """;
@@ -442,13 +468,14 @@ public sealed class PostgresDeferredUndoDialectTests : DeferredUndoDialectTestBa
     protected override string TableSchema => "public";
 
     protected override string CreateTablesDdl => """
+        CREATE TABLE receipts (id INT PRIMARY KEY, account_id TEXT NOT NULL, name TEXT NULL, attachment TEXT NULL, version INT NOT NULL DEFAULT 1);
         CREATE TABLE clients (id INT PRIMARY KEY, name TEXT NOT NULL, note TEXT NULL, region TEXT NULL, attachment TEXT NULL, version INT NOT NULL DEFAULT 1);
         CREATE TABLE projects (id INT PRIMARY KEY, client_id INT NULL REFERENCES clients(id), parent_id INT NULL REFERENCES projects(id), name TEXT NOT NULL, note TEXT NULL, version INT NOT NULL DEFAULT 1);
         CREATE TABLE entries (id INT PRIMARY KEY, project_id INT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, minutes INT NOT NULL CHECK (minutes >= 0), note TEXT NULL, version INT NOT NULL DEFAULT 1);
         CREATE TABLE readings (id INT PRIMARY KEY, taken TIMESTAMP NULL, amount NUMERIC(19,4) NULL, version INT NOT NULL DEFAULT 1);
         CREATE TABLE notes (id INT PRIMARY KEY, body TEXT NOT NULL, version INT NOT NULL DEFAULT 1);
         CREATE TABLE undo_outbox (id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, aggregate TEXT NOT NULL, op TEXT NOT NULL, payload TEXT NOT NULL, tenant TEXT, created_at TIMESTAMPTZ NOT NULL, dispatched_at TIMESTAMPTZ, attempts INT NOT NULL DEFAULT 0, dead BOOLEAN NOT NULL DEFAULT false, change_set_id BIGINT, state TEXT);
-        CREATE TABLE undo_history (id SERIAL PRIMARY KEY, entity TEXT NOT NULL, entity_id TEXT NOT NULL, op TEXT NOT NULL, actor TEXT, changed_at TIMESTAMPTZ NOT NULL, before TEXT, after TEXT, changed_columns TEXT);
+        CREATE TABLE undo_history (id SERIAL PRIMARY KEY, entity TEXT NOT NULL, entity_id TEXT NOT NULL, op TEXT NOT NULL, actor TEXT, changed_at TIMESTAMPTZ NOT NULL, before TEXT, after TEXT, changed_columns TEXT, account_id VARCHAR(40) NULL);
         CREATE TABLE change_sets (id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, state TEXT NOT NULL, undo_window_expires_at TIMESTAMPTZ NOT NULL, requester TEXT, tenant TEXT, tables TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL, applied_at TIMESTAMPTZ, reversed_at TIMESTAMPTZ);
         CREATE TABLE change_set_deltas (id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, change_set_id BIGINT NOT NULL, "table" TEXT NOT NULL, pk TEXT NOT NULL, op TEXT NOT NULL, inverse_op TEXT NOT NULL, before_image TEXT, after_image TEXT, created_at TIMESTAMPTZ NOT NULL)
         """;
@@ -481,13 +508,14 @@ public sealed class SqlServerDeferredUndoDialectTests : DeferredUndoDialectTestB
     protected override string TableSchema => "dbo";
 
     protected override string CreateTablesDdl => """
+        CREATE TABLE receipts (id INT PRIMARY KEY, account_id NVARCHAR(40) NOT NULL, name NVARCHAR(200) NULL, attachment NVARCHAR(1000) NULL, version INT NOT NULL DEFAULT 1);
         CREATE TABLE clients (id INT PRIMARY KEY, name NVARCHAR(200) NOT NULL, note NVARCHAR(400) NULL, region NVARCHAR(100) NULL, attachment NVARCHAR(1000) NULL, version INT NOT NULL DEFAULT 1);
         CREATE TABLE projects (id INT PRIMARY KEY, client_id INT NULL REFERENCES clients(id), parent_id INT NULL REFERENCES projects(id), name NVARCHAR(200) NOT NULL, note NVARCHAR(400) NULL, version INT NOT NULL DEFAULT 1);
         CREATE TABLE entries (id INT PRIMARY KEY, project_id INT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, minutes INT NOT NULL CHECK (minutes >= 0), note NVARCHAR(400) NULL, version INT NOT NULL DEFAULT 1);
         CREATE TABLE readings (id INT PRIMARY KEY, taken DATETIME2 NULL, amount DECIMAL(19,4) NULL, version INT NOT NULL DEFAULT 1);
         CREATE TABLE notes (id INT PRIMARY KEY, body NVARCHAR(400) NOT NULL, version INT NOT NULL DEFAULT 1);
         CREATE TABLE undo_outbox (id BIGINT IDENTITY(1,1) PRIMARY KEY, aggregate NVARCHAR(256) NOT NULL, op NVARCHAR(16) NOT NULL, payload NVARCHAR(MAX) NOT NULL, tenant NVARCHAR(128) NULL, created_at DATETIME2 NOT NULL, dispatched_at DATETIME2 NULL, attempts INT NOT NULL DEFAULT 0, dead BIT NOT NULL DEFAULT 0, change_set_id BIGINT NULL, state NVARCHAR(32) NULL);
-        CREATE TABLE undo_history (id INT IDENTITY(1,1) PRIMARY KEY, entity NVARCHAR(256) NOT NULL, entity_id NVARCHAR(512) NOT NULL, op NVARCHAR(16) NOT NULL, actor NVARCHAR(256) NULL, changed_at DATETIME2 NOT NULL, before NVARCHAR(MAX) NULL, after NVARCHAR(MAX) NULL, changed_columns NVARCHAR(MAX) NULL);
+        CREATE TABLE undo_history (id INT IDENTITY(1,1) PRIMARY KEY, entity NVARCHAR(256) NOT NULL, entity_id NVARCHAR(512) NOT NULL, op NVARCHAR(16) NOT NULL, actor NVARCHAR(256) NULL, changed_at DATETIME2 NOT NULL, before NVARCHAR(MAX) NULL, after NVARCHAR(MAX) NULL, changed_columns NVARCHAR(MAX) NULL, account_id VARCHAR(40) NULL);
         CREATE TABLE change_sets (id BIGINT IDENTITY(1,1) PRIMARY KEY, state NVARCHAR(32) NOT NULL, undo_window_expires_at DATETIME2 NOT NULL, requester NVARCHAR(256) NULL, tenant NVARCHAR(128) NULL, tables NVARCHAR(MAX) NOT NULL, created_at DATETIME2 NOT NULL, applied_at DATETIME2 NULL, reversed_at DATETIME2 NULL);
         CREATE TABLE change_set_deltas (id BIGINT IDENTITY(1,1) PRIMARY KEY, change_set_id BIGINT NOT NULL, [table] NVARCHAR(256) NOT NULL, pk NVARCHAR(MAX) NOT NULL, op NVARCHAR(16) NOT NULL, inverse_op NVARCHAR(16) NOT NULL, before_image NVARCHAR(MAX) NULL, after_image NVARCHAR(MAX) NULL, created_at DATETIME2 NOT NULL)
         """;

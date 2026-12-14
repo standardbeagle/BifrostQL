@@ -89,9 +89,9 @@ an `<input type="file">` `accept` value. The upload checks the bucket's list too
 list wider than its bucket's still meets the bucket's refusal. `file` is `null` on a column
 that is not a file column. The raw `file` and `storage` metadata pairs stay admin-only.
 
-A column counts as a file column when it carries a `file` tag, or when its own column or
-its table declares `storage`. A model-wide bucket only says where file columns store: it does
-not turn every column into one. (`file-storage` exists as a legacy marker and no current code path reads
+A column counts as a file column when the column itself carries a `file` tag or its own
+`storage`. A table's `storage` and a model-wide bucket only say where file columns store: they do
+not turn other columns into one. (`file-storage` exists as a legacy marker and no current code path reads
 it. Use `file`.)
 
 ## What the column holds
@@ -137,10 +137,9 @@ destroys the other's. To give a row a file, send the file: `insertWithFiles`, `_
 write that fails another check (policy, tenant, a stale concurrency token) answers that check's
 error. The approval queue and deferred undo replay the pointers they recorded.
 
-A column tagged `file`, or with its own `storage`, refuses any other text. Under a table-level
-`storage` every column may hold a file, so there only text that could be read as a pointer (JSON
-naming a `FileKey`) is refused and ordinary text is written as before. When a view and its table both publish a file column,
-tag it on both: each is judged by its own metadata.
+This holds for a column tagged `file` or with its own `storage`, and only such a column is ever
+read as holding a file. When a view and its table both publish a file column, tag it on both:
+each is judged by its own metadata.
 
 Two ways remain for a host that sets pointers on purpose:
 
@@ -152,6 +151,39 @@ Two ways remain for a host that sets pointers on purpose:
   object in the column's bucket whose key they know, in any tenant. Remove the key when the import is done.
 
 Rows written with SQL are not affected.
+
+### Upgrading to this check
+
+**Tag file columns that relied on the table.** Before this check, a table's `storage` made every
+column of the table a file column. Now each column that holds files needs its own tag, for example
+`dbo.users.avatar { file: document }`; the bucket still comes from the table. Until it is
+tagged, its files are not served, uploaded, deleted or listed. Nothing stored changes, and adding
+the tag brings them back.
+
+**Review what is already stored.** The check judges new writes. A pointer stored before the
+upgrade keeps working, whoever wrote it, until you clear it. If callers could write a file column
+through the API, look for:
+
+- **A key held by more than one row.** Compare `FileKey` across every file column that shares a
+  bucket, not only within one table.
+- **A key that does not name its row.** `_fileUpload` and S3 `PUT` make keys of the form
+  `<table>/<column>/<record id>_<timestamp>_<random>`, with characters a file name cannot hold
+  replaced by `_`. List the rows whose key starts with another table, column or record id.
+- **Pending changes.** An approval writes the pointer that was queued. Review
+  the file values in changes queued before the upgrade before you approve them; reject one whose file you cannot account for.
+  The same goes for a deferred change set that could still be undone.
+
+A mismatch is a reason to look, not proof. These are legitimate:
+
+- rows created with `insertWithFiles`, whose keys carry a random id in place of the record id
+  (the table and column still match);
+- rows copied, imported or split off with their pointers, which keep the original row's key;
+- rows whose primary key, or whose table or column name, changed after the upload;
+- keys your own code chose when it stored the file.
+
+Confirm a suspect row with its history or its owner, then clear its pointer with an update to
+`null` or with SQL. Do not use `_fileDelete`: it deletes the stored object, which may
+be another row's file.
 
 ## The GraphQL surface
 
@@ -350,8 +382,7 @@ input FileContentInput {
 ```
 
 - **Where it is offered.** On a table with a column that carries its own `file` tag or `storage`
-  value, whenever the [`insert` form](/BifrostQL/guides/mutations/) is offered. A column that is
-  a file column only because its *table* declares `storage` stays text here: tag it with `file`.
+  value, whenever the [`insert` form](/BifrostQL/guides/mutations/) is offered.
   It is a single-row form: `_batch`, `save`, `sync` and `delta` do not take it.
 - **No key to send.** The input has no field for a storage key, path or bucket. The key is
   `<table>/<column>/<random>`; unlike an `_fileUpload` key it carries no file extension, because

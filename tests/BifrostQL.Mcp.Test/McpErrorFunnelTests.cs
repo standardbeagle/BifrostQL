@@ -38,10 +38,10 @@ namespace BifrostQL.Mcp.Test
 
         /// <summary>An executor whose model resolution always fails, exactly as a broken
         /// endpoint/connection does on the real path.</summary>
-        private sealed class FailingExecutor : IQueryIntentExecutor
+        private sealed class FailingExecutor(string? code = null) : IQueryIntentExecutor
         {
             public Task<IDbModel> GetModelAsync(string? endpoint = null)
-                => throw new BifrostExecutionError(FaultMessage);
+                => throw new BifrostExecutionError(FaultMessage) { ErrorCode = code };
 
             public Task<QueryIntentResult> ExecuteAsync(QueryIntent intent, CancellationToken cancellationToken = default)
                 => throw new BifrostExecutionError(FaultMessage);
@@ -91,6 +91,18 @@ namespace BifrostQL.Mcp.Test
             });
         }
 
+        [Theory]
+        [InlineData(BifrostExecutionError.InvalidValueCode)]
+        [InlineData(BifrostQL.Core.Storage.FileStorageErrors.FileReferenceNotAllowedCode)]
+        public Task AValueTheCallerMayNotSend_IsAnInvalidValue(string code)
+            => WithClientAsync(async client =>
+            {
+                var result = await client.CallToolAsync("bifrost_schema_overview", new Dictionary<string, object?>());
+
+                result.Content.OfType<TextContentBlock>().Single().Text
+                    .Should().StartWith("invalid_value").And.NotContain(FaultMessage);
+            }, code);
+
         [Fact]
         public async Task ResourceHandlers_MapTheSameConditionToAMappedProtocolError()
         {
@@ -108,9 +120,9 @@ namespace BifrostQL.Mcp.Test
             });
         }
 
-        private static async Task WithClientAsync(Func<McpClient, Task> body)
+        private static async Task WithClientAsync(Func<McpClient, Task> body, string? code = null)
         {
-            var options = BifrostMcpServerFactory.CreateServerOptions(new FailingExecutor());
+            var options = BifrostMcpServerFactory.CreateServerOptions(new FailingExecutor(code));
             var clientToServer = new Pipe();
             var serverToClient = new Pipe();
             var transport = new StreamServerTransport(

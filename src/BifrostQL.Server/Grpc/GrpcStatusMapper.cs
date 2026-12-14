@@ -139,7 +139,8 @@ namespace BifrostQL.Server.Grpc
                         OperationIdWireRefusal.IsReused(refused) ? StatusCode.AlreadyExists : StatusCode.FailedPrecondition,
                         refusalText);
 
-                case BifrostExecutionError invalid when invalid.ErrorCode == BifrostExecutionError.InvalidValueCode:
+                case BifrostExecutionError invalid when invalid.ErrorCode is BifrostExecutionError.InvalidValueCode
+                    or BifrostQL.Core.Storage.FileStorageErrors.FileReferenceNotAllowedCode:
                     // A value the caller sent cannot be used: one the database could not read as
                     // its column's type, or a blank or over-long idempotency-key. The caller's to
                     // fix, so INVALID_ARGUMENT, never INTERNAL (which a client retries). Fixed text:

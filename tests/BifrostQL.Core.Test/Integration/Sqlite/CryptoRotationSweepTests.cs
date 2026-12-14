@@ -176,11 +176,38 @@ public sealed class CryptoRotationSweepTests : IAsyncLifetime
         table.ColumnLookup["ssn"].Metadata["file"] = "document";
         await exec.Invoking(e => InsertAsync(e, Plain2)).Should().ThrowAsync<BifrostExecutionError>("control: the column is guarded");
 
-        var result = await new CryptoReEncryptionSweep(exec, _manager)
-            .ReEncryptRowsAsync(table, new[] { RawRow(id, (await ReadRawAsync()).Single().ssn) });
+        var snapshot = new[] { RawRow(id, (await ReadRawAsync()).Single().ssn) };
+        var sweep = new CryptoReEncryptionSweep(exec, _manager);
 
-        result.RowsAffected.Should().Be(1);
+        (await sweep.ReEncryptRowsAsync(table, snapshot)).RowsAffected.Should().Be(1);
         FieldCipher.PeekKeyVersion((await ReadRawAsync()).Single().ssn!).Should().Be(2);
+        (await sweep.ReEncryptRowsAsync(table, snapshot)).RowsAffected.Should().Be(0, "a row changed since the snapshot is skipped, not refused");
+    }
+
+    /// <summary>A form that saves the whole row sends back the reference it read, which the database holds encrypted.</summary>
+    [Fact]
+    public async Task AnEncryptedFileColumn_TakesItsOwnReferenceBack_UnderAnyKeyVersion_AndNoOther()
+    {
+        const string reference = """{"FileKey":"secrets/ssn/1.pdf","Size":3}""";
+        var exec = BuildExecutor();
+        var id = await InsertAsync(exec, reference);
+        _model.GetTableFromDbName("secrets").ColumnLookup["ssn"].Metadata["file"] = "document";
+        Task<MutationIntentResult> Save(string value) => exec.ExecuteAsync(new MutationIntent
+        {
+            Table = "secrets", Action = MutationIntentAction.Update, Endpoint = EndpointPath,
+            Data = new Dictionary<string, object?> { ["ssn"] = value }, PrimaryKey = new object?[] { id },
+        });
+
+        (await Save(reference)).AffectedRows.Should().Be(1);
+        await _manager.RotateAsync(KeyRef);
+        (await Save(reference)).AffectedRows.Should().Be(1);
+        var stored = (await ReadRawAsync()).Single().ssn!;
+        (await FluentActions.Awaiting(() => Save(reference.Replace("1.pdf", "2.pdf"))).Should().ThrowAsync<BifrostExecutionError>())
+            .Which.ErrorCode.Should().Be(BifrostQL.Core.Storage.FileStorageErrors.FileReferenceNotAllowedCode);
+        await FluentActions.Awaiting(() => Save(stored)).Should().ThrowAsync<BifrostExecutionError>("the envelope is not the reference");
+
+        (await CryptoReadProjector.CreateAsync(_model, _manager, new[] { "compliance" }))
+            .Project(_model.GetTableFromDbName("secrets"), "ssn", stored).Should().Be(reference);
     }
 
     [Fact]

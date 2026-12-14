@@ -1,11 +1,13 @@
-using System.Text;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
+using BifrostQL.Core.Crypto;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
+using BifrostQL.Core.Modules.Crypto;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace BifrostQL.Core.Storage;
 
@@ -26,19 +28,19 @@ internal sealed record StoredFilePointer(object Value);
 /// <para><see cref="MutationTransformersWrap"/> runs this on every write, so no write path and no
 /// host transformer list is without it.</para>
 /// </summary>
-internal static partial class FilePointerGuard
+internal static class FilePointerGuard
 {
     /// <summary>Marks the file columns of a captured row image as the engine's own (<see cref="StoredFilePointer"/>).</summary>
     public static void TrustStored(IDbTable table, IDictionary<string, object?> image)
     {
         foreach (var column in table.Columns)
             if (image.TryGetValue(column.ColumnName, out var value) && value is not null)
-                image[column.ColumnName] = AsStored(table, column, value);
+                image[column.ColumnName] = AsStored(column, value);
     }
 
     /// <summary>One value of <see cref="TrustStored"/>; a column that holds no file keeps its plain value.</summary>
-    public static object AsStored(IDbTable table, ColumnDto column, object value)
-        => IsFileColumn(table, column) ? new StoredFilePointer(value) : value;
+    public static object AsStored(ColumnDto column, object value)
+        => FileStorageService.IsFileColumn(column) ? new StoredFilePointer(value) : value;
 
     /// <summary>
     /// Replaces the server's pointers in <paramref name="data"/> (database-named) with the text to
@@ -64,9 +66,9 @@ internal static partial class FilePointerGuard
                     continue;
             }
             // A delete's values are its predicate; it stores none of them.
-            if (mutationType == MutationType.Delete || !IsFileColumn(table, column) || TakesCallerPointers(column))
+            if (mutationType == MutationType.Delete || !FileStorageService.IsFileColumn(column) || TakesCallerPointers(column))
                 continue;
-            if (IsOwnFileColumn(column) ? string.IsNullOrWhiteSpace(Text(value)) : !MayReadAsPointer(Text(value)))
+            if (string.IsNullOrWhiteSpace(Text(value)))
                 continue;
             (sent ??= new(StringComparer.OrdinalIgnoreCase))[column.ColumnName] = value;
         }
@@ -93,10 +95,12 @@ internal static partial class FilePointerGuard
             // The concurrency token moved: the row's file may have too, and reloading answers both.
             if (row is null && conflictOnNoRows)
                 return (MutationCommandExecutor.ConcurrencyConflictMessage, BifrostExecutionError.ConflictCode);
-            if (row is not null && sent.All(s => IsSame(s.Value, row.GetValueOrDefault(s.Key))))
+            if (row is not null && await HoldsAllAsync(table, sent, row, context))
             {
+                // An encrypted column keeps what the chain made of the value: a blind index may go with it.
                 foreach (var column in sent.Keys)
-                    if (data.TryGetValue(column, out var value) && value is not null && Text(value) != Text(row[column]!))
+                    if (!EncryptOnWriteMutationTransformer.IsEncrypted(table.ColumnLookup[column])
+                        && data.TryGetValue(column, out var value) && value is not null && Text(value) != Text(row[column]!))
                         data[column] = row[column];
                 return null;
             }
@@ -107,36 +111,42 @@ internal static partial class FilePointerGuard
             FileStorageErrors.FileReferenceNotAllowedCode);
     }
 
-    private static bool IsFileColumn(IDbTable table, ColumnDto column)
-        => IsOwnFileColumn(column) || FileStorageService.HasBucket(table.GetMetadataValue(MetadataKeys.Storage.Config));
-
-    /// <summary>
-    /// Whether the column itself is tagged. A table's <c>storage</c> alone makes every column of it
-    /// a possible file column, ordinary text included, so those refuse only what may be a pointer.
-    /// </summary>
-    private static bool IsOwnFileColumn(ColumnDto column)
-        => !string.IsNullOrWhiteSpace(column.GetMetadataValue(MetadataKeys.FileStorage.File))
-            || FileStorageService.HasBucket(column.GetMetadataValue(MetadataKeys.Storage.Config));
+    private static async ValueTask<bool> HoldsAllAsync(
+        IDbTable table, IReadOnlyDictionary<string, object> sent, IReadOnlyDictionary<string, object?> row, MutationTransformContext context)
+    {
+        foreach (var (name, value) in sent)
+            if (!IsSame(value, await AsReadAsync(table, table.ColumnLookup[name], row.GetValueOrDefault(name), context)))
+                return false;
+        return true;
+    }
 
     private static bool TakesCallerPointers(ColumnDto column)
         => column.CompareMetadata(MetadataKeys.FileStorage.PointerInput, MetadataKeys.FileStorage.PointerInputCaller);
 
     /// <summary>
-    /// Whether the text could be read back as a pointer. Wider than <see cref="FileMetadata.FromJson"/>
-    /// on purpose: the database may cut the text short, fold wide letters or reorder a JSON value's
-    /// keys, so it looks for the one name a pointer cannot do without, however it is spelled.
+    /// The stored value as the caller reads it: an encrypted column's is opened. Null, so equal to
+    /// nothing, when its key or envelope is not usable.
     /// </summary>
-    private static bool MayReadAsPointer(string text)
+    private static async ValueTask<object?> AsReadAsync(IDbTable table, ColumnDto column, object? stored, MutationTransformContext context)
     {
-        var unescaped = UnicodeEscape().Replace(text, m => ((char)Convert.ToInt32(m.Groups[1].Value, 16)).ToString());
-        // A lone surrogate cannot be normalized, and no letter of the name needs one.
-        var letters = new string(unescaped.Where(c => !char.IsSurrogate(c)).ToArray());
-        var folded = letters.Normalize(NormalizationForm.FormKC);
-        return folded.Contains('{') && folded.Contains(nameof(FileMetadata.FileKey), StringComparison.OrdinalIgnoreCase);
+        if (stored is null || !EncryptOnWriteMutationTransformer.IsEncrypted(column))
+            return stored;
+        if (context.Services?.GetService<EnvelopeKeyManager>() is not { } keys
+            || column.GetMetadataValue(MetadataKeys.Crypto.KeyRef) is not { } keyRef)
+            return null;
+        try
+        {
+            var envelope = Text(stored);
+            var key = FieldCipher.PeekKeyVersion(envelope) is { } version
+                ? await keys.GetDataKeyAsync(keyRef, version, context.CancellationToken)
+                : await keys.GetDataKeyAsync(keyRef, context.CancellationToken);
+            return FieldCipher.Decrypt(key, envelope, CryptoAad.Build(table.TableSchema, table.DbName, column.ColumnName));
+        }
+        catch (Exception ex) when (ex is CryptographicException or FormatException)
+        {
+            return null;
+        }
     }
-
-    [GeneratedRegex(@"\\u([0-9a-fA-F]{4})")]
-    private static partial Regex UnicodeEscape();
 
     /// <summary>Equal text, or equal JSON: a <c>jsonb</c> column and a JSON scalar both respell a value.</summary>
     private static bool IsSame(object sent, object? stored)

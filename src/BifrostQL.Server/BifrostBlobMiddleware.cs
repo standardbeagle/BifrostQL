@@ -46,7 +46,7 @@ namespace BifrostQL.Server
 
         /// <summary>
         /// Whether the endpoint also serves file columns (a <c>file</c> column, or one whose column
-        /// or table declares <c>storage</c>): the object the row's file pointer names, read from its
+        /// declares <c>storage</c>): the object the row's file pointer names, read from its
         /// storage bucket after the same row read <c>_fileDownload</c> runs. On by default, so a
         /// stored upload in local storage has a browser address. False serves binary columns only.
         /// </summary>

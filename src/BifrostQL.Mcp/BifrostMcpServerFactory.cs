@@ -577,7 +577,8 @@ namespace BifrostQL.Mcp
                     // Debug like a denial. The text is the per-code constant, never the message.
                     logger?.LogDebug(refused, "MCP write refused for its operation id.");
                     return refusalText;
-                case BifrostExecutionError invalid when invalid.ErrorCode == BifrostExecutionError.InvalidValueCode:
+                case BifrostExecutionError invalid when invalid.ErrorCode is BifrostExecutionError.InvalidValueCode
+                    or BifrostQL.Core.Storage.FileStorageErrors.FileReferenceNotAllowedCode:
                     // The caller's to fix, never a fault, so Debug. Fixed text: an authored
                     // INVALID_VALUE message can echo the value (invariant 3).
                     logger?.LogDebug(invalid, "MCP request carried a value that cannot be used.");

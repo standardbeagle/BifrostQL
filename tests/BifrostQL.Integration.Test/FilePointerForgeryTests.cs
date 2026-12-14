@@ -11,6 +11,7 @@ using BifrostQL.Ngsql;
 using BifrostQL.Server;
 using BifrostQL.Server.Auth;
 using BifrostQL.Sqlite;
+using BifrostQL.SqlServer;
 using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -32,6 +33,7 @@ public sealed class FilePointerForgeryTests
 {
     private const string Sqlite = "sqlite";
     private const string Postgres = "postgres";
+    private const string SqlServer = "sqlserver";
     private static readonly byte[] Secret = Encoding.UTF8.GetBytes("globex only");
     private readonly ITestOutputHelper _output;
 
@@ -61,7 +63,7 @@ public sealed class FilePointerForgeryTests
     };
 
     public static IEnumerable<object[]> Cases()
-        => from engine in new[] { Sqlite, Postgres }
+        => from engine in new[] { Sqlite, Postgres, SqlServer }
            from route in Routes.Keys.Concat(new[] { "adapter insert", "adapter update" })
            select new object[] { engine, route };
 
@@ -84,7 +86,7 @@ public sealed class FilePointerForgeryTests
             : (await host.PostAsync(Routes[route], "acme", new { p = pointer })).RootElement.GetRawText();
 
         var reached = new List<string>();
-        var row = (await host.RowsAsync("SELECT id, file FROM docs WHERE title = 'forged'")).SingleOrDefault();
+        var row = (await host.RowsAsync("SELECT id, \"file\" FROM docs WHERE title = 'forged'")).SingleOrDefault();
         if (row is not null && row["file"] is not null)
         {
             var id = int.Parse(row["id"]!, CultureInfo.InvariantCulture);
@@ -102,7 +104,7 @@ public sealed class FilePointerForgeryTests
         answer.Should().Contain(FileStorageErrors.FileReferenceNotAllowedCode);
     }
 
-    public static TheoryData<string> Engines => new() { Sqlite, Postgres };
+    public static TheoryData<string> Engines => new() { Sqlite, Postgres, SqlServer };
 
     private const string Insert = "mutation($f: String) { docs(insert: { folder_id: 1, title: \"new\", file: $f }) }";
 
@@ -193,21 +195,33 @@ public sealed class FilePointerForgeryTests
         Ok(await host.PostAsync(update, "acme", new { p = current, v = 3 }));
     }
 
-    /// <summary>A table's storage makes each of its columns a possible file column; its text stays writable.</summary>
+    /// <summary>
+    /// A table's storage says where its files go; only a column's own tag makes text in it a file
+    /// reference. SQL Server stores U+0113 in a varchar column as "e", so no check of the text the
+    /// caller sent could tell.
+    /// </summary>
     [SkippableTheory]
     [MemberData(nameof(Engines))]
-    public async Task UnderATablesStorage_OrdinaryTextIsWritten_AndAReferenceIsNot(string engine)
+    public async Task UnderATablesStorage_TextInAnUntaggedColumn_IsTextToEveryReader(string engine)
     {
         await using var host = await Host.StartAsync(engine, "docs { storage: `bucket:BUCKET;provider:local` }");
-        const string insert = "mutation($t: String!) { docs(insert: { folder_id: 1, title: $t }) }";
+        await host.UploadAsync(2, "globex");
+        var pointer = (await host.FileAsync(2))!;
 
-        foreach (var text in new[] { "plain", "{\"a\":\"caf\\u00e9\"}", "the FileKey of a pointer", "{" })
-            Ok(await host.PostAsync(insert, "acme", new { t = text }));
-        foreach (var text in new[]
+        foreach (var text in new[] { pointer.Replace("FileKey", "FileK\u0113y"), pointer, "function getFileKey() { return id; }" })
         {
-            "{\"FileKey\":\"k\"}", " {\"File\\u004bey\":\"k\"}", "{\"FileKey\":\"k\"}trailing", "{\"\uff26ileKey\":\"k\"}",
-        })
-            Refused(await host.PostAsync(insert, "acme", new { t = text }));
+            Ok(await host.PostAsync("mutation($t: String!) { docs(update: { id: 1, title: $t }) }", "acme", new { t = text }));
+            var answers = new[]
+            {
+                await host.PostAsync("{ _fileDownload(table: \"docs\", column: \"title\", recordId: \"1\") { fileKey accessUrl } }", "acme"),
+                await host.PostAsync("mutation { _fileDelete(table: \"docs\", column: \"title\", recordId: \"1\") }", "acme"),
+            };
+            _output.WriteLine($"RESULT {engine} | {(await host.RowsAsync("SELECT title FROM docs WHERE id = 1")).Single()["title"]} | {string.Join(" | ", answers.Select(a => a.RootElement.GetRawText()))}" +
+                $" | owner still has it: {await host.BlobAsync(2, "globex") is not null}");
+            answers.Should().OnlyContain(a => a.RootElement.GetRawText().Contains("is not configured for file storage"));
+            (await host.BlobAsync(1, "acme", "title")).Should().BeNull();
+            (await host.BlobAsync(2, "globex")).Should().Equal(Secret);
+        }
     }
 
     [SkippableTheory]
@@ -220,7 +234,7 @@ public sealed class FilePointerForgeryTests
 
         Ok(await host.PostAsync(Insert, "acme", new { f = pointer }));
 
-        (await host.RowsAsync("SELECT file FROM docs WHERE title = 'new'")).Single()["file"].Should().Be(pointer);
+        (await host.RowsAsync("SELECT \"file\" FROM docs WHERE title = 'new'")).Single()["file"].Should().Be(pointer);
     }
 
     /// <summary>Host code that stored a file itself hands the pipeline the metadata it got back.</summary>
@@ -233,7 +247,7 @@ public sealed class FilePointerForgeryTests
 
         (await host.IntentAsync(insert: true, made)).Should().StartWith("value");
 
-        (await host.RowsAsync("SELECT file FROM docs WHERE title = 'forged'")).Single()["file"].Should().Be(made.ToJson());
+        (await host.RowsAsync("SELECT \"file\" FROM docs WHERE title = 'forged'")).Single()["file"].Should().Be(made.ToJson());
     }
 
     private static void Ok(JsonDocument answer)
@@ -267,6 +281,14 @@ public sealed class FilePointerForgeryTests
                 DbConnFactoryResolver.Register(BifrostDbProvider.PostgreSql, cs => new PostgresDbConnFactory(cs));
                 host = new Host(database, null, database.CreateConnection);
             }
+            else if (engine == SqlServer)
+            {
+                Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+                var database = await TestDatabases.CreateAsync(TestEngine.SqlServer, "file_pointer");
+                connectionString = database.ConnectionString;
+                DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer, cs => new SqlServerDbConnFactory(cs));
+                host = new Host(database, null, database.CreateConnection);
+            }
             else
             {
                 var path = Path.Combine(Path.GetTempPath(), $"bifrost-pointer-{Guid.NewGuid():N}.db");
@@ -274,12 +296,22 @@ public sealed class FilePointerForgeryTests
                 DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
                 host = new Host(null, path, () => new SqliteConnection(connectionString));
             }
-            var id = engine == Postgres ? "int GENERATED BY DEFAULT AS IDENTITY (START WITH 100) PRIMARY KEY" : "INTEGER PRIMARY KEY";
+            var id = engine switch
+            {
+                Postgres => "int GENERATED BY DEFAULT AS IDENTITY (START WITH 100) PRIMARY KEY",
+                SqlServer => "int IDENTITY (100, 1) PRIMARY KEY",
+                _ => "INTEGER PRIMARY KEY",
+            };
+            var text = engine == SqlServer ? "varchar(800)" : "text";
+            var explicitIds = (string table, string state) => engine == SqlServer ? $"SET IDENTITY_INSERT {table} {state};" : "";
             await host.ExecAsync($"""
-                CREATE TABLE folders (id {id}, account_id text NOT NULL, name text NOT NULL);
-                CREATE TABLE docs (id {id}, account_id text NOT NULL, folder_id int NOT NULL REFERENCES folders (id), title text NOT NULL, file text NULL, version int NOT NULL DEFAULT 1);
+                CREATE TABLE folders (id {id}, account_id varchar(40) NOT NULL, name {text} NOT NULL);
+                CREATE TABLE docs (id {id}, account_id varchar(40) NOT NULL, folder_id int NOT NULL REFERENCES folders (id), title {text} NOT NULL, "file" {text} NULL, version int NOT NULL DEFAULT 1);
+                {explicitIds("folders", "ON")}
                 INSERT INTO folders (id, account_id, name) VALUES (1, 'acme', 'A'), (2, 'globex', 'G');
+                {explicitIds("folders", "OFF")} {explicitIds("docs", "ON")}
                 INSERT INTO docs (id, account_id, folder_id, title) VALUES (1, 'acme', 1, 'mine'), (2, 'globex', 2, 'theirs'), (3, 'acme', 1, 'other');
+                {explicitIds("docs", "OFF")}
                 """);
             await host.StartServerAsync(engine, connectionString, metadata);
             return host;
@@ -287,7 +319,7 @@ public sealed class FilePointerForgeryTests
 
         private async Task StartServerAsync(string engine, string connectionString, string[] metadata)
         {
-            var schema = engine == Postgres ? "public" : "main";
+            var schema = engine switch { Postgres => "public", SqlServer => "dbo", _ => "main" };
             var settings = new Dictionary<string, string?>
             {
                 ["Bifrost:DisableAuth"] = "true",
@@ -338,9 +370,9 @@ public sealed class FilePointerForgeryTests
         }
 
         /// <summary>A doc's file as the blob endpoint serves it, or null when it answers no file.</summary>
-        public async Task<byte[]?> BlobAsync(int id, string tenant)
+        public async Task<byte[]?> BlobAsync(int id, string tenant, string column = "file")
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, $"/_blob/docs/file?k.id={id}");
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"/_blob/docs/{column}?k.id={id}");
             request.Headers.Add("X-Test-Tenant", tenant);
             using var response = await _client.SendAsync(request);
             return response.IsSuccessStatusCode ? await response.Content.ReadAsByteArrayAsync() : null;
@@ -374,7 +406,7 @@ public sealed class FilePointerForgeryTests
                 $"mutation($f: Upload!) {{ _fileUpload(table: \"docs\", column: \"file\", recordId: \"{id}\", file: $f, contentType: \"text/plain\") {{ fileKey }} }}",
                 tenant, new { f = Convert.ToBase64String(Secret) }));
 
-        public async Task<string?> FileAsync(int id) => (await RowsAsync($"SELECT file FROM docs WHERE id = {id}")).Single()["file"];
+        public async Task<string?> FileAsync(int id) => (await RowsAsync($"SELECT \"file\" FROM docs WHERE id = {id}")).Single()["file"];
 
         private async Task ExecAsync(string sql)
         {

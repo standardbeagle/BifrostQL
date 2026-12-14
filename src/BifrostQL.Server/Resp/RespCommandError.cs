@@ -43,7 +43,10 @@ namespace BifrostQL.Server.Resp
                 return code + " " + description;
             // A value the database could not read as its column's type: the caller's to fix, not
             // an internal fault. Fixed text: the authored message can echo the value (invariant 3).
-            if (ex is BifrostExecutionError { ErrorCode: BifrostExecutionError.InvalidValueCode })
+            if (ex is BifrostExecutionError
+                {
+                    ErrorCode: BifrostExecutionError.InvalidValueCode or BifrostQL.Core.Storage.FileStorageErrors.FileReferenceNotAllowedCode
+                })
                 return RespProtocol.InvalidValueError;
             return RespProtocol.InternalError;
         }

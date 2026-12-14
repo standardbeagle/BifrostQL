@@ -34,7 +34,8 @@ namespace BifrostQL.Integration.Test;
 /// stored files before and after it.
 ///
 /// <para>Fixture: accounts <c>acme</c> and <c>globex</c>, an invoice each, and attachments bound to
-/// an invoice of their own account by a composite foreign key that is checked at COMMIT. An
+/// an invoice of their own account by a composite foreign key, and to a kind by one the database
+/// checks at COMMIT. An
 /// <c>accounting</c> caller may create and delete attachments; nobody may update one.</para>
 /// </summary>
 public sealed class InsertWithFilesTests
@@ -208,7 +209,7 @@ public sealed class InsertWithFilesTests
             foreach (var refusal in new[]
                      {
                          "denied create", "another account", "another account's invoice", "missing file", "null file", "empty file",
-                         "no name", "invalid name", "oversized", "content type", "no content type", "constraint",
+                         "no name", "invalid name", "oversized", "content type", "no content type", "constraint", "constraint at commit",
                          "storage failure", "half-stored file", "second file oversized", "second file's content type",
                      })
                 yield return new object[] { engine, refusal };
@@ -236,13 +237,18 @@ public sealed class InsertWithFilesTests
                 break;
             case "another account":
                 // The tenant column is the server's: a caller naming another account's is stamped
-                // with their own, so the foreign key finds no such invoice.
+                // with their own, so the invoice is another account's.
                 row["account_id"] = "globex";
                 row["invoice_id"] = 2;
-                (code, reachesStorage) = (BifrostExecutionError.ForeignKeyViolationCode, true);
+                code = BifrostExecutionError.AccessDeniedCode;
                 break;
             case "another account's invoice":
                 row["invoice_id"] = 2;
+                code = BifrostExecutionError.AccessDeniedCode;
+                break;
+            case "constraint at commit":
+                // A deferred foreign key: the row is written, and the COMMIT is what fails.
+                row["kind_id"] = 99;
                 (code, reachesStorage) = (BifrostExecutionError.ForeignKeyViolationCode, true);
                 break;
             case "missing file":
@@ -359,9 +365,11 @@ public sealed class InsertWithFilesTests
     {
         await using var host = await Host.StartAsync(engine);
 
-        // A failed first attempt records nothing and leaves nothing.
+        // A first attempt that fails as it commits records nothing and leaves nothing.
+        var failing = Row();
+        failing["kind_id"] = 99;
         var before = await host.SnapshotAsync();
-        Refused(await host.PostAsync(Insert, Accounting, new { row = Row(invoice: 2) }, "key-1"), BifrostExecutionError.ForeignKeyViolationCode);
+        Refused(await host.PostAsync(Insert, Accounting, new { row = failing }, "key-1"), BifrostExecutionError.ForeignKeyViolationCode);
         (await host.SnapshotAsync()).Should().Be(before);
 
         var first = Ok(await host.PostAsync(Insert, Accounting, new { row = Row() }, "key-1")).GetRawText();
@@ -516,9 +524,11 @@ public sealed class InsertWithFilesTests
             var flag = engine == Postgres ? "boolean NOT NULL DEFAULT false" : "INTEGER NOT NULL DEFAULT 0";
             return $"""
                 CREATE TABLE invoices (id {key}, account_id text NOT NULL, number text NOT NULL, UNIQUE (account_id, id));
+                CREATE TABLE kinds (id {key}, name text NOT NULL);
                 CREATE TABLE invoice_attachments (
                     id {key}, account_id text NOT NULL, invoice_id int NOT NULL, name text NOT NULL, file text NOT NULL,
-                    cover text NULL, created_by text NULL, UNIQUE (invoice_id, name),
+                    cover text NULL, kind_id int NULL REFERENCES kinds (id) DEFERRABLE INITIALLY DEFERRED,
+                    created_by text NULL, UNIQUE (invoice_id, name),
                     FOREIGN KEY (account_id, invoice_id) REFERENCES invoices (account_id, id) DEFERRABLE INITIALLY DEFERRED);
                 INSERT INTO invoices (id, account_id, number) VALUES (1, 'acme', 'A-1'), (2, 'globex', 'G-1');
                 CREATE TABLE gated_docs (id {key}, file text NOT NULL);

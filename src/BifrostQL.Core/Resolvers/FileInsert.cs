@@ -102,7 +102,9 @@ namespace BifrostQL.Core.Resolvers
         /// </summary>
         public Dictionary<string, object?> FingerprintInput()
         {
-            var input = new Dictionary<string, object?>(_input, StringComparer.Ordinal);
+            var input = new Dictionary<string, object?>(StringComparer.Ordinal);
+            foreach (var (field, value) in _input)
+                input[field] = value;
             foreach (var file in _files)
                 input[file.Field] = ((IReadOnlyDictionary<string, object?>)input[file.Field]!).ToDictionary(
                     kv => kv.Key,

@@ -326,8 +326,7 @@ input FileContentInput {
   stamps, approval, history, the outbox and
   [operation ids](/BifrostQL/guides/mutations/#operation-ids) apply as to `insert`. A retry with
   the same operation id and the same bytes returns the first row and stores nothing.
-- **`insert` is unchanged.** It still takes the column as text. To leave callers only
-  `insertWithFiles`, refuse text that is not a pointer with a check in the database.
+- **`insert` is unchanged.** It still takes the column as text.
 
 From React, use [`buildInsertWithFilesMutation` and
 `fileContent`](/BifrostQL/guides/react-hooks/#insert-a-row-with-its-file).
@@ -378,24 +377,29 @@ goes through the mutation pipeline, like every other write:
 
 ### How an insert with files stays safe
 
-`insertWithFiles` runs as one insert, in one transaction:
+1. **The caller's policy** is checked first. A caller it refuses has stored nothing.
+2. **Every file's size and type** are checked, as for an upload, so a bad second file never
+   stores the first.
+3. **The insert chain judges the row**: tenant, validation, policy and the rest of what an insert
+   runs. Nothing is written yet.
+4. **The bytes are stored** under new random keys. No transaction is open, so a slow bucket holds
+   no database connection and no lock. Storing that takes over five minutes is refused with
+   `FILE_STORAGE_FAILED`.
+5. **The row is inserted** with its finished pointer, as an ordinary insert in one transaction.
+   Every check runs again, with the write scope, the hooks and the database's own constraints,
+   and this run decides. No other connection sees the row before it commits.
 
-1. **The insert chain decides.** Policy, tenant, validation and the hooks that run before a
-   write judge the row first. A caller they refuse has stored nothing.
-2. **Size and type checks**, as for an upload.
-3. **The bytes are stored** under a new random key. The transaction stays open meanwhile, so a
-   slow bucket holds a database connection for the length of the upload.
-4. **The row is inserted** with its finished pointer, judged against the write scope, and
-   committed. No other connection sees the row before this.
+A refusal that only the insert itself can give (a constraint, the write scope, `policy-self-deny`,
+a hook's veto) comes after the bytes were stored, and they are then removed.
 
 When any step fails, the row is rolled back, the files this call stored are deleted, and the
 caller gets the original refusal. Nothing else in the bucket is touched, because no other object
 can have the call's random key. If the delete itself fails, the server logs the key that remains.
 
 Two outcomes keep the file. A write an approval gate turned into a pending change keeps it for the
-approver's replay, as below. And when the connection breaks or the request is cancelled *during
-the commit*, the server cannot know whether the row exists: it keeps the file and logs its key,
-since a spare file can be removed later and a row whose file is gone cannot be repaired.
+approver's replay, as below. And when the *commit* fails without the database saying it rolled the
+write back (the connection broke, the request was cancelled), the server cannot know whether the
+row exists: it keeps the file and logs its key, since a spare file can be removed later and a row whose file is gone cannot be repaired.
 
 ### Why uploads use random keys
 

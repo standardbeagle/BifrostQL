@@ -55,12 +55,12 @@ is enforced by the signature rather than by every future call site remembering
 it.
 
 **A file of a row that does not exist yet** (`insertWithFiles`) goes through
-`Resolvers/FileInsert`: `NewRowPointer` makes the pointer (key from a fresh GUID,
-no caller text), the insert's chain judges the row carrying it, and
-`StoreAsync` stores the bytes inside the insert's transaction
-(`MutationPipelineContext.InsertContent`). Both are internal and take a pointer
-this service made, so the rule above holds. A write that does not commit deletes
-its own objects; an unknown commit outcome keeps them.
+`Resolvers/FileInsert`: after the policy and `CheckLimits` pass, `NewRowPointer`
+makes the pointer (key from a fresh GUID, no caller text), the insert's chain
+judges the row carrying it, and `StoreAsync` stores the bytes with no transaction
+open. The ordinary insert then runs, every check again. Both are internal and take
+a pointer this service made, so the rule above holds. A write that does not commit
+deletes its own objects; an unknown commit outcome keeps them.
 
 **Access URLs are computed on read, never stored.** `IStorageProvider.UploadAsync`
 returns an opaque storage reference (S3: `s3://bucket/key`; local: the absolute

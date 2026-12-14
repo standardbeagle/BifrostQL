@@ -51,6 +51,7 @@ function readBase64(file: Blob): Promise<string> {
     const reader = new FileReader();
     reader.onerror = () =>
       reject(reader.error ?? new Error('The file could not be read.'));
+    reader.onabort = () => reject(new Error('Reading the file was aborted.'));
     reader.onload = () => {
       // `data:<type>;base64,<bytes>`; an empty file may come back as `data:`.
       const url = String(reader.result);

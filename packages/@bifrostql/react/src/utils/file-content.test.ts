@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { fileContent } from './file-content';
 
 describe('fileContent', () => {
@@ -29,5 +29,18 @@ describe('fileContent', () => {
 
   it('sends an empty file as empty content, for the server to refuse', async () => {
     expect((await fileContent(new Blob([]))).content).toBe('');
+  });
+
+  it('rejects when the read is aborted', async () => {
+    const read = vi
+      .spyOn(FileReader.prototype, 'readAsDataURL')
+      .mockImplementation(function (this: FileReader) {
+        this.dispatchEvent(new ProgressEvent('abort'));
+      });
+    try {
+      await expect(fileContent(new Blob(['x']))).rejects.toThrow('aborted');
+    } finally {
+      read.mockRestore();
+    }
   });
 });

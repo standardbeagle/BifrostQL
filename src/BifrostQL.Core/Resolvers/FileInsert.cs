@@ -1,4 +1,4 @@
-using System.ComponentModel;
+using System.Data.Common;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Schema;
 using BifrostQL.Core.Storage;
@@ -7,15 +7,14 @@ namespace BifrostQL.Core.Resolvers
 {
     /// <summary>
     /// One <c>&lt;table&gt;(insertWithFiles: …)</c>: an insert whose file columns arrive as file
-    /// contents. It puts a server-made pointer in each file column, so the row is inserted by the
-    /// ordinary pipeline with nothing left to update, and stores the bytes from inside that
-    /// insert's transaction (<see cref="IInsertContent"/>).
+    /// contents. It puts a server-made pointer in each file column and stores the bytes, and the
+    /// row is then inserted by the ordinary pipeline with nothing left to update.
     ///
-    /// <para><b>Order.</b> The transformer chain (policy, tenant, validation, audit) and the
-    /// before-commit hooks pass the write first, then the bytes are stored, then the row is
-    /// inserted and committed. A caller the chain refuses has stored nothing, and no row is
-    /// visible to anyone before its bytes are stored. The transaction stays open while the bytes
-    /// are stored.</para>
+    /// <para><b>Order.</b> The policy, every file's size and type, then the whole transformer chain
+    /// pass the write before a byte is stored (<see cref="TableMutationPipeline.ThrowIfInsertRefusedAsync"/>).
+    /// The bytes are stored with no transaction open, so a slow store holds no connection and no
+    /// lock. The insert then runs as any other, every check again, in one transaction: what it
+    /// decides is the answer, and its row is visible to no one before the bytes are there.</para>
     ///
     /// <para><b>Cleanup.</b> A write that does not commit removes the objects it stored and no
     /// other: each key holds a fresh GUID and nothing the caller sent
@@ -27,93 +26,131 @@ namespace BifrostQL.Core.Resolvers
         private readonly IDbTable _table;
         private readonly IDbModel _model;
         private readonly FileStorageService _storage;
-        private readonly List<(ColumnDto Column, FileMetadata Pointer, byte[] Content)> _files = new();
-        // Files whose store was started: a provider that failed half way may have left bytes.
-        private int _started;
+        private readonly IReadOnlyDictionary<string, object?> _input;
+        private readonly List<SentFile> _files = new();
+        // Every file whose store was started: a provider that failed half way may have left bytes.
+        private readonly List<(ColumnDto Column, FileMetadata Pointer)> _started = new();
         private bool _rowWritten;
         private bool _committed;
 
-        private FileInsert(FileStorageService storage, IDbTable table, IDbModel model)
+        private FileInsert(FileStorageService storage, IDbTable table, IDbModel model, IReadOnlyDictionary<string, object?> input)
         {
             _storage = storage;
             _table = table;
             _model = model;
+            _input = input;
         }
 
-        /// <summary>The row to insert, with a pointer in each file column that was sent a file.</summary>
+        private sealed record SentFile(string Field, ColumnDto Column, byte[] Content, string? Name, string? ContentType)
+        {
+            public FileMetadata? Pointer { get; set; }
+        }
+
+        /// <summary>
+        /// The row to insert: what the caller sent, with a pointer in each file column that was
+        /// sent a file. Empty until <see cref="MakePointers"/>.
+        /// </summary>
         public Dictionary<string, object?> Data { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Reads which fields hold files. It reads no content: the caller is not yet authorized.</summary>
+        public static FileInsert Bind(
+            FileStorageService storage, IDbTable table, IDbModel model, IReadOnlyDictionary<string, object?> input)
+        {
+            var insert = new FileInsert(storage, table, model, input);
+            var fileColumns = TableSchemaGenerator.InsertFileColumns(table);
+            foreach (var (field, value) in input)
+            {
+                var column = fileColumns.FirstOrDefault(c => string.Equals(c.GraphQlName, field, StringComparison.OrdinalIgnoreCase));
+                if (column is null || value is null)
+                    continue;
+                // The schema types the field FileContentInput, so anything else (a pointer's text
+                // above all) is refused before execution; this refuses it whatever the schema says.
+                if (value is not IReadOnlyDictionary<string, object?> file || file.GetValueOrDefault("content") is not byte[] content)
+                    throw new BifrostExecutionError($"'{column.GraphQlName}' takes a file's content.");
+                insert._files.Add(new SentFile(
+                    field, column, content, file.GetValueOrDefault("filename") as string, file.GetValueOrDefault("contentType") as string));
+            }
+            return insert;
+        }
+
+        /// <summary>Holds every file to its column's limits, so a bad second file never stores the first.</summary>
+        public void CheckFiles()
+        {
+            foreach (var file in _files)
+            {
+                if (file.Content.Length == 0)
+                    throw new BifrostExecutionError("File content is required");
+                _storage.CheckLimits(_table, file.Column, _model, file.Content.Length, file.ContentType);
+            }
+        }
+
+        /// <summary>Makes each file's pointer (which hashes its bytes) and fills <see cref="Data"/>.</summary>
+        public void MakePointers()
+        {
+            foreach (var (field, value) in _input)
+                Data[field] = value;
+            foreach (var file in _files)
+            {
+                file.Pointer = _storage.NewRowPointer(_table, file.Column, _model, file.Content, file.Name, file.ContentType);
+                Data[file.Field] = file.Pointer.ToJson();
+            }
+        }
 
         /// <summary>
         /// The input an operation id's fingerprint covers: as the caller sent it, with each file's
         /// bytes as their hash. The pointers differ on every attempt, so they cannot be in it.
         /// </summary>
-        public Dictionary<string, object?> FingerprintInput { get; } = new(StringComparer.Ordinal);
-
-        public static FileInsert Bind(
-            FileStorageService storage, IDbTable table, IDbModel model, IReadOnlyDictionary<string, object?> input)
+        public Dictionary<string, object?> FingerprintInput()
         {
-            var insert = new FileInsert(storage, table, model);
-            var fileColumns = TableSchemaGenerator.InsertFileColumns(table);
-            foreach (var (field, value) in input)
-            {
-                var column = fileColumns.FirstOrDefault(c => string.Equals(c.GraphQlName, field, StringComparison.OrdinalIgnoreCase));
-                insert.Data[field] = column is null || value is null ? value : insert.Add(column, value);
-                insert.FingerprintInput[field] = column is null || value is null ? value : Hashed(value);
-            }
-            return insert;
+            var input = new Dictionary<string, object?>(_input, StringComparer.Ordinal);
+            foreach (var file in _files)
+                input[file.Field] = ((IReadOnlyDictionary<string, object?>)input[file.Field]!).ToDictionary(
+                    kv => kv.Key,
+                    kv => kv.Value is byte[] bytes ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)) : kv.Value,
+                    StringComparer.Ordinal);
+            return input;
         }
 
-        private string Add(ColumnDto column, object value)
-        {
-            // The schema types the field FileContentInput, so anything else (a pointer's text
-            // above all) is refused before execution; this refuses it whatever the schema says.
-            if (value is not IReadOnlyDictionary<string, object?> file || file.GetValueOrDefault("content") is not byte[] content)
-                throw new BifrostExecutionError($"'{column.GraphQlName}' takes a file's content.");
-            var pointer = _storage.NewRowPointer(
-                _table, column, _model, content, file.GetValueOrDefault("filename") as string, file.GetValueOrDefault("contentType") as string);
-            _files.Add((column, pointer, content));
-            return pointer.ToJson();
-        }
-
-        private static Dictionary<string, object?> Hashed(object file)
-            => ((IReadOnlyDictionary<string, object?>)file).ToDictionary(
-                kv => kv.Key,
-                kv => kv.Value is byte[] bytes ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)) : kv.Value,
-                StringComparer.Ordinal);
-
-        /// <summary>Runs the write, and removes what it stored when it did not commit.</summary>
+        /// <summary>Runs the write, and removes what it stored when nothing committed names it.</summary>
         public async Task<object?> RunAsync(Func<Task<object?>> write)
         {
+            object? result;
             try
             {
-                return await write();
+                result = await write();
             }
             catch (Exception ex) when (!_committed)
             {
-                if (_rowWritten && CommitMayHaveHappened(ex))
+                if (_rowWritten && !IsRollback(ex))
                     KeepStored(ex);
                 else
                     await RemoveStoredAsync();
                 throw;
             }
+            // Another request with the same operation id won the claim: this one answers its row.
+            if (!_committed)
+                await RemoveStoredAsync();
+            return result;
         }
 
+        /// <summary>Stores every file, within <see cref="FileStorageService.InsertUploadTimeout"/> in all.</summary>
         public async Task StoreAsync(CancellationToken cancellationToken)
         {
-            foreach (var (column, pointer, content) in _files)
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(_storage.InsertUploadTimeout);
+            foreach (var file in _files)
             {
-                if (content.Length == 0)
-                    throw new BifrostExecutionError("File content is required");
-                _started++;
+                var pointer = file.Pointer ?? throw new InvalidOperationException("A file has no pointer yet.");
+                _started.Add((file.Column, pointer));
                 try
                 {
-                    await _storage.StoreAsync(_table, column, _model, pointer, content, cancellationToken);
+                    await _storage.StoreAsync(_table, file.Column, _model, pointer, file.Content, timeout.Token);
                 }
-                // A provider's own timeout is a cancellation too; only the request's is passed on.
+                // A timeout, ours or the provider's, is a cancellation too; only the request's is passed on.
                 catch (Exception ex) when (ex is not BifrostExecutionError
                     && !(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
                 {
-                    throw FileStorageErrors.StorageFailed($"Storing the file of a new {Describe(column)} at '{pointer.FileKey}' failed", ex);
+                    throw FileStorageErrors.StorageFailed($"Storing the file of a new {Describe(file.Column)} at '{pointer.FileKey}' failed", ex);
                 }
             }
         }
@@ -123,16 +160,27 @@ namespace BifrostQL.Core.Resolvers
         public void Committed() => _committed = true;
 
         /// <summary>
-        /// Whether <paramref name="failure"/> leaves the commit's outcome unknown: the request was
-        /// cancelled or the connection broke while the commit ran, so the server may have applied
-        /// it. An answer from the database (a deferred constraint) is a rollback.
+        /// Whether <paramref name="failure"/>, met once the row was written, is the database's own
+        /// answer that it rolled the write back: a constraint checked at commit, a serialization
+        /// failure or deadlock, an exception a deferred trigger raised. Anything else (a cancelled
+        /// request, a broken connection, an error the driver does not explain) leaves the commit's
+        /// outcome unknown: the server may have applied it.
         /// </summary>
-        internal static bool CommitMayHaveHappened(Exception failure)
+        internal static bool IsRollback(Exception failure)
         {
+            if (failure is BifrostExecutionError
+                {
+                    ErrorCode: BifrostExecutionError.ConflictCode or BifrostExecutionError.ForeignKeyViolationCode
+                        or BifrostExecutionError.CheckViolationCode or BifrostExecutionError.ExclusionViolationCode
+                        or BifrostExecutionError.SaveConflictCode
+                })
+                return true;
             for (Exception? current = failure; current is not null; current = current.InnerException)
             {
-                // A socket error is a Win32Exception.
-                if (current is OperationCanceledException or IOException or TimeoutException or Win32Exception)
+                // 40003 is statement_completion_unknown; the rest of class 40 is transaction_rollback.
+                if (current is DbException { SqlState: { Length: 5 } state }
+                    && (state.StartsWith("23", StringComparison.Ordinal) || state == "P0001"
+                        || (state.StartsWith("40", StringComparison.Ordinal) && state != "40003")))
                     return true;
             }
             return false;
@@ -141,7 +189,7 @@ namespace BifrostQL.Core.Resolvers
         // A file no row names wastes space; a row whose file is gone has lost it. Keep the file.
         private void KeepStored(Exception failure)
         {
-            foreach (var (column, pointer, _) in _files.Take(_started))
+            foreach (var (column, pointer) in _started)
                 BifrostErrorSink.Handled(nameof(FileInsert),
                     $"The commit of a new {Describe(column)} was interrupted, so its file {pointer.FileKey} was kept; " +
                     "it is unreferenced if the row does not exist", failure);
@@ -149,7 +197,7 @@ namespace BifrostQL.Core.Resolvers
 
         private async Task RemoveStoredAsync()
         {
-            foreach (var (column, pointer, _) in _files.Take(_started))
+            foreach (var (column, pointer) in _started)
             {
                 try
                 {

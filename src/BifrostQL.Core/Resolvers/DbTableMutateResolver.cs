@@ -22,11 +22,12 @@ namespace BifrostQL.Core.Resolvers
     public sealed class DbTableMutateResolver : IBifrostResolver, IFieldResolver
     {
         private readonly IDbTable _table;
-        private readonly Lazy<Storage.FileStorageService> _fileStorage = new(() => new Storage.FileStorageService());
+        private readonly Storage.FileStorageService _storageService;
 
-        public DbTableMutateResolver(IDbTable table)
+        public DbTableMutateResolver(IDbTable table, Storage.FileStorageService? storageService = null)
         {
             _table = table;
+            _storageService = storageService ?? new Storage.FileStorageService();
         }
 
         public async ValueTask<object?> ResolveAsync(IBifrostFieldContext context)
@@ -216,14 +217,15 @@ namespace BifrostQL.Core.Resolvers
             IBifrostFieldContext context, IDbModel model, IDbConnFactory conFactory,
             IMutationTransformers mutationTransformers,
             IReadOnlyDictionary<string, object?>? moduleArguments = null,
-            OperationWriteScope? writeScope = null, IInsertContent? insertContent = null)
+            OperationWriteScope? writeScope = null, IInsertContent? insertContent = null, bool recordsOperationId = false)
             => new()
             {
                 WriteScope = writeScope,
                 InsertContent = insertContent,
                 // This resolver opens a write scope only for a write carrying an operation id
-                // (OperationIdExecution.ExecuteAsync), so the scope is the id's evidence.
-                RecordsOperationId = writeScope is not null,
+                // (OperationIdExecution.ExecuteAsync), so the scope is the id's evidence. A check run
+                // ahead of that scope says so itself.
+                RecordsOperationId = writeScope is not null || recordsOperationId,
                 Model = model,
                 ConnFactory = conFactory,
                 Transformers = mutationTransformers,
@@ -471,31 +473,54 @@ namespace BifrostQL.Core.Resolvers
             IMutationTransformers mutationTransformers, IDbModel model, IDbConnFactory conFactory, Func<object?, object?> coerce)
         {
             var input = context.GetArgument<Dictionary<string, object?>>(MutationActionSelector.InsertWithFilesArgument) ?? new();
-            var insert = FileInsert.Bind(_fileStorage.Value, table, model, input);
+            var insert = FileInsert.Bind(_storageService, table, model, input);
             return insert.RunAsync(async () =>
             {
+                // Cheapest first, and nothing of the content read before the policy allows the
+                // create: the caller, every file's limits, then the whole chain.
+                Authorize();
+                insert.CheckFiles();
                 var operationId = OperationIdExecution.Resolve(context, table);
+                var field = OperationIdExecution.FieldOf(context);
+                // A retry answers the recorded row, so it stores nothing, and is not judged by a
+                // chain that may read the data as it is now.
+                var recorded = operationId is not null && await OperationIdExecution.IsRecordedAsync(
+                    model, conFactory, context.UserContext, operationId, field, context.CancellationToken);
+                if (!recorded)
+                {
+                    insert.MakePointers();
+                    await TableMutationPipeline.ThrowIfInsertRefusedAsync(
+                        table, insert.Data, PipelineContext(recordsOperationId: operationId is not null));
+                    // No transaction is open here: a slow store holds no connection and no lock.
+                    await insert.StoreAsync(context.CancellationToken);
+                }
                 if (operationId is null)
                     return await WriteAsync(null);
                 var arguments = new Dictionary<string, object?>(StringComparer.Ordinal)
                 {
-                    [MutationActionSelector.InsertWithFilesArgument] = insert.FingerprintInput,
+                    [MutationActionSelector.InsertWithFilesArgument] = insert.FingerprintInput(),
                 };
                 OperationIdExecution.AddModuleArguments(arguments, ModuleApiRegistry.CaptureMutationArguments(context, table));
                 var fingerprint = OperationFingerprint.Of(table, MutationActionSelector.InsertWithFilesArgument,
-                    MutationArgumentBinder.SplitProperties(table, insert.Data, null).keyData, arguments);
+                    MutationArgumentBinder.SplitProperties(table, input, null).keyData, arguments);
                 return await OperationIdExecution.ExecuteAsync(
-                    model, conFactory, context.UserContext, operationId, OperationIdExecution.FieldOf(context), fingerprint,
-                    () => OperationIdExecution.AuthorizeReplay(table, model.TypeMapper, MutationAction.Insert, insert.Data, null, context.UserContext),
-                    async scope => coerce(await WriteAsync(scope)),
+                    model, conFactory, context.UserContext, operationId, field, fingerprint, Authorize,
+                    async scope => recorded
+                        ? throw new BifrostExecutionError("This operation id's record was removed while it was read. Send the write again.")
+                        : coerce(await WriteAsync(scope)),
                     context.CancellationToken);
             });
 
+            void Authorize()
+                => OperationIdExecution.AuthorizeReplay(table, model.TypeMapper, MutationAction.Insert, input, null, context.UserContext);
+
+            MutationPipelineContext PipelineContext(OperationWriteScope? writeScope = null, bool recordsOperationId = false)
+                => BuildPipelineContext(context, model, conFactory, mutationTransformers, writeScope: writeScope,
+                    insertContent: insert, recordsOperationId: recordsOperationId);
+
             async Task<object?> WriteAsync(OperationWriteScope? writeScope)
-            {
-                var ctx = BuildPipelineContext(context, model, conFactory, mutationTransformers, writeScope: writeScope, insertContent: insert);
-                return InsertedValue(conFactory.Dialect, table, insert.Data, await TableMutationPipeline.InsertAsync(table, insert.Data, ctx));
-            }
+                => InsertedValue(conFactory.Dialect, table, insert.Data, await TableMutationPipeline.InsertAsync(
+                    table, insert.Data, PipelineContext(writeScope)));
         }
 
         private static object? InsertedValue(ISqlDialect dialect, IDbTable table, Dictionary<string, object?> data, object? generated)

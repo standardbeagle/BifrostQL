@@ -1,8 +1,13 @@
+using System.Collections.Concurrent;
+using System.Data;
+using System.Data.Common;
+using System.Diagnostics.CodeAnalysis;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel.TestFixtures;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Storage;
 using FluentAssertions;
+using NSubstitute;
 using Xunit;
 
 namespace BifrostQL.Core.Test.Storage;
@@ -24,18 +29,14 @@ public sealed class FileInsertCleanupTests : IDisposable
     public static IEnumerable<object[]> Failures() => new[]
     {
         // Before the row was written, whatever the failure, nothing can point at the file.
-        new object[] { false, new OperationCanceledException(), false },
-        new object[] { false, new BifrostExecutionError("refused"), false },
-        // While committing: an answer from the database is a rollback; a lost connection is not an answer.
-        new object[] { true, new BifrostExecutionError("a deferred constraint", new InvalidOperationException()), false },
-        new object[] { true, new OperationCanceledException(), true },
-        new object[] { true, new TimeoutException(), true },
-        new object[] { true, new BifrostExecutionError("connection failed", new IOException("broken pipe")), true },
+        new object[] { new OperationCanceledException() },
+        new object[] { new IOException("broken pipe") },
+        new object[] { new BifrostExecutionError("refused") },
     };
 
     [Theory]
     [MemberData(nameof(Failures))]
-    public async Task AFailedWrite_KeepsItsFileOnlyWhenTheCommitMayHaveHappened(bool rowWritten, Exception failure, bool kept)
+    public async Task AFailureBeforeTheRowWasWritten_RemovesItsFile(Exception failure)
     {
         var insert = Insert();
 
@@ -43,12 +44,78 @@ public sealed class FileInsertCleanupTests : IDisposable
         {
             await insert.StoreAsync(CancellationToken.None);
             Files().Should().ContainSingle();
-            if (rowWritten) insert.RowWritten();
             throw failure;
         });
 
         (await act.Should().ThrowAsync<Exception>()).Which.Should().BeSameAs(failure, "the write's own failure is the answer");
-        Files().Should().HaveCount(kept ? 1 : 0);
+        Files().Should().BeEmpty();
+    }
+
+    /// <summary>How a commit fails, and whether the database thereby said it rolled the write back.</summary>
+    public static IEnumerable<object[]> CommitFailures() => new[]
+    {
+        new object[] { new OperationCanceledException(), true },
+        new object[] { new TimeoutException(), true },
+        new object[] { new IOException("broken pipe"), true },
+        new object[] { new InvalidOperationException("Connection is not open"), true },
+        new object[] { new FakeDbException(null), true },
+        new object[] { new FakeDbException("08006"), true },
+        new object[] { new FakeDbException("57014"), true },
+        new object[] { new FakeDbException("40003"), true },
+        new object[] { new FakeDbException("23503"), false },
+        new object[] { new FakeDbException("23514"), false },
+        new object[] { new FakeDbException("40001"), false },
+        new object[] { new FakeDbException("40P01"), false },
+        new object[] { new FakeDbException("P0001"), false },
+    };
+
+    [Theory]
+    [MemberData(nameof(CommitFailures))]
+    public async Task AFailedCommit_KeepsTheFileUnlessTheDatabaseRolledBack_WhateverTheRollbackThrows(Exception commit, bool kept)
+    {
+        // Each of these has been a driver's answer to a rollback on a connection that is gone.
+        foreach (var rollback in new Exception?[]
+                 {
+                     null, new IOException("rollback"), new InvalidOperationException("rollback"),
+                     new ObjectDisposedException("rollback"), new FakeDbException("23503"), new TimeoutException("rollback"),
+                 })
+        {
+            var insert = Insert();
+            var before = Files().Length;
+            var factory = Substitute.For<IDbConnFactory>();
+            factory.GetConnection().Returns(_ => new FakeConnection(commit, rollback));
+
+            var act = () => insert.RunAsync(async () =>
+            {
+                await insert.StoreAsync(CancellationToken.None);
+                await MutationCommandExecutor.RunInTransactionAsync(factory, (_, _) =>
+                {
+                    insert.RowWritten();
+                    return Task.CompletedTask;
+                });
+                return null;
+            });
+
+            var thrown = (await act.Should().ThrowAsync<Exception>()).Which;
+            (thrown is BifrostExecutionError ? thrown.InnerException : thrown).Should().BeSameAs(commit, "the rollback's failure must not hide the commit's");
+            Files().Should().HaveCount(before + (kept ? 1 : 0));
+        }
+    }
+
+    [Fact]
+    public async Task AStoreThatTakesTooLong_IsRefused_AndRemoved()
+    {
+        StorageProviderRegistry.Register("never-ends", () => new NeverEndingProvider());
+        var insert = Insert(new FileStorageService { InsertUploadTimeout = TimeSpan.FromMilliseconds(50) }, "never-ends");
+
+        var act = () => insert.RunAsync(async () =>
+        {
+            await insert.StoreAsync(CancellationToken.None);
+            return null;
+        });
+
+        (await act.Should().ThrowAsync<BifrostExecutionError>()).Which.ErrorCode.Should().Be(FileStorageErrors.StorageFailedCode);
+        NeverEndingProvider.Deleted.Should().ContainSingle();
     }
 
     [Fact]
@@ -68,19 +135,74 @@ public sealed class FileInsertCleanupTests : IDisposable
         Files().Should().ContainSingle();
     }
 
-    private FileInsert Insert()
+    private FileInsert Insert(FileStorageService? storage = null, string provider = "local")
     {
         var model = DbModelTestFixture.Create()
-            .WithModelMetadata(MetadataKeys.Storage.Config, $"bucket:{_bucket};provider:local")
+            .WithModelMetadata(MetadataKeys.Storage.Config, $"bucket:{_bucket};provider:{provider}")
             .WithTable("papers", t => t.WithSchema("dbo").WithPrimaryKey("id")
                 .WithColumn("scan", "nvarchar").WithColumnMetadata("scan", MetadataKeys.FileStorage.File, "document"))
             .Build();
-        return FileInsert.Bind(new FileStorageService(), model.Tables.Single(), model, new Dictionary<string, object?>
+        var insert = FileInsert.Bind(storage ?? new FileStorageService(), model.Tables.Single(), model, new Dictionary<string, object?>
         {
             ["scan"] = new Dictionary<string, object?> { ["content"] = new byte[] { 1, 2, 3 }, ["filename"] = "a.pdf" },
         });
+        insert.MakePointers();
+        return insert;
     }
 
     private string[] Files()
         => Directory.Exists(_bucket) ? Directory.GetFiles(_bucket, "*", SearchOption.AllDirectories) : Array.Empty<string>();
+
+    private sealed class FakeDbException(string? sqlState) : DbException("driver text")
+    {
+        public override string? SqlState => sqlState;
+    }
+
+    /// <summary>A connection whose transaction fails to commit, and then may fail to roll back.</summary>
+    private sealed class FakeConnection(Exception commit, Exception? rollback) : DbConnection
+    {
+        [AllowNull] public override string ConnectionString { get; set; } = "";
+        public override string Database => "";
+        public override string DataSource => "";
+        public override string ServerVersion => "";
+        public override ConnectionState State => ConnectionState.Open;
+        public override void ChangeDatabase(string databaseName) { }
+        public override void Open() { }
+        public override void Close() { }
+        protected override DbCommand CreateDbCommand() => throw new NotSupportedException();
+        protected override DbTransaction BeginDbTransaction(IsolationLevel isolationLevel) => new FakeTransaction(this, commit, rollback);
+    }
+
+    private sealed class FakeTransaction(DbConnection connection, Exception commit, Exception? rollback) : DbTransaction
+    {
+        public override IsolationLevel IsolationLevel => IsolationLevel.ReadCommitted;
+        protected override DbConnection DbConnection => connection;
+        public override void Commit() => throw commit;
+        public override void Rollback()
+        {
+            if (rollback is not null) throw rollback;
+        }
+    }
+
+    private sealed class NeverEndingProvider : IStorageProvider
+    {
+        public static readonly ConcurrentBag<string> Deleted = new();
+        public string ProviderType => "never-ends";
+
+        public async Task<string> UploadAsync(StorageBucketConfig bucket, string key, byte[] content, string? contentType = null, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return key;
+        }
+
+        public Task DeleteAsync(StorageBucketConfig bucket, string key, CancellationToken cancellationToken = default)
+        {
+            Deleted.Add(key);
+            return Task.CompletedTask;
+        }
+
+        public Task<byte[]> DownloadAsync(StorageBucketConfig bucket, string key, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<bool> ExistsAsync(StorageBucketConfig bucket, string key, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<string> GetPresignedUrlAsync(StorageBucketConfig bucket, string key, int expirationMinutes = 15, bool forUpload = false) => throw new NotSupportedException();
+    }
 }

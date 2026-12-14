@@ -12,6 +12,12 @@ namespace BifrostQL.Core.Storage
         private readonly StorageProviderFactory _providerFactory;
         private readonly StorageBucketConfig? _databaseDefaultConfig;
 
+        /// <summary>
+        /// How long an <c>insertWithFiles</c> may take to store its files before it is refused and
+        /// what it stored is removed. The provider must honour its cancellation token.
+        /// </summary>
+        internal TimeSpan InsertUploadTimeout { get; init; } = TimeSpan.FromMinutes(5);
+
         public FileStorageService(StorageProviderFactory? providerFactory = null, StorageBucketConfig? databaseDefaultConfig = null)
         {
             _providerFactory = providerFactory ?? new StorageProviderFactory();
@@ -194,6 +200,19 @@ namespace BifrostQL.Core.Storage
         internal async Task StoreAsync(
             IDbTable table, ColumnDto column, IDbModel model, FileMetadata pointer, byte[] content, CancellationToken cancellationToken)
         {
+            var bucketConfig = CheckLimits(table, column, model, content.Length, pointer.ContentType);
+
+            // The provider's return value (an opaque storage reference) is not persisted: see NewPointer.
+            await _providerFactory.GetProvider(bucketConfig)
+                .UploadAsync(bucketConfig, pointer.FileKey, content, pointer.ContentType, cancellationToken);
+        }
+
+        /// <summary>
+        /// Holds a file to the column's size and content-type limits, without storing it, and
+        /// returns the bucket it would go to.
+        /// </summary>
+        internal StorageBucketConfig CheckLimits(IDbTable table, ColumnDto column, IDbModel model, long size, string? contentType)
+        {
             var bucketConfig = GetBucketConfig(table, column, model)
                 ?? throw new InvalidOperationException($"No storage configuration found for {table.DbName}.{column.ColumnName}");
             var columnConfig = GetFileColumnConfig(column);
@@ -203,24 +222,21 @@ namespace BifrostQL.Core.Storage
             // and for per-column limits never being enforced).
             var effectiveMaxSize = FileColumnLimits.From(bucketConfig, columnConfig).MaxSize;
 
-            if (content.Length > effectiveMaxSize)
+            if (size > effectiveMaxSize)
             {
-                throw FileStorageErrors.FileTooLarge(content.Length, effectiveMaxSize);
+                throw FileStorageErrors.FileTooLarge(size, effectiveMaxSize);
             }
 
             // Validate MIME type against the bucket's allow-list. A configured
             // allow-list with no client-supplied content type is rejected
             // (fail-closed) rather than silently bypassed, since the client hint
             // is otherwise spoofable and omission must not be a bypass.
-            ValidateMimeType(bucketConfig.AllowedMimeTypes, pointer.ContentType, "storage bucket");
+            ValidateMimeType(bucketConfig.AllowedMimeTypes, contentType, "storage bucket");
 
             // Enforce the per-column accept list (fix: per-column config was
             // parsed but never checked), same fail-closed semantics.
-            ValidateMimeType(columnConfig?.AcceptMimeTypes, pointer.ContentType, "column");
-
-            // The provider's return value (an opaque storage reference) is not persisted: see NewPointer.
-            await _providerFactory.GetProvider(bucketConfig)
-                .UploadAsync(bucketConfig, pointer.FileKey, content, pointer.ContentType, cancellationToken);
+            ValidateMimeType(columnConfig?.AcceptMimeTypes, contentType, "column");
+            return bucketConfig;
         }
 
         /// <summary>

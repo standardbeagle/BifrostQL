@@ -54,12 +54,16 @@ public sealed class InsertWithFilesTests
         {
             ["invoice_id"] = invoice,
             ["name"] = name,
-            ["file"] = new Dictionary<string, object?>
-            {
-                ["content"] = Convert.ToBase64String(content ?? Brief),
-                ["filename"] = filename,
-                ["contentType"] = contentType,
-            },
+            ["file"] = FileOf(content, filename, contentType),
+        };
+
+    private static Dictionary<string, object?> FileOf(
+        byte[]? content = null, string? filename = "brief.pdf", string? contentType = "application/pdf")
+        => new()
+        {
+            ["content"] = Convert.ToBase64String(content ?? Brief),
+            ["filename"] = filename,
+            ["contentType"] = contentType,
         };
 
     // ---- the create --------------------------------------------------------------------------
@@ -114,6 +118,34 @@ public sealed class InsertWithFilesTests
 
         seen.Should().Be(0, "the bytes are already stored and the row is not committed");
         (await host.CountAsync("invoice_attachments")).Should().Be(1);
+    }
+
+    [SkippableTheory]
+    [InlineData(Sqlite, null)]
+    [InlineData(Postgres, null)]
+    [InlineData(Sqlite, "key-1")]
+    [InlineData(Postgres, "key-1")]
+    public async Task NoTransactionIsOpen_WhileTheFileIsStored(string engine, string? idempotencyKey)
+    {
+        await using var host = await Host.StartAsync(engine);
+        long? open = null;
+        host.Hook.OnStored = async () =>
+        {
+            if (engine == Postgres)
+                open = long.Parse((await host.RowsAsync(
+                    "SELECT COUNT(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND state LIKE 'idle in transaction%'"))
+                    .Single()["n"]!, CultureInfo.InvariantCulture);
+            else
+            {
+                // SQLite allows one writer: this fails at once while another transaction holds it.
+                await host.ExecAsync("PRAGMA busy_timeout = 0; UPDATE invoices SET number = 'A-2' WHERE id = 1;", timeoutSeconds: 1);
+                open = 0;
+            }
+        };
+
+        Ok(await host.PostAsync(Insert, Accounting, new { row = Row() }, idempotencyKey));
+
+        open.Should().Be(0);
     }
 
     [SkippableTheory]
@@ -177,7 +209,7 @@ public sealed class InsertWithFilesTests
                      {
                          "denied create", "another account", "another account's invoice", "missing file", "null file", "empty file",
                          "no name", "invalid name", "oversized", "content type", "no content type", "constraint",
-                         "storage failure", "half-stored file",
+                         "storage failure", "half-stored file", "second file oversized", "second file's content type",
                      })
                 yield return new object[] { engine, refusal };
         }
@@ -242,6 +274,12 @@ public sealed class InsertWithFilesTests
                 break;
             case "storage failure":
                 (host.Hook.FailBeforeStore, code, reachesStorage) = (true, FileStorageErrors.StorageFailedCode, true);
+                break;
+            case "second file oversized":
+                (row["cover"], code) = (FileOf(content: new byte[MaxSize + 1]), FileStorageErrors.FileTooLargeCode);
+                break;
+            case "second file's content type":
+                (row["cover"], code) = (FileOf(contentType: "text/html"), FileStorageErrors.ContentTypeNotAllowedCode);
                 break;
             case "half-stored file":
                 (host.Hook.FailAfterStore, code, reachesStorage) = (true, FileStorageErrors.StorageFailedCode, true);
@@ -328,6 +366,7 @@ public sealed class InsertWithFilesTests
 
         var first = Ok(await host.PostAsync(Insert, Accounting, new { row = Row() }, "key-1")).GetRawText();
         var after = await host.SnapshotAsync();
+        var stores = host.Hook.Stores;
 
         Ok(await host.PostAsync(Insert, Accounting, new { row = Row() }, "key-1")).GetRawText().Should().Be(first);
         (await host.SnapshotAsync()).Should().Be(after);
@@ -335,6 +374,28 @@ public sealed class InsertWithFilesTests
         Refused(await host.PostAsync(Insert, Accounting, new { row = Row(content: Encoding.UTF8.GetBytes("other")) }, "key-1"),
             "OPERATION_ID_REUSED");
         (await host.SnapshotAsync()).Should().Be(after);
+        host.Hook.Stores.Should().Be(stores, "a recorded id is answered before anything is stored");
+    }
+
+    [SkippableTheory]
+    [InlineData(Sqlite)]
+    [InlineData(Postgres)]
+    public async Task ARequestThatLosesTheIdempotencyKeyWhileItStores_AnswersTheWinner_AndRemovesItsOwnFile(string engine)
+    {
+        await using var host = await Host.StartAsync(engine);
+        string? winner = null;
+        host.Hook.OnStored = async () =>
+        {
+            host.Hook.OnStored = null;
+            winner = Ok(await host.PostAsync(Insert, Accounting, new { row = Row() }, "key-1")).GetRawText();
+        };
+
+        var loser = Ok(await host.PostAsync(Insert, Accounting, new { row = Row() }, "key-1")).GetRawText();
+
+        loser.Should().Be(winner);
+        host.Hook.Stores.Should().Be(2);
+        var row = (await host.RowsAsync("SELECT file FROM invoice_attachments")).Should().ContainSingle().Subject;
+        host.Files().Should().ContainSingle().Which.Path.Should().Be(FileMetadata.FromJson(row["file"]!)!.FileKey);
     }
 
     // ---- harness ------------------------------------------------------------------------------
@@ -457,7 +518,7 @@ public sealed class InsertWithFilesTests
                 CREATE TABLE invoices (id {key}, account_id text NOT NULL, number text NOT NULL, UNIQUE (account_id, id));
                 CREATE TABLE invoice_attachments (
                     id {key}, account_id text NOT NULL, invoice_id int NOT NULL, name text NOT NULL, file text NOT NULL,
-                    created_by text NULL, UNIQUE (invoice_id, name),
+                    cover text NULL, created_by text NULL, UNIQUE (invoice_id, name),
                     FOREIGN KEY (account_id, invoice_id) REFERENCES invoices (account_id, id) DEFERRABLE INITIALLY DEFERRED);
                 INSERT INTO invoices (id, account_id, number) VALUES (1, 'acme', 'A-1'), (2, 'globex', 'G-1');
                 CREATE TABLE gated_docs (id {key}, file text NOT NULL);
@@ -493,6 +554,7 @@ public sealed class InsertWithFilesTests
             $"{schema}.invoice_attachments.name {{ maxlength: 40 }}",
             $"{schema}.invoice_attachments.created_by {{ populate: created-by }}",
             $"{schema}.invoice_attachments.file {{ file: `type:document;maxSize:{MaxSize};accept:application/pdf` }}",
+            $"{schema}.invoice_attachments.cover {{ file: `type:document;maxSize:{MaxSize};accept:application/pdf` }}",
             $"{schema}.gated_docs {{ approval: enabled; approver-role: manager }}",
             $"{schema}.gated_docs.file {{ file: document }}",
             $"{schema}.pending_changes {{ state-column: state; initial-state: pending; states: pending, approved, rejected, expired; " +
@@ -560,12 +622,13 @@ public sealed class InsertWithFilesTests
             return JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         }
 
-        private async Task ExecAsync(string sql)
+        public async Task ExecAsync(string sql, int timeoutSeconds = 30)
         {
             await using var conn = _connect();
             await conn.OpenAsync();
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = sql;
+            cmd.CommandTimeout = timeoutSeconds;
             await cmd.ExecuteNonQueryAsync();
         }
 

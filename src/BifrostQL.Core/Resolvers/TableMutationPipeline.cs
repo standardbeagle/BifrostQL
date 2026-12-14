@@ -58,9 +58,9 @@ namespace BifrostQL.Core.Resolvers
         public IReadOnlyDictionary<string, object?>? InitialMutationState { get; init; }
 
         /// <summary>
-        /// Content an insert stores outside the database with its row (a file column's bytes):
-        /// stored inside the insert's transaction, once the chain and the before-commit hooks have
-        /// passed the write and before its statement. Null for every other write.
+        /// Content already stored outside the database for the row this insert writes (a file
+        /// column's bytes); told how far the insert got, so it knows whether a row may name it.
+        /// Null for every other write.
         /// </summary>
         public IInsertContent? InsertContent { get; init; }
 
@@ -76,9 +76,6 @@ namespace BifrostQL.Core.Resolvers
     /// <summary>Content stored outside the database with an inserted row (<see cref="MutationPipelineContext.InsertContent"/>).</summary>
     internal interface IInsertContent
     {
-        /// <summary>Stores the content. A throw rolls the insert back.</summary>
-        Task StoreAsync(CancellationToken cancellationToken);
-
         /// <summary>The insert (or its pending change) is written; only the commit is left.</summary>
         void RowWritten();
 
@@ -261,6 +258,20 @@ namespace BifrostQL.Core.Resolvers
                     table, mutationType, data, TransformContext(ctx, conn, transaction, ctx.ConnFactory.Dialect, NewWriteState(ctx)))).ThrowIfDenied());
 
         /// <summary>
+        /// Judges an insert before its content is stored outside the database
+        /// (<see cref="FileInsert"/>): the guards and the transformer chain the insert itself runs,
+        /// in a short transaction that writes nothing. It only spares a refused insert the store;
+        /// <see cref="InsertWithAffectedRowsAsync"/> runs every check again and is what decides.
+        /// The self-deny and write-scope checks judge the row as stored, so they stay there.
+        /// </summary>
+        internal static Task ThrowIfInsertRefusedAsync(
+            IDbTable table, Dictionary<string, object?> data, MutationPipelineContext ctx)
+        {
+            GuardNotHistoryTarget(table, ctx.Model);
+            return ThrowIfChainRefusesNoOpAsync(table, MutationType.Insert, data, ctx);
+        }
+
+        /// <summary>
         /// Runs one write's transformer chain, hooks and SQL in a transaction: its own, or the
         /// operation's shared <see cref="MutationPipelineContext.WriteScope"/> when it has one.
         /// </summary>
@@ -331,9 +342,6 @@ namespace BifrostQL.Core.Resolvers
 
                 var hookContext = HookContext(table, MutationType.Insert, data, ctx, conn, transaction, dialect, mutationState);
                 await MutationNotifier.RunBeforeCommitHooksAsync(ctx.Services, hookContext);
-                // Stored for a diverted write too: its pending change points at the content.
-                if (ctx.InsertContent is { } content)
-                    await content.StoreAsync(ctx.CancellationToken);
                 // The approval gate DIVERTS a gated write: it enqueued a pending_changes row
                 // on this transaction, so skip the target write and let the transaction commit
                 // (persisting the pending row), then surface pending-approval below.

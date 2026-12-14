@@ -386,6 +386,7 @@ Example error response for a PostgreSQL foreign-key violation:
 | `CONTENT_TYPE_REQUIRED` | The bucket or column sets an allowed-type list and the upload named no content type. |
 | `DATABASE_ERROR` | A database failure no narrower code describes. The message is fixed text unless `BIFROST_EXPOSE_DB_ERRORS` is set (local debugging only). |
 | `EXCLUSION_VIOLATION` | An exclusion-constraint violation (PostgreSQL SQLSTATE `23P01`): the row conflicts with a stored one under the constraint's operators, such as two overlapping bookings of one room. |
+| `FILE_REFERENCE_NOT_ALLOWED` | A write set a file column to a reference the caller chose, not the one its row already holds. |
 | `FILE_STORAGE_FAILED` | The storage provider failed to store the file, so nothing was written. |
 | `FILE_TOO_LARGE` | The file is larger than the bucket's or the column's `maxsize`. |
 | `FOREIGN_KEY_VIOLATION` | A foreign-key violation: the row refers to one that does not exist, or the write removes one still referenced. PostgreSQL SQLSTATE `23503`, MySQL errors 1451 and 1452, SQL Server error 547 on a `FOREIGN KEY` or `REFERENCE` constraint, and SQLite extended code 787. |

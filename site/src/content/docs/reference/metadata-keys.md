@@ -28,7 +28,7 @@ connection string it only checks that each rule parses.
 `column` keys in a `schema.table.column` rule.
 
 <!-- generated:begin key-count -->
-Model load accepts **188** built-in keys: 52 at model scope, 110 at table scope and 45 at column scope (a key can be valid at more than one scope).
+Model load accepts **189** built-in keys: 52 at model scope, 110 at table scope and 46 at column scope (a key can be valid at more than one scope).
 <!-- generated:end key-count -->
 
 ## Keys by feature
@@ -188,6 +188,7 @@ Model load accepts **188** built-in keys: 52 at model scope, 110 at table scope 
 | `file` | column | Column-level tag marking a column as a file column. Carries an optional inline configuration blob. |
 | `file-folder` | table | Table-level virtual folder columns for CMS/DAM-style file listings. Format: `field:JSON:local:folder=assets/{Id},depends=Id`. |
 | `file-name-column` | column | Accepted by model load but has no effect: nothing in BifrostQL reads it. |
+| `file-pointer-input` | column | Column-level: `caller` lets a write set the file column to any file reference, for a host that imports or copies rows through the API. Unset, a write may only clear the column or send back the reference the row already holds. |
 | `file-storage` | column | Accepted by model load but has no effect: nothing in BifrostQL reads it. Mark a file column with `file`. |
 | `max-size` | column | Accepted by model load but has no effect: nothing in BifrostQL reads it. Set the size limit as `maxSize` inside the `file` value. |
 

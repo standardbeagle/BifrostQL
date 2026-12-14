@@ -75,6 +75,14 @@ public sealed class StorageAndGenericTableMetadataTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task FilePointerInput_TakesOnlyItsOneValue()
+    {
+        await LoadAsync("main.docs.body { file: document; file-pointer-input: caller }");
+        (await FluentActions.Awaiting(() => LoadAsync("main.docs.body { file: document; file-pointer-input: anyone }"))
+            .Should().ThrowAsync<InvalidOperationException>()).WithMessage("*the only value is 'caller'*");
+    }
+
+    [Fact]
     public async Task CorrectlySpelledStorageAndFileValues_Load()
     {
         var act = () => LoadAsync(

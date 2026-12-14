@@ -129,6 +129,31 @@ public sealed class FilePointerForgeryTests
         (await host.RowsAsync("SELECT title FROM docs WHERE id = 1")).Single()["title"].Should().Be("forged");
     }
 
+    /// <summary>
+    /// A large batch on a table nothing else keeps off the set-based path, which judges its rows
+    /// before it has a connection to read the stored one with. (A tenant table with a foreign key
+    /// always runs row by row.)
+    /// </summary>
+    [SkippableTheory]
+    [MemberData(nameof(Engines))]
+    public async Task ALargeBatch_TakesBackTheReferenceARowHolds_AndNoOther(string engine)
+    {
+        await using var host = await Host.StartAsync(engine);
+        Ok(await host.PostAsync(
+            "mutation($f: Upload!) { _fileUpload(table: \"loose\", column: \"file\", recordId: \"1\", file: $f) { fileKey } }",
+            "acme", new { f = Convert.ToBase64String(Secret) }));
+        var pointer = (await host.RowsAsync("SELECT \"file\" FROM loose WHERE id = 1")).Single()["file"];
+        string Batch(string first) => "mutation($p: String) { loose_batch(actions: [" + first + ", " +
+            string.Join(", ", Enumerable.Range(100, 79).Select(i => $"{{ insert: {{ id: {i}, title: \"n\" }} }}")) + "]) }";
+
+        Refused(await host.PostAsync(Batch("{ update: { id: 2, title: \"t\", file: $p } }"), "acme", new { p = pointer }));
+        Refused(await host.PostAsync(Batch("{ insert: { id: 3, title: \"t\", file: $p } }"), "acme", new { p = pointer }));
+        Ok(await host.PostAsync(Batch("{ update: { id: 1, title: \"saved\", file: $p } }"), "acme", new { p = pointer }));
+
+        (await host.RowsAsync("SELECT title, \"file\" FROM loose WHERE title <> 'n' ORDER BY id")).Select(r => (r["title"], r["file"]))
+            .Should().Equal(("saved", pointer), ("b", null));
+    }
+
     [SkippableTheory]
     [MemberData(nameof(Engines))]
     public async Task ARespelledReference_IsTheSame_AndLeavesTheStoredTextAlone(string engine)
@@ -310,6 +335,8 @@ public sealed class FilePointerForgeryTests
                 {explicitIds("folders", "ON")}
                 INSERT INTO folders (id, account_id, name) VALUES (1, 'acme', 'A'), (2, 'globex', 'G');
                 {explicitIds("folders", "OFF")} {explicitIds("docs", "ON")}
+                CREATE TABLE loose (id int PRIMARY KEY, title {text} NOT NULL, "file" {text} NULL);
+                INSERT INTO loose (id, title) VALUES (1, 'a'), (2, 'b');
                 INSERT INTO docs (id, account_id, folder_id, title) VALUES (1, 'acme', 1, 'mine'), (2, 'globex', 2, 'theirs'), (3, 'acme', 1, 'other');
                 {explicitIds("docs", "OFF")}
                 """);
@@ -327,7 +354,7 @@ public sealed class FilePointerForgeryTests
                 ["Bifrost:Metadata:0"] = $":root {{ storage: `bucket:{_bucket};provider:local` }}",
                 ["Bifrost:Metadata:1"] = $"{schema}.folders {{ tenant-filter: account_id }}",
                 ["Bifrost:Metadata:2"] = $"{schema}.docs {{ tenant-filter: account_id; filtered-update: enabled }}",
-                ["Bifrost:Metadata:3"] = $"{schema}.docs.file {{ file: document }}",
+                ["Bifrost:Metadata:3"] = $"{schema}.docs.file, {schema}.loose.file {{ file: document }}",
             };
             for (var i = 0; i < metadata.Length; i++)
                 settings[$"Bifrost:Metadata:{i + 4}"] = $"{schema}.{metadata[i].Replace("BUCKET", _bucket)}";

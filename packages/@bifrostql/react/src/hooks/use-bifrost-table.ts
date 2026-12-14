@@ -244,7 +244,7 @@ export function useBifrostTable<T = Record<string, unknown>>(
     ]);
     return columns.filter((c) => kept.has(c.field));
   }, [columns, shownKey, localKey]);
-  const fields = useMemo(() => {
+  const columnFields = useMemo<readonly SelectionEntry[]>(() => {
     // A column with its own `selection` (an FK label block, a multi-join
     // preview) is read through it; its `field` is the path the cell reads.
     const own: readonly SelectionEntry[] =
@@ -255,14 +255,16 @@ export function useBifrostTable<T = Record<string, unknown>>(
     const selected = selectedColumns.flatMap((c) =>
       c.computed ? [] : (c.selection ?? []),
     );
-    const base: readonly SelectionEntry[] =
-      selected.length === 0 ? own : [...own, ...selected];
+    return selected.length === 0 ? own : [...own, ...selected];
+  }, [fieldsProp, selectedColumns]);
+  const fields = useMemo(() => {
+    const base = columnFields;
     if (explicitKeyColumns === '') return base;
     const missing = explicitKeyColumns
       .split('\u0000')
       .filter((k) => !base.includes(k));
     return missing.length === 0 ? base : [...base, ...missing];
-  }, [fieldsProp, selectedColumns, explicitKeyColumns]);
+  }, [columnFields, explicitKeyColumns]);
 
   // A sort restored from the URL, storage or `defaultSort` may name a dotted
   // field the server cannot sort by (or not yet known to): hold it back
@@ -334,6 +336,7 @@ export function useBifrostTable<T = Record<string, unknown>>(
     table,
     drill,
     query: pageQuery,
+    columnFields,
     keepPreviousRows,
     bifrostOptions,
   });

@@ -1231,7 +1231,6 @@ describe('BifrostTable visibleColumns', () => {
     screen
       .getAllByRole('columnheader')
       .map((header) => header.textContent ?? '');
-  const selectsTeam = (read: Sent) => /\bteam\b/.test(read.query);
 
   /** A page that keeps the shown columns and hands them to the table. */
   function Page({
@@ -1295,23 +1294,25 @@ describe('BifrostTable visibleColumns', () => {
         statusText: 'OK',
         json: () => Promise.resolve({ data }),
       } as Response);
-    globalThis.fetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
-      const { query } = JSON.parse(String(init?.body)) as Sent;
-      if (query.includes('_dbSchema')) {
-        return respond({ _grants: [], _dbSchema: [FULL_ACCESS] });
-      }
-      if (query.includes('__type(')) return respond({ __type: null });
-      reads.push(query);
-      const asked =
-        /data\s*\{([^}]*)\}/.exec(query)?.[1].trim().split(/\s+/) ?? [];
-      const data = USERS.map((row) =>
-        Object.fromEntries(
-          Object.entries(row).filter(([field]) => asked.includes(field)),
-        ),
-      );
-      const answer = () => respond({ users: { total: data.length, data } });
-      return gate ? gate.then(answer) : answer();
-    }) as unknown as typeof fetch;
+    globalThis.fetch = vi.fn(
+      (_input: RequestInfo | URL, init?: RequestInit) => {
+        const { query } = JSON.parse(String(init?.body)) as Sent;
+        if (query.includes('_dbSchema')) {
+          return respond({ _grants: [], _dbSchema: [FULL_ACCESS] });
+        }
+        if (query.includes('__type(')) return respond({ __type: null });
+        reads.push(query);
+        const asked =
+          /data\s*\{([^}]*)\}/.exec(query)?.[1].trim().split(/\s+/) ?? [];
+        const data = USERS.map((row) =>
+          Object.fromEntries(
+            Object.entries(row).filter(([field]) => asked.includes(field)),
+          ),
+        );
+        const answer = () => respond({ users: { total: data.length, data } });
+        return gate ? gate.then(answer) : answer();
+      },
+    ) as unknown as typeof fetch;
     return {
       reads,
       hold() {
@@ -1345,7 +1346,11 @@ describe('BifrostTable visibleColumns', () => {
         new Promise<string[]>((resolve) => {
           const reader = new FileReader();
           reader.onload = () =>
-            resolve(String(reader.result).replace(/^\uFEFF/, '').split('\n'));
+            resolve(
+              String(reader.result)
+                .replace(/^\uFEFF/, '')
+                .split('\n'),
+            );
           reader.readAsText(blobs.at(-1)!);
         }),
     };

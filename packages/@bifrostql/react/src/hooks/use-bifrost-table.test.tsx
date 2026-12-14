@@ -2392,24 +2392,27 @@ describe('useBifrostTable', () => {
     ];
     function serveSelected() {
       const policy = createFetchMock({ data: {} });
-      globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-        const query = JSON.parse(String(init?.body)).query as string;
-        if (query.includes('_dbSchema') || query.includes('__type(')) {
-          return policy(input, init);
-        }
-        const asked = /data\s*\{([^}]*)\}/.exec(query)?.[1].trim().split(/\s+/) ?? [];
-        const rows = PEOPLE.map((row) =>
-          Object.fromEntries(
-            Object.entries(row).filter(([field]) => asked.includes(field)),
-          ),
-        );
-        return Promise.resolve({
-          ok: true,
-          status: 200,
-          statusText: 'OK',
-          json: () => Promise.resolve({ data: { users: paged(rows) } }),
-        } as Response);
-      }) as typeof fetch;
+      globalThis.fetch = vi.fn(
+        (input: RequestInfo | URL, init?: RequestInit) => {
+          const query = JSON.parse(String(init?.body)).query as string;
+          if (query.includes('_dbSchema') || query.includes('__type(')) {
+            return policy(input, init);
+          }
+          const asked =
+            /data\s*\{([^}]*)\}/.exec(query)?.[1].trim().split(/\s+/) ?? [];
+          const rows = PEOPLE.map((row) =>
+            Object.fromEntries(
+              Object.entries(row).filter(([field]) => asked.includes(field)),
+            ),
+          );
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            json: () => Promise.resolve({ data: { users: paged(rows) } }),
+          } as Response);
+        },
+      ) as typeof fetch;
     }
 
     it('keeps a hidden column selected while a client-side filter reads it', async () => {
@@ -2509,6 +2512,48 @@ describe('useBifrostTable', () => {
         { field: 'email', direction: 'asc' },
       ]);
       expect(result.current.data[0]).not.toHaveProperty('email');
+    });
+
+    it('keeps the rows on screen while the row key joins the selection', async () => {
+      serveSelected();
+      const serve = globalThis.fetch;
+      let sendPolicy = () => {};
+      const policyGate = new Promise<void>((resolve) => {
+        sendPolicy = resolve;
+      });
+      let sendKeyed = () => {};
+      const keyedGate = new Promise<void>((resolve) => {
+        sendKeyed = resolve;
+      });
+      globalThis.fetch = vi.fn(async (input, init) => {
+        const query = JSON.parse(String(init?.body)).query as string;
+        if (query.includes('_dbSchema')) await policyGate;
+        else if (/data\s*\{[^}]*\bid\b/.test(query)) await keyedGate;
+        return serve(input, init);
+      }) as typeof fetch;
+
+      const { result } = renderHook(
+        () =>
+          useBifrostTable({
+            table: 'users',
+            columns: [{ field: 'name', header: 'Name' }],
+          }),
+        { wrapper: createWrapper() },
+      );
+      await waitFor(() => expect(result.current.data).toHaveLength(3));
+
+      await act(async () => sendPolicy());
+      await waitFor(() =>
+        expect(result.current.serverQuery.fields).toContain('id'),
+      );
+      expect(result.current.data.map((row) => row.name)).toEqual([
+        'Alice',
+        'Bob',
+        'Cara',
+      ]);
+
+      await act(async () => sendKeyed());
+      await waitFor(() => expect(result.current.data[0]).toHaveProperty('id'));
     });
 
     it('a page keeping the list in state gets both of two hides in one event', () => {

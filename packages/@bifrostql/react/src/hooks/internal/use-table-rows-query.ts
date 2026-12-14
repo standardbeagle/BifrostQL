@@ -10,6 +10,7 @@ import {
   readDrillPage,
   type DrillScope,
 } from '../../utils/row-queries';
+import type { SelectionEntry } from '../../utils/selection';
 import type { PagedResult } from '../../types';
 
 export interface UseTableRowsQueryOptions {
@@ -20,6 +21,11 @@ export interface UseTableRowsQueryOptions {
    */
   drill: DrillScope | null | undefined;
   query: TableQueryOptions;
+  /**
+   * What the columns and client-side operations read: `query.fields` without
+   * the row key, which joins the selection once the policy names it.
+   */
+  columnFields: readonly SelectionEntry[];
   keepPreviousRows: boolean;
   bifrostOptions: UseBifrostOptions;
 }
@@ -55,7 +61,7 @@ export function rowsScopeKey(
  *
  * With `keepPreviousRows`, the previous answer stays on screen while the
  * next page, sort or filter loads, but only for the same table and the same
- * drill parent, and only when it selected every field the next read selects:
+ * drill parent, and only when it selected every field the columns now read:
  * another parent's children are never shown under this one, and a column
  * just shown is never drawn over rows read without it.
  */
@@ -63,6 +69,7 @@ export function useTableRowsQuery({
   table,
   drill,
   query,
+  columnFields,
   keepPreviousRows,
   bifrostOptions,
 }: UseTableRowsQueryOptions): UseTableRowsQueryResult {
@@ -84,12 +91,11 @@ export function useTableRowsQuery({
   }, [table, drill, query]);
 
   const scopeKey = rowsScopeKey(table, drill);
-  // What each selection entry reads, as text: a placeholder row must carry
-  // every field the current selection asks for, or a column just shown would
-  // be drawn over rows that lack it.
+  // A placeholder row must carry every field the columns read, or a column
+  // just shown would be drawn over rows that lack it.
   const selection = useMemo(
-    () => (query.fields ?? []).map((entry) => JSON.stringify(entry)),
-    [query.fields],
+    () => columnFields.map((entry) => JSON.stringify(entry)),
+    [columnFields],
   );
   // The scope and selection the last real answer was read for; a placeholder
   // is offered only when the previous answer is that one, the scope is

@@ -18,6 +18,8 @@ namespace BifrostQL.Core.Resolvers
         Delta,
         /// <summary>Explicit-ops graph save (<c>save:</c>); TreeSync executor, nothing inferred.</summary>
         Save,
+        /// <summary>Insert whose file columns carry file contents (<c>insertWithFiles:</c>); single-row field only.</summary>
+        InsertWithFiles,
     }
 
     /// <summary>
@@ -28,6 +30,9 @@ namespace BifrostQL.Core.Resolvers
     /// </summary>
     internal static class MutationActionSelector
     {
+        /// <summary>The argument of an insert whose file columns carry file contents (<see cref="FileInsert"/>).</summary>
+        public const string InsertWithFilesArgument = "insertWithFiles";
+
         /// <summary>
         /// Returns the mutation verb present on a single-row mutation field, checked in
         /// the same order the resolver historically used (sync → insert → update →
@@ -44,6 +49,7 @@ namespace BifrostQL.Core.Resolvers
             if (context.HasArgument("upsert")) return MutationAction.Upsert;
             if (context.HasArgument("updateWhere")) return MutationAction.UpdateWhere;
             if (context.HasArgument("delta")) return MutationAction.Delta;
+            if (context.HasArgument(InsertWithFilesArgument)) return MutationAction.InsertWithFiles;
             return MutationAction.None;
         }
 

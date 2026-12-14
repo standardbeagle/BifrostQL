@@ -26,6 +26,16 @@ namespace BifrostQL.Core.Storage
         /// <summary>A file key is absolute or contains a <c>..</c> segment, so it would resolve outside the bucket.</summary>
         public const string InvalidStorageKeyCode = "INVALID_STORAGE_KEY";
 
+        /// <summary>The storage provider failed to store the file, so nothing was written.</summary>
+        public const string StorageFailedCode = "FILE_STORAGE_FAILED";
+
+        /// <summary>The provider's own failure goes to the server's log; the client learns only that the file was not stored.</summary>
+        internal static BifrostExecutionError StorageFailed(string detail, Exception cause)
+            => new(BifrostErrorSink.ServerFault("The file could not be stored, so nothing was written.", detail, nameof(FileStorageService), cause).Message)
+            {
+                ErrorCode = StorageFailedCode,
+            };
+
         internal static BifrostExecutionError FileTooLarge(long size, long maxSize)
             => new($"File size ({size} bytes) exceeds maximum allowed ({maxSize} bytes)")
             {

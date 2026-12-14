@@ -61,6 +61,10 @@ apply each breaking or behaviour-change step on the way.
 
 On `main` after v0.4.50; not yet on NuGet.
 
+### Added
+
+- **Create a row with its required file: `<table>(insertWithFiles: { … })`.** A table with a file column offers an insert whose file columns take `{ content, filename, contentType }` instead of text, so a row whose file column is NOT NULL can be created by a caller who may create and not update. `_fileUpload` needs an existing row and an update, so such a table had no path but writing a pointer by hand. The whole insert chain (policy, tenant, validation, write scope, audit stamps, approval, history, outbox, operation ids) decides before any byte is stored; the server makes the storage key, with nothing the caller sent in it; the row commits with its finished pointer; and a write that does not commit removes the files it stored and answers its own refusal. The form is offered with the `insert` mutation form. A storage provider's failure answers the new code `FILE_STORAGE_FAILED`. `@bifrostql/react` adds `buildInsertWithFilesMutation(table)` and `fileContent(file)`. See [File Storage](/BifrostQL/guides/file-storage/#create-a-row-with-its-file).
+
 ## 0.4.50 — 2026-12-12 (whole-database search, exact wide numbers, desktop UI review fixes)
 
 Tag `v0.4.50` · NuGet `0.4.1000`. Carries v0.4.48 and v0.4.49, whose publishes did not run (release tests failed).

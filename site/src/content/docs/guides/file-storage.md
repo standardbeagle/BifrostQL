@@ -278,6 +278,60 @@ exist or is hidden by tenant, soft-delete, or row-scope filters.
 `recordId` addresses one row. A composite primary key is passed as its key values joined
 by `-`, in declared key order, and the count must match exactly.
 
+### Create a row with its file
+
+`_fileUpload` fills a file column on a row that exists, as an update. To create the row and its
+file together, send the file inside the insert. It is the only way to create a row whose file
+column is NOT NULL, and it needs `create` on the table, not `update`:
+
+```graphql
+mutation Attach($row: invoice_attachments_insert_with_files!) {
+  invoice_attachments(insertWithFiles: $row)
+}
+```
+
+```json
+{
+  "row": {
+    "invoice_id": 17,
+    "name": "Brief",
+    "file": {
+      "content": "JVBERi0xLjcK...",
+      "filename": "brief.pdf",
+      "contentType": "application/pdf"
+    }
+  }
+}
+```
+
+It returns the new row's key, as `insert` does. `<table>_insert_with_files` has the fields of
+`Insert_<table>`, with each file column typed `FileContentInput`:
+
+```graphql
+input FileContentInput {
+  content: Upload!
+  filename: String
+  contentType: String
+}
+```
+
+- **Where it is offered.** On a table with a column that carries its own `file` tag or `storage`
+  value, whenever the [`insert` form](/BifrostQL/guides/mutations/) is offered. A column that is
+  a file column only because its *table* declares `storage` stays text here: tag it with `file`.
+  It is a single-row form: `_batch`, `save`, `sync` and `delta` do not take it.
+- **No key to send.** The input has no field for a storage key, path or bucket. The key is
+  `<table>/<column>/<random>`; unlike an `_fileUpload` key it carries no file extension, because
+  nothing the caller sent goes into it. `filename` is kept only as the pointer's `OriginalName`.
+- **An ordinary insert otherwise.** Policy, tenant stamping, validation, write scope, audit
+  stamps, approval, history, the outbox and
+  [operation ids](/BifrostQL/guides/mutations/#operation-ids) apply as to `insert`. A retry with
+  the same operation id and the same bytes returns the first row and stores nothing.
+- **`insert` is unchanged.** It still takes the column as text. To leave callers only
+  `insertWithFiles`, refuse text that is not a pointer with a check in the database.
+
+From React, use [`buildInsertWithFilesMutation` and
+`fileContent`](/BifrostQL/guides/react-hooks/#insert-a-row-with-its-file).
+
 ### Token-guarded tables
 
 On a table declaring `concurrency-token`, both mutations must carry the token value the
@@ -321,6 +375,27 @@ goes through the mutation pipeline, like every other write:
    [CDC outbox](/BifrostQL/guides/cdc-events/) all run inside one transaction. On failure,
    or when the update affects zero rows, the just-written blob is deleted and the call
    fails.
+
+### How an insert with files stays safe
+
+`insertWithFiles` runs as one insert, in one transaction:
+
+1. **The insert chain decides.** Policy, tenant, validation and the hooks that run before a
+   write judge the row first. A caller they refuse has stored nothing.
+2. **Size and type checks**, as for an upload.
+3. **The bytes are stored** under a new random key. The transaction stays open meanwhile, so a
+   slow bucket holds a database connection for the length of the upload.
+4. **The row is inserted** with its finished pointer, judged against the write scope, and
+   committed. No other connection sees the row before this.
+
+When any step fails, the row is rolled back, the files this call stored are deleted, and the
+caller gets the original refusal. Nothing else in the bucket is touched, because no other object
+can have the call's random key. If the delete itself fails, the server logs the key that remains.
+
+Two outcomes keep the file. A write an approval gate turned into a pending change keeps it for the
+approver's replay, as below. And when the connection breaks or the request is cancelled *during
+the commit*, the server cannot know whether the row exists: it keeps the file and logs its key,
+since a spare file can be removed later and a row whose file is gone cannot be repaired.
 
 ### Why uploads use random keys
 
@@ -582,6 +657,8 @@ Rows marked *(default GraphQL error)* carry `extensions.code` `BIFROST_EXECUTION
 | File exceeds effective `maxSize` | `FILE_TOO_LARGE` | `File size (<N> bytes) exceeds maximum allowed (<M> bytes)` |
 | MIME type not in allow-list | `CONTENT_TYPE_NOT_ALLOWED` | `MIME type '<type>' is not allowed by the <storage bucket\|column> configuration. Allowed types: <list>` |
 | Missing `contentType` when allow-list is set | `CONTENT_TYPE_REQUIRED` | `Content type is required by the <storage bucket\|column> configuration but was not provided.` |
+| The storage provider failed during `insertWithFiles` | `FILE_STORAGE_FAILED` | `The file could not be stored, so nothing was written.` (the provider's own error is in the server log) |
+| Empty `content` in `insertWithFiles` | *(default GraphQL error)* | `File content is required` |
 | Record not found or not visible (`_fileUpload`, `_fileDelete`) | *(default GraphQL error)* | `Record not found or not accessible on the requested table.` (On `_fileDownload`, returns `null` when filtered out or empty; throws `ACCESS_DENIED` when a policy denies the table or column.) |
 | Stale `concurrencyToken` | `CONFLICT` | `The concurrency token no longer matches — the row was modified or removed since it was read. Reload and retry.` |
 | Missing `concurrencyToken` on a token table | *(default GraphQL error)* | `The update must include the concurrency token column '<column>' (the version the row was read at).` |

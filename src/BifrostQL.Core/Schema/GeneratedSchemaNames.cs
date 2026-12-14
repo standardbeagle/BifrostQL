@@ -44,7 +44,7 @@ namespace BifrostQL.Core.Schema
             "database", "databaseInput",
             "dbTableSchema", "dbColumnSchema", "dbIndexSchema", "dbJoinSchema", "dbManyToManyJoinSchema", "dbMetadataSchema", "dbFileColumnSchema",
             "AggregateOperations", "RowCapabilities", "GenericTableResult", "GenericColumnMetadata",
-            "DeferredReviewItem", "DeferredUndoConflict", "DeferredUndoResult", "bifrost_save_op",
+            "DeferredReviewItem", "DeferredUndoConflict", "DeferredUndoResult", "bifrost_save_op", FileStorageSchemaExtensions.FileContentInputName,
             PivotSurface.AggregateEnumName,
             AggregateSurface.MeasureEnumName,
             AggregateSurface.DirectionEnumName,
@@ -103,6 +103,8 @@ namespace BifrostQL.Core.Schema
             yield return Type(TableSchemaGenerator.DeltaTypeNameFor(table));
             yield return Type(TableSchemaGenerator.NestedSyncInsertTypeNameFor(table));
             yield return Type(TableSchemaGenerator.NestedSaveTypeNameFor(table));
+            if (TableSchemaGenerator.InsertFileColumns(table).Count > 0)
+                yield return Type(TableSchemaGenerator.InsertWithFilesTypeNameFor(table));
             if (Modules.FilteredUpdateConfig.IsEnabled(table))
             {
                 yield return Type(TableSchemaGenerator.SetTypeNameFor(table));

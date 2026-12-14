@@ -20,7 +20,7 @@ Model-level `mutation-forms` controls which generated write forms are exposed ac
 ":root { mutation-forms: insert, update, delete, batch }"
 ```
 
-When `mutation-forms` is absent, all forms are offered. An unlisted form's argument, `<table>_batch` field (when `batch` is omitted), and input types are left out of the generated schema. Server-side writes are unaffected.
+When `mutation-forms` is absent, all forms are offered. `insert` covers `insertWithFiles`, which a table with a [file column](/BifrostQL/guides/file-storage/#create-a-row-with-its-file) also takes. An unlisted form's argument, `<table>_batch` field (when `batch` is omitted), and input types are left out of the generated schema. Server-side writes are unaffected.
 
 ## Return values
 

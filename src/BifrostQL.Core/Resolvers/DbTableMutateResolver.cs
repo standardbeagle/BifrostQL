@@ -22,6 +22,7 @@ namespace BifrostQL.Core.Resolvers
     public sealed class DbTableMutateResolver : IBifrostResolver, IFieldResolver
     {
         private readonly IDbTable _table;
+        private readonly Lazy<Storage.FileStorageService> _fileStorage = new(() => new Storage.FileStorageService());
 
         public DbTableMutateResolver(IDbTable table)
         {
@@ -43,6 +44,8 @@ namespace BifrostQL.Core.Resolvers
                 context.RequestServices!.GetRequiredService<IMutationTransformers>(), context.UserContext);
 
             var action = MutationActionSelector.FromContext(context);
+            if (action == MutationAction.InsertWithFiles)
+                return Coerce(await InsertWithFilesObject(context, table, mutationTransformers, model, conFactory, Coerce));
 
             // A write carrying a caller operation id runs inside one operation scope that also
             // claims and records the id, so the record commits with the write or not at all.
@@ -213,10 +216,11 @@ namespace BifrostQL.Core.Resolvers
             IBifrostFieldContext context, IDbModel model, IDbConnFactory conFactory,
             IMutationTransformers mutationTransformers,
             IReadOnlyDictionary<string, object?>? moduleArguments = null,
-            OperationWriteScope? writeScope = null)
+            OperationWriteScope? writeScope = null, IInsertContent? insertContent = null)
             => new()
             {
                 WriteScope = writeScope,
+                InsertContent = insertContent,
                 // This resolver opens a write scope only for a write carrying an operation id
                 // (OperationIdExecution.ExecuteAsync), so the scope is the id's evidence.
                 RecordsOperationId = writeScope is not null,
@@ -457,8 +461,45 @@ namespace BifrostQL.Core.Resolvers
         {
             var data = boundData ?? context.GetArgument<Dictionary<string, object?>>(parameterName) ?? new();
             var ctx = BuildPipelineContext(context, model, conFactory, mutationTransformers, writeScope: writeScope);
-            var generated = await TableMutationPipeline.InsertAsync(table, data, ctx);
+            return InsertedValue(conFactory.Dialect, table, data, await TableMutationPipeline.InsertAsync(table, data, ctx));
+        }
 
+        // An insert whose file columns carry file contents: an ordinary insert of the row with
+        // server-made pointers in those columns (FileInsert), and the bytes stored inside its
+        // transaction. Whatever ends the write without a commit removes what it stored.
+        private Task<object?> InsertWithFilesObject(IBifrostFieldContext context, IDbTable table,
+            IMutationTransformers mutationTransformers, IDbModel model, IDbConnFactory conFactory, Func<object?, object?> coerce)
+        {
+            var input = context.GetArgument<Dictionary<string, object?>>(MutationActionSelector.InsertWithFilesArgument) ?? new();
+            var insert = FileInsert.Bind(_fileStorage.Value, table, model, input);
+            return insert.RunAsync(async () =>
+            {
+                var operationId = OperationIdExecution.Resolve(context, table);
+                if (operationId is null)
+                    return await WriteAsync(null);
+                var arguments = new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    [MutationActionSelector.InsertWithFilesArgument] = insert.FingerprintInput,
+                };
+                OperationIdExecution.AddModuleArguments(arguments, ModuleApiRegistry.CaptureMutationArguments(context, table));
+                var fingerprint = OperationFingerprint.Of(table, MutationActionSelector.InsertWithFilesArgument,
+                    MutationArgumentBinder.SplitProperties(table, insert.Data, null).keyData, arguments);
+                return await OperationIdExecution.ExecuteAsync(
+                    model, conFactory, context.UserContext, operationId, OperationIdExecution.FieldOf(context), fingerprint,
+                    () => OperationIdExecution.AuthorizeReplay(table, model.TypeMapper, MutationAction.Insert, insert.Data, null, context.UserContext),
+                    async scope => coerce(await WriteAsync(scope)),
+                    context.CancellationToken);
+            });
+
+            async Task<object?> WriteAsync(OperationWriteScope? writeScope)
+            {
+                var ctx = BuildPipelineContext(context, model, conFactory, mutationTransformers, writeScope: writeScope, insertContent: insert);
+                return InsertedValue(conFactory.Dialect, table, insert.Data, await TableMutationPipeline.InsertAsync(table, insert.Data, ctx));
+            }
+        }
+
+        private static object? InsertedValue(ISqlDialect dialect, IDbTable table, Dictionary<string, object?> data, object? generated)
+        {
             // The driver's last-insert-id only means something for an IDENTITY key.
             // On a table whose single key is client-supplied (a string code, a
             // natural key) it is whatever the engine happens to hold — SQLite hands
@@ -467,7 +508,7 @@ namespace BifrostQL.Core.Resolvers
             // Prefer the key that was actually written, as the sync path already does. The one
             // resolution the write scope's after-insert check uses (MutationCommandExecutor.InsertedKey).
             if (table.KeyColumns.Count() == 1
-                && MutationCommandExecutor.InsertedKey(conFactory.Dialect, table, data, generated) is { } key)
+                && MutationCommandExecutor.InsertedKey(dialect, table, data, generated) is { } key)
                 return key.Values.Single();
             return generated;
         }

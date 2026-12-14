@@ -36,6 +36,16 @@ describe('public export helpers', () => {
     expect(typeof publicApi.useBifrostDelta).toBe('function');
   });
 
+  it('exports the insert with files: buildInsertWithFilesMutation and fileContent', async () => {
+    expect(publicApi.buildInsertWithFilesMutation('docs')).toBe(
+      'mutation InsertWithFiles($detail: docs_insert_with_files) { docs(insertWithFiles: $detail) }',
+    );
+    expect(await publicApi.fileContent(new File(['x'], 'x.txt'))).toEqual({
+      content: 'eA==',
+      filename: 'x.txt',
+    });
+  });
+
   it('exports the cache-key producer and the invalidation rule', () => {
     expect(publicApi.bifrostCacheScope({ endpoint: '/g' })).toBe('/g');
     expect(

@@ -172,7 +172,8 @@ Response:
 
 - **Forms.** The table's mutation field takes one write form per call: `insert`, `update`, `upsert`,
   `delete`, or the tree forms `sync`, `save` and `delta` (plus `updateWhere` on tables with
-  `filtered-update: enabled`). Model metadata `mutation-forms` can remove forms, and a removed form
+  `filtered-update: enabled`, and `insertWithFiles` on tables with a
+  [file column](/BifrostQL/guides/file-storage/#create-a-row-with-its-file)). Model metadata `mutation-forms` can remove forms, and a removed form
   is absent from the schema.
 - **Inputs.** `Insert_<table>` requires NOT NULL columns that have no database default; it makes
   server-populated (`populate`), `tenant-filter`, and grant-conditional columns (`write-requires` or
@@ -198,6 +199,7 @@ Response:
 | Form | Returns | Zero-row or empty result |
 |---|---|---|
 | `insert` | Generated identity key, or the client-supplied key on a single non-identity key | `null` if no key is produced |
+| `insertWithFiles` | As `insert` | An error if the database drops the row |
 | `update` | Primary key on a single-column-key table; affected-row count (`0` or `1`) on a composite-key table | `0` when missing or scoped away (`NO_UPDATE_COLUMNS` error if no non-key column is sent) |
 | `upsert` | Follows `insert` or `update` depending on whether the row existed | `0` when input is empty, the existing row is outside caller scope, or a key-only input matches an existing row |
 | `delete` | Affected-row count | `0` |

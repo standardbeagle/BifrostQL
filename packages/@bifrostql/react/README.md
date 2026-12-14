@@ -489,6 +489,8 @@ These are also exported from the main entry point for direct use.
 | `executeGraphQL(endpoint, headers, query, variables?)`  | Execute a GraphQL request via `fetch`                                                                         |
 | `buildMutation(table, type)`                            | Build a mutation string for any operation type                                                                |
 | `buildInsertMutation(table)`                            | Shorthand for insert mutations                                                                                |
+| `buildInsertWithFilesMutation(table)`                   | Insert a row and the files of its file columns in one mutation                                                |
+| `fileContent(file, overrides?)`                         | Read a `File` or `Blob` into a file column's value for that mutation                                          |
 | `buildUpdateMutation(table)`                            | Shorthand for update mutations                                                                                |
 | `buildUpsertMutation(table)`                            | Shorthand for upsert mutations                                                                                |
 | `buildDeleteMutation(table)`                            | Shorthand for delete mutations                                                                                |

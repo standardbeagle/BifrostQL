@@ -25,6 +25,12 @@ their fixes are in the full changelog.
 
 On `main` after v0.4.50; not yet on NuGet.
 
+- **Create a row with its required file.** A table with a file column takes
+  `<table>(insertWithFiles: { … })`: the row and its files in one mutation, for a caller who may
+  create and not update. The server makes the storage key, and a refused write leaves no row and no
+  file. `@bifrostql/react` adds `buildInsertWithFilesMutation` and `fileContent`. See
+  [File Storage](/BifrostQL/guides/file-storage/#create-a-row-with-its-file).
+
 ## 0.4.50 — 2026-12-12 (whole-database search, exact wide numbers, desktop UI review fixes)
 
 Tag `v0.4.50` · NuGet `0.4.1000`. Carries v0.4.48 and v0.4.49, whose publishes did not run (release tests failed).

@@ -57,6 +57,13 @@ namespace BifrostQL.Core.Resolvers
         /// </summary>
         public IReadOnlyDictionary<string, object?>? InitialMutationState { get; init; }
 
+        /// <summary>
+        /// Content an insert stores outside the database with its row (a file column's bytes):
+        /// stored inside the insert's transaction, once the chain and the before-commit hooks have
+        /// passed the write and before its statement. Null for every other write.
+        /// </summary>
+        public IInsertContent? InsertContent { get; init; }
+
         /// <summary>Allows the deferred undo seam to target a soft-deleted row while preserving every other mutation transformer.</summary>
         public bool RestoreSoftDeleted { get; init; }
 
@@ -64,6 +71,19 @@ namespace BifrostQL.Core.Resolvers
         public bool RestoreHardDeleted { get; init; }
 
         public CancellationToken CancellationToken { get; init; }
+    }
+
+    /// <summary>Content stored outside the database with an inserted row (<see cref="MutationPipelineContext.InsertContent"/>).</summary>
+    internal interface IInsertContent
+    {
+        /// <summary>Stores the content. A throw rolls the insert back.</summary>
+        Task StoreAsync(CancellationToken cancellationToken);
+
+        /// <summary>The insert (or its pending change) is written; only the commit is left.</summary>
+        void RowWritten();
+
+        /// <summary>The insert (or the pending change the approval gate made of it) committed, so something references the content.</summary>
+        void Committed();
     }
 
     /// <summary>
@@ -311,15 +331,23 @@ namespace BifrostQL.Core.Resolvers
 
                 var hookContext = HookContext(table, MutationType.Insert, data, ctx, conn, transaction, dialect, mutationState);
                 await MutationNotifier.RunBeforeCommitHooksAsync(ctx.Services, hookContext);
+                // Stored for a diverted write too: its pending change points at the content.
+                if (ctx.InsertContent is { } content)
+                    await content.StoreAsync(ctx.CancellationToken);
                 // The approval gate DIVERTS a gated write: it enqueued a pending_changes row
                 // on this transaction, so skip the target write and let the transaction commit
                 // (persisting the pending row), then surface pending-approval below.
                 if (ApprovalInterceptMutationHook.TryGetDivertMessage(hookContext, out var divertMessage))
                 {
                     pendingApproval = divertMessage;
+                    ctx.InsertContent?.RowWritten();
                     return;
                 }
                 var (identity, affected) = await MutationCommandExecutor.ExecuteInsert(conn, transaction, sql, data, ctx.CancellationToken);
+                // A trigger dropped the row (or the driver reported none): nothing may reference
+                // the stored content, so roll back rather than commit what cannot be confirmed.
+                if (affected == 0 && ctx.InsertContent is not null)
+                    throw new BifrostExecutionError("The database did not create the row, so its file was not kept.");
                 // policy-write-scope judges the row as the database stored it (defaults and AFTER
                 // INSERT triggers included), before any hook or event can see it.
                 await transformResult.EnsureInsertedRowInScopeAsync(data, identity, affected);
@@ -329,7 +357,10 @@ namespace BifrostQL.Core.Resolvers
                 // event can name the generated identity (result) returned by the insert.
                 // The hooks skip AffectedRows == 0, so a trigger-dropped row emits no event.
                 await MutationNotifier.RunInTransactionHooksAsync(ctx.Services, hookContext, result, affectedRows);
+                ctx.InsertContent?.RowWritten();
             });
+            if (ctx.InsertContent is { } stored)
+                await AfterCommitAsync(ctx, () => { stored.Committed(); return ValueTask.CompletedTask; });
             // Thrown AFTER the commit so the enqueued pending row survives; never
             // reported as success-as-applied.
             if (pendingApproval is not null)

@@ -2,12 +2,25 @@ import { describe, it, expect } from 'vitest';
 import {
   buildMutation,
   buildInsertMutation,
+  buildInsertWithFilesMutation,
   buildUpdateMutation,
   buildDeleteMutation,
   buildBatchMutation,
   buildDeltaMutation,
   buildDeltaVariables,
 } from './mutation-builder';
+
+describe('buildInsertWithFilesMutation', () => {
+  it("names the table's insertWithFiles argument and input type", () => {
+    expect(buildInsertWithFilesMutation('invoice_attachments')).toBe(
+      'mutation InsertWithFiles($detail: invoice_attachments_insert_with_files) { invoice_attachments(insertWithFiles: $detail) }',
+    );
+  });
+
+  it('refuses a name that is not a GraphQL name', () => {
+    expect(() => buildInsertWithFilesMutation('a) { b')).toThrow();
+  });
+});
 
 describe('buildMutation', () => {
   it('builds an insert mutation for a table', () => {

@@ -87,6 +87,7 @@ export type {
 export {
   buildMutation,
   buildInsertMutation,
+  buildInsertWithFilesMutation,
   buildUpdateMutation,
   buildUpsertMutation,
   buildDeleteMutation,
@@ -94,6 +95,8 @@ export {
   buildDeltaVariables,
 } from './mutation-builder';
 export type { MutationType, DeltaDocument, DeltaRow } from './mutation-builder';
+export { fileContent } from './file-content';
+export type { FileContent } from './file-content';
 export { createCrudHelpers } from './crud-helpers';
 export type {
   CrudHelpers,

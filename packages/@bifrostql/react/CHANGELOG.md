@@ -162,6 +162,10 @@ the call-site update it requires.
 
 ### Added
 
+- **`buildInsertWithFilesMutation(table)` and `fileContent(file)` insert a row with
+  its files in one mutation.** `fileContent` reads a picked `File` (or any `Blob`)
+  into the value a file column takes, and the document sends the row to the
+  table's `insertWithFiles`, which needs create on the table and not update.
 - **`textLength(text, unit)`, `integerRange(paramType)` and
   `ColumnRules.lengthUnit`.** `_dbSchema` columns publish `lengthUnit`, what
   `maxLength`/`minLength` count (`codePoints` on MySQL, PostgreSQL and SQLite;

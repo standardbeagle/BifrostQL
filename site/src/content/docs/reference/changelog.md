@@ -23,7 +23,15 @@ their fixes are in the full changelog.
 
 ## Unreleased
 
-On `main` after v0.4.51; not yet on NuGet.
+On `main` after v0.4.52; not yet on NuGet.
+
+## 0.4.52 — 2026-12-14 (security: file references are made by the server)
+
+Tag `v0.4.52` · NuGet pending.
+
+**Upgrade if any table holds files and callers can write to it.** Every build up to NuGet `0.4.1022`
+is affected: a caller who could write a file column could reach another row's stored file. After
+upgrading, follow "what to review" in the [File Storage guide](/BifrostQL/guides/file-storage/).
 
 ### Security
 

@@ -14,6 +14,7 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
+| v0.4.52 | 2026-12-14 | pending |
 | v0.4.51 | 2026-12-14 | 0.4.1022 |
 | v0.4.50 | 2026-12-12 | 0.4.1000 (v0.4.48 and v0.4.49's publishes failed) |
 | v0.4.49 | 2026-12-12 | not published (build tests failed) |
@@ -60,7 +61,15 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
-On `main` after v0.4.51; not yet on NuGet.
+On `main` after v0.4.52; not yet on NuGet.
+
+## 0.4.52 — 2026-12-14 (security: file references are made by the server)
+
+Tag `v0.4.52` · NuGet pending.
+
+**Upgrade if any table holds files and callers can write to it.** Every build up to NuGet `0.4.1022`
+is affected: a caller who could write a file column could reach another row's stored file. After
+upgrading, follow "what to review" in the [File Storage guide](site/src/content/docs/guides/file-storage.md).
 
 ### Security
 

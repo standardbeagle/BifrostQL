@@ -12,6 +12,12 @@ namespace BifrostQL.Core.Storage
         private readonly StorageProviderFactory _providerFactory;
         private readonly StorageBucketConfig? _databaseDefaultConfig;
 
+        /// <summary>
+        /// How long an <c>insertWithFiles</c> may take to store its files before it is refused and
+        /// what it stored is removed. The provider must honour its cancellation token.
+        /// </summary>
+        internal TimeSpan InsertUploadTimeout { get; init; } = TimeSpan.FromMinutes(5);
+
         public FileStorageService(StorageProviderFactory? providerFactory = null, StorageBucketConfig? databaseDefaultConfig = null)
         {
             _providerFactory = providerFactory ?? new StorageProviderFactory();
@@ -136,50 +142,40 @@ namespace BifrostQL.Core.Storage
             IReadOnlyDictionary<string, string>? customMetadata = null,
             CancellationToken cancellationToken = default)
         {
+            var metadata = NewPointer(table, column, model,
+                FileMetadata.GenerateFileKey(table.DbName, column.ColumnName, recordId, originalFileName),
+                content, originalFileName, contentType, customMetadata);
+            await StoreAsync(table, column, model, metadata, content, cancellationToken);
+            return metadata;
+        }
+
+        /// <summary>
+        /// The pointer for the file of a row that does not exist yet (<see cref="Resolvers.FileInsert"/>),
+        /// made before anything is stored so the insert's whole chain sees the value it writes;
+        /// <see cref="StoreAsync"/> then stores the bytes. The key is a fresh GUID: the row has no
+        /// key to name it by, and nothing the caller sent is in it, its file extension included.
+        /// </summary>
+        internal FileMetadata NewRowPointer(
+            IDbTable table, ColumnDto column, IDbModel model, byte[] content, string? originalFileName, string? contentType)
+            => NewPointer(table, column, model,
+                FileMetadata.GenerateFileKey(table.DbName, column.ColumnName, Guid.NewGuid().ToString("N")),
+                content, originalFileName, contentType, customMetadata: null);
+
+        // BucketName/ProviderType are recorded for informational/audit purposes only — they are
+        // never read back as the storage target (see DownloadFileAsync/DeleteFileAsync/
+        // GetFileUrlAsync, which always resolve the target bucket from the column's configuration,
+        // not from this row-persisted value). No access URL is recorded either: it is a capability
+        // that expires, and storing it in the column JSON would copy it into history/CDC/audit as a
+        // dead-or-leaked credential (finding M25). Access URLs are computed on read by GetFileUrlAsync.
+        private FileMetadata NewPointer(
+            IDbTable table, ColumnDto column, IDbModel model, string fileKey, byte[] content,
+            string? originalFileName, string? contentType, IReadOnlyDictionary<string, string>? customMetadata)
+        {
             var bucketConfig = GetBucketConfig(table, column, model)
                 ?? throw new InvalidOperationException($"No storage configuration found for {table.DbName}.{column.ColumnName}");
-            var columnConfig = GetFileColumnConfig(column);
-
-            // Enforce the more restrictive of the bucket-level and column-level
-            // max size, before any storage write (fix for size-cap-after-buffering
-            // and for per-column limits never being enforced).
-            var effectiveMaxSize = FileColumnLimits.From(bucketConfig, columnConfig).MaxSize;
-
-            if (content.Length > effectiveMaxSize)
+            return new FileMetadata
             {
-                throw FileStorageErrors.FileTooLarge(content.Length, effectiveMaxSize);
-            }
-
-            // Validate MIME type against the bucket's allow-list. A configured
-            // allow-list with no client-supplied content type is rejected
-            // (fail-closed) rather than silently bypassed, since the client hint
-            // is otherwise spoofable and omission must not be a bypass.
-            ValidateMimeType(bucketConfig.AllowedMimeTypes, contentType, "storage bucket");
-
-            // Enforce the per-column accept list (fix: per-column config was
-            // parsed but never checked), same fail-closed semantics.
-            ValidateMimeType(columnConfig?.AcceptMimeTypes, contentType, "column");
-
-            var provider = _providerFactory.GetProvider(bucketConfig);
-            var effectiveFileKey = FileMetadata.GenerateFileKey(table.DbName, column.ColumnName, recordId, originalFileName);
-
-            // Upload to storage. The provider's return value (an opaque storage
-            // reference; for S3 previously a presigned GET) is deliberately NOT
-            // persisted: an access URL is a capability that expires, and storing
-            // it in the column JSON would copy it into history/CDC/audit as a
-            // dead-or-leaked credential (finding M25). The column stores the
-            // storage key only; access URLs are computed on read by
-            // GetFileUrlAsync.
-            await provider.UploadAsync(bucketConfig, effectiveFileKey, content, contentType, cancellationToken);
-
-            // Create and return metadata. BucketName/ProviderType are recorded
-            // for informational/audit purposes only — they are never read back
-            // as the storage target (see DownloadFileAsync/DeleteFileAsync/
-            // GetFileUrlAsync, which always resolve the target bucket from the
-            // column's configuration, not from this row-persisted value).
-            var metadata = new FileMetadata
-            {
-                FileKey = effectiveFileKey,
+                FileKey = fileKey,
                 OriginalName = originalFileName,
                 ContentType = contentType,
                 Size = content.Length,
@@ -194,8 +190,53 @@ namespace BifrostQL.Core.Storage
                     ? new Dictionary<string, string>(customMetadata)
                     : null,
             };
+        }
 
-            return metadata;
+        /// <summary>
+        /// Stores <paramref name="content"/> at <paramref name="pointer"/>'s key, after holding it to
+        /// the column's limits. Internal, and its callers are handed a pointer this class made: a
+        /// caller-chosen key would break the rule <see cref="UploadFileAsync"/> documents.
+        /// </summary>
+        internal async Task StoreAsync(
+            IDbTable table, ColumnDto column, IDbModel model, FileMetadata pointer, byte[] content, CancellationToken cancellationToken)
+        {
+            var bucketConfig = CheckLimits(table, column, model, content.Length, pointer.ContentType);
+
+            // The provider's return value (an opaque storage reference) is not persisted: see NewPointer.
+            await _providerFactory.GetProvider(bucketConfig)
+                .UploadAsync(bucketConfig, pointer.FileKey, content, pointer.ContentType, cancellationToken);
+        }
+
+        /// <summary>
+        /// Holds a file to the column's size and content-type limits, without storing it, and
+        /// returns the bucket it would go to.
+        /// </summary>
+        internal StorageBucketConfig CheckLimits(IDbTable table, ColumnDto column, IDbModel model, long size, string? contentType)
+        {
+            var bucketConfig = GetBucketConfig(table, column, model)
+                ?? throw new InvalidOperationException($"No storage configuration found for {table.DbName}.{column.ColumnName}");
+            var columnConfig = GetFileColumnConfig(column);
+
+            // Enforce the more restrictive of the bucket-level and column-level
+            // max size, before any storage write (fix for size-cap-after-buffering
+            // and for per-column limits never being enforced).
+            var effectiveMaxSize = FileColumnLimits.From(bucketConfig, columnConfig).MaxSize;
+
+            if (size > effectiveMaxSize)
+            {
+                throw FileStorageErrors.FileTooLarge(size, effectiveMaxSize);
+            }
+
+            // Validate MIME type against the bucket's allow-list. A configured
+            // allow-list with no client-supplied content type is rejected
+            // (fail-closed) rather than silently bypassed, since the client hint
+            // is otherwise spoofable and omission must not be a bypass.
+            ValidateMimeType(bucketConfig.AllowedMimeTypes, contentType, "storage bucket");
+
+            // Enforce the per-column accept list (fix: per-column config was
+            // parsed but never checked), same fail-closed semantics.
+            ValidateMimeType(columnConfig?.AcceptMimeTypes, contentType, "column");
+            return bucketConfig;
         }
 
         /// <summary>

@@ -233,6 +233,32 @@ remove.mutate({ detail: { id: 1 } });
 
 `useBifrostMutation` accepts `{ invalidateQueries?, onSuccess?, onError? }`. In `invalidateQueries`, a plain table name such as `'users'` invalidates every cached query in that provider's cache scope that reads rows, because a query can show `users` through a relationship field (`orders { user { name } }`) without naming the table; queries that read only `_dbSchema` / `_grants` are left alone. A string containing `{` matches as an exact query-key prefix.
 
+### Insert a row with its file
+
+On a table with a [file column](/BifrostQL/guides/file-storage/#create-a-row-with-its-file),
+`buildInsertWithFilesMutation` inserts the row and its files in one mutation. `fileContent` reads
+a picked `File` (or any `Blob`) into the value a file column takes:
+
+```tsx
+import {
+  useBifrostMutation,
+  buildInsertWithFilesMutation,
+  fileContent,
+} from '@bifrostql/react';
+
+const attach = useBifrostMutation(buildInsertWithFilesMutation('invoice_attachments'), {
+  invalidateQueries: ['invoice_attachments'],
+});
+
+async function onPick(file: File) {
+  attach.mutate({ detail: { invoice_id: 17, name: file.name, file: await fileContent(file) } });
+}
+```
+
+`fileContent(file, { filename, contentType })` overrides the file's own name or type. Check the
+file against the column's `_dbSchema` `file { maxSize accept }` first, so an oversized pick is
+refused before it is read.
+
 ### Idempotency keys
 
 1. Every call sends an `Idempotency-Key` header with a fresh v4 UUID from `randomUuid()`, so a server that [records operation ids](/BifrostQL/guides/mutations/#operation-ids) applies one intent once.

@@ -5,7 +5,7 @@ namespace BifrostQL.Core.Storage
     /// <summary>
     /// The refusals file storage answers when the caller can fix the request: a file over the
     /// size cap, a missing or disallowed content type, or a stored file key that would leave
-    /// the bucket. On GraphQL each one reaches the client as its message with the code below in
+    /// the bucket; and the one it answers when the storage provider fails. On GraphQL each one reaches the client as its message with the code below in
     /// <c>extensions.code</c>.
     /// <para>They used to be <see cref="InvalidOperationException"/>s, which GraphQL.NET does not
     /// forward, so the client saw only "Error trying to resolve field '_fileUpload'." with code
@@ -25,6 +25,16 @@ namespace BifrostQL.Core.Storage
 
         /// <summary>A file key is absolute or contains a <c>..</c> segment, so it would resolve outside the bucket.</summary>
         public const string InvalidStorageKeyCode = "INVALID_STORAGE_KEY";
+
+        /// <summary>The storage provider failed to store the file, so nothing was written.</summary>
+        public const string StorageFailedCode = "FILE_STORAGE_FAILED";
+
+        /// <summary>The provider's own failure goes to the server's log; the client learns only that the file was not stored.</summary>
+        internal static BifrostExecutionError StorageFailed(string detail, Exception cause)
+            => new(BifrostErrorSink.ServerFault("The file could not be stored, so nothing was written.", detail, nameof(FileStorageService), cause).Message)
+            {
+                ErrorCode = StorageFailedCode,
+            };
 
         internal static BifrostExecutionError FileTooLarge(long size, long maxSize)
             => new($"File size ({size} bytes) exceeds maximum allowed ({maxSize} bytes)")

@@ -63,10 +63,12 @@ namespace BifrostQL.Core.Resolvers
         }
 
         /// <summary>
-        /// Rolls the write's transaction back without masking the failure that ended it. A
-        /// database that already rolled the transaction back itself (SQL Server's deadlock victim,
-        /// 1205) leaves the driver's transaction completed, and its rollback throws; the original
-        /// error (<c>SAVE_CONFLICT</c>) is the answer, so that throw is dropped.
+        /// Rolls the write's transaction back without masking the failure that ended it, whatever
+        /// the rollback throws. A database that already rolled the transaction back itself (SQL
+        /// Server's deadlock victim, 1205) leaves the driver's transaction completed, and its
+        /// rollback throws; so does one on a connection that broke during the commit, as an
+        /// <see cref="IOException"/> or a timeout. The original error is the answer, and a caller
+        /// that reads it to learn whether the commit may have happened must see it.
         /// </summary>
         private static async Task RollbackAsync(DbTransaction? transaction)
         {
@@ -76,10 +78,10 @@ namespace BifrostQL.Core.Resolvers
             {
                 await transaction.RollbackAsync();
             }
-            catch (Exception ex) when (ex is InvalidOperationException or DbException)
+            catch (Exception ex)
             {
                 BifrostErrorSink.Handled(nameof(MutationCommandExecutor),
-                    "Rolling back a failed write's transaction failed; the database had already ended it", ex);
+                    "Rolling back a failed write's transaction failed; the database had already ended it, or the connection is gone", ex);
             }
         }
 

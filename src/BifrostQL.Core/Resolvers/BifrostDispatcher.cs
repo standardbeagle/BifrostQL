@@ -387,6 +387,9 @@ namespace BifrostQL.Core.Resolvers
             const string queryType = "database";
             const string mutationType = "databaseInput";
 
+            // One instance for every field that stores or reads a file, so all of them resolve a
+            // column to the same bucket.
+            var fileStorageService = new Storage.FileStorageService();
             var historyTargets = Schema.HistorySurface.ResolveTargets(model);
             foreach (var table in model.Tables)
             {
@@ -395,7 +398,7 @@ namespace BifrostQL.Core.Resolvers
                 if (historyTargets.Contains(table))
                     continue;
                 map[(queryType, table.GraphQlName)] = new DbTableResolver(table);
-                map[(mutationType, table.GraphQlName)] = new DbTableMutateResolver(table);
+                map[(mutationType, table.GraphQlName)] = new DbTableMutateResolver(table, fileStorageService);
                 map[(mutationType, $"{table.GraphQlName}_batch")] = new DbTableBatchResolver(table);
             }
 
@@ -416,7 +419,6 @@ namespace BifrostQL.Core.Resolvers
 
             if (FileStorageSchemaExtensions.IsFileStorageEnabled(model))
             {
-                var fileStorageService = new Storage.FileStorageService();
                 map[(queryType, "_fileDownload")] = new FileDownloadResolver(fileStorageService);
                 map[(mutationType, "_fileUpload")] = new FileUploadResolver(fileStorageService);
                 map[(mutationType, "_fileDelete")] = new FileDeleteResolver(fileStorageService);

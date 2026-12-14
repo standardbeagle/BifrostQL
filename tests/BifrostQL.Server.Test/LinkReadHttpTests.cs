@@ -139,6 +139,7 @@ public sealed class LinkReadHttpTests : IAsyncLifetime
         new object[] { "an aggregate", $$"""{ invoice_linkAggregate(filter: { token: { _eq: "{{Token}}" } }) { count } }""" },
         new object[] { "a mutation", $$"""mutation { invoices(update: { id: 1, number: "x" }) }""" },
         new object[] { "a mutation of the view", $$"""mutation { invoice_link(insert: { number: "x", token: "{{Token}}" }) }""" },
+        new object[] { "a file sent with a new row", """mutation { invoice_link_files(insertWithFiles: { attachment: { content: "eA==", filename: "x.pdf" } }) }""" },
         new object[] { "introspection", "{ __schema { types { name } } }" },
         new object[] { "a link read beside the tenant table", $$"""{ invoice_link(filter: { token: { _eq: "{{Token}}" } }) { data { number } } invoices { data { number } } }""" },
     };

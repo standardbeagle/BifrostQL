@@ -231,6 +231,25 @@ namespace BifrostQL.Core.Modules.OperationId
             }, cancellationToken);
         }
 
+        /// <summary>
+        /// Whether <paramref name="operationId"/> already holds a committed record for this caller
+        /// and field, read in its own short transaction. A hint for a write that does costly work
+        /// before <see cref="ExecuteAsync"/> (<c>insertWithFiles</c>): the claim there is what decides.
+        /// </summary>
+        public static async Task<bool> IsRecordedAsync(
+            IDbModel model, IDbConnFactory connFactory, IDictionary<string, object?> userContext,
+            string operationId, string field, CancellationToken cancellationToken)
+        {
+            if (OperationIdConfig.FindStore(model) is not { } store)
+                return false;
+            var key = new OperationRecordKey(OwnerOf(model, userContext), operationId, field);
+            var recorded = false;
+            await MutationCommandExecutor.RunInTransactionAsync(connFactory, async (connection, transaction) =>
+                recorded = await OperationIdStore.FindAsync(
+                    store, connFactory.Dialect, connection, transaction, key, cancellationToken) is not null, cancellationToken);
+            return recorded;
+        }
+
         /// <summary>The response name a field's record is keyed by: its alias, else its name.</summary>
         internal static string FieldOf(IBifrostFieldContext context) => context.FieldAlias ?? context.FieldName;
 

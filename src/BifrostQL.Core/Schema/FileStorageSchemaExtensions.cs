@@ -6,6 +6,9 @@ namespace BifrostQL.Core.Schema
     /// </summary>
     public static class FileStorageSchemaExtensions
     {
+        /// <summary>The input type an <c>insertWithFiles</c> takes for each file column.</summary>
+        internal const string FileContentInputName = "FileContentInput";
+
         /// <summary>
         /// Gets the GraphQL type definitions for file storage operations
         /// </summary>
@@ -68,6 +71,14 @@ input FileUploadInput {
     filename: String
     contentType: String
     concurrencyToken: String
+}
+
+# A file column's value in <table>(insertWithFiles:): the bytes and what they are called. The
+# server makes the storage key; there is no field for one.
+input FileContentInput {
+    content: Upload!
+    filename: String
+    contentType: String
 }
 
 # Input for file download query

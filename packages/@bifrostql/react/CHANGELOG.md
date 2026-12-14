@@ -170,6 +170,11 @@ the call-site update it requires.
 
 ### Added
 
+- **`buildInsertWithFilesMutation(table)` and `fileContent(file)` insert a row with
+  its files in one mutation.** `fileContent` reads a picked `File` (or any `Blob`)
+  into the value a file column takes, and the document sends the row to the
+  table's `insertWithFiles`, which needs create on the table and not update.
+
 - **`ColumnConfig.headerLabel`: a name for a column drawn with no heading.**
   A column with `header: ''` was announced by its field path
   (`project_budget_status.percent_used`, `grant_count`), the text of its

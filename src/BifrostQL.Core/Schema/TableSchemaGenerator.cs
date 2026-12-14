@@ -600,6 +600,8 @@ namespace BifrostQL.Core.Schema
             foreach (var action in new[] { MutateActions.Insert, MutateActions.Update, MutateActions.Upsert })
                 types[table.GetActionTypeName(action)] = column =>
                     generator.ExclusionFrom(column, action, RowInputIdentity(action), isDelete: false);
+            if (InsertFileColumns(table).Count > 0)
+                types[InsertWithFilesTypeNameFor(table)] = types[table.GetActionTypeName(MutateActions.Insert)];
             types[NestedSyncInsertTypeNameFor(table)] = generator.TreeInputExclusion;
             types[NestedSaveTypeNameFor(table)] = generator.TreeInputExclusion;
             types[SetTypeNameFor(table)] = generator.SetInputExclusion;
@@ -716,6 +718,45 @@ namespace BifrostQL.Core.Schema
                 var fieldName = link.Value.ChildFieldName;
                 if (!emitted.Add(fieldName)) continue;
                 result.AppendLine($"\t{fieldName} : [{link.Value.ChildTable.GraphQlName}_sync_insert!]");
+            }
+            result.AppendLine("}");
+            return result.ToString();
+        }
+
+        internal static string InsertWithFilesTypeNameFor(IDbTable table) => $"{table.GraphQlName}_insert_with_files";
+
+        /// <summary>
+        /// The columns an <c>insertWithFiles</c> takes file contents for: the insert input's columns
+        /// that are themselves marked as file columns, by a <c>file</c> tag or their own
+        /// <c>storage</c>. A table-level bucket alone names no column, so it offers none.
+        /// </summary>
+        internal static IReadOnlyList<ColumnDto> InsertFileColumns(IDbTable table)
+        {
+            var marked = table.Columns.Where(column =>
+                !string.IsNullOrWhiteSpace(column.GetMetadataValue(MetadataKeys.FileStorage.File))
+                || !string.IsNullOrWhiteSpace(column.GetMetadataValue(MetadataKeys.Storage.Config))).ToList();
+            if (marked.Count == 0)
+                return marked;
+            var generator = new TableSchemaGenerator(table);
+            return marked.Where(column => generator.ExclusionFrom(
+                column, MutateActions.Insert, RowInputIdentity(MutateActions.Insert), isDelete: false) == RowInputExclusion.None).ToList();
+        }
+
+        /// <summary>
+        /// Emits <c>&lt;t&gt;_insert_with_files</c>: the insert input with each file column taking a
+        /// <c>FileContentInput</c> instead of text, required where the insert requires the column.
+        /// </summary>
+        private string GetInsertWithFilesType()
+        {
+            var files = InsertFileColumns(_table);
+            var result = new StringBuilder();
+            result.AppendLine($"input {InsertWithFilesTypeNameFor(_table)} {{");
+            foreach (var (column, isNullable) in MutationInputColumns(MutateActions.Insert, RowInputIdentity(MutateActions.Insert), false))
+            {
+                var type = files.Contains(column)
+                    ? FileStorageSchemaExtensions.FileContentInputName + (isNullable ? "" : "!")
+                    : ResolveFieldType(column, isNullable, FieldTypeKind.Insert);
+                result.AppendLine($"\t{column.GraphQlName} : {type}");
             }
             result.AppendLine("}");
             return result.ToString();
@@ -945,6 +986,9 @@ namespace BifrostQL.Core.Schema
             // metadata means the surface is not merely disabled but unprobeable.
             if (Modules.FilteredUpdateConfig.IsEnabled(_table))
                 arguments.Add($"updateWhere: {UpdateWhereTypeName}");
+            // An insert form of its own: the file columns take contents, never a pointer.
+            if (forms.HasFlag(Modules.MutationForms.Insert) && InsertFileColumns(_table).Count > 0)
+                arguments.Add($"{Resolvers.MutationActionSelector.InsertWithFilesArgument}: {InsertWithFilesTypeNameFor(_table)}");
             // Every listed form was one this table cannot offer: it has no mutation field.
             if (arguments.Count == 0)
                 return string.Empty;
@@ -987,6 +1031,8 @@ namespace BifrostQL.Core.Schema
                 result.AppendLine(GetNestedSyncInputType());
             if (forms.HasFlag(Modules.MutationForms.Save))
                 result.AppendLine(GetNestedSaveInputType());
+            if (forms.HasFlag(Modules.MutationForms.Insert) && InsertFileColumns(_table).Count > 0)
+                result.AppendLine(GetInsertWithFilesType());
             return result.ToString();
         }
 

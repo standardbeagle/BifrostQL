@@ -37,6 +37,26 @@ export function buildInsertMutation(table: string): string {
 }
 
 /**
+ * Build the insert of a row with its files: the
+ * `<table>(insertWithFiles: <table>_insert_with_files)` field, offered on a
+ * table with a file column. `$detail` is the row, with each file column's value
+ * from `fileContent(file)`; the reply is the new row's key, as an insert's is.
+ * The caller needs create on the table, not update.
+ *
+ * @param table - The table's GraphQL name.
+ *
+ * @example
+ * ```ts
+ * buildInsertWithFilesMutation('invoice_attachments');
+ * // => 'mutation InsertWithFiles($detail: invoice_attachments_insert_with_files) { invoice_attachments(insertWithFiles: $detail) }'
+ * ```
+ */
+export function buildInsertWithFilesMutation(table: string): string {
+  assertGraphqlName(table, 'table');
+  return `mutation InsertWithFiles($detail: ${table}_insert_with_files) { ${table}(insertWithFiles: $detail) }`;
+}
+
+/**
  * Build an update mutation string for a BifrostQL table.
  * Shorthand for `buildMutation(table, 'update')`.
  *

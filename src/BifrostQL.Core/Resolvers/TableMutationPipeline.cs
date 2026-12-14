@@ -57,6 +57,13 @@ namespace BifrostQL.Core.Resolvers
         /// </summary>
         public IReadOnlyDictionary<string, object?>? InitialMutationState { get; init; }
 
+        /// <summary>
+        /// Content already stored outside the database for the row this insert writes (a file
+        /// column's bytes); told how far the insert got, so it knows whether a row may name it.
+        /// Null for every other write.
+        /// </summary>
+        public IInsertContent? InsertContent { get; init; }
+
         /// <summary>Allows the deferred undo seam to target a soft-deleted row while preserving every other mutation transformer.</summary>
         public bool RestoreSoftDeleted { get; init; }
 
@@ -64,6 +71,16 @@ namespace BifrostQL.Core.Resolvers
         public bool RestoreHardDeleted { get; init; }
 
         public CancellationToken CancellationToken { get; init; }
+    }
+
+    /// <summary>Content stored outside the database with an inserted row (<see cref="MutationPipelineContext.InsertContent"/>).</summary>
+    internal interface IInsertContent
+    {
+        /// <summary>The insert (or its pending change) is written; only the commit is left.</summary>
+        void RowWritten();
+
+        /// <summary>The insert (or the pending change the approval gate made of it) committed, so something references the content.</summary>
+        void Committed();
     }
 
     /// <summary>
@@ -241,6 +258,20 @@ namespace BifrostQL.Core.Resolvers
                     table, mutationType, data, TransformContext(ctx, conn, transaction, ctx.ConnFactory.Dialect, NewWriteState(ctx)))).ThrowIfDenied());
 
         /// <summary>
+        /// Judges an insert before its content is stored outside the database
+        /// (<see cref="FileInsert"/>): the guards and the transformer chain the insert itself runs,
+        /// in a short transaction that writes nothing. It only spares a refused insert the store;
+        /// <see cref="InsertWithAffectedRowsAsync"/> runs every check again and is what decides.
+        /// The self-deny and write-scope checks judge the row as stored, so they stay there.
+        /// </summary>
+        internal static Task ThrowIfInsertRefusedAsync(
+            IDbTable table, Dictionary<string, object?> data, MutationPipelineContext ctx)
+        {
+            GuardNotHistoryTarget(table, ctx.Model);
+            return ThrowIfChainRefusesNoOpAsync(table, MutationType.Insert, data, ctx);
+        }
+
+        /// <summary>
         /// Runs one write's transformer chain, hooks and SQL in a transaction: its own, or the
         /// operation's shared <see cref="MutationPipelineContext.WriteScope"/> when it has one.
         /// </summary>
@@ -317,9 +348,14 @@ namespace BifrostQL.Core.Resolvers
                 if (ApprovalInterceptMutationHook.TryGetDivertMessage(hookContext, out var divertMessage))
                 {
                     pendingApproval = divertMessage;
+                    ctx.InsertContent?.RowWritten();
                     return;
                 }
                 var (identity, affected) = await MutationCommandExecutor.ExecuteInsert(conn, transaction, sql, data, ctx.CancellationToken);
+                // A trigger dropped the row (or the driver reported none): nothing may reference
+                // the stored content, so roll back rather than commit what cannot be confirmed.
+                if (affected == 0 && ctx.InsertContent is not null)
+                    throw new BifrostExecutionError("The database did not create the row, so its file was not kept.");
                 // policy-write-scope judges the row as the database stored it (defaults and AFTER
                 // INSERT triggers included), before any hook or event can see it.
                 await transformResult.EnsureInsertedRowInScopeAsync(data, identity, affected);
@@ -329,7 +365,10 @@ namespace BifrostQL.Core.Resolvers
                 // event can name the generated identity (result) returned by the insert.
                 // The hooks skip AffectedRows == 0, so a trigger-dropped row emits no event.
                 await MutationNotifier.RunInTransactionHooksAsync(ctx.Services, hookContext, result, affectedRows);
+                ctx.InsertContent?.RowWritten();
             });
+            if (ctx.InsertContent is { } stored)
+                await AfterCommitAsync(ctx, () => { stored.Committed(); return ValueTask.CompletedTask; });
             // Thrown AFTER the commit so the enqueued pending row survives; never
             // reported as success-as-applied.
             if (pendingApproval is not null)

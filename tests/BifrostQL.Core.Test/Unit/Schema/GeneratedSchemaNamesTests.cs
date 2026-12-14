@@ -44,14 +44,17 @@ public sealed class GeneratedSchemaNamesTests
                 .WithMetadata(MetadataKeys.History.Enabled, MetadataKeys.History.AllOperations))
             .WithTable("notes", t => t.WithSchema("dbo").WithPrimaryKey("code", "nvarchar")
                 .WithColumn("body", "nvarchar"))
+            .WithTable("papers", t => t.WithSchema("dbo").WithPrimaryKey("id")
+                .WithColumn("scan", "nvarchar").WithColumnMetadata("scan", MetadataKeys.FileStorage.File, "document"))
             .WithTable("__history", WithHistoryColumns)
             .Build();
 
     // A one-table model with the same column scalars: what it emits beyond its own listed
-    // names is the schema-wide part (shared enums, per-scalar filter inputs, metadata types).
+    // names is the schema-wide part (shared enums, the file operations' types, per-scalar filter inputs, metadata types).
     private static IDbModel BaselineModel() =>
         DbModelTestFixture.Create()
-            .WithTable("baseline", t => t.WithSchema("dbo").WithPrimaryKey("id").WithColumn("label", "nvarchar").WithColumn("seen_at", "datetime"))
+            .WithTable("baseline", t => t.WithSchema("dbo").WithPrimaryKey("id").WithColumn("label", "nvarchar").WithColumn("seen_at", "datetime")
+                .WithColumn("scan", "nvarchar").WithColumnMetadata("scan", MetadataKeys.FileStorage.File, "document"))
             .Build();
 
     private static (HashSet<string> Types, HashSet<string> Query, HashSet<string> Mutation) SchemaWide()
@@ -118,6 +121,7 @@ public sealed class GeneratedSchemaNamesTests
         // The gated names are present, so the fixture really reaches each branch.
         Listed(GeneratedNameSpace.Type).Should().Contain(new[] { "orders_aggregateFields", "orders_set", "orders_update_where" });
         Listed(GeneratedNameSpace.Type).Should().NotContain("notes_aggregateFields");
+        Listed(GeneratedNameSpace.Type).Should().Contain("papers_insert_with_files").And.NotContain("notes_insert_with_files");
         // A date column (with a dialect that buckets it) adds the groupByGrain enum and input.
         Listed(GeneratedNameSpace.Type).Should().Contain(new[] { "orders_dateColumnEnum", "orders_groupByGrain", "orders_countDistinctFields", "orders_aggregateOrder" });
         Listed(GeneratedNameSpace.Type).Should().NotContain("notes_dateColumnEnum");

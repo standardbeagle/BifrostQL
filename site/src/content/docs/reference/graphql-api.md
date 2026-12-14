@@ -172,7 +172,8 @@ Response:
 
 - **Forms.** The table's mutation field takes one write form per call: `insert`, `update`, `upsert`,
   `delete`, or the tree forms `sync`, `save` and `delta` (plus `updateWhere` on tables with
-  `filtered-update: enabled`). Model metadata `mutation-forms` can remove forms, and a removed form
+  `filtered-update: enabled`, and `insertWithFiles` on tables with a
+  [file column](/BifrostQL/guides/file-storage/#create-a-row-with-its-file)). Model metadata `mutation-forms` can remove forms, and a removed form
   is absent from the schema.
 - **Inputs.** `Insert_<table>` requires NOT NULL columns that have no database default; it makes
   server-populated (`populate`), `tenant-filter`, and grant-conditional columns (`write-requires` or
@@ -198,6 +199,7 @@ Response:
 | Form | Returns | Zero-row or empty result |
 |---|---|---|
 | `insert` | Generated identity key, or the client-supplied key on a single non-identity key | `null` if no key is produced |
+| `insertWithFiles` | As `insert` | An error if the database drops the row |
 | `update` | Primary key on a single-column-key table; affected-row count (`0` or `1`) on a composite-key table | `0` when missing or scoped away (`NO_UPDATE_COLUMNS` error if no non-key column is sent) |
 | `upsert` | Follows `insert` or `update` depending on whether the row existed | `0` when input is empty, the existing row is outside caller scope, or a key-only input matches an existing row |
 | `delete` | Affected-row count | `0` |
@@ -384,6 +386,7 @@ Example error response for a PostgreSQL foreign-key violation:
 | `CONTENT_TYPE_REQUIRED` | The bucket or column sets an allowed-type list and the upload named no content type. |
 | `DATABASE_ERROR` | A database failure no narrower code describes. The message is fixed text unless `BIFROST_EXPOSE_DB_ERRORS` is set (local debugging only). |
 | `EXCLUSION_VIOLATION` | An exclusion-constraint violation (PostgreSQL SQLSTATE `23P01`): the row conflicts with a stored one under the constraint's operators, such as two overlapping bookings of one room. |
+| `FILE_STORAGE_FAILED` | The storage provider failed to store the file, so nothing was written. |
 | `FILE_TOO_LARGE` | The file is larger than the bucket's or the column's `maxsize`. |
 | `FOREIGN_KEY_VIOLATION` | A foreign-key violation: the row refers to one that does not exist, or the write removes one still referenced. PostgreSQL SQLSTATE `23503`, MySQL errors 1451 and 1452, SQL Server error 547 on a `FOREIGN KEY` or `REFERENCE` constraint, and SQLite extended code 787. |
 | `INVALID_BATCH_ACTION` | A batch action named none of insert, update, delete and upsert, or more than one. The whole batch is refused before any action runs. |

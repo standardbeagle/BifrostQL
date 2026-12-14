@@ -203,8 +203,8 @@ public.project_fees {
 **`insert-only` needs `policy-write-scope`.** The alternative says who created the row and nothing
 about its parent: alone, it would let a caller add rows under any project. The write scope reads its
 membership table in the save's own transaction, so a manager row written earlier in the same save
-(by a trigger on the project, or by the save itself) counts, and a project the caller may not write
-under refuses the whole save. Model load refuses `insert-only` on a table without a write scope.
+counts: one a trigger on the project wrote, or one the save holds beside the fees, which is inserted
+before them. A project the caller may not write under refuses the whole save. Model load refuses `insert-only` on a table without a write scope.
 
 - An `INSERT` may satisfy any alternative, the insert-only ones included. The fee above passes
   when its `created_by` is the caller's `person_id` and the caller manages its project; otherwise

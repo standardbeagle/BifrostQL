@@ -1,3 +1,4 @@
+using BifrostQL.Core.Auth;
 using BifrostQL.Core.Utils;
 using System.Globalization;
 using BifrostQL.Core.Model;
@@ -536,7 +537,9 @@ public sealed class TreeSyncEngine
     {
         var inserts = operations
             .Where(op => op.OperationType == TreeSyncOperationType.Insert)
-            .OrderBy(op => op.Depth)
+            .GroupBy(op => op.Depth)
+            .OrderBy(level => level.Key)
+            .SelectMany(MembershipFirst)
             .ToList();
 
         var updates = operations
@@ -554,5 +557,35 @@ public sealed class TreeSyncEngine
         ordered.AddRange(updates);
         ordered.AddRange(deletes);
         return ordered;
+    }
+
+    /// <summary>
+    /// The inserts of one depth, with the rows a <c>policy-write-scope</c> reads as membership
+    /// before the rows it judges: a save that creates a project, its manager row and its fees
+    /// writes the manager row first, whichever order the tables are in. Otherwise the order is
+    /// kept, and tables that read each other keep it too.
+    /// </summary>
+    private static IEnumerable<TreeSyncOperation> MembershipFirst(IEnumerable<TreeSyncOperation> level)
+    {
+        var inserts = level.ToList();
+        var tables = inserts.Select(op => op.Table).Distinct().ToList();
+        if (tables.Count < 2 || !tables.Any(WriteScope.AppliesTo))
+            return inserts;
+
+        var order = new List<IDbTable>(tables.Count);
+        var visited = new HashSet<IDbTable>();
+        foreach (var table in tables)
+            Visit(table);
+        // A level no scope reorders keeps its rows interleaved as submitted.
+        return order.SequenceEqual(tables) ? inserts : inserts.OrderBy(op => order.IndexOf(op.Table));
+
+        void Visit(IDbTable table)
+        {
+            if (!visited.Add(table))
+                return;
+            foreach (var member in tables.Where(other => WriteScope.ReadsMembershipFrom(table, other)))
+                Visit(member);
+            order.Add(table);
+        }
     }
 }

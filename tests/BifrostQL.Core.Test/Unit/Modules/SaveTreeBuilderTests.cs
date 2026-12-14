@@ -161,4 +161,52 @@ public sealed class SaveTreeBuilderTests
         ops[0].Table.DbName.Should().Be("Posts", "deletes run children-first");
         ops[1].Table.DbName.Should().Be("Blogs");
     }
+
+    /// <summary>
+    /// A write scope judges each row as it is written, so the manager row the same save holds must
+    /// be written before the rows it admits, whichever order the model lists the tables in. The
+    /// scope's table is named with its schema, bare, or in another case.
+    /// </summary>
+    [Theory]
+    [InlineData("dbo.Members", true)]
+    [InlineData("members", true)]
+    [InlineData("dbo.Members", false)]
+    public void MembershipRows_AreInsertedBeforeTheRowsAWriteScopeJudgesByThem(string memberTable, bool feesFirst)
+    {
+        var model = ScopedModel(memberTable, feesFirst, membersScope: null);
+
+        InsertedTables(model).Should().Equal("Projects", "Members", "Fees", "Fees");
+    }
+
+    [Fact]
+    public void TablesWhoseWriteScopesReadEachOther_KeepTheirRowsAndTheOrderIsStillFinite()
+    {
+        var model = ScopedModel("dbo.Members", feesFirst: true, membersScope: "ProjectId in dbo.Fees(ProjectId: CreatedBy = {person_id})");
+
+        InsertedTables(model).Should().HaveCount(4).And.StartWith("Projects");
+    }
+
+    private static IDbModel ScopedModel(string memberTable, bool feesFirst, string? membersScope)
+    {
+        var fixture = DbModelTestFixture.Create()
+            .WithTable("Projects", t => t.WithPrimaryKey("Id").WithColumn("Name", "nvarchar"))
+            .WithTable("Fees", t => t.WithPrimaryKey("Id").WithColumn("ProjectId", "int").WithColumn("CreatedBy", "int")
+                .WithMetadata(MetadataKeys.Policy.WriteScope, $"ProjectId in {memberTable}(ProjectId: PersonId = {{person_id}})"))
+            .WithTable("Members", t =>
+            {
+                t.WithPrimaryKey("Id").WithColumn("ProjectId", "int").WithColumn("PersonId", "int");
+                if (membersScope is not null)
+                    t.WithMetadata(MetadataKeys.Policy.WriteScope, membersScope);
+            });
+        foreach (var child in feesFirst ? new[] { "Fees", "Members" } : new[] { "Members", "Fees" })
+            fixture.WithMultiLink("Projects", "Id", child, "ProjectId");
+        return fixture.Build();
+    }
+
+    private static IEnumerable<string> InsertedTables(IDbModel model)
+        => new SaveTreeBuilder().BuildOperations(model.GetTableFromDbName("Projects"),
+                Node(("Name", "new"),
+                    ("Fees", new List<object?> { Node(("CreatedBy", 1)), Node(("CreatedBy", 1)) }),
+                    ("Members", new List<object?> { Node(("PersonId", 1)) })))
+            .Select(op => op.Table.DbName);
 }

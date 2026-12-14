@@ -207,6 +207,28 @@ internal static class WriteScope
         }
     }
 
+    /// <summary>
+    /// Whether <paramref name="table"/>'s write scope reads <paramref name="other"/> as a
+    /// membership table, so rows of <paramref name="other"/> must be written first. A table that
+    /// reads itself needs no order.
+    /// </summary>
+    public static bool ReadsMembershipFrom(IDbTable table, IDbTable other)
+    {
+        if (!AppliesTo(table) || ReferenceEquals(table, other))
+            return false;
+        try
+        {
+            return Parse(table.GetMetadataValue(MetadataKeys.Policy.WriteScope)).Any(term =>
+                string.Equals(term.MemberTable, other.DbName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(term.MemberTable, $"{other.TableSchema}.{other.DbName}", StringComparison.OrdinalIgnoreCase));
+        }
+        catch (InvalidOperationException)
+        {
+            // Model load refuses such a table, and the write scope itself refuses the write.
+            return false;
+        }
+    }
+
     private static ColumnDto? ColumnOf(IDbTable table, string name)
         => table.ColumnLookup.TryGetValue(name, out var column) ? column : null;
 

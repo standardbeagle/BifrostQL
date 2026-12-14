@@ -34,6 +34,7 @@ public sealed class CryptoRotationSweepTests : IAsyncLifetime
     private SqliteConnection _keepAlive = null!;
     private IDbModel _model = null!;
     private EnvelopeKeyManager _manager = null!;
+    private readonly InMemoryDataEncryptionKeyStore _keys = new();
 
     private static readonly string[] Rules =
     {
@@ -52,7 +53,7 @@ public sealed class CryptoRotationSweepTests : IAsyncLifetime
 
         var root = new byte[FieldCipher.KeySize];
         for (var i = 0; i < root.Length; i++) root[i] = (byte)(i + 7);
-        _manager = new EnvelopeKeyManager(new ConfigRootKeyProvider(root), new InMemoryDataEncryptionKeyStore());
+        _manager = new EnvelopeKeyManager(new ConfigRootKeyProvider(root), _keys);
     }
 
     public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
@@ -184,30 +185,45 @@ public sealed class CryptoRotationSweepTests : IAsyncLifetime
         (await sweep.ReEncryptRowsAsync(table, snapshot)).RowsAffected.Should().Be(0, "a row changed since the snapshot is skipped, not refused");
     }
 
-    /// <summary>A form that saves the whole row sends back the reference it read, which the database holds encrypted.</summary>
+    /// <summary>
+    /// Whether a sent reference is the stored one would be told to callers who may not read it, so
+    /// every one is refused alike, the unmask role's included, and the stored value is never opened.
+    /// </summary>
     [Fact]
-    public async Task AnEncryptedFileColumn_TakesItsOwnReferenceBack_UnderAnyKeyVersion_AndNoOther()
+    public async Task AnEncryptedFileColumn_TakesNoReferenceBack_AndIsStillCleared()
     {
         const string reference = """{"FileKey":"secrets/ssn/1.pdf","Size":3}""";
         var exec = BuildExecutor();
         var id = await InsertAsync(exec, reference);
         _model.GetTableFromDbName("secrets").ColumnLookup["ssn"].Metadata["file"] = "document";
-        Task<MutationIntentResult> Save(string value) => exec.ExecuteAsync(new MutationIntent
+        Task<MutationIntentResult> Save(string? value, string role) => exec.ExecuteAsync(new MutationIntent
         {
             Table = "secrets", Action = MutationIntentAction.Update, Endpoint = EndpointPath,
             Data = new Dictionary<string, object?> { ["ssn"] = value }, PrimaryKey = new object?[] { id },
+            UserContext = new Dictionary<string, object?> { ["roles"] = new[] { role } },
         });
+        async Task RefusesAll(string stored)
+        {
+            foreach (var role in new[] { "viewer", "compliance" })
+                foreach (var sent in new[] { reference, reference.Replace("1.pdf", "2.pdf"), stored, "\u2022\u2022\u2022\u2022\u2022\u2022" })
+                    if (sent.Length > 0)
+                        (await FluentActions.Awaiting(() => Save(sent, role)).Should().ThrowAsync<BifrostExecutionError>(role + " " + sent))
+                            .Which.ErrorCode.Should().Be(BifrostQL.Core.Storage.FileStorageErrors.FileReferenceNotAllowedCode);
+            (await ReadRawAsync()).Single().ssn.Should().Be(stored);
+        }
 
-        (await Save(reference)).AffectedRows.Should().Be(1);
-        await _manager.RotateAsync(KeyRef);
-        (await Save(reference)).AffectedRows.Should().Be(1);
-        var stored = (await ReadRawAsync()).Single().ssn!;
-        (await FluentActions.Awaiting(() => Save(reference.Replace("1.pdf", "2.pdf"))).Should().ThrowAsync<BifrostExecutionError>())
-            .Which.ErrorCode.Should().Be(BifrostQL.Core.Storage.FileStorageErrors.FileReferenceNotAllowedCode);
-        await FluentActions.Awaiting(() => Save(stored)).Should().ThrowAsync<BifrostExecutionError>("the envelope is not the reference");
+        await RefusesAll((await ReadRawAsync()).Single().ssn!);
+        // Empty, cut short, and naming key version 7, which was never made.
+        foreach (var malformed in new[] { "", "AgE=", Convert.ToBase64String(new byte[] { 2, 7, 0, 0, 0 }.Concat(new byte[40]).ToArray()) })
+        {
+            await Exec($"UPDATE secrets SET ssn = '{malformed}'");
+            await RefusesAll(malformed);
+        }
+        (await _manager.GetCurrentVersionAsync(KeyRef)).Should().Be(1);
+        (await _keys.LoadAsync(KeyRef + "v7")).Should().BeNull("a refusal makes no key");
 
-        (await CryptoReadProjector.CreateAsync(_model, _manager, new[] { "compliance" }))
-            .Project(_model.GetTableFromDbName("secrets"), "ssn", stored).Should().Be(reference);
+        (await Save(null, "viewer")).AffectedRows.Should().Be(1);
+        (await ReadRawAsync()).Single().ssn.Should().BeNull();
     }
 
     [Fact]

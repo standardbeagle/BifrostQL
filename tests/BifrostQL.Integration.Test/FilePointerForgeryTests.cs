@@ -187,6 +187,59 @@ public sealed class FilePointerForgeryTests
         Refused(await host.PostAsync(Routes["update"], "acme", new { p = first }));
     }
 
+    public static IEnumerable<object[]> ReadRules()
+        => from engine in new[] { Sqlite, Postgres, SqlServer }
+           from rule in new[]
+           {
+               "docs { policy-actions: read,create,update; policy-read-deny: file; policy-read-deny-roles: clerk }",
+               "docs { policy-actions: read,create,update; policy-read-deny: file; policy-read-deny-roles: clerk; deny-mode: null }",
+               "docs { policy-actions: read,create,update }|docs.file { read-requires: reader }",
+               "docs { policy-actions: read[reader],create,update }",
+           }
+           select new object[] { engine, rule };
+
+    /// <summary>
+    /// Accepting the value a row holds tells the sender what it holds, so only a caller who may read
+    /// the column is told: for any other the right value and a wrong one get one answer.
+    /// </summary>
+    [SkippableTheory]
+    [MemberData(nameof(ReadRules))]
+    public async Task ACallerWhoMayNotReadTheColumn_IsNotToldWhetherAReferenceIsTheStoredOne(string engine, string rule)
+    {
+        await using var host = await Host.StartAsync(engine, rule.Split('|'));
+        await host.ExecAsync($"UPDATE docs SET \"file\" = '{Stored}' WHERE id = 1");
+
+        foreach (var route in new[] { "update", "upsert, existing row", "batch update" })
+        {
+            var exact = await host.PostAsync(Routes[route], "acme", new { p = Stored }, role: "clerk");
+            var wrong = await host.PostAsync(Routes[route], "acme", new { p = Stored.Replace("1.txt", "2.txt") }, role: "clerk");
+            Refused(exact);
+            exact.RootElement.GetRawText().Should().Be(wrong.RootElement.GetRawText(), route);
+        }
+        (await host.RowsAsync("SELECT title FROM docs WHERE id = 1")).Single()["title"].Should().Be("mine");
+
+        Ok(await host.PostAsync(Routes["update"], "acme", new { p = Stored }, role: "reader"));
+        (await host.FileAsync(1)).Should().Be(Stored);
+        Ok(await host.PostAsync(Routes["update"], "acme", new { p = (string?)null }, role: "clerk"));
+        (await host.FileAsync(1)).Should().BeNull();
+    }
+
+    private const string Stored = """{"FileKey":"docs/file/1.txt","Size":3}""";
+
+    [SkippableTheory]
+    [MemberData(nameof(Engines))]
+    public async Task AStoredValueThatIsNoReference_IsComparedAsText(string engine)
+    {
+        await using var host = await Host.StartAsync(engine);
+        foreach (var malformed in new[] { "", "{", "not json", """{"FileKey":"a","FileKey":"b"}""" })
+        {
+            await host.ExecAsync($"UPDATE docs SET \"file\" = '{malformed}' WHERE id = 1");
+            Refused(await host.PostAsync(Routes["update"], "acme", new { p = Stored }));
+            Ok(await host.PostAsync(Routes["update"], "acme", new { p = malformed }));
+            (await host.FileAsync(1)).Should().Be(malformed);
+        }
+    }
+
     [SkippableTheory]
     [MemberData(nameof(Engines))]
     public async Task AFileColumn_MayBeCleared_OrLeftOut(string engine)
@@ -377,6 +430,7 @@ public sealed class FilePointerForgeryTests
                             {
                                 new Claim(ClaimTypes.NameIdentifier, "user-" + tenant),
                                 new Claim(LocalAuthClaims.Tenant, tenant.ToString()),
+                                new Claim(ClaimTypes.Role, context.Request.Headers["X-Test-Role"].ToString()),
                             }, "test"));
                         return next(context);
                     });
@@ -387,11 +441,12 @@ public sealed class FilePointerForgeryTests
             _client = _host.GetTestClient();
         }
 
-        public async Task<JsonDocument> PostAsync(string query, string tenant, object? variables = null)
+        public async Task<JsonDocument> PostAsync(string query, string tenant, object? variables = null, string? role = null)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, "/graphql");
             request.Content = new StringContent(JsonSerializer.Serialize(new { query, variables }), Encoding.UTF8, "application/json");
             request.Headers.Add("X-Test-Tenant", tenant);
+            if (role is not null) request.Headers.Add("X-Test-Role", role);
             using var response = await _client.SendAsync(request);
             return JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         }
@@ -435,7 +490,7 @@ public sealed class FilePointerForgeryTests
 
         public async Task<string?> FileAsync(int id) => (await RowsAsync($"SELECT \"file\" FROM docs WHERE id = {id}")).Single()["file"];
 
-        private async Task ExecAsync(string sql)
+        public async Task ExecAsync(string sql)
         {
             await using var conn = _connect();
             await conn.OpenAsync();

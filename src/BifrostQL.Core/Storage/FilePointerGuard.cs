@@ -1,13 +1,10 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using BifrostQL.Core.Crypto;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
 using BifrostQL.Core.Modules.Crypto;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace BifrostQL.Core.Storage;
 
@@ -81,26 +78,29 @@ internal static class FilePointerGuard
     /// write's transaction under <paramref name="scope"/>, everything the chain narrowed the write
     /// to, so a row the caller cannot reach answers as one that does not exist. What is written is
     /// the stored value, not the caller's spelling of it.
+    ///
+    /// <para>The answer tells whether the sent value is the stored one, so it is given only to a
+    /// caller who may read that value; for any other the row is not loaded.</para>
     /// </summary>
     public static async ValueTask<(string Message, string Code)?> JudgeAsync(
         IDbTable table, MutationType mutationType, IReadOnlyDictionary<string, object> sent,
         Dictionary<string, object?> data, TableFilter? scope, bool conflictOnNoRows, MutationTransformContext context)
     {
         if (mutationType == MutationType.Update && context.Connection is { } connection && context.Dialect is { } dialect
-            && KeyedRowProbe.FullKey(table, data) is { } key)
+            && KeyedRowProbe.FullKey(table, data) is { } key
+            && await ReadScopeAsync(table, sent.Keys.Select(name => table.ColumnLookup[name]).ToList(), context) is { } read)
         {
+            var visible = scope is null || read.Rows is null ? scope ?? read.Rows : TableFilter.CombineAnd(scope, read.Rows);
             var row = await MutationCommandExecutor.LoadRowByKey(
                 connection, context.Transaction, dialect, table, sent.Keys.ToList(), key,
-                forUpdate: true, context.CancellationToken, scope);
+                forUpdate: true, context.CancellationToken, visible);
             // The concurrency token moved: the row's file may have too, and reloading answers both.
             if (row is null && conflictOnNoRows)
                 return (MutationCommandExecutor.ConcurrencyConflictMessage, BifrostExecutionError.ConflictCode);
-            if (row is not null && await HoldsAllAsync(table, sent, row, context))
+            if (row is not null && sent.All(column => IsSame(column.Value, row.GetValueOrDefault(column.Key))))
             {
-                // An encrypted column keeps what the chain made of the value: a blind index may go with it.
                 foreach (var column in sent.Keys)
-                    if (!EncryptOnWriteMutationTransformer.IsEncrypted(table.ColumnLookup[column])
-                        && data.TryGetValue(column, out var value) && value is not null && Text(value) != Text(row[column]!))
+                    if (data.TryGetValue(column, out var value) && value is not null && Text(value) != Text(row[column]!))
                         data[column] = row[column];
                 return null;
             }
@@ -111,42 +111,35 @@ internal static class FilePointerGuard
             FileStorageErrors.FileReferenceNotAllowedCode);
     }
 
-    private static async ValueTask<bool> HoldsAllAsync(
-        IDbTable table, IReadOnlyDictionary<string, object> sent, IReadOnlyDictionary<string, object?> row, MutationTransformContext context)
-    {
-        foreach (var (name, value) in sent)
-            if (!IsSame(value, await AsReadAsync(table, table.ColumnLookup[name], row.GetValueOrDefault(name), context)))
-                return false;
-        return true;
-    }
-
-    private static bool TakesCallerPointers(ColumnDto column)
-        => column.CompareMetadata(MetadataKeys.FileStorage.PointerInput, MetadataKeys.FileStorage.PointerInputCaller);
-
     /// <summary>
-    /// The stored value as the caller reads it: an encrypted column's is opened. Null, so equal to
-    /// nothing, when its key or envelope is not usable.
+    /// The rows in which the caller may read every one of <paramref name="columns"/> as stored, by
+    /// the read side's own rules; null when there are none. An encrypted column never qualifies: no
+    /// reader of files opens one, so there is no reference in it to send back.
     /// </summary>
-    private static async ValueTask<object?> AsReadAsync(IDbTable table, ColumnDto column, object? stored, MutationTransformContext context)
+    private static async ValueTask<ReadScope?> ReadScopeAsync(
+        IDbTable table, IReadOnlyCollection<ColumnDto> columns, MutationTransformContext context)
     {
-        if (stored is null || !EncryptOnWriteMutationTransformer.IsEncrypted(column))
-            return stored;
-        if (context.Services?.GetService<EnvelopeKeyManager>() is not { } keys
-            || column.GetMetadataValue(MetadataKeys.Crypto.KeyRef) is not { } keyRef)
+        if (columns.Any(EncryptOnWriteMutationTransformer.IsEncrypted))
             return null;
         try
         {
-            var envelope = Text(stored);
-            var key = FieldCipher.PeekKeyVersion(envelope) is { } version
-                ? await keys.GetDataKeyAsync(keyRef, version, context.CancellationToken)
-                : await keys.GetDataKeyAsync(keyRef, context.CancellationToken);
-            return FieldCipher.Decrypt(key, envelope, CryptoAad.Build(table.TableSchema, table.DbName, column.ColumnName));
+            var chain = await TableReadChain.ForAsync(
+                context.Services, context.Model, table, context.UserContext, ReadProjection.RulesOnly,
+                QueryType.Single, cancellationToken: context.CancellationToken);
+            chain.AssertReadable(columns.Select(c => c.DbName));
+            return columns.Any(c => chain.MaskedColumns.Contains(c.DbName)) ? null : new ReadScope(chain.RowFilter);
         }
-        catch (Exception ex) when (ex is CryptographicException or FormatException)
+        // The read side refuses by throwing.
+        catch (BifrostExecutionError)
         {
             return null;
         }
     }
+
+    private sealed record ReadScope(TableFilter? Rows);
+
+    private static bool TakesCallerPointers(ColumnDto column)
+        => column.CompareMetadata(MetadataKeys.FileStorage.PointerInput, MetadataKeys.FileStorage.PointerInputCaller);
 
     /// <summary>Equal text, or equal JSON: a <c>jsonb</c> column and a JSON scalar both respell a value.</summary>
     private static bool IsSame(object sent, object? stored)

@@ -131,6 +131,11 @@ caller may not choose the pointer. On every write path (insert, update, `updateW
   does. It is compared with the stored row inside the write's transaction, as text or as equal
   JSON. `updateWhere` names no one row, so it takes only `null`.
 
+  Only a caller who can read the pointer may send it back. Where the row or the column is hidden
+  from the caller or masked (`policy-read-deny`, `read-requires`), and on any column with
+  `encrypt`, every pointer is refused, the right one too, so a write cannot be used to test a
+  guess. Leave the column out of such a save; `null` still clears it.
+
 Anything else is refused with `FILE_REFERENCE_NOT_ALLOWED`, including a pointer copied from
 another row of the caller's own: two rows naming one object means deleting the file of one
 destroys the other's. To give a row a file, send the file: `insertWithFiles`, `_fileUpload` or an S3 `PUT`. A

@@ -33,6 +33,12 @@ public enum ReadProjection
     /// this MUST NOT put the resulting values on any client-facing wire.
     /// </summary>
     InternalDiff,
+
+    /// <summary>
+    /// No value is projected: the surface asks only which rows and columns the caller may read. No
+    /// data key is loaded (or made on first use), so an encrypted column's value would come back redacted.
+    /// </summary>
+    RulesOnly,
 }
 
 /// <summary>
@@ -128,7 +134,7 @@ public sealed class TableReadChain
 
         // InternalDiff decrypts unconditionally, and the rows never leave the process.
         // Client projections use the caller's real roles.
-        var keyManager = services?.GetService<EnvelopeKeyManager>();
+        var keyManager = projection == ReadProjection.RulesOnly ? null : services?.GetService<EnvelopeKeyManager>();
         var crypto = projection == ReadProjection.InternalDiff
             ? await CryptoReadProjector.CreateUnmaskedAsync(model, keyManager, cancellationToken)
             : await CryptoReadProjector.CreateAsync(model, keyManager, PolicyIdentity.ExtractRoles(context), cancellationToken);

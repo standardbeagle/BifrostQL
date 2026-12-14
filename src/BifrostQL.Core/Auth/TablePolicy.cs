@@ -195,6 +195,15 @@ public sealed record TablePolicy
     public string? AdminRole { get; init; }
 
     /// <summary>
+    /// True when the table is a link object (<c>link-read</c>). A signed-in caller reaches a
+    /// link object only through the actions its own <c>policy-actions</c> lists: the
+    /// empty-actions admin bypass does not apply (<see cref="PolicyEvaluator.CanAct(TablePolicy, PolicyAction, AppIdentity)"/>),
+    /// so the admin role does not read every account's link rows. Not a restriction on its own;
+    /// <see cref="PolicyConfigCollector"/> forces <see cref="HasPolicy"/> for a link object.
+    /// </summary>
+    public bool IsLinkObject { get; init; }
+
+    /// <summary>
     /// Creates a table policy. <paramref name="allowedActions"/> names
     /// unconditional actions (empty grant sets); <paramref name="actionGrants"/>
     /// carries the bracketed grant lists — the two are merged into one map.

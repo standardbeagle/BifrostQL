@@ -61,6 +61,14 @@ apply each breaking or behaviour-change step on the way.
 
 On `main` after v0.4.50; not yet on NuGet.
 
+### Security
+
+- **A signed-in caller with the admin role no longer reads a `link-read` object its own policy lines do not open (X-26).** A link object (`link-read`, usually a tenantless view of every account's sent documents) with no `policy-actions` of its own was refused to signed-in callers, but the `policy-admin-role` took the empty-actions admin bypass through it whenever the object carried any policy: under `:root { policy-default: deny }` every such object does, so an Administrator of one account read every account's link rows. A link object now never takes that bypass. With no policy lines, or lines that list no actions (column denies only), it is refused to every signed-in caller, the admin role included, with or without `policy-default: deny`, on reads (GraphQL, aggregates, file downloads, history and every surface that asks the policy evaluator) and writes alike. A `policy-actions` that lists `read` still opens it to the grants it names, and the admin bypass covers that bracket as on any table. The read is decided at the shared read funnel, so a profile that composes no policy module refuses it too. The anonymous link caller is unchanged: it reads its one row by its token. **Migration:** a host whose staff read a link object through the admin role adds `policy-actions: read[<grant>]` to it; the interim allow-list (`policy-actions: delete[...]`, listing no `read`) is no longer needed.
+
+### Fixed
+
+- **PostgreSQL: a pattern filter on a `citext` column is case-insensitive again (X-22).** `_contains`, `_ncontains`, `_starts_with` and `_ends_with` on a `citext` column compared the column's text (`format('%s', col) LIKE …`), so "desig" no longer found "Designer" from v0.4.44 on. A `citext` column, which reaches a filter by its catalog type (`"public"."citext"`), is now compared as the column does, uncast, like every other character type; a timestamp, uuid or enum is still matched as its text (UI-009). `_eq` and `_icontains` were not affected.
+
 ## 0.4.50 — 2026-12-12 (whole-database search, exact wide numbers, desktop UI review fixes)
 
 Tag `v0.4.50` · NuGet `0.4.1000`. Carries v0.4.48 and v0.4.49, whose publishes did not run (release tests failed).

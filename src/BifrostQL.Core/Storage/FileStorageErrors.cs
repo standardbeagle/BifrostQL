@@ -5,7 +5,7 @@ namespace BifrostQL.Core.Storage
     /// <summary>
     /// The refusals file storage answers when the caller can fix the request: a file over the
     /// size cap, a missing or disallowed content type, or a stored file key that would leave
-    /// the bucket. On GraphQL each one reaches the client as its message with the code below in
+    /// the bucket; and the one it answers when the storage provider fails. On GraphQL each one reaches the client as its message with the code below in
     /// <c>extensions.code</c>.
     /// <para>They used to be <see cref="InvalidOperationException"/>s, which GraphQL.NET does not
     /// forward, so the client saw only "Error trying to resolve field '_fileUpload'." with code

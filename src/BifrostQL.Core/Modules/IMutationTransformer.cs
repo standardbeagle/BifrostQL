@@ -384,6 +384,13 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         WriteScopeGuard.InsertedRowCheck? insertedRowCheck = null;
         SelfDenyRule? selfDeny = null;
 
+        // A link object (link-read) is closed to a write its own policy lines do not open, whatever
+        // chain the host composed: the read twin is decided in LinkRead.TryScope at the read funnel.
+        // A chain that carries the policy transformer judges it there, with the same function.
+        if (Auth.LinkRead.ColumnFor(table) is not null && !_transformers.Any(t => t is PolicyMutationTransformer)
+            && PolicyMutationTransformer.Refuse(table, context.Model.TypeMapper, currentType, currentData, context.UserContext) is { } linkRefusal)
+            return linkRefusal;
+
         foreach (var transformer in _transformers)
         {
             if (!transformer.AppliesTo(table, currentType, context))

@@ -81,6 +81,41 @@ public sealed class PostgresDialectTest
         _sut.RequiresTextCast("jsonb").Should().BeFalse();
     }
 
+    // X-22: a citext column reaches a filter by its catalog type name. Cast to text, its
+    // `_contains` compared case-sensitively ("desig" missed "Designer"); uncast, the pattern
+    // compares as the column does. An enum's catalog name still casts.
+    [Theory]
+    [InlineData("\"public\".\"citext\"")]
+    [InlineData("\"extensions\".\"citext\"")]
+    [InlineData("citext")]
+    public void RequiresTextCast_CitextByAnyName_ReturnsFalse(string dataType)
+    {
+        _sut.RequiresTextCast(dataType).Should().BeFalse();
+        _sut.RequiresTextCast(dataType, "String").Should().BeFalse();
+    }
+
+    // Only citext is uncast by its catalog name: a user type merely named like another engine's
+    // character type (clob, sysname, nvarchar) has no LIKE, and an escaped quote inside a name is
+    // part of that name, not a schema separator.
+    [Theory]
+    [InlineData("\"public\".\"clob\"")]
+    [InlineData("\"public\".\"sysname\"")]
+    [InlineData("\"public\".\"nvarchar\"")]
+    [InlineData("\"public\".\"longtext\"")]
+    [InlineData("\"public\".\"x\"\".\"\"citext\"")]
+    [InlineData("\"public\".\"CITEXT\"")]
+    public void RequiresTextCast_AUserTypeThatIsNotCitext_ReturnsTrue(string dataType)
+    {
+        _sut.RequiresTextCast(dataType, "String").Should().BeTrue();
+    }
+
+    [Fact]
+    public void RequiresTextCast_AnEnumsCatalogName_StillReturnsTrue()
+    {
+        _sut.RequiresTextCast("\"public\".\"mood\"", "String").Should().BeTrue();
+        _sut.RequiresTextCast("\"trading\".\"Order Side\"", "String").Should().BeTrue();
+    }
+
     [Fact]
     public void TextCast_WrapsExpressionInFormatOutputFunction()
     {

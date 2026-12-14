@@ -436,8 +436,9 @@ export interface ColumnManagementState {
   /**
    * Show exactly these fields. With the `visibleColumns` option this only
    * calls `onVisibleColumnsChange`; the caller's next list takes effect.
-   * Several changes in one event build on each other; one call is the
-   * simplest bulk change.
+   * Change several columns at once with one call: with that option, each
+   * action starts from the list the caller last passed, so of two
+   * `hideColumn` calls in one event only the second is kept.
    */
   setVisibleColumns: (fields: readonly string[]) => void;
   columnOrder: string[];

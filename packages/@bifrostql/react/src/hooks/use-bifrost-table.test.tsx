@@ -2,10 +2,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useEffect, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { BifrostProvider } from '../components/bifrost-provider';
 import { useBifrostTable } from './use-bifrost-table';
 import { usePolicy } from './use-policy';
+import { fkLabelFields } from '../utils/grid-selection';
 import { invalidateBifrostQueries } from '../utils/invalidation';
+import type { TableFilter } from '../types';
 import type {
   ColumnConfig,
   AggregateConfig,
@@ -2390,7 +2393,7 @@ describe('useBifrostTable', () => {
       { id: 2, name: 'Bob', email: 'a@x.com' },
       { id: 3, name: 'Cara', email: 'c@x.com' },
     ];
-    function serveSelected() {
+    function serveSelected(people: Record<string, unknown>[] = PEOPLE) {
       const policy = createFetchMock({ data: {} });
       globalThis.fetch = vi.fn(
         (input: RequestInfo | URL, init?: RequestInit) => {
@@ -2400,7 +2403,7 @@ describe('useBifrostTable', () => {
           }
           const asked =
             /data\s*\{([^}]*)\}/.exec(query)?.[1].trim().split(/\s+/) ?? [];
-          const rows = PEOPLE.map((row) =>
+          const rows = people.map((row) =>
             Object.fromEntries(
               Object.entries(row).filter(([field]) => asked.includes(field)),
             ),
@@ -2556,27 +2559,139 @@ describe('useBifrostTable', () => {
       await waitFor(() => expect(result.current.data[0]).toHaveProperty('id'));
     });
 
-    it('a page keeping the list in state gets both of two hides in one event', () => {
+    it('keeps what a hidden FK label block supplies while a client-side filter reads it', async () => {
+      serveSelected([
+        { id: 1, name: 'Ana', client_id: 7, client: { id: 7, label: 'Acme' } },
+        { id: 2, name: 'Ben', client_id: 8, client: { id: 8, label: 'Bolt' } },
+        { id: 3, name: 'Cy', client_id: 7, client: { id: 7, label: 'Acme' } },
+      ]);
+      const columns: ColumnConfig[] = [
+        { field: 'name', header: 'Name' },
+        {
+          field: 'client.label',
+          header: 'Client',
+          selection: fkLabelFields('client_id', 'client', ['id'], 'name'),
+        },
+      ];
+      const { result, rerender } = renderHook(
+        ({ filter }: { filter: TableFilter }) =>
+          useBifrostTable({
+            table: 'users',
+            columns,
+            visibleColumns: ['name'],
+            clientSideFilter: true,
+            filter,
+          }),
+        {
+          wrapper: createWrapper(),
+          initialProps: { filter: { client_id: { _eq: 7 } } as TableFilter },
+        },
+      );
+
+      await waitFor(() => expect(result.current.data).toHaveLength(2));
+      expect(result.current.data.map((row) => row.name)).toEqual(['Ana', 'Cy']);
+      expect(result.current.columnManagement.visibleColumns).toEqual(['name']);
+      // Only the entry the filter reads is kept, not the label join.
+      expect(result.current.serverQuery.fields).toContain('client_id');
+      expect(JSON.stringify(result.current.serverQuery.fields)).not.toContain(
+        'label',
+      );
+      const all = await result.current.export.fetchAll();
+      expect(all.rows.map((row) => row.name)).toEqual(['Ana', 'Cy']);
+
+      rerender({ filter: {} });
+      await waitFor(() => expect(result.current.data).toHaveLength(3));
+      expect(result.current.serverQuery.fields).not.toContain('client_id');
+
+      // A path inside the block (the group reads `client.id`, no column's
+      // field) keeps the entry that reaches it.
+      const grouped = renderHook(
+        () =>
+          useBifrostTable({
+            table: 'users',
+            columns,
+            visibleColumns: ['name'],
+            groupBy: { field: 'client.id', aggregates: {} },
+          }),
+        { wrapper: createWrapper() },
+      );
+      await waitFor(() =>
+        expect(
+          grouped.result.current.groups.map((g) => [g.groupKey, g.rows.length]),
+        ).toEqual([
+          [7, 2],
+          [8, 1],
+        ]),
+      );
+    });
+
+    it('selects a hidden column for an aggregate only when the aggregate reads it', async () => {
+      serveSelected();
+      const emails = (rows: unknown[]) =>
+        rows.map((row) => (row as { email?: string }).email).join();
+      const { result, rerender } = renderHook(
+        ({ aggregates }: { aggregates: Record<string, AggregateConfig> }) =>
+          useBifrostTable({
+            table: 'users',
+            columns: defaultColumns,
+            visibleColumns: ['id', 'name'],
+            aggregates,
+          }),
+        {
+          wrapper: createWrapper(),
+          initialProps: {
+            aggregates: { email: { fn: 'count', field: 'email' } } as Record<
+              string,
+              AggregateConfig
+            >,
+          },
+        },
+      );
+      await waitFor(() => expect(result.current.data).toHaveLength(3));
+      expect(result.current.aggregates.email).toBe(3);
+      expect(result.current.serverQuery.fields).not.toContain('email');
+
+      rerender({ aggregates: { email: { fn: 'count' } } });
+      expect(result.current.serverQuery.fields).not.toContain('email');
+
+      // With no `field` a custom reducer is handed whole rows.
+      rerender({ aggregates: { all: { fn: emails } } });
+      await waitFor(() =>
+        expect(result.current.aggregates.all).toBe('c@x.com,a@x.com,c@x.com'),
+      );
+    });
+
+    it('starts each controlled change from the list the page last committed', () => {
       globalThis.fetch = createFetchMock({ data: { users: paged([]) } });
 
       const { result } = renderHook(
         () => {
           const [shown, setShown] = useState(['id', 'name', 'email']);
-          return useBifrostTable({
+          const table = useBifrostTable({
             table: 'users',
             columns: defaultColumns,
             visibleColumns: shown,
             onVisibleColumnsChange: setShown,
           });
+          return { table, setShown };
         },
         { wrapper: createWrapper() },
       );
+      const { hideColumn, toggleColumn, setVisibleColumns } =
+        result.current.table.columnManagement;
+      const shown = () => result.current.table.columnManagement.visibleColumns;
 
+      // One event: hide a column, apply a preset synchronously, toggle again.
       act(() => {
-        result.current.columnManagement.hideColumn('id');
-        result.current.columnManagement.hideColumn('email');
+        hideColumn('email');
+        flushSync(() => result.current.setShown(['id']));
+        toggleColumn('email');
       });
-      expect(result.current.columnManagement.visibleColumns).toEqual(['name']);
+      expect(shown()).toEqual(['id', 'email']);
+
+      // A bulk change is one call.
+      act(() => setVisibleColumns(['name']));
+      expect(shown()).toEqual(['name']);
     });
 
     it('uncontrolled, two hides in one event both land', () => {

@@ -226,23 +226,37 @@ export function useBifrostTable<T = Record<string, unknown>>(
   // client-side operation reads (sort, filter, grouping, an aggregate) stays
   // selected while that operation needs it, though the column is not shown.
   const shownKey = visibleColumnsProp?.join('\u0000');
-  const localKey =
+  const localFields =
     shownKey === undefined
-      ? ''
+      ? []
       : localOperationFields({
           sort: clientSortConfig.enabled ? sort : [],
           filters: clientFilterConfig.enabled ? debouncedFilters : {},
           compound: clientFilterConfig.enabled ? compoundFilter : null,
           groupBy: groupByConfig,
           aggregates: aggregateConfigs,
-        }).join('\u0000');
-  const selectedColumns = useMemo(() => {
-    if (shownKey === undefined) return columns;
+        });
+  // `null`: an operation reads whole rows, so every column stays selected.
+  const localKey = localFields && localFields.join('\u0000');
+  const { selectedColumns, hiddenEntries } = useMemo(() => {
+    const none: readonly SelectionEntry[] = [];
+    if (shownKey === undefined || localKey === null) {
+      return { selectedColumns: columns, hiddenEntries: none };
+    }
+    const local = localKey === '' ? [] : localKey.split('\u0000');
     const kept = new Set([
       ...(shownKey === '' ? [] : shownKey.split('\u0000')),
-      ...(localKey === '' ? [] : localKey.split('\u0000')),
+      ...local,
     ]);
-    return columns.filter((c) => kept.has(c.field));
+    return {
+      selectedColumns: columns.filter((c) => kept.has(c.field)),
+      // A field can also come from another column's `selection` (the
+      // `client_id` an FK label block reads): keep the entries supplying it.
+      hiddenEntries: columns
+        .filter((c) => !c.computed && !kept.has(c.field))
+        .flatMap((c) => c.selection ?? [])
+        .filter((entry) => local.some((field) => suppliesField(entry, field))),
+    };
   }, [columns, shownKey, localKey]);
   const columnFields = useMemo<readonly SelectionEntry[]>(() => {
     // A column with its own `selection` (an FK label block, a multi-join
@@ -252,11 +266,14 @@ export function useBifrostTable<T = Record<string, unknown>>(
       selectedColumns
         .filter((c) => !c.computed && !c.selection)
         .map((c) => c.field);
-    const selected = selectedColumns.flatMap((c) =>
-      c.computed ? [] : (c.selection ?? []),
-    );
+    const selected = [
+      ...selectedColumns.flatMap((c) =>
+        c.computed ? [] : (c.selection ?? []),
+      ),
+      ...hiddenEntries,
+    ];
     return selected.length === 0 ? own : [...own, ...selected];
-  }, [fieldsProp, selectedColumns]);
+  }, [fieldsProp, selectedColumns, hiddenEntries]);
   const fields = useMemo(() => {
     const base = columnFields;
     if (explicitKeyColumns === '') return base;
@@ -578,6 +595,7 @@ export function useBifrostTable<T = Record<string, unknown>>(
  * The fields the table's client-side operations read from each row: the
  * sort keys, every field a filter or compound filter names, the group field
  * and its aggregates, and the table's aggregates. Sorted, for a stable key.
+ * `null` when a custom reducer with no `field` reads whole rows.
  */
 function localOperationFields({
   sort,
@@ -591,8 +609,9 @@ function localOperationFields({
   compound: CompoundFilter | null;
   groupBy: GroupByConfig | undefined;
   aggregates: Record<string, AggregateConfig> | undefined;
-}): string[] {
+}): string[] | null {
   const fields = new Set<string>();
+  let wholeRows = false;
   for (const entry of sort) fields.add(entry.field);
   const walk = (filter: TableFilter | CompoundFilter) => {
     for (const [key, value] of Object.entries(filter)) {
@@ -606,8 +625,11 @@ function localOperationFields({
   walk(filters);
   if (compound) walk(compound);
   const addAggregates = (configs: Record<string, AggregateConfig>) => {
-    for (const [key, config] of Object.entries(configs)) {
-      fields.add(config.field ?? key);
+    for (const config of Object.values(configs)) {
+      // The built-in count is the number of rows; it reads no field.
+      if (config.fn === 'count') continue;
+      if (config.field) fields.add(config.field);
+      else if (typeof config.fn === 'function') wholeRows = true;
     }
   };
   if (groupBy) {
@@ -615,5 +637,17 @@ function localOperationFields({
     addAggregates(groupBy.aggregates);
   }
   if (aggregates) addAggregates(aggregates);
-  return [...fields].sort();
+  return wholeRows ? null : [...fields].sort();
+}
+
+/** Whether a selection entry puts `path` (or fields under it) on the row. */
+function suppliesField(entry: SelectionEntry, path: string): boolean {
+  if (typeof entry === 'string') {
+    return entry === path || entry.startsWith(`${path}.`);
+  }
+  const key = entry.alias ?? entry.name;
+  if (path === key) return true;
+  if (!path.startsWith(`${key}.`)) return false;
+  const rest = path.slice(key.length + 1);
+  return (entry.fields ?? []).some((child) => suppliesField(child, rest));
 }

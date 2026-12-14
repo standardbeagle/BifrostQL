@@ -129,30 +129,22 @@ export function useTableColumnManagement({
       onVisibleColumnsChange,
     };
   });
-  // Controlled, the list asked for earlier in this event, so a second change
-  // before the page has passed the first back builds on it, not on the prop.
-  const pendingRef = useRef<string[] | null>(null);
 
   // Every visibility change goes through here. Controlled, the next list is
-  // only reported; uncontrolled, the hidden set is updated in place, so two
-  // changes in one event both land.
+  // only reported, always worked out from the list the page last passed;
+  // uncontrolled, the hidden set is updated in place, so two changes in one
+  // event both land.
   const updateVisible = useCallback(
     (update: (shown: readonly string[]) => readonly string[]) => {
       const latest = latestRef.current;
       if (latest.controlled) {
-        const base = pendingRef.current ?? latest.visibleColumns;
-        const shown = new Set(update(base));
+        const shown = new Set(update(latest.visibleColumns));
         const next = latest.defaultColumnFields.filter((field) =>
           shown.has(field),
         );
-        if (arraysEqual(next, base)) return;
-        if (pendingRef.current === null) {
-          queueMicrotask(() => {
-            pendingRef.current = null;
-          });
+        if (!arraysEqual(next, latest.visibleColumns)) {
+          latest.onVisibleColumnsChange?.(next);
         }
-        pendingRef.current = next;
-        latest.onVisibleColumnsChange?.(next);
         return;
       }
       setHiddenColumns((prev) => {

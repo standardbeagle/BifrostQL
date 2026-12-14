@@ -190,8 +190,8 @@ the call-site update it requires.
   `setVisibleColumns(fields)`, and `columnManagement` gains
   `setVisibleColumns`; with the prop set, every such change is a call to
   `onVisibleColumnsChange` (fields in `columns` order) that takes effect
-  when the page passes the list back; two changes in one event build on each
-  other. Without it, the table keeps visibility itself, as before: a column
+  when the page passes the list back; change several columns at
+  once with one `setVisibleColumns` call. Without it, the table keeps visibility itself, as before: a column
   added to `columns` is shown on the render that adds it, a hidden column
   taken out and put back is shown, and the actions keep one identity.
 

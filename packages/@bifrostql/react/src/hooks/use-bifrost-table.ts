@@ -36,7 +36,10 @@ import { useVirtualScroll } from './internal/use-table-virtual-scroll';
 import { useTableRowKey } from './internal/use-table-row-key';
 import { rowKeyColumnList } from '../utils/row-identity';
 import type { SelectionEntry } from '../utils/selection';
+import type { CompoundFilter } from '../types';
 import type {
+  AggregateConfig,
+  GroupByConfig,
   RowCapability,
   TableServerQuery,
   UseBifrostTableOptions,
@@ -219,13 +222,28 @@ export function useBifrostTable<T = Record<string, unknown>>(
       : policy.primaryKeys;
   const explicitKeyColumns = knownKeyColumns?.join('\u0000') ?? '';
   // A column the page has hidden (`visibleColumns`) is not selected: what
-  // only that column reads is not fetched until it is shown again.
+  // only that column reads is not fetched until it is shown again. A field a
+  // client-side operation reads (sort, filter, grouping, an aggregate) stays
+  // selected while that operation needs it, though the column is not shown.
   const shownKey = visibleColumnsProp?.join('\u0000');
+  const localKey =
+    shownKey === undefined
+      ? ''
+      : localOperationFields({
+          sort: clientSortConfig.enabled ? sort : [],
+          filters: clientFilterConfig.enabled ? debouncedFilters : {},
+          compound: clientFilterConfig.enabled ? compoundFilter : null,
+          groupBy: groupByConfig,
+          aggregates: aggregateConfigs,
+        }).join('\u0000');
   const selectedColumns = useMemo(() => {
     if (shownKey === undefined) return columns;
-    const shown = new Set(shownKey === '' ? [] : shownKey.split('\u0000'));
-    return columns.filter((c) => shown.has(c.field));
-  }, [columns, shownKey]);
+    const kept = new Set([
+      ...(shownKey === '' ? [] : shownKey.split('\u0000')),
+      ...(localKey === '' ? [] : localKey.split('\u0000')),
+    ]);
+    return columns.filter((c) => kept.has(c.field));
+  }, [columns, shownKey, localKey]);
   const fields = useMemo(() => {
     // A column with its own `selection` (an FK label block, a multi-join
     // preview) is read through it; its `field` is the path the cell reads.
@@ -551,4 +569,48 @@ export function useBifrostTable<T = Record<string, unknown>>(
     error: queryResult.error,
     refetch: queryResult.refetch,
   };
+}
+
+/**
+ * The fields the table's client-side operations read from each row: the
+ * sort keys, every field a filter or compound filter names, the group field
+ * and its aggregates, and the table's aggregates. Sorted, for a stable key.
+ */
+function localOperationFields({
+  sort,
+  filters,
+  compound,
+  groupBy,
+  aggregates,
+}: {
+  sort: readonly { field: string }[];
+  filters: TableFilter;
+  compound: CompoundFilter | null;
+  groupBy: GroupByConfig | undefined;
+  aggregates: Record<string, AggregateConfig> | undefined;
+}): string[] {
+  const fields = new Set<string>();
+  for (const entry of sort) fields.add(entry.field);
+  const walk = (filter: TableFilter | CompoundFilter) => {
+    for (const [key, value] of Object.entries(filter)) {
+      if ((key === '_and' || key === '_or') && Array.isArray(value)) {
+        for (const child of value) walk(child as TableFilter | CompoundFilter);
+      } else {
+        fields.add(key);
+      }
+    }
+  };
+  walk(filters);
+  if (compound) walk(compound);
+  const addAggregates = (configs: Record<string, AggregateConfig>) => {
+    for (const [key, config] of Object.entries(configs)) {
+      fields.add(config.field ?? key);
+    }
+  };
+  if (groupBy) {
+    fields.add(groupBy.field);
+    addAggregates(groupBy.aggregates);
+  }
+  if (aggregates) addAggregates(aggregates);
+  return [...fields].sort();
 }

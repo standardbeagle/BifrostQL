@@ -2066,8 +2066,23 @@ export function BifrostTable<T = Record<string, unknown>>(
   );
   const themeContextValue = useMemo(() => ({ theme }), [theme]);
 
+  // The group field is read off every row, so the hook keeps it selected
+  // even while the page hides its column (`visibleColumns`).
+  // Only needed when the page owns visibility: every column is selected
+  // otherwise.
+  const groupField =
+    visibleColumnsProp === undefined ? undefined : groupBy?.field;
+  const groupSelection = useMemo(
+    () =>
+      groupField === undefined
+        ? undefined
+        : { field: groupField, aggregates: {} },
+    [groupField],
+  );
+
   const table = useBifrostTable<T>({
     table: tableName,
+    groupBy: groupSelection,
     columns,
     fields,
     pagination: paginationConfig,

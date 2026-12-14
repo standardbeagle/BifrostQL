@@ -55,7 +55,9 @@ export function rowsScopeKey(
  *
  * With `keepPreviousRows`, the previous answer stays on screen while the
  * next page, sort or filter loads, but only for the same table and the same
- * drill parent: another parent's children are never shown under this one.
+ * drill parent, and only when it selected every field the next read selects:
+ * another parent's children are never shown under this one, and a column
+ * just shown is never drawn over rows read without it.
  */
 export function useTableRowsQuery({
   table,
@@ -82,11 +84,20 @@ export function useTableRowsQuery({
   }, [table, drill, query]);
 
   const scopeKey = rowsScopeKey(table, drill);
-  // The scope the last real answer was read for; a placeholder is offered
-  // only when the previous answer is that one and the scope is unchanged.
+  // What each selection entry reads, as text: a placeholder row must carry
+  // every field the current selection asks for, or a column just shown would
+  // be drawn over rows that lack it.
+  const selection = useMemo(
+    () => (query.fields ?? []).map((entry) => JSON.stringify(entry)),
+    [query.fields],
+  );
+  // The scope and selection the last real answer was read for; a placeholder
+  // is offered only when the previous answer is that one, the scope is
+  // unchanged and its selection covers this one.
   const [answered, setAnswered] = useState<{
     data: unknown;
     scope: string;
+    selection: ReadonlySet<string>;
   } | null>(null);
 
   const refused = 'refused' in built ? built.refused : null;
@@ -101,7 +112,8 @@ export function useTableRowsQuery({
         ? (previous) =>
             answered !== null &&
             answered.data === previous &&
-            answered.scope === scopeKey
+            answered.scope === scopeKey &&
+            selection.every((entry) => answered.selection.has(entry))
         : false,
     },
   );
@@ -112,7 +124,11 @@ export function useTableRowsQuery({
     !result.isPlaceholderData &&
     answered?.data !== result.data
   ) {
-    setAnswered({ data: result.data, scope: scopeKey });
+    setAnswered({
+      data: result.data,
+      scope: scopeKey,
+      selection: new Set(selection),
+    });
   }
 
   const page = useMemo(() => {

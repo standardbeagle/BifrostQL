@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   DEFAULT_COLUMN_WIDTH,
   estimateColumnWidth,
@@ -15,6 +22,11 @@ import type {
   LocalStorageConfig,
   PinPosition,
 } from '../use-bifrost-table.types';
+
+// Layout timing in the browser, so an action called from an effect reads this
+// render's columns; a plain effect on the server, where layout effects warn.
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 export interface UseTableColumnManagementOptions {
   columns: ColumnConfig[];
@@ -75,6 +87,19 @@ export function useTableColumnManagement({
   const [hiddenColumns, setHiddenColumns] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  // A column taken out of `columns` forgets that it was hidden, so putting it
+  // back shows it. Settled while rendering (React's derived-state pattern),
+  // and only when the fields change, not their array's identity.
+  const [fieldsSettled, setFieldsSettled] = useState(defaultColumnFields);
+  if (!arraysEqual(fieldsSettled, defaultColumnFields)) {
+    setFieldsSettled(defaultColumnFields);
+    const fieldSet = new Set(defaultColumnFields);
+    if ([...hiddenColumns].some((field) => !fieldSet.has(field))) {
+      setHiddenColumns(
+        new Set([...hiddenColumns].filter((field) => fieldSet.has(field))),
+      );
+    }
+  }
   const controlledKey = controlledVisible?.join('\u0000');
   const visibleColumns = useMemo(() => {
     if (controlledKey === undefined) {
@@ -86,29 +111,63 @@ export function useTableColumnManagement({
     return defaultColumnFields.filter((field) => shown.has(field));
   }, [controlledKey, defaultColumnFields, hiddenColumns]);
   const controlled = controlledKey !== undefined;
+
+  // The actions read what they need from here when called, so they keep one
+  // identity for the table's life: an effect that depends on `toggleColumn`
+  // runs once, not after every toggle.
+  const latestRef = useRef({
+    controlled,
+    visibleColumns,
+    defaultColumnFields,
+    onVisibleColumnsChange,
+  });
+  useIsomorphicLayoutEffect(() => {
+    latestRef.current = {
+      controlled,
+      visibleColumns,
+      defaultColumnFields,
+      onVisibleColumnsChange,
+    };
+  });
+  // Controlled, the list asked for earlier in this event, so a second change
+  // before the page has passed the first back builds on it, not on the prop.
+  const pendingRef = useRef<string[] | null>(null);
+
   // Every visibility change goes through here. Controlled, the next list is
   // only reported; uncontrolled, the hidden set is updated in place, so two
   // changes in one event both land.
   const updateVisible = useCallback(
     (update: (shown: readonly string[]) => readonly string[]) => {
-      if (controlled) {
-        const shown = new Set(update(visibleColumns));
-        const next = defaultColumnFields.filter((field) => shown.has(field));
-        if (!arraysEqual(next, visibleColumns)) onVisibleColumnsChange?.(next);
+      const latest = latestRef.current;
+      if (latest.controlled) {
+        const base = pendingRef.current ?? latest.visibleColumns;
+        const shown = new Set(update(base));
+        const next = latest.defaultColumnFields.filter((field) =>
+          shown.has(field),
+        );
+        if (arraysEqual(next, base)) return;
+        if (pendingRef.current === null) {
+          queueMicrotask(() => {
+            pendingRef.current = null;
+          });
+        }
+        pendingRef.current = next;
+        latest.onVisibleColumnsChange?.(next);
         return;
       }
       setHiddenColumns((prev) => {
+        const fields = latestRef.current.defaultColumnFields;
         const shown = new Set(
-          update(defaultColumnFields.filter((field) => !prev.has(field))),
+          update(fields.filter((field) => !prev.has(field))),
         );
-        const hidden = defaultColumnFields.filter((field) => !shown.has(field));
+        const hidden = fields.filter((field) => !shown.has(field));
         return hidden.length === prev.size &&
           hidden.every((field) => prev.has(field))
           ? prev
           : new Set(hidden);
       });
     },
-    [controlled, defaultColumnFields, visibleColumns, onVisibleColumnsChange],
+    [],
   );
   // Uncontrolled, the caller hears of a change once it has rendered.
   const reportedVisibleRef = useRef(visibleColumns);
@@ -213,8 +272,8 @@ export function useTableColumnManagement({
 
   const showAllColumns = useCallback(() => {
     if (!hideable) return;
-    updateVisible(() => defaultColumnFields);
-  }, [hideable, updateVisible, defaultColumnFields]);
+    updateVisible(() => latestRef.current.defaultColumnFields);
+  }, [hideable, updateVisible]);
 
   const setVisibleColumns = useCallback(
     (fields: readonly string[]) => {

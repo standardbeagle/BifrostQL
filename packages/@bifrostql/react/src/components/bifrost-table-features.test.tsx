@@ -1280,21 +1280,155 @@ describe('BifrostTable visibleColumns', () => {
     );
   }
 
+  /**
+   * Answers a users read with only the fields its `data { ... }` asks for, as
+   * the server does. `hold()` keeps the next reads waiting until `release()`.
+   */
+  function createSelectingServer() {
+    const reads: string[] = [];
+    let gate: Promise<void> | null = null;
+    let open = () => {};
+    const respond = (data: unknown) =>
+      Promise.resolve({
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: () => Promise.resolve({ data }),
+      } as Response);
+    globalThis.fetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      const { query } = JSON.parse(String(init?.body)) as Sent;
+      if (query.includes('_dbSchema')) {
+        return respond({ _grants: [], _dbSchema: [FULL_ACCESS] });
+      }
+      if (query.includes('__type(')) return respond({ __type: null });
+      reads.push(query);
+      const asked =
+        /data\s*\{([^}]*)\}/.exec(query)?.[1].trim().split(/\s+/) ?? [];
+      const data = USERS.map((row) =>
+        Object.fromEntries(
+          Object.entries(row).filter(([field]) => asked.includes(field)),
+        ),
+      );
+      const answer = () => respond({ users: { total: data.length, data } });
+      return gate ? gate.then(answer) : answer();
+    }) as unknown as typeof fetch;
+    return {
+      reads,
+      hold() {
+        gate = new Promise((resolve) => {
+          open = resolve;
+        });
+      },
+      release() {
+        gate = null;
+        open();
+      },
+    };
+  }
+
+  /** Captures each CSV download; `last()` reads the latest one's text. */
+  function captureDownloads() {
+    if (!URL.createObjectURL) {
+      (URL as unknown as Record<string, unknown>).createObjectURL = () => '';
+      (URL as unknown as Record<string, unknown>).revokeObjectURL = () => {};
+    }
+    const blobs: Blob[] = [];
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+      blobs.push(blob as Blob);
+      return 'blob:mock';
+    });
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    return {
+      count: () => blobs.length,
+      last: () =>
+        new Promise<string[]>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () =>
+            resolve(String(reader.result).replace(/^\uFEFF/, '').split('\n'));
+          reader.readAsText(blobs.at(-1)!);
+        }),
+    };
+  }
+
   it('draws and selects only the named columns, and shows the rest when the list grows', async () => {
-    const server = createServer();
-    renderPage({ initial: ['id', 'name'] });
+    const server = createSelectingServer();
+    const downloads = captureDownloads();
+    let toolbar: TableToolbarActions | undefined;
+    renderPage({
+      initial: ['id', 'name'],
+      toolbar: (actions) => {
+        toolbar = actions;
+      },
+    });
     await loaded();
 
     expect(headerNames()).toEqual(['ID', 'Name']);
     expect(screen.queryByText('Red')).not.toBeInTheDocument();
-    expect(server.userReads().length).toBeGreaterThan(0);
-    expect(server.userReads().every((read) => !selectsTeam(read))).toBe(true);
+    expect(server.reads.length).toBeGreaterThan(0);
+    expect(server.reads.every((query) => !/\bteam\b/.test(query))).toBe(true);
+    act(() => toolbar!.export());
+    expect(await downloads.last()).toEqual([
+      'ID,Name',
+      '1,Alice',
+      '2,Bob',
+      '3,Cara',
+      '4,Dan',
+    ]);
 
+    // The read with team waits: the rows read without it are not drawn under
+    // the new header, and the page CSV has no row with a blank team.
+    server.hold();
     fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
+    expect(screen.queryByText('Alice')).not.toBeInTheDocument();
+    act(() => toolbar!.export());
+    const whileLoading = await downloads.last();
+    expect(whileLoading.slice(1)).toEqual([]);
 
+    server.release();
     await waitFor(() => expect(screen.getAllByText('Red')).toHaveLength(3));
     expect(headerNames()).toEqual(['ID', 'Name', 'Team']);
-    expect(selectsTeam(server.userReads().at(-1)!)).toBe(true);
+    expect(server.reads.at(-1)).toMatch(/\bteam\b/);
+
+    act(() => toolbar!.export());
+    expect(await downloads.last()).toEqual([
+      'ID,Name,Team',
+      '1,Alice,Red',
+      '2,Bob,Red',
+      '3,Cara,Blue',
+      '4,Dan,Red',
+    ]);
+    await act(async () => {
+      await toolbar!.exportAll();
+    });
+    expect(await downloads.last()).toEqual([
+      'ID,Name,Team',
+      '1,Alice,Red',
+      '2,Bob,Red',
+      '3,Cara,Blue',
+      '4,Dan,Red',
+    ]);
+  });
+
+  it('keeps a hidden group column selected, so rows still group by it', async () => {
+    const server = createSelectingServer();
+    renderTable({
+      visibleColumns: ['id', 'name'],
+      groupBy: { field: 'team' },
+    });
+    await loaded();
+
+    expect(headerNames()).toEqual(['ID', 'Name']);
+    expect(server.reads.at(-1)).toMatch(/\bteam\b/);
+    expect(bodyRowTexts()).toEqual([
+      'Red',
+      '1Alice',
+      '2Bob',
+      'Blue',
+      '3Cara',
+      'Red',
+      '4Dan',
+    ]);
   });
 
   it('gives renderToolbar the list, and its setter goes through onVisibleColumnsChange', async () => {

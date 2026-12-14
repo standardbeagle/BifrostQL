@@ -436,6 +436,8 @@ export interface ColumnManagementState {
   /**
    * Show exactly these fields. With the `visibleColumns` option this only
    * calls `onVisibleColumnsChange`; the caller's next list takes effect.
+   * Several changes in one event build on each other; one call is the
+   * simplest bulk change.
    */
   setVisibleColumns: (fields: readonly string[]) => void;
   columnOrder: string[];
@@ -845,8 +847,9 @@ export interface UseBifrostTableOptions<
    * The fields of the columns to show, when the page owns column visibility
    * (its own columns menu, a stored choice). Columns not named are not shown
    * and their selections are left out of the query, as if they were not in
-   * `columns`; their sort and filter state is kept. Naming one again selects
-   * it again. Omitted, every column is shown and the hook keeps visibility
+   * `columns`, unless a client-side sort, filter, grouping or aggregate reads
+   * them; their sort and filter state is kept. Naming one again selects it
+   * again, and rows read without it are not shown under it meanwhile. Omitted, every column is shown and the hook keeps visibility
    * itself (`columnManagement`); a column the user hides that way is still
    * selected.
    */

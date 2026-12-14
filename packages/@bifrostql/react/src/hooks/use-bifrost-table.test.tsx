@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { BifrostProvider } from '../components/bifrost-provider';
 import { useBifrostTable } from './use-bifrost-table';
 import { usePolicy } from './use-policy';
@@ -2349,7 +2349,7 @@ describe('useBifrostTable', () => {
       await waitFor(() => expect(userReads().at(-1)).toMatch(/\bemail\b/));
     });
 
-    it('reports a change through onVisibleColumnsChange and draws only what is passed back', () => {
+    it('reports a change through onVisibleColumnsChange and draws only what is passed back', async () => {
       globalThis.fetch = createFetchMock({ data: { users: paged([]) } });
       const onVisibleColumnsChange = vi.fn();
 
@@ -2364,7 +2364,7 @@ describe('useBifrostTable', () => {
         { wrapper: createWrapper() },
       );
 
-      act(() => {
+      await act(async () => {
         result.current.columnManagement.toggleColumn('email');
       });
       expect(onVisibleColumnsChange).toHaveBeenLastCalledWith([
@@ -2372,7 +2372,8 @@ describe('useBifrostTable', () => {
         'name',
         'email',
       ]);
-      act(() => {
+      // A later event starts again from the list the page passes.
+      await act(async () => {
         result.current.columnManagement.hideColumn('id');
       });
       expect(onVisibleColumnsChange).toHaveBeenLastCalledWith(['name']);
@@ -2382,9 +2383,114 @@ describe('useBifrostTable', () => {
       ]);
     });
 
-    it('keeps sort state on a column the page hides', () => {
-      globalThis.fetch = createFetchMock({ data: { users: paged([]) } });
+    // Answers a users read with only the fields its `data { ... }` asks for,
+    // as the server does, so a field the selection drops is really absent.
+    const PEOPLE = [
+      { id: 1, name: 'Alice', email: 'c@x.com' },
+      { id: 2, name: 'Bob', email: 'a@x.com' },
+      { id: 3, name: 'Cara', email: 'c@x.com' },
+    ];
+    function serveSelected() {
+      const policy = createFetchMock({ data: {} });
+      globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const query = JSON.parse(String(init?.body)).query as string;
+        if (query.includes('_dbSchema') || query.includes('__type(')) {
+          return policy(input, init);
+        }
+        const asked = /data\s*\{([^}]*)\}/.exec(query)?.[1].trim().split(/\s+/) ?? [];
+        const rows = PEOPLE.map((row) =>
+          Object.fromEntries(
+            Object.entries(row).filter(([field]) => asked.includes(field)),
+          ),
+        );
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          json: () => Promise.resolve({ data: { users: paged(rows) } }),
+        } as Response);
+      }) as typeof fetch;
+    }
 
+    it('keeps a hidden column selected while a client-side filter reads it', async () => {
+      serveSelected();
+      const { result } = renderHook(
+        () =>
+          useBifrostTable({
+            table: 'users',
+            columns: defaultColumns,
+            visibleColumns: ['id', 'name'],
+            clientSideFilter: true,
+            defaultFilter: { email: { _eq: 'c@x.com' } },
+          }),
+        { wrapper: createWrapper() },
+      );
+
+      await waitFor(() => expect(result.current.data).toHaveLength(2));
+      expect(result.current.data.map((row) => row.name)).toEqual([
+        'Alice',
+        'Cara',
+      ]);
+      expect(result.current.columnManagement.visibleColumns).toEqual([
+        'id',
+        'name',
+      ]);
+      expect(result.current.serverQuery.fields).toContain('email');
+    });
+
+    it('keeps a hidden column selected while a client-side sort reads it', async () => {
+      serveSelected();
+      const { result } = renderHook(
+        () =>
+          useBifrostTable({
+            table: 'users',
+            columns: defaultColumns,
+            visibleColumns: ['id', 'name'],
+            clientSideSort: true,
+            defaultSort: [
+              { field: 'email', direction: 'asc' },
+              { field: 'name', direction: 'desc' },
+            ],
+          }),
+        { wrapper: createWrapper() },
+      );
+
+      await waitFor(() => expect(result.current.data).toHaveLength(3));
+      expect(result.current.sorting.current[0]).toEqual({
+        field: 'email',
+        direction: 'asc',
+      });
+      expect(result.current.data.map((row) => row.name)).toEqual([
+        'Bob',
+        'Cara',
+        'Alice',
+      ]);
+    });
+
+    it('keeps a hidden column selected while groupBy reads it', async () => {
+      serveSelected();
+      const { result } = renderHook(
+        () =>
+          useBifrostTable({
+            table: 'users',
+            columns: defaultColumns,
+            visibleColumns: ['name'],
+            groupBy: { field: 'email', aggregates: {} },
+          }),
+        { wrapper: createWrapper() },
+      );
+
+      await waitFor(() => expect(result.current.groups).toHaveLength(2));
+      expect(
+        result.current.groups.map((g) => [g.groupKey, g.rows.length]),
+      ).toEqual([
+        ['c@x.com', 2],
+        ['a@x.com', 1],
+      ]);
+    });
+
+    it('drops a hidden column from the selection when no local operation reads it', async () => {
+      serveSelected();
       const { result } = renderHook(
         () =>
           useBifrostTable({
@@ -2396,9 +2502,36 @@ describe('useBifrostTable', () => {
         { wrapper: createWrapper() },
       );
 
-      expect(result.current.sorting.current).toEqual([
+      await waitFor(() => expect(result.current.data).toHaveLength(3));
+      // The server sorts, so the column it sorts by is not read.
+      expect(result.current.serverQuery.fields).not.toContain('email');
+      expect(result.current.serverQuery.sort).toEqual([
         { field: 'email', direction: 'asc' },
       ]);
+      expect(result.current.data[0]).not.toHaveProperty('email');
+    });
+
+    it('a page keeping the list in state gets both of two hides in one event', () => {
+      globalThis.fetch = createFetchMock({ data: { users: paged([]) } });
+
+      const { result } = renderHook(
+        () => {
+          const [shown, setShown] = useState(['id', 'name', 'email']);
+          return useBifrostTable({
+            table: 'users',
+            columns: defaultColumns,
+            visibleColumns: shown,
+            onVisibleColumnsChange: setShown,
+          });
+        },
+        { wrapper: createWrapper() },
+      );
+
+      act(() => {
+        result.current.columnManagement.hideColumn('id');
+        result.current.columnManagement.hideColumn('email');
+      });
+      expect(result.current.columnManagement.visibleColumns).toEqual(['name']);
     });
 
     it('uncontrolled, two hides in one event both land', () => {
@@ -2414,6 +2547,77 @@ describe('useBifrostTable', () => {
         result.current.columnManagement.hideColumn('email');
       });
       expect(result.current.columnManagement.visibleColumns).toEqual(['name']);
+    });
+
+    it('uncontrolled, a hidden column taken out of columns and put back is shown', () => {
+      globalThis.fetch = createFetchMock({ data: { users: paged([]) } });
+      const withoutEmail = defaultColumns.filter((c) => c.field !== 'email');
+
+      const { result, rerender } = renderHook(
+        ({ columns }: { columns: ColumnConfig[] }) =>
+          useBifrostTable({ table: 'users', columns }),
+        {
+          wrapper: createWrapper(),
+          initialProps: { columns: defaultColumns },
+        },
+      );
+
+      act(() => {
+        result.current.columnManagement.hideColumn('email');
+        result.current.columnManagement.hideColumn('name');
+      });
+      expect(result.current.columnManagement.visibleColumns).toEqual(['id']);
+
+      rerender({ columns: withoutEmail });
+      expect(result.current.columnManagement.visibleColumns).toEqual(['id']);
+
+      rerender({ columns: [...defaultColumns] });
+      // email was taken out, so it comes back shown; name never left.
+      expect(result.current.columnManagement.visibleColumns).toEqual([
+        'id',
+        'email',
+      ]);
+    });
+
+    it('uncontrolled, the visibility actions keep one identity across toggles', () => {
+      globalThis.fetch = createFetchMock({ data: { users: paged([]) } });
+      let effectRuns = 0;
+
+      const { result } = renderHook(
+        () => {
+          const table = useBifrostTable({
+            table: 'users',
+            columns: defaultColumns,
+          });
+          const { toggleColumn } = table.columnManagement;
+          // A consumer effect that toggles once on mount: it must not loop.
+          useEffect(() => {
+            effectRuns += 1;
+            toggleColumn('email');
+          }, [toggleColumn]);
+          return table;
+        },
+        { wrapper: createWrapper() },
+      );
+
+      expect(effectRuns).toBe(1);
+      expect(result.current.columnManagement.visibleColumns).toEqual([
+        'id',
+        'name',
+      ]);
+      const { toggleColumn, hideColumn, showColumn, setVisibleColumns } =
+        result.current.columnManagement;
+      act(() => toggleColumn('email'));
+      act(() => hideColumn('id'));
+      act(() => showColumn('id'));
+      act(() => setVisibleColumns(['name']));
+      expect(result.current.columnManagement.visibleColumns).toEqual(['name']);
+      expect(result.current.columnManagement.toggleColumn).toBe(toggleColumn);
+      expect(result.current.columnManagement.hideColumn).toBe(hideColumn);
+      expect(result.current.columnManagement.showColumn).toBe(showColumn);
+      expect(result.current.columnManagement.setVisibleColumns).toBe(
+        setVisibleColumns,
+      );
     });
   });
 

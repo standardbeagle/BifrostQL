@@ -23,7 +23,11 @@ their fixes are in the full changelog.
 
 ## Unreleased
 
-On `main` after v0.4.50; not yet on NuGet.
+On `main` after v0.4.51; not yet on NuGet.
+
+## 0.4.51 — 2026-12-14 (create a row with its file, insert-only scope, column visibility)
+
+Tag `v0.4.51` · NuGet pending.
 
 ### Added
 

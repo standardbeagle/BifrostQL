@@ -7,7 +7,6 @@ using System.Text;
 using System.Text.Json;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules.Approval;
-using BifrostQL.Core.Modules.OperationId;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Storage;
 using BifrostQL.Integration.Test.Infrastructure;
@@ -333,7 +332,7 @@ public sealed class InsertWithFilesTests
         (await host.SnapshotAsync()).Should().Be(after);
 
         Refused(await host.PostAsync(Insert, Accounting, new { row = Row(content: Encoding.UTF8.GetBytes("other")) }, "key-1"),
-            OperationIdExecution.ReusedCode);
+            "OPERATION_ID_REUSED");
         (await host.SnapshotAsync()).Should().Be(after);
     }
 

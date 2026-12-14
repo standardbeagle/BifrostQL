@@ -94,6 +94,21 @@ public sealed class PostgresDialectTest
         _sut.RequiresTextCast(dataType, "String").Should().BeFalse();
     }
 
+    // Only citext is uncast by its catalog name: a user type merely named like another engine's
+    // character type (clob, sysname, nvarchar) has no LIKE, and an escaped quote inside a name is
+    // part of that name, not a schema separator.
+    [Theory]
+    [InlineData("\"public\".\"clob\"")]
+    [InlineData("\"public\".\"sysname\"")]
+    [InlineData("\"public\".\"nvarchar\"")]
+    [InlineData("\"public\".\"longtext\"")]
+    [InlineData("\"public\".\"x\"\".\"\"citext\"")]
+    [InlineData("\"public\".\"CITEXT\"")]
+    public void RequiresTextCast_AUserTypeThatIsNotCitext_ReturnsTrue(string dataType)
+    {
+        _sut.RequiresTextCast(dataType, "String").Should().BeTrue();
+    }
+
     [Fact]
     public void RequiresTextCast_AnEnumsCatalogName_StillReturnsTrue()
     {

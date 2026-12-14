@@ -277,7 +277,7 @@ public sealed class PostgresDialect : StandardConcatDialectBase
         if (IsTemporalType(t) || t is "user-defined")
             return true;
 
-        if (IsCharacterTypeName(t))
+        if (IsCharacterTypeName(dataType))
             return false;
 
         return string.Equals(graphQlType, "String", StringComparison.Ordinal)
@@ -397,17 +397,60 @@ public sealed class PostgresDialect : StandardConcatDialectBase
     }
 
     /// <summary>
-    /// Whether <paramref name="normalizedType"/> names a character type
-    /// (<see cref="DeclaredTypeFacts.CharacterTypeNames"/>), bare (<c>citext</c>) or as the
-    /// quoted catalog name a user-defined type carries (<c>"public"."citext"</c>).
+    /// Whether <paramref name="dataType"/> names a PostgreSQL character type that compares as the
+    /// column does: a built-in one by its bare name (<c>character varying</c>, <c>varchar</c>,
+    /// <c>character</c>, <c>char</c>, <c>bpchar</c>, <c>text</c>, <c>citext</c>), or the
+    /// <c>citext</c> extension type by the quoted catalog name a user-defined type carries
+    /// (<c>"public"."citext"</c>). Any other catalog name (an enum, a composite, a type merely
+    /// named <c>clob</c>) is not: it has no <c>LIKE</c> and is matched as its text.
     /// </summary>
-    private static bool IsCharacterTypeName(string normalizedType)
+    private static bool IsCharacterTypeName(string? dataType)
     {
-        var name = normalizedType;
-        var separator = name.LastIndexOf("\".\"", StringComparison.Ordinal);
-        if (separator >= 0)
-            name = name[(separator + 2)..];
-        return DeclaredTypeFacts.IsCharacterType(name.Trim('"'));
+        var t = StringNormalizer.NormalizeType(dataType);
+        if (t is "character varying" or "varchar" or "character" or "char" or "bpchar" or "text" or "citext")
+            return true;
+        return dataType is not null && TryParseQualifiedName(dataType.Trim(), out _, out var name)
+            && string.Equals(name, "citext", StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Parses <c>"schema"."name"</c>, two double-quoted identifiers joined by a dot, each with
+    /// <c>""</c> as an escaped quote, into their unescaped text. False for anything else.
+    /// </summary>
+    private static bool TryParseQualifiedName(string text, out string schema, out string name)
+    {
+        schema = name = string.Empty;
+        var at = 0;
+        if (!TryReadQuoted(text, ref at, out schema) || at >= text.Length || text[at] != '.')
+            return false;
+        at++;
+        return TryReadQuoted(text, ref at, out name) && at == text.Length;
+    }
+
+    private static bool TryReadQuoted(string text, ref int at, out string identifier)
+    {
+        identifier = string.Empty;
+        if (at >= text.Length || text[at] != '"')
+            return false;
+        var builder = new System.Text.StringBuilder();
+        for (var i = at + 1; i < text.Length; i++)
+        {
+            if (text[i] != '"')
+            {
+                builder.Append(text[i]);
+                continue;
+            }
+            if (i + 1 < text.Length && text[i + 1] == '"')
+            {
+                builder.Append('"');
+                i++;
+                continue;
+            }
+            at = i + 1;
+            identifier = builder.ToString();
+            return identifier.Length > 0;
+        }
+        return false;
     }
 
     private static bool IsNativeStringType(string dataType)

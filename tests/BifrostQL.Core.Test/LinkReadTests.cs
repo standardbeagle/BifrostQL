@@ -306,6 +306,50 @@ public sealed class LinkReadTests
         LinkRead.TryScope(table, Context(model, admin, null), out _).Should().BeFalse("its own line opens read, and the admin bypass covers the grant");
     }
 
+    // A Core-only host may compose a write chain without the policy transformer; a link object
+    // is still closed to a write its own lines do not open (the read funnel's twin).
+    [Theory]
+    [InlineData(MutationType.Update)]
+    [InlineData(MutationType.Insert)]
+    [InlineData(MutationType.Delete)]
+    public async Task AWrite_ToALinkObject_IsRefused_WhenTheChainHasNoPolicyTransformer(MutationType mutationType)
+    {
+        var model = Model(t => t.WithMetadata(MetadataKeys.Security.LinkRead, "token")
+            .WithMetadata(MetadataKeys.Policy.AdminRole, "admin"));
+        var table = model.GetTableFromDbName("invoice_link");
+        var wrap = new MutationTransformersWrap { Transformers = Array.Empty<IMutationTransformer>() };
+        var context = new MutationTransformContext
+        {
+            Model = model,
+            UserContext = new Dictionary<string, object?> { ["user_id"] = "u1", ["roles"] = new[] { "admin" } },
+        };
+
+        var result = await wrap.TransformAsync(table, mutationType,
+            new Dictionary<string, object?> { ["id"] = 1, ["number"] = "INV-9" }, context);
+
+        result.Errors.Should().NotBeEmpty();
+        result.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
+    }
+
+    [Fact]
+    public async Task AWrite_ToALinkObject_ItsOwnLinesOpen_PassesAnEmptyChain()
+    {
+        var model = Model(t => t.WithMetadata(MetadataKeys.Security.LinkRead, "token")
+            .WithMetadata(MetadataKeys.Policy.Actions, "read,update[staff]"));
+        var table = model.GetTableFromDbName("invoice_link");
+        var wrap = new MutationTransformersWrap { Transformers = Array.Empty<IMutationTransformer>() };
+        var context = new MutationTransformContext
+        {
+            Model = model,
+            UserContext = new Dictionary<string, object?> { ["user_id"] = "u1", ["roles"] = new[] { "staff" } },
+        };
+
+        var result = await wrap.TransformAsync(table, MutationType.Update,
+            new Dictionary<string, object?> { ["id"] = 1, ["number"] = "INV-9" }, context);
+
+        result.Errors.Should().BeEmpty();
+    }
+
     [Fact]
     public void AnOrdinaryTable_KeepsTheEmptyActionsAdminBypass()
     {

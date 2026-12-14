@@ -252,6 +252,26 @@ public sealed class LinkReadHttpTests : IAsyncLifetime
         errors[0].GetProperty("message").GetString().Should().Be("Access denied by authorization policy.");
     }
 
+    // With auth off every caller is a (non-strict) link caller, so the login gate's root-field
+    // rule does not run and the read funnel is what refuses an aggregate or a pivot of a link
+    // object. Both built their query as a Standard read, so LinkRead.TryScope scoped them by the
+    // token and ran them, without the exact re-check: a case variant of the token counted the row.
+    [Theory]
+    [InlineData("aggregate", "invoice_linkAggregate(filter: { token: { _eq: \"TOK\" } }) { _count }")]
+    [InlineData("pivot", "invoice_linkPivot(rowKeys: [deleted_at], pivotColumn: number, valueColumn: id, aggregate: count, filter: { token: { _eq: \"TOK\" } })")]
+    public async Task AuthOff_LinkCaller_IsRefusedAnAggregateOrPivotOfALinkObject(string because, string field)
+    {
+        await using var app = await StartAsync(_dbPath, _bucketDir, _spaDir, _logs, linkOptions: null, disableAuth: true);
+        var variant = Token.ToUpperInvariant();
+
+        using var reply = await PostAsync("{ " + field.Replace("TOK", variant) + " }", client: app.GetTestClient());
+        var body = await reply.Content.ReadAsStringAsync();
+
+        var json = JsonDocument.Parse(body).RootElement;
+        json.TryGetProperty("errors", out var errors).Should().BeTrue($"{because}: {body}");
+        errors[0].GetProperty("message").GetString().Should().Be(LinkRead.RefusedMessage, body);
+    }
+
     [Fact]
     public async Task Anonymous_MayHoldUpToFourLookups()
     {
@@ -429,7 +449,7 @@ public sealed class LinkReadHttpTests : IAsyncLifetime
     // ---- plumbing ----------------------------------------------------------------------------
 
     private static async Task<WebApplication> StartAsync(string dbPath, string bucketDir, string spaDir, LogCapture logs,
-        BifrostLinkOptions? linkOptions, IEnumerable<string>? moreMetadata = null)
+        BifrostLinkOptions? linkOptions, IEnumerable<string>? moreMetadata = null, bool disableAuth = false)
     {
         DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
         var metadata = new[]
@@ -442,7 +462,7 @@ public sealed class LinkReadHttpTests : IAsyncLifetime
         }.Concat(moreMetadata ?? Array.Empty<string>()).ToArray();
         var values = new Dictionary<string, string?>
         {
-            ["Bifrost:DisableAuth"] = "false",
+            ["Bifrost:DisableAuth"] = disableAuth ? "true" : "false",
             ["Bifrost:Path"] = "/graphql",
             ["Bifrost:Playground"] = "/graphiql",
             ["JwtSettings:Bearer:Issuer"] = Issuer,

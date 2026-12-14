@@ -17,11 +17,12 @@ public sealed class PostgresCitextPatternFilterTests : IAsyncLifetime
     private const string Ddl =
         """
         CREATE EXTENSION IF NOT EXISTS citext;
-        CREATE TABLE roles (id INT PRIMARY KEY, name citext NOT NULL, email citext NULL, code text NOT NULL);
+        CREATE TYPE clob AS ENUM ('alpha', 'beta');
+        CREATE TABLE roles (id INT PRIMARY KEY, name citext NOT NULL, email citext NULL, code text NOT NULL, kind clob NULL);
         INSERT INTO roles VALUES
-            (1, 'Designer', 'ada@studio.test', 'Designer'),
-            (2, 'Developer', 'bob@studio.test', 'Developer'),
-            (3, 'Acme Dental', NULL, 'Acme Dental');
+            (1, 'Designer', 'ada@studio.test', 'Designer', 'alpha'),
+            (2, 'Developer', 'bob@studio.test', 'Developer', 'beta'),
+            (3, 'Acme Dental', NULL, 'Acme Dental', NULL);
         """;
 
     private PostgresGraphQlHost? _host;
@@ -72,6 +73,16 @@ public sealed class PostgresCitextPatternFilterTests : IAsyncLifetime
 
         Ids(await _host!.PostAsync("""{ roles(filter: { code: { _contains: "desig" } }) { data { id } } }""")).Should().BeEmpty();
         Ids(await _host.PostAsync("""{ roles(filter: { code: { _contains: "Desig" } }) { data { id } } }""")).Should().Equal(1);
+    }
+
+    [SkippableFact]
+    public async Task A_pattern_on_an_enum_named_like_a_character_type_is_matched_as_its_text()
+    {
+        // An enum that happens to be called clob (a character type on other engines) has no
+        // LIKE; only citext is compared uncast by its catalog name.
+        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+
+        Ids(await _host!.PostAsync("""{ roles(filter: { kind: { _contains: "lph" } }) { data { id } } }""")).Should().Equal(1);
     }
 
     [SkippableFact]

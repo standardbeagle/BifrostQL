@@ -167,6 +167,23 @@ public sealed class CryptoRotationSweepTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Sweep_ReEncryptsAFileColumn_WhoseReferenceNoCallerMayWrite()
+    {
+        var exec = BuildExecutor();
+        var id = await InsertAsync(exec, Plain1);
+        await _manager.RotateAsync(KeyRef);
+        var table = _model.GetTableFromDbName("secrets");
+        table.ColumnLookup["ssn"].Metadata["file"] = "document";
+        await exec.Invoking(e => InsertAsync(e, Plain2)).Should().ThrowAsync<BifrostExecutionError>("control: the column is guarded");
+
+        var result = await new CryptoReEncryptionSweep(exec, _manager)
+            .ReEncryptRowsAsync(table, new[] { RawRow(id, (await ReadRawAsync()).Single().ssn) });
+
+        result.RowsAffected.Should().Be(1);
+        FieldCipher.PeekKeyVersion((await ReadRawAsync()).Single().ssn!).Should().Be(2);
+    }
+
+    [Fact]
     public async Task Sweep_FromAStaleSnapshot_LeavesAValueWrittenAfterTheReadUntouched()
     {
         var exec = BuildExecutor();

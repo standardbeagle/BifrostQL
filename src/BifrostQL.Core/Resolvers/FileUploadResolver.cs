@@ -90,7 +90,7 @@ namespace BifrostQL.Core.Resolvers
             try
             {
                 affectedRows = await FilePointerAccess.WritePointerAsync(
-                    context, bifrost, table, column, keyData, fileMetadata.ToJson(), concurrencyToken);
+                    context, bifrost, table, column, keyData, fileMetadata, concurrencyToken);
             }
             catch (BifrostExecutionError pending) when (pending.ErrorCode == ApprovalInterceptMutationHook.PendingApprovalCode)
             {

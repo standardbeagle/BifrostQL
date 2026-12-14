@@ -174,6 +174,11 @@ A zero-affected-row update is treated as failure, not success — read from
 `MutationIntentResult.AffectedRows`, never from the pipeline's return `Value`,
 which on a single-key table is the primary KEY rather than a count.
 
+**Caller-written pointers** — `FilePointerGuard`, run by `MutationTransformersWrap` on every
+write, refuses a pointer the caller chose. Server code passes a pointer as `FileMetadata`
+(or, when it replays a captured row image, `StoredFilePointer`), never as JSON text: text
+in a file column is by definition the caller's.
+
 **DELETE** — resolve → clear the pointer through the mutation pipeline **first** →
 delete the blob. This is the opposite of `FileDeleteResolver`'s blob-first order,
 and the divergence is deliberate: the pipeline is the authorization gate and it may

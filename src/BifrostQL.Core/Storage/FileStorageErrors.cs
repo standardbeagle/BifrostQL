@@ -29,6 +29,9 @@ namespace BifrostQL.Core.Storage
         /// <summary>The storage provider failed to store the file, so nothing was written.</summary>
         public const string StorageFailedCode = "FILE_STORAGE_FAILED";
 
+        /// <summary>A write set a file column to a reference the caller chose, not the one its row already holds.</summary>
+        public const string FileReferenceNotAllowedCode = "FILE_REFERENCE_NOT_ALLOWED";
+
         /// <summary>The provider's own failure goes to the server's log; the client learns only that the file was not stored.</summary>
         internal static BifrostExecutionError StorageFailed(string detail, Exception cause)
             => new(BifrostErrorSink.ServerFault("The file could not be stored, so nothing was written.", detail, nameof(FileStorageService), cause).Message)

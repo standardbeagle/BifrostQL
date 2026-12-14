@@ -64,7 +64,7 @@ internal static class FilePointerAccess
     }
 
     /// <summary>
-    /// Writes (or, with a null <paramref name="pointerJson"/>, clears) the row's
+    /// Writes (or, with a null <paramref name="pointer"/>, clears) the row's
     /// file pointer through the mutation pipeline, and returns the REAL number of
     /// rows the UPDATE affected.
     ///
@@ -78,7 +78,7 @@ internal static class FilePointerAccess
         IDbTable table,
         ColumnDto column,
         Dictionary<string, object?> keyData,
-        string? pointerJson,
+        FileMetadata? pointer,
         string? concurrencyToken = null)
     {
         // Clearing or repointing a file column is an ordinary UPDATE of that column
@@ -86,11 +86,11 @@ internal static class FilePointerAccess
         // on it (invariant 7c, re-derived for a column-valued object).
         var data = new Dictionary<string, object?>(keyData, StringComparer.OrdinalIgnoreCase)
         {
-            [column.ColumnName] = pointerJson,
+            [column.ColumnName] = pointer,
         };
         var standardData = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
         {
-            [column.ColumnName] = pointerJson,
+            [column.ColumnName] = pointer,
         };
 
         ApplyConcurrencyToken(bifrost.Model, table, concurrencyToken, data, standardData);

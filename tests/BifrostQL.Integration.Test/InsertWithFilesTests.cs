@@ -355,7 +355,13 @@ public sealed class InsertWithFilesTests
 
         (await host.CountAsync("gated_docs")).Should().Be(0);
         var payload = (await host.RowsAsync("SELECT intended_payload FROM pending_changes")).Single()["intended_payload"];
-        payload.Should().Contain(host.Files().Should().ContainSingle().Subject.Path);
+        var stored = host.Files().Should().ContainSingle().Subject.Path;
+        payload.Should().Contain(stored);
+
+        // The approval replays the queued row, the file reference it holds included.
+        var id = (await host.RowsAsync("SELECT id FROM pending_changes")).Single()["id"];
+        Ok(await host.PostAsync($"mutation {{ approve(pendingChangeId: {id}) }}", new Caller("boss", "manager", "acme")));
+        (await host.RowsAsync("SELECT file FROM gated_docs")).Single()["file"].Should().Contain(stored);
     }
 
     [SkippableTheory]

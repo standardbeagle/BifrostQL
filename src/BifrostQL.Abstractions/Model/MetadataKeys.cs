@@ -66,6 +66,16 @@ namespace BifrostQL.Core.Model
             public const string Accept = "accept";
 
             /// <summary>
+            /// Column-level: <c>caller</c> lets a write set the file column to any file reference, for
+            /// a host that imports or copies rows through the API. Unset, a write may only clear the
+            /// column or send back the reference the row already holds.
+            /// </summary>
+            public const string PointerInput = "file-pointer-input";
+
+            /// <summary>The one value <see cref="PointerInput"/> takes.</summary>
+            public const string PointerInputCaller = "caller";
+
+            /// <summary>
             /// Table-level virtual folder columns for CMS/DAM-style file listings.
             /// Format: <c>field:JSON:local:folder=assets/{Id},depends=Id</c>.
             /// </summary>

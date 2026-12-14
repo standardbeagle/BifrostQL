@@ -289,7 +289,7 @@ public sealed class FileObjectSeam
 
         try
         {
-            await UpdatePointerAsync(located, metadata.ToJson(), cancellationToken);
+            await UpdatePointerAsync(located, metadata, cancellationToken);
         }
         catch (Exception mutationFailure)
         {
@@ -531,7 +531,7 @@ public sealed class FileObjectSeam
     /// first-column guess — and the caller's UserContext, and builds no predicate:
     /// the pipeline narrows the write from the identity.
     /// </summary>
-    private async Task UpdatePointerAsync(LocatedObject located, string? pointerJson, CancellationToken cancellationToken)
+    private async Task UpdatePointerAsync(LocatedObject located, FileMetadata? pointer, CancellationToken cancellationToken)
     {
         var result = await _writes.ExecuteAsync(new MutationIntent
         {
@@ -540,7 +540,7 @@ public sealed class FileObjectSeam
             PrimaryKey = located.PrimaryKey,
             Data = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
-                [located.Column.ColumnName] = pointerJson,
+                [located.Column.ColumnName] = pointer,
             },
             UserContext = UserContexts.Copy(located.UserContext),
             Endpoint = _options.Endpoint,

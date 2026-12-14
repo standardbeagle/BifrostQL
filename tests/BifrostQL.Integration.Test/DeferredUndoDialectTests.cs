@@ -48,6 +48,7 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         Model = await new DbModelLoader(ConnFactory, new MetadataLoader(new[]
         {
             Deferrable("clients"), Deferrable("projects"), Deferrable("entries"), Deferrable("readings"),
+            $"{TableSchema}.clients.attachment {{ file: document }}",
             // Only editors may write notes; anyone may read them.
             $"{TableSchema}.notes {{ deferrable: enabled; undo-window: 1h; concurrency-token: version; history: enabled; " +
                 "policy-actions: read, create[editor], update[editor], delete[editor] }",
@@ -148,6 +149,27 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         (await UndoAsync(changeSet)).Should().Be(new DeferredUndoResult(changeSet, 1, 0, false));
 
         (await CountAsync("clients", "id = 1 AND note IS NULL AND region IS NULL AND name = 'Acme'")).Should().Be(1);
+    }
+
+    /// <summary>The undo writes back the file reference the row held, which no caller may.</summary>
+    [SkippableFact]
+    public async Task Undo_RestoresAFileReference_OfAClearedColumnAndOfADeletedRow()
+    {
+        Skip.IfNot(Available, "test database environment variable not set");
+        const string pointer = """{"FileKey":"clients/attachment/1.pdf"}""";
+        await ExecAsync($"INSERT INTO clients (id, name, attachment, version) VALUES (1, 'Acme', '{pointer}', 1), (2, 'Globex', '{pointer}', 1)");
+        var cleared = await WriteAsync(Update("clients", new() { ["id"] = 1, ["attachment"] = null, ["version"] = 1 }));
+        var deleted = await WriteAsync(new MutationIntent
+        {
+            Table = "clients", Action = MutationIntentAction.Delete,
+            Data = new Dictionary<string, object?> { ["id"] = 2 }, UserContext = new Dictionary<string, object?>(),
+        });
+        (await CountAsync("clients", "attachment IS NOT NULL")).Should().Be(0);
+
+        (await UndoAsync(cleared)).Should().Be(new DeferredUndoResult(cleared, 1, 0, false));
+        (await UndoAsync(deleted)).Should().Be(new DeferredUndoResult(deleted, 1, 0, false));
+
+        (await CountAsync("clients", $"attachment = '{pointer}'")).Should().Be(2);
     }
 
     // ---- A database refusal is a conflict row with its reason, and the undo goes on ----
@@ -385,7 +407,7 @@ public sealed class SqliteDeferredUndoDialectTests : DeferredUndoDialectTestBase
     protected override string TableSchema => "main";
 
     protected override string CreateTablesDdl => """
-        CREATE TABLE clients (id INTEGER PRIMARY KEY, name TEXT NOT NULL, note TEXT NULL, region TEXT NULL, version INTEGER NOT NULL DEFAULT 1);
+        CREATE TABLE clients (id INTEGER PRIMARY KEY, name TEXT NOT NULL, note TEXT NULL, region TEXT NULL, attachment TEXT NULL, version INTEGER NOT NULL DEFAULT 1);
         CREATE TABLE projects (id INTEGER PRIMARY KEY, client_id INTEGER NULL REFERENCES clients(id), parent_id INTEGER NULL REFERENCES projects(id), name TEXT NOT NULL, note TEXT NULL, version INTEGER NOT NULL DEFAULT 1);
         CREATE TABLE entries (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE, minutes INTEGER NOT NULL CHECK (minutes >= 0), note TEXT NULL, version INTEGER NOT NULL DEFAULT 1);
         CREATE TABLE readings (id INTEGER PRIMARY KEY, taken TEXT NULL, amount NUMERIC NULL, version INTEGER NOT NULL DEFAULT 1);
@@ -420,7 +442,7 @@ public sealed class PostgresDeferredUndoDialectTests : DeferredUndoDialectTestBa
     protected override string TableSchema => "public";
 
     protected override string CreateTablesDdl => """
-        CREATE TABLE clients (id INT PRIMARY KEY, name TEXT NOT NULL, note TEXT NULL, region TEXT NULL, version INT NOT NULL DEFAULT 1);
+        CREATE TABLE clients (id INT PRIMARY KEY, name TEXT NOT NULL, note TEXT NULL, region TEXT NULL, attachment TEXT NULL, version INT NOT NULL DEFAULT 1);
         CREATE TABLE projects (id INT PRIMARY KEY, client_id INT NULL REFERENCES clients(id), parent_id INT NULL REFERENCES projects(id), name TEXT NOT NULL, note TEXT NULL, version INT NOT NULL DEFAULT 1);
         CREATE TABLE entries (id INT PRIMARY KEY, project_id INT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, minutes INT NOT NULL CHECK (minutes >= 0), note TEXT NULL, version INT NOT NULL DEFAULT 1);
         CREATE TABLE readings (id INT PRIMARY KEY, taken TIMESTAMP NULL, amount NUMERIC(19,4) NULL, version INT NOT NULL DEFAULT 1);
@@ -459,7 +481,7 @@ public sealed class SqlServerDeferredUndoDialectTests : DeferredUndoDialectTestB
     protected override string TableSchema => "dbo";
 
     protected override string CreateTablesDdl => """
-        CREATE TABLE clients (id INT PRIMARY KEY, name NVARCHAR(200) NOT NULL, note NVARCHAR(400) NULL, region NVARCHAR(100) NULL, version INT NOT NULL DEFAULT 1);
+        CREATE TABLE clients (id INT PRIMARY KEY, name NVARCHAR(200) NOT NULL, note NVARCHAR(400) NULL, region NVARCHAR(100) NULL, attachment NVARCHAR(1000) NULL, version INT NOT NULL DEFAULT 1);
         CREATE TABLE projects (id INT PRIMARY KEY, client_id INT NULL REFERENCES clients(id), parent_id INT NULL REFERENCES projects(id), name NVARCHAR(200) NOT NULL, note NVARCHAR(400) NULL, version INT NOT NULL DEFAULT 1);
         CREATE TABLE entries (id INT PRIMARY KEY, project_id INT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, minutes INT NOT NULL CHECK (minutes >= 0), note NVARCHAR(400) NULL, version INT NOT NULL DEFAULT 1);
         CREATE TABLE readings (id INT PRIMARY KEY, taken DATETIME2 NULL, amount DECIMAL(19,4) NULL, version INT NOT NULL DEFAULT 1);

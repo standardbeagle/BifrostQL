@@ -66,9 +66,12 @@ namespace BifrostQL.Core.Storage
             // A column or table bucket makes the column a file column. The model-wide and host
             // default buckets do not: they only say where a file column stores, otherwise every
             // column of every table would accept uploads.
-            return StorageBucketConfig.FromMetadata(column.GetMetadataValue(MetadataKeys.Storage.Config)) != null
-                || StorageBucketConfig.FromMetadata(table.GetMetadataValue(MetadataKeys.Storage.Config)) != null;
+            return HasBucket(column.GetMetadataValue(MetadataKeys.Storage.Config))
+                || HasBucket(table.GetMetadataValue(MetadataKeys.Storage.Config));
         }
+
+        /// <summary>Whether a <c>storage</c> value names a bucket.</summary>
+        internal static bool HasBucket(string? storage) => StorageBucketConfig.FromMetadata(storage) != null;
 
         /// <summary>
         /// Gets the file storage configuration for a column

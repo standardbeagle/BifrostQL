@@ -232,6 +232,14 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                 reason = "policy-self-deny reads the caller's own row through the write transaction on this table";
                 return false;
             }
+            // An update that sends a file column back unchanged is checked against the stored row
+            // in the write's transaction (FilePointerGuard).
+            if (actions.Any(a => a.Action == MutationAction.Update
+                && Storage.FilePointerGuard.TakeCallerPointers(table, MutationType.Update, DbParameterBinder.ToDbColumnKeys(table, a.Data)) is not null))
+            {
+                reason = "an update carries a file column's value, which is checked against the stored row";
+                return false;
+            }
             if (ctx.Transformers.Any(t => t.RequiresWriteTransaction(table)))
             {
                 reason = "a mutation transformer reads through the write transaction on this table";

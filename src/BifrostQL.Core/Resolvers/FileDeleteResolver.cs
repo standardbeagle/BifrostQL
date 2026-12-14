@@ -91,7 +91,7 @@ namespace BifrostQL.Core.Resolvers
             // that is already gone. This is the ordering FileObjectSeam.DeleteAsync
             // established; the resolver's old blob-first order was the divergence.
             var affectedRows = await FilePointerAccess.WritePointerAsync(
-                context, bifrost, table, column, keyData, pointerJson: null, concurrencyToken);
+                context, bifrost, table, column, keyData, pointer: null, concurrencyToken);
 
             // Zero rows means the write was scoped away or the row vanished between
             // the read and the write. Reported as success it would strand the object

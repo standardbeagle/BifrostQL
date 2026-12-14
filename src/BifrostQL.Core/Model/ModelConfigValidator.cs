@@ -728,6 +728,11 @@ namespace BifrostQL.Core.Model
                 var storage = column.GetMetadataValue(MetadataKeys.Storage.Config);
                 CheckStorageValue(storage, reason => errors.Add(Problem(table, MetadataKeys.Storage.Config,
                     $"{column.ColumnName}: {storage}", reason)));
+                var pointerInput = column.GetMetadataValue(MetadataKeys.FileStorage.PointerInput);
+                if (pointerInput is not null
+                    && !column.CompareMetadata(MetadataKeys.FileStorage.PointerInput, MetadataKeys.FileStorage.PointerInputCaller))
+                    errors.Add(Problem(table, MetadataKeys.FileStorage.PointerInput, $"{column.ColumnName}: {pointerInput}",
+                        $"the only value is '{MetadataKeys.FileStorage.PointerInputCaller}'"));
                 var file = column.GetMetadataValue(MetadataKeys.FileStorage.File);
                 if (string.IsNullOrWhiteSpace(file))
                     continue;

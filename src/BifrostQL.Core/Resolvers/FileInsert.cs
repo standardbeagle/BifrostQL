@@ -92,7 +92,7 @@ namespace BifrostQL.Core.Resolvers
             foreach (var file in _files)
             {
                 file.Pointer = _storage.NewRowPointer(_table, file.Column, _model, file.Content, file.Name, file.ContentType);
-                Data[file.Field] = file.Pointer.ToJson();
+                Data[file.Field] = file.Pointer;
             }
         }
 

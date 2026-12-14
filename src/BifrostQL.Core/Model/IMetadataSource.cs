@@ -286,6 +286,7 @@ namespace BifrostQL.Core.Model
             MetadataKeys.FileStorage.ContentTypeColumn,
             MetadataKeys.FileStorage.FileNameColumn,
             MetadataKeys.FileStorage.Accept,
+            MetadataKeys.FileStorage.PointerInput,
             MetadataKeys.Storage.Config,
             // Enum configuration (column-level).
             MetadataKeys.Enum.Values,

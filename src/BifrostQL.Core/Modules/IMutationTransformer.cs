@@ -367,6 +367,8 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         // built from its output, shares one name space; keys that are already column
         // names (tenant, soft-delete, audit) pass through untouched.
         var currentData = Resolvers.DbParameterBinder.ToDbColumnKeys(table, data);
+        // A pointer the server made becomes its text here; one the caller sent is judged below.
+        var callerPointers = Storage.FilePointerGuard.TakeCallerPointers(table, mutationType, currentData);
         // Binary columns arrive as base64 text (the form reads emit); bind their bytes.
         BinaryInputDecoder.Decode(table, currentData);
         // A NaN or infinity arrives as the string every JSON door spells it with; bind the double.
@@ -480,6 +482,17 @@ public sealed class MutationTransformersWrap : IMutationTransformers
                     combinedFilter = combinedFilter == null ? outcome.Filter : CombineFilters(combinedFilter, outcome.Filter);
                 insertedRowCheck = outcome.InsertCheck;
             }
+        }
+
+        // A file column takes no reference the caller chose. Judged last, so a write the caller may
+        // not make at all answers its own denial, and under every scope put on it; here rather than
+        // as a registered transformer so no host list drops it.
+        if (errors.Length == 0 && callerPointers is not null
+            && await Storage.FilePointerGuard.JudgeAsync(
+                table, mutationType, callerPointers, currentData, combinedFilter, conflictOnNoRows, context) is { } refusal)
+        {
+            errors = new[] { refusal.Message };
+            errorCode = refusal.Code;
         }
 
         return new MutationTransformResult

@@ -273,6 +273,7 @@ database user may read everything it can see, and grant `raw-sql-role` only to o
 | `eav-key` | column name | table | EAV attribute-name column |
 | `eav-value` | column name | table | EAV attribute-value column |
 | `file` | config string | column | Mark column as a file-storage column. The value is `;`-separated `name:value` settings: `type`, `maxSize` (bytes), `accept` (MIME patterns), `thumbnails`, `public`, `path`. Wrap a value that has more than one setting in backticks, since a bare `;` ends the metadata property: ``dbo.users.avatar { file: `type:image;maxSize:5242880;accept:image/*` }`` |
+| `file-pointer-input` | `caller` | column | Accept any file pointer a caller writes into the file column, for an import through the API. Unset, a write may only clear the column or send back the pointer its row holds. [What it opens](/BifrostQL/guides/file-storage/#only-the-server-writes-a-pointer). |
 | `storage` | config string | model/table/column | Storage bucket configuration, as `;`-separated `name:value` settings (quote with backticks). Resolves column, then table, then model. A model-scope bucket is the default store for file columns; it does not make other columns file columns. An unknown setting fails model load |
 
 ### Feed metadata

@@ -119,6 +119,40 @@ require rewriting stored pointers. The pointer never holds an access URL: a pres
 URL is a short-lived capability, and a stored one would be copied into every history,
 CDC and audit row. `_fileDownload` mints the URL at read time.
 
+### Only the server writes a pointer
+
+Every reader of a file column acts on the object its pointer names: `_fileDownload` signs a
+URL for it, the blob endpoint and the S3 front door serve it, `_fileDelete` deletes it. So a
+caller may not choose the pointer. On every write path (insert, update, `updateWhere`, upsert,
+`save`, `sync`, batch, delta, and the gRPC, RESP and MCP adapters) a file column takes:
+
+- `null`, which clears it;
+- the pointer the same row already holds, sent back unchanged, as a form that saves a whole row
+  does. It is compared with the stored row inside the write's transaction, as text or as equal
+  JSON. `updateWhere` names no one row, so it takes only `null`.
+
+Anything else is refused with `FILE_REFERENCE_NOT_ALLOWED`, including a pointer copied from
+another row of the caller's own: two rows naming one object means deleting the file of one
+destroys the other's. To give a row a file, send the file: `insertWithFiles`, `_fileUpload` or an S3 `PUT`. A
+write that fails another check (policy, tenant, a stale concurrency token) answers that check's
+error. The approval queue and deferred undo replay the pointers they recorded.
+
+A column tagged `file`, or with its own `storage`, refuses any other text. Under a table-level
+`storage` every column may hold a file, so there only text that could be read as a pointer (JSON
+naming a `FileKey`) is refused and ordinary text is written as before. When a view and its table both publish a file column,
+tag it on both: each is judged by its own metadata.
+
+Two ways remain for a host that sets pointers on purpose:
+
+- **Host code** (a server operation, `IMutationIntentExecutor`) writes the `FileMetadata` object
+  that `FileStorageService.UploadFileAsync` returned as the column's value, not its JSON text. No
+  wire format produces that type, so no caller can send one.
+- **`file-pointer-input: caller`** on a column accepts any text from every caller who may write
+  it, for a migration or import that runs through the API. Such a caller can read and delete any
+  object in the column's bucket whose key they know, in any tenant. Remove the key when the import is done.
+
+Rows written with SQL are not affected.
+
 ## The GraphQL surface
 
 Three fields appear once the model (`:root`), a table, or a column declares `storage`, or
@@ -662,6 +696,7 @@ Rows marked *(default GraphQL error)* carry `extensions.code` `BIFROST_EXECUTION
 | MIME type not in allow-list | `CONTENT_TYPE_NOT_ALLOWED` | `MIME type '<type>' is not allowed by the <storage bucket\|column> configuration. Allowed types: <list>` |
 | Missing `contentType` when allow-list is set | `CONTENT_TYPE_REQUIRED` | `Content type is required by the <storage bucket\|column> configuration but was not provided.` |
 | The storage provider failed during `insertWithFiles` | `FILE_STORAGE_FAILED` | `The file could not be stored, so nothing was written.` (the provider's own error is in the server log) |
+| A write sets a file column to a pointer its row does not hold | `FILE_REFERENCE_NOT_ALLOWED` | `'<column>' holds a file, so it takes the file itself ('insertWithFiles' or '_fileUpload'), not a reference to a stored one. A reference is accepted only unchanged, on the row that already holds it.` |
 | Empty `content` in `insertWithFiles` | *(default GraphQL error)* | `File content is required` |
 | Record not found or not visible (`_fileUpload`, `_fileDelete`) | *(default GraphQL error)* | `Record not found or not accessible on the requested table.` (On `_fileDownload`, returns `null` when filtered out or empty; throws `ACCESS_DENIED` when a policy denies the table or column.) |
 | Stale `concurrencyToken` | `CONFLICT` | `The concurrency token no longer matches — the row was modified or removed since it was read. Reload and retry.` |

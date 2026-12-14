@@ -25,6 +25,10 @@ their fixes are in the full changelog.
 
 On `main` after v0.4.51; not yet on NuGet.
 
+### Security
+
+- **A file column no longer takes a pointer the caller wrote (breaking).** A file column's JSON pointer was ordinary text to every write, so a caller who could write the column could store another row's `FileKey`, another tenant's included, and then download or delete that object through their own row. On every write path a file column now takes only `null`, the pointer its row already holds, or a file the server stored in the same call (`insertWithFiles`, `_fileUpload`, S3 `PUT`); anything else is refused with the new code `FILE_REFERENCE_NOT_ALLOWED`. **Migration:** a client that copied or imported rows with their pointer text sends the file instead; host code writes the `FileMetadata` that `UploadFileAsync` returned instead of its JSON; an import that must run through the API sets `file-pointer-input: caller` on the column while it runs. `_canCreate` answers `false` for data that carries a pointer. Rows already stored are not changed: look for a `FileKey` held by more than one row, and for pending changes queued before the upgrade, which an approval still applies. See [Only the server writes a pointer](/BifrostQL/guides/file-storage/#only-the-server-writes-a-pointer).
+
 ## 0.4.51 — 2026-12-14 (create a row with its file, insert-only scope, column visibility)
 
 Tag `v0.4.51` · NuGet pending.

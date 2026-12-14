@@ -68,6 +68,8 @@ public sealed class ApprovalDecisionService
             if (action == MutationIntentAction.Delete)
                 values.Clear();
         }
+        // The pipeline judged the queued row's file references when it was submitted.
+        Storage.FilePointerGuard.TrustStored(target, values);
 
         // The replay applies the data write AND (via the intercept hook's before-commit phase)
         // stamps the pending -> approved transition inside ONE transaction. If either fails the

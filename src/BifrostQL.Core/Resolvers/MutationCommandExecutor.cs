@@ -117,11 +117,14 @@ namespace BifrostQL.Core.Resolvers
             if (conflictOnNoRows)
             {
                 throw BifrostErrorSink.Sanitized(
-                    "The concurrency token no longer matches — the row was modified or removed since it was read. Reload and retry.",
+                    ConcurrencyConflictMessage,
                     $"Lost update on '{tableName}'; concurrency token no longer matches.",
                     nameof(EnsureAffectedRows), BifrostExecutionError.ConflictCode);
             }
         }
+
+        internal const string ConcurrencyConflictMessage =
+            "The concurrency token no longer matches — the row was modified or removed since it was read. Reload and retry.";
 
         /// <summary>
         /// Builds the <c>INSERT INTO tableRef(cols) VALUES(placeholders)</c> prefix

@@ -269,6 +269,9 @@ public sealed class DeferredUndoEngine
             data[token] = version;
         }
 
+        // The captured image holds the file references the row itself held.
+        Storage.FilePointerGuard.TrustStored(table, data);
+
         return new MutationIntent
         {
             // Schema-qualified: a bare DbName is ambiguous when another schema holds the same name.

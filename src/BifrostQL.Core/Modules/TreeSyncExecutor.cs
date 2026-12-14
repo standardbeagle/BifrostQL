@@ -638,7 +638,8 @@ public sealed class TreeSyncExecutor
     };
 
     // Fills the node's link columns from its parents. False when the parent it is nested under was
-    // never inserted: its link columns are then left out, and the node must not be written.
+    // never inserted: the node must not be written. Its link columns then hold only what the
+    // parent's own row gives (a key the caller chose), for a gated node queued beside that parent.
     private static bool ResolveForeignKeys(
         TreeSyncOperation op,
         Dictionary<string, object?> idsByTable,
@@ -653,32 +654,49 @@ public sealed class TreeSyncExecutor
         var haveInstancePk = op.ParentInstanceId != null
             && idsByInstance.TryGetValue(op.ParentInstanceId, out instancePk);
 
-        // The parent this node belongs under was not inserted (an approval gate diverted it), so
-        // it has no key. Never another parent's key, and never one the caller wrote.
+        TreeSyncOperation? parentOp = null;
+        if (op.ParentInstanceId != null)
+            insertsByInstance.TryGetValue(op.ParentInstanceId, out parentOp);
+
+        // The parent this node belongs under was not inserted (an approval gate diverted it).
+        // Never another parent's key, and never one the caller wrote into this node.
         if (op.ParentInstanceId != null && !haveInstancePk)
         {
-            foreach (var column in op.ForeignKeyAssignments.Keys.Concat(op.ParentColumnAssignments.Keys))
+            foreach (var column in op.ForeignKeyAssignments.Keys)
                 op.Data.Remove(column);
+            foreach (var (childColumn, parentColumn) in op.ParentColumnAssignments)
+            {
+                if (parentOp != null && parentOp.Data.TryGetValue(parentColumn, out var value) && value != null)
+                    op.Data[childColumn] = value;
+                else
+                    op.Data.Remove(childColumn);
+            }
             return false;
         }
 
         foreach (var (fkColumn, parentGraphQlName) in op.ForeignKeyAssignments)
         {
+            // A key the parent's own row holds (one it shares with its parent, linked just before
+            // its insert) is the key: MySQL's LAST_INSERT_ID() reports only a generated one.
             if (haveInstancePk)
-                op.Data[fkColumn] = instancePk;
+                op.Data[fkColumn] = parentOp != null && KeyWritten(parentOp) is { } written ? written : instancePk;
             else if (idsByTable.TryGetValue(parentGraphQlName, out var parentId))
                 op.Data[fkColumn] = parentId;
         }
 
-        if (op.ParentColumnAssignments.Count > 0
-            && op.ParentInstanceId != null
-            && insertsByInstance.TryGetValue(op.ParentInstanceId, out var parentOp))
+        if (parentOp != null)
         {
             foreach (var (childColumn, parentColumn) in op.ParentColumnAssignments)
                 if (parentOp.Data.TryGetValue(parentColumn, out var value))
                     op.Data[childColumn] = value;
         }
         return true;
+
+        static object? KeyWritten(TreeSyncOperation parent)
+        {
+            var keys = parent.Table.KeyColumns.ToList();
+            return keys.Count == 1 && parent.Data.TryGetValue(keys[0].ColumnName, out var key) ? key : null;
+        }
     }
 
     // Records the PK of a parent that already exists (single-key tables) so new

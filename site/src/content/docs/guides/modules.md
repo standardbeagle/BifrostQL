@@ -209,10 +209,13 @@ before them. A project the caller may not write under refuses the whole save. Mo
 - An `INSERT` may satisfy any alternative, the insert-only ones included. The fee above passes
   when its `created_by` is the caller's `person_id` and the caller manages its project; otherwise
   it is refused and the whole `save` rolls back.
-- A row that only an insert-only alternative admits is judged by the write scope before the `INSERT`
-  when the input already holds every column the scope reads, so an existing project and a missing
-  one answer alike. So the caller's membership must exist before that row is inserted: a trigger on
-  the row itself cannot grant it.
+- A row that only an insert-only alternative admits is judged by the write scope before the `INSERT`,
+  so an existing project and a missing one answer alike. A column the scope reads and the input
+  leaves out counts as empty. So the caller's membership must exist before that row is inserted: a
+  trigger on the row itself cannot grant it. The one exception is a left-out column the database or
+  BifrostQL fills (a default, an identity, a computed or `populate` column, the tenant column): that
+  row is judged after the `INSERT` only, and the answer can then tell an existing project from a
+  missing one.
 - Reads, `UPDATE` and `DELETE` use only the other alternatives. Until the project is in the claim,
   the creator cannot read, change or delete the fee through the insert-only alternative, and an
   update cannot use it to move a row into scope.

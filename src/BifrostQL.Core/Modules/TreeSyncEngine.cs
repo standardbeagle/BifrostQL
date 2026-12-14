@@ -221,14 +221,22 @@ public sealed class TreeSyncEngine
             // ((repo_id, child_sha) -> commits) wires each column from its parent column.
             foreach (var (childColumn, parentColumn) in LinkColumnPairs(parentLink))
             {
-                // A value the parent already has (an existing parent's key, or an inserted
-                // parent's explicit or already-wired column) is written now. Otherwise it
-                // waits for the parent's write: the parent's inserted single key by table
-                // name (the established path), or any other column read off the parent
-                // instance's row once that row's own links are resolved. A value the caller wrote
-                // into a waiting column is dropped: the nesting says which parent the row has.
-                if (parentKnown != null && parentKnown.TryGetValue(parentColumn, out var known) && known != null)
-                    data[childColumn] = known;
+                // An existing parent's value is written now. Under a parent this tree inserts,
+                // every column waits for that parent's write, a key the caller gave it included:
+                // the insert may be diverted to an approval queue, and then this row must not be
+                // written (TreeSyncExecutor.ResolveForeignKeys). A value the parent's row holds
+                // is read off that instance's row once its own links are resolved; a generated
+                // single key is the one its insert returned. A value the caller wrote into a
+                // waiting column is dropped: the nesting says which parent the row has.
+                var isKnown = parentKnown != null && parentKnown.TryGetValue(parentColumn, out var value) && value != null;
+                if (isKnown && parentInstanceId == null)
+                    data[childColumn] = parentKnown![parentColumn];
+                else if (isKnown)
+                {
+                    data.Remove(childColumn);
+                    parentColumnAssignments[childColumn] = parentColumn;
+                    deferredParentInstanceId = parentInstanceId;
+                }
                 else if (parentKeys.Count == 1
                          && string.Equals(parentKeys[0].ColumnName, parentColumn, StringComparison.OrdinalIgnoreCase))
                 {

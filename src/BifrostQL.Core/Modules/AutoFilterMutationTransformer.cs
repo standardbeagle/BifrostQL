@@ -150,20 +150,31 @@ public sealed class AutoFilterMutationTransformer : IMutationTransformer, IModul
         return Result(mutationType, data, TableFilter.CombineAnd(filter!, after));
     }
 
-    // A row only an insert-only alternative admits names a parent the claims do not hold. When it
-    // already carries every column its policy-write-scope reads, the scope judges it here, before
-    // the tenant foreign-key check and the INSERT: those answer an existing parent and a missing
-    // one differently, and a caller with no right to either must not learn which it named. The
-    // check after the INSERT still runs, over the row as stored.
+    // A row only an insert-only alternative admits names a parent the claims do not hold. Its
+    // policy-write-scope judges it here, before the tenant foreign-key check and the INSERT: those
+    // answer an existing parent and a missing one differently, and a caller with no right to
+    // either must not learn which it named. A scoped column the caller left out is NULL and
+    // matches no term, so leaving one out does not skip this; only a column the server or the
+    // database still fills leaves the row to the check after the INSERT, which always runs.
     private static async ValueTask<bool> OutOfWriteScopeAsync(
         IDbTable table, IReadOnlyDictionary<string, object?> data, MutationTransformContext context)
     {
-        if (context.Connection is null || !Auth.WriteScope.Binds(table, context.UserContext)
-            || !Auth.WriteScope.Resolve(context.Model, table).All(term => data.ContainsKey(term.Column.DbName)))
+        // No connection or dialect: the write scope itself refuses the write, at the chain's end.
+        if (context.Connection is null || context.Dialect is null || !Auth.WriteScope.Binds(table, context.UserContext)
+            || Auth.WriteScope.Resolve(context.Model, table).Any(term =>
+                !data.ContainsKey(term.Column.DbName) && IsFilledLater(table, term.Column)))
             return false;
         var scope = await WriteScopeGuard.EvaluateAsync(table, MutationType.Insert, data, null, context);
         return !await scope.InsertCheck!.ProposedRowInScopeAsync(data);
     }
+
+    // Whether an insert that omits the column may still store a value in it: the database's own
+    // (default, identity, computed), an audit or host stamp, or the pinned tenant. A trigger's is
+    // not known here.
+    private static bool IsFilledLater(IDbTable table, ColumnDto column)
+        => column.HasDefault || column.IsIdentity || column.IsComputed
+           || MetadataKeys.AutoPopulate.IsServerStamped(column.GetMetadataValue(MetadataKeys.AutoPopulate.Marker))
+           || string.Equals(table.GetMetadataValue(MetadataKeys.Security.TenantFilter)?.Trim(), column.DbName, StringComparison.OrdinalIgnoreCase);
 
     // Claims are coerced to the column's type, but a written value may still arrive as text or
     // another numeric type; compare their text, as the tenant guard compares a captured tenant.

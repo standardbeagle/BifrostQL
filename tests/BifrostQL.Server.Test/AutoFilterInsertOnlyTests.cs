@@ -1,4 +1,5 @@
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules;
 using BifrostQL.Model;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
@@ -24,6 +25,11 @@ namespace BifrostQL.Server.Test
         {
             "main.project_fees { auto-filter: project_id:report_project_ids | insert-only created_by:person_id; " +
             "policy-write-scope: project_id in main.project_people(project_id: person_id = {person_id}) }",
+            // Two terms, one over a column a caller may leave out.
+            "main.project_notes { auto-filter: project_id:report_project_ids | insert-only created_by:person_id; " +
+            "policy-write-scope: person_id = {person_id} | project_id in main.project_people(project_id: person_id = {person_id}) }",
+            "main.project_defaults { auto-filter: project_id:report_project_ids | insert-only created_by:person_id; " +
+            "policy-write-scope: person_id = {person_id} | project_id in main.project_people(project_id: person_id = {person_id}) }",
         };
 
         private static readonly string[] Seed =
@@ -31,6 +37,11 @@ namespace BifrostQL.Server.Test
             "CREATE TABLE project_fees (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, created_by INTEGER NOT NULL, name TEXT NOT NULL);",
             "CREATE TABLE project_people (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, person_id INTEGER NOT NULL);",
             "INSERT INTO project_people VALUES (1, 50, 1), (2, 60, 2);",
+            "CREATE TABLE project_notes (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, created_by INTEGER NOT NULL, person_id INTEGER NULL);",
+            "CREATE TABLE project_defaults (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, created_by INTEGER NOT NULL, person_id INTEGER NULL DEFAULT 1);",
+            // What the database would say of a project id nobody has.
+            "CREATE TRIGGER project_notes_parent BEFORE INSERT ON project_notes WHEN NEW.project_id NOT IN (50, 60) " +
+            "BEGIN SELECT RAISE(ABORT, 'no such project'); END;",
         };
 
         private ODataRealDbHarness _db = null!;
@@ -49,13 +60,13 @@ namespace BifrostQL.Server.Test
         };
 
         private async Task<BifrostExecutionError?> WriteAsync(
-            MutationIntentAction action, Dictionary<string, object?> data, Dictionary<string, object?> caller)
+            MutationIntentAction action, Dictionary<string, object?> data, Dictionary<string, object?> caller, string table = "project_fees")
         {
             try
             {
                 await _db.Writes.ExecuteAsync(new MutationIntent
                 {
-                    Table = "project_fees",
+                    Table = table,
                     Action = action,
                     Data = data,
                     UserContext = caller,
@@ -114,6 +125,37 @@ namespace BifrostQL.Server.Test
 
             refused!.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
             (await _db.ScalarAsync("SELECT COUNT(*) FROM project_fees")).Should().Be(0L);
+        }
+
+        /// <summary>
+        /// Leaving out a column the write scope reads does not put the check off until after the
+        /// INSERT, where the database answers a missing project (70) unlike another's (60).
+        /// </summary>
+        [Theory]
+        [InlineData(60)]
+        [InlineData(70)]
+        public async Task LeavingOutAnOptionalScopedColumn_StillAnswersExistingAndMissingParentsAlike(int project)
+        {
+            var refused = await WriteAsync(MutationIntentAction.Insert,
+                new() { ["id"] = 1, ["project_id"] = project, ["created_by"] = 1 }, Creator(), "project_notes");
+
+            refused!.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
+            refused.Message.Should().Be(AutoFilterMutationTransformer.OutOfScopeMessage);
+        }
+
+        [Fact]
+        public async Task LeavingOutAnOptionalScopedColumn_IsAdmittedByTheTermThatHolds()
+        {
+            (await WriteAsync(MutationIntentAction.Insert,
+                new() { ["id"] = 1, ["project_id"] = 50, ["created_by"] = 1 }, Creator(), "project_notes")).Should().BeNull();
+        }
+
+        /// <summary>The database fills the column with the caller, so the stored row decides.</summary>
+        [Fact]
+        public async Task LeavingOutAColumnWithADefault_IsJudgedOnTheStoredRow()
+        {
+            (await WriteAsync(MutationIntentAction.Insert,
+                new() { ["id"] = 1, ["project_id"] = 60, ["created_by"] = 1 }, Creator(), "project_defaults")).Should().BeNull();
         }
 
         [Fact]

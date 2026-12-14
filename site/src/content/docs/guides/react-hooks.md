@@ -646,7 +646,34 @@ Three optional props shape the text it gives assistive technology:
 | `rowLabel(row)` | The first data column's text, else the row key | The row's name in its controls: "Select Alice", "Expand Alice", "Actions for Alice". |
 | `labels` | `DEFAULT_TABLE_LABELS` (English) | Any string from `TableLabels`, to reword or translate it, such as ``{ selectRow: (name) => `Choisir ${name}` }``. |
 
+A column drawn with no heading (`header: ''`, for a bar or an icon) still has a column header, visually hidden, so a screen reader names it. Give it words with `headerLabel`: `{ field: 'project_budget_status.percent_used', header: '', headerLabel: 'Budget used' }`. Without one the hidden heading is the field path, which is no name for a person. A nonempty `header` is drawn and names the column; `headerLabel` is then unused. `ColumnSelector` lists such a column by its `headerLabel` too.
+
 A custom `editorComponent` receives `errorId` while its cell has a validation error: set it as the control's `aria-describedby`, with `aria-invalid`, so the error is announced with the field. A theme built with `createBifrostTheme` keeps text at 4.5:1 only if your tokens do; `inputBorderColor` is the border of text inputs, which needs 3:1 against the background.
+
+### Columns the page shows and hides
+
+`BifrostTable` draws every column in `columns` unless the page says otherwise. A page with its own columns menu, or a stored choice per person, passes the fields to draw as `visibleColumns` and takes changes from `onVisibleColumnsChange`:
+
+```tsx
+const [shown, setShown] = useStoredColumns('projects', ['name', 'client.name', 'status']);
+
+<BifrostTable
+  table="projects"
+  columns={columns}
+  visibleColumns={shown}
+  onVisibleColumnsChange={setShown}
+  renderToolbar={({ visibleColumns, setVisibleColumns }) => (
+    <ColumnsMenu columns={columns} shown={visibleColumns} onChange={setVisibleColumns} />
+  )}
+/>
+```
+
+- **Drawn and selected.** A column `visibleColumns` does not name is drawn nowhere (no header, no cells, not in a CSV export) and what only it reads is not selected, so a hidden column costs no read. A field a client-side operation reads (`clientSideSort`, `clientSideFilter` and its compound filter, `groupBy`, `aggregates`) stays selected while the operation needs it, without being shown. Naming a column again selects it again; until that read answers, the table shows its loading state rather than the earlier rows, which lack the field. A computed column reads only what is selected; list a field in `fields` to keep it selected regardless.
+- **State kept.** A hidden column's sort and filter stay in force, as they would for a column the page has not drawn yet.
+- **Controlled.** The table draws the list the page passes, in `columns` order whatever order the list is in. `renderToolbar` receives that list as `visibleColumns`; its `setVisibleColumns(fields)` calls `onVisibleColumnsChange` with the fields in `columns` order, and nothing changes until the page passes the new list back. Each action starts from the list the page last passed, so change several columns at once with one `setVisibleColumns` call: of two `hideColumn` calls in one event, only the second is kept.
+- **Without the prop**, the table keeps visibility itself: every column starts drawn, `setVisibleColumns` changes it, and `onVisibleColumnsChange` reports each change once it is drawn. A column hidden this way is still selected.
+
+With the hook, the same options are `useBifrostTable({ visibleColumns, onVisibleColumnsChange })`, and `columnManagement` (`visibleColumns`, `toggleColumn`, `showColumn`, `hideColumn`, `showAllColumns`, `setVisibleColumns`, presets) asks through `onVisibleColumnsChange` instead of changing its own state.
 
 ### Expanded rows and child queries
 

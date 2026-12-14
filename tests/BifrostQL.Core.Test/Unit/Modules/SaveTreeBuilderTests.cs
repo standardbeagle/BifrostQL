@@ -190,11 +190,11 @@ public sealed class SaveTreeBuilderTests
     {
         var fixture = DbModelTestFixture.Create()
             .WithTable("Projects", t => t.WithPrimaryKey("Id").WithColumn("Name", "nvarchar"))
-            .WithTable("Fees", t => t.WithPrimaryKey("Id").WithColumn("ProjectId", "int").WithColumn("CreatedBy", "int")
+            .WithTable("Fees", t => t.WithSchema("dbo").WithPrimaryKey("Id").WithColumn("ProjectId", "int").WithColumn("CreatedBy", "int")
                 .WithMetadata(MetadataKeys.Policy.WriteScope, $"ProjectId in {memberTable}(ProjectId: PersonId = {{person_id}})"))
             .WithTable("Members", t =>
             {
-                t.WithPrimaryKey("Id").WithColumn("ProjectId", "int").WithColumn("PersonId", "int");
+                t.WithSchema("dbo").WithPrimaryKey("Id").WithColumn("ProjectId", "int").WithColumn("PersonId", "int");
                 if (membersScope is not null)
                     t.WithMetadata(MetadataKeys.Policy.WriteScope, membersScope);
             });

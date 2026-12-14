@@ -463,6 +463,49 @@ public sealed class ApprovalInterceptHookTests : IAsyncLifetime
         (await PendingRowsAsync()).Should().BeEmpty("the tree rolls back whole, the queued parent included");
     }
 
+    /// <summary>
+    /// The caller gives the new parent its key, free or already taken. Its insert is queued all the
+    /// same, so the child is not written under that key: not under a blog nobody approved, and not
+    /// under the one that already has the id.
+    /// </summary>
+    [Theory]
+    [InlineData("save: { _op: insert, id: 77, name: \"B\", ungated_posts: [{ title: \"first\" }] }")]
+    [InlineData("save: { _op: insert, id: 5, name: \"B\", ungated_posts: [{ title: \"first\" }] }")]
+    [InlineData("sync: { id: 77, name: \"B\", ungated_posts: [{ title: \"first\" }] }")]
+    public async Task AnUngatedChildUnderAGatedNewParentWithItsOwnKey_IsRefusedWhole(string write)
+    {
+        await Exec("INSERT INTO blogs (id, name) VALUES (5, 'existing')");
+
+        var result = await ExecuteGraphQlAsync($"mutation {{ blogs({write}) }}");
+
+        result.Errors.Should().ContainSingle().Which.Message.Should().Be(TreeSyncExecutor.UnwrittenParentMessage);
+        (await CountAsync("ungated_posts", "1 = 1")).Should().Be(0, "no child row is committed");
+        (await PendingRowsAsync()).Should().BeEmpty("the tree rolls back whole, the queued parent included");
+    }
+
+    [Fact]
+    public async Task AGatedChildUnderAGatedNewParentWithItsOwnKey_IsQueuedUnderThatKey()
+    {
+        var result = await ExecuteGraphQlAsync(
+            "mutation { blogs(save: { _op: insert, id: 77, name: \"B\", posts: [{ title: \"first\" }] }) }");
+
+        result.Errors.Should().ContainSingle().Which.Message.Should().Contain("pending approval");
+        var post = (await PendingRowsAsync()).Should().ContainSingle(p => p.Table == "main.posts").Which;
+        Payload(post.Payload)["blog_id"].GetInt64().Should().Be(77);
+    }
+
+    /// <summary>Control: no gate, so the child is written under the key the caller gave its parent.</summary>
+    [Fact]
+    public async Task AChildUnderAnUngatedNewParentWithItsOwnKey_IsWrittenUnderThatKey()
+    {
+        var result = await ExecuteGraphQlAsync(
+            "mutation { ungated_blogs(save: { _op: insert, id: 77, name: \"B\", gated_posts: [{ title: \"first\" }] }) }");
+
+        result.Errors.Should().ContainSingle().Which.Message.Should().Contain("pending approval");
+        (await CountAsync("ungated_blogs", "id = 77")).Should().Be(1);
+        Payload((await PendingRowsAsync()).Should().ContainSingle().Which.Payload)["blog_id"].GetInt64().Should().Be(77);
+    }
+
     [Fact]
     public async Task TreeSync_ChildOfAGatedParent_NeverTakesAnotherParentsKey()
     {

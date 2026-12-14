@@ -122,14 +122,14 @@ internal static class WriteScopeGuard
             var dialect = _context.Dialect!;
             var key = MutationCommandExecutor.InsertedKey(dialect, _table, data, identity);
             if (key is null)
-                throw Denied();
+                throw Denied(_table);
             var parameters = new SqlParameterCollection();
             var predicate = WriteScope.Render(_terms, _values, WriteScope.StoredRow, dialect, parameters);
             var tableRef = dialect.TableReference(_table.TableSchema, _table.DbName);
             var sql = $"SELECT CASE WHEN ({predicate}) THEN 1 ELSE 0 END FROM {tableRef} " +
                       $"WHERE {MutationCommandExecutor.BuildKeyPredicate(dialect, _table, key)};";
             if (!IsOne(await ScalarAsync(_context, sql, parameters, key)))
-                throw Denied();
+                throw Denied(_table);
         }
 
         /// <summary>
@@ -148,8 +148,8 @@ internal static class WriteScopeGuard
             return IsOne(await ScalarAsync(_context, sql, parameters, keyData: null));
         }
 
-        private static BifrostExecutionError Denied()
-            => new(WriteScope.DeniedMessage) { ErrorCode = BifrostExecutionError.AccessDeniedCode };
+        private static BifrostExecutionError Denied(IDbTable table)
+            => new(WriteScope.RefusalFor(table, WriteScope.DeniedMessage)) { ErrorCode = BifrostExecutionError.AccessDeniedCode };
     }
 
     private static async Task<object?> ScalarAsync(

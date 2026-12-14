@@ -228,6 +228,27 @@ matches no row is still the zero-row no-op it is on any table. That includes a r
 another tenant owns, so a refusal never reveals that a row exists. A stale
 `concurrency-token` on a row in scope still answers `CONFLICT`.
 
+### Say whose rows the caller may write
+
+The refusal's sentence names no table, so on its own it does not tell a person what to do. Give
+the table a `write-scope-message`, and a write refused only because its row is outside the
+caller's `policy-write-scope` or `auto-filter` answers that sentence instead, with the same
+`ACCESS_DENIED` and nothing written:
+
+```text
+public.time_entries { write-scope-message: `You can't change this time. You can change your own time, the time of people you manage and time on projects you manage; ask an Administrator for anyone else's.` }
+```
+
+Wrap a sentence that holds a `;` in backticks, as above. One sentence serves both scopes and every
+term of them, so word it to be true for each: name every route into scope together. It answers on
+every path the two refusals cover: single writes, `_batch`, `save` and `sync`, server operations
+and the protocol adapters, except gRPC, which forwards only its own fixed refusal texts and answers a sentenced refusal with its generic denial. A table without the key,
+and every other refusal (a policy action, a column grant, `policy-self-deny`, a key missing from
+the caller's context), keep their own sentence. Which writes are refused does not change:
+`policy-write-scope-exempt`, the admin role and `auto-filter-bypass-role` still lift the scope.
+Model load refuses an empty sentence and one on a table with neither scope. A
+[profile](/BifrostQL/guides/profiles/) may word it its own way.
+
 Select [`_can { update delete }`](#what-the-caller-sees) on a write-scoped table to learn,
 per row, whether an update or delete would pass the scope before trying it.
 For a row that does not exist yet, ask [`_canCreate`](#ask-before-a-create): it judges an

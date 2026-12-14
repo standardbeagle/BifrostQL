@@ -68,6 +68,51 @@ public class FromDatabaseExceptionTests
             .ConstraintViolation.Should().BeNull();
     }
 
+    public static TheoryData<Exception> DeadlockVictims()
+    {
+        // PostgreSQL deadlock_detected, wrapped as a caller sees it.
+        var postgres = new InvalidOperationException("wrapper",
+            new FakeDbException("40P01: deadlock detected. Process 7 waits for ShareLock on transaction 9 (relation estimate_lines)", "40P01"));
+        // SQL Server error 1205: no SqlState, the number in Data.
+        var sqlServer = new FakeDbException("Transaction (Process ID 61) was deadlocked on lock resources ... (relation estimates)");
+        sqlServer.Data["HelpLink.EvtID"] = "1205";
+        // MySQL error 1213 ER_LOCK_DEADLOCK, SqlState 40001.
+        var mySql = new FakeDbException("Deadlock found when trying to get lock; try restarting transaction", "40001");
+        mySql.Data["Server Error Code"] = 1213;
+        return new() { postgres, sqlServer, mySql };
+    }
+
+    [Theory]
+    [MemberData(nameof(DeadlockVictims))]
+    public void FromDatabaseException_DeadlockVictim_SaysNothingWasSaved_WithNoDriverText(Exception deadlock)
+    {
+        BifrostExecutionError.IsDeadlockVictim(deadlock).Should().BeTrue();
+
+        var error = BifrostExecutionError.FromDatabaseException(deadlock);
+
+        error.ErrorCode.Should().Be(BifrostExecutionError.SaveConflictCode);
+        error.Message.Should().Be(
+            "Another save conflicted with yours. Nothing was saved. Reload the document, review the changes and try again.");
+        error.InnerException.Should().BeSameAs(deadlock);
+    }
+
+    [Fact]
+    public void IsDeadlockVictim_IsFalse_ForASerializationFailureOrALockTimeout()
+    {
+        // PostgreSQL serialization_failure and MySQL 1205 ER_LOCK_WAIT_TIMEOUT are not deadlocks.
+        var serialization = new FakeDbException("could not serialize access", "40001");
+        var lockWait = new FakeDbException("Lock wait timeout exceeded", "HY000");
+        lockWait.Data["Server Error Code"] = 1205;
+        var sqlServerOther = new FakeDbException("something else");
+        sqlServerOther.Data["HelpLink.EvtID"] = "1222";
+
+        foreach (var ex in new Exception[] { serialization, lockWait, sqlServerOther })
+        {
+            BifrostExecutionError.IsDeadlockVictim(ex).Should().BeFalse();
+            BifrostExecutionError.FromDatabaseException(ex).ErrorCode.Should().NotBe(BifrostExecutionError.SaveConflictCode);
+        }
+    }
+
     public static TheoryData<Exception> StatementTimeouts => new()
     {
         // PostgreSQL statement_timeout: query_canceled, wrapped as the driver's caller sees it.

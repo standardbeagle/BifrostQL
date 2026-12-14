@@ -108,6 +108,11 @@ namespace BifrostQL.Server.Grpc
                     // Fixed text, since the exception's may name the table or constraint (invariant 3).
                     return new Status(StatusCode.Aborted, ConflictMessage);
 
+                case BifrostExecutionError lost when lost.ErrorCode == BifrostExecutionError.SaveConflictCode:
+                    // The database chose the write as a deadlock victim and rolled it back whole:
+                    // re-read and retry, ABORTED's contract. The core's fixed text names no relation.
+                    return new Status(StatusCode.Aborted, BifrostExecutionError.SaveConflictMessage);
+
                 case BifrostExecutionError denied when denied.ErrorCode == BifrostExecutionError.PermissionDeniedCode:
                     // The database login lacks the privilege (a read-only login writing). Terminal,
                     // so PERMISSION_DENIED, never INTERNAL (which a client retries). Fixed text: the

@@ -28,7 +28,7 @@ connection string it only checks that each rule parses.
 `column` keys in a `schema.table.column` rule.
 
 <!-- generated:begin key-count -->
-Model load accepts **187** built-in keys: 52 at model scope, 109 at table scope and 45 at column scope (a key can be valid at more than one scope).
+Model load accepts **189** built-in keys: 52 at model scope, 111 at table scope and 45 at column scope (a key can be valid at more than one scope).
 <!-- generated:end key-count -->
 
 ## Keys by feature
@@ -123,6 +123,7 @@ Model load accepts **187** built-in keys: 52 at model scope, 109 at table scope 
 | Key | Applies to | Description |
 |---|---|---|
 | `concurrency-token` | table | Table-level version-token column. An update must carry the token value it read; the mutation pipeline ANDs `token = @clientVersion` into the UPDATE WHERE and bumps the token in SET, raising a CONFLICT when the guarded update affects zero rows (a concurrent write moved the token). |
+| `parent-lock` | table | Table-level comma-separated foreign-key columns whose parent row a write to this table locks first: `public.estimate_lines { parent-lock: estimate_id }`. Before any row of the write is touched, BifrostQL locks every parent row the whole write affects (`FOR UPDATE`, SQL Server `UPDLOCK`) in one order, by table and then by key, whatever order the input lists them in: a single insert, update, upsert or delete, a `_batch`, a `save` or `sync` tree, and a server operation's writes. A child's parent is the column's value in the input and, for an update or delete, the value stored in the row. So two writers of one document's lines queue on the document instead of deadlocking on the lines, and a trigger that updates the parent from a line finds the parent already held. A parent the same save inserts is new and has no other writer. SQLite, which runs one writer at a time, takes no lock. |
 
 ### Crypto
 
@@ -296,6 +297,7 @@ Model load accepts **187** built-in keys: 52 at model scope, 109 at table scope 
 | `writable-values` | column | Column-level comma-separated literal values permitted on write. |
 | `write-requires` | column | Column-level comma-separated list of grants, any one of which a caller must hold to write the column. Configured via column selectors, mirroring the audit `populate` rules: "public.users.cost_rate { write-requires: team.manage }" "public.*.cost_rate { write-requires: team.manage }" Presence-keyed: an update that does not send the column is unaffected; sending it — even with the currently stored value — is a write. Never applies to DELETE (a delete carries no writable columns). |
 | `write-requires-message` | column | Column-level sentence a caller is told when a write is refused only because they hold none of the column's `write-requires` grants, in place of the generic column-write denial. The code stays `ACCESS_DENIED` and nothing is written. A write also refused for another column without this same sentence, or for this column's deny list or `writable-values`, keeps the generic sentence. Example: "public.people.profile_id { write-requires: people.permissions; write-requires-message: You can't assign profiles. }" |
+| `write-scope-message` | table | Table-level sentence a caller is told when a write is refused only because the row is outside their `auto-filter` or `policy-write-scope` on that table, in place of "The write is outside the caller's auto-filter scope." and "The write is outside the caller's write scope.". The code stays `ACCESS_DENIED` and nothing is written. Say whose rows the caller may write and what to do otherwise. Every other refusal (a policy action, a column grant, `policy-self-deny`, a claim missing from the caller's context) keeps its own sentence, and which writes are refused does not change. Wrap a sentence that holds a `;` in backticks. Example: "public.expenses { write-scope-message: `You can't change this expense. You can change your own expenses; ask an Administrator for anyone else's.` }" |
 
 ### Raw SQL
 
@@ -340,7 +342,7 @@ Model load accepts **187** built-in keys: 52 at model scope, 109 at table scope 
 
 | Key | Applies to | Description |
 |---|---|---|
-| `auto-filter` | table | Table-level row scope from the caller's claims: comma-separated `column:claim` mappings, ANDed, in `\|`-separated alternatives that are ORed (`person_id:visible_person_ids \| project_id:managed_project_ids`). Reads see only rows that satisfy an alternative; inserts, updates and deletes are held to the same scope. A missing or null claim in any alternative refuses the request; an empty array claim matches nothing. |
+| `auto-filter` | table | Table-level row scope from the caller's claims: comma-separated `column:claim` mappings, ANDed, in `\|`-separated alternatives that are ORed (`person_id:visible_person_ids \| project_id:managed_project_ids`). Reads see only rows that satisfy an alternative; inserts, updates and deletes are held to the same scope. A missing or null claim in any alternative refuses the request; an empty array claim matches nothing. An alternative opened by `insert-only` (`project_id:report_project_ids \| insert-only created_by:person_id`) admits an insert and nothing else: reads, updates and deletes use the other alternatives. |
 | `auto-filter-bypass-role` | model | Model-level role name that bypasses auto filters. |
 | `link-paths` | model | Model-level comma-separated path prefixes (`/i/, /e/`) the login gate lets through without sign-in for a `GET` or `HEAD`, so a hosted single-page app can serve its shell to someone who opened a link. Each prefix starts and ends with `/`; `/` alone, and a prefix covering the GraphQL endpoint or playground, are refused. Responses under a prefix carry `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. |
 | `link-read` | table | Table- or view-level string column that holds a link's secret value. A caller with no sign-in may read rows of the object when, and only when, the request's filter has an `_eq` on this column with a value of at least 32 characters (other column predicates may be ANDed); the value must match the stored one exactly. Only the object's own columns can be selected: no joins, aggregates, writes or other objects. No tenant filter, auto-filter or policy applies to such a read, so model load refuses the key on an object that carries `tenant-filter` or `auto-filter` and on a column that is not a string. A signed-in caller reads the object only through its policy lines, and an object with none is refused to every signed-in caller. |

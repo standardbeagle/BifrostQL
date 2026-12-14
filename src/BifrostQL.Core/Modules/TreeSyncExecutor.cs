@@ -332,6 +332,13 @@ public sealed class TreeSyncExecutor
         string? pendingApproval = null;
         (MutationType Type, int AffectedRows)? rootWrite = null;
 
+        // parent-lock: every parent row the tree's nodes affect, in one order, before the first
+        // node touches a row. A node linked to a parent the tree inserts has nothing to lock yet.
+        if (operations.Any(op => ParentLock.AppliesTo(op.Table)))
+            await ParentLock.LockAsync(
+                operations.Select(op => new ParentLock.PlannedWrite(op.Table, MapMutationType(op.OperationType), PlannedData(op, idsByTable))),
+                model, conn, transaction, _dialect, cancellationToken);
+
         // One level at a time: a run of operations with the same verb, depth and table. Inserts
         // are ordered by depth, so every parent of a level was written by an earlier level.
         for (var start = 0; start < operations.Count;)
@@ -655,6 +662,20 @@ public sealed class TreeSyncExecutor
                 if (parentOp.Data.TryGetValue(parentColumn, out var value))
                     op.Data[childColumn] = value;
         }
+    }
+
+    // A node's input with the links the run will fill from an existing parent's key (the
+    // table-keyed fallback of ResolveForeignKeys) already filled, so its parent is known before
+    // any write. A link to a parent the tree inserts stays unfilled.
+    private static IReadOnlyDictionary<string, object?> PlannedData(TreeSyncOperation op, Dictionary<string, object?> idsByTable)
+    {
+        if (op.ForeignKeyAssignments.Count == 0 || op.ParentInstanceId is not null)
+            return op.Data;
+        var data = new Dictionary<string, object?>(op.Data, StringComparer.OrdinalIgnoreCase);
+        foreach (var (column, parentTable) in op.ForeignKeyAssignments)
+            if (!data.ContainsKey(column) && idsByTable.TryGetValue(parentTable, out var id) && id is not null)
+                data[column] = id;
+        return data;
     }
 
     // Records the PK of a parent that already exists (single-key tables) so new

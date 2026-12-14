@@ -43,6 +43,18 @@ internal static class WriteScope
     /// <summary>The refusal every out-of-scope write gets. Names no table, column or key.</summary>
     public const string DeniedMessage = "The write is outside the caller's write scope.";
 
+    /// <summary>
+    /// The sentence a write refused for being outside the row scope of <paramref name="table"/>
+    /// answers: the table's <c>write-scope-message</c>, else <paramref name="fallback"/> (the
+    /// refusing guard's own sentence). The one reader of the key: the <c>auto-filter</c> write guard
+    /// and the write scope both ask it.
+    /// </summary>
+    public static string RefusalFor(IDbTable table, string fallback)
+    {
+        var message = table.GetMetadataValue(MetadataKeys.Policy.WriteScopeMessage)?.Trim();
+        return string.IsNullOrEmpty(message) ? fallback : message;
+    }
+
     /// <summary>The refusal for a write-scope key the caller's user context does not hold.</summary>
     public const string MissingContextMessage =
         "Write-scope authorization context is required but was not provided.";

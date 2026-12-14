@@ -132,7 +132,7 @@ Use `auto-filter` when a read filter is not strictly a tenant ID, or when one ta
 
 | Key | Scope | Value syntax | Default | Failure on invalid value |
 |-----|-------|--------------|---------|--------------------------|
-| [`auto-filter`](/BifrostQL/reference/metadata-keys/#security) | table (`schema.table`) | Comma-separated `column:claim` pairs (`column` is a database column name; `claim` is a `UserContext` key), optionally in `\|`-separated alternatives | none (off) | Model load fails on malformed syntax, an empty alternative, or a column that does not exist |
+| [`auto-filter`](/BifrostQL/reference/metadata-keys/#security) | table (`schema.table`) | Comma-separated `column:claim` pairs (`column` is a database column name; `claim` is a `UserContext` key), optionally in `\|`-separated alternatives, any of them opened by `insert-only` | none (off) | Model load fails on malformed syntax, an empty alternative, or a column that does not exist |
 | [`auto-filter-bypass-role`](/BifrostQL/reference/metadata-keys/#security) | model (`:root`) | Role name matched case-insensitively against `UserContext["roles"]` | none (no bypass) | Blank value disables bypass |
 
 ```json
@@ -182,7 +182,32 @@ With alternatives, a write needs one alternative that holds:
 - An `UPDATE` that sets a mapped column is refused when no alternative admits the new values. Otherwise the row must still be in scope after the write: its `WHERE` also requires, for some alternative whose written columns are inside their claims, that the row's other mapped columns are inside theirs. An update that would move this row out of every alternative reaches no row.
 - `DELETE` uses the read predicate.
 
-A write outside the claim is refused with `extensions.code: "ACCESS_DENIED"` and `"The write is outside the caller's auto-filter scope."`
+A write outside the claim is refused with `extensions.code: "ACCESS_DENIED"` and `"The write is outside the caller's auto-filter scope."` A table's [`write-scope-message`](/BifrostQL/guides/authorization/#say-whose-rows-the-caller-may-write) replaces that sentence with one that says whose rows the caller may write.
+
+### Insert-only alternatives (`insert-only`)
+
+A claim built at sign-in cannot hold a row created later in the same request. When a `save` creates
+a project and its fees in one transaction, `project_id:report_project_ids` refuses each fee: the
+new project is not in `report_project_ids` yet. Open an alternative with `insert-only` to admit
+such an insert without widening anything else:
+
+```json
+"public.project_fees { auto-filter: project_id:report_project_ids | insert-only created_by:person_id }"
+```
+
+- An `INSERT` may satisfy any alternative, the insert-only ones included. The fee above passes
+  when its `created_by` is the caller's `person_id`; one naming someone else is refused, and the
+  whole `save` rolls back.
+- Reads, `UPDATE` and `DELETE` use only the other alternatives. Until the project is in the claim,
+  the creator cannot read, change or delete the fee through the insert-only alternative, and an
+  update cannot use it to move a row into scope.
+- Its claims are still required: a missing or null one refuses the request, read or write, like
+  any other claim the value names.
+- Every other rule (a `policy-write-scope` checked in the transaction, a policy, a tenant) still
+  applies to the insert.
+
+Model load refuses a value whose every alternative is `insert-only` (nothing would scope reads)
+and an `insert-only` that names no mapping.
 
 ## Soft delete
 

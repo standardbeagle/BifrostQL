@@ -192,6 +192,12 @@ namespace BifrostQL.Core.Resolvers
             async Task RunActionsAsync(DbConnection conn, DbTransaction transaction, IDictionary<string, object?> transactionState)
             {
                 var dialect = ctx.ConnFactory.Dialect;
+                // parent-lock: every parent the batch's actions affect, in one order, before the
+                // first action touches a row, whatever order the actions list them in.
+                if (ParentLock.AppliesTo(table))
+                    await ParentLock.LockAsync(
+                        actions.Select(a => new ParentLock.PlannedWrite(table, ParentLockType(a.Action), a.Data)),
+                        ctx.Model, conn, transaction, dialect, ct);
                 var execContext = new BatchExecutionContext(
                     table, ctx.Transformers, ctx.Model, dialect, conn, transaction,
                     ctx.UserContext, transformContext.With(write: (conn, transaction, dialect, ct)),
@@ -232,6 +238,14 @@ namespace BifrostQL.Core.Resolvers
                 });
             }
         }
+
+        // An upsert may update a stored row, so its stored parent is read as an update's is.
+        private static MutationType ParentLockType(MutationAction action) => action switch
+        {
+            MutationAction.Insert => MutationType.Insert,
+            MutationAction.Delete => MutationType.Delete,
+            _ => MutationType.Update,
+        };
 
         /// <summary>
         /// Runs the built plan through the provider's set-based executor and fans the result

@@ -67,6 +67,12 @@ namespace BifrostQL.Core.Resolvers
                 throw new BifrostExecutionError(
                     $"Filtered update of '{table.TableSchema}.{table.DbName}' is not available on a table with '{MetadataKeys.Policy.WriteScope}'. Use the batch mutation instead.");
 
+            // parent-lock locks a row's parent before the row; a set-based update finds its rows
+            // only as it locks them.
+            if (Modules.ParentLock.AppliesTo(table))
+                throw new BifrostExecutionError(
+                    $"Filtered update of '{table.TableSchema}.{table.DbName}' is not available on a table with '{MetadataKeys.Concurrency.ParentLock}'. Use the batch mutation instead.");
+
             if (setData.Count == 0)
                 throw new BifrostExecutionError("Filtered update requires at least one column in 'set'.");
             foreach (var name in setData.Keys)

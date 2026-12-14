@@ -143,6 +143,7 @@ namespace BifrostQL.Core.Model
                 ValidateStateMachine(model, table, errors);
                 ValidatePolicy(table, model.TypeMapper, errors);
                 ValidateWriteScope(model, table, errors);
+                ValidateParentLock(table, errors);
                 ValidateCdcTokens(table, errors);
                 ValidateHistoryTokens(table, errors);
                 ValidateFtsColumns(table, errors);
@@ -1146,6 +1147,26 @@ namespace BifrostQL.Core.Model
         }
 
         /// <summary>
+        /// <c>parent-lock</c> resolved by the write path's own function (<see cref="Modules.ParentLock.Resolve"/>):
+        /// a column the table does not have, or one that is no single-column link to another table,
+        /// would otherwise load and then lock nothing.
+        /// </summary>
+        private static void ValidateParentLock(IDbTable table, List<string> errors)
+        {
+            var raw = table.GetMetadataValue(MetadataKeys.Concurrency.ParentLock);
+            if (raw is null)
+                return;
+            try
+            {
+                Modules.ParentLock.Resolve(table);
+            }
+            catch (InvalidOperationException ex)
+            {
+                errors.Add(Problem(table, MetadataKeys.Concurrency.ParentLock, raw, ex.Message));
+            }
+        }
+
+        /// <summary>
         /// <c>policy-write-scope</c> parsed and resolved by the write path's own functions
         /// (<see cref="Auth.WriteScope.Resolve"/>): a malformed term, or a table or column the model
         /// does not have, would otherwise load and then refuse every write to the table. An exempt
@@ -1174,6 +1195,19 @@ namespace BifrostQL.Core.Model
                 else if (string.IsNullOrWhiteSpace(raw))
                     errors.Add(Problem(table, MetadataKeys.Policy.WriteScopeExempt, exempt,
                         "policy-write-scope-exempt has no policy-write-scope on the table to exempt from"));
+            }
+
+            // The sentence answers only a row-scope refusal, so one on a table with no row scope
+            // to refuse would never be said.
+            var message = table.GetMetadataValue(MetadataKeys.Policy.WriteScopeMessage);
+            if (message is not null)
+            {
+                if (string.IsNullOrWhiteSpace(message))
+                    errors.Add(Problem(table, MetadataKeys.Policy.WriteScopeMessage, message, "the sentence is empty"));
+                else if (string.IsNullOrWhiteSpace(raw)
+                         && string.IsNullOrWhiteSpace(table.GetMetadataValue(MetadataKeys.Security.AutoFilter)))
+                    errors.Add(Problem(table, MetadataKeys.Policy.WriteScopeMessage, message,
+                        $"the table has no '{MetadataKeys.Security.AutoFilter}' or '{MetadataKeys.Policy.WriteScope}' for the sentence to answer"));
             }
         }
 

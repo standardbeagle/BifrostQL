@@ -220,6 +220,13 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
             // transformer registered?", which the built-in registration makes constant.
             // policy-write-scope probes the stored row and the membership tables through the
             // write's transaction (MutationTransformersWrap runs it after the chain).
+            // parent-lock locks each action's parents before the action's row, by key, in the
+            // write's transaction; a set-based statement touches every row at once.
+            if (ParentLock.AppliesTo(table))
+            {
+                reason = "parent-lock locks each row's parent first on this table";
+                return false;
+            }
             if (Auth.WriteScope.AppliesTo(table))
             {
                 reason = "policy-write-scope reads through the write transaction on this table";

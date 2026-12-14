@@ -30,6 +30,9 @@ namespace BifrostQL.Core.Modules;
 ///            matches no row.
 ///   DELETE — ANDs the read predicate (the OR of the alternatives) onto the WHERE clause.
 ///
+/// An <c>insert-only</c> alternative counts for an INSERT only; UPDATE and DELETE are judged by
+/// the other alternatives, exactly as reads are.
+///
 /// The model's <c>auto-filter-bypass-role</c> skips it, exactly as it skips the read filter.
 /// A missing or null claim fails closed with an access denial. An empty array claim scopes the
 /// caller to no values: UPDATE and DELETE reach no rows, and an INSERT is refused (no value is
@@ -70,7 +73,12 @@ public sealed class AutoFilterMutationTransformer : IMutationTransformer, IModul
         var anyMappedColumnWritten = false;
         var afterWrite = new List<TableFilter>();
         var afterWriteUnconditional = false;
-        foreach (var alternative in alternatives)
+        // An insert-only alternative admits a new row and nothing else: an update is judged by
+        // the others alone, as the read predicate is.
+        var scoping = mutationType == MutationType.Insert
+            ? alternatives
+            : alternatives.Where(alternative => !alternative.InsertOnly).ToList();
+        foreach (var alternative in scoping)
         {
             // An alternative is viable when every column it maps that the write sets is inside
             // the claim; its unwritten mappings are what the row must still meet.
@@ -121,16 +129,16 @@ public sealed class AutoFilterMutationTransformer : IMutationTransformer, IModul
         }
 
         if (mutationType == MutationType.Insert)
-            return insertHolds ? Result(mutationType, shaped, null) : Denied(mutationType, data);
+            return insertHolds ? Result(mutationType, shaped, null) : Denied(table, mutationType, data);
 
         // Update: refused when no alternative admits the SET.
         if (!afterWriteUnconditional && afterWrite.Count == 0)
-            return Denied(mutationType, data);
+            return Denied(table, mutationType, data);
 
         // The read predicate already holds the row's unwritten columns in scope when there is one
         // alternative, or when the SET touches no mapped column; otherwise the row must also meet
         // a viable alternative after the write.
-        if (alternatives.Count == 1 || !anyMappedColumnWritten || afterWriteUnconditional)
+        if (scoping.Count == 1 || !anyMappedColumnWritten || afterWriteUnconditional)
             return Result(mutationType, data, filter);
         var after = afterWrite.Count == 1
             ? afterWrite[0]
@@ -156,12 +164,14 @@ public sealed class AutoFilterMutationTransformer : IMutationTransformer, IModul
             AdditionalFilter = filter,
         });
 
-    private static ValueTask<MutationTransformResult> Denied(MutationType mutationType, Dictionary<string, object?> data)
+    // The table's write-scope-message when it has one: the refusal is the row scope's alone.
+    private static ValueTask<MutationTransformResult> Denied(
+        IDbTable table, MutationType mutationType, Dictionary<string, object?> data)
         => ValueTask.FromResult(new MutationTransformResult
         {
             MutationType = mutationType,
             Data = data,
-            Errors = new[] { OutOfScopeMessage },
+            Errors = new[] { Auth.WriteScope.RefusalFor(table, OutOfScopeMessage) },
             ErrorCode = BifrostExecutionError.AccessDeniedCode,
         });
 }

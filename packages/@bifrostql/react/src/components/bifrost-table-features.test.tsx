@@ -7,7 +7,7 @@ import {
   waitFor,
   act,
 } from '@testing-library/react';
-import { Component, type ReactNode } from 'react';
+import { Component, useState, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { DbSchemaProjection } from '@bifrostql/types';
 import { BifrostProvider } from './bifrost-provider';
@@ -1223,6 +1223,146 @@ describe('BifrostTable renderToolbar export-all', () => {
     expect(read.variables?.filter).toEqual({ name: { _contains: 'a' } });
     expect(read.query).toContain('limit: 500, offset: 0');
     expect(click).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('BifrostTable visibleColumns', () => {
+  const headerNames = () =>
+    screen
+      .getAllByRole('columnheader')
+      .map((header) => header.textContent ?? '');
+  const selectsTeam = (read: Sent) => /\bteam\b/.test(read.query);
+
+  /** A page that keeps the shown columns and hands them to the table. */
+  function Page({
+    initial,
+    onChange,
+    toolbar,
+  }: {
+    initial: string[];
+    onChange?: (fields: string[]) => void;
+    toolbar?: (actions: TableToolbarActions) => void;
+  }) {
+    const [shown, setShown] = useState(initial);
+    return (
+      <>
+        <button type="button" onClick={() => setShown(['id', 'name', 'team'])}>
+          Show all
+        </button>
+        <BifrostTable
+          table="users"
+          columns={COLUMNS}
+          urlSync={false}
+          visibleColumns={shown}
+          onVisibleColumnsChange={(fields) => {
+            onChange?.(fields);
+            setShown(fields);
+          }}
+          renderToolbar={(actions) => {
+            toolbar?.(actions);
+            return null;
+          }}
+        />
+      </>
+    );
+  }
+
+  function renderPage(props: Parameters<typeof Page>[0]) {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    return render(
+      <QueryClientProvider client={queryClient}>
+        <BifrostProvider config={{ endpoint: 'http://localhost:5000/graphql' }}>
+          <Page {...props} />
+        </BifrostProvider>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('draws and selects only the named columns, and shows the rest when the list grows', async () => {
+    const server = createServer();
+    renderPage({ initial: ['id', 'name'] });
+    await loaded();
+
+    expect(headerNames()).toEqual(['ID', 'Name']);
+    expect(screen.queryByText('Red')).not.toBeInTheDocument();
+    expect(server.userReads().length).toBeGreaterThan(0);
+    expect(server.userReads().every((read) => !selectsTeam(read))).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
+
+    await waitFor(() => expect(screen.getAllByText('Red')).toHaveLength(3));
+    expect(headerNames()).toEqual(['ID', 'Name', 'Team']);
+    expect(selectsTeam(server.userReads().at(-1)!)).toBe(true);
+  });
+
+  it('gives renderToolbar the list, and its setter goes through onVisibleColumnsChange', async () => {
+    createServer();
+    const onChange = vi.fn();
+    let toolbar: TableToolbarActions | undefined;
+    renderPage({
+      initial: ['id', 'name', 'team'],
+      onChange,
+      toolbar: (actions) => {
+        toolbar = actions;
+      },
+    });
+    await loaded();
+    expect(toolbar!.visibleColumns).toEqual(['id', 'name', 'team']);
+
+    // Columns order, whatever order the page names them in.
+    act(() => toolbar!.setVisibleColumns(['team', 'name']));
+
+    expect(onChange).toHaveBeenCalledWith(['name', 'team']);
+    await waitFor(() => expect(headerNames()).toEqual(['Name', 'Team']));
+    expect(toolbar!.visibleColumns).toEqual(['name', 'team']);
+  });
+
+  it('draws what the page passes, not what was asked for, until the page passes it', async () => {
+    createServer();
+    const onVisibleColumnsChange = vi.fn();
+    let toolbar: TableToolbarActions | undefined;
+    renderTable({
+      visibleColumns: ['id', 'name'],
+      onVisibleColumnsChange,
+      renderToolbar: (actions) => {
+        toolbar = actions;
+        return null;
+      },
+    });
+    await loaded();
+
+    act(() => toolbar!.setVisibleColumns(['name']));
+
+    expect(onVisibleColumnsChange).toHaveBeenCalledWith(['name']);
+    expect(headerNames()).toEqual(['ID', 'Name']);
+  });
+
+  it('without the prop, keeps the toolbar setter itself and reports the change', async () => {
+    const server = createServer();
+    const onVisibleColumnsChange = vi.fn();
+    let toolbar: TableToolbarActions | undefined;
+    renderTable({
+      onVisibleColumnsChange,
+      renderToolbar: (actions) => {
+        toolbar = actions;
+        return null;
+      },
+    });
+    await loaded();
+    expect(headerNames()).toEqual(['ID', 'Name', 'Team']);
+    expect(onVisibleColumnsChange).not.toHaveBeenCalled();
+    const reads = server.userReads().length;
+
+    act(() => toolbar!.setVisibleColumns(['id', 'name']));
+
+    expect(headerNames()).toEqual(['ID', 'Name']);
+    await waitFor(() =>
+      expect(onVisibleColumnsChange).toHaveBeenCalledWith(['id', 'name']),
+    );
+    // A column the user hides this way is still selected: no new read.
+    expect(server.userReads()).toHaveLength(reads);
   });
 });
 

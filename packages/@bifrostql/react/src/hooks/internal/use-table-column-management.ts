@@ -26,6 +26,13 @@ export interface UseTableColumnManagementOptions {
    * no-op so a host can present read-only column controls.
    */
   config: ColumnManagementConfig | undefined;
+  /**
+   * The fields to show, when the caller owns visibility. Omitted, the hook
+   * keeps it: every column is shown until one is hidden.
+   */
+  controlledVisible?: readonly string[];
+  /** Told the fields to show after every visibility change, in column order. */
+  onVisibleColumnsChange?: (fields: string[]) => void;
 }
 
 export interface UseTableColumnManagementResult {
@@ -42,6 +49,8 @@ export function useTableColumnManagement({
   data,
   localStorageConfig,
   config,
+  controlledVisible,
+  onVisibleColumnsChange,
 }: UseTableColumnManagementOptions): UseTableColumnManagementResult {
   const hideable = config?.hideable ?? true;
   const reorderable = config?.reorderable ?? true;
@@ -60,9 +69,54 @@ export function useTableColumnManagement({
     return widths;
   }, [columns]);
 
-  const [visibleColumns, setVisibleColumns] = useState<string[]>(() =>
-    columns.map((c) => c.field),
+  // Uncontrolled, the hook keeps the fields the user hid rather than the
+  // ones shown, so a column added to `columns` is shown on the render that
+  // adds it, not one effect later.
+  const [hiddenColumns, setHiddenColumns] = useState<ReadonlySet<string>>(
+    () => new Set(),
   );
+  const controlledKey = controlledVisible?.join('\u0000');
+  const visibleColumns = useMemo(() => {
+    if (controlledKey === undefined) {
+      return defaultColumnFields.filter((field) => !hiddenColumns.has(field));
+    }
+    const shown = new Set(
+      controlledKey === '' ? [] : controlledKey.split('\u0000'),
+    );
+    return defaultColumnFields.filter((field) => shown.has(field));
+  }, [controlledKey, defaultColumnFields, hiddenColumns]);
+  const controlled = controlledKey !== undefined;
+  // Every visibility change goes through here. Controlled, the next list is
+  // only reported; uncontrolled, the hidden set is updated in place, so two
+  // changes in one event both land.
+  const updateVisible = useCallback(
+    (update: (shown: readonly string[]) => readonly string[]) => {
+      if (controlled) {
+        const shown = new Set(update(visibleColumns));
+        const next = defaultColumnFields.filter((field) => shown.has(field));
+        if (!arraysEqual(next, visibleColumns)) onVisibleColumnsChange?.(next);
+        return;
+      }
+      setHiddenColumns((prev) => {
+        const shown = new Set(
+          update(defaultColumnFields.filter((field) => !prev.has(field))),
+        );
+        const hidden = defaultColumnFields.filter((field) => !shown.has(field));
+        return hidden.length === prev.size &&
+          hidden.every((field) => prev.has(field))
+          ? prev
+          : new Set(hidden);
+      });
+    },
+    [controlled, defaultColumnFields, visibleColumns, onVisibleColumnsChange],
+  );
+  // Uncontrolled, the caller hears of a change once it has rendered.
+  const reportedVisibleRef = useRef(visibleColumns);
+  useEffect(() => {
+    if (arraysEqual(reportedVisibleRef.current, visibleColumns)) return;
+    reportedVisibleRef.current = visibleColumns;
+    if (!controlled) onVisibleColumnsChange?.(visibleColumns);
+  }, [controlled, visibleColumns, onVisibleColumnsChange]);
   const [columnOrder, setColumnOrder] = useState<string[]>(() =>
     columns.map((c) => c.field),
   );
@@ -88,14 +142,6 @@ export function useTableColumnManagement({
     const newFields = defaultColumnFields.filter(
       (field) => !previousFieldSet.has(field),
     );
-
-    setVisibleColumns((prev) => {
-      const next = [...prev.filter((field) => fieldSet.has(field))];
-      for (const field of newFields) {
-        if (!next.includes(field)) next.push(field);
-      }
-      return arraysEqual(prev, next) ? prev : next;
-    });
 
     setColumnOrder((prev) => {
       const next = [
@@ -140,37 +186,43 @@ export function useTableColumnManagement({
   const toggleColumn = useCallback(
     (field: string) => {
       if (!hideable) return;
-      setVisibleColumns((prev) =>
-        prev.includes(field)
-          ? prev.filter((f) => f !== field)
-          : [...prev, field],
+      updateVisible((shown) =>
+        shown.includes(field)
+          ? shown.filter((f) => f !== field)
+          : [...shown, field],
       );
     },
-    [hideable],
+    [hideable, updateVisible],
   );
 
   const showColumn = useCallback(
     (field: string) => {
       if (!hideable) return;
-      setVisibleColumns((prev) =>
-        prev.includes(field) ? prev : [...prev, field],
-      );
+      updateVisible((shown) => [...shown, field]);
     },
-    [hideable],
+    [hideable, updateVisible],
   );
 
   const hideColumn = useCallback(
     (field: string) => {
       if (!hideable) return;
-      setVisibleColumns((prev) => prev.filter((f) => f !== field));
+      updateVisible((shown) => shown.filter((f) => f !== field));
     },
-    [hideable],
+    [hideable, updateVisible],
   );
 
   const showAllColumns = useCallback(() => {
     if (!hideable) return;
-    setVisibleColumns([...defaultColumnFields]);
-  }, [hideable, defaultColumnFields]);
+    updateVisible(() => defaultColumnFields);
+  }, [hideable, updateVisible, defaultColumnFields]);
+
+  const setVisibleColumns = useCallback(
+    (fields: readonly string[]) => {
+      if (!hideable) return;
+      updateVisible(() => fields);
+    },
+    [hideable, updateVisible],
+  );
 
   const reorderColumn = useCallback(
     (from: number, to: number) => {
@@ -280,9 +332,7 @@ export function useTableColumnManagement({
       const preset = columnPresets.find((p) => p.name === name);
       if (!preset) return;
       const fieldSet = new Set(defaultColumnFields);
-      setVisibleColumns(
-        preset.visibleColumns.filter((field) => fieldSet.has(field)),
-      );
+      updateVisible(() => preset.visibleColumns);
       setColumnOrder([
         ...preset.columnOrder.filter((field) => fieldSet.has(field)),
         ...defaultColumnFields.filter(
@@ -303,7 +353,7 @@ export function useTableColumnManagement({
       }
       setPinnedColumns(pinned);
     },
-    [columnPresets, defaultColumnFields, defaultColumnWidths],
+    [columnPresets, defaultColumnFields, defaultColumnWidths, updateVisible],
   );
 
   const deleteColumnPreset = useCallback(
@@ -320,11 +370,11 @@ export function useTableColumnManagement({
   );
 
   const resetColumns = useCallback(() => {
-    setVisibleColumns([...defaultColumnFields]);
+    updateVisible(() => defaultColumnFields);
     setColumnOrder([...defaultColumnFields]);
     setColumnWidths({ ...defaultColumnWidths });
     setPinnedColumns({});
-  }, [defaultColumnFields, defaultColumnWidths]);
+  }, [defaultColumnFields, defaultColumnWidths, updateVisible]);
 
   return {
     columnManagement: {
@@ -333,6 +383,7 @@ export function useTableColumnManagement({
       showColumn,
       hideColumn,
       showAllColumns,
+      setVisibleColumns,
       columnOrder,
       reorderColumn,
       columnWidths,

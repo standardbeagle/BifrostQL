@@ -2308,6 +2308,115 @@ describe('useBifrostTable', () => {
     });
   });
 
+  describe('column management - controlled visibleColumns', () => {
+    const userReads = () =>
+      (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls
+        .map(([, init]) => JSON.parse(String(init?.body)).query as string)
+        .filter((query) => query.includes('users('));
+
+    it('shows the named columns, in column order, and selects only them', async () => {
+      globalThis.fetch = createFetchMock({ data: { users: paged([]) } });
+
+      const { result, rerender } = renderHook(
+        ({ shown }: { shown: string[] }) =>
+          useBifrostTable({
+            table: 'users',
+            columns: defaultColumns,
+            visibleColumns: shown,
+          }),
+        {
+          wrapper: createWrapper(),
+          initialProps: { shown: ['name', 'id'] },
+        },
+      );
+
+      expect(result.current.columnManagement.visibleColumns).toEqual([
+        'id',
+        'name',
+      ]);
+      expect(result.current.serverQuery.fields).not.toContain('email');
+      await waitFor(() => expect(userReads().length).toBeGreaterThan(0));
+      expect(userReads().every((q) => !/\bemail\b/.test(q))).toBe(true);
+
+      rerender({ shown: ['id', 'name', 'email'] });
+
+      expect(result.current.columnManagement.visibleColumns).toEqual([
+        'id',
+        'name',
+        'email',
+      ]);
+      expect(result.current.serverQuery.fields).toContain('email');
+      await waitFor(() => expect(userReads().at(-1)).toMatch(/\bemail\b/));
+    });
+
+    it('reports a change through onVisibleColumnsChange and draws only what is passed back', () => {
+      globalThis.fetch = createFetchMock({ data: { users: paged([]) } });
+      const onVisibleColumnsChange = vi.fn();
+
+      const { result } = renderHook(
+        () =>
+          useBifrostTable({
+            table: 'users',
+            columns: defaultColumns,
+            visibleColumns: ['id', 'name'],
+            onVisibleColumnsChange,
+          }),
+        { wrapper: createWrapper() },
+      );
+
+      act(() => {
+        result.current.columnManagement.toggleColumn('email');
+      });
+      expect(onVisibleColumnsChange).toHaveBeenLastCalledWith([
+        'id',
+        'name',
+        'email',
+      ]);
+      act(() => {
+        result.current.columnManagement.hideColumn('id');
+      });
+      expect(onVisibleColumnsChange).toHaveBeenLastCalledWith(['name']);
+      expect(result.current.columnManagement.visibleColumns).toEqual([
+        'id',
+        'name',
+      ]);
+    });
+
+    it('keeps sort state on a column the page hides', () => {
+      globalThis.fetch = createFetchMock({ data: { users: paged([]) } });
+
+      const { result } = renderHook(
+        () =>
+          useBifrostTable({
+            table: 'users',
+            columns: defaultColumns,
+            visibleColumns: ['id', 'name'],
+            defaultSort: [{ field: 'email', direction: 'asc' }],
+          }),
+        { wrapper: createWrapper() },
+      );
+
+      expect(result.current.sorting.current).toEqual([
+        { field: 'email', direction: 'asc' },
+      ]);
+    });
+
+    it('uncontrolled, two hides in one event both land', () => {
+      globalThis.fetch = createFetchMock({ data: { users: paged([]) } });
+
+      const { result } = renderHook(
+        () => useBifrostTable({ table: 'users', columns: defaultColumns }),
+        { wrapper: createWrapper() },
+      );
+
+      act(() => {
+        result.current.columnManagement.hideColumn('id');
+        result.current.columnManagement.hideColumn('email');
+      });
+      expect(result.current.columnManagement.visibleColumns).toEqual(['name']);
+    });
+  });
+
   describe('column management - capability gates', () => {
     it('hideable: false makes visibility mutators no-ops', async () => {
       globalThis.fetch = createFetchMock({ data: { users: paged([]) } });

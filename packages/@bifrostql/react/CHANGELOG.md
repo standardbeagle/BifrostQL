@@ -162,6 +162,27 @@ the call-site update it requires.
 
 ### Added
 
+- **`ColumnConfig.headerLabel`: a name for a column drawn with no heading.**
+  A column with `header: ''` was announced by its field path
+  (`project_budget_status.percent_used`, `grant_count`), the text of its
+  visually hidden heading. `headerLabel` is that text now when set, so a
+  compact bar or count column keeps its look and has a name in words. Without
+  it the field is used, as before; a nonempty `header` is drawn and still
+  names the column. `ColumnSelector` lists the column by it too.
+
+- **Column visibility the page controls: `visibleColumns` and
+  `onVisibleColumnsChange`.** On `BifrostTable` and `useBifrostTable`. A page
+  with its own columns menu or a stored choice passes the fields to show; a
+  column not named is not drawn (header, cells, CSV export) and what only it
+  reads is not selected, while its sort and filter are kept. Naming it again
+  selects it again. `renderToolbar` receives `visibleColumns` and
+  `setVisibleColumns(fields)`, and `columnManagement` gains
+  `setVisibleColumns`; with the prop set, every such change is a call to
+  `onVisibleColumnsChange` (fields in `columns` order) that takes effect
+  when the page passes the list back. Without it, the table keeps visibility
+  itself, as before, and a column added to `columns` is shown on the render
+  that adds it.
+
 - **`textLength(text, unit)`, `integerRange(paramType)` and
   `ColumnRules.lengthUnit`.** `_dbSchema` columns publish `lengthUnit`, what
   `maxLength`/`minLength` count (`codePoints` on MySQL, PostgreSQL and SQLite;

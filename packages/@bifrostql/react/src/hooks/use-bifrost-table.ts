@@ -123,6 +123,8 @@ export function useBifrostTable<T = Record<string, unknown>>(
     onBatchSave,
     onSaveError,
     columnManagement: columnManagementConfig,
+    visibleColumns: visibleColumnsProp,
+    onVisibleColumnsChange,
     export: exportConfig,
     tableLabel,
     responsiveColumns,
@@ -216,13 +218,23 @@ export function useBifrostTable<T = Record<string, unknown>>(
       ? rowKeyColumnList(rowKeyProp)
       : policy.primaryKeys;
   const explicitKeyColumns = knownKeyColumns?.join('\u0000') ?? '';
+  // A column the page has hidden (`visibleColumns`) is not selected: what
+  // only that column reads is not fetched until it is shown again.
+  const shownKey = visibleColumnsProp?.join('\u0000');
+  const selectedColumns = useMemo(() => {
+    if (shownKey === undefined) return columns;
+    const shown = new Set(shownKey === '' ? [] : shownKey.split('\u0000'));
+    return columns.filter((c) => shown.has(c.field));
+  }, [columns, shownKey]);
   const fields = useMemo(() => {
     // A column with its own `selection` (an FK label block, a multi-join
     // preview) is read through it; its `field` is the path the cell reads.
     const own: readonly SelectionEntry[] =
       fieldsProp ??
-      columns.filter((c) => !c.computed && !c.selection).map((c) => c.field);
-    const selected = columns.flatMap((c) =>
+      selectedColumns
+        .filter((c) => !c.computed && !c.selection)
+        .map((c) => c.field);
+    const selected = selectedColumns.flatMap((c) =>
       c.computed ? [] : (c.selection ?? []),
     );
     const base: readonly SelectionEntry[] =
@@ -232,7 +244,7 @@ export function useBifrostTable<T = Record<string, unknown>>(
       .split('\u0000')
       .filter((k) => !base.includes(k));
     return missing.length === 0 ? base : [...base, ...missing];
-  }, [fieldsProp, columns, explicitKeyColumns]);
+  }, [fieldsProp, selectedColumns, explicitKeyColumns]);
 
   // A sort restored from the URL, storage or `defaultSort` may name a dotted
   // field the server cannot sort by (or not yet known to): hold it back
@@ -384,6 +396,8 @@ export function useBifrostTable<T = Record<string, unknown>>(
       data: dataAsRecords,
       localStorageConfig,
       config: columnManagementConfig,
+      controlledVisible: visibleColumnsProp,
+      onVisibleColumnsChange,
     });
 
   // The client-side half of the list's query, applied to fetched rows too.

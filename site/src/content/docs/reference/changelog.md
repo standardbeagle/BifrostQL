@@ -25,6 +25,11 @@ their fixes are in the full changelog.
 
 On `main` after v0.4.50; not yet on NuGet.
 
+### Added
+
+- **`@bifrostql/react`: a column drawn with no heading has a name in words.** `ColumnConfig.headerLabel` is the visually hidden heading of a column with `header: ''`, which a screen reader announced by its field path (`project_budget_status.percent_used`). Without it the field is used, as before.
+- **`@bifrostql/react`: column visibility the page controls.** `BifrostTable` and `useBifrostTable` take `visibleColumns` and `onVisibleColumnsChange`: a column the list does not name is not drawn and what only it reads is not selected; its sort and filter are kept. `renderToolbar` receives `visibleColumns` and `setVisibleColumns`, so a page's own columns menu and stored choice drive the table.
+
 ## 0.4.50 — 2026-12-12 (whole-database search, exact wide numbers, desktop UI review fixes)
 
 Tag `v0.4.50` · NuGet `0.4.1000`. Carries v0.4.48 and v0.4.49, whose publishes did not run (release tests failed).

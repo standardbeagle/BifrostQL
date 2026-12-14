@@ -141,6 +141,12 @@ export type RowCapability = 'update' | 'delete';
 export interface ColumnConfig {
   field: string;
   header: string;
+  /**
+   * The column's name for assistive technology when `header` is empty: the
+   * visually hidden heading text, in place of `field`. A nonempty `header`
+   * is drawn and names the column; this is then unused.
+   */
+  headerLabel?: string;
   width?: number;
   sortable?: boolean;
   filterable?: boolean;
@@ -418,11 +424,20 @@ export interface ExportResult {
 }
 
 export interface ColumnManagementState {
+  /**
+   * The fields shown, in `columns` order: the `visibleColumns` option when
+   * the caller owns visibility, else every column the user has not hidden.
+   */
   visibleColumns: string[];
   toggleColumn: (field: string) => void;
   showColumn: (field: string) => void;
   hideColumn: (field: string) => void;
   showAllColumns: () => void;
+  /**
+   * Show exactly these fields. With the `visibleColumns` option this only
+   * calls `onVisibleColumnsChange`; the caller's next list takes effect.
+   */
+  setVisibleColumns: (fields: readonly string[]) => void;
   columnOrder: string[];
   reorderColumn: (from: number, to: number) => void;
   columnWidths: Record<string, number>;
@@ -826,6 +841,23 @@ export interface UseBifrostTableOptions<
   onBatchSave?: BatchSaveFn;
   onSaveError?: SaveErrorFn;
   columnManagement?: ColumnManagementConfig;
+  /**
+   * The fields of the columns to show, when the page owns column visibility
+   * (its own columns menu, a stored choice). Columns not named are not shown
+   * and their selections are left out of the query, as if they were not in
+   * `columns`; their sort and filter state is kept. Naming one again selects
+   * it again. Omitted, every column is shown and the hook keeps visibility
+   * itself (`columnManagement`); a column the user hides that way is still
+   * selected.
+   */
+  visibleColumns?: readonly string[];
+  /**
+   * Called with the fields to show, in `columns` order, when they change.
+   * With `visibleColumns` it is called when a `columnManagement` action asks
+   * for a change, and the change is made by passing the list back; without,
+   * after the change is drawn.
+   */
+  onVisibleColumnsChange?: (fields: string[]) => void;
   export?: ExportConfig;
   tableLabel?: string;
   responsiveColumns?: ResponsiveColumnConfig[];

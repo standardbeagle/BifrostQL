@@ -10,34 +10,28 @@ using Caller = BifrostQL.Integration.Test.WriteScopeIntegrationTests.Caller;
 namespace BifrostQL.Integration.Test;
 
 /// <summary>
-/// <c>parent-lock</c> on PostgreSQL and SQL Server, through <c>/graphql</c>, with two writers
-/// really racing. The schema is the shape that deadlocks: an <c>AFTER</c> trigger on a line updates
-/// its document's stored total, so a line write locks the line and then the document. A gate table
-/// names the line whose trigger then waits on a lock the test holds, which pauses a writer at a
-/// known point (after the line and its document are locked) while the test starts the second
-/// writer and reads the database's own lock graph.
+/// A write the database chose as a deadlock victim, through <c>/graphql</c>: refused with
+/// <c>SAVE_CONFLICT</c> and the API sentence, with none of its writes kept. Two writers really race
+/// on PostgreSQL and SQL Server. The schema is the shape that deadlocks: an <c>AFTER</c> trigger on
+/// a line updates its document's stored total, so a line write locks the line and then the
+/// document. A gate table names the line whose trigger then waits on a lock the test holds, which
+/// pauses one writer at a known point while the other starts.
 ///
-/// <para>With <c>estimate_lines { parent-lock: estimate_id }</c> the second writer waits on the
-/// document before it locks any line, and both commit. Without it the same race deadlocks, and the
-/// victim is refused with <c>SAVE_CONFLICT</c> and the API sentence, with none of its writes kept.</para>
+/// <para>The attempt counts are read from a sequence a trigger advances: PostgreSQL does not roll
+/// a sequence back, so it counts the statements the server really ran.</para>
 /// </summary>
-public sealed class ParentLockIntegrationTests
+public sealed class DeadlockVictimIntegrationTests
 {
     private const string Sentence =
         "Another save conflicted with yours. Nothing was saved. Reload the document, review the changes and try again.";
 
     private static readonly Caller Ann = new("ann", "ann@example.com");
 
-    private static string[] Metadata(string schema, bool parentLock) => parentLock
-        ? new[] { $"{schema}.estimate_lines {{ parent-lock: estimate_id }}" }
-        : Array.Empty<string>();
-
     // Lines 1-2 belong to estimate 1, 3-4 to estimate 2, 5 to estimate 3 (the independent document).
     private const string PgDdl =
         """
         CREATE TABLE estimates (id int PRIMARY KEY, total int NOT NULL DEFAULT 0, note text NOT NULL DEFAULT '');
-        CREATE TABLE estimate_lines (id int PRIMARY KEY, estimate_id int NOT NULL REFERENCES estimates(id), amount int NOT NULL,
-            version int NOT NULL DEFAULT 1);
+        CREATE TABLE estimate_lines (id int PRIMARY KEY, estimate_id int NOT NULL REFERENCES estimates(id), amount int NOT NULL);
         CREATE TABLE gate (line_id int PRIMARY KEY);
         CREATE FUNCTION estimate_lines_total() RETURNS trigger LANGUAGE plpgsql AS $tr$
         DECLARE
@@ -57,120 +51,20 @@ public sealed class ParentLockIntegrationTests
         INSERT INTO estimate_lines (id, estimate_id, amount) VALUES (1, 1, 1), (2, 1, 2), (3, 2, 3), (4, 2, 4), (5, 3, 5);
         """;
 
-    private static Task<Host> PgAsync(bool parentLock)
-        => Host.StartPostgresAsync(PgDdl, Metadata("public", parentLock));
-
     // ---- PostgreSQL ----------------------------------------------------------------------------
 
     /// <summary>
-    /// Five's acceptance, by the API: a nested save of document 1 is paused after its first line.
-    /// A direct update (or delete) of line 2 waits on the document, not on line 2, which stays
-    /// free; a save of another document finishes meanwhile; then both commit.
+    /// Two batches lock two documents in opposite orders. Listing <c>40P01</c> in
+    /// <c>db-error-passthrough</c> does not hand the victim the database's text.
     /// </summary>
     [SkippableTheory]
-    [InlineData("mutation { estimate_lines(update: { id: 2, amount: 20 }) }", "2:20")]
-    [InlineData("mutation { estimate_lines(delete: { id: 2 }) }", "")]
-    public async Task Postgres_AWriteOfLineTwo_WaitsOnTheDocument_WhileANestedSaveHoldsIt(string second, string lineTwoAfter)
-    {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
-        await using var host = await PgAsync(parentLock: true);
-        await using var gate = await PgGate.HoldAsync(host.ConnectionString, line: 1);
-
-        var save = host.QueryAsync(
-            "mutation { estimates(save: { id: 1, note: \"saved\", estimate_lines: [{ id: 1, amount: 11 }, { id: 2, amount: 22 }] }) }", Ann);
-        var saver = await gate.WaitForPausedAsync();
-
-        var write = host.QueryAsync(second, Ann);
-        var waiter = await gate.WaitForBlockedByAsync(saver);
-        waiter.Query.Should().Contain("FOR UPDATE").And.Contain("\"estimates\"",
-            "the second writer waits on the document's lock, before it locks any line");
-        (await gate.IsLineFreeAsync(2)).Should().BeTrue("the waiting writer holds no lock on line 2");
-
-        // A save of an independent document is not held up.
-        var independent = await host.QueryAsync("mutation { estimate_lines(update: { id: 5, amount: 50 }) }", Ann);
-        NoErrors(independent.Body);
-
-        await gate.ReleaseAsync();
-        NoErrors((await save).Body);
-        NoErrors((await write).Body);
-
-        var lineTwo = lineTwoAfter.Length == 0 ? "" : "," + lineTwoAfter;
-        (await host.ScalarAsync("SELECT string_agg(id || ':' || amount, ',' ORDER BY id) FROM estimate_lines WHERE estimate_id = 1"))
-            .Should().Be("1:11" + lineTwo);
-        await AssertTotalsAreFreshAsync(host);
-    }
-
-    /// <summary>
-    /// The lock is a wait, never an answer: once the save that held the document commits, a
-    /// waiting write that carries the line's old version is refused <c>CONFLICT</c> as usual, and
-    /// one whose line the save left alone commits.
-    /// </summary>
-    [SkippableTheory]
-    [InlineData("{ id: 1, amount: 11, version: 1 }, { id: 2, amount: 22, version: 1 }", BifrostExecutionError.ConflictCode, "1:11,2:22")]
-    [InlineData("{ id: 1, amount: 11, version: 1 }", null, "1:11,2:20")]
-    public async Task Postgres_AfterTheWait_AStaleVersionStillConflicts_AndAValidOneCommits(string savedLines, string? code, string after)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Postgres_ADeadlockedBatch_IsRefusedWholeWithTheSentence(bool listed)
     {
         Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await Host.StartPostgresAsync(PgDdl,
-            new[] { "public.estimate_lines { parent-lock: estimate_id; concurrency-token: version }" });
-        await using var gate = await PgGate.HoldAsync(host.ConnectionString, line: 1);
-
-        var first = host.QueryAsync(
-            $"mutation {{ estimates(save: {{ id: 1, note: \"saved\", estimate_lines: [{savedLines}] }}) }}", Ann);
-        var firstPid = await gate.WaitForPausedAsync();
-        var second = host.QueryAsync("mutation { estimate_lines(update: { id: 2, amount: 20, version: 1 }) }", Ann);
-        (await gate.WaitForBlockedByAsync(firstPid)).Query.Should().Contain("\"estimates\"");
-
-        await gate.ReleaseAsync();
-        NoErrors((await first).Body);
-        var answer = (await second).Body;
-        if (code is null)
-            NoErrors(answer);
-        else
-            answer.RootElement.GetProperty("errors")[0].GetProperty("extensions").GetProperty("code").GetString().Should().Be(code);
-
-        (await host.ScalarAsync("SELECT string_agg(id || ':' || amount, ',' ORDER BY id) FROM estimate_lines WHERE estimate_id = 1"))
-            .Should().Be(after);
-        await AssertTotalsAreFreshAsync(host);
-    }
-
-    /// <summary>
-    /// Two batches name the same two documents in opposite orders. With parent-lock both lock
-    /// document 1 then document 2 before any line, so the second waits for the first and both
-    /// commit.
-    /// </summary>
-    [SkippableFact]
-    public async Task Postgres_OppositeParentOrdersInConcurrentBatches_QueueAndBothCommit()
-    {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
-        await using var host = await PgAsync(parentLock: true);
-        await using var gate = await PgGate.HoldAsync(host.ConnectionString, line: 1);
-
-        var first = host.QueryAsync(FirstBatch, Ann);
-        var firstPid = await gate.WaitForPausedAsync();
-        var second = host.QueryAsync(SecondBatch, Ann);
-        var waiter = await gate.WaitForBlockedByAsync(firstPid);
-        waiter.Query.Should().Contain("FOR UPDATE").And.Contain("\"estimates\"");
-        (await gate.IsLineFreeAsync(4)).Should().BeTrue("the second batch locks its documents before its first line");
-
-        await gate.ReleaseAsync();
-        NoErrors((await first).Body);
-        NoErrors((await second).Body);
-
-        (await host.ScalarAsync(PgLinesSql)).Should().Be("1:11,2:22,3:33,4:44,5:5");
-        await AssertTotalsAreFreshAsync(host);
-    }
-
-    /// <summary>
-    /// The same race with no parent-lock deadlocks: this proves the race above is real, and that
-    /// a residual deadlock answers the API sentence with <c>SAVE_CONFLICT</c>, never raw
-    /// <c>40P01</c>, and keeps none of the victim's writes.
-    /// </summary>
-    [SkippableFact]
-    public async Task Postgres_WithoutParentLock_TheRaceDeadlocks_AndTheVictimIsRefusedWholeWithTheSentence()
-    {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
-        await using var host = await PgAsync(parentLock: false);
+            listed ? new[] { ":root { db-error-passthrough: 40P01 }" } : Array.Empty<string>());
         await using var gate = await PgGate.HoldAsync(host.ConnectionString, line: 1);
 
         var first = host.QueryAsync(FirstBatch, Ann);
@@ -182,6 +76,90 @@ public sealed class ParentLockIntegrationTests
         await AssertOneVictimAsync(host, PgLinesSql, (await first).Body, (await second).Body);
     }
 
+    // Every insert into notes advances note_attempts and fails as a deadlock victim; every claim in
+    // operation_ids advances claim_attempts and fails with the state in claim_failure.
+    private const string CountingDdl =
+        """
+        CREATE TABLE notes (id serial PRIMARY KEY, title text NOT NULL);
+        CREATE TABLE memos (id serial PRIMARY KEY, title text NOT NULL);
+        CREATE TABLE operation_ids (tenant text NOT NULL, caller text NOT NULL, operation_id text NOT NULL, field_name text NOT NULL,
+            table_name text NOT NULL, action text NOT NULL, target_key text NOT NULL, input_hash text NOT NULL,
+            result text NULL, created_at timestamptz NOT NULL, PRIMARY KEY (tenant, caller, operation_id, field_name));
+        CREATE TABLE claim_failure (state text NOT NULL);
+        CREATE SEQUENCE note_attempts;
+        CREATE SEQUENCE claim_attempts;
+        CREATE FUNCTION notes_deadlock() RETURNS trigger LANGUAGE plpgsql AS $tr$
+        BEGIN
+          PERFORM nextval('note_attempts');
+          RAISE EXCEPTION 'injected deadlock' USING ERRCODE = '40P01';
+        END $tr$;
+        CREATE TRIGGER notes_deadlock BEFORE INSERT ON notes FOR EACH STATEMENT EXECUTE FUNCTION notes_deadlock();
+        CREATE FUNCTION claim_fails() RETURNS trigger LANGUAGE plpgsql AS $tr$
+        DECLARE s text := (SELECT state FROM claim_failure);
+        BEGIN
+          PERFORM nextval('claim_attempts');
+          RAISE EXCEPTION 'injected %', s USING ERRCODE = s;
+        END $tr$;
+        CREATE TRIGGER claim_fails BEFORE INSERT ON operation_ids FOR EACH STATEMENT EXECUTE FUNCTION claim_fails();
+        """;
+
+    /// <summary>
+    /// A statement that writes several of a batch's rows and is the victim runs once: its rows are
+    /// not replayed one by one to find a refused one. The upsert keeps the second batch off the
+    /// bulk path, on the shared multi-row INSERT.
+    /// </summary>
+    [SkippableTheory]
+    [InlineData("{ insert: { title: \"a\" } }, { insert: { title: \"b\" } }")]
+    [InlineData("{ insert: { title: \"a\" } }, { insert: { title: \"b\" } }, { upsert: { id: 9, title: \"c\" } }")]
+    public async Task Postgres_ADeadlockedInsertStatement_IsNotReplayedRowByRow(string actions)
+    {
+        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        await using var host = await Host.StartPostgresAsync(CountingDdl, new[] { ":root { db-error-passthrough: 40P01 }" });
+
+        var (_, body) = await host.QueryAsync($"mutation {{ notes_batch(actions: [{actions}]) }}", Ann);
+
+        AssertSaveConflict(body);
+        (await host.ScalarAsync("SELECT last_value FROM note_attempts")).Should().Be(1L, "the victim's statement ran once");
+        (await host.ScalarAsync("SELECT count(*) FROM notes")).Should().Be(0L);
+    }
+
+    /// <summary>
+    /// The claim of an operation id is retried once for a deadlock victim, and not at all for a
+    /// serialization failure, which is not one.
+    /// </summary>
+    [SkippableTheory]
+    [InlineData("40P01", 2L, BifrostExecutionError.SaveConflictCode)]
+    [InlineData("40001", 1L, BifrostExecutionError.DatabaseErrorCode)]
+    public async Task Postgres_AnOperationIdClaim_IsRetriedForADeadlockOnly(string state, long attempts, string code)
+    {
+        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        await using var host = await Host.StartPostgresAsync(
+            CountingDdl + $"INSERT INTO claim_failure VALUES ('{state}');",
+            new[]
+            {
+                ":root { operation-id-store: public.operation_ids }",
+                "public.operation_ids { visibility: hidden }",
+                "public.memos { operation-id: optional }",
+            });
+
+        var (_, body) = await host.QueryAsync("mutation { memos(insert: { title: \"a\" }, _operationId: \"op-1\") }", Ann);
+
+        ErrorOf(body)!.Value.GetProperty("extensions").GetProperty("code").GetString().Should().Be(code, body.RootElement.GetRawText());
+        (await host.ScalarAsync("SELECT last_value FROM claim_attempts")).Should().Be(attempts);
+        (await host.ScalarAsync("SELECT count(*) FROM memos")).Should().Be(0L);
+    }
+
+    private static JsonElement? ErrorOf(JsonDocument body)
+        => body.RootElement.TryGetProperty("errors", out var errors) ? errors[0] : null;
+
+    private static void AssertSaveConflict(JsonDocument body)
+    {
+        var error = ErrorOf(body);
+        error.Should().NotBeNull(body.RootElement.GetRawText());
+        error!.Value.GetProperty("message").GetString().Should().Be(Sentence);
+        error.Value.GetProperty("extensions").GetProperty("code").GetString().Should().Be(BifrostExecutionError.SaveConflictCode);
+    }
+
     // First touches document 1 then 2; second touches document 2 then 1.
     private const string FirstBatch =
         "mutation { estimate_lines_batch(actions: [{ update: { id: 1, amount: 11 } }, { update: { id: 3, amount: 33 } }]) }";
@@ -190,17 +168,12 @@ public sealed class ParentLockIntegrationTests
 
     private static async Task AssertOneVictimAsync(Host host, string linesSql, JsonDocument first, JsonDocument second)
     {
-        var errors = new[] { first, second }
-            .Select(body => body.RootElement.TryGetProperty("errors", out var e) ? e : (JsonElement?)null)
-            .ToList();
+        var errors = new[] { first, second }.Select(ErrorOf).ToList();
         errors.Count(e => e is not null).Should().Be(1, $"one batch is the deadlock victim: {first.RootElement} / {second.RootElement}");
-        var error = errors.Single(e => e is not null)!.Value[0];
-        error.GetProperty("message").GetString().Should().Be(Sentence);
-        error.GetProperty("extensions").GetProperty("code").GetString().Should().Be(BifrostExecutionError.SaveConflictCode);
+        AssertSaveConflict(errors[0] is null ? second : first);
 
         // The survivor's two lines changed and the victim's two did not: nothing of it was saved.
         var lines = (string?)await host.ScalarAsync(linesSql);
-        lines.Should().BeOneOf("1:11,2:2,3:33,4:4,5:5", "1:1,2:22,3:3,4:44,5:5");
         if (errors[0] is null)
             lines.Should().Be("1:11,2:2,3:33,4:4,5:5");
         else
@@ -219,9 +192,6 @@ public sealed class ParentLockIntegrationTests
             "SELECT COUNT(*) FROM estimates e WHERE e.total <> (SELECT COALESCE(SUM(amount), 0) FROM estimate_lines l WHERE l.estimate_id = e.id)");
         Convert.ToInt64(stale).Should().Be(0, "every stored total holds its committed lines");
     }
-
-    private static void NoErrors(JsonDocument body)
-        => body.RootElement.TryGetProperty("errors", out _).Should().BeFalse(body.RootElement.GetRawText());
 
     /// <summary>
     /// The test's side connection on PostgreSQL: it holds advisory lock 4242, which a gated line's
@@ -255,26 +225,6 @@ public sealed class ParentLockIntegrationTests
             => PollAsync(
                 "SELECT pid, query FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() " +
                 $"AND {holder} = ANY(pg_blocking_pids(pid))");
-
-        /// <summary>Whether no other transaction holds a row lock on the line.</summary>
-        public async Task<bool> IsLineFreeAsync(int line)
-        {
-            await using var tx = await _connection.BeginTransactionAsync();
-            try
-            {
-                await using var cmd = new NpgsqlCommand($"SELECT id FROM estimate_lines WHERE id = {line} FOR UPDATE NOWAIT", _connection, tx);
-                await cmd.ExecuteScalarAsync();
-                return true;
-            }
-            catch (PostgresException ex) when (ex.SqlState == "55P03")
-            {
-                return false;
-            }
-            finally
-            {
-                await tx.RollbackAsync();
-            }
-        }
 
         public async Task ReleaseAsync()
         {
@@ -338,36 +288,11 @@ public sealed class ParentLockIntegrationTests
         "INSERT INTO estimate_lines VALUES (1, 1, 1), (2, 1, 2), (3, 2, 3), (4, 2, 4), (5, 3, 5)",
     };
 
-    private static Task<Host> SqlServerAsync(bool parentLock)
-        => Host.StartSqlServerAsync(SqlServerBatches, Metadata("dbo", parentLock));
-
     [SkippableFact]
-    public async Task SqlServer_OppositeParentOrdersInConcurrentBatches_QueueAndBothCommit()
+    public async Task SqlServer_ADeadlockedBatch_IsRefusedWholeWithTheSentence()
     {
         Skip.If(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
-        await using var host = await SqlServerAsync(parentLock: true);
-        await using var gate = await SqlGate.HoldAsync(host.ConnectionString, line: 1);
-
-        var first = host.QueryAsync(FirstBatch, Ann);
-        var (firstSession, _) = await gate.WaitForBlockedByAsync(gate.Session);
-        var second = host.QueryAsync(SecondBatch, Ann);
-        var waiter = await gate.WaitForBlockedByAsync(firstSession);
-        waiter.Query.Should().Contain("UPDLOCK").And.Contain("[estimates]",
-            "the second batch waits on a document's update lock before it locks any line");
-
-        await gate.ReleaseAsync();
-        NoErrors((await first).Body);
-        NoErrors((await second).Body);
-
-        (await host.ScalarAsync(SqlServerLinesSql)).Should().Be("1:11,2:22,3:33,4:44,5:5");
-        await AssertTotalsAreFreshAsync(host);
-    }
-
-    [SkippableFact]
-    public async Task SqlServer_WithoutParentLock_TheRaceDeadlocks_AndTheVictimIsRefusedWholeWithTheSentence()
-    {
-        Skip.If(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
-        await using var host = await SqlServerAsync(parentLock: false);
+        await using var host = await Host.StartSqlServerAsync(SqlServerBatches, Array.Empty<string>());
         await using var gate = await SqlGate.HoldAsync(host.ConnectionString, line: 1);
 
         var first = host.QueryAsync(FirstBatch, Ann);

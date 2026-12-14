@@ -419,7 +419,9 @@ namespace BifrostQL.Core.Model
             /// scope. A missing or null claim in any alternative refuses the request; an empty array
             /// claim matches nothing. An alternative opened by <c>insert-only</c>
             /// (<c>project_id:report_project_ids | insert-only created_by:person_id</c>) admits an
-            /// insert and nothing else: reads, updates and deletes use the other alternatives.
+            /// insert and nothing else: reads, updates and deletes use the other alternatives. It
+            /// needs a <see cref="Policy.WriteScope"/> on the table, which judges the parent the new row
+            /// names; model load refuses it without one.
             /// <para>Parsed by <c>AutoFilterTransformer.ParseAlternatives</c> (model load, reads,
             /// writes and claim-key collection).</para>
             /// </summary>
@@ -943,24 +945,6 @@ namespace BifrostQL.Core.Model
             /// guarded update affects zero rows (a concurrent write moved the token).
             /// </summary>
             public const string Token = "concurrency-token";
-
-            /// <summary>
-            /// Table-level comma-separated foreign-key columns whose parent row a write to this table
-            /// locks first: <c>public.estimate_lines { parent-lock: estimate_id }</c>. Before any
-            /// row of the write is touched, BifrostQL locks every parent row the whole write affects
-            /// (<c>FOR UPDATE</c>, SQL Server <c>UPDLOCK</c>) in one order, by table and then by key,
-            /// whatever order the input lists them in: a single insert, update, upsert or delete, a
-            /// <c>_batch</c>, a <c>save</c> or <c>sync</c> tree, and a server operation's writes. A
-            /// child's parent is the column's value in the input and, for an update or delete, the
-            /// value stored in the row. So two writers of one document's lines queue on the document
-            /// instead of deadlocking on the lines, and a trigger that updates the parent from a line
-            /// finds the parent already held. A parent the same save inserts is new and has no other
-            /// writer. SQLite, which runs one writer at a time, takes no lock.
-            /// <para>Model load refuses a column that is not a single-column foreign key (or link)
-            /// to another table. A table with this key takes no set-based bulk batch and refuses
-            /// <c>updateWhere</c>, which has no rows to find parents for before it runs.</para>
-            /// </summary>
-            public const string ParentLock = "parent-lock";
         }
 
         /// <summary>

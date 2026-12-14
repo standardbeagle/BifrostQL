@@ -143,7 +143,6 @@ namespace BifrostQL.Core.Model
                 ValidateStateMachine(model, table, errors);
                 ValidatePolicy(table, model.TypeMapper, errors);
                 ValidateWriteScope(model, table, errors);
-                ValidateParentLock(table, errors);
                 ValidateCdcTokens(table, errors);
                 ValidateHistoryTokens(table, errors);
                 ValidateFtsColumns(table, errors);
@@ -1019,8 +1018,15 @@ namespace BifrostQL.Core.Model
             List<AutoFilterMapping> mappings;
             try
             {
-                mappings = AutoFilterTransformer.ParseAlternatives(raw, $"{table.TableSchema}.{table.DbName}")
-                    .SelectMany(alternative => alternative).ToList();
+                var alternatives = AutoFilterTransformer.ParseAlternatives(raw, $"{table.TableSchema}.{table.DbName}");
+                mappings = alternatives.SelectMany(alternative => alternative).ToList();
+                // An insert-only alternative says nothing about the parent the new row names: the
+                // write scope, checked in the write's transaction, is what judges that.
+                if (alternatives.Any(alternative => alternative.InsertOnly) && !Auth.WriteScope.AppliesTo(table))
+                    errors.Add(Problem(table, MetadataKeys.Security.AutoFilter, raw,
+                        $"an '{AutoFilterTransformer.InsertOnlyPrefix}' alternative admits a new row under any parent, so the table " +
+                        $"also needs a '{MetadataKeys.Policy.WriteScope}' that says which parents the caller may write under, such as " +
+                        "'policy-write-scope: project_id in public.project_people(project_id: person_id = {person_id}, manages)'"));
             }
             catch (Exception ex)
             {
@@ -1144,26 +1150,6 @@ namespace BifrostQL.Core.Model
                 grants.Length == 0)
                 errors.Add(Problem(table, MetadataKeys.Policy.RowScopeExempt, raw,
                     "policy-row-scope-exempt must contain comma-separated grant names"));
-        }
-
-        /// <summary>
-        /// <c>parent-lock</c> resolved by the write path's own function (<see cref="Modules.ParentLock.Resolve"/>):
-        /// a column the table does not have, or one that is no single-column link to another table,
-        /// would otherwise load and then lock nothing.
-        /// </summary>
-        private static void ValidateParentLock(IDbTable table, List<string> errors)
-        {
-            var raw = table.GetMetadataValue(MetadataKeys.Concurrency.ParentLock);
-            if (raw is null)
-                return;
-            try
-            {
-                Modules.ParentLock.Resolve(table);
-            }
-            catch (InvalidOperationException ex)
-            {
-                errors.Add(Problem(table, MetadataKeys.Concurrency.ParentLock, raw, ex.Message));
-            }
         }
 
         /// <summary>

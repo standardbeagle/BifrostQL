@@ -14,19 +14,23 @@ namespace BifrostQL.Server.Test
     /// An <c>insert-only</c> <c>auto-filter</c> alternative
     /// (<c>project_id:report_project_ids | insert-only created_by:person_id</c>) admits a new row
     /// its creator names even when the parent-id claim does not hold the parent yet, and admits
-    /// nothing else: reads, updates and deletes keep the plain alternatives. On the stack the
+    /// nothing else: reads, updates and deletes keep the plain alternatives, and the table's
+    /// <c>policy-write-scope</c> judges the parent the new row names. On the stack the
     /// production registrar composes.
     /// </summary>
     public sealed class AutoFilterInsertOnlyTests : IAsyncLifetime
     {
         private static readonly string[] Rules =
         {
-            "main.project_fees { auto-filter: project_id:report_project_ids | insert-only created_by:person_id }",
+            "main.project_fees { auto-filter: project_id:report_project_ids | insert-only created_by:person_id; " +
+            "policy-write-scope: project_id in main.project_people(project_id: person_id = {person_id}) }",
         };
 
         private static readonly string[] Seed =
         {
             "CREATE TABLE project_fees (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, created_by INTEGER NOT NULL, name TEXT NOT NULL);",
+            "CREATE TABLE project_people (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, person_id INTEGER NOT NULL);",
+            "INSERT INTO project_people VALUES (1, 50, 1), (2, 60, 2);",
         };
 
         private ODataRealDbHarness _db = null!;
@@ -103,6 +107,16 @@ namespace BifrostQL.Server.Test
         }
 
         [Fact]
+        public async Task TheCreator_IsRefusedUnderAParentTheWriteScopeDoesNotHold()
+        {
+            var refused = await WriteAsync(MutationIntentAction.Insert,
+                new() { ["id"] = 1, ["project_id"] = 60, ["created_by"] = 1, ["name"] = "theirs" }, Creator());
+
+            refused!.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
+            (await _db.ScalarAsync("SELECT COUNT(*) FROM project_fees")).Should().Be(0L);
+        }
+
+        [Fact]
         public async Task WithTheClaimStillEmpty_TheCreatorCannotRead_Update_OrDeleteTheRow()
         {
             await _db.ScalarAsync("INSERT INTO project_fees VALUES (1, 50, 1, 'setup')");
@@ -151,6 +165,7 @@ namespace BifrostQL.Server.Test
 
         [Theory]
         [InlineData("main.project_fees { auto-filter: insert-only created_by:person_id }", "*every alternative is 'insert-only'*")]
+        [InlineData("main.project_fees { auto-filter: project_id:report_project_ids | insert-only created_by:person_id }", "*also needs a 'policy-write-scope'*")]
         [InlineData("main.project_fees { auto-filter: project_id:report_project_ids | insert-only  }", "*'insert-only' names no mapping*")]
         [InlineData("main.project_fees { auto-filter: project_id:report_project_ids | insert-only nope:person_id }", "*auto-filter column does not exist*")]
         public async Task ModelLoad_RefusesAMalformedInsertOnlyAlternative(string rule, string message)

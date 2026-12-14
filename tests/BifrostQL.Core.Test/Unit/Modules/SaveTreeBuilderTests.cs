@@ -104,6 +104,18 @@ public sealed class SaveTreeBuilderTests
     }
 
     [Fact]
+    public void AForeignKeyWrittenIntoARowUnderANewParent_IsDropped()
+    {
+        var model = BuildModel();
+        var ops = new SaveTreeBuilder().BuildOperations(model.GetTableFromDbName("Blogs"),
+            Node(("Name", "new blog"),
+                ("Posts", new List<object?> { Node(("Title", "child"), ("BlogId", 999)) })));
+
+        ops[1].Data.Should().NotContainKey("BlogId", "the nesting names the parent, not the caller");
+        ops[1].ForeignKeyAssignments.Should().ContainKey("BlogId");
+    }
+
+    [Fact]
     public void UpdateWithoutKey_AndDeleteWithoutKey_AreCleanErrors()
     {
         var model = BuildModel();

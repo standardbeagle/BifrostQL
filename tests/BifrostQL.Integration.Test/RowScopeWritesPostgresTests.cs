@@ -13,7 +13,8 @@ namespace BifrostQL.Integration.Test;
 /// <list type="bullet">
 /// <item>an <c>insert-only</c> <c>auto-filter</c> alternative lets a <c>save</c> create a parent
 /// and its children in one transaction while the parent-id claim (built at sign-in) does not hold
-/// the new parent, and admits nothing else;</item>
+/// the new parent, the table's <c>policy-write-scope</c> judges the parent each child names in
+/// that transaction, and the alternative admits nothing else;</item>
 /// <item><c>write-scope-message</c> answers both row-scope refusals, <c>auto-filter</c> and
 /// <c>policy-write-scope</c>, with the table's sentence.</item>
 /// </list>
@@ -25,6 +26,9 @@ public sealed class RowScopeWritesPostgresTests
     private const string ExpenseSentence =
         "You can't change this expense. You can change your own expenses, those of people you manage and those on projects you manage; ask an Administrator for anyone else's.";
 
+    private const string FeeSentence =
+        "You can't add a fee to this project. You can change fees on projects you manage; ask an Administrator for any other.";
+
     private static readonly Caller Ann = new("ann", "ann@example.com");
 
     private const string Ddl =
@@ -33,12 +37,22 @@ public sealed class RowScopeWritesPostgresTests
             reports int[] NOT NULL DEFAULT '{}');
         INSERT INTO people VALUES (1, 'ann@example.com', 'ann', '{}'), (2, 'bob@example.com', 'bob', '{}');
         CREATE TABLE projects (id serial PRIMARY KEY, name text NOT NULL);
+        INSERT INTO projects (id, name) VALUES (10, 'ten'), (900, 'managed'), (901, 'not-managed');
+        SELECT setval('projects_id_seq', 1000);
         CREATE TABLE project_fees (id serial PRIMARY KEY, project_id int NOT NULL REFERENCES projects(id),
             created_by int NOT NULL, name text NOT NULL);
-        CREATE TABLE project_people (id serial PRIMARY KEY, project_id int NOT NULL, person_id int NOT NULL,
+        CREATE TABLE project_people (id serial PRIMARY KEY, project_id int NOT NULL REFERENCES projects(id), person_id int NOT NULL,
             manages boolean NOT NULL DEFAULT false);
         CREATE TABLE time_entries (id serial PRIMARY KEY, person_id int NOT NULL, project_id int NOT NULL, hours int NOT NULL);
-        INSERT INTO project_people (project_id, person_id, manages) VALUES (10, 1, true);
+        INSERT INTO project_people (project_id, person_id, manages) VALUES (10, 1, true), (900, 1, true), (901, 2, true);
+        CREATE TABLE auto_manage (person_id int NOT NULL);
+        INSERT INTO auto_manage VALUES (1);
+        CREATE FUNCTION project_creator_manages() RETURNS trigger LANGUAGE plpgsql AS $tr$
+        BEGIN
+          INSERT INTO project_people (project_id, person_id, manages) SELECT NEW.id, person_id, true FROM auto_manage;
+          RETURN NULL;
+        END $tr$;
+        CREATE TRIGGER project_creator_manages AFTER INSERT ON projects FOR EACH ROW EXECUTE FUNCTION project_creator_manages();
         INSERT INTO time_entries (person_id, project_id, hours) VALUES (1, 99, 1), (2, 10, 2), (2, 20, 3);
         CREATE TABLE expenses (id serial PRIMARY KEY, person_id int NOT NULL, amount int NOT NULL);
         CREATE FUNCTION public.sign_in_context(p_subject text, p_email text)
@@ -51,7 +65,9 @@ public sealed class RowScopeWritesPostgresTests
     private static readonly string[] Metadata =
     {
         ":root { user-context-function: public.sign_in_context; policy-admin-role: admin }",
-        "public.project_fees { auto-filter: project_id:report_project_ids | insert-only created_by:person_id }",
+        "public.project_fees { auto-filter: project_id:report_project_ids | insert-only created_by:person_id; " +
+        "policy-write-scope: project_id in public.project_people(project_id: person_id = {person_id}, manages); " +
+        $"write-scope-message: `{FeeSentence}` }}",
         "public.time_entries { policy-write-scope: person_id = {person_id} | project_id in public.project_people(project_id: person_id = {person_id}, manages); " +
         $"write-scope-message: `{TimeSentence}` }}",
         $"public.expenses {{ auto-filter: person_id:visible_person_ids; write-scope-message: `{ExpenseSentence}` }}",
@@ -83,8 +99,77 @@ public sealed class RowScopeWritesPostgresTests
         var (_, body) = await host.QueryAsync(SaveProjectWithFees.Replace("CREATOR", "2"), Ann);
 
         Code(body).Should().Be(BifrostExecutionError.AccessDeniedCode);
-        (await host.ScalarAsync("SELECT count(*) FROM projects")).Should().Be(0L);
+        (await host.ScalarAsync("SELECT count(*) FROM projects WHERE name = 'new'")).Should().Be(0L);
         (await host.ScalarAsync("SELECT count(*) FROM project_fees")).Should().Be(0L);
+    }
+
+    /// <summary>
+    /// The new project gets no manager row, so the write scope refuses its first fee and the
+    /// project rolls back with it, under the table's sentence.
+    /// </summary>
+    [SkippableFact]
+    public async Task Postgres_ASaveWhoseNewParentTheCallerMayNotWriteUnder_RollsBackWhole()
+    {
+        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        await using var host = await StartAsync();
+        await host.ScalarAsync("DELETE FROM auto_manage");
+
+        await host.DeniedAsync(SaveProjectWithFees.Replace("CREATOR", "1"), Ann, FeeSentence);
+
+        (await host.ScalarAsync("SELECT count(*) FROM projects WHERE name = 'new'")).Should().Be(0L);
+        (await host.ScalarAsync("SELECT count(*) FROM project_fees")).Should().Be(0L);
+    }
+
+    /// <summary>
+    /// Naming oneself as creator does not open an existing project the caller may not write under:
+    /// alone, in a batch beside an admitted row, or nested in a save. A project that does not exist
+    /// answers exactly the same, so the answer does not say which ids are taken.
+    /// </summary>
+    [SkippableTheory]
+    [InlineData("project_fees(insert: { project_id: 901, created_by: 1, name: \"x\" })")]
+    [InlineData("project_fees(insert: { project_id: 987654, created_by: 1, name: \"x\" })")]
+    [InlineData("project_fees_batch(actions: [{ insert: { project_id: 900, created_by: 1, name: \"ok\" } }, { insert: { project_id: 901, created_by: 1, name: \"x\" } }])")]
+    [InlineData("projects(save: { id: 901, name: \"taken\", project_fees: [{ created_by: 1, name: \"x\" }] })")]
+    public async Task Postgres_AnInsertNamingAParentTheCallerMayNotWriteUnder_IsRefusedAndRolledBack(string write)
+    {
+        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        await using var host = await StartAsync();
+
+        await host.DeniedAsync($"mutation {{ {write} }}", Ann, FeeSentence);
+
+        (await host.ScalarAsync("SELECT count(*) FROM project_fees")).Should().Be(0L);
+        (await host.ScalarAsync("SELECT name FROM projects WHERE id = 901")).Should().Be("not-managed");
+    }
+
+    /// <summary>Control: an existing project the caller does manage.</summary>
+    [SkippableFact]
+    public async Task Postgres_AnInsertUnderAManagedParent_Passes()
+    {
+        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        await using var host = await StartAsync();
+
+        await host.OkAsync("mutation { project_fees(insert: { project_id: 900, created_by: 1, name: \"ok\" }) }", Ann);
+
+        (await host.ScalarAsync("SELECT count(*) FROM project_fees WHERE project_id = 900")).Should().Be(1L);
+    }
+
+    /// <summary>
+    /// The manager row is part of the save itself instead of a trigger's: the write scope reads it
+    /// in the same transaction.
+    /// </summary>
+    [SkippableFact]
+    public async Task Postgres_ASaveThatAlsoWritesTheManagerRow_IsAdmitted()
+    {
+        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        await using var host = await StartAsync();
+        await host.ScalarAsync("DELETE FROM auto_manage");
+
+        await host.OkAsync(
+            "mutation { projects(save: { name: \"new\", project_people: [{ person_id: 1, manages: true }], " +
+            "project_fees: [{ created_by: 1, name: \"setup\" }] }) }", Ann);
+
+        (await host.ScalarAsync("SELECT count(*) FROM project_fees f JOIN projects p ON p.id = f.project_id WHERE p.name = 'new'"))
+            .Should().Be(1L);
     }
 
     [SkippableFact]

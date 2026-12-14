@@ -188,26 +188,41 @@ A write outside the claim is refused with `extensions.code: "ACCESS_DENIED"` and
 
 A claim built at sign-in cannot hold a row created later in the same request. When a `save` creates
 a project and its fees in one transaction, `project_id:report_project_ids` refuses each fee: the
-new project is not in `report_project_ids` yet. Open an alternative with `insert-only` to admit
-such an insert without widening anything else:
+new project is not in `report_project_ids` yet. Open an alternative with `insert-only` to let such
+an insert past the claim, and let the table's
+[`policy-write-scope`](/BifrostQL/guides/authorization/#scope-writes-through-a-membership-table)
+judge the project it names:
 
-```json
-"public.project_fees { auto-filter: project_id:report_project_ids | insert-only created_by:person_id }"
+```text
+public.project_fees {
+  auto-filter: project_id:report_project_ids | insert-only created_by:person_id;
+  policy-write-scope: project_id in public.project_people(project_id: person_id = {person_id}, manages)
+}
 ```
 
+**`insert-only` needs `policy-write-scope`.** The alternative says who created the row and nothing
+about its parent: alone, it would let a caller add rows under any project. The write scope reads its
+membership table in the save's own transaction, so a manager row written earlier in the same save
+(by a trigger on the project, or by the save itself) counts, and a project the caller may not write
+under refuses the whole save. Model load refuses `insert-only` on a table without a write scope.
+
 - An `INSERT` may satisfy any alternative, the insert-only ones included. The fee above passes
-  when its `created_by` is the caller's `person_id`; one naming someone else is refused, and the
-  whole `save` rolls back.
+  when its `created_by` is the caller's `person_id` and the caller manages its project; otherwise
+  it is refused and the whole `save` rolls back.
+- A row that only an insert-only alternative admits is judged by the write scope before the `INSERT`
+  when the input already holds every column the scope reads, so an existing project and a missing
+  one answer alike. So the caller's membership must exist before that row is inserted: a trigger on
+  the row itself cannot grant it.
 - Reads, `UPDATE` and `DELETE` use only the other alternatives. Until the project is in the claim,
   the creator cannot read, change or delete the fee through the insert-only alternative, and an
   update cannot use it to move a row into scope.
 - Its claims are still required: a missing or null one refuses the request, read or write, like
   any other claim the value names.
-- Every other rule (a `policy-write-scope` checked in the transaction, a policy, a tenant) still
-  applies to the insert.
+- A caller the write scope does not bind (`policy-write-scope-exempt`, the model admin role) may
+  insert under any parent, as that exemption already says.
 
-Model load refuses a value whose every alternative is `insert-only` (nothing would scope reads)
-and an `insert-only` that names no mapping.
+Model load also refuses a value whose every alternative is `insert-only` (nothing would scope
+reads) and an `insert-only` that names no mapping.
 
 ## Soft delete
 

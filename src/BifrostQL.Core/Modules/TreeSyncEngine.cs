@@ -224,17 +224,20 @@ public sealed class TreeSyncEngine
                 // parent's explicit or already-wired column) is written now. Otherwise it
                 // waits for the parent's write: the parent's inserted single key by table
                 // name (the established path), or any other column read off the parent
-                // instance's row once that row's own links are resolved.
+                // instance's row once that row's own links are resolved. A value the caller wrote
+                // into a waiting column is dropped: the nesting says which parent the row has.
                 if (parentKnown != null && parentKnown.TryGetValue(parentColumn, out var known) && known != null)
                     data[childColumn] = known;
                 else if (parentKeys.Count == 1
                          && string.Equals(parentKeys[0].ColumnName, parentColumn, StringComparison.OrdinalIgnoreCase))
                 {
+                    data.Remove(childColumn);
                     fkAssignments[childColumn] = parentGraphQlName;
                     deferredParentInstanceId = parentInstanceId;
                 }
                 else if (parentInstanceId != null)
                 {
+                    data.Remove(childColumn);
                     parentColumnAssignments[childColumn] = parentColumn;
                     deferredParentInstanceId = parentInstanceId;
                 }

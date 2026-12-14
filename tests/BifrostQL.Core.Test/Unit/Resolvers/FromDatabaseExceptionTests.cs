@@ -96,6 +96,27 @@ public class FromDatabaseExceptionTests
         error.InnerException.Should().BeSameAs(deadlock);
     }
 
+    /// <summary>
+    /// A listed code is answered with the database's text, except a deadlock victim's: it names
+    /// relations, and nothing a row holds is wrong.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(DeadlockVictims))]
+    public void FromListedDatabaseError_NeverAnswersADeadlockVictim(Exception deadlock)
+    {
+        BifrostExecutionError.FromListedDatabaseError(
+            BifrostExecutionError.FromDatabaseException(deadlock), new[] { "40P01", "40001", "1205", "1213" }).Should().BeNull();
+    }
+
+    /// <summary>Only the driver's code says so: text that mentions a deadlock does not.</summary>
+    [Fact]
+    public void IsDeadlockVictim_IsFalse_ForTextThatMentionsADeadlock()
+    {
+        BifrostExecutionError.IsDeadlockVictim(new InvalidOperationException("deadlock detected")).Should().BeFalse();
+        BifrostExecutionError.IsDeadlockVictim(new FakeDbException("deadlock in a unique key", "23505")).Should().BeFalse();
+        BifrostExecutionError.IsDeadlockVictim(new FakeDbException("deadlock")).Should().BeFalse();
+    }
+
     [Fact]
     public void IsDeadlockVictim_IsFalse_ForASerializationFailureOrALockTimeout()
     {

@@ -889,10 +889,12 @@ namespace BifrostQL.Core.Resolvers
         /// PostgreSQL's <c>RAISE ... USING CONSTRAINT</c> name becomes
         /// <see cref="ConstraintName"/>. Only a listed code is ever answered this way, so a
         /// driver or engine message reaches the client only when the model opts its code in.
+        /// A deadlock victim (<see cref="IsDeadlockVictim"/>) is never answered this way, listed or
+        /// not: it stays <see cref="SaveConflictCode"/>, and no batch replays its rows to name one.
         /// </summary>
         public static BifrostExecutionError? FromListedDatabaseError(Exception ex, IReadOnlyCollection<string> listedCodes)
         {
-            if (listedCodes.Count == 0)
+            if (listedCodes.Count == 0 || IsDeadlockVictim(ex))
                 return null;
             for (var current = ex; current != null; current = current.InnerException)
             {

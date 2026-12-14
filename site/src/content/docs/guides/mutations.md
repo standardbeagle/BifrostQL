@@ -632,55 +632,23 @@ PostgreSQL's `xmin` is not supported as a token; naming it fails model load.
 
 A batch containing any `upsert` action bypasses the set-based bulk fast path and runs row by row. Each upsert probes for the row by primary key inside the batch transaction: if the row exists, it delegates to the per-row update path, where `concurrency-token` is enforced and a stale token fails the batch with `CONFLICT` and rolls back; if the row does not exist, it delegates to insert. A batch of `update` actions on a token-guarded table enforces each action's token the same way, falling back to the per-row path whenever rows carry different token values.
 
-## Lock the document before its lines (`parent-lock`)
+## A save chosen as a deadlock victim
 
-A document and its lines (an estimate and `estimate_lines`, an invoice and `invoice_lines`) often
-share state: a trigger on a line updates the document's stored total, or a status check reads the
-document. Then every line write locks the line and then the document. Two saves of one document
-that touch different lines can each hold a line the other needs next, and the database ends one of
-them with a deadlock.
-
-Name the line's foreign key in `parent-lock`, and every write to the table locks the document first:
-
-```text
-public.estimate_lines { parent-lock: estimate_id }
-public.invoice_lines { parent-lock: invoice_id }
-```
-
-Before a write touches any line, BifrostQL finds every document the whole write affects and locks
-those rows (`SELECT … FOR UPDATE`, SQL Server `UPDLOCK`) in one order: by table, then by key
-(numbers by value, other keys by their text). The input's order does not matter. A second save of
-the same document waits on the document, before it holds any line, and runs when the first
-commits; a save of another document does not wait.
-
-- **Which writes.** A single `insert`, `update`, `upsert` or `delete`, a `<table>_batch` (every
-  action's documents, before its first action), a `save` or `sync` tree (every node's documents,
-  before its first node), the protocol adapters' writes, and each write of a server operation as
-  it runs. A table may name several columns, comma-separated.
-- **Which documents.** A line's document is the column's value in the input (an insert, or an
-  update that moves the line) and, for an update or delete, the value stored in the row. A line
-  inserted under a document the same `save` creates has nothing to lock: no other writer can see
-  that document yet.
-- **What still answers.** The lock is a wait, never a refusal. A stale `concurrency-token` still
-  answers `CONFLICT` once the earlier save has committed, and a state-machine or policy refusal
-  still answers as it does without the lock.
-- **Limits.** The column must be a single-column foreign key (or declared link) to another table,
-  else model load fails. A `parent-lock` table takes no set-based bulk batch, and refuses
-  `updateWhere`, which finds its rows only as it locks them. SQLite runs one writer at a time, so
-  there is nothing to lock. Writes that do not go through BifrostQL (a trigger, a job, another
-  service) are not ordered by it.
-
-### A save chosen as a deadlock victim
-
-A deadlock that still happens (two writers through tables without `parent-lock`, or SQL that
-BifrostQL does not order) rolls the whole victim back: every row of its batch, save or operation.
-The caller gets `SAVE_CONFLICT` with this message, never the database's own deadlock text:
+Two saves that each hold a row the other needs next are a deadlock, and the database ends one of
+them. The whole victim rolls back: every row of its batch, save or operation. The caller gets
+`SAVE_CONFLICT` with this message, never the database's own deadlock text:
 
 > Another save conflicted with yours. Nothing was saved. Reload the document, review the changes and try again.
 
-PostgreSQL `40P01`, SQL Server error 1205 and MySQL error 1213 all answer this way. gRPC answers
-`ABORTED` and pgwire `40P01`, both with the same sentence. A `sync` runs up to three times
-in all before it answers.
+PostgreSQL `40P01`, SQL Server error 1205 and MySQL error 1213 all answer this way, listed in
+`db-error-passthrough` or not. gRPC answers `ABORTED` and pgwire `40P01`, both with the same
+sentence. A serialization failure (PostgreSQL `40001`) or a lock-wait timeout is not a deadlock and
+keeps its own answer, and a stale `concurrency-token` still answers `CONFLICT`. A `sync` runs up to
+three times in all before it answers.
+
+BifrostQL does not order the locks a save takes: parent-first locking (locking a document before
+its lines, so that two saves of one document queue instead of deadlocking) is not in this release.
+Two saves of one document can still deadlock, and one of them is then refused as above.
 
 ## Constraint violations
 

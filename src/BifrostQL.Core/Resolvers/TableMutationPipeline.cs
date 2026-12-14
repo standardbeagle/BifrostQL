@@ -251,19 +251,6 @@ namespace BifrostQL.Core.Resolvers
                 : MutationCommandExecutor.RunInTransactionAsync(ctx.ConnFactory, work, ctx.CancellationToken);
 
         /// <summary>
-        /// Locks the parent rows of a write to a <c>parent-lock</c> table (<see cref="ParentLock"/>)
-        /// at the start of its transaction. Inside a server operation's scope each write locks its
-        /// own parents as it runs.
-        /// </summary>
-        private static Task LockParentsAsync(
-            MutationPipelineContext ctx, IDbTable table, MutationType type, IReadOnlyDictionary<string, object?> data,
-            DbConnection conn, DbTransaction transaction)
-            => ParentLock.AppliesTo(table)
-                ? ParentLock.LockAsync(new[] { new ParentLock.PlannedWrite(table, type, data) }, ctx.Model, conn, transaction,
-                    ctx.ConnFactory.Dialect, ctx.CancellationToken)
-                : Task.CompletedTask;
-
-        /// <summary>
         /// Post-commit notifications run after the write's commit: at once for a standalone
         /// write, after the operation's commit for a write inside a <see cref="OperationWriteScope"/>.
         /// </summary>
@@ -303,9 +290,6 @@ namespace BifrostQL.Core.Resolvers
             string? pendingApproval = null;
             await RunInTransactionAsync(ctx, async (conn, transaction) =>
             {
-                // parent-lock: the parent row first, before the chain or the insert touch the row.
-                await LockParentsAsync(ctx, table, MutationType.Insert, data, conn, transaction);
-
                 // Mutation transformers (e.g. the authorization policy engine) gate
                 // the insert before any SQL is built; non-empty Errors abort it.
                 var mutationState = NewWriteState(ctx);
@@ -412,10 +396,6 @@ namespace BifrostQL.Core.Resolvers
                     writable = false;
                     return;
                 }
-
-                // parent-lock: the parent rows (stored and new) first, before the state load, the
-                // chain's locked probes or the update touch the row.
-                await LockParentsAsync(ctx, table, MutationType.Update, propertyInfo.data, conn, transaction);
 
                 // Mutation transformers (e.g. the authorization policy engine) gate
                 // the update before any SQL is built; non-empty Errors abort it.
@@ -535,9 +515,6 @@ namespace BifrostQL.Core.Resolvers
             DeleteOutcome outcome = default;
             await RunInTransactionAsync(ctx, async (conn, transaction) =>
             {
-                // parent-lock: the parent row first, before the chain or the delete touch the row.
-                await LockParentsAsync(ctx, table, MutationType.Delete, data, conn, transaction);
-
                 var mutationState = NewWriteState(ctx);
                 var transformContext = TransformContext(ctx, conn, transaction, dialect, mutationState, moduleArguments: ctx.ModuleArguments);
                 var transformResult = await ctx.Transformers.TransformAsync(table, MutationType.Delete, data, transformContext);

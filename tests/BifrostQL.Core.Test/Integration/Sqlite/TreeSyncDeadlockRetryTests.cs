@@ -111,6 +111,29 @@ public sealed class TreeSyncDeadlockRetryTests : IAsyncLifetime
         Chain(thrown).Should().Contain(injected[0]);
     }
 
+    /// <summary>
+    /// SQLSTATE 40001 is PostgreSQL's serialization failure, which is not a deadlock and runs once;
+    /// MySQL reports the same state for its deadlock, told apart by error 1213, which reruns.
+    /// </summary>
+    [Theory]
+    [InlineData(null, 1)]
+    [InlineData(1213, TreeSyncExecutor.MaxDeadlockVictimAttempts)]
+    public async Task Sqlstate_40001_reruns_only_for_a_deadlock(int? mySqlError, int runs)
+    {
+        var injected = new List<DbException>();
+        var loads = 0;
+
+        var act = () => SyncRenameAsync(sql =>
+        {
+            if (!IsRootLoad(sql)) return;
+            loads++;
+            Throw(injected, new SerializationFailureShapedError(mySqlError));
+        });
+
+        await act.Should().ThrowAsync<Exception>();
+        loads.Should().Be(runs);
+    }
+
     private const string DeadlockVictim = "1205";
     private const string LockRequestTimeout = "1222";
 
@@ -151,6 +174,18 @@ public sealed class TreeSyncDeadlockRetryTests : IAsyncLifetime
     }
 
     private static DbException SqlServerError(string number) => new SqlServerShapedError(number);
+
+    /// <summary>SQLSTATE 40001, with MySqlConnector's error number in Data when given.</summary>
+    private sealed class SerializationFailureShapedError : DbException
+    {
+        public SerializationFailureShapedError(int? mySqlError) : base("injected 40001")
+        {
+            if (mySqlError is { } number)
+                Data["Server Error Code"] = number;
+        }
+
+        public override string? SqlState => "40001";
+    }
 
     /// <summary>A SqlClient-shaped error: no SqlState, the server error number in Data.</summary>
     private sealed class SqlServerShapedError : DbException

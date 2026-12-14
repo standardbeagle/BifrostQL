@@ -55,7 +55,7 @@ public sealed class AutoFilterMutationTransformer : IMutationTransformer, IModul
         return !AutoFilterTransformer.HasBypassRole(context.Model, context.UserContext);
     }
 
-    public ValueTask<MutationTransformResult> TransformAsync(
+    public async ValueTask<MutationTransformResult> TransformAsync(
         IDbTable table, MutationType mutationType, Dictionary<string, object?> data, MutationTransformContext context)
     {
         var fullTableName = $"{table.TableSchema}.{table.DbName}";
@@ -69,7 +69,7 @@ public sealed class AutoFilterMutationTransformer : IMutationTransformer, IModul
             return Result(mutationType, data, filter);
 
         var shaped = new Dictionary<string, object?>(data, StringComparer.OrdinalIgnoreCase);
-        var insertHolds = false;
+        AutoFilterAlternative? admittedBy = null;
         var anyMappedColumnWritten = false;
         var afterWrite = new List<TableFilter>();
         var afterWriteUnconditional = false;
@@ -116,8 +116,10 @@ public sealed class AutoFilterMutationTransformer : IMutationTransformer, IModul
                 {
                     foreach (var (column, value) in fills)
                         shaped[column] = value;
-                    insertHolds = true;
-                    break;
+                    admittedBy = alternative;
+                    // A plain alternative decides; an insert-only one only when no other holds.
+                    if (!alternative.InsertOnly)
+                        break;
                 }
                 continue;
             }
@@ -129,7 +131,9 @@ public sealed class AutoFilterMutationTransformer : IMutationTransformer, IModul
         }
 
         if (mutationType == MutationType.Insert)
-            return insertHolds ? Result(mutationType, shaped, null) : Denied(table, mutationType, data);
+            return admittedBy is not null && !(admittedBy.InsertOnly && await OutOfWriteScopeAsync(table, shaped, context))
+                ? Result(mutationType, shaped, null)
+                : Denied(table, mutationType, data);
 
         // Update: refused when no alternative admits the SET.
         if (!afterWriteUnconditional && afterWrite.Count == 0)
@@ -146,6 +150,21 @@ public sealed class AutoFilterMutationTransformer : IMutationTransformer, IModul
         return Result(mutationType, data, TableFilter.CombineAnd(filter!, after));
     }
 
+    // A row only an insert-only alternative admits names a parent the claims do not hold. When it
+    // already carries every column its policy-write-scope reads, the scope judges it here, before
+    // the tenant foreign-key check and the INSERT: those answer an existing parent and a missing
+    // one differently, and a caller with no right to either must not learn which it named. The
+    // check after the INSERT still runs, over the row as stored.
+    private static async ValueTask<bool> OutOfWriteScopeAsync(
+        IDbTable table, IReadOnlyDictionary<string, object?> data, MutationTransformContext context)
+    {
+        if (context.Connection is null || !Auth.WriteScope.Binds(table, context.UserContext)
+            || !Auth.WriteScope.Resolve(context.Model, table).All(term => data.ContainsKey(term.Column.DbName)))
+            return false;
+        var scope = await WriteScopeGuard.EvaluateAsync(table, MutationType.Insert, data, null, context);
+        return !await scope.InsertCheck!.ProposedRowInScopeAsync(data);
+    }
+
     // Claims are coerced to the column's type, but a written value may still arrive as text or
     // another numeric type; compare their text, as the tenant guard compares a captured tenant.
     // Null never matches.
@@ -155,23 +174,23 @@ public sealed class AutoFilterMutationTransformer : IMutationTransformer, IModul
                Convert.ToString(written, System.Globalization.CultureInfo.InvariantCulture),
                StringComparison.OrdinalIgnoreCase);
 
-    private static ValueTask<MutationTransformResult> Result(
+    private static MutationTransformResult Result(
         MutationType mutationType, Dictionary<string, object?> data, TableFilter? filter)
-        => ValueTask.FromResult(new MutationTransformResult
+        => new()
         {
             MutationType = mutationType,
             Data = data,
             AdditionalFilter = filter,
-        });
+        };
 
     // The table's write-scope-message when it has one: the refusal is the row scope's alone.
-    private static ValueTask<MutationTransformResult> Denied(
+    private static MutationTransformResult Denied(
         IDbTable table, MutationType mutationType, Dictionary<string, object?> data)
-        => ValueTask.FromResult(new MutationTransformResult
+        => new()
         {
             MutationType = mutationType,
             Data = data,
             Errors = new[] { Auth.WriteScope.RefusalFor(table, OutOfScopeMessage) },
             ErrorCode = BifrostExecutionError.AccessDeniedCode,
-        });
+        };
 }

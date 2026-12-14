@@ -101,9 +101,6 @@ namespace BifrostQL.Core.Model
             // Optimistic-concurrency version token (integrity — a miscased key must be
             // flagged, not silently disable lost-update protection).
             MetadataKeys.Concurrency.Token,
-            // Parent rows a write locks first (integrity: a miscased key must be flagged, not
-            // silently leave two writers of one document free to deadlock on its lines).
-            MetadataKeys.Concurrency.ParentLock,
             MetadataKeys.Ui.Visibility,
             MetadataKeys.Ui.Hidden,
             MetadataKeys.Relationships.ManyToMany,

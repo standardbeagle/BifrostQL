@@ -163,8 +163,14 @@ public sealed class TreeSyncExecutor
     /// </summary>
     internal const int MaxDeadlockVictimAttempts = 3;
 
-    // Reruns attempt while it fails as a deadlock victim (OperationIdExecution.IsDeadlock reads
-    // the driver code: SQL Server 1205, PostgreSQL 40P01, MySQL 40001), at most
+    /// <summary>The refusal of a tree that nests a row under one an approval gate held back.</summary>
+    internal const string UnwrittenParentMessage =
+        "This save adds a row under a record that needs approval first, so nothing was saved. " +
+        "Save that record on its own, and add the rows under it once it is approved.";
+
+    // Reruns attempt while it fails as a deadlock victim (BifrostExecutionError.IsDeadlockVictim
+    // reads the driver code: SQL Server 1205, PostgreSQL 40P01, MySQL 1213; a 40001 serialization
+    // failure is not one and runs once), at most
     // MaxDeadlockVictimAttempts runs in all. The last failure is rethrown as thrown.
     private static async Task<TreeRun> RetryDeadlockVictimAsync(
         Func<Task<TreeRun>> attempt, CancellationToken cancellationToken)
@@ -177,7 +183,7 @@ public sealed class TreeSyncExecutor
             }
             catch (Exception ex) when (run < MaxDeadlockVictimAttempts
                                        && !cancellationToken.IsCancellationRequested
-                                       && OperationId.OperationIdExecution.IsDeadlock(ex))
+                                       && BifrostExecutionError.IsDeadlockVictim(ex))
             {
                 BifrostErrorSink.Handled(nameof(TreeSyncExecutor),
                     $"Tree sync was chosen as a deadlock victim on run {run} of {MaxDeadlockVictimAttempts}; rerunning it", ex);
@@ -332,13 +338,6 @@ public sealed class TreeSyncExecutor
         string? pendingApproval = null;
         (MutationType Type, int AffectedRows)? rootWrite = null;
 
-        // parent-lock: every parent row the tree's nodes affect, in one order, before the first
-        // node touches a row. A node linked to a parent the tree inserts has nothing to lock yet.
-        if (operations.Any(op => ParentLock.AppliesTo(op.Table)))
-            await ParentLock.LockAsync(
-                operations.Select(op => new ParentLock.PlannedWrite(op.Table, MapMutationType(op.OperationType), PlannedData(op, idsByTable))),
-                model, conn, transaction, _dialect, cancellationToken);
-
         // One level at a time: a run of operations with the same verb, depth and table. Inserts
         // are ordered by depth, so every parent of a level was written by an earlier level.
         for (var start = 0; start < operations.Count;)
@@ -420,7 +419,7 @@ public sealed class TreeSyncExecutor
             cancellationToken.ThrowIfCancellationRequested();
             // Resolve FK links BEFORE transforming so audit / policy see the
             // final data (including the parent PK inserted by an earlier level).
-            ResolveForeignKeys(op, idsByTable, idsByInstance, insertsByInstance);
+            var parentWritten = ResolveForeignKeys(op, idsByTable, idsByInstance, insertsByInstance);
 
             var mutationType = MapMutationType(op.OperationType);
             var logicalMutationType = mutationType;
@@ -520,6 +519,12 @@ public sealed class TreeSyncExecutor
                     divertMessage = message;
                 }
             }
+
+            // A gated node under a diverted parent is queued beside it. An ungated one would be
+            // written now, under no parent: refuse it, and the whole tree (the queued parent too)
+            // rolls back.
+            if (!parentWritten && divertMessage is null)
+                throw new BifrostExecutionError(UnwrittenParentMessage);
 
             return new PreparedNode(op, mutationType, data, clientColumns, additionalFilter,
                 conflictOnNoRows, nodeState, hookContext, divertMessage, transformResult);
@@ -632,7 +637,9 @@ public sealed class TreeSyncExecutor
         _ => throw new ArgumentOutOfRangeException(nameof(type), type, "Unknown tree-sync operation type."),
     };
 
-    private static void ResolveForeignKeys(
+    // Fills the node's link columns from its parents. False when the parent it is nested under was
+    // never inserted: its link columns are then left out, and the node must not be written.
+    private static bool ResolveForeignKeys(
         TreeSyncOperation op,
         Dictionary<string, object?> idsByTable,
         Dictionary<string, object?> idsByInstance,
@@ -645,6 +652,15 @@ public sealed class TreeSyncExecutor
         object? instancePk = null;
         var haveInstancePk = op.ParentInstanceId != null
             && idsByInstance.TryGetValue(op.ParentInstanceId, out instancePk);
+
+        // The parent this node belongs under was not inserted (an approval gate diverted it), so
+        // it has no key. Never another parent's key, and never one the caller wrote.
+        if (op.ParentInstanceId != null && !haveInstancePk)
+        {
+            foreach (var column in op.ForeignKeyAssignments.Keys.Concat(op.ParentColumnAssignments.Keys))
+                op.Data.Remove(column);
+            return false;
+        }
 
         foreach (var (fkColumn, parentGraphQlName) in op.ForeignKeyAssignments)
         {
@@ -662,20 +678,7 @@ public sealed class TreeSyncExecutor
                 if (parentOp.Data.TryGetValue(parentColumn, out var value))
                     op.Data[childColumn] = value;
         }
-    }
-
-    // A node's input with the links the run will fill from an existing parent's key (the
-    // table-keyed fallback of ResolveForeignKeys) already filled, so its parent is known before
-    // any write. A link to a parent the tree inserts stays unfilled.
-    private static IReadOnlyDictionary<string, object?> PlannedData(TreeSyncOperation op, Dictionary<string, object?> idsByTable)
-    {
-        if (op.ForeignKeyAssignments.Count == 0 || op.ParentInstanceId is not null)
-            return op.Data;
-        var data = new Dictionary<string, object?>(op.Data, StringComparer.OrdinalIgnoreCase);
-        foreach (var (column, parentTable) in op.ForeignKeyAssignments)
-            if (!data.ContainsKey(column) && idsByTable.TryGetValue(parentTable, out var id) && id is not null)
-                data[column] = id;
-        return data;
+        return true;
     }
 
     // Records the PK of a parent that already exists (single-key tables) so new

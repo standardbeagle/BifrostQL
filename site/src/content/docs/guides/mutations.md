@@ -679,8 +679,8 @@ The caller gets `SAVE_CONFLICT` with this message, never the database's own dead
 > Another save conflicted with yours. Nothing was saved. Reload the document, review the changes and try again.
 
 PostgreSQL `40P01`, SQL Server error 1205 and MySQL error 1213 all answer this way. gRPC answers
-`ABORTED` and pgwire `40P01`, both with the same sentence. A `sync` is retried up to three times
-before it answers.
+`ABORTED` and pgwire `40P01`, both with the same sentence. A `sync` runs up to three times
+in all before it answers.
 
 ## Constraint violations
 

@@ -36,7 +36,8 @@ public sealed class ParentLockIntegrationTests
     private const string PgDdl =
         """
         CREATE TABLE estimates (id int PRIMARY KEY, total int NOT NULL DEFAULT 0, note text NOT NULL DEFAULT '');
-        CREATE TABLE estimate_lines (id int PRIMARY KEY, estimate_id int NOT NULL REFERENCES estimates(id), amount int NOT NULL);
+        CREATE TABLE estimate_lines (id int PRIMARY KEY, estimate_id int NOT NULL REFERENCES estimates(id), amount int NOT NULL,
+            version int NOT NULL DEFAULT 1);
         CREATE TABLE gate (line_id int PRIMARY KEY);
         CREATE FUNCTION estimate_lines_total() RETURNS trigger LANGUAGE plpgsql AS $tr$
         DECLARE
@@ -53,7 +54,7 @@ public sealed class ParentLockIntegrationTests
         CREATE TRIGGER estimate_lines_total AFTER INSERT OR UPDATE OR DELETE ON estimate_lines
           FOR EACH ROW EXECUTE FUNCTION estimate_lines_total();
         INSERT INTO estimates (id) VALUES (1), (2), (3);
-        INSERT INTO estimate_lines VALUES (1, 1, 1), (2, 1, 2), (3, 2, 3), (4, 2, 4), (5, 3, 5);
+        INSERT INTO estimate_lines (id, estimate_id, amount) VALUES (1, 1, 1), (2, 1, 2), (3, 2, 3), (4, 2, 4), (5, 3, 5);
         """;
 
     private static Task<Host> PgAsync(bool parentLock)
@@ -96,6 +97,40 @@ public sealed class ParentLockIntegrationTests
         var lineTwo = lineTwoAfter.Length == 0 ? "" : "," + lineTwoAfter;
         (await host.ScalarAsync("SELECT string_agg(id || ':' || amount, ',' ORDER BY id) FROM estimate_lines WHERE estimate_id = 1"))
             .Should().Be("1:11" + lineTwo);
+        await AssertTotalsAreFreshAsync(host);
+    }
+
+    /// <summary>
+    /// The lock is a wait, never an answer: once the save that held the document commits, a
+    /// waiting write that carries the line's old version is refused <c>CONFLICT</c> as usual, and
+    /// one whose line the save left alone commits.
+    /// </summary>
+    [SkippableTheory]
+    [InlineData("{ id: 1, amount: 11, version: 1 }, { id: 2, amount: 22, version: 1 }", BifrostExecutionError.ConflictCode, "1:11,2:22")]
+    [InlineData("{ id: 1, amount: 11, version: 1 }", null, "1:11,2:20")]
+    public async Task Postgres_AfterTheWait_AStaleVersionStillConflicts_AndAValidOneCommits(string savedLines, string? code, string after)
+    {
+        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        await using var host = await Host.StartPostgresAsync(PgDdl,
+            new[] { "public.estimate_lines { parent-lock: estimate_id; concurrency-token: version }" });
+        await using var gate = await PgGate.HoldAsync(host.ConnectionString, line: 1);
+
+        var first = host.QueryAsync(
+            $"mutation {{ estimates(save: {{ id: 1, note: \"saved\", estimate_lines: [{savedLines}] }}) }}", Ann);
+        var firstPid = await gate.WaitForPausedAsync();
+        var second = host.QueryAsync("mutation { estimate_lines(update: { id: 2, amount: 20, version: 1 }) }", Ann);
+        (await gate.WaitForBlockedByAsync(firstPid)).Query.Should().Contain("\"estimates\"");
+
+        await gate.ReleaseAsync();
+        NoErrors((await first).Body);
+        var answer = (await second).Body;
+        if (code is null)
+            NoErrors(answer);
+        else
+            answer.RootElement.GetProperty("errors")[0].GetProperty("extensions").GetProperty("code").GetString().Should().Be(code);
+
+        (await host.ScalarAsync("SELECT string_agg(id || ':' || amount, ',' ORDER BY id) FROM estimate_lines WHERE estimate_id = 1"))
+            .Should().Be(after);
         await AssertTotalsAreFreshAsync(host);
     }
 

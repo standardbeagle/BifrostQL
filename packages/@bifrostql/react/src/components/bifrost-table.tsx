@@ -349,8 +349,11 @@ export function TableHeader({
             ) : col.header ? (
               col.header
             ) : (
-              // A column given no heading still needs a name.
-              <span style={VISUALLY_HIDDEN}>{col.field}</span>
+              // A column given no heading still needs a name: its
+              // `headerLabel`, else its field.
+              <span style={VISUALLY_HIDDEN}>
+                {col.headerLabel || col.field}
+              </span>
             );
           const label = (
             <>
@@ -733,7 +736,7 @@ export function ColumnSelector({
                 onChange={() => onToggle(col.field)}
                 data-testid={`column-toggle-${col.field}`}
               />
-              {col.header || col.field}
+              {col.header || col.headerLabel || col.field}
             </label>
           ))}
         </div>
@@ -1871,6 +1874,21 @@ export interface BifrostTableProps<
   renderError?: (error: Error) => ReactNode;
   renderToolbar?: (actions: TableToolbarActions<T>) => ReactNode;
   /**
+   * The fields of the columns to draw, when the page owns column visibility
+   * (its own columns menu, a stored choice). A column not named is not drawn
+   * and what only it reads is not selected; its sort and filter state is
+   * kept. Omitted, every column is drawn. See `useBifrostTable`'s
+   * `visibleColumns`.
+   */
+  visibleColumns?: readonly string[];
+  /**
+   * Called with the fields to draw, in `columns` order, when
+   * `renderToolbar`'s `setVisibleColumns` changes them. With
+   * `visibleColumns`, pass the list back to make the change; without, the
+   * table keeps it and this only reports it.
+   */
+  onVisibleColumnsChange?: (fields: string[]) => void;
+  /**
    * A full-width group row (themed `groupRow`) before each run of rows that
    * share `field`'s value, rendered by `renderGroup`. Rows are not reordered:
    * sort by the field for one group per value.
@@ -1950,6 +1968,13 @@ export interface TableToolbarActions<T = Record<string, unknown>> {
    */
   selectedRows: T[];
   clearSelection: () => void;
+  /** The fields of the columns drawn, in `columns` order. */
+  visibleColumns: string[];
+  /**
+   * Draw exactly these columns. With the `visibleColumns` prop this only
+   * calls `onVisibleColumnsChange`; the page's next list takes effect.
+   */
+  setVisibleColumns: (fields: readonly string[]) => void;
   search: {
     /** The search input's current text. */
     value: string;
@@ -2009,6 +2034,8 @@ export function BifrostTable<T = Record<string, unknown>>(
     renderLoading,
     renderError,
     renderToolbar,
+    visibleColumns: visibleColumnsProp,
+    onVisibleColumnsChange,
     tableLabel: tableLabelProp,
     rowLabel: rowLabelProp,
     labels: labelsProp,
@@ -2039,8 +2066,23 @@ export function BifrostTable<T = Record<string, unknown>>(
   );
   const themeContextValue = useMemo(() => ({ theme }), [theme]);
 
+  // The group field is read off every row, so the hook keeps it selected
+  // even while the page hides its column (`visibleColumns`).
+  // Only needed when the page owns visibility: every column is selected
+  // otherwise.
+  const groupField =
+    visibleColumnsProp === undefined ? undefined : groupBy?.field;
+  const groupSelection = useMemo(
+    () =>
+      groupField === undefined
+        ? undefined
+        : { field: groupField, aggregates: {} },
+    [groupField],
+  );
+
   const table = useBifrostTable<T>({
     table: tableName,
+    groupBy: groupSelection,
     columns,
     fields,
     pagination: paginationConfig,
@@ -2060,8 +2102,18 @@ export function BifrostTable<T = Record<string, unknown>>(
     searchVia,
     searchDebounceMs,
     tableLabel,
+    visibleColumns: visibleColumnsProp,
+    onVisibleColumnsChange,
     ...bifrostOptions,
   });
+
+  // The columns drawn: those `visibleColumns` names (else every column).
+  const { visibleColumns: shownFields, setVisibleColumns } =
+    table.columnManagement;
+  const shownColumns = useMemo(() => {
+    const shown = new Set(shownFields);
+    return columns.filter((col) => shown.has(col.field));
+  }, [columns, shownFields]);
 
   // Seeded from the term the table restored (from the URL, with urlSync).
   const [searchText, setSearchText] = useState(
@@ -2146,22 +2198,22 @@ export function BifrostTable<T = Record<string, unknown>>(
     (row: T): string => {
       if (rowLabelProp) return rowLabelProp(row);
       const record = row as Record<string, unknown>;
-      for (const col of columns) {
+      for (const col of shownColumns) {
         if (isColumnMasked(col.field)) continue;
         const text = formatCellValue(readField(record, col.field)).trim();
         if (text) return text;
       }
       return `row ${rowId(row)}`;
     },
-    [rowLabelProp, columns, isColumnMasked, rowId],
+    [rowLabelProp, shownColumns, isColumnMasked, rowId],
   );
 
   const withExpand = expandable
     ? [
         { field: EXPAND_FIELD, header: '', width: 40 } as ColumnConfig,
-        ...columns,
+        ...shownColumns,
       ]
-    : columns;
+    : shownColumns;
   const baseColumns = selectable
     ? [{ field: SELECT_FIELD, header: '' } as ColumnConfig, ...withExpand]
     : withExpand;
@@ -2178,17 +2230,17 @@ export function BifrostTable<T = Record<string, unknown>>(
       : baseColumns;
 
   const handleExport = useCallback(() => {
-    downloadRowsAsCsv(table.data, columns, tableName);
-  }, [table.data, columns, tableName]);
+    downloadRowsAsCsv(table.data, shownColumns, tableName);
+  }, [table.data, shownColumns, tableName]);
 
   const { fetchAll } = table.export;
   const handleExportAll = useCallback(
     (): Promise<ExportResult> =>
       fetchAll().then(({ rows, truncated }) => {
-        downloadRowsAsCsv(rows, columns, tableName);
+        downloadRowsAsCsv(rows, shownColumns, tableName);
         return { rows: rows.length, truncated };
       }),
-    [fetchAll, columns, tableName],
+    [fetchAll, shownColumns, tableName],
   );
 
   const handleExpandAll = useCallback(() => {
@@ -2272,6 +2324,8 @@ export function BifrostTable<T = Record<string, unknown>>(
             collapseAll: handleCollapseAll,
             selectedRows,
             clearSelection,
+            visibleColumns: shownFields,
+            setVisibleColumns,
             search: {
               value: searchText,
               setSearch,

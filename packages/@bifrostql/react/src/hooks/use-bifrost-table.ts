@@ -36,7 +36,10 @@ import { useVirtualScroll } from './internal/use-table-virtual-scroll';
 import { useTableRowKey } from './internal/use-table-row-key';
 import { rowKeyColumnList } from '../utils/row-identity';
 import type { SelectionEntry } from '../utils/selection';
+import type { CompoundFilter } from '../types';
 import type {
+  AggregateConfig,
+  GroupByConfig,
   RowCapability,
   TableServerQuery,
   UseBifrostTableOptions,
@@ -123,6 +126,8 @@ export function useBifrostTable<T = Record<string, unknown>>(
     onBatchSave,
     onSaveError,
     columnManagement: columnManagementConfig,
+    visibleColumns: visibleColumnsProp,
+    onVisibleColumnsChange,
     export: exportConfig,
     tableLabel,
     responsiveColumns,
@@ -216,23 +221,67 @@ export function useBifrostTable<T = Record<string, unknown>>(
       ? rowKeyColumnList(rowKeyProp)
       : policy.primaryKeys;
   const explicitKeyColumns = knownKeyColumns?.join('\u0000') ?? '';
-  const fields = useMemo(() => {
+  // A column the page has hidden (`visibleColumns`) is not selected: what
+  // only that column reads is not fetched until it is shown again. A field a
+  // client-side operation reads (sort, filter, grouping, an aggregate) stays
+  // selected while that operation needs it, though the column is not shown.
+  const shownKey = visibleColumnsProp?.join('\u0000');
+  const localFields =
+    shownKey === undefined
+      ? []
+      : localOperationFields({
+          sort: clientSortConfig.enabled ? sort : [],
+          filters: clientFilterConfig.enabled ? debouncedFilters : {},
+          compound: clientFilterConfig.enabled ? compoundFilter : null,
+          groupBy: groupByConfig,
+          aggregates: aggregateConfigs,
+        });
+  // `null`: an operation reads whole rows, so every column stays selected.
+  const localKey = localFields && localFields.join('\u0000');
+  const { selectedColumns, hiddenEntries } = useMemo(() => {
+    const none: readonly SelectionEntry[] = [];
+    if (shownKey === undefined || localKey === null) {
+      return { selectedColumns: columns, hiddenEntries: none };
+    }
+    const local = localKey === '' ? [] : localKey.split('\u0000');
+    const kept = new Set([
+      ...(shownKey === '' ? [] : shownKey.split('\u0000')),
+      ...local,
+    ]);
+    return {
+      selectedColumns: columns.filter((c) => kept.has(c.field)),
+      // A field can also come from another column's `selection` (the
+      // `client_id` an FK label block reads): keep the entries supplying it.
+      hiddenEntries: columns
+        .filter((c) => !c.computed && !kept.has(c.field))
+        .flatMap((c) => c.selection ?? [])
+        .filter((entry) => local.some((field) => suppliesField(entry, field))),
+    };
+  }, [columns, shownKey, localKey]);
+  const columnFields = useMemo<readonly SelectionEntry[]>(() => {
     // A column with its own `selection` (an FK label block, a multi-join
     // preview) is read through it; its `field` is the path the cell reads.
     const own: readonly SelectionEntry[] =
       fieldsProp ??
-      columns.filter((c) => !c.computed && !c.selection).map((c) => c.field);
-    const selected = columns.flatMap((c) =>
-      c.computed ? [] : (c.selection ?? []),
-    );
-    const base: readonly SelectionEntry[] =
-      selected.length === 0 ? own : [...own, ...selected];
+      selectedColumns
+        .filter((c) => !c.computed && !c.selection)
+        .map((c) => c.field);
+    const selected = [
+      ...selectedColumns.flatMap((c) =>
+        c.computed ? [] : (c.selection ?? []),
+      ),
+      ...hiddenEntries,
+    ];
+    return selected.length === 0 ? own : [...own, ...selected];
+  }, [fieldsProp, selectedColumns, hiddenEntries]);
+  const fields = useMemo(() => {
+    const base = columnFields;
     if (explicitKeyColumns === '') return base;
     const missing = explicitKeyColumns
       .split('\u0000')
       .filter((k) => !base.includes(k));
     return missing.length === 0 ? base : [...base, ...missing];
-  }, [fieldsProp, columns, explicitKeyColumns]);
+  }, [columnFields, explicitKeyColumns]);
 
   // A sort restored from the URL, storage or `defaultSort` may name a dotted
   // field the server cannot sort by (or not yet known to): hold it back
@@ -304,6 +353,7 @@ export function useBifrostTable<T = Record<string, unknown>>(
     table,
     drill,
     query: pageQuery,
+    columnFields,
     keepPreviousRows,
     bifrostOptions,
   });
@@ -384,6 +434,8 @@ export function useBifrostTable<T = Record<string, unknown>>(
       data: dataAsRecords,
       localStorageConfig,
       config: columnManagementConfig,
+      controlledVisible: visibleColumnsProp,
+      onVisibleColumnsChange,
     });
 
   // The client-side half of the list's query, applied to fetched rows too.
@@ -537,4 +589,65 @@ export function useBifrostTable<T = Record<string, unknown>>(
     error: queryResult.error,
     refetch: queryResult.refetch,
   };
+}
+
+/**
+ * The fields the table's client-side operations read from each row: the
+ * sort keys, every field a filter or compound filter names, the group field
+ * and its aggregates, and the table's aggregates. Sorted, for a stable key.
+ * `null` when a custom reducer with no `field` reads whole rows.
+ */
+function localOperationFields({
+  sort,
+  filters,
+  compound,
+  groupBy,
+  aggregates,
+}: {
+  sort: readonly { field: string }[];
+  filters: TableFilter;
+  compound: CompoundFilter | null;
+  groupBy: GroupByConfig | undefined;
+  aggregates: Record<string, AggregateConfig> | undefined;
+}): string[] | null {
+  const fields = new Set<string>();
+  let wholeRows = false;
+  for (const entry of sort) fields.add(entry.field);
+  const walk = (filter: TableFilter | CompoundFilter) => {
+    for (const [key, value] of Object.entries(filter)) {
+      if ((key === '_and' || key === '_or') && Array.isArray(value)) {
+        for (const child of value) walk(child as TableFilter | CompoundFilter);
+      } else {
+        fields.add(key);
+      }
+    }
+  };
+  walk(filters);
+  if (compound) walk(compound);
+  const addAggregates = (configs: Record<string, AggregateConfig>) => {
+    for (const config of Object.values(configs)) {
+      // The built-in count is the number of rows; it reads no field.
+      if (config.fn === 'count') continue;
+      if (config.field) fields.add(config.field);
+      else if (typeof config.fn === 'function') wholeRows = true;
+    }
+  };
+  if (groupBy) {
+    fields.add(groupBy.field);
+    addAggregates(groupBy.aggregates);
+  }
+  if (aggregates) addAggregates(aggregates);
+  return wholeRows ? null : [...fields].sort();
+}
+
+/** Whether a selection entry puts `path` (or fields under it) on the row. */
+function suppliesField(entry: SelectionEntry, path: string): boolean {
+  if (typeof entry === 'string') {
+    return entry === path || entry.startsWith(`${path}.`);
+  }
+  const key = entry.alias ?? entry.name;
+  if (path === key) return true;
+  if (!path.startsWith(`${key}.`)) return false;
+  const rest = path.slice(key.length + 1);
+  return (entry.fields ?? []).some((child) => suppliesField(child, rest));
 }

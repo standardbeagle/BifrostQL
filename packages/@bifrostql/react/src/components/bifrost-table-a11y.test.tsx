@@ -158,6 +158,72 @@ describe('column headers', () => {
     );
     expect(screen.getByRole('columnheader')).toHaveAccessibleName('notes');
   });
+
+  it('names an empty-header column by its headerLabel, hidden, and draws a nonempty header', () => {
+    render(
+      <table>
+        <TableHeader
+          columns={[
+            {
+              field: 'project_budget_status.percent_used',
+              header: '',
+              headerLabel: 'Budget used',
+            },
+            { field: 'grant_count', header: '' },
+            { field: 'name', header: 'Name', headerLabel: 'Person' },
+          ]}
+        />
+      </table>,
+    );
+    const [budget, grants, name] = screen.getAllByRole('columnheader');
+
+    expect(budget).toHaveAccessibleName('Budget used');
+    expect(budget).not.toHaveTextContent('project_budget_status');
+    // Named but not drawn: the label sits in the visually hidden span.
+    const hidden = within(budget).getByText('Budget used');
+    expect(hidden).toHaveStyle({ position: 'absolute', overflow: 'hidden' });
+
+    expect(grants).toHaveAccessibleName('grant_count');
+
+    expect(name).toHaveAccessibleName('Name');
+    expect(name).toHaveTextContent(/^Name$/);
+    expect(within(name).getByText('Name')).not.toHaveStyle({
+      position: 'absolute',
+    });
+  });
+
+  it('names a BifrostTable column by its headerLabel and lists it so in ColumnSelector', async () => {
+    serve();
+    renderTable({
+      columns: [
+        { field: 'name', header: 'Name' },
+        { field: 'email', header: '', headerLabel: 'Email address' },
+      ],
+    });
+    await loaded();
+    expect(
+      screen.getByRole('columnheader', { name: 'Email address' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('columnheader', { name: 'email' }),
+    ).not.toBeInTheDocument();
+
+    const selector = within(
+      render(
+        <ColumnSelector
+          columns={[
+            { field: 'email', header: '', headerLabel: 'Email address' },
+          ]}
+          visibleFields={new Set(['email'])}
+          onToggle={vi.fn()}
+        />,
+      ).container,
+    );
+    fireEvent.click(selector.getByRole('button', { name: 'Columns' }));
+    expect(
+      selector.getByRole('checkbox', { name: 'Email address' }),
+    ).toBeChecked();
+  });
 });
 
 describe('row selection', () => {

@@ -80,7 +80,15 @@ Anything else answers **401** with one constant message, `This request is not pe
 
 No tenant filter, auto-filter or policy applies to a link read: the caller has no tenant, claims or roles. That is why model load refuses `link-read` on an object that carries `tenant-filter` or `auto-filter`, and on a column that is not a string. Every other row filter still applies, and the request's own module arguments (`_includeDeleted`, `_onlyDeleted`) are ignored: a `soft-delete` object's deleted rows read nothing through their link, and neither does a row your own filter transformer hides (a transformer that needs the caller's identity refuses the read). The view decides what the link shows.
 
-A **signed-in** caller (including one whose identity projects to an empty context) reads a `link-read` object only through the object's policy lines (see [Authorization Policies](/BifrostQL/guides/authorization/)). An object with none is refused to every signed-in caller, so staff do not read every client's link rows through it by accident. Read the underlying tables instead.
+A **signed-in** caller (including one whose identity projects to an empty context) reads a `link-read` object only through a `policy-actions` line of the object's own that lists `read` (see [Authorization Policies](/BifrostQL/guides/authorization/)), and then only with a grant that line names. An object with no policy lines, or with lines that list no actions (column denies only), is refused to every signed-in caller with `ACCESS_DENIED`, so staff do not read every client's link rows through it by accident. Read the underlying tables instead.
+
+That refusal holds for the `policy-admin-role` too, and under `:root { policy-default: deny }`: a link object never takes the empty-actions admin bypass that other tables keep, because its rows are every account's links. It holds on writes as well, and on every surface that asks the policy (GraphQL reads, aggregates, `_fileDownload`, history, the schema listings), whatever filter modules a profile composes. To let staff read a link view, open it to them by name:
+
+```
+main.invoice_link { link-read: token; policy-actions: read[support] }
+```
+
+The admin role then reads it as well, since the admin bypass covers a listed action's grants.
 
 ## How the value is matched
 

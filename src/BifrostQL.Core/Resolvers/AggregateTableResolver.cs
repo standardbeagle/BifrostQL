@@ -58,6 +58,9 @@ namespace BifrostQL.Core.Resolvers
                 GraphQlName = _table.GraphQlName,
                 FieldName = AggregateSurface.AggregateFieldName(_table),
                 Alias = context.FieldAst.Alias?.Name?.StringValue,
+                // The shape every transformer sees: a link read (LinkRead.TryScope) refuses an
+                // aggregate, which a Standard read would let through to a link caller.
+                QueryType = QueryType.Aggregate,
                 Filter = filter,
                 GroupedAggregate = grouped,
                 // Paging arguments for the GROUP window. They are clamped to the

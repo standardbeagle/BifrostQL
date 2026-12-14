@@ -176,6 +176,103 @@ public sealed class LinkReadHttpTests : IAsyncLifetime
         Rows(ownJson, "invoices").Select(r => r.GetProperty("number").GetString()).Should().Equal("INV-1", "INV-3");
     }
 
+    // X-26: a signed-in caller holding the admin role read every account's link rows: with no
+    // read line of the object's own, the empty-actions admin bypass let it through, and
+    // `policy-default: deny` gives every such object an empty-actions policy. Only the link
+    // caller, by its token, reads a link object its own lines do not open.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SignedInAdmin_ReadsNothingFromTheView_WithOrWithoutDenyByDefault(bool denyByDefault)
+    {
+        var root = new List<string> { ":root { policy-admin-role: admin }" };
+        if (denyByDefault)
+            root.Add(":root { policy-default: deny }");
+        await using var app = await StartAsync(_dbPath, _bucketDir, _spaDir, _logs, linkOptions: null, root);
+        var client = app.GetTestClient();
+
+        foreach (var tenant in new[] { "acme", "globex" })
+        {
+            var admin = BearerToken(tenant, role: "admin");
+            foreach (var query in new[]
+            {
+                $$"""{ invoice_link(filter: { token: { _eq: "{{Token}}" } }) { data { number } } }""",
+                "{ invoice_link { data { number } } }",
+                "{ invoice_link_files { data { id note } } }",
+            })
+            {
+                using var view = await PostAsync(query, bearer: admin, client: client);
+                var body = await view.Content.ReadAsStringAsync();
+                body.Should().NotContain("INV-", $"{tenant}'s admin reads no row: {query}").And.NotContain("acme only");
+                var json = JsonDocument.Parse(body).RootElement;
+                json.TryGetProperty("errors", out var errors).Should().BeTrue(body);
+                errors[0].GetProperty("message").GetString().Should().Be("Access denied by authorization policy.");
+                errors[0].GetProperty("extensions").GetProperty("code").GetString().Should().Be("ACCESS_DENIED", body);
+            }
+
+            using var download = await PostAsync(FileDownload("""recordId: "10" """), bearer: admin, client: client);
+            (await download.Content.ReadAsStringAsync()).Should().NotContain("a.pdf", "nor a file through the view");
+        }
+
+        // Control: the admin bypass still holds on an ordinary table, and the tenant filter scopes it.
+        using var own = await PostAsync("{ invoices { data { number } } }", bearer: BearerToken("acme", role: "admin"), client: client);
+        var ownJson = await JsonAsync(own);
+        ownJson.TryGetProperty("errors", out _).Should().BeFalse(ownJson.ToString());
+        Rows(ownJson, "invoices").Select(r => r.GetProperty("number").GetString()).Should().Equal("INV-1", "INV-3");
+
+        // And the link caller with a valid token still reads its one row.
+        using var link = await PostAsync($$"""{ invoice_link(filter: { token: { _eq: "{{Token}}" } }) { data { number } } }""", client: client);
+        link.StatusCode.Should().Be(HttpStatusCode.OK, await link.Content.ReadAsStringAsync());
+        Rows(await JsonAsync(link), "invoice_link").Select(r => r.GetProperty("number").GetString()).Should().Equal("INV-1");
+    }
+
+    [Fact]
+    public async Task SignedInCaller_ReadsTheView_OnlyThroughAReadLineOfItsOwn()
+    {
+        var root = new[]
+        {
+            ":root { policy-admin-role: admin }",
+            ":root { policy-default: deny }",
+            "main.invoice_link { policy-actions: read[support] }",
+        };
+        await using var app = await StartAsync(_dbPath, _bucketDir, _spaDir, _logs, linkOptions: null, root);
+        var client = app.GetTestClient();
+        const string query = "{ invoice_link { data { number } } }";
+
+        foreach (var role in new[] { "support", "admin" })
+        {
+            using var opened = await PostAsync(query, bearer: BearerToken("acme", role), client: client);
+            var json = await JsonAsync(opened);
+            json.TryGetProperty("errors", out _).Should().BeFalse(json.ToString());
+            Rows(json, "invoice_link").Select(r => r.GetProperty("number").GetString()).Should().Contain("INV-1", role);
+        }
+
+        using var member = await PostAsync(query, bearer: BearerToken("acme", "member"), client: client);
+        var memberJson = await JsonAsync(member);
+        memberJson.TryGetProperty("errors", out var errors).Should().BeTrue(memberJson.ToString());
+        errors[0].GetProperty("message").GetString().Should().Be("Access denied by authorization policy.");
+    }
+
+    // With auth off every caller is a (non-strict) link caller, so the login gate's root-field
+    // rule does not run and the read funnel is what refuses an aggregate or a pivot of a link
+    // object. Both built their query as a Standard read, so LinkRead.TryScope scoped them by the
+    // token and ran them, without the exact re-check: a case variant of the token counted the row.
+    [Theory]
+    [InlineData("aggregate", "invoice_linkAggregate(filter: { token: { _eq: \"TOK\" } }) { _count }")]
+    [InlineData("pivot", "invoice_linkPivot(rowKeys: [deleted_at], pivotColumn: number, valueColumn: id, aggregate: count, filter: { token: { _eq: \"TOK\" } })")]
+    public async Task AuthOff_LinkCaller_IsRefusedAnAggregateOrPivotOfALinkObject(string because, string field)
+    {
+        await using var app = await StartAsync(_dbPath, _bucketDir, _spaDir, _logs, linkOptions: null, disableAuth: true);
+        var variant = Token.ToUpperInvariant();
+
+        using var reply = await PostAsync("{ " + field.Replace("TOK", variant) + " }", client: app.GetTestClient());
+        var body = await reply.Content.ReadAsStringAsync();
+
+        var json = JsonDocument.Parse(body).RootElement;
+        json.TryGetProperty("errors", out var errors).Should().BeTrue($"{because}: {body}");
+        errors[0].GetProperty("message").GetString().Should().Be(LinkRead.RefusedMessage, body);
+    }
+
     [Fact]
     public async Task Anonymous_MayHoldUpToFourLookups()
     {
@@ -353,7 +450,7 @@ public sealed class LinkReadHttpTests : IAsyncLifetime
     // ---- plumbing ----------------------------------------------------------------------------
 
     private static async Task<WebApplication> StartAsync(string dbPath, string bucketDir, string spaDir, LogCapture logs,
-        BifrostLinkOptions? linkOptions)
+        BifrostLinkOptions? linkOptions, IEnumerable<string>? moreMetadata = null, bool disableAuth = false)
     {
         DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
         var metadata = new[]
@@ -363,10 +460,10 @@ public sealed class LinkReadHttpTests : IAsyncLifetime
             "main.invoice_link { link-read: token; soft-delete: deleted_at }",
             "main.invoice_link_files { link-read: token; soft-delete: deleted_at }",
             $"main.invoice_link_files.attachment {{ storage: `provider:local;bucket:{bucketDir}` }}",
-        };
+        }.Concat(moreMetadata ?? Array.Empty<string>()).ToArray();
         var values = new Dictionary<string, string?>
         {
-            ["Bifrost:DisableAuth"] = "false",
+            ["Bifrost:DisableAuth"] = disableAuth ? "true" : "false",
             ["Bifrost:Path"] = "/graphql",
             ["Bifrost:Playground"] = "/graphiql",
             ["JwtSettings:Bearer:Issuer"] = Issuer,
@@ -397,12 +494,14 @@ public sealed class LinkReadHttpTests : IAsyncLifetime
         return app;
     }
 
-    private static string BearerToken(string tenant)
+    private static string BearerToken(string tenant, string? role = null)
         => new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
             Issuer = Issuer,
             Audience = Audience,
-            Claims = new Dictionary<string, object> { ["sub"] = $"user-{tenant}", ["bifrost:tenant"] = tenant },
+            Claims = role is null
+                ? new Dictionary<string, object> { ["sub"] = $"user-{tenant}", ["bifrost:tenant"] = tenant }
+                : new Dictionary<string, object> { ["sub"] = $"user-{tenant}", ["bifrost:tenant"] = tenant, ["role"] = role },
             Expires = DateTime.UtcNow.AddMinutes(5),
             SigningCredentials = new SigningCredentials(
                 new SymmetricSecurityKey(Encoding.UTF8.GetBytes(SigningKey)), SecurityAlgorithms.HmacSha256),

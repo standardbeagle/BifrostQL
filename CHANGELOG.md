@@ -14,7 +14,7 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
-| v0.4.51 | 2026-12-14 | pending |
+| v0.4.51 | 2026-12-14 | 0.4.1022 |
 | v0.4.50 | 2026-12-12 | 0.4.1000 (v0.4.48 and v0.4.49's publishes failed) |
 | v0.4.49 | 2026-12-12 | not published (build tests failed) |
 | v0.4.48 | 2026-12-12 | not published (release tests failed) |
@@ -69,7 +69,7 @@ On `main` after v0.4.51; not yet on NuGet.
 
 ## 0.4.51 — 2026-12-14 (create a row with its file, insert-only scope, column visibility)
 
-Tag `v0.4.51` · NuGet pending.
+Tag `v0.4.51` · NuGet `0.4.1022`.
 
 ### Added
 

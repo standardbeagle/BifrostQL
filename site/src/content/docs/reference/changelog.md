@@ -32,7 +32,7 @@ On `main` after v0.4.51; not yet on NuGet.
 
 ## 0.4.51 — 2026-12-14 (create a row with its file, insert-only scope, column visibility)
 
-Tag `v0.4.51` · NuGet pending.
+Tag `v0.4.51` · NuGet `0.4.1022`.
 
 ### Added
 

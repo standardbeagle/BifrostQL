@@ -138,8 +138,8 @@ public sealed class InsertWithFilesTests
                     .Single()["n"]!, CultureInfo.InvariantCulture);
             else
             {
-                // SQLite allows one writer: this fails at once while another transaction holds it.
-                await host.ExecAsync("PRAGMA busy_timeout = 0; UPDATE invoices SET number = 'A-2' WHERE id = 1;", timeoutSeconds: 1);
+                // SQLite allows one writer: this fails after a second while another transaction holds it.
+                await host.ExecAsync("UPDATE invoices SET number = 'A-2' WHERE id = 1;", timeoutSeconds: 1);
                 open = 0;
             }
         };

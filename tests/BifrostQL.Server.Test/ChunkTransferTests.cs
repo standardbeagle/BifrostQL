@@ -145,10 +145,19 @@ namespace BifrostQL.Server.Test
             var sender = new ChunkSender(chunkThreshold: 100, ackWindow: 2);
             var client = new ScriptedClient();
 
-            await RunAsync(sender, Result(5, 1000), client); // ~11 chunks
+            var transfer = sender.StartTransfer(sender.SplitIntoChunks(Result(5, 1000)), client.SendAsync); // ~11 chunks
 
+            // Nothing answers yet and every send completes at once, so this returns where the
+            // transfer first waits: at the full window, whatever the machine's load.
+            var running = transfer.RunAsync(CancellationToken.None);
+            client.Sent.Should().HaveCount(2, "the transfer pauses once the window of 2 is unacknowledged");
+
+            var answering = client.AnswerAsync(transfer, CancellationToken.None);
+            await running;
+            client.Done();
+            await answering;
             client.Sent.Should().HaveCountGreaterThan(2);
-            client.MaxInFlightSeen.Should().Be(2, "the transfer pauses once the window of 2 is unacknowledged");
+            client.MaxInFlightSeen.Should().Be(2, "an ack makes room for one more chunk, never two");
         }
 
         [Fact]

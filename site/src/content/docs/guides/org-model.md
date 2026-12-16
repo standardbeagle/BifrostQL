@@ -189,7 +189,7 @@ When an update or delete targets a primary key in another tenant, the statement 
 
 ### Cross-tenant foreign keys
 
-`TenantForeignKeyMutationTransformer` checks every database foreign key on an `INSERT` or `UPDATE` whose parent table declares `tenant-filter`. Inside the write's transaction (holding the dialect's update lock on the parent row), it verifies that the referenced parent exists and belongs to the caller's tenant.
+`TenantForeignKeyMutationTransformer` checks every database foreign key on an `INSERT` or `UPDATE` whose parent table declares `tenant-filter`. Inside the write's transaction, holding a lock that keeps the parent from being deleted or moved to another tenant until the write commits (PostgreSQL `FOR KEY SHARE` when the parent's tenant column is its key, else `FOR SHARE`; MySQL `FOR SHARE`; SQL Server `UPDLOCK`), and taking parents in one order (table, then key), it verifies that the referenced parent exists and belongs to the caller's tenant.
 
 In this schema, `organization_memberships.user_id`, `invitations.invited_by_user_id`, and `audit_log.actor_user_id` reference `app_users(user_id)`. Because `app_users` carries `tenant-filter: tenant_id`, inserting or updating a row that points at another tenant's `user_id` is refused with `extensions.code: "ACCESS_DENIED"` and message `"A referenced row is not available."`—the same constant message used when the parent row does not exist. Foreign keys to unscoped parent tables (such as `roles`) and `NULL` foreign-key values are not checked.
 

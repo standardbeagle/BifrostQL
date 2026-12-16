@@ -19,10 +19,20 @@ namespace BifrostQL.Core.Modules;
 /// the caller's tenant.</para>
 ///
 /// <para>The probe runs on the write's own connection and transaction
-/// (<see cref="MutationTransformContext.LoadRowForUpdateAsync"/>), takes the dialect's
-/// update lock so the parent's tenancy cannot change before the write commits, and sees
-/// parents inserted earlier in the same transaction (a tree-sync child of a freshly
-/// inserted parent). A parent without <c>tenant-filter</c> (shared lookup data) is not
+/// (<see cref="MutationTransformContext.LoadReferencedRowAsync"/>) and sees parents inserted
+/// earlier in the same transaction (a tree-sync child of a freshly inserted parent). It takes
+/// the dialect's reference lock, the weakest that keeps the check sound: the parent can be
+/// neither deleted nor moved to another tenant before the write commits, but other writes
+/// that reference the same parent are not blocked. On PostgreSQL that is <c>FOR KEY SHARE</c>
+/// when the parent's tenant column is part of its primary key (a tenant table keyed by its
+/// own id: changing it is a key change) and <c>FOR SHARE</c> otherwise; MySQL takes
+/// <c>FOR SHARE</c>; SQL Server keeps <c>UPDLOCK</c>; SQLite serializes writers. An exclusive
+/// lock here made every write of a tenant queue on the tenant's one row, and made two writes
+/// that reference the same two parents in opposite orders deadlock. A write's parents are
+/// therefore also locked in one order, by table and then by key, whatever order the table
+/// declares its foreign keys in, so no two writes can wait on each other in a cycle.</para>
+///
+/// <para>A parent without <c>tenant-filter</c> (shared lookup data) is not
 /// checked. There is no admin bypass — <see cref="TenantMutationTransformer"/> has none
 /// either, and a missing or null tenant claim fails closed through the same resolution
 /// it uses.</para>
@@ -71,21 +81,86 @@ public sealed class TenantForeignKeyMutationTransformer : IMutationTransformer, 
         Dictionary<string, object?> data,
         MutationTransformContext context)
     {
+        // First every reference the write makes, without locking a parent; then the parents,
+        // locked in one order (ParentProbe.Order), so two writes never take them in opposite
+        // orders.
+        var probes = new List<ParentProbe>();
         foreach (var link in table.SingleLinks.Values)
         {
             if (!IsTenantScopedForeignKey(link))
                 continue;
-            if (!await ReferenceAllowedAsync(table, link, mutationType, data, context))
+            var (allowed, parentKey) = await ResolveReferenceAsync(table, link, mutationType, data, context);
+            if (!allowed)
+                return Refused(mutationType, data);
+            if (parentKey is not null)
+                probes.Add(new ParentProbe(link.ParentTable, parentKey));
+        }
+        probes.Sort(ParentProbe.Order);
+        foreach (var probe in probes)
+        {
+            if (!await ParentIsCallersAsync(probe, context))
                 return Refused(mutationType, data);
         }
         return new MutationTransformResult { MutationType = mutationType, Data = data };
+    }
+
+    /// <summary>A parent row a write references, by its key (database column names).</summary>
+    private sealed record ParentProbe(IDbTable Parent, IReadOnlyDictionary<string, object?> Key)
+    {
+        /// <summary>
+        /// The one lock order: schema, then table, then each key column's value as invariant text,
+        /// in key-column order. Any total order works, as long as every write uses the same one.
+        /// </summary>
+        public static int Order(ParentProbe a, ParentProbe b)
+        {
+            var bySchema = string.CompareOrdinal(a.Parent.TableSchema, b.Parent.TableSchema);
+            if (bySchema != 0)
+                return bySchema;
+            var byTable = string.CompareOrdinal(a.Parent.DbName, b.Parent.DbName);
+            if (byTable != 0)
+                return byTable;
+            foreach (var column in a.Key.Keys.Order(StringComparer.OrdinalIgnoreCase))
+            {
+                var byValue = string.CompareOrdinal(KeyText(a.Key, column), KeyText(b.Key, column));
+                if (byValue != 0)
+                    return byValue;
+            }
+            return 0;
+        }
+
+        private static string KeyText(IReadOnlyDictionary<string, object?> key, string column)
+            => key.TryGetValue(column, out var value)
+                ? Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) ?? ""
+                : "";
+    }
+
+    /// <summary>
+    /// Whether the parent row exists and carries the caller's tenant, read under the dialect's
+    /// reference lock (see the class remarks).
+    /// </summary>
+    private static async ValueTask<bool> ParentIsCallersAsync(ParentProbe probe, MutationTransformContext context)
+    {
+        var parent = probe.Parent;
+        var tenantColumn = parent.GetMetadataValue(MetadataKeys.Security.TenantFilter)!;
+        var tenantId = TenantMutationTransformer.ResolveTenantId(parent, context);
+        var tenantIsKey = parent.KeyColumns.Any(column =>
+            string.Equals(column.ColumnName, tenantColumn, StringComparison.OrdinalIgnoreCase));
+        var row = await context.LoadReferencedRowAsync(parent, new[] { tenantColumn }, probe.Key, keyColumnsOnly: tenantIsKey);
+        return row is not null
+               && row.TryGetValue(tenantColumn, out var storedTenant)
+               && TenantMutationTransformer.TenantValueMatches(storedTenant, tenantId);
     }
 
     private static bool IsTenantScopedForeignKey(TableLinkDto link)
         => link.RelationshipKind == TableLinkRelationshipKind.ForeignKey
            && !string.IsNullOrWhiteSpace(link.ParentTable.GetMetadataValue(MetadataKeys.Security.TenantFilter));
 
-    private static async ValueTask<bool> ReferenceAllowedAsync(
+    /// <summary>
+    /// The parent key <paramref name="link"/> makes the write reference. <c>Allowed = false</c>
+    /// refuses the write outright; a null key with <c>Allowed = true</c> means the write
+    /// references nothing through this link (a NULL member, or the link is not touched).
+    /// </summary>
+    private static async ValueTask<(bool Allowed, Dictionary<string, object?>? ParentKey)> ResolveReferenceAsync(
         IDbTable table, TableLinkDto link, MutationType mutationType, Dictionary<string, object?> data, MutationTransformContext context)
     {
         var childColumns = link.ChildIds;
@@ -93,7 +168,7 @@ public sealed class TenantForeignKeyMutationTransformer : IMutationTransformer, 
         // A link whose column lists do not pair up cannot be checked; refusing beats
         // guessing which parent column a child column means.
         if (childColumns.Count == 0 || childColumns.Count != parentColumns.Count)
-            return false;
+            return (false, null);
 
         var parentKey = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
         var supplied = 0;
@@ -122,23 +197,23 @@ public sealed class TenantForeignKeyMutationTransformer : IMutationTransformer, 
 
         // The row sets a NULL into this link, so it references nothing (MATCH SIMPLE).
         if (anyNull)
-            return true;
+            return (true, null);
         // Insert: a reference made of database defaults names a parent the client never
         // chose and this check cannot read; refuse it rather than trust the default.
         if (anyDatabaseSupplied)
-            return false;
+            return (false, null);
         // The write does not touch this link.
         if (supplied == 0)
-            return true;
+            return (true, null);
         if (supplied < childColumns.Count)
         {
             // Update: the unsupplied columns keep their stored values. Read them and check
             // the reference the write actually produces.
             var stored = await LoadStoredLinkAsync(table, link, data, context);
             if (stored is null)
-                return false;
+                return (false, null);
             if (!stored.Value.Found)
-                return true;
+                return (true, null);
             for (var i = 0; i < childColumns.Count; i++)
             {
                 if (data.ContainsKey(childColumns[i].ColumnName))
@@ -146,23 +221,17 @@ public sealed class TenantForeignKeyMutationTransformer : IMutationTransformer, 
                 var value = stored.Value.Row!.TryGetValue(childColumns[i].ColumnName, out var v) ? v : null;
                 // A stored NULL member: the merged row references nothing (MATCH SIMPLE).
                 if (value is null || value == DBNull.Value)
-                    return true;
+                    return (true, null);
                 parentKey[parentColumns[i].ColumnName] = value;
             }
         }
-
-        var parent = link.ParentTable;
-        var tenantColumn = parent.GetMetadataValue(MetadataKeys.Security.TenantFilter)!;
-        var tenantId = TenantMutationTransformer.ResolveTenantId(parent, context);
-        var row = await context.LoadRowForUpdateAsync(parent, new[] { tenantColumn }, parentKey);
-        return row is not null
-               && row.TryGetValue(tenantColumn, out var storedTenant)
-               && TenantMutationTransformer.TenantValueMatches(storedTenant, tenantId);
+        return (true, parentKey);
     }
 
     /// <summary>
     /// The target row's stored link columns, read by the update's key in the write's
-    /// transaction under the update lock. Null when the update carries no full key (nothing
+    /// transaction under the update lock (it is the row the update itself changes, so this takes
+    /// no lock the update would not). Null when the update carries no full key (nothing
     /// to read, so the caller refuses); <c>Found = false</c> when no row of the caller's
     /// scope matches, which the update itself answers.
     /// </summary>

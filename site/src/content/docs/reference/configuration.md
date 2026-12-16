@@ -81,6 +81,7 @@ This page covers the core `appsettings.json` keys and the metadata rule syntax. 
 | `Cdc:Postmark:From` | string | none | Sender address for Postmark emails (a confirmed sender signature) |
 | `Cdc:Postmark:AggregatePrefix` | string | `email.` | Outbox `aggregate` prefix routed to Postmark; the rest of the aggregate is the template alias. Other rows go to the NATS or webhook sink |
 | `Cdc:Postmark:MessageStream` | string | Postmark default | Message stream used when the row's payload names none |
+| `Cdc:Postmark:BaseAddress` | string | `https://api.postmarkapp.com/` | Postmark API base address; point it at a local stand-in for tests. Absolute `https`, or `http` to a loopback host only (startup fails otherwise) |
 | `Cdc:Http:ResultFunction` | string | none | `schema.function` called with `(payload jsonb, status int, headers jsonb, body text)` for every final outcome; turns on the HTTP connector sink for outbox rows whose `aggregate` starts with `Cdc:Http:AggregatePrefix`. See [HTTP connector sink](/BifrostQL/guides/cdc-events/#http-connector-sink) |
 | `Cdc:Http:AggregatePrefix` | string | `http.` | Outbox `aggregate` prefix sent as HTTP requests |
 | `Cdc:Http:TimeoutSeconds` | int | `30` | Per-request timeout, 1 to 300 |

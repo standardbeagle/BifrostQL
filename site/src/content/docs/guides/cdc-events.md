@@ -434,9 +434,10 @@ Add a `Cdc:Postmark` section to send outbox rows as Postmark template emails:
 | `Cdc:Postmark:From` | yes | none | Sender address; must be a confirmed Postmark sender signature. |
 | `Cdc:Postmark:AggregatePrefix` | no | `email.` | Rows whose `aggregate` starts with this prefix (case-sensitive) go to Postmark. A blank value fails startup. |
 | `Cdc:Postmark:MessageStream` | no | Postmark's default stream | Message stream used when the payload names none. |
+| `Cdc:Postmark:BaseAddress` | no | `https://api.postmarkapp.com/` | API base address the sink posts to. Set it to a local Postmark stand-in in tests. Must be absolute `https`, or `http` to a loopback host (`localhost`, `127.0.0.0/8`, `::1`); anything else fails startup, because the token travels in a header. |
 
-If the section is present but `ServerToken` or `From` is missing, the host fails to start
-with an error naming the missing key. Keep the token out of `appsettings.json` in production:
+If the section is present but `ServerToken` or `From` is missing, or `BaseAddress` is not
+accepted, the host fails to start with an error naming the key. Keep the token out of `appsettings.json` in production:
 use an environment variable (`Cdc__Postmark__ServerToken`) or a secret store.
 
 Write an email by inserting an outbox row. SQL, a trigger or a `pg_cron` job can write it; the
@@ -450,7 +451,8 @@ VALUES ('email.invitation', 'insert',
           "TemplateModel": {"name": "Ada", "link": "https://app.example.com/i/8f2c"}}');
 ```
 
-The sink sends `POST https://api.postmarkapp.com/email/withTemplate` with this body:
+The sink sends `POST https://api.postmarkapp.com/email/withTemplate` (or `email/withTemplate`
+under `Cdc:Postmark:BaseAddress`) with this body:
 
 | Body field | Source |
 |---|---|
@@ -491,6 +493,11 @@ How each response is handled:
 | A payload with no `To`, a non-text `To`, `Cc`, `Bcc` or `ReplyTo`, or an aggregate with nothing after the prefix | Dead-lettered at once, without calling Postmark. |
 | `Attachments` that is not an array of objects with a text `Name`, `Content` and `ContentType`, a `Content` that is not padded base64, or attachments over 10 MB (decoded) in total | Dead-lettered at once, without calling Postmark. |
 | 401, any other 422 code (unconfirmed sender, pending account, unknown stream), 429, 5xx, a timeout (30 seconds) or a network fault | Transient: the dispatcher backs off and retries, and dead-letters after 5 attempts. |
+
+To exercise this path in tests without sending real email, run a Postmark stand-in that
+answers `POST /email/withTemplate` on a loopback port and point the sink at it, for example
+with the environment variable `Cdc__Postmark__BaseAddress=http://127.0.0.1:8025/`. The token
+can be any non-blank value the stand-in accepts.
 
 After you fix the cause (create the template, confirm the sender), replay a dead-lettered row as
 described in [Diagnosing and replaying failed deliveries](#diagnosing-and-replaying-failed-deliveries).

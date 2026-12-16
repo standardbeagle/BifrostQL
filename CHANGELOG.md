@@ -64,6 +64,10 @@ apply each breaking or behaviour-change step on the way.
 
 On `main` after v0.4.53; not yet on NuGet.
 
+### Added
+
+- **Postmark email sink: `Cdc:Postmark:BaseAddress`.** The sink posts to `https://api.postmarkapp.com/` unless this key names another base address, so a host's tests can point it at a local Postmark stand-in (for example a mock answering `/email/withTemplate`). The value must be an absolute `https` URI, or an `http` URI whose host is loopback (`localhost`, `127.0.0.0/8`, `::1`): the server token travels in a request header, so plain http to any other host, a relative or non-http URI, or one carrying credentials, a query or a fragment fails host startup with an error naming the key. A path in the value is kept (`http://127.0.0.1:8025/postmark` posts to `/postmark/email/withTemplate`). See [Postmark email sink](https://standardbeagle.github.io/BifrostQL/guides/cdc-events/#postmark-email-sink).
+
 ## 0.4.53 — 2026-12-16 (availability under database faults)
 
 Tag `v0.4.53` · NuGet `0.4.1037`.

@@ -477,4 +477,60 @@ public sealed class OutboxDurabilityTests : IAsyncLifetime
         handler.Searches.Should().Be(0);
         handler.Sends.Should().Be(1);
     }
+
+    private sealed class SlowSink : IEventSink
+    {
+        private int _inFlight;
+        public int MaxInFlight;
+        public readonly List<string> Ids = new();
+
+        public async ValueTask<EventDeliveryResult> DeliverAsync(JsonObject envelope, string idempotencyKey, CancellationToken cancellationToken)
+        {
+            var now = Interlocked.Increment(ref _inFlight);
+            lock (Ids)
+            {
+                MaxInFlight = Math.Max(MaxInFlight, now);
+                Ids.Add(idempotencyKey);
+            }
+            await Task.Delay(TimeSpan.FromMilliseconds(150), cancellationToken);
+            Interlocked.Decrement(ref _inFlight);
+            return EventDeliveryResult.Delivered;
+        }
+    }
+
+    // F6: sends were strictly sequential, so one slow answer delayed every row behind it
+    // (4 rows at 8 s each arrived at 8, 16, 24 and 32 s).
+    [Fact]
+    public async Task Slow_answers_overlap_up_to_the_concurrency_limit()
+    {
+        var ids = new List<long>();
+        for (var i = 0; i < 8; i++)
+            ids.Add(await SeedAsync());
+        var sink = new SlowSink();
+        var delivery = Defaults();
+        delivery.MaxConcurrency.Should().Be(4, "the default is a small bound");
+
+        await OutboxDispatcher.DrainOnceAsync(_model, _factory, sink, logger: null, 100, delivery.MaxAttempts,
+            CancellationToken.None, utcNow: () => Created, retryFor: delivery.RetryFor, maxConcurrency: delivery.MaxConcurrency);
+
+        sink.MaxInFlight.Should().Be(4, "four slow sends run at once, never more");
+        foreach (var id in ids)
+            (await ReadAsync(id)).Dispatched.Should().BeTrue();
+    }
+
+    [Fact]
+    public void MaxConcurrency_is_configurable_and_at_least_one()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [OutboxDeliverySettings.MaxConcurrencyKey] = "1",
+        }).Build();
+        OutboxDeliverySettings.FromConfiguration(config).MaxConcurrency.Should().Be(1);
+
+        var zero = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [OutboxDeliverySettings.MaxConcurrencyKey] = "0",
+        }).Build();
+        ((Action)(() => OutboxDeliverySettings.FromConfiguration(zero))).Should().Throw<InvalidOperationException>();
+    }
 }

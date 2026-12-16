@@ -99,7 +99,7 @@ namespace BifrostQL.Core.Modules.Cdc
             _logger = logger;
             delivery ??= OutboxDeliverySettings.Default;
             _delivery = maxAttempts > 0
-                ? new OutboxDeliverySettings(delivery.RetryFor, maxAttempts, delivery.BaseBackoff, delivery.MaxBackoff)
+                ? new OutboxDeliverySettings(delivery.RetryFor, maxAttempts, delivery.BaseBackoff, delivery.MaxBackoff, delivery.MaxConcurrency)
                 : delivery;
         }
 
@@ -148,7 +148,7 @@ namespace BifrostQL.Core.Modules.Cdc
                             WarnOnceWithoutClaimColumns(model, connFactory.Dialect, outboxName);
                             var outcome = await DrainOnceAsync(model, connFactory, _sink, _logger, BatchSize,
                                 _delivery.MaxAttempts, cancellationToken, utcNow: () => Time.GetUtcNow().UtcDateTime,
-                                retryFor: _delivery.RetryFor);
+                                retryFor: _delivery.RetryFor, maxConcurrency: _delivery.MaxConcurrency);
                             delay = NextDelay(outcome, BatchSize, _jitter, PollInterval, _delivery.BaseBackoff, _delivery.MaxBackoff);
                             idle = outcome.FailedAttempts is null;
                         }
@@ -433,6 +433,10 @@ namespace BifrostQL.Core.Modules.Cdc
         /// pending with its count unchanged, its key waits, and the pass comes back when the sink
         /// is due.</para>
         ///
+        /// <para><b>Concurrency.</b> Up to <paramref name="maxConcurrency"/> keys are delivered at
+        /// once (<c>Cdc:Delivery:MaxConcurrency</c>, default 4), so one slow answer does not hold
+        /// up the rest of the queue. A key's own rows still go one at a time, in id order.</para>
+        ///
         /// <para>A per-row exception from the sink or envelope build is caught, logged, and
         /// treated as a transient failure. No-ops when no outbox is configured.</para>
         /// </summary>
@@ -446,9 +450,26 @@ namespace BifrostQL.Core.Modules.Cdc
             CancellationToken cancellationToken,
             TimeSpan? claimLease = null,
             Func<DateTime>? utcNow = null,
-            TimeSpan? retryFor = null)
+            TimeSpan? retryFor = null,
+            int maxConcurrency = 1)
         {
             var budget = new OutboxDeliverySettings(retryFor ?? TimeSpan.Zero, maxAttempts, BaseBackoff, MaxBackoff);
+            // Guards the pass's shared state (blocked keys, counts) while keys are delivered at once.
+            var sync = new object();
+            // One database write at a time on the pass's connection, which is not thread-safe.
+            using var dbGate = new SemaphoreSlim(1, 1);
+            async Task OnConn(Func<Task> write)
+            {
+                await dbGate.WaitAsync(cancellationToken);
+                try { await write(); }
+                finally { dbGate.Release(); }
+            }
+            async Task<T> OnConnFor<T>(Func<Task<T>> write)
+            {
+                await dbGate.WaitAsync(cancellationToken);
+                try { return await write(); }
+                finally { dbGate.Release(); }
+            }
             var outboxName = model.GetMetadataValue(MetadataKeys.Cdc.OutboxTable);
             if (string.IsNullOrWhiteSpace(outboxName))
                 return DrainOutcome.Idle; // Non-CDC host: read nothing, poll nothing.
@@ -582,8 +603,11 @@ namespace BifrostQL.Core.Modules.Cdc
                 }
 
                 // Phase 2: deliver each key's claimed rows in id order. Rows arrive in id order and
-                // GroupBy keeps that order within a group.
-                foreach (var group in claimed.GroupBy(c => c.Key))
+                // GroupBy keeps that order within a group. Up to maxConcurrency keys are delivered at
+                // once; each key's own rows always go one at a time, so per-key order holds. The
+                // sink calls overlap; every database write goes through onConn, one at a time on
+                // this pass's connection.
+                async Task DeliverKeyAsync(IGrouping<(string Aggregate, string Subject), (Dictionary<string, object?> Row, (string Aggregate, string Subject) Key)> group)
                 {
                     var keyRows = group.Select(c => c.Row).ToList();
                     for (var index = 0; index < keyRows.Count; index++)
@@ -596,10 +620,10 @@ namespace BifrostQL.Core.Modules.Cdc
                         // while earlier rows were delivered may have been taken by another host:
                         // then this key stops here, and the new owner delivers it in order.
                         if (token is not null
-                            && !await RenewClaimAsync(conn, dialect, outbox, id, token, leaseSeconds, cancellationToken))
+                            && !await OnConnFor(() => RenewClaimAsync(conn, dialect, outbox, id, token, leaseSeconds, cancellationToken)))
                         {
-                            blocked.Add(group.Key);
-                            await ReleaseClaimsAsync(conn, dialect, outbox, keyRows.Skip(index + 1), token, cancellationToken);
+                            lock (sync) blocked.Add(group.Key);
+                            await OnConn(() => ReleaseClaimsAsync(conn, dialect, outbox, keyRows.Skip(index + 1), token, cancellationToken));
                             break;
                         }
 
@@ -644,17 +668,25 @@ namespace BifrostQL.Core.Modules.Cdc
                         if (result == EventDeliveryResult.TransientFailure && delivery.NotAttempted)
                         {
                             var wait = delivery.RetryAfter ?? BaseBackoff;
-                            if (soonestDeferral is null || wait < soonestDeferral)
-                                soonestDeferral = wait;
-                            blocked.Add(group.Key);
+                            lock (sync)
+                            {
+                                if (soonestDeferral is null || wait < soonestDeferral)
+                                    soonestDeferral = wait;
+                                blocked.Add(group.Key);
+                            }
                             if (token is not null)
-                                await ReleaseClaimsAsync(conn, dialect, outbox, keyRows.Skip(index), token, cancellationToken);
+                                await OnConn(() => ReleaseClaimsAsync(conn, dialect, outbox, keyRows.Skip(index), token, cancellationToken));
                             break;
                         }
 
-                        if (delivery.RetryAfter is { } retryAfter && result == EventDeliveryResult.TransientFailure
-                            && (longestRetryAfter is null || retryAfter > longestRetryAfter))
-                            longestRetryAfter = retryAfter;
+                        if (delivery.RetryAfter is { } retryAfter && result == EventDeliveryResult.TransientFailure)
+                        {
+                            lock (sync)
+                            {
+                                if (longestRetryAfter is null || retryAfter > longestRetryAfter)
+                                    longestRetryAfter = retryAfter;
+                            }
+                        }
 
                         // An outcome to apply (an HTTP response a SQL function records) commits with
                         // the row's stamp, once the outcome is final. A failing step rolls both back
@@ -662,14 +694,14 @@ namespace BifrostQL.Core.Modules.Cdc
                         var final = result != EventDeliveryResult.TransientFailure || lastAttempt;
                         if (delivery.Complete is not null && final)
                         {
-                            var completed = await CompleteAsync(conn, dialect, outbox, token is not null, clock(), id,
-                                delivery.Complete, dead: result == EventDeliveryResult.TransientFailure, logger, cancellationToken);
+                            var completed = await OnConnFor(() => CompleteAsync(conn, dialect, outbox, token is not null, clock(), id,
+                                delivery.Complete, dead: result == EventDeliveryResult.TransientFailure, logger, cancellationToken));
                             if (completed && result != EventDeliveryResult.TransientFailure)
                             {
                                 if (result == EventDeliveryResult.Delivered)
-                                    delivered++;
+                                    Interlocked.Increment(ref delivered);
                                 else
-                                    consumed++;
+                                    Interlocked.Increment(ref consumed);
                                 continue;
                             }
                             if (completed)
@@ -678,10 +710,13 @@ namespace BifrostQL.Core.Modules.Cdc
                                 logger?.LogWarning(
                                     "CDC event dead-lettered after {Attempts} attempts: aggregate={Aggregate} op={Op} id={Id}.",
                                     currentAttempts + 1, row[MetadataKeys.Cdc.ColAggregate], row[MetadataKeys.Cdc.ColOp], id);
-                                failedAttemptCounts.Add(currentAttempts + 1);
-                                blocked.Add(group.Key);
+                                lock (sync)
+                                {
+                                    failedAttemptCounts.Add(currentAttempts + 1);
+                                    blocked.Add(group.Key);
+                                }
                                 if (token is not null)
-                                    await ReleaseClaimsAsync(conn, dialect, outbox, keyRows.Skip(index + 1), token, cancellationToken);
+                                    await OnConn(() => ReleaseClaimsAsync(conn, dialect, outbox, keyRows.Skip(index + 1), token, cancellationToken));
                                 break;
                             }
                             // The step failed: fall through to the transient path below.
@@ -691,8 +726,8 @@ namespace BifrostQL.Core.Modules.Cdc
                         {
                             if (result == EventDeliveryResult.Delivered)
                             {
-                                await StampDispatchedAsync(conn, null, dialect, outbox, token is not null, clock(), id, cancellationToken);
-                                delivered++;
+                                await OnConn(() => StampDispatchedAsync(conn, null, dialect, outbox, token is not null, clock(), id, cancellationToken));
+                                Interlocked.Increment(ref delivered);
                                 continue; // Same key may have a later row; deliver it next, still in id order.
                             }
 
@@ -701,8 +736,8 @@ namespace BifrostQL.Core.Modules.Cdc
                                 // The downstream refused this event for good: dead-letter it now rather
                                 // than spending the attempt budget and backing the whole loop off. The
                                 // dead row no longer holds its key, so the key's next row goes next.
-                                await MarkDeadAsync(conn, dialect, outbox, token is not null, id, cancellationToken);
-                                deadLettered++;
+                                await OnConn(() => MarkDeadAsync(conn, dialect, outbox, token is not null, id, cancellationToken));
+                                Interlocked.Increment(ref deadLettered);
                                 logger?.LogWarning(
                                     "CDC event dead-lettered: the sink refused it permanently: aggregate={Aggregate} op={Op} id={Id}.",
                                     row[MetadataKeys.Cdc.ColAggregate],
@@ -720,7 +755,7 @@ namespace BifrostQL.Core.Modules.Cdc
                         var newAttempts = currentAttempts + 1;
                         if (lastAttempt)
                         {
-                            await MarkDeadAsync(conn, dialect, outbox, token is not null, id, cancellationToken);
+                            await OnConn(() => MarkDeadAsync(conn, dialect, outbox, token is not null, id, cancellationToken));
                             // aggregate + op + attempts ONLY — never the payload, never a secret.
                             logger?.LogWarning(
                                 "CDC event dead-lettered after {Attempts} attempts: aggregate={Aggregate} op={Op} id={Id}.",
@@ -731,16 +766,33 @@ namespace BifrostQL.Core.Modules.Cdc
                         }
                         else
                         {
-                            await IncrementAttemptsAsync(conn, dialect, outbox, token is not null, id, cancellationToken);
+                            await OnConn(() => IncrementAttemptsAsync(conn, dialect, outbox, token is not null, id, cancellationToken));
                         }
 
-                        failedAttemptCounts.Add(newAttempts);
-                        blocked.Add(group.Key);
+                        lock (sync)
+                        {
+                            failedAttemptCounts.Add(newAttempts);
+                            blocked.Add(group.Key);
+                        }
                         if (token is not null)
-                            await ReleaseClaimsAsync(conn, dialect, outbox, keyRows.Skip(index + 1), token, cancellationToken);
+                            await OnConn(() => ReleaseClaimsAsync(conn, dialect, outbox, keyRows.Skip(index + 1), token, cancellationToken));
                         break; // Head-of-line for THIS key only; other keys continue.
                     }
                 }
+
+                var groups = claimed.GroupBy(c => c.Key).ToList();
+                if (maxConcurrency <= 1 || groups.Count <= 1)
+                {
+                    foreach (var group in groups)
+                        await DeliverKeyAsync(group);
+                }
+                else
+                {
+                    await Parallel.ForEachAsync(groups,
+                        new ParallelOptions { MaxDegreeOfParallelism = maxConcurrency, CancellationToken = cancellationToken },
+                        async (group, _) => await DeliverKeyAsync(group));
+                }
+
 
                 // A short page means the queue is read to its end. Otherwise read on only while a
                 // blocked key is what kept this page from draining, and never past MaxScanPages

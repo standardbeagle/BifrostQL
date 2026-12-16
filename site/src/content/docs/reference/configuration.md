@@ -81,6 +81,7 @@ This page covers the core `appsettings.json` keys and the metadata rule syntax. 
 | `Cdc:Delivery:MaxAttempts` | int | `0` (none) | Attempt cap for a transiently failing outbox row |
 | `Cdc:Delivery:BaseBackoff` | duration | `1s` | First retry back-off step; doubles per attempt |
 | `Cdc:Delivery:MaxBackoff` | duration | `5m` | Back-off ceiling; also caps a downstream's `Retry-After` |
+| `Cdc:Delivery:MaxConcurrency` | int | `4` | Outbox keys one dispatcher pass delivers at once; each key's events stay in `id` order. `1` delivers one at a time |
 | `Cdc:Postmark:ServerToken` | string | none | Postmark server API token; turns on the Postmark email sink for outbox rows whose `aggregate` starts with `Cdc:Postmark:AggregatePrefix`. Required, with `From`, when the `Cdc:Postmark` section is present (startup fails otherwise). See [Postmark email sink](/BifrostQL/guides/cdc-events/#postmark-email-sink) |
 | `Cdc:Postmark:From` | string | none | Sender address for Postmark emails (a confirmed sender signature) |
 | `Cdc:Postmark:AggregatePrefix` | string | `email.` | Outbox `aggregate` prefix routed to Postmark; the rest of the aggregate is the template alias. Other rows go to the NATS or webhook sink |

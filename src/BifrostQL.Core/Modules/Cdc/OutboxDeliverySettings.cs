@@ -32,6 +32,12 @@ namespace BifrostQL.Core.Modules.Cdc
         /// <summary>Configuration key for <see cref="MaxBackoff"/>.</summary>
         public const string MaxBackoffKey = SectionKey + ":MaxBackoff";
 
+        /// <summary>Configuration key for <see cref="MaxConcurrency"/>.</summary>
+        public const string MaxConcurrencyKey = SectionKey + ":MaxConcurrency";
+
+        /// <summary>The default <see cref="MaxConcurrency"/>: 4 keys delivered at once.</summary>
+        public const int DefaultMaxConcurrency = 4;
+
         /// <summary>The default <see cref="RetryFor"/>: 72 hours.</summary>
         public static readonly TimeSpan DefaultRetryFor = TimeSpan.FromHours(72);
 
@@ -48,17 +54,18 @@ namespace BifrostQL.Core.Modules.Cdc
         /// </summary>
         public const int MinAttemptsBeforeAgeLimit = 10;
 
-        /// <summary>The defaults: retry for 72 hours, no attempt cap, back-off 1 s to 5 min.</summary>
+        /// <summary>The defaults: retry for 72 hours, no attempt cap, back-off 1 s to 5 min, 4 keys at once.</summary>
         public static OutboxDeliverySettings Default { get; } = new(
-            DefaultRetryFor, 0, DefaultBaseBackoff, DefaultMaxBackoff);
+            DefaultRetryFor, 0, DefaultBaseBackoff, DefaultMaxBackoff, DefaultMaxConcurrency);
 
         /// <summary>Builds settings; use <see cref="FromConfiguration"/> for a host's section.</summary>
         /// <param name="retryFor">How long a failing row is retried, from its <c>created_at</c>. Zero or less turns the age limit off.</param>
         /// <param name="maxAttempts">An attempt cap; zero or less means none.</param>
         /// <param name="baseBackoff">The first back-off step.</param>
         /// <param name="maxBackoff">The back-off ceiling.</param>
+        /// <param name="maxConcurrency">How many keys one pass delivers at once (at least 1).</param>
         public OutboxDeliverySettings(
-            TimeSpan retryFor, int maxAttempts, TimeSpan baseBackoff, TimeSpan maxBackoff)
+            TimeSpan retryFor, int maxAttempts, TimeSpan baseBackoff, TimeSpan maxBackoff, int maxConcurrency = DefaultMaxConcurrency)
         {
             if (baseBackoff <= TimeSpan.Zero)
                 throw new ArgumentOutOfRangeException(nameof(baseBackoff), "The base back-off must be positive.");
@@ -68,6 +75,7 @@ namespace BifrostQL.Core.Modules.Cdc
             MaxAttempts = maxAttempts > 0 ? maxAttempts : 0;
             BaseBackoff = baseBackoff;
             MaxBackoff = maxBackoff;
+            MaxConcurrency = maxConcurrency < 1 ? 1 : maxConcurrency;
         }
 
         /// <summary>
@@ -85,6 +93,12 @@ namespace BifrostQL.Core.Modules.Cdc
 
         /// <summary>The back-off ceiling, which also caps a downstream's <c>Retry-After</c>.</summary>
         public TimeSpan MaxBackoff { get; }
+
+        /// <summary>
+        /// How many keys one drain pass delivers at the same time. Each key's events still go one
+        /// at a time in id order; only different keys overlap. 1 delivers strictly one at a time.
+        /// </summary>
+        public int MaxConcurrency { get; }
 
         /// <summary>
         /// True when a row with <paramref name="attempts"/> failed attempts (counting the one just
@@ -119,7 +133,8 @@ namespace BifrostQL.Core.Modules.Cdc
             if (maxBackoff < baseBackoff)
                 throw new InvalidOperationException($"'{MaxBackoffKey}' must not be below '{BaseBackoffKey}'.");
             var maxAttempts = Count(section["MaxAttempts"], MaxAttemptsKey, 0, min: 0);
-            return new OutboxDeliverySettings(retryFor, maxAttempts, baseBackoff, maxBackoff);
+            var concurrency = Count(section["MaxConcurrency"], MaxConcurrencyKey, DefaultMaxConcurrency, min: 1);
+            return new OutboxDeliverySettings(retryFor, maxAttempts, baseBackoff, maxBackoff, concurrency);
         }
 
         private static int Count(string? value, string key, int fallback, int min)

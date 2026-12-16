@@ -267,7 +267,8 @@ The dispatcher drains undelivered, non-dead outbox rows in `id` order and stamps
   Consumers dedupe on the CloudEvents `id` (the outbox row `id`), which is
   stable across redeliveries.
 - **Per-key ordering.** Events for the same `(aggregate, primary key)` are
-  delivered in `id` order. A transient failure head-of-line-blocks only that
+  delivered in `id` order. Different keys are delivered concurrently, up to
+  `Cdc:Delivery:MaxConcurrency` (default 4), so there is no order across keys. A transient failure head-of-line-blocks only that
   key — other keys keep flowing, so one slow row never stalls the whole stream.
   When a stuck key's pending rows fill a whole batch, the pass reads on past
   them, up to 1,000 rows, to reach the keys behind. A stuck key with more than

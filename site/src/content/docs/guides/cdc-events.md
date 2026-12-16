@@ -177,6 +177,10 @@ Built-in dispatcher behavior and defaults:
   permanently (`EventDeliveryResult.PermanentFailure`, for example Postmark rejecting an inactive
   recipient) dead-letters it on the first attempt, with `attempts` at `1`, and the dispatcher does
   not back off.
+- **Concurrency:** a pass delivers up to `4` keys at once (`Cdc:Delivery:MaxConcurrency`), so
+  one slow answer does not hold up the rest of the queue. A key's own events still go one at a
+  time in `id` order; only different keys overlap, and a sink may receive up to that many calls
+  at once. Set it to `1` for strictly one delivery at a time.
 - **Several hosts:** when more than one host runs the dispatcher against one
   outbox, add the optional `claimed_by` and `claimed_until` columns. Each pass
   then claims the rows it delivers, so no row goes out twice and each key stays
@@ -214,7 +218,8 @@ come from the `Cdc:Delivery` section, so a custom dispatcher is rarely needed:
       "RetryFor": "72h",
       "MaxAttempts": 0,
       "BaseBackoff": "1s",
-      "MaxBackoff": "5m"
+      "MaxBackoff": "5m",
+      "MaxConcurrency": 4
     }
   }
 }
@@ -226,6 +231,7 @@ come from the `Cdc:Delivery` section, so a custom dispatcher is rarely needed:
 | `Cdc:Delivery:MaxAttempts` | `0` (none) | An attempt cap: a row whose failed attempts reach it is dead-lettered. |
 | `Cdc:Delivery:BaseBackoff` | `1s` | The first back-off step; it doubles per attempt. |
 | `Cdc:Delivery:MaxBackoff` | `5m` | The back-off ceiling, which also caps a `Retry-After`. |
+| `Cdc:Delivery:MaxConcurrency` | `4` | How many keys one pass delivers at once; each key's events stay in `id` order. `1` delivers one at a time. |
 
 Durations take a number with a unit (`15s`, `30m`, `72h`, `3d`) or a .NET time span
 (`3.00:00:00`). A value that does not parse fails startup, naming the key.

@@ -170,6 +170,39 @@ public class PostmarkEventSinkTests
     public void Classify_keys_permanence_on_422_and_the_error_code(int status, int? errorCode, EventDeliveryResult expected)
         => PostmarkEventSink.Classify((HttpStatusCode)status, errorCode).Should().Be(expected);
 
+    [Theory]
+    [InlineData(429, EventFaultScope.Endpoint)]
+    [InlineData(500, EventFaultScope.Endpoint)]
+    [InlineData(503, EventFaultScope.Endpoint)]
+    [InlineData(404, EventFaultScope.Event)]
+    [InlineData(422, EventFaultScope.Event)]
+    public void Rate_limits_and_server_errors_are_the_endpoint_s(int status, EventFaultScope scope)
+        => PostmarkEventSink.ClassifyScope((HttpStatusCode)status, null).Should().Be(scope);
+
+    internal static EventDeliveryContext Context(int attempt = 1) =>
+        new(NSubstitute.Substitute.For<BifrostQL.Core.Model.IDbModel>(),
+            NSubstitute.Substitute.For<BifrostQL.Core.Model.IDbConnFactory>(), attempt, int.MaxValue);
+
+    [Fact]
+    public async Task A_429_passes_on_its_Retry_After_and_names_the_endpoint()
+    {
+        var handler = StubHandler.From(() =>
+        {
+            var response = new HttpResponseMessage((HttpStatusCode)429) { Content = new StringContent("{}") };
+            response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(45));
+            return response;
+        });
+        var (sink, _, _) = Build(handler);
+
+        var delivery = await sink.DeliverAsync(
+            Envelope("email.invitation", new JsonObject { ["To"] = Recipient }), "1", Context(), CancellationToken.None);
+
+        delivery.Result.Should().Be(EventDeliveryResult.TransientFailure);
+        delivery.Scope.Should().Be(EventFaultScope.Endpoint);
+        delivery.RetryAfter.Should().Be(TimeSpan.FromSeconds(45));
+        delivery.Reason.Should().Be("Postmark returned 429");
+    }
+
     [Fact]
     public async Task Network_fault_and_client_timeout_are_transient()
     {
@@ -519,6 +552,8 @@ public class PostmarkEventSinkTests
             new(() => new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
 
         public static StubHandler Throw(Exception ex) => new(() => throw ex);
+
+        public static StubHandler From(Func<HttpResponseMessage> respond) => new(respond);
 
         public int Calls { get; private set; }
         public HttpMethod? Method { get; private set; }

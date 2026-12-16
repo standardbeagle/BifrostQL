@@ -718,4 +718,34 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
         sink.ReceivedSubjects.Should().ContainSingle();
         (await ReadRowAsync(pending)).dispatched.Should().BeTrue();
     }
+
+    [Fact]
+    public async Task Concurrent_keys_still_deliver_each_key_in_id_order()
+    {
+        // Keys overlap under Cdc:Delivery:MaxConcurrency; a key's own events must not.
+        for (var round = 0; round < 4; round++)
+            for (var widget = 1; widget <= 3; widget++)
+                await SeedRowAsync(widget, op: round == 0 ? "insert" : "update");
+        var sink = new OrderSink();
+
+        await OutboxDispatcher.DrainOnceAsync(
+            _model, _factory, sink, logger: null, batchSize: 100, maxAttempts: 5, CancellationToken.None, maxConcurrency: 3);
+
+        sink.Order.Should().HaveCount(12);
+        foreach (var perKey in sink.Order.GroupBy(o => o.Subject))
+            perKey.Select(o => o.Id).Should().BeInAscendingOrder($"widget {perKey.Key}'s events go in id order");
+    }
+
+    private sealed class OrderSink : IEventSink
+    {
+        public List<(string Subject, long Id)> Order { get; } = new();
+
+        public async ValueTask<EventDeliveryResult> DeliverAsync(JsonObject envelope, string idempotencyKey, CancellationToken cancellationToken)
+        {
+            await Task.Delay(20, cancellationToken); // overlapping sends, so a misordering would show
+            lock (Order)
+                Order.Add((envelope["subject"]!.ToString(), long.Parse(envelope["id"]!.ToString())));
+            return EventDeliveryResult.Delivered;
+        }
+    }
 }

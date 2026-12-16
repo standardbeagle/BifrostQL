@@ -77,6 +77,11 @@ This page covers the core `appsettings.json` keys and the metadata rule syntax. 
 | `Cors:AllowedOrigins` | string[] | none | Allowed CORS origins in non-Development environments in `BifrostQL.Host` |
 | `Cdc:NatsUrl` | string | none | NATS server URL for the CDC outbox dispatcher; takes precedence over `Cdc:WebhookUrl` when both are set. See [Delivery](/BifrostQL/guides/cdc-events/#delivery) |
 | `Cdc:WebhookUrl` | string | none | Absolute HTTP(S) webhook URL for the CDC outbox dispatcher |
+| `Cdc:Delivery:RetryFor` | duration | `72h` | How long the CDC dispatcher retries a transiently failing outbox row, from its `created_at` (it is dead-lettered after that, once it has failed 10 times itself). `0` turns the age limit off. See [Delivery](/BifrostQL/guides/cdc-events/#delivery) |
+| `Cdc:Delivery:MaxAttempts` | int | `0` (none) | Attempt cap for a transiently failing outbox row |
+| `Cdc:Delivery:BaseBackoff` | duration | `1s` | First retry back-off step; doubles per attempt |
+| `Cdc:Delivery:MaxBackoff` | duration | `5m` | Back-off ceiling; also caps a downstream's `Retry-After` |
+| `Cdc:Delivery:MaxConcurrency` | int | `4` | Outbox keys one dispatcher pass delivers at once; each key's events stay in `id` order. `1` delivers one at a time |
 | `Cdc:Postmark:ServerToken` | string | none | Postmark server API token; turns on the Postmark email sink for outbox rows whose `aggregate` starts with `Cdc:Postmark:AggregatePrefix`. Required, with `From`, when the `Cdc:Postmark` section is present (startup fails otherwise). See [Postmark email sink](/BifrostQL/guides/cdc-events/#postmark-email-sink) |
 | `Cdc:Postmark:From` | string | none | Sender address for Postmark emails (a confirmed sender signature) |
 | `Cdc:Postmark:AggregatePrefix` | string | `email.` | Outbox `aggregate` prefix routed to Postmark; the rest of the aggregate is the template alias. Other rows go to the NATS or webhook sink |

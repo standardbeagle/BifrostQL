@@ -152,7 +152,8 @@ public sealed class OutboxConcurrentDispatcherTests
             {
                 var pass = (Task)drainOnce.Invoke(null, new object?[]
                 {
-                    model, factory, sink, null, 100, int.MaxValue, CancellationToken.None, null, null,
+                    // ..., claimLease, utcNow, retryFor (none: only the attempt cap), maxConcurrency.
+                    model, factory, sink, null, 100, int.MaxValue, CancellationToken.None, null, null, null, 1,
                 })!;
                 await pass;
                 passes[host]++;

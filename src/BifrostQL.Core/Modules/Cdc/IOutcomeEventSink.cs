@@ -71,6 +71,37 @@ namespace BifrostQL.Core.Modules.Cdc
         /// The dispatcher waits at least this long, up to its back-off ceiling, before the next pass.
         /// </summary>
         public TimeSpan? RetryAfter { get; init; }
+
+        /// <summary>
+        /// For a transient failure: whose fault it is. <see cref="EventFaultScope.Event"/> (the
+        /// default) is this event's; <see cref="EventFaultScope.Endpoint"/> is the downstream's as a
+        /// whole (a rate limit, a server error, an outage), so a <see cref="GuardedEventSink"/> stops
+        /// sending every queued event into it and backs the whole sink off.
+        /// </summary>
+        public EventFaultScope Scope { get; init; }
+
+        /// <summary>
+        /// True when the sink did not try to deliver the event at all (it is backing off as a whole):
+        /// the dispatcher keeps the row pending without spending an attempt, and waits
+        /// <see cref="RetryAfter"/> before the sink is due again.
+        /// </summary>
+        public bool NotAttempted { get; init; }
+
+        /// <summary>
+        /// A short, log-safe reason for a transient failure (a status and an error code, never a
+        /// message, an address or a payload), shown in logs and the sink's status.
+        /// </summary>
+        public string? Reason { get; init; }
+    }
+
+    /// <summary>Whose fault a transient delivery failure is.</summary>
+    public enum EventFaultScope
+    {
+        /// <summary>This event's: other events may still go.</summary>
+        Event,
+
+        /// <summary>The downstream endpoint's as a whole (429, 5xx, timeout, network): back the sink off.</summary>
+        Endpoint,
     }
 
     /// <summary>

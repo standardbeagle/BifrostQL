@@ -296,9 +296,11 @@ namespace BifrostQL.Core.Modules.Cdc
             // Rows the subscription routed to nobody were stamped too: they used up batch
             // slots, so a batch full of them still means more rows are queued.
             // Rows dead-lettered on a permanent refusal likewise used up slots.
-            return outcome.Delivered + outcome.Consumed + outcome.DeadLettered >= batchSize
+            var next = outcome.Delivered + outcome.Consumed + outcome.DeadLettered >= batchSize
                 ? TimeSpan.Zero
                 : pollInterval ?? DefaultPollInterval;
+            // A sink holding events back is due again at its own time; come back then if sooner.
+            return outcome.Deferred is { } deferred && deferred < next ? deferred : next;
         }
 
         private bool _warnedMultiEndpoint;
@@ -426,6 +428,11 @@ namespace BifrostQL.Core.Modules.Cdc
         /// (attempts incremented, dead flag set) without feeding the backoff; the key's next row
         /// is tried in the same pass.</para>
         ///
+        /// <para>A delivery the sink marks <see cref="EventDelivery.NotAttempted"/> (its endpoint is
+        /// backing off as a whole, <see cref="GuardedEventSink"/>) spends no attempt: the row stays
+        /// pending with its count unchanged, its key waits, and the pass comes back when the sink
+        /// is due.</para>
+        ///
         /// <para>A per-row exception from the sink or envelope build is caught, logged, and
         /// treated as a transient failure. No-ops when no outbox is configured.</para>
         /// </summary>
@@ -471,6 +478,8 @@ namespace BifrostQL.Core.Modules.Cdc
             var deadLettered = 0;
             var failedAttemptCounts = new List<int>();
             TimeSpan? longestRetryAfter = null;
+            // The soonest a sink that held events back without trying them (NotAttempted) is due.
+            TimeSpan? soonestDeferral = null;
             // Keys this pass may not deliver past: a failed head row, a held event, or a row
             // another host holds (claimed, or being claimed right now). Their later rows stay
             // pending (same-key order), and when the batch came back full the pass reads on past
@@ -629,6 +638,20 @@ namespace BifrostQL.Core.Modules.Cdc
                             delivery = new EventDelivery(EventDeliveryResult.TransientFailure);
                         }
                         var result = delivery.Result;
+
+                        // The sink did not try this event (its endpoint is backing off or paused as a
+                        // whole): the row keeps its attempts and its key waits for the sink.
+                        if (result == EventDeliveryResult.TransientFailure && delivery.NotAttempted)
+                        {
+                            var wait = delivery.RetryAfter ?? BaseBackoff;
+                            if (soonestDeferral is null || wait < soonestDeferral)
+                                soonestDeferral = wait;
+                            blocked.Add(group.Key);
+                            if (token is not null)
+                                await ReleaseClaimsAsync(conn, dialect, outbox, keyRows.Skip(index), token, cancellationToken);
+                            break;
+                        }
+
                         if (delivery.RetryAfter is { } retryAfter && result == EventDeliveryResult.TransientFailure
                             && (longestRetryAfter is null || retryAfter > longestRetryAfter))
                             longestRetryAfter = retryAfter;
@@ -729,7 +752,7 @@ namespace BifrostQL.Core.Modules.Cdc
             // Feed the SOONEST-eligible failing key into the backoff so the loop retries as
             // soon as the least-delayed key is due; null when the pass had no failures.
             var failedAttempts = failedAttemptCounts.Count == 0 ? (int?)null : failedAttemptCounts.Min();
-            return new DrainOutcome(delivered, failedAttempts, consumed, deadLettered, longestRetryAfter);
+            return new DrainOutcome(delivered, failedAttempts, consumed, deadLettered, longestRetryAfter, soonestDeferral);
         }
 
         // The (aggregate, subject) grouping key. The __outbox table is SHARED across all tracked
@@ -1138,10 +1161,12 @@ namespace BifrostQL.Core.Modules.Cdc
     /// routed to nobody (stamped without delivery); <see cref="DeadLettered"/> counts rows the sink
     /// refused permanently (dead-lettered at once); <see cref="FailedAttempts"/> is the post-increment attempt count of
     /// the row that hit a transient failure (null when the pass had none), which the loop feeds
-    /// into <see cref="OutboxDispatcher.ComputeBackoff"/>.
+    /// into <see cref="OutboxDispatcher.ComputeBackoff"/>. <see cref="Deferred"/> is the soonest a
+    /// sink that held events back without trying them is due again (null when none did).
     /// </summary>
     internal readonly record struct DrainOutcome(
-        int Delivered, int? FailedAttempts, int Consumed = 0, int DeadLettered = 0, TimeSpan? RetryAfter = null)
+        int Delivered, int? FailedAttempts, int Consumed = 0, int DeadLettered = 0, TimeSpan? RetryAfter = null,
+        TimeSpan? Deferred = null)
     {
         public static readonly DrainOutcome Idle = new(0, null);
     }

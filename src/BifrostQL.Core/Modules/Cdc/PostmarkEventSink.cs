@@ -33,16 +33,19 @@ namespace BifrostQL.Core.Modules.Cdc
     /// address, inactive recipient, template not found, bad template model) is a
     /// <see cref="EventDeliveryResult.PermanentFailure"/> and the dispatcher dead-letters the row.
     /// Everything else (401, other 422 codes such as an unconfirmed sender or a pending account,
-    /// 429, 5xx, timeouts, network faults) is transient: the dispatcher's backoff and attempt
-    /// budget apply, because an operator can fix those without changing the row. A payload with
-    /// no usable <c>To</c> is permanent and is never sent.</para>
+    /// 429, 5xx, timeouts, network faults) is transient: the dispatcher's backoff and retry budget
+    /// apply, because an operator can fix those without changing the row. A 429, a 5xx, a timeout
+    /// or a network fault is the endpoint's (<see cref="ClassifyScope"/>): the host wraps the sink
+    /// in a <see cref="GuardedEventSink"/>, which then backs the whole sink off rather than
+    /// sending every queued email into the same refusal. A payload with no usable <c>To</c> is
+    /// permanent and is never sent.</para>
     ///
     /// <para><b>Hygiene.</b> The server token is sent only in the
     /// <see cref="ServerTokenHeader"/> header and never logged. Log lines carry the template
     /// alias, the HTTP status, the Postmark error code and the event id, never a recipient
     /// address, the payload, or Postmark's error message (which can quote the address).</para>
     /// </summary>
-    public sealed class PostmarkEventSink : IEventSink
+    public sealed class PostmarkEventSink : IOutcomeEventSink
     {
         /// <summary>The <c>IHttpClientFactory</c> client name the host registers for this sink.</summary>
         public const string HttpClientName = "BifrostQL.Cdc.Postmark";
@@ -97,6 +100,18 @@ namespace BifrostQL.Core.Modules.Cdc
         /// <inheritdoc />
         public async ValueTask<EventDeliveryResult> DeliverAsync(
             JsonObject envelope, string idempotencyKey, CancellationToken cancellationToken)
+            => (await DeliverCoreAsync(envelope, idempotencyKey, cancellationToken)).Result;
+
+        /// <inheritdoc />
+        /// <remarks>Also reports the fault's scope: a 429, a 5xx, a timeout or a network fault is
+        /// the endpoint's (<see cref="EventFaultScope.Endpoint"/>), so a <see cref="GuardedEventSink"/>
+        /// backs the whole sink off, and a 429's <c>Retry-After</c> is passed on.</remarks>
+        public ValueTask<EventDelivery> DeliverAsync(
+            JsonObject envelope, string idempotencyKey, EventDeliveryContext context, CancellationToken cancellationToken)
+            => DeliverCoreAsync(envelope, idempotencyKey, cancellationToken);
+
+        private async ValueTask<EventDelivery> DeliverCoreAsync(
+            JsonObject envelope, string idempotencyKey, CancellationToken cancellationToken)
         {
             if (envelope is null) throw new ArgumentNullException(nameof(envelope));
 
@@ -107,7 +122,7 @@ namespace BifrostQL.Core.Modules.Cdc
                 _logger?.LogWarning(
                     "CDC Postmark sink received event {Id} whose aggregate has no template alias after the prefix; dead-lettering.",
                     idempotencyKey);
-                return EventDeliveryResult.PermanentFailure;
+                return new EventDelivery(EventDeliveryResult.PermanentFailure);
             }
 
             var body = BuildBody(envelope, alias, idempotencyKey, _settings, out var refusal);
@@ -116,7 +131,7 @@ namespace BifrostQL.Core.Modules.Cdc
                 _logger?.LogWarning(
                     "CDC Postmark event {Id} (template {Template}) {Refusal}; dead-lettering.",
                     idempotencyKey, alias, refusal);
-                return EventDeliveryResult.PermanentFailure;
+                return new EventDelivery(EventDeliveryResult.PermanentFailure);
             }
 
             using var content = new ByteArrayContent(Encoding.UTF8.GetBytes(body.ToJsonString()));
@@ -130,17 +145,25 @@ namespace BifrostQL.Core.Modules.Cdc
             {
                 using var response = await _http.SendAsync(request, cancellationToken);
                 if (response.IsSuccessStatusCode)
-                    return EventDeliveryResult.Delivered;
+                    return new EventDelivery(EventDeliveryResult.Delivered);
 
                 int? errorCode = response.StatusCode == (HttpStatusCode)422
                     ? await ReadErrorCodeAsync(response, cancellationToken)
                     : null;
                 var result = Classify(response.StatusCode, errorCode);
+                var scope = result == EventDeliveryResult.TransientFailure ? ClassifyScope(response.StatusCode, errorCode) : EventFaultScope.Event;
                 _logger?.LogWarning(
                     "CDC Postmark send for event {Id} (template {Template}) returned {Status} with error code {ErrorCode}; {Outcome}.",
                     idempotencyKey, alias, (int)response.StatusCode, errorCode,
                     result == EventDeliveryResult.PermanentFailure ? "dead-lettering" : "will retry");
-                return result;
+                return new EventDelivery(result)
+                {
+                    Scope = scope,
+                    RetryAfter = result == EventDeliveryResult.TransientFailure ? RetryAfterOf(response) : null,
+                    Reason = errorCode is int code
+                        ? $"Postmark returned {(int)response.StatusCode} with error code {code}"
+                        : $"Postmark returned {(int)response.StatusCode}",
+                };
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -149,12 +172,42 @@ namespace BifrostQL.Core.Modules.Cdc
             catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
             {
                 // Network fault or the client timeout (a TaskCanceledException the caller did not
-                // ask for): transient. Exception type only, never a message.
+                // ask for): transient, and the endpoint's. Exception type only, never a message.
                 _logger?.LogWarning(
                     "CDC Postmark send for event {Id} (template {Template}) failed ({Error}); will retry.",
                     idempotencyKey, alias, ex.GetType().Name);
-                return EventDeliveryResult.TransientFailure;
+                return new EventDelivery(EventDeliveryResult.TransientFailure)
+                {
+                    Scope = EventFaultScope.Endpoint,
+                    Reason = ex is OperationCanceledException ? "the request to Postmark timed out" : $"the request to Postmark failed ({ex.GetType().Name})",
+                };
             }
+        }
+
+        /// <summary>
+        /// Whose fault a transient Postmark answer is: a 429 (rate limit) or a 5xx is the
+        /// endpoint's, so the whole sink backs off; anything else is the event's.
+        /// </summary>
+        public static EventFaultScope ClassifyScope(HttpStatusCode status, int? errorCode)
+        {
+            var code = (int)status;
+            if (code == 429 || code >= 500)
+                return EventFaultScope.Endpoint;
+            return EventFaultScope.Event;
+        }
+
+        // The wait a 429 or 503 asked for: Retry-After as seconds or as a date; null when absent.
+        private static TimeSpan? RetryAfterOf(HttpResponseMessage response)
+        {
+            var header = response.Headers.RetryAfter;
+            if (header?.Delta is { } delta && delta > TimeSpan.Zero)
+                return delta;
+            if (header?.Date is { } date)
+            {
+                var wait = date - DateTimeOffset.UtcNow;
+                return wait > TimeSpan.Zero ? wait : null;
+            }
+            return null;
         }
 
         /// <summary>

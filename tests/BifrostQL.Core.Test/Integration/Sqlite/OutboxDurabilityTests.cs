@@ -222,4 +222,115 @@ public sealed class OutboxDurabilityTests : IAsyncLifetime
         var act = () => OutboxDeliverySettings.FromConfiguration(config);
         act.Should().Throw<InvalidOperationException>().WithMessage($"*{key.Split(':')[^1]}*");
     }
+
+    private sealed class ManualClock : TimeProvider
+    {
+        public DateTimeOffset Now = new(Created);
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    // A real Postmark sink over a stub that counts requests and answers from a script.
+    private static (IEventSink Sink, GuardedEventSink Guard, CountingHandler Handler) Postmark(
+        Func<HttpRequestMessage, HttpResponseMessage> answer, ManualClock clock)
+    {
+        var handler = new CountingHandler(answer);
+        var settings = PostmarkEventSinkTests.Settings();
+        var sink = new PostmarkEventSink(new HttpClient(handler) { BaseAddress = PostmarkEventSink.DefaultBaseAddress }, settings);
+        var guard = new GuardedEventSink("postmark", sink, Defaults(), clock, jitter: () => 0.0);
+        return (new AggregatePrefixRoutingSink("email.", guard, null), guard, handler);
+    }
+
+    internal sealed class CountingHandler : HttpMessageHandler
+    {
+        private readonly Func<HttpRequestMessage, HttpResponseMessage> _answer;
+        private int _sends;
+        private int _searches;
+        public CountingHandler(Func<HttpRequestMessage, HttpResponseMessage> answer) => _answer = answer;
+        public int Sends => Volatile.Read(ref _sends);
+        public int Searches => Volatile.Read(ref _searches);
+        public List<string> SentEventIds { get; } = new();
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Get)
+                Interlocked.Increment(ref _searches);
+            else
+            {
+                Interlocked.Increment(ref _sends);
+                var body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancellationToken))!;
+                lock (SentEventIds)
+                    SentEventIds.Add(body["Metadata"]!["bifrost-event-id"]!.GetValue<string>());
+            }
+            return _answer(request);
+        }
+    }
+
+    private static HttpResponseMessage Answer(int status, string body = "{}", TimeSpan? retryAfter = null)
+    {
+        var response = new HttpResponseMessage((System.Net.HttpStatusCode)status)
+        {
+            Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json"),
+        };
+        if (retryAfter is { } wait)
+            response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(wait);
+        return response;
+    }
+
+    // F5: a 429 used to be answered by sending every other queued row into the same refusal
+    // (20 rows, 40 refused requests in 0.6 s). It now stops the sink for the pass.
+    [Fact]
+    public async Task A_429_stops_the_pass_and_backs_the_whole_sink_off()
+    {
+        var ids = new List<long>();
+        for (var i = 0; i < 20; i++)
+            ids.Add(await SeedAsync());
+        var clock = new ManualClock();
+        var refusing = true;
+        var (sink, guard, handler) = Postmark(
+            _ => refusing ? Answer(429, retryAfter: TimeSpan.FromSeconds(30)) : Answer(200, """{"MessageID":"m"}"""), clock);
+        var delivery = Defaults();
+
+        var outcome = await DrainAsync(sink, delivery, Created);
+
+        handler.Sends.Should().Be(1, "after the first 429 no other row is sent into the same refusal");
+        (await ReadAsync(ids[0])).Attempts.Should().Be(1);
+        foreach (var id in ids.Skip(1))
+            (await ReadAsync(id)).Should().Be((false, 0L, false), "a row the sink held back spends no attempt");
+        OutboxDispatcher.NextDelay(outcome, 100, () => 0.0, null, delivery.BaseBackoff, delivery.MaxBackoff)
+            .Should().BeGreaterThanOrEqualTo(TimeSpan.FromSeconds(30), "Retry-After is honoured");
+        guard.Status.State.Should().Be(CdcSinkState.BackingOff);
+
+        await DrainAsync(sink, delivery, Created.AddSeconds(10));
+        handler.Sends.Should().Be(1, "inside the back-off nothing reaches the provider");
+
+        clock.Now = clock.Now.AddSeconds(31);
+        refusing = false;
+        await DrainAsync(sink, delivery, Created.AddSeconds(31));
+        handler.Sends.Should().Be(21, "once due, the probe succeeds and every row is sent once");
+        foreach (var id in ids)
+            (await ReadAsync(id)).Dispatched.Should().BeTrue();
+        guard.Status.State.Should().Be(CdcSinkState.Healthy);
+    }
+
+    [Fact]
+    public async Task A_server_error_backs_off_the_sink_but_not_other_sinks()
+    {
+        var mail = await SeedAsync();
+        var mail2 = await SeedAsync();
+        var hook = await SeedAsync(aggregate: "hook.ping");
+        var clock = new ManualClock();
+        var handler = new CountingHandler(_ => Answer(503));
+        var postmark = new GuardedEventSink("postmark",
+            new PostmarkEventSink(new HttpClient(handler) { BaseAddress = PostmarkEventSink.DefaultBaseAddress }, PostmarkEventSinkTests.Settings()),
+            Defaults(), clock, jitter: () => 0.0);
+        var other = new ScriptedSink(_ => EventDeliveryResult.Delivered);
+        var sink = new AggregatePrefixRoutingSink("email.", postmark, other);
+
+        await DrainAsync(sink, Defaults(), Created);
+
+        handler.Sends.Should().Be(1);
+        (await ReadAsync(mail2)).Should().Be((false, 0L, false));
+        (await ReadAsync(hook)).Dispatched.Should().BeTrue("another sink's rows keep flowing while Postmark backs off");
+        (await ReadAsync(mail)).Attempts.Should().Be(1);
+    }
 }

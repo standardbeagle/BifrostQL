@@ -519,7 +519,8 @@ How each response is handled:
 | 422 with `ErrorCode` 300 (invalid request, such as a bad `To`), 402, 403, 406 (inactive recipient), 1101 (template not found), 1109, 1122 or 1123 | Dead-lettered at once: no retry can send this message. |
 | A payload with no `To`, a non-text `To`, `Cc`, `Bcc` or `ReplyTo`, or an aggregate with nothing after the prefix | Dead-lettered at once, without calling Postmark. |
 | `Attachments` that is not an array of objects with a text `Name`, `Content` and `ContentType`, a `Content` that is not padded base64, or attachments over 10 MB (decoded) in total | Dead-lettered at once, without calling Postmark. |
-| 401, any other 422 code (unconfirmed sender, pending account, unknown stream), 429, 5xx, a timeout (30 seconds) or a network fault | Transient: the dispatcher backs off and retries for the retry budget (`Cdc:Delivery:RetryFor`, 72 hours by default). |
+| 429, 5xx, a timeout (30 seconds) or a network fault | The endpoint is failing, not the email: the Postmark sink backs off as a whole. No other email is sent until the back-off ends (a `Retry-After` is honoured, up to `Cdc:Delivery:MaxBackoff`); then one email is tried, and its success resumes delivery. Held emails spend no attempts, and rows for other sinks keep draining. |
+| 401, any other 422 code (unconfirmed sender, pending account, unknown stream) | Transient: the dispatcher backs off and retries for the retry budget (`Cdc:Delivery:RetryFor`, 72 hours by default). |
 
 To exercise this path in tests without sending real email, run a Postmark stand-in that
 answers `POST /email/withTemplate` on a loopback port and point the sink at it, for example

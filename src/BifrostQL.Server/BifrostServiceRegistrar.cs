@@ -415,9 +415,17 @@ namespace BifrostQL.Server
                             .CreateClient(BifrostQL.Core.Modules.Cdc.PostmarkEventSink.HttpClientName),
                         postmark,
                         sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.PostmarkEventSink>>());
+                    // A rate limit, a 5xx or an outage backs Postmark off as a whole, so queued
+                    // emails are not each sent into the same refusal; other sinks keep draining.
+                    var guardedPostmark = new BifrostQL.Core.Modules.Cdc.GuardedEventSink(
+                        "postmark",
+                        postmarkSink,
+                        BifrostQL.Core.Modules.Cdc.OutboxDeliverySettings.FromConfiguration(config),
+                        sp.GetService<TimeProvider>(),
+                        logger: sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.GuardedEventSink>>());
                     sink = new BifrostQL.Core.Modules.Cdc.AggregatePrefixRoutingSink(
                         postmark.AggregatePrefix,
-                        postmarkSink,
+                        guardedPostmark,
                         sink,
                         sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.AggregatePrefixRoutingSink>>());
                 }

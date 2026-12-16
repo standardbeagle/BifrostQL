@@ -17,7 +17,7 @@ namespace BifrostQL.Core.Modules.Cdc
         /// <param name="model">The model of the endpoint whose outbox is drained.</param>
         /// <param name="connectionFactory">That endpoint's connection factory.</param>
         /// <param name="attempt">This attempt, counted from 1.</param>
-        /// <param name="maxAttempts">The attempt budget; the attempt equal to it is the last.</param>
+        /// <param name="maxAttempts">The attempt cap; <see cref="int.MaxValue"/> when there is none. <see cref="IsLastAttempt"/> says whether this attempt is the last.</param>
         public EventDeliveryContext(IDbModel model, IDbConnFactory connectionFactory, int attempt, int maxAttempts)
         {
             Model = model ?? throw new ArgumentNullException(nameof(model));
@@ -35,8 +35,15 @@ namespace BifrostQL.Core.Modules.Cdc
         /// <summary>This attempt, counted from 1.</summary>
         public int Attempt { get; }
 
-        /// <summary>The attempt budget.</summary>
+        /// <summary>The attempt cap; <see cref="int.MaxValue"/> when the budget is time-based only.</summary>
         public int MaxAttempts { get; }
+
+        /// <summary>
+        /// True when a transient failure on this attempt spends the row's budget (its attempt cap,
+        /// or its age past <c>Cdc:Delivery:RetryFor</c>): the outcome is then final and the row is
+        /// dead-lettered.
+        /// </summary>
+        public bool IsLastAttempt { get; init; }
     }
 
     /// <summary>

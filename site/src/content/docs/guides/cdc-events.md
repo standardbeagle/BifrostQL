@@ -164,15 +164,19 @@ Built-in dispatcher behavior and defaults:
   same pass reads the next `100` rows, skipping the failed keys' rows, up to
   `1,000` rows in all, so one stuck key's backlog does not hold back other keys.
 - **Retry backoff:** after a transient sink failure, the dispatcher applies
-  bounded exponential backoff with equal jitter: the delay doubles from a `1`-second base up to a
-  `5`-minute ceiling, and each wait is drawn from the upper half of that delay, so the first retry
-  waits 0.5 to 1 second.
-- **Dead-letter threshold:** after `5` failed delivery attempts,
-  the dispatcher increments `attempts` to `5` and sets
-  `dead` to `1` (`true` on Postgres). Dead rows are never re-dispatched and
-  never deleted. A sink that refuses a row permanently (`EventDeliveryResult.PermanentFailure`,
-  for example Postmark rejecting an inactive recipient) dead-letters it on the first attempt,
-  with `attempts` at `1`, and the dispatcher does not back off.
+  bounded exponential backoff with equal jitter: the delay doubles from a `1`-second base
+  (`Cdc:Delivery:BaseBackoff`) up to a `5`-minute ceiling (`Cdc:Delivery:MaxBackoff`), and each
+  wait is drawn from the upper half of that delay, so the first retry waits 0.5 to 1 second. A
+  downstream's `Retry-After` is honoured, up to the ceiling.
+- **Retry budget:** a transiently failing row is retried for `72` hours (`Cdc:Delivery:RetryFor`,
+  measured from its `created_at`). Once it is older than that and has itself failed at least `10`
+  times, its next transient failure increments `attempts` and sets `dead` to `1` (`true` on
+  Postgres). The attempt floor gives a row that waited out a long pause, or that you re-queued,
+  a real run of retries before its age counts. `Cdc:Delivery:MaxAttempts` adds an attempt cap
+  (default none). Dead rows are never re-dispatched and never deleted. A sink that refuses a row
+  permanently (`EventDeliveryResult.PermanentFailure`, for example Postmark rejecting an inactive
+  recipient) dead-letters it on the first attempt, with `attempts` at `1`, and the dispatcher does
+  not back off.
 - **Several hosts:** when more than one host runs the dispatcher against one
   outbox, add the optional `claimed_by` and `claimed_until` columns. Each pass
   then claims the rows it delivers, so no row goes out twice and each key stays
@@ -200,8 +204,31 @@ builder.Services.AddBifrostQL(options => options.BindStandardConfig(builder.Conf
 ```
 
 Because `BifrostQL` uses `TryAddSingleton` for both `IEventSink` and
-`OutboxDispatcher`, an earlier registration takes precedence (you can also
-register `OutboxDispatcher` first if you need a custom `maxAttempts` value).
+`OutboxDispatcher`, an earlier registration takes precedence. The retry budget and back-off
+come from the `Cdc:Delivery` section, so a custom dispatcher is rarely needed:
+
+```json
+{
+  "Cdc": {
+    "Delivery": {
+      "RetryFor": "72h",
+      "MaxAttempts": 0,
+      "BaseBackoff": "1s",
+      "MaxBackoff": "5m"
+    }
+  }
+}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `Cdc:Delivery:RetryFor` | `72h` | How long a transiently failing row is retried, from its `created_at`. `0` turns the age limit off. |
+| `Cdc:Delivery:MaxAttempts` | `0` (none) | An attempt cap: a row whose failed attempts reach it is dead-lettered. |
+| `Cdc:Delivery:BaseBackoff` | `1s` | The first back-off step; it doubles per attempt. |
+| `Cdc:Delivery:MaxBackoff` | `5m` | The back-off ceiling, which also caps a `Retry-After`. |
+
+Durations take a number with a unit (`15s`, `30m`, `72h`, `3d`) or a .NET time span
+(`3.00:00:00`). A value that does not parse fails startup, naming the key.
 
 ### Subscription filtering and redaction
 
@@ -492,7 +519,7 @@ How each response is handled:
 | 422 with `ErrorCode` 300 (invalid request, such as a bad `To`), 402, 403, 406 (inactive recipient), 1101 (template not found), 1109, 1122 or 1123 | Dead-lettered at once: no retry can send this message. |
 | A payload with no `To`, a non-text `To`, `Cc`, `Bcc` or `ReplyTo`, or an aggregate with nothing after the prefix | Dead-lettered at once, without calling Postmark. |
 | `Attachments` that is not an array of objects with a text `Name`, `Content` and `ContentType`, a `Content` that is not padded base64, or attachments over 10 MB (decoded) in total | Dead-lettered at once, without calling Postmark. |
-| 401, any other 422 code (unconfirmed sender, pending account, unknown stream), 429, 5xx, a timeout (30 seconds) or a network fault | Transient: the dispatcher backs off and retries, and dead-letters after 5 attempts. |
+| 401, any other 422 code (unconfirmed sender, pending account, unknown stream), 429, 5xx, a timeout (30 seconds) or a network fault | Transient: the dispatcher backs off and retries for the retry budget (`Cdc:Delivery:RetryFor`, 72 hours by default). |
 
 To exercise this path in tests without sending real email, run a Postmark stand-in that
 answers `POST /email/withTemplate` on a loopback port and point the sink at it, for example
@@ -666,8 +693,9 @@ delivery issues:
   transient failures. Host logs report missing `webhook-secret`, non-2xx HTTP
   status codes, Postmark status and error codes, or exception type names without
   logging payloads or secrets.
-- **`dead = 1` (`dead = true` on Postgres):** the row reached the 5-attempt
-  budget, or (`attempts = 1`) the sink refused it permanently, such as a Postmark
+- **`dead = 1` (`dead = true` on Postgres):** the row used up its retry budget
+  (`Cdc:Delivery:RetryFor`, or `Cdc:Delivery:MaxAttempts` when set), or (`attempts = 1`) the sink
+  refused it permanently, such as a Postmark
   inactive recipient or missing template. Host logs record `aggregate`, `op`,
   `attempts` or the refusal, and `id`.
 
@@ -686,15 +714,24 @@ FROM __outbox
 WHERE dispatched_at IS NULL AND dead = 0;
 ```
 
-After fixing the receiver or sink configuration, replay a dead-lettered row by
-clearing `dead` and resetting `attempts`. A dead-lettered row does not hold back later events for
-the same row, so a replayed event can arrive after newer ones for that key:
+After fixing the receiver or sink configuration, replay dead-lettered rows with
+`OutboxRequeue`, which `AddBifrostQL` registers. It clears `dead`, resets `attempts` to `0` and
+gives back any claim, for dead rows that were never delivered, then wakes the dispatcher.
+Filter by ids, an `aggregate` prefix or a creation time, or pass no filter for every dead row.
+For example, an admin-only endpoint:
 
-```sql
-UPDATE __outbox
-SET dead = 0, attempts = 0
-WHERE id = 4821 AND dispatched_at IS NULL;
+```csharp
+app.MapPost("/admin/outbox/requeue", async (OutboxRequeue requeue, string? prefix, CancellationToken ct) =>
+        Results.Ok(new { requeued = await requeue.RequeueAsync(
+            new OutboxRequeueFilter { AggregatePrefix = prefix }, ct) }))
+    .RequireAuthorization("admin");
 ```
+
+`OutboxRequeueFilter` takes `Ids`, `AggregatePrefix` and `CreatedSince`; every criterion given
+must match. A dead-lettered row does not hold back later events for the same row, so a
+replayed event can arrive after newer ones for that key. A replayed row keeps its `created_at`,
+so it may already be past `Cdc:Delivery:RetryFor`; it still gets `10` failed tries before its
+age dead-letters it again.
 
 The dispatcher never deletes rows from `__outbox`. Prune old dispatched rows on
 a schedule that matches your retention needs (SQLite date syntax shown):

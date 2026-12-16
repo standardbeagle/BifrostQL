@@ -273,24 +273,26 @@ The dispatcher drains undelivered, non-dead outbox rows in `id` order and stamps
   them, up to 1,000 rows, to reach the keys behind. A stuck key with more than
   1,000 queued rows still delays the keys after them until its head row is
   delivered or dead-lettered.
-- **Dead-letter.** After the delivery-attempt budget (default 5) a row is
+- **Dead-letter.** A transiently failing row is retried for its budget: 72 hours
+  from `created_at` (`Cdc:Delivery:RetryFor`), with at least 10 failed attempts of
+  its own, or an attempt cap when `Cdc:Delivery:MaxAttempts` is set. Then it is
   flagged `dead`: never re-dispatched, never deleted. It stays in the outbox for
   operator inspection. `aggregate`, `op`, and attempt count are logged; the
-  payload and secrets never are. To replay a dead-lettered row after fixing the
-  downstream failure, reset `dead` to `0` (`false` on Postgres) and `attempts` to
-  `0` in SQL; to clear it, delete or archive the row in SQL.
+  payload and secrets never are. To replay dead-lettered rows after fixing the
+  downstream failure, call `OutboxRequeue.RequeueAsync` (see
+  [Diagnosing and replaying failed deliveries](/BifrostQL/guides/cdc-events/#diagnosing-and-replaying-failed-deliveries));
+  to clear a row, delete or archive it in SQL.
 - **Backoff.** Between retry passes the dispatcher waits a bounded exponential
-  backoff with equal jitter: the cap starts at 1s, doubles per attempt up to 5m, and
+  backoff with equal jitter: the cap starts at 1s (`Cdc:Delivery:BaseBackoff`), doubles
+  per attempt up to 5m (`Cdc:Delivery:MaxBackoff`), and
   each wait is drawn between half the cap and the full cap (so the first retry waits
   0.5-1s).
 - **Cadence.** A pass reads 100 rows, and more only past a stuck key (above). When it delivers a full batch with no
   failure, the next pass starts at once, so a backlog drains as fast as the sink
   accepts events. Once a pass comes back short, the dispatcher polls every 5 seconds.
-- **Configurability.** Only the attempt budget (`maxAttempts`) is configurable —
-  it is a constructor parameter on `OutboxDispatcher` (values below `1` fall back
-  to `5`), which you can override by registering an `OutboxDispatcher` singleton
-  before `AddBifrostQL`. Batch size (100), poll interval (5s), and backoff bounds
-  (1s–5m) are fixed constants.
+- **Configurability.** The retry budget and back-off bounds come from the
+  `Cdc:Delivery` section (see [Delivery](/BifrostQL/guides/cdc-events/#delivery)).
+  Batch size (100) and poll interval (5s) are fixed constants.
 - **Outbox retention.** The dispatcher never deletes rows — neither dispatched
   rows nor dead-lettered rows. Pruning rows where `dispatched_at IS NOT NULL` is
   an operator maintenance task.

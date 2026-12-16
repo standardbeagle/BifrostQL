@@ -65,6 +65,14 @@ apply each breaking or behaviour-change step on the way.
 
 On `main` after v0.4.54; not yet on NuGet.
 
+### Changed
+
+- **The CDC outbox retries a failing event for 72 hours, not 12.5 seconds (behaviour change).** The dispatcher gave every event 5 attempts with back-off from 1 second, about 12.5 seconds in all, and nothing configured it: a 60-second Postmark outage, a sustained 429 or a bad token dead-lettered every queued email for good, and only hand-written SQL brought them back. The budget is now time-based: a transiently failing row is retried, with back-off doubling from 1 second to 5 minutes and `Retry-After` honoured, until it is older than `Cdc:Delivery:RetryFor` (default `72h`, from its `created_at`) and has failed at least 10 times itself. `Cdc:Delivery:MaxAttempts` (default none), `Cdc:Delivery:BaseBackoff` and `Cdc:Delivery:MaxBackoff` set the rest. A permanent refusal (Postmark 300, 406, 1101, 1109, 1122, 1123) still dead-letters at once. `OutboxDispatcher`'s `maxAttempts` parameter now defaults to none (a value below 1 no longer means 5), and `EventDeliveryContext.IsLastAttempt` tells an outcome sink when a failure is final. **Migration:** a host that wants the old short budget sets `Cdc:Delivery:MaxAttempts` to `5`. See [Delivery](https://standardbeagle.github.io/BifrostQL/guides/cdc-events/#delivery).
+
+### Added
+
+- **`OutboxRequeue`: replay dead-lettered outbox rows without SQL.** `AddBifrostQL` registers it; `RequeueAsync(new OutboxRequeueFilter { Ids, AggregatePrefix, CreatedSince })` clears `dead`, resets `attempts` and any claim on matching dead rows that were never delivered, returns how many, and wakes the dispatcher. See [Diagnosing and replaying failed deliveries](https://standardbeagle.github.io/BifrostQL/guides/cdc-events/#diagnosing-and-replaying-failed-deliveries).
+
 ## 0.4.54 — 2026-12-16 (Postmark base address)
 
 Tag `v0.4.54` · NuGet `0.4.1042`.

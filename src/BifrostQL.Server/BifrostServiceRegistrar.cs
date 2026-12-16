@@ -443,11 +443,20 @@ namespace BifrostQL.Server
                 return sink!; // null when nothing is configured — the dispatcher tolerates a null sink and idles.
             });
 
+            // The retry budget and back-off come from the `Cdc:Delivery` section (default: retry a
+            // failing row for 72 hours, back off 1 s doubling to 5 min). A value that does not parse
+            // fails startup here, naming the key.
             services.TryAddSingleton(sp => new BifrostQL.Core.Modules.Cdc.OutboxDispatcher(
                 sp.GetRequiredService<Core.Schema.PathCache<GraphQL.Inputs>>(),
                 sp.GetService<BifrostQL.Core.Modules.Cdc.IEventSink>(),
                 jitter: null,
-                logger: sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.OutboxDispatcher>>()));
+                logger: sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.OutboxDispatcher>>(),
+                delivery: BifrostQL.Core.Modules.Cdc.OutboxDeliverySettings.FromConfiguration(
+                    sp.GetRequiredService<IConfiguration>())));
+            // The supported replay of dead-lettered rows (OutboxRequeue.RequeueAsync).
+            services.TryAddSingleton(sp => new BifrostQL.Core.Modules.Cdc.OutboxRequeue(
+                sp.GetRequiredService<Core.Schema.PathCache<GraphQL.Inputs>>(),
+                sp.GetService<BifrostQL.Core.Modules.Cdc.OutboxDispatcher>()));
             services.AddSingleton<Microsoft.Extensions.Hosting.IHostedService>(sp =>
                 new DetachedLoopHostedService(
                     "cdc-outbox-dispatcher",

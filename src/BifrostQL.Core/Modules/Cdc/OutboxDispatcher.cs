@@ -40,9 +40,10 @@ namespace BifrostQL.Core.Modules.Cdc
     {
         // Base cadence between drain passes when the queue is empty or fully drained.
         private static readonly TimeSpan DefaultPollInterval = TimeSpan.FromSeconds(5);
-        // Exponential-backoff floor/ceiling applied after a transient sink failure.
-        private static readonly TimeSpan BaseBackoff = TimeSpan.FromSeconds(1);
-        private static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(5);
+        // Exponential-backoff floor/ceiling applied after a transient sink failure, unless the
+        // host's Cdc:Delivery section sets others (OutboxDeliverySettings).
+        private static readonly TimeSpan BaseBackoff = OutboxDeliverySettings.DefaultBaseBackoff;
+        private static readonly TimeSpan MaxBackoff = OutboxDeliverySettings.DefaultMaxBackoff;
         // Rows read per pass: bounds memory and keeps a stuck row from starving shutdown.
         private const int BatchSize = 100;
         // Pages one pass reads at most when keys that failed this pass fill whole batches: the
@@ -54,16 +55,11 @@ namespace BifrostQL.Core.Modules.Cdc
         // are stamped and compared with the database server's clock (ISqlDialect.UtcNowSql),
         // so hosts need not agree on the time.
         internal static readonly TimeSpan ClaimLease = TimeSpan.FromMinutes(2);
-        // Default delivery-attempt budget before a row is dead-lettered. This is a
-        // delivery-POLICY knob (like the backoff constants above), not a per-table schema
-        // concern, so it lives here as a dispatcher option rather than a metadata key.
-        internal const int DefaultMaxAttempts = 5;
-
         private readonly PathCache<Inputs> _pathCache;
         private readonly IEventSink? _sink;
         private readonly Func<double> _jitter;
         private readonly ILogger? _logger;
-        private readonly int _maxAttempts;
+        private readonly OutboxDeliverySettings _delivery;
         // True while the endpoint model keeps failing to load, so a failure is logged once per
         // streak rather than every pass.
         private bool _modelLoadFailing;
@@ -84,22 +80,31 @@ namespace BifrostQL.Core.Modules.Cdc
         /// dispatcher then idles rather than busy-looping over undeliverable rows.</param>
         /// <param name="jitter">Injected randomness in [0,1) for deterministic backoff under
         /// test; defaults to <see cref="Random.Shared"/>.</param>
-        /// <param name="maxAttempts">The delivery-attempt budget: once a row has failed this
-        /// many times it is dead-lettered (never re-dispatched, never deleted). Defaults to
-        /// <see cref="DefaultMaxAttempts"/>.</param>
+        /// <param name="maxAttempts">An attempt cap: once a row has failed this many times it is
+        /// dead-lettered (never re-dispatched, never deleted). Zero or less (the default) keeps the
+        /// cap of <paramref name="delivery"/>, which has none unless configured.</param>
+        /// <param name="delivery">The retry budget and back-off (the host's <c>Cdc:Delivery</c>
+        /// section); <see cref="OutboxDeliverySettings.Default"/> when null: retry for 72 hours.</param>
         public OutboxDispatcher(
             PathCache<Inputs> pathCache,
             IEventSink? sink = null,
             Func<double>? jitter = null,
             ILogger? logger = null,
-            int maxAttempts = DefaultMaxAttempts)
+            int maxAttempts = 0,
+            OutboxDeliverySettings? delivery = null)
         {
             _pathCache = pathCache ?? throw new ArgumentNullException(nameof(pathCache));
             _sink = sink;
             _jitter = jitter ?? Random.Shared.NextDouble;
             _logger = logger;
-            _maxAttempts = maxAttempts < 1 ? DefaultMaxAttempts : maxAttempts;
+            delivery ??= OutboxDeliverySettings.Default;
+            _delivery = maxAttempts > 0
+                ? new OutboxDeliverySettings(delivery.RetryFor, maxAttempts, delivery.BaseBackoff, delivery.MaxBackoff)
+                : delivery;
         }
+
+        /// <summary>The retry budget and back-off this dispatcher runs with.</summary>
+        public OutboxDeliverySettings Delivery => _delivery;
 
         /// <summary>
         /// The polling loop. Resolves the model/connection lazily each pass, idles (without
@@ -141,8 +146,10 @@ namespace BifrostQL.Core.Modules.Cdc
                         else
                         {
                             WarnOnceWithoutClaimColumns(model, connFactory.Dialect, outboxName);
-                            var outcome = await DrainOnceAsync(model, connFactory, _sink, _logger, BatchSize, _maxAttempts, cancellationToken);
-                            delay = NextDelay(outcome, BatchSize, _jitter, PollInterval);
+                            var outcome = await DrainOnceAsync(model, connFactory, _sink, _logger, BatchSize,
+                                _delivery.MaxAttempts, cancellationToken, utcNow: () => Time.GetUtcNow().UtcDateTime,
+                                retryFor: _delivery.RetryFor);
+                            delay = NextDelay(outcome, BatchSize, _jitter, PollInterval, _delivery.BaseBackoff, _delivery.MaxBackoff);
                             idle = outcome.FailedAttempts is null;
                         }
                     }
@@ -187,7 +194,7 @@ namespace BifrostQL.Core.Modules.Cdc
             cancellationToken.ThrowIfCancellationRequested();
         }
 
-        private void Wake()
+        internal void Wake()
         {
             try
             {
@@ -273,15 +280,17 @@ namespace BifrostQL.Core.Modules.Cdc
         /// <see cref="PollInterval"/>; the 5 s default when omitted). It returned the default
         /// unconditionally, so a shortened interval held only for passes with no outbox.
         /// </summary>
-        internal static TimeSpan NextDelay(DrainOutcome outcome, int batchSize, Func<double> jitter, TimeSpan? pollInterval = null)
+        internal static TimeSpan NextDelay(DrainOutcome outcome, int batchSize, Func<double> jitter, TimeSpan? pollInterval = null,
+            TimeSpan? baseBackoff = null, TimeSpan? maxBackoff = null)
         {
+            var ceiling = maxBackoff ?? MaxBackoff;
             if (outcome.FailedAttempts is int attempts)
             {
-                var backoff = ComputeBackoff(attempts, jitter(), BaseBackoff, MaxBackoff);
+                var backoff = ComputeBackoff(attempts, jitter(), baseBackoff ?? BaseBackoff, ceiling);
                 // A downstream that said when to come back (HTTP 429/503 Retry-After) is not
                 // retried sooner, up to the back-off ceiling.
                 return outcome.RetryAfter is { } asked && asked > backoff
-                    ? (asked < MaxBackoff ? asked : MaxBackoff)
+                    ? (asked < ceiling ? asked : ceiling)
                     : backoff;
             }
             // Rows the subscription routed to nobody were stamped too: they used up batch
@@ -404,8 +413,10 @@ namespace BifrostQL.Core.Modules.Cdc
         /// (state <c>pending</c>) delivers the key's events in id order; a discarded hold
         /// (<c>suppressed</c>) is not read and blocks nothing.</para>
         ///
-        /// <para><b>Dead-letter.</b> Once a row's attempt count reaches
-        /// <paramref name="maxAttempts"/> after a transient failure, its
+        /// <para><b>Dead-letter.</b> Once a row's budget is spent after a transient failure (its
+        /// attempt count reaches <paramref name="maxAttempts"/> when that is above zero, or it is
+        /// older than <paramref name="retryFor"/> with at least
+        /// <see cref="OutboxDeliverySettings.MinAttemptsBeforeAgeLimit"/> failed attempts), its
         /// <see cref="MetadataKeys.Cdc.ColDead"/> flag is set (and <c>attempts</c> incremented):
         /// it is never re-dispatched (the eligible read excludes dead rows) and never deleted —
         /// it stays operator-inspectable. A dead-letter is logged with aggregate + op + attempts
@@ -427,8 +438,10 @@ namespace BifrostQL.Core.Modules.Cdc
             int maxAttempts,
             CancellationToken cancellationToken,
             TimeSpan? claimLease = null,
-            Func<DateTime>? utcNow = null)
+            Func<DateTime>? utcNow = null,
+            TimeSpan? retryFor = null)
         {
+            var budget = new OutboxDeliverySettings(retryFor ?? TimeSpan.Zero, maxAttempts, BaseBackoff, MaxBackoff);
             var outboxName = model.GetMetadataValue(MetadataKeys.Cdc.OutboxTable);
             if (string.IsNullOrWhiteSpace(outboxName))
                 return DrainOutcome.Idle; // Non-CDC host: read nothing, poll nothing.
@@ -582,6 +595,9 @@ namespace BifrostQL.Core.Modules.Cdc
                         }
 
                         var currentAttempts = ToInt(row[MetadataKeys.Cdc.ColAttempts]);
+                        // Whether a transient failure now would spend the row's budget: the sink is
+                        // told, so an outcome step runs on the last try.
+                        var lastAttempt = budget.IsExhausted(currentAttempts + 1, CreatedAt(row), clock());
                         EventDelivery delivery;
                         try
                         {
@@ -598,7 +614,8 @@ namespace BifrostQL.Core.Modules.Cdc
                             var idempotencyKey = envelope[MetadataKeys.Cdc.ColId]!.ToString();
                             delivery = sink is IOutcomeEventSink outcomeSink
                                 ? await outcomeSink.DeliverAsync(envelope, idempotencyKey,
-                                    new EventDeliveryContext(model, connFactory, currentAttempts + 1, maxAttempts), cancellationToken)
+                                    new EventDeliveryContext(model, connFactory, currentAttempts + 1,
+                                        maxAttempts > 0 ? maxAttempts : int.MaxValue) { IsLastAttempt = lastAttempt }, cancellationToken)
                                 : new EventDelivery(await sink.DeliverAsync(envelope, idempotencyKey, cancellationToken));
                         }
                         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -619,7 +636,7 @@ namespace BifrostQL.Core.Modules.Cdc
                         // An outcome to apply (an HTTP response a SQL function records) commits with
                         // the row's stamp, once the outcome is final. A failing step rolls both back
                         // and the row is retried as a transient failure.
-                        var final = result != EventDeliveryResult.TransientFailure || currentAttempts + 1 >= maxAttempts;
+                        var final = result != EventDeliveryResult.TransientFailure || lastAttempt;
                         if (delivery.Complete is not null && final)
                         {
                             var completed = await CompleteAsync(conn, dialect, outbox, token is not null, clock(), id,
@@ -678,7 +695,7 @@ namespace BifrostQL.Core.Modules.Cdc
                         // holds) and give back its later claimed rows, but let the pass keep
                         // draining OTHER keys.
                         var newAttempts = currentAttempts + 1;
-                        if (newAttempts >= maxAttempts)
+                        if (lastAttempt)
                         {
                             await MarkDeadAsync(conn, dialect, outbox, token is not null, id, cancellationToken);
                             // aggregate + op + attempts ONLY — never the payload, never a secret.
@@ -1101,6 +1118,15 @@ namespace BifrostQL.Core.Modules.Cdc
         private static bool IsHeld(IReadOnlyDictionary<string, object?> row)
             => row.TryGetValue(DeferredOutboxColumns.State, out var state)
                && string.Equals(Convert.ToString(state, CultureInfo.InvariantCulture), DeferredOutboxColumns.PendingHold, StringComparison.Ordinal);
+
+        // The row's created_at as a DateTime (NormalizeCreatedAt has parsed SQLite's text), or null.
+        private static DateTime? CreatedAt(IReadOnlyDictionary<string, object?> row)
+            => row.TryGetValue(MetadataKeys.Cdc.ColCreatedAt, out var value) ? value switch
+            {
+                DateTime d => d,
+                DateTimeOffset o => o.UtcDateTime,
+                _ => null,
+            } : null;
 
         private static int ToInt(object? value)
             => value is null ? 0 : Convert.ToInt32(value, CultureInfo.InvariantCulture);

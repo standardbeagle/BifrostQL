@@ -101,6 +101,7 @@ All methods below ship in the `BifrostQL.Server` NuGet package except `AddBifros
 <!-- generated:begin registration-methods -->
 | Method | Extends | Parameters | Description |
 |---|---|---|---|
+| `AddBifrostCdcSinks` | `IHealthChecksBuilder` | `string name`, `HealthStatus? failureStatus`, `IEnumerable<string>? tags` | Adds the CDC sink health check: `builder.Services.AddHealthChecks().AddBifrostCdcSinks();`. A paused sink reports `failureStatus` (default Unhealthy). |
 | `AddBifrostDatabaseErrorMapper<T>` | `IServiceCollection` |  | Registers `T` as an `Resolvers.IDatabaseErrorMapper`: a constraint violation a GraphQL field fails on is answered with the error the mapper returns (its own code and sentence), or BifrostQL's answer when it returns null. Several mappers are asked in registration order. A singleton: a mapper reads only the violation it is handed. |
 | `AddBifrostEndpoints` | `IServiceCollection` | `Action<BifrostMultiDbOptions> optionSetter` | Registers multiple BifrostQL database endpoints. Each endpoint serves a different database at its own GraphQL path with independent configuration. |
 | `AddBifrostEngine` | `IServiceCollection` |  | Registers the BifrostEngine and its dependencies in the DI container. Call during service configuration, before UseBifrostFrontend. |

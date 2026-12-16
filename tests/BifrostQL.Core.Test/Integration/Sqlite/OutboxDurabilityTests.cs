@@ -398,4 +398,83 @@ public sealed class OutboxDurabilityTests : IAsyncLifetime
     [InlineData(422, 413)]
     public void Token_sender_and_account_refusals_are_configuration_faults(int status, int? code)
         => PostmarkEventSink.ClassifyScope((System.Net.HttpStatusCode)status, code).Should().Be(EventFaultScope.Configuration);
+
+    // F3: Postmark has no idempotency key. A send whose answer was lost was retried and
+    // accepted again, so the email went out twice. The retry now asks Postmark first.
+    [Fact]
+    public async Task A_lost_answer_is_not_sent_twice()
+    {
+        var id = await SeedAsync();
+        var clock = new ManualClock();
+        var lose = true;
+        CountingHandler? handler = null;
+        var searches = new List<string>();
+        var (sink, _, h) = Postmark(request =>
+        {
+            if (request.Method == HttpMethod.Get)
+            {
+                lock (searches) searches.Add(request.RequestUri!.PathAndQuery);
+                var eventId = Uri.UnescapeDataString(request.RequestUri!.Query.Split("metadata_bifrost-event-id=")[1]);
+                bool sent;
+                lock (handler!.SentEventIds) sent = handler.SentEventIds.Contains(eventId);
+                return Answer(200, sent
+                    ? """{"TotalCount":1,"Messages":[{"MessageID":"0a129aee-e1cd-480d-b08d-4f48548ff48d","Status":"Sent"}]}"""
+                    : """{"TotalCount":0,"Messages":[]}""");
+            }
+            if (lose)
+            {
+                lose = false; // Postmark took the email; the answer never came back.
+                throw new HttpRequestException(HttpRequestError.ResponseEnded, "response ended");
+            }
+            return Answer(200, """{"MessageID":"second"}""");
+        }, clock);
+        handler = h;
+
+        await DrainAsync(sink, Defaults(), Created);
+        (await ReadAsync(id)).Should().Be((false, 1L, false));
+
+        clock.Now = clock.Now.AddSeconds(31); // past the unknown-outcome delay
+        await DrainAsync(sink, Defaults(), Created.AddSeconds(31));
+
+        (await ReadAsync(id)).Dispatched.Should().BeTrue("the search found the accepted message");
+        handler.Sends.Should().Be(1, "the email is not sent a second time");
+        searches.Should().ContainSingle().Which.Should().Be(
+            $"/messages/outbound?count=1&offset=0&metadata_bifrost-event-id={id}");
+    }
+
+    [Fact]
+    public async Task An_unknown_outcome_waits_for_the_search_index_before_retrying()
+    {
+        await SeedAsync();
+        var clock = new ManualClock();
+        var (sink, _, _) = Postmark(_ => throw new TaskCanceledException("client timeout"), clock);
+
+        var outcome = await DrainAsync(sink, Defaults(), Created);
+
+        OutboxDispatcher.NextDelay(outcome, 100, () => 0.0).Should().BeGreaterThanOrEqualTo(PostmarkEventSink.UnknownOutcomeDelay);
+    }
+
+    [Fact]
+    public async Task A_failed_search_falls_back_to_sending()
+    {
+        var id = await SeedAsync(attempts: 1); // a retry: the sink checks before sending
+        var clock = new ManualClock();
+        var (sink, _, handler) = Postmark(request => request.Method == HttpMethod.Get ? Answer(500) : Answer(200), clock);
+
+        await DrainAsync(sink, Defaults(), Created);
+
+        handler.Searches.Should().Be(1);
+        handler.Sends.Should().Be(1, "mail is never held hostage to the search");
+        (await ReadAsync(id)).Dispatched.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task A_first_attempt_sends_without_searching()
+    {
+        await SeedAsync();
+        var (sink, _, handler) = Postmark(_ => Answer(200, """{"MessageID":"m"}"""), new ManualClock());
+        await DrainAsync(sink, Defaults(), Created);
+        handler.Searches.Should().Be(0);
+        handler.Sends.Should().Be(1);
+    }
 }

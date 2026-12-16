@@ -523,6 +523,16 @@ How each response is handled:
 | 401 or 403, or a 422 with `ErrorCode` 10 (bad token), 400 (sender signature not found), 401 (sender not confirmed), 405 (account may not send), 412 (account pending approval) or 413 (account not approved) | A configuration problem: the Postmark sink **pauses**. Every email is held without spending its attempts, the problem is logged once as an error and reported by the health check below, and one email probes the sink every 30 seconds, doubling to `Cdc:Delivery:MaxBackoff`. The first success, or a configuration reload (a rotated token), resumes delivery. |
 | Any other 422 code (unknown stream) or other 4xx | Transient: the dispatcher backs off and retries for the retry budget (`Cdc:Delivery:RetryFor`, 72 hours by default). |
 
+Postmark has no idempotency key, so the sink guards against sending an email twice itself.
+Every send carries the outbox id as message metadata (`bifrost-event-id`). When a send's
+outcome is unknown (a timeout, a connection dropped after the request was written, a 5xx), the
+sink waits at least 30 seconds, so Postmark's search can index the message, and before sending
+again asks `GET /messages/outbound?count=1&offset=0&metadata_bifrost-event-id=<id>`; a match
+counts as delivered. It asks the same before any retry after a restart. If the search itself
+fails, the email is sent, so mail is never held back by it. The `MessageID` Postmark returns is
+logged with the event id at Information level. The search needs the server token's default
+access and Postmark's message retention (45 days by default).
+
 To see whether the sink is delivering, register its health check. It is Unhealthy while a
 sink is paused on its configuration, Degraded while one backs off from a failing endpoint, and
 Healthy otherwise; its description and data name the sink, the reason (a status and an error

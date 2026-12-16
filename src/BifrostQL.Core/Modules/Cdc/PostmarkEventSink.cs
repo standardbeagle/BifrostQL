@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
@@ -43,6 +44,14 @@ namespace BifrostQL.Core.Modules.Cdc
     /// configuration is fixed. A payload with no usable <c>To</c> is
     /// permanent and is never sent.</para>
     ///
+    /// <para><b>No duplicates.</b> Postmark has no idempotency key, so every send carries the event
+    /// id in its <c>Metadata</c> (<see cref="EventIdMetadataKey"/>). When a send's outcome is unknown
+    /// (a timeout, a connection dropped after the request was written, a 5xx), the retry waits at
+    /// least <see cref="UnknownOutcomeDelay"/> and first searches Postmark's outbound messages for
+    /// that id; a match is delivered, not sent again. Any retry (attempt above 1) searches too, which
+    /// covers a host restart. A failed search falls back to sending. The returned <c>MessageID</c>
+    /// is logged with the event id.</para>
+    ///
     /// <para><b>Hygiene.</b> The server token is sent only in the
     /// <see cref="ServerTokenHeader"/> header and never logged. Log lines carry the template
     /// alias, the HTTP status, the Postmark error code and the event id, never a recipient
@@ -64,6 +73,24 @@ namespace BifrostQL.Core.Modules.Cdc
 
         /// <summary>The template-send path, relative to the base address.</summary>
         public const string WithTemplatePath = "email/withTemplate";
+
+        /// <summary>The outbound message search path, relative to the base address.</summary>
+        public const string OutboundSearchPath = "messages/outbound";
+
+        /// <summary>The message metadata key that carries the outbox event id on every send.</summary>
+        public const string EventIdMetadataKey = "bifrost-event-id";
+
+        /// <summary>
+        /// The least wait before an email whose send had an unknown outcome (a timeout, a dropped
+        /// connection, a 5xx) is tried again: Postmark's outbound search needs a moment to index the
+        /// message, and the retry searches it first.
+        /// </summary>
+        public static readonly TimeSpan UnknownOutcomeDelay = TimeSpan.FromSeconds(30);
+
+        // Event ids whose last send had an unknown outcome, bounded so a long outage cannot grow it
+        // without limit (past the bound a retry still searches, because its attempt is above 1).
+        private const int MaxUnknownOutcomes = 10_000;
+        private readonly ConcurrentDictionary<string, byte> _unknownOutcomes = new(StringComparer.Ordinal);
 
         /// <summary>
         /// Postmark 422 error codes that no retry can fix, because the message itself is
@@ -113,19 +140,20 @@ namespace BifrostQL.Core.Modules.Cdc
         /// <inheritdoc />
         public async ValueTask<EventDeliveryResult> DeliverAsync(
             JsonObject envelope, string idempotencyKey, CancellationToken cancellationToken)
-            => (await DeliverCoreAsync(envelope, idempotencyKey, cancellationToken)).Result;
+            => (await DeliverCoreAsync(envelope, idempotencyKey, 1, cancellationToken)).Result;
 
         /// <inheritdoc />
         /// <remarks>Also reports the fault's scope: a 429, a 5xx, a timeout or a network fault is
         /// the endpoint's (<see cref="EventFaultScope.Endpoint"/>), so a <see cref="GuardedEventSink"/>
         /// backs the whole sink off, and a 429's <c>Retry-After</c> is passed on. A null
-        /// <paramref name="context"/> is accepted and read as a first attempt.</remarks>
+        /// <paramref name="context"/> is accepted and read as a first attempt. A retry
+        /// (<see cref="EventDeliveryContext.Attempt"/> above 1) searches Postmark for the event first.</remarks>
         public ValueTask<EventDelivery> DeliverAsync(
             JsonObject envelope, string idempotencyKey, EventDeliveryContext context, CancellationToken cancellationToken)
-            => DeliverCoreAsync(envelope, idempotencyKey, cancellationToken);
+            => DeliverCoreAsync(envelope, idempotencyKey, context?.Attempt ?? 1, cancellationToken);
 
         private async ValueTask<EventDelivery> DeliverCoreAsync(
-            JsonObject envelope, string idempotencyKey, CancellationToken cancellationToken)
+            JsonObject envelope, string idempotencyKey, int attempt, CancellationToken cancellationToken)
         {
             if (envelope is null) throw new ArgumentNullException(nameof(envelope));
 
@@ -149,6 +177,23 @@ namespace BifrostQL.Core.Modules.Cdc
                 return new EventDelivery(EventDeliveryResult.PermanentFailure);
             }
 
+            // Postmark has no idempotency key. When an earlier send of this event may have been
+            // accepted (its outcome was lost, or it is a retry after a restart), ask Postmark first:
+            // a message carrying this event id means it was delivered, and sending again would
+            // duplicate the email. A failed search falls back to sending, so mail is never held.
+            if (attempt > 1 || _unknownOutcomes.ContainsKey(idempotencyKey))
+            {
+                var sent = await FindSentMessageAsync(settings, idempotencyKey, alias, cancellationToken);
+                if (sent is not null)
+                {
+                    _unknownOutcomes.TryRemove(idempotencyKey, out _);
+                    _logger?.LogInformation(
+                        "CDC Postmark event {Id} (template {Template}) was already accepted as message {MessageId}; not sending it again.",
+                        idempotencyKey, alias, sent);
+                    return new EventDelivery(EventDeliveryResult.Delivered);
+                }
+            }
+
             using var content = new ByteArrayContent(Encoding.UTF8.GetBytes(body.ToJsonString()));
             content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
             var uri = new Uri(_http.BaseAddress ?? DefaultBaseAddress, WithTemplatePath);
@@ -160,13 +205,26 @@ namespace BifrostQL.Core.Modules.Cdc
             {
                 using var response = await _http.SendAsync(request, cancellationToken);
                 if (response.IsSuccessStatusCode)
+                {
+                    _unknownOutcomes.TryRemove(idempotencyKey, out _);
+                    var messageId = await ReadMessageIdAsync(response, cancellationToken);
+                    _logger?.LogInformation(
+                        "CDC Postmark event {Id} (template {Template}) accepted as message {MessageId}.",
+                        idempotencyKey, alias, messageId ?? "(none returned)");
                     return new EventDelivery(EventDeliveryResult.Delivered);
+                }
 
                 int? errorCode = response.StatusCode is (HttpStatusCode)422 or HttpStatusCode.Unauthorized
                     ? await ReadErrorCodeAsync(response, cancellationToken)
                     : null;
                 var result = Classify(response.StatusCode, errorCode);
                 var scope = result == EventDeliveryResult.TransientFailure ? ClassifyScope(response.StatusCode, errorCode) : EventFaultScope.Event;
+                // A 5xx may come after Postmark (or a proxy in front of it) processed the request.
+                var unknown = (int)response.StatusCode >= 500;
+                if (unknown)
+                    RememberUnknownOutcome(idempotencyKey);
+                else if (result == EventDeliveryResult.PermanentFailure)
+                    _unknownOutcomes.TryRemove(idempotencyKey, out _);
                 _logger?.LogWarning(
                     "CDC Postmark send for event {Id} (template {Template}) returned {Status} with error code {ErrorCode}; {Outcome}.",
                     idempotencyKey, alias, (int)response.StatusCode, errorCode,
@@ -174,7 +232,9 @@ namespace BifrostQL.Core.Modules.Cdc
                 return new EventDelivery(result)
                 {
                     Scope = scope,
-                    RetryAfter = result == EventDeliveryResult.TransientFailure ? RetryAfterOf(response) : null,
+                    RetryAfter = result != EventDeliveryResult.TransientFailure ? null
+                        : unknown ? Longer(RetryAfterOf(response), UnknownOutcomeDelay)
+                        : RetryAfterOf(response),
                     Reason = errorCode is int code
                         ? $"Postmark returned {(int)response.StatusCode} with error code {code}"
                         : $"Postmark returned {(int)response.StatusCode}",
@@ -188,12 +248,18 @@ namespace BifrostQL.Core.Modules.Cdc
             {
                 // Network fault or the client timeout (a TaskCanceledException the caller did not
                 // ask for): transient, and the endpoint's. Exception type only, never a message.
+                // A refused or unresolved connection never reached Postmark; anything else (a
+                // timeout, a connection dropped after the request was written) may have.
+                var unknown = !NeverSent(ex);
+                if (unknown)
+                    RememberUnknownOutcome(idempotencyKey);
                 _logger?.LogWarning(
-                    "CDC Postmark send for event {Id} (template {Template}) failed ({Error}); will retry.",
-                    idempotencyKey, alias, ex.GetType().Name);
+                    "CDC Postmark send for event {Id} (template {Template}) failed ({Error}); will retry{Check}.",
+                    idempotencyKey, alias, ex.GetType().Name, unknown ? ", checking Postmark first for a message already accepted" : "");
                 return new EventDelivery(EventDeliveryResult.TransientFailure)
                 {
                     Scope = EventFaultScope.Endpoint,
+                    RetryAfter = unknown ? UnknownOutcomeDelay : null,
                     Reason = ex is OperationCanceledException ? "the request to Postmark timed out" : $"the request to Postmark failed ({ex.GetType().Name})",
                 };
             }
@@ -224,6 +290,82 @@ namespace BifrostQL.Core.Modules.Cdc
             if (code == 429 || code >= 500)
                 return EventFaultScope.Endpoint;
             return EventFaultScope.Event;
+        }
+
+        private void RememberUnknownOutcome(string id)
+        {
+            if (_unknownOutcomes.Count < MaxUnknownOutcomes)
+                _unknownOutcomes.TryAdd(id, 0);
+        }
+
+        private static TimeSpan Longer(TimeSpan? a, TimeSpan b) => a is { } x && x > b ? x : b;
+
+        // True when the request certainly never reached Postmark: the connection was refused, the
+        // name did not resolve, or TLS failed before any byte of the request was sent.
+        private static bool NeverSent(Exception ex)
+            => ex is HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError or HttpRequestError.SecureConnectionError };
+
+        // Searches Postmark's outbound messages for one carrying this event id
+        // (GET /messages/outbound?count=1&offset=0&metadata_bifrost-event-id=<id>); returns its
+        // MessageID, or null when none is found or the search itself fails.
+        private async Task<string?> FindSentMessageAsync(
+            PostmarkSinkSettings settings, string eventId, string alias, CancellationToken ct)
+        {
+            var query = $"{OutboundSearchPath}?count=1&offset=0&metadata_{EventIdMetadataKey}={Uri.EscapeDataString(eventId)}";
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(_http.BaseAddress ?? DefaultBaseAddress, query));
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            request.Headers.TryAddWithoutValidation(ServerTokenHeader, settings.ServerToken);
+            try
+            {
+                using var response = await _http.SendAsync(request, ct);
+                if (!response.IsSuccessStatusCode)
+                {
+                    _logger?.LogWarning(
+                        "CDC Postmark search for event {Id} (template {Template}) returned {Status}; sending it.",
+                        eventId, alias, (int)response.StatusCode);
+                    return null;
+                }
+                await using var stream = await response.Content.ReadAsStreamAsync(ct);
+                using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+                var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object
+                    || !root.TryGetProperty("TotalCount", out var total) || !total.TryGetInt32(out var count) || count < 1)
+                    return null;
+                if (root.TryGetProperty("Messages", out var messages) && messages.ValueKind == JsonValueKind.Array
+                    && messages.GetArrayLength() > 0 && messages[0].ValueKind == JsonValueKind.Object
+                    && messages[0].TryGetProperty("MessageID", out var id) && id.ValueKind == JsonValueKind.String)
+                    return id.GetString();
+                return "(unknown id)";
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or JsonException)
+            {
+                _logger?.LogWarning(
+                    "CDC Postmark search for event {Id} (template {Template}) failed ({Error}); sending it.",
+                    eventId, alias, ex.GetType().Name);
+                return null;
+            }
+        }
+
+        // The MessageID from a send's 200 body, or null when there is none to read.
+        private static async Task<string?> ReadMessageIdAsync(HttpResponseMessage response, CancellationToken ct)
+        {
+            try
+            {
+                await using var stream = await response.Content.ReadAsStreamAsync(ct);
+                using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+                return doc.RootElement.ValueKind == JsonValueKind.Object
+                       && doc.RootElement.TryGetProperty("MessageID", out var id) && id.ValueKind == JsonValueKind.String
+                    ? id.GetString()
+                    : null;
+            }
+            catch (Exception ex) when (ex is JsonException or IOException or HttpRequestException)
+            {
+                return null; // Accepted all the same: only the id is unreadable.
+            }
         }
 
         // The wait a 429 or 503 asked for: Retry-After as seconds or as a date; null when absent.
@@ -322,9 +464,9 @@ namespace BifrostQL.Core.Modules.Cdc
                 ? model.DeepClone()
                 : ModelFromPayload(payload);
 
-            // Postmark has no idempotency header; the event id rides in the message metadata so a
-            // redelivered email can be matched to its outbox row.
-            body["Metadata"] = new JsonObject { ["bifrost-event-id"] = idempotencyKey };
+            // Postmark has no idempotency header; the event id rides in the message metadata, so a
+            // retry after a lost answer finds the accepted message instead of sending it again.
+            body["Metadata"] = new JsonObject { [EventIdMetadataKey] = idempotencyKey };
             refusal = null;
             return body;
         }

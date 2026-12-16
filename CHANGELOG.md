@@ -14,7 +14,7 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
-| v0.4.54 | 2026-12-16 | pending |
+| v0.4.54 | 2026-12-16 | 0.4.1042 |
 | v0.4.53 | 2026-12-16 | 0.4.1037 |
 | v0.4.52 | 2026-12-14 | 0.4.1028 |
 | v0.4.51 | 2026-12-14 | 0.4.1022 |
@@ -67,7 +67,7 @@ On `main` after v0.4.54; not yet on NuGet.
 
 ## 0.4.54 — 2026-12-16 (Postmark base address)
 
-Tag `v0.4.54` · NuGet pending.
+Tag `v0.4.54` · NuGet `0.4.1042`.
 
 ### Added
 

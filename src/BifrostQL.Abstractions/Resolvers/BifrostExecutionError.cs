@@ -155,9 +155,10 @@ namespace BifrostQL.Core.Resolvers
 
         /// <summary>
         /// <see cref="ErrorCode"/> for a statement the database cancelled at its own time limit
-        /// (<see cref="IsStatementTimeout"/>). The GraphQL HTTP middleware throws such a request to
-        /// the host as <see cref="BifrostStatementTimeoutException"/>; every other front door
-        /// answers with this code, which the caller may retry.
+        /// (<see cref="IsStatementTimeout"/>). Every front door answers with this code, which the
+        /// caller may retry; the GraphQL HTTP mount throws it to the host as
+        /// <see cref="BifrostStatementTimeoutException"/> instead only when the host opted in
+        /// (<c>BifrostHttpOptions.ThrowStatementTimeoutToHost</c>).
         /// </summary>
         public const string StatementTimeoutCode = "STATEMENT_TIMEOUT";
 
@@ -205,7 +206,8 @@ namespace BifrostQL.Core.Resolvers
             "Another save conflicted with yours. Nothing was saved. Reload the document, review the changes and try again.";
 
         /// <summary>Message for a <see cref="StatementTimeoutCode"/> error.</summary>
-        public const string StatementTimeoutMessage = "The database cancelled the statement at its time limit.";
+        public const string StatementTimeoutMessage =
+            "This took too long, so the database stopped it. Nothing it was changing was saved; try again.";
         
         /// <summary>
         /// Suggested actions the user can take to resolve this error.

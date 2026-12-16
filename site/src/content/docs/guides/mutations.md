@@ -858,15 +858,25 @@ pgwire, RESP, the MCP and protocol adapters) keep BifrostQL's answer.
 
 ## Statement timeouts
 
-A statement the database ends at its own time limit is the host's timeout, not a GraphQL error.
-That covers PostgreSQL's `statement_timeout` (SQLSTATE `57014`) and a driver's command timeout
-(Npgsql and MySqlConnector raise a `TimeoutException`, SQL Server a Win32 `WAIT_TIMEOUT`). The
-statement's transaction rolls back, and the GraphQL HTTP middleware throws
-`BifrostStatementTimeoutException` before it writes anything. It doesn't matter whether BifrostQL,
-a transformer or a hook issued the statement on the write's connection. A middleware ahead of
-BifrostQL answers it:
+A statement the database ends at its own time limit covers PostgreSQL's `statement_timeout`
+(SQLSTATE `57014`, including a statement that waited on a row lock until then) and a driver's
+command timeout (Npgsql and MySqlConnector raise a `TimeoutException`, SQL Server a Win32
+`WAIT_TIMEOUT`). The statement's transaction rolls back. It doesn't matter whether BifrostQL, a
+transformer or a hook issued the statement on the write's connection.
+
+By default the GraphQL HTTP endpoint answers it like any other database condition: HTTP 200 with a
+GraphQL error whose `extensions.code` is `STATEMENT_TIMEOUT` and whose message is a sentence a client
+can show ("This took too long, so the database stopped it. Nothing it was changing was saved; try
+again."). The caller may retry it.
+
+To answer timeouts yourself (a 503, say), set `BifrostHttpOptions.ThrowStatementTimeoutToHost`. The
+GraphQL HTTP middleware then throws `BifrostStatementTimeoutException` before it writes anything, and
+a middleware ahead of BifrostQL answers it. A host that sets the option and does not catch the
+exception answers an empty HTTP 500.
 
 ```csharp
+builder.Services.Configure<BifrostHttpOptions>(o => o.ThrowStatementTimeoutToHost = true);
+
 app.Use(async (context, next) =>
 {
     try { await next(context); }
@@ -878,11 +888,10 @@ app.Use(async (context, next) =>
 });
 ```
 
-Any timed-out field throws, so a sibling mutation field that already committed is reported by
-the host, not by a GraphQL body. A request cancelled by its own token is the client leaving: it
-writes nothing and never raises the exception. Every other front door answers the timeout with
-`extensions.code` `STATEMENT_TIMEOUT` (message: "The database cancelled the statement at its time
-limit."), and the caller may retry it. MySQL's server-side `max_execution_time` (error 3024) shares
+With the option set, any timed-out field throws, so a sibling mutation field that already
+committed is reported by the host, not by a GraphQL body. A request cancelled by its own token is
+the client leaving: it writes nothing and never raises the exception. Every other front door
+answers the timeout with `extensions.code` `STATEMENT_TIMEOUT` and the same message. MySQL's server-side `max_execution_time` (error 3024) shares
 SQLSTATE `HY000` with unrelated errors, so it stays `DATABASE_ERROR`. A timeout while the schema
 loads, on a server's first request, still answers "Database connection failed."
 

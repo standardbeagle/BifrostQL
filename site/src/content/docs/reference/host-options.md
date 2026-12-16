@@ -261,6 +261,14 @@ Namespace `BifrostQL.Server`. Options for configuring HTTP/3 support in BifrostQ
 | `HttpPort` | `int?` | `5000` | Optional HTTP port for plaintext traffic (HTTP/1.1 and HTTP/2 only). Set to null to disable plaintext HTTP. Defaults to 5000. |
 | `ListenAddress` | `IPAddress` | `127.0.0.1` | The IP address both endpoints bind to. Defaults to `IPAddress.Loopback`: an undeclared exposure is loopback. Binding `IPAddress.Any` (or a LAN address) publishes the HTTPS endpoint and the plaintext `BifrostHttp3Options.HttpPort` to that network, so widening is an explicit operator decision. |
 
+### `BifrostHttpOptions`
+
+Namespace `BifrostQL.Server`. Options for the GraphQL HTTP mount (`Server.BifrostHttpMiddleware`). Configure with `services.Configure<BifrostHttpOptions>(o => ...)`; an unconfigured host gets the defaults below.
+
+| Property | Type | Default | Description |
+|---|---|---|---|
+| `ThrowStatementTimeoutToHost` | `bool` | `false` | How a statement the database cancelled at its own time limit (PostgreSQL `statement_timeout`, SQLSTATE `57014`, or a driver command timeout) is answered. By default (`false`) the mount answers it itself, like every other database condition: HTTP 200 with a GraphQL error whose `extensions.code` is `STATEMENT_TIMEOUT`, with a sentence a client can show (`This took too long, so the database stopped it. Nothing it was changing was saved; try again.`). |
+
 ### `BifrostInfoOptions`
 
 Namespace `BifrostQL.Server`. Configuration for the BifrostQL info/status endpoint and server headers.

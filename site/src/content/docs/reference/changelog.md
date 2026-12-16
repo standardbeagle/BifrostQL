@@ -27,7 +27,7 @@ On `main` after v0.4.55; not yet on NuGet.
 
 ## 0.4.55 — 2026-12-16 (CDC mail durability)
 
-Tag `v0.4.55` · NuGet pending.
+Tag `v0.4.55` · NuGet `0.4.1050`.
 
 ### Changed
 

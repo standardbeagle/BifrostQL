@@ -723,10 +723,9 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
     public async Task Concurrent_keys_still_deliver_each_key_in_id_order()
     {
         // Keys overlap under Cdc:Delivery:MaxConcurrency; a key's own events must not.
-        var seeded = new List<(long Widget, long Id)>();
         for (var round = 0; round < 4; round++)
             for (var widget = 1; widget <= 3; widget++)
-                seeded.Add((widget, await SeedRowAsync(widget, op: round == 0 ? "insert" : "update")));
+                await SeedRowAsync(widget, op: round == 0 ? "insert" : "update");
         var sink = new OrderSink();
 
         await OutboxDispatcher.DrainOnceAsync(

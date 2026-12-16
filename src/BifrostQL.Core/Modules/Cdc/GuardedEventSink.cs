@@ -49,6 +49,7 @@ namespace BifrostQL.Core.Modules.Cdc
         private string? _reason;
         private DateTimeOffset? _since;
 
+        /// <summary>Wraps <paramref name="inner"/> so an endpoint or configuration fault backs off or pauses it as a whole.</summary>
         /// <param name="name">The sink's name in logs and status (for example <c>postmark</c>).</param>
         /// <param name="inner">The sink guarded. An <see cref="IOutcomeEventSink"/> is always called through its outcome overload (with a null context on the plain path), so it must accept a null context.</param>
         /// <param name="delivery">The back-off base and ceiling.</param>

@@ -44,6 +44,7 @@ namespace BifrostQL.Core.Modules.Cdc
         private readonly PathCache<Inputs> _pathCache;
         private readonly OutboxDispatcher? _dispatcher;
 
+        /// <summary>Re-queues dead rows in the outbox of <paramref name="pathCache"/>'s first endpoint.</summary>
         /// <param name="pathCache">The endpoint cache; the first endpoint's outbox is the one the dispatcher drains.</param>
         /// <param name="dispatcher">When given, woken after a re-queue so the rows go at once.</param>
         public OutboxRequeue(PathCache<Inputs> pathCache, OutboxDispatcher? dispatcher = null)

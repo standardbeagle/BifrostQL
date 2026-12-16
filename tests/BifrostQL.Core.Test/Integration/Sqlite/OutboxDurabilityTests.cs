@@ -111,7 +111,7 @@ public sealed class OutboxDurabilityTests : IAsyncLifetime
 
         // Thirty failing passes over the first hour of the outage.
         for (var pass = 0; pass < 30; pass++)
-            await DrainAsync(sink, delivery, Created.AddMinutes(2 * pass));
+            await DrainAsync(sink, delivery, Created.AddMinutes(2.0 * pass));
         foreach (var id in ids)
             (await ReadAsync(id)).Dead.Should().BeFalse("an hour-long outage is inside the default 72-hour budget");
 

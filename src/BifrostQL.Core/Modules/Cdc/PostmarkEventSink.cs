@@ -183,13 +183,13 @@ namespace BifrostQL.Core.Modules.Cdc
             // duplicate the email. A failed search falls back to sending, so mail is never held.
             if (attempt > 1 || _unknownOutcomes.ContainsKey(idempotencyKey))
             {
-                var sent = await FindSentMessageAsync(settings, idempotencyKey, alias, cancellationToken);
+                var sent = await FindSentMessageAsync(settings, idempotencyKey, cancellationToken);
                 if (sent is not null)
                 {
                     _unknownOutcomes.TryRemove(idempotencyKey, out _);
                     _logger?.LogInformation(
-                        "CDC Postmark event {Id} (template {Template}) was already accepted as message {MessageId}; not sending it again.",
-                        idempotencyKey, alias, sent);
+                        "CDC Postmark event {Id} was already accepted as message {MessageId}; not sending it again.",
+                        idempotencyKey, sent);
                     return new EventDelivery(EventDeliveryResult.Delivered);
                 }
             }
@@ -209,8 +209,8 @@ namespace BifrostQL.Core.Modules.Cdc
                     _unknownOutcomes.TryRemove(idempotencyKey, out _);
                     var messageId = await ReadMessageIdAsync(response, cancellationToken);
                     _logger?.LogInformation(
-                        "CDC Postmark event {Id} (template {Template}) accepted as message {MessageId}.",
-                        idempotencyKey, alias, messageId ?? "(none returned)");
+                        "CDC Postmark event {Id} accepted as message {MessageId}.",
+                        idempotencyKey, messageId ?? "(none returned)");
                     return new EventDelivery(EventDeliveryResult.Delivered);
                 }
 
@@ -254,8 +254,8 @@ namespace BifrostQL.Core.Modules.Cdc
                 if (unknown)
                     RememberUnknownOutcome(idempotencyKey);
                 _logger?.LogWarning(
-                    "CDC Postmark send for event {Id} (template {Template}) failed ({Error}); will retry{Check}.",
-                    idempotencyKey, alias, ex.GetType().Name, unknown ? ", checking Postmark first for a message already accepted" : "");
+                    "CDC Postmark send for event {Id} failed ({Error}); will retry{Check}.",
+                    idempotencyKey, ex.GetType().Name, unknown ? ", checking Postmark first for a message already accepted" : "");
                 return new EventDelivery(EventDeliveryResult.TransientFailure)
                 {
                     Scope = EventFaultScope.Endpoint,
@@ -309,7 +309,7 @@ namespace BifrostQL.Core.Modules.Cdc
         // (GET /messages/outbound?count=1&offset=0&metadata_bifrost-event-id=<id>); returns its
         // MessageID, or null when none is found or the search itself fails.
         private async Task<string?> FindSentMessageAsync(
-            PostmarkSinkSettings settings, string eventId, string alias, CancellationToken ct)
+            PostmarkSinkSettings settings, string eventId, CancellationToken ct)
         {
             var query = $"{OutboundSearchPath}?count=1&offset=0&metadata_{EventIdMetadataKey}={Uri.EscapeDataString(eventId)}";
             using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(_http.BaseAddress ?? DefaultBaseAddress, query));
@@ -321,8 +321,8 @@ namespace BifrostQL.Core.Modules.Cdc
                 if (!response.IsSuccessStatusCode)
                 {
                     _logger?.LogWarning(
-                        "CDC Postmark search for event {Id} (template {Template}) returned {Status}; sending it.",
-                        eventId, alias, (int)response.StatusCode);
+                        "CDC Postmark search for event {Id} returned {Status}; sending it.",
+                        eventId, (int)response.StatusCode);
                     return null;
                 }
                 await using var stream = await response.Content.ReadAsStreamAsync(ct);
@@ -344,8 +344,8 @@ namespace BifrostQL.Core.Modules.Cdc
             catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or JsonException)
             {
                 _logger?.LogWarning(
-                    "CDC Postmark search for event {Id} (template {Template}) failed ({Error}); sending it.",
-                    eventId, alias, ex.GetType().Name);
+                    "CDC Postmark search for event {Id} failed ({Error}); sending it.",
+                    eventId, ex.GetType().Name);
                 return null;
             }
         }

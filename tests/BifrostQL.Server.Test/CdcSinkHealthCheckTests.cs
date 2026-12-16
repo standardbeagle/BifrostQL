@@ -98,16 +98,19 @@ public sealed class CdcSinkHealthCheckTests
 
     private sealed class TokenCheckingHandler : HttpMessageHandler
     {
-        public string GoodToken = "rotated-token";
+        private const string GoodToken = "rotated-token";
         public List<string?> Tokens { get; } = new();
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var token = request.Headers.TryGetValues(PostmarkEventSink.ServerTokenHeader, out var t) ? t.Single() : null;
             Tokens.Add(token);
-            return Task.FromResult(token == GoodToken
-                ? new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent("""{"MessageID":"m"}""") }
-                : new HttpResponseMessage(System.Net.HttpStatusCode.Unauthorized) { Content = new StringContent("""{"ErrorCode":10}""") });
+            var ok = token == GoodToken;
+            var response = new HttpResponseMessage(ok ? System.Net.HttpStatusCode.OK : System.Net.HttpStatusCode.Unauthorized)
+            {
+                Content = new StringContent(ok ? """{"MessageID":"m"}""" : """{"ErrorCode":10}"""),
+            };
+            return Task.FromResult(response); // HttpClient owns and disposes the response.
         }
     }
 

@@ -23,7 +23,11 @@ their fixes are in the full changelog.
 
 ## Unreleased
 
-On `main` after v0.4.53; not yet on NuGet.
+On `main` after v0.4.54; not yet on NuGet.
+
+## 0.4.54 — 2026-12-16 (Postmark base address)
+
+Tag `v0.4.54` · NuGet pending.
 
 ### Added
 

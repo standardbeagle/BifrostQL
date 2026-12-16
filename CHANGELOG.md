@@ -14,6 +14,7 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
+| v0.4.55 | 2026-12-16 | pending |
 | v0.4.54 | 2026-12-16 | 0.4.1042 |
 | v0.4.53 | 2026-12-16 | 0.4.1037 |
 | v0.4.52 | 2026-12-14 | 0.4.1028 |
@@ -63,7 +64,11 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
-On `main` after v0.4.54; not yet on NuGet.
+On `main` after v0.4.55; not yet on NuGet.
+
+## 0.4.55 — 2026-12-16 (CDC mail durability)
+
+Tag `v0.4.55` · NuGet pending.
 
 ### Changed
 

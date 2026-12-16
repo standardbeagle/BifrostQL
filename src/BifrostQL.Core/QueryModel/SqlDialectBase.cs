@@ -313,6 +313,12 @@ public abstract class SqlDialectBase : ISqlDialect
     public virtual string UpdateLockClause => "";
 
     /// <inheritdoc />
+    public virtual string ReferenceLockTableHint => UpdateLockTableHint;
+
+    /// <inheritdoc />
+    public virtual string ReferenceLockClause(bool keyColumnsOnly) => UpdateLockClause;
+
+    /// <inheritdoc />
     public virtual string SkipLockedTableHint => "";
 
     /// <inheritdoc />

@@ -530,6 +530,36 @@ public interface ISqlDialect
     string UpdateLockClause => "";
 
     /// <summary>
+    /// Table hint for a locked read of a row a write REFERENCES (a foreign-key parent whose
+    /// tenancy the write checks), held until the transaction ends. The check needs the parent to
+    /// stay as read until the write commits, not to exclude other writers that reference the
+    /// same parent, so a dialect should take the weakest lock that keeps that.
+    /// Defaults to <see cref="UpdateLockTableHint"/>; SQL Server keeps <c>UPDLOCK</c>, because a
+    /// held shared lock there turns two writers that later update the same parent into a
+    /// lock-conversion deadlock. Use with <see cref="ReferenceLockClause"/>.
+    /// </summary>
+    string ReferenceLockTableHint => UpdateLockTableHint;
+
+    /// <summary>
+    /// Locking clause for a read of a row a write REFERENCES (see
+    /// <see cref="ReferenceLockTableHint"/>). <paramref name="keyColumnsOnly"/> is true when the
+    /// only thing that must not change is the row's existence and its key columns (the checked
+    /// value is part of the parent's primary key); false when a non-key column (a tenant column
+    /// that is not part of the key) must not change either. Defaults to
+    /// <see cref="UpdateLockClause"/>.
+    /// <list type="bullet">
+    ///   <item>PostgreSQL: <c>" FOR KEY SHARE"</c> (the lock its own foreign-key check takes),
+    ///     else <c>" FOR SHARE"</c>. Neither conflicts with another writer's, so writes that
+    ///     reference one parent run side by side instead of queueing on it.</item>
+    ///   <item>MySQL: <c>" FOR SHARE"</c> either way, the shared lock InnoDB's own foreign-key
+    ///     check holds on the parent.</item>
+    ///   <item>SQL Server, SQLite: empty (see <see cref="ReferenceLockTableHint"/>).</item>
+    /// </list>
+    /// Includes its leading space; empty composes to exactly the unlocked statement.
+    /// </summary>
+    string ReferenceLockClause(bool keyColumnsOnly) => UpdateLockClause;
+
+    /// <summary>
     /// Table hint for a queue-claim read: take an update lock on each row read and skip rows
     /// another transaction has locked, instead of waiting for them. SQL Server emits
     /// <c>" WITH (UPDLOCK, READPAST, ROWLOCK)"</c>; dialects that lock with a statement suffix

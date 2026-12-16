@@ -22,6 +22,25 @@ namespace BifrostQL.Server
     }
 
     /// <summary>
+    /// Raised by <see cref="HttpContextWorkflowExtensions.GetBifrostUserContextAsync"/> when the
+    /// identity projection could not finish because a server dependency failed under it: the
+    /// database the <c>user-context-function</c> or the grant resolver reads was unreachable, its
+    /// pool was exhausted, or the call timed out. The caller is not refused; the server could not
+    /// decide. A sidecar endpoint catches it and answers 503 with <c>Retry-After</c>, the status the
+    /// HTTP mounts answer for the same condition. The message is constant; the driver error is
+    /// logged by the projection, never carried here.
+    /// </summary>
+    public sealed class BifrostIdentityUnavailableException : Exception
+    {
+        /// <summary>The one wire-safe message for an identity the server could not check.</summary>
+        public const string WireMessage = BifrostIdentityGate.UnavailableMessage;
+
+        public BifrostIdentityUnavailableException() : base(WireMessage)
+        {
+        }
+    }
+
+    /// <summary>
     /// Extensions that expose the request's resolved Bifrost user context to
     /// sidecar workflow endpoints.
     /// </summary>
@@ -45,7 +64,9 @@ namespace BifrostQL.Server
         /// an authenticated caller Bifrost cannot identify is never served as
         /// anonymous, because an empty context is not a refusal (invariant 12)
         /// and the sidecar's own <c>IsAuthenticated</c> gate has already let the
-        /// principal through. Catch it and answer 403. Asynchronous because the
+        /// principal through. Catch it and answer 403. A projection a server dependency failed
+        /// under (the database down, the pool exhausted) throws
+        /// <see cref="BifrostIdentityUnavailableException"/> instead: answer that 503. Asynchronous because the
         /// projection awaits the host's grant resolver (<c>AddBifrostGrantResolver</c>).
         /// </summary>
         public static async Task<IDictionary<string, object?>> GetBifrostUserContextAsync(this HttpContext context)
@@ -53,6 +74,8 @@ namespace BifrostQL.Server
             ArgumentNullException.ThrowIfNull(context);
 
             var (outcome, userContext) = await BifrostIdentityGate.ProjectAsync(context);
+            if (outcome == BifrostIdentityOutcome.Unavailable)
+                throw new BifrostIdentityUnavailableException();
             if (outcome == BifrostIdentityOutcome.Unprojectable)
                 throw new BifrostIdentityRejectedException();
             return userContext;

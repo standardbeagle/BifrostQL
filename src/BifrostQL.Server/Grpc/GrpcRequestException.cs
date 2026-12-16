@@ -60,5 +60,13 @@ namespace BifrostQL.Server.Grpc
         /// </summary>
         public static GrpcRequestException Unauthenticated()
             => new(StatusCode.Unauthenticated, "The request could not be authenticated.");
+
+        /// <summary>
+        /// UNAVAILABLE: the caller's identity could not be checked because a server dependency (the
+        /// database the user-context function or grant resolver reads) failed. Nothing was decided
+        /// about the caller, so a client may retry. The message is constant.
+        /// </summary>
+        public static GrpcRequestException IdentityUnavailable()
+            => new(StatusCode.Unavailable, BifrostIdentityGate.UnavailableMessage);
     }
 }

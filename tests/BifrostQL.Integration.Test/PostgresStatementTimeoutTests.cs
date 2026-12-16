@@ -4,19 +4,24 @@ using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Integration.Test.Infrastructure;
+using BifrostQL.Server;
 using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Npgsql;
 
 namespace BifrostQL.Integration.Test;
 
 /// <summary>
 /// A statement the database cancels at its own <c>statement_timeout</c> (SQLSTATE <c>57014</c>)
-/// while the request is still live is the host's timeout, not a GraphQL error: the write rolls
-/// back and <see cref="BifrostStatementTimeoutException"/> leaves the BifrostQL middleware with
-/// nothing written, so a middleware ahead of it can answer with its own status. The server's
+/// while the request is still live rolls its write back. By default the GraphQL mount answers it
+/// itself as a GraphQL error with code <c>STATEMENT_TIMEOUT</c> and a sentence a client can show
+/// (an unhandled exception used to reach Kestrel as an empty HTTP 500). A host that opts in
+/// (<see cref="BifrostHttpOptions.ThrowStatementTimeoutToHost"/>) gets
+/// <see cref="BifrostStatementTimeoutException"/> with nothing written instead, so a middleware
+/// ahead of it can answer with its own status. The server's
 /// connection runs with <c>statement_timeout</c> at 200 ms, and a second connection holds the
 /// table's lock so the statement waits past it. A request cancelled by its own token is the
 /// client leaving, and is never reported as a timeout.
@@ -38,12 +43,17 @@ public sealed class PostgresStatementTimeoutTests : IAsyncLifetime
 
     private string? _ownConnection;
 
+    /// <summary>Read per request, so a fact can switch the host's choice before it sends.</summary>
+    private readonly BifrostHttpOptions _httpOptions = new() { ThrowStatementTimeoutToHost = true };
+
     public async Task InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
             "statement_timeout", Ddl, Array.Empty<string>(),
-            services: s => s.AddSingleton<IInTransactionMutationHook>(new ReadsHookSide()),
+            services: s => s
+                .AddSingleton<IInTransactionMutationHook>(new ReadsHookSide())
+                .AddSingleton<IOptions<BifrostHttpOptions>>(Options.Create(_httpOptions)),
             beforeBifrost: app => app.Use(CatchTimeout),
             // statement_timeout also applies to the queries that open a connection (Npgsql's type
             // loading) and to the schema load. Under the release tier's load (three frameworks at
@@ -138,6 +148,68 @@ public sealed class PostgresStatementTimeoutTests : IAsyncLifetime
     }
 
     [SkippableFact]
+    public async Task ByDefault_AReadCancelledByStatementTimeout_IsAGraphQlErrorWithASentence()
+    {
+        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        _httpOptions.ThrowStatementTimeoutToHost = false;
+
+        await using (await LockAsync(_ownConnection!, "items"))
+        {
+            using var response = await _host.PostRawAsync("{ items { data { id name } } }", CancellationToken.None);
+            var body = await response.Content.ReadAsStringAsync();
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+            AssertStatementTimeoutError(body);
+        }
+        _caughtWithResponseStarted.Should().BeEmpty("the mount answered it; nothing reached the host");
+    }
+
+    [SkippableFact]
+    public async Task ByDefault_AWriteCancelledByStatementTimeout_RollsBack_AndIsAGraphQlErrorWithASentence()
+    {
+        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        _httpOptions.ThrowStatementTimeoutToHost = false;
+
+        await using (await LockAsync(_ownConnection!, "items"))
+        {
+            using var response = await _host.PostRawAsync("""mutation { items(insert: { name: "late" }) }""", CancellationToken.None);
+            var body = await response.Content.ReadAsStringAsync();
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+            AssertStatementTimeoutError(body);
+        }
+        _caughtWithResponseStarted.Should().BeEmpty();
+        (await _host.CountAsync("SELECT count(*) FROM items WHERE name = 'late'")).Should().Be(0);
+    }
+
+    [SkippableFact]
+    public async Task ByDefault_AHookStatementCancelledByStatementTimeout_IsAGraphQlErrorWithASentence()
+    {
+        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        _httpOptions.ThrowStatementTimeoutToHost = false;
+
+        await using (await LockAsync(_ownConnection!, "hook_side"))
+        {
+            using var response = await _host.PostRawAsync("""mutation { plain(insert: { name: "hooked" }) }""", CancellationToken.None);
+            var body = await response.Content.ReadAsStringAsync();
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+            AssertStatementTimeoutError(body);
+        }
+        (await _host.CountAsync("SELECT count(*) FROM plain")).Should().Be(0);
+    }
+
+    private static void AssertStatementTimeoutError(string body)
+    {
+        body.Should().NotBeEmpty("an empty body gives the client nothing to show");
+        using var reply = System.Text.Json.JsonDocument.Parse(body);
+        var error = PostgresGraphQlHost.FirstError(reply);
+        error.GetProperty("message").GetString().Should().Be(BifrostExecutionError.StatementTimeoutMessage);
+        error.GetProperty("extensions").GetProperty("code").GetString().Should().Be(BifrostExecutionError.StatementTimeoutCode);
+        body.Should().NotContain("57014", "the driver's text stays in the server log");
+    }
+
+    [SkippableFact]
     public async Task OtherDatabaseError_StillAnswersAsAGraphQlError_UnderStatus200()
     {
         Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
@@ -160,6 +232,7 @@ public sealed class PostgresStatementTimeoutTests : IAsyncLifetime
         var caught = new ConcurrentQueue<bool>();
         await using var host = await PostgresGraphQlHost.StartAsync(
             "statement_cancel", Ddl, Array.Empty<string>(),
+            services: s => s.Configure<BifrostHttpOptions>(o => o.ThrowStatementTimeoutToHost = true),
             beforeBifrost: app => app.Use(async (context, next) =>
             {
                 try { await next(context); }

@@ -79,6 +79,13 @@ namespace BifrostQL.Server.SchemaReload
             }
 
             var (outcome, userContext) = await BifrostIdentityGate.ProjectAsync(context);
+            if (outcome == BifrostIdentityOutcome.Unavailable)
+            {
+                BifrostIdentityGate.WriteUnavailableHeaders(context);
+                await WriteAsync(context, StatusCodes.Status503ServiceUnavailable,
+                    new { error = BifrostIdentityGate.UnavailableMessage });
+                return;
+            }
             if (outcome == BifrostIdentityOutcome.Unprojectable)
             {
                 // A credential this deployment cannot project (an unmapped OIDC issuer, a principal

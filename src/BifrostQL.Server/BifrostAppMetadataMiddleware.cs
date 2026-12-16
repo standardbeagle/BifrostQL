@@ -102,6 +102,12 @@ namespace BifrostQL.Server
             // alone is not an identity: an authenticated principal that projects to an EMPTY
             // context used to be served the overlay here while both siblings answered 401.
             var (outcome, userContext) = await BifrostIdentityGate.ProjectAsync(context);
+            if (outcome == BifrostIdentityOutcome.Unavailable)
+            {
+                // The database under the projection failed: the server's fault, retryable.
+                BifrostIdentityGate.WriteUnavailableHeaders(context);
+                return;
+            }
             if (BifrostIdentityGate.Refuses(outcome, _requiresAuth))
             {
                 context.Response.StatusCode = StatusCodes.Status401Unauthorized;

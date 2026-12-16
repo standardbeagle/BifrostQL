@@ -244,6 +244,34 @@ public sealed class MutationTransformContext
     }
 
     /// <summary>
+    /// Reads the named <paramref name="columns"/> of a row the write REFERENCES (a foreign-key
+    /// parent), matched by <paramref name="keyColumns"/>, inside the write's transaction under
+    /// the dialect's reference lock (<see cref="ISqlDialect.ReferenceLockTableHint"/> /
+    /// <see cref="ISqlDialect.ReferenceLockClause"/>): the row cannot be deleted or have
+    /// <paramref name="columns"/> changed before the write commits, yet other writes that
+    /// reference the same row are not blocked (PostgreSQL <c>FOR KEY SHARE</c> / <c>FOR SHARE</c>,
+    /// MySQL <c>FOR SHARE</c>; SQL Server keeps <c>UPDLOCK</c>). <paramref name="keyColumnsOnly"/>
+    /// says every column the caller relies on is part of the row's primary key, so only a key
+    /// change or a delete has to be blocked. Scope and null handling as
+    /// <see cref="LoadRowForUpdateAsync"/>. Use <see cref="LoadRowForUpdateAsync"/> for the row
+    /// the write itself changes.
+    /// </summary>
+    public Task<IReadOnlyDictionary<string, object?>?> LoadReferencedRowAsync(
+        IDbTable table,
+        IReadOnlyCollection<string> columns,
+        IReadOnlyDictionary<string, object?> keyColumns,
+        bool keyColumnsOnly)
+    {
+        if (Connection is null || Dialect is null)
+            throw new Resolvers.BifrostExecutionError(
+                "This mutation path does not run its transformers inside the write transaction.");
+        return Resolvers.MutationCommandExecutor.LoadRowByKeyLocked(
+            Connection, Transaction, Dialect, table, columns,
+            new Dictionary<string, object?>(keyColumns, StringComparer.OrdinalIgnoreCase),
+            (Dialect.ReferenceLockTableHint, Dialect.ReferenceLockClause(keyColumnsOnly)), CancellationToken);
+    }
+
+    /// <summary>
     /// Copies this context, replacing only what is supplied. Every pipeline that derives
     /// a per-action context (current row, module arguments, the write transaction) goes
     /// through here so no derived context silently drops a member the base carried.

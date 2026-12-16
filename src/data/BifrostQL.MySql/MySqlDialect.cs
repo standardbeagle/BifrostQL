@@ -78,6 +78,14 @@ public sealed class MySqlDialect : LimitOffsetDialectBase
     public override string UpdateLockClause => " FOR UPDATE";
 
     /// <inheritdoc />
+    /// <remarks>
+    /// InnoDB has no key-only share lock; <c>FOR SHARE</c> (MySQL 8.0.1+) is the shared record
+    /// lock its own foreign-key check holds on the parent until the transaction ends, so the
+    /// check adds no lock the write would not take anyway.
+    /// </remarks>
+    public override string ReferenceLockClause(bool keyColumnsOnly) => " FOR SHARE";
+
+    /// <inheritdoc />
     public override string SkipLockedClause => " FOR UPDATE SKIP LOCKED";
 
     /// <inheritdoc />

@@ -130,6 +130,16 @@ public sealed class PostgresDialect : StandardConcatDialectBase
     public override string UpdateLockClause => " FOR UPDATE";
 
     /// <inheritdoc />
+    /// <remarks>
+    /// <c>FOR KEY SHARE</c> blocks a delete or a key change of the parent, the lock Postgres's own
+    /// foreign-key check takes; <c>FOR SHARE</c> also blocks any update of it, for a checked
+    /// non-key column. Neither conflicts with another reader of the same parent, so two writes
+    /// that reference one row (every row of a tenant references its account) do not queue on it,
+    /// and cannot deadlock on it.
+    /// </remarks>
+    public override string ReferenceLockClause(bool keyColumnsOnly) => keyColumnsOnly ? " FOR KEY SHARE" : " FOR SHARE";
+
+    /// <inheritdoc />
     public override string SkipLockedClause => " FOR UPDATE SKIP LOCKED";
 
     /// <inheritdoc />

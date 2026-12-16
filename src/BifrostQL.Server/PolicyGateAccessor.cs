@@ -172,6 +172,11 @@ namespace BifrostQL.Server
             if (identity is null)
             {
                 var (outcome, projected) = await BifrostIdentityGate.ProjectAsync(http, _scope);
+                // A dependency failed under the projection: nothing was decided about the caller,
+                // so the endpoint is told (and may answer 503) rather than handed a gate that
+                // reads as ACCESS_DENIED. The faulted build is dropped, so the next call retries.
+                if (outcome == BifrostIdentityOutcome.Unavailable)
+                    throw new BifrostIdentityUnavailableException();
                 if (outcome != BifrostIdentityOutcome.Projected)
                     return PolicyGate.Refused;
                 identity = PolicyIdentity.FromUserContext(projected);

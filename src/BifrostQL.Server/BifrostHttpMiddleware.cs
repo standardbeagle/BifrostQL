@@ -8,6 +8,7 @@ using BifrostQL.Model;
 using GraphQL;
 using GraphQL.Transport;
 using GraphQL.Types;
+using Microsoft.Extensions.Options;
 
 namespace BifrostQL.Server
 {
@@ -73,6 +74,14 @@ namespace BifrostQL.Server
             // projection (unmapped OIDC issuer, subject-less principal) is refused here and
             // never escapes to the host as an unhandled fault.
             var (outcome, userContext) = await BifrostIdentityGate.ProjectAsync(context);
+            if (outcome == BifrostIdentityOutcome.Unavailable)
+            {
+                // The database under the projection failed: the server's fault, retryable.
+                BifrostIdentityGate.WriteUnavailableHeaders(context);
+                await WriteErrorAsync(context, StatusCodes.Status503ServiceUnavailable,
+                    BifrostIdentityGate.UnavailableMessage);
+                return;
+            }
             if (outcome == BifrostIdentityOutcome.Unprojectable)
             {
                 await WriteErrorAsync(context, StatusCodes.Status403Forbidden,
@@ -136,7 +145,10 @@ namespace BifrostQL.Server
             }
             catch (Exception ex) when (StatementTimeoutOf(ex, context.RequestAborted) is { } timeout)
             {
-                throw new BifrostStatementTimeoutException(timeout);
+                if (ThrowsStatementTimeoutToHost(context))
+                    throw new BifrostStatementTimeoutException(timeout);
+                _logger.LogWarning(ex, "GraphQL request ended at the database's statement time limit.");
+                result = new ExecutionResult { Errors = new ExecutionErrors { StatementTimeoutError(timeout) } };
             }
             catch (Exception ex)
             {
@@ -152,17 +164,30 @@ namespace BifrostQL.Server
                 };
             }
 
-            // A statement the database cancelled at its own time limit is the host's timeout, not
-            // a GraphQL error: its transaction has rolled back, nothing is written yet, and the
-            // host's middleware answers it (503, say). Thrown for any field of the document, so a
-            // sibling field's committed write is reported by the host, not by this body.
-            if (result.Errors is { } errors)
+            // A statement the database cancelled at its own time limit: its transaction has rolled
+            // back. By default it is answered here like every other database condition, a GraphQL
+            // error with code STATEMENT_TIMEOUT and a sentence a client can show, whatever raised
+            // it (BifrostQL, a transformer or a hook). A host that owns the answer
+            // (BifrostHttpOptions.ThrowStatementTimeoutToHost) gets it thrown instead, with nothing
+            // written, so its middleware answers it (503, say); that is thrown for any field of the
+            // document, so a sibling field's committed write is reported by the host.
+            if (result.Errors is { } errors
+                && errors.Any(error => StatementTimeoutOf(error, context.RequestAborted) is not null))
             {
+                var throwToHost = ThrowsStatementTimeoutToHost(context);
+                var answered = new ExecutionErrors();
                 foreach (var error in errors)
                 {
-                    if (StatementTimeoutOf(error, context.RequestAborted) is { } timeout)
+                    if (StatementTimeoutOf(error, context.RequestAborted) is not { } timeout)
+                    {
+                        answered.Add(error);
+                        continue;
+                    }
+                    if (throwToHost)
                         throw new BifrostStatementTimeoutException(timeout);
+                    answered.Add(AsStatementTimeoutError(error, timeout));
                 }
+                result.Errors = answered;
             }
 
             // A link request that was not a link read answers 401 with one constant text, whatever
@@ -201,6 +226,29 @@ namespace BifrostQL.Server
         /// </summary>
         private static Exception? StatementTimeoutOf(Exception ex, CancellationToken requestAborted)
             => !requestAborted.IsCancellationRequested && BifrostExecutionError.IsStatementTimeout(ex) ? ex : null;
+
+        /// <summary>Whether the host asked to answer statement timeouts itself (<see cref="BifrostHttpOptions"/>).</summary>
+        private static bool ThrowsStatementTimeoutToHost(HttpContext context)
+            => context.RequestServices?.GetService<IOptions<BifrostHttpOptions>>()?.Value.ThrowStatementTimeoutToHost ?? false;
+
+        /// <summary>The one wire shape of a statement timeout on this mount: the fixed sentence and
+        /// <c>extensions.code</c> <c>STATEMENT_TIMEOUT</c>; the driver error stays server-side.</summary>
+        private static ExecutionError StatementTimeoutError(Exception timeout)
+            => new(BifrostExecutionError.StatementTimeoutMessage, timeout) { Code = BifrostExecutionError.StatementTimeoutCode };
+
+        /// <summary><paramref name="error"/> in that one shape, keeping its path and locations.</summary>
+        private static ExecutionError AsStatementTimeoutError(ExecutionError error, Exception timeout)
+        {
+            if (error.Code == BifrostExecutionError.StatementTimeoutCode
+                && error.Message == BifrostExecutionError.StatementTimeoutMessage)
+                return error;
+            var replacement = StatementTimeoutError(timeout);
+            replacement.Path = error.Path;
+            if (error.Locations is { } locations)
+                foreach (var location in locations)
+                    replacement.AddLocation(location);
+            return replacement;
+        }
 
         /// <summary>
         /// The one error writer for this mount's funnel: a GraphQL-shaped

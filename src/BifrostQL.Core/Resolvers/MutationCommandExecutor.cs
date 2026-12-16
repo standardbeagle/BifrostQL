@@ -526,12 +526,31 @@ namespace BifrostQL.Core.Resolvers
             bool forUpdate = false,
             CancellationToken cancellationToken = default,
             TableFilter? rowScope = null)
+            => await LoadRowByKeyLocked(conn, transaction, dialect, table, columns, keyData,
+                forUpdate ? (dialect.UpdateLockTableHint, dialect.UpdateLockClause) : ("", ""),
+                cancellationToken, rowScope);
+
+        /// <summary>
+        /// <c>LoadRowByKey</c> under an explicit lock: <paramref name="locking"/> is the table hint and the trailing
+        /// clause the read takes (both empty for a plain read), such as the dialect's
+        /// <see cref="ISqlDialect.ReferenceLockTableHint"/> / <see cref="ISqlDialect.ReferenceLockClause"/>.
+        /// </summary>
+        public static async Task<IReadOnlyDictionary<string, object?>?> LoadRowByKeyLocked(
+            DbConnection conn,
+            DbTransaction? transaction,
+            ISqlDialect dialect,
+            IDbTable table,
+            IReadOnlyCollection<string> columns,
+            Dictionary<string, object?> keyData,
+            (string TableHint, string Clause) locking,
+            CancellationToken cancellationToken = default,
+            TableFilter? rowScope = null)
         {
             if (columns.Count == 0 || keyData.Count == 0)
                 return null;
 
             var scope = RenderAdditionalFilter(rowScope, dialect);
-            var sql = BuildSelectRowByKeySql(dialect, table, columns, keyData, forUpdate, scope.WhereSuffix);
+            var sql = BuildSelectRowByKeyLockedSql(dialect, table, columns, keyData, locking, scope.WhereSuffix);
 
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = sql;
@@ -568,12 +587,21 @@ namespace BifrostQL.Core.Resolvers
             IReadOnlyDictionary<string, object?> keyValues,
             bool forUpdate,
             string rowScopeWhereSuffix = "")
+            => BuildSelectRowByKeyLockedSql(dialect, table, columns, keyValues,
+                forUpdate ? (dialect.UpdateLockTableHint, dialect.UpdateLockClause) : ("", ""), rowScopeWhereSuffix);
+
+        /// <summary>The keyed single-row SELECT under an explicit table hint and trailing lock clause.</summary>
+        public static string BuildSelectRowByKeyLockedSql(
+            ISqlDialect dialect,
+            IDbTable table,
+            IReadOnlyCollection<string> columns,
+            IReadOnlyDictionary<string, object?> keyValues,
+            (string TableHint, string Clause) locking,
+            string rowScopeWhereSuffix = "")
         {
             var tableRef = dialect.TableReference(table.TableSchema, table.DbName);
             var columnList = string.Join(",", columns.Select(dialect.EscapeIdentifier));
-            var fromHint = forUpdate ? dialect.UpdateLockTableHint : "";
-            var lockClause = forUpdate ? dialect.UpdateLockClause : "";
-            return $"SELECT {columnList} FROM {tableRef}{fromHint} WHERE {BuildKeyPredicate(dialect, table, keyValues)}{rowScopeWhereSuffix}{lockClause};";
+            return $"SELECT {columnList} FROM {tableRef}{locking.TableHint} WHERE {BuildKeyPredicate(dialect, table, keyValues)}{rowScopeWhereSuffix}{locking.Clause};";
         }
 
         /// <summary>

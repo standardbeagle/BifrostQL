@@ -105,6 +105,12 @@ namespace BifrostQL.Server
             // gRPC and MCP gates. A projection FAULT is refused even when the mount does not require auth —
             // opting out of authentication is not opting into accepting a broken credential.
             var (outcome, userContext) = await BifrostIdentityGate.ProjectAsync(context);
+            if (outcome == BifrostIdentityOutcome.Unavailable)
+            {
+                // The database under the projection failed: the server's fault, retryable.
+                BifrostIdentityGate.WriteUnavailableHeaders(context);
+                return;
+            }
             if (BifrostIdentityGate.Refuses(outcome, _requiresAuth))
             {
                 context.Response.StatusCode = StatusCodes.Status401Unauthorized;

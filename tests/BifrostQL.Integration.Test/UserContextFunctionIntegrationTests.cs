@@ -104,6 +104,41 @@ public sealed class UserContextFunctionIntegrationTests
     }
 
     [SkippableFact]
+    public async Task Postgres_AConnectionTheServerKilled_IsRetriedOnce_NotAnsweredAsARefusal()
+    {
+        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        // The first call's backend is terminated under it (SQLSTATE 57P01, "terminating connection
+        // due to administrator command"), as a pooled connection the server killed while it sat
+        // idle fails on its next use: a restart, a failover, an operator's pg_terminate_backend.
+        // A sequence, not a table, counts the calls, because the killed call's transaction rolls
+        // back. Nothing of that call committed, so the second call is the one that binds.
+        await using var host = await PgAsync(
+            """
+            CREATE SEQUENCE sign_in_calls;
+            CREATE FUNCTION public.sign_in_context(p_subject text, p_email text)
+            RETURNS TABLE (tenant_id text, person_id uuid, roles text[], visible_person_ids uuid[])
+            LANGUAGE plpgsql VOLATILE AS $fn$
+            BEGIN
+              IF nextval('sign_in_calls') = 1 THEN
+                PERFORM pg_terminate_backend(pg_backend_pid());
+              END IF;
+              UPDATE people p SET auth_subject = p_subject, status = 'active'
+               WHERE p.email = p_email AND p.auth_subject IS NULL AND p.status <> 'archived';
+              RETURN QUERY
+                SELECT p.account_id, p.id, p.grants, p.visible FROM people p
+                 WHERE p.auth_subject = p_subject AND p.status <> 'archived';
+            END $fn$;
+            """);
+
+        var (status, body) = await host.QueryAsync("{ notes { data { body } } }", new Caller("google|ann", "ann@example.com"));
+
+        status.Should().Be(HttpStatusCode.OK, body.RootElement.GetRawText());
+        Bodies(body, "notes").Should().Equal("ann-note");
+        Convert.ToInt64(await host.ScalarAsync("SELECT last_value FROM sign_in_calls")).Should().Be(2,
+            "the killed call was made once more, and only once");
+    }
+
+    [SkippableFact]
     public async Task Postgres_RolesUnion_WithTheTokensRoles()
     {
         Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);

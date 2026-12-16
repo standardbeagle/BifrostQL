@@ -292,8 +292,15 @@ internal static class UserContextFunction
     /// (column → value, NULL as null), or null when the function returned no row. A column under
     /// <paramref name="assertedKeys"/> (<see cref="AssertedIdentityKeys"/>) is refused like a
     /// reserved key, before any row is read and before the transaction commits.
+    /// <para>A call whose connection turns out to be broken before anything commits (the server
+    /// killed the pooled backend, SQLSTATE <c>57P01</c>, or the link dropped, class <c>08</c>;
+    /// <see cref="IsConnectionBroken"/>) is made once more on a new connection. A pool hands out an
+    /// idle connection without checking it, so the first caller after a database restart or a
+    /// backend kill would otherwise be refused for a fault that has already passed. Nothing of
+    /// the failed attempt committed, so the retry is safe even for a function that binds a
+    /// first sign-in.</para>
     /// </summary>
-    public static Task<IReadOnlyDictionary<string, object?>?> InvokeAsync(
+    public static async Task<IReadOnlyDictionary<string, object?>?> InvokeAsync(
         UserContextFunctionConfig config, IDbConnFactory factory, string userId, string? email,
         CancellationToken cancellationToken, IReadOnlySet<string>? assertedKeys = null,
         IReadOnlyList<string?>? argumentValues = null)
@@ -303,8 +310,50 @@ internal static class UserContextFunction
         var sql = config.CommandText(factory.Dialect)
             ?? throw BifrostErrorSink.ServerFault(WireMessage,
                 $"user-context-function {config}: the endpoint's dialect has no table-valued functions.", Site);
-        return RunAsync(factory.GetConnection(), sql, factory.Dialect.ParameterPrefix, config.ToString(),
-            userId, email, cancellationToken, assertedKeys, Bind(config, argumentValues));
+        var arguments = Bind(config, argumentValues);
+        try
+        {
+            return await RunAsync(factory.GetConnection(), sql, factory.Dialect.ParameterPrefix, config.ToString(),
+                userId, email, cancellationToken, assertedKeys, arguments, retryBrokenConnection: true);
+        }
+        catch (BrokenConnectionRetry broken)
+        {
+            BifrostErrorSink.Handled(Site,
+                $"user-context-function {config}: the connection was broken before the call committed; retrying once on a new connection.",
+                broken.InnerException);
+            return await RunAsync(factory.GetConnection(), sql, factory.Dialect.ParameterPrefix, config.ToString(),
+                userId, email, cancellationToken, assertedKeys, arguments);
+        }
+    }
+
+    /// <summary>Thrown by <see cref="RunAsync"/> (only when asked to) in place of the server fault
+    /// for a connection that broke before the call committed, so <see cref="InvokeAsync"/> retries.</summary>
+    internal sealed class BrokenConnectionRetry(Exception inner) : Exception(inner.Message, inner);
+
+    /// <summary>
+    /// True when <paramref name="ex"/>'s chain says the connection itself broke, not the statement:
+    /// SQLSTATE class <c>08</c> (connection exception), <c>57P01</c>-<c>57P03</c> (the server
+    /// terminated the backend, crashed, or is starting), or a driver error with no SQLSTATE whose
+    /// cause is a socket or stream failure (Npgsql reports a dead socket that way). Read from the
+    /// driver's codes and exception types, never its text.
+    /// </summary>
+    internal static bool IsConnectionBroken(Exception? ex)
+    {
+        for (var current = ex; current != null; current = current.InnerException)
+        {
+            if (current is not DbException db)
+                continue;
+            if (db.SqlState is { Length: 5 } state)
+            {
+                if (state.StartsWith("08", StringComparison.Ordinal)
+                    || state is "57P01" or "57P02" or "57P03")
+                    return true;
+                continue;
+            }
+            if (db.InnerException is System.IO.IOException or System.Net.Sockets.SocketException)
+                return true;
+        }
+        return false;
     }
 
     // Pairs each configured argument with its value (NULL when none was resolved), so the
@@ -330,11 +379,15 @@ internal static class UserContextFunction
         DbConnection connection, string sql, string parameterPrefix, string functionName,
         string userId, string? email, CancellationToken cancellationToken,
         IReadOnlySet<string>? configuredReserved = null,
-        IReadOnlyList<(string Name, string? Value)>? arguments = null)
+        IReadOnlyList<(string Name, string? Value)>? arguments = null,
+        bool retryBrokenConnection = false)
     {
         ArgumentNullException.ThrowIfNull(connection);
         ArgumentException.ThrowIfNullOrWhiteSpace(userId);
         await using var _ = connection;
+        // Set before the commit is sent: a connection that breaks during the commit may have
+        // committed, so only a failure before it is retried.
+        var committing = false;
         try
         {
             await connection.OpenAsync(cancellationToken);
@@ -384,6 +437,7 @@ internal static class UserContextFunction
                 await transaction.RollbackAsync(CancellationToken.None);
                 return null;
             }
+            committing = true;
             await transaction.CommitAsync(cancellationToken);
             return row;
         }
@@ -400,11 +454,18 @@ internal static class UserContextFunction
             throw new OperationCanceledException(
                 "The user-context function failed after the caller cancelled the projection.", ex, cancellationToken);
         }
+        catch (Exception ex) when (retryBrokenConnection && !committing && IsConnectionBroken(ex))
+        {
+            throw new BrokenConnectionRetry(ex);
+        }
         catch (Exception ex)
         {
-            throw BifrostErrorSink.ServerFault(WireMessage,
+            var fault = BifrostErrorSink.ServerFault(WireMessage,
                 $"user-context-function {functionName} failed for identity '{userId}'; the caller is refused.",
                 Site, ex);
+            // The driver error stays the inner exception (never the wire text), so the identity
+            // gate can tell a database that is down (503) from a function that refused (403).
+            throw new BifrostExecutionError(fault.Message, ex);
         }
     }
 

@@ -39,9 +39,14 @@ endpoint. Use this page for the rules and naming, and your printed schema for yo
     redirected to the OIDC login challenge.
   - `403`: authenticated caller whose identity cannot be projected (such as an unmapped OIDC issuer
     or missing subject claim), returned without `extensions.code`.
-  - Statement timeout: `BifrostHttpMiddleware` throws `BifrostStatementTimeoutException` to the
-    ASP.NET Core pipeline before writing a response body so host middleware can answer it (for
-    example HTTP 503).
+  - `503` with `Retry-After`: the caller's identity could not be checked because a server
+    dependency failed (the database a `user-context-function` or grant resolver reads is
+    unreachable, its pool is exhausted, a pooled connection was killed). Nothing was decided about
+    the caller, so a client retries rather than signing the user out.
+  - Statement timeout: `200` with `extensions.code` `STATEMENT_TIMEOUT`. With
+    `BifrostHttpOptions.ThrowStatementTimeoutToHost` set, `BifrostHttpMiddleware` instead throws
+    `BifrostStatementTimeoutException` to the ASP.NET Core pipeline before writing a response body
+    so host middleware can answer it (for example HTTP 503).
 - **Root types.** The query root type is `database` and the mutation root type is `databaseInput`.
   There is no subscription type.
 - **Schema-description root fields.** `_dbSchema` (tables and columns as the caller may see them,
@@ -349,9 +354,10 @@ never reaches the client, except for an error whose code the model lists in `db-
 database's message, see [Constraint violations](/BifrostQL/guides/mutations/#passing-a-triggers-message-through)) or when the server
 sets `BIFROST_EXPOSE_DB_ERRORS` for local debugging. Validation and coercion errors carry
 GraphQL.NET's own codes. An unexpected server fault returns `"An unexpected server error occurred."`
-with no `extensions.code`. On the GraphQL HTTP endpoint, a `STATEMENT_TIMEOUT` throws
-`BifrostStatementTimeoutException` to the ASP.NET Core pipeline so host middleware can answer it
-(for example HTTP 503); other front doors return the code. `LOCK_ROW_NOT_FOUND` and
+with no `extensions.code`. A `STATEMENT_TIMEOUT` is returned with its code on every front door; on
+the GraphQL HTTP endpoint a host that sets `BifrostHttpOptions.ThrowStatementTimeoutToHost` gets
+`BifrostStatementTimeoutException` thrown to the ASP.NET Core pipeline instead, so its middleware
+can answer it (for example HTTP 503). `LOCK_ROW_NOT_FOUND` and
 `ROW_LOCK_UNSUPPORTED` are raised to host operation code that locks rows. An operation that does
 not catch one returns it to the client with that `extensions.code`.
 
@@ -410,7 +416,7 @@ Example error response for a PostgreSQL foreign-key violation:
 | `SAVE_CONFLICT` | A write the database chose as a deadlock victim (`BifrostExecutionError.IsDeadlockVictim`): it rolled back whole, nothing of it was saved, and the same write may be sent again once the caller has reloaded what it changes. The message is `Another save conflicted with yours. Nothing was saved. Reload the document, review the changes and try again.`; the database's own text, which names relations, is not forwarded. Every other refusal, a stale `concurrency-token` (`CONFLICT`) or a state transition, keeps its own code. |
 | `SCHEMA_ERROR` | Set by `BifrostExecutionError.SchemaError`: the schema could not be loaded or read. |
 | `SCHEMA_RELOADED` | The `BifrostExecutionError.ErrorCode` of the `The schema was reloaded while this request ran; send the request again.` refusal. Every front door answers it as retryable rather than as an internal error: OData 503 with `Retry-After`, pgwire SQLSTATE 40001, RESP `-TRYAGAIN`, LDAP busy, gRPC UNAVAILABLE, MCP `schema_reloaded`. |
-| `STATEMENT_TIMEOUT` | A statement the database cancelled at its own time limit (`BifrostExecutionError.IsStatementTimeout`). The GraphQL HTTP middleware throws such a request to the host as `Resolvers.BifrostStatementTimeoutException`; every other front door answers with this code, which the caller may retry. |
+| `STATEMENT_TIMEOUT` | A statement the database cancelled at its own time limit (`BifrostExecutionError.IsStatementTimeout`). Every front door answers with this code, which the caller may retry; the GraphQL HTTP mount throws it to the host as `Resolvers.BifrostStatementTimeoutException` instead only when the host opted in (`BifrostHttpOptions.ThrowStatementTimeoutToHost`). |
 | `TOKEN_READ_ONLY` | A read-only caller (a read-only API token, or a user-context row with `read_only` true) sent a mutation, `_batch` or file upload; queries are answered. |
 | `VALIDATION_FAILED` | A database error whose code the model lists in `:root { db-error-passthrough: … }`, such as a trigger's `RAISE EXCEPTION` (`P0001`): the message is the one the SQL wrote, verbatim, and `extensions.constraint` carries the name given with `RAISE ... USING CONSTRAINT` when there is one. |
 <!-- generated:end error-codes -->

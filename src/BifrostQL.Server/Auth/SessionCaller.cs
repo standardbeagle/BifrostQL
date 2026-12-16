@@ -46,6 +46,12 @@ namespace BifrostQL.Server.Auth
                 return null;
             }
             var (outcome, userContext) = await BifrostIdentityGate.ProjectAsync(context);
+            if (outcome == BifrostIdentityOutcome.Unavailable)
+            {
+                BifrostIdentityGate.WriteUnavailableHeaders(context);
+                await WriteErrorAsync(context, StatusCodes.Status503ServiceUnavailable, BifrostIdentityGate.UnavailableMessage, null);
+                return null;
+            }
             if (outcome != BifrostIdentityOutcome.Projected)
             {
                 await WriteErrorAsync(context,

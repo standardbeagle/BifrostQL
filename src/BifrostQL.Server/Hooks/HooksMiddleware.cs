@@ -124,6 +124,12 @@ namespace BifrostQL.Server.Hooks
                         return;
                     }
                     var projection = await BifrostIdentityGate.ProjectAsync(context).ConfigureAwait(false);
+                    if (projection.Outcome == BifrostIdentityOutcome.Unavailable)
+                    {
+                        BifrostIdentityGate.WriteUnavailableHeaders(context);
+                        Refuse(context, route, StatusCodes.Status503ServiceUnavailable, "identity unavailable");
+                        return;
+                    }
                     if (projection.Outcome == BifrostIdentityOutcome.Unprojectable)
                     {
                         Refuse(context, route, StatusCodes.Status403Forbidden, "identity refused");

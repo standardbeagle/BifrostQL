@@ -129,6 +129,12 @@ namespace BifrostQL.Server
             // Identity through the SHARED gate — the same seam every other transport
             // gate uses; an unprojectable credential is refused even without RequireAuth.
             var (outcome, userContext) = await BifrostIdentityGate.ProjectAsync(context);
+            if (outcome == BifrostIdentityOutcome.Unavailable)
+            {
+                // The database under the projection failed: the server's fault, retryable.
+                BifrostIdentityGate.WriteUnavailableHeaders(context);
+                return;
+            }
             if (BifrostIdentityGate.Refuses(outcome, _requiresAuth))
             {
                 context.Response.StatusCode = StatusCodes.Status401Unauthorized;

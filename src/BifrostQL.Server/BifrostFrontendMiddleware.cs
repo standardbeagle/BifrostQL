@@ -64,6 +64,13 @@ namespace BifrostQL.Server
             // it does not vary with what exists behind the mount, and carries no exception text
             // (.claude/rules/protocol-adapter-security.md invariant 3).
             var (outcome, identityContext) = await BifrostIdentityGate.ProjectAsync(context);
+            if (outcome == BifrostIdentityOutcome.Unavailable)
+            {
+                BifrostIdentityGate.WriteUnavailableHeaders(context);
+                await WriteErrorAsync(context, StatusCodes.Status503ServiceUnavailable,
+                    BifrostIdentityGate.UnavailableMessage);
+                return;
+            }
             if (outcome == BifrostIdentityOutcome.Unprojectable)
             {
                 // Token from an OIDC issuer this deployment mapped nothing for, or a

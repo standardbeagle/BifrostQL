@@ -25,6 +25,11 @@ their fixes are in the full changelog.
 
 On `main` after v0.4.52; not yet on NuGet.
 
+### Fixed — availability under database faults
+
+- **A database fault while checking the caller is answered 503, not 403.** When the identity projection failed because a server dependency failed under it (the database a `user-context-function` or grant resolver reads was unreachable, its connection pool was exhausted, a pooled connection had been killed, a call timed out), every HTTP surface answered `403` "The caller identity is not accepted by this deployment.", which a client takes as final and signs the user out on. Such a fault is now its own outcome, decided from exception types and driver codes, never message text (a driver error the driver marks transient or whose SQLSTATE is a connection, resource, operator-intervention or system error, a deadlock or lock timeout, a `TimeoutException` or socket failure, or a cancellation the client did not ask for, anywhere in the chain): the GraphQL, frontend, chat, hooks, saved-objects, app-metadata, blob, schema-reload and session endpoints answer `503` with `Retry-After`, the binary WebSocket closes with `1013` (try again later) or sends an error frame, gRPC answers `UNAVAILABLE`, and the fault is logged at Error. It still fails closed. An identity the rules refuse (an unmapped issuer, no subject, a function that returns no person, raises, or breaks its contract, keys differing only in case) keeps its `403`. `GetBifrostUserContextAsync()` throws the new `BifrostIdentityUnavailableException` for it, and `IPolicyGateAccessor` throws it rather than hand back a gate that refuses everything.
+- **The user-context call retries once on a connection the server killed.** A pool hands out an idle connection without checking it, so after a database restart or a `pg_terminate_backend` the next caller's `user-context-function` call failed with `57P01` and was refused. A call whose connection breaks before it commits (SQLSTATE class `08`, `57P01`–`57P03`, or a dead socket) is now made once more on a new connection.
+
 ## 0.4.52 — 2026-12-14 (security: file references are made by the server)
 
 Tag `v0.4.52` · NuGet `0.4.1028`.

@@ -27,6 +27,18 @@ namespace BifrostQL.Server
 
         /// <summary>The caller carries a real, non-empty Bifrost user context.</summary>
         Projected,
+
+        /// <summary>
+        /// The projection could not finish because the server's own infrastructure failed under it:
+        /// the database the <c>user-context-function</c> or the grant resolver reads was unreachable,
+        /// its connection pool was exhausted, a pooled connection had been killed, or a call timed
+        /// out (<see cref="BifrostIdentityGate.IsInfrastructureFault"/>). Nothing is known about the
+        /// caller, so it is never authorized; but nothing was decided against the caller either, so
+        /// it is never answered as a refused identity. Every HTTP surface answers it 503 with
+        /// <c>Retry-After</c> (<see cref="BifrostIdentityGate.WriteUnavailableHeaders"/>), and the
+        /// fault is logged as a server fault at Error.
+        /// </summary>
+        Unavailable,
     }
 
     /// <summary>The outcome of <see cref="BifrostIdentityGate.ProjectAsync(HttpContext)"/> and the
@@ -89,13 +101,22 @@ namespace BifrostQL.Server
             }
             catch (Exception ex)
             {
-                // Unmapped issuer / malformed principal. Fail closed, and answer from the
-                // middleware rather than letting the fault reach the host. The wire gets a
+                var logger = context.RequestServices?.GetService<ILoggerFactory>()
+                    ?.CreateLogger(typeof(BifrostIdentityGate));
+                if (IsInfrastructureFault(ex, context.RequestAborted))
+                {
+                    // The database (or whatever the factory reads) failed, not the caller's
+                    // credential. Still fail closed, but as the server's fault: a 503 the client may
+                    // retry, never the 403 that tells it its sign-in is refused for good.
+                    logger?.LogError(ex,
+                        "Caller identity could not be projected because a server dependency failed; answering 503.");
+                    return new(BifrostIdentityOutcome.Unavailable, new Dictionary<string, object?>());
+                }
+                // Unmapped issuer / malformed principal / no person. Fail closed, and answer from
+                // the middleware rather than letting the fault reach the host. The wire gets a
                 // constant 403; the diagnosable detail (issuer, missing claim) goes ONLY to
                 // the server log, so a refused identity is never silent server-side.
-                context.RequestServices?.GetService<ILoggerFactory>()
-                    ?.CreateLogger(typeof(BifrostIdentityGate))
-                    .LogWarning(ex, "Caller identity could not be projected; refusing the request.");
+                logger?.LogWarning(ex, "Caller identity could not be projected; refusing the request.");
                 return new(BifrostIdentityOutcome.Unprojectable, new Dictionary<string, object?>());
             }
 
@@ -112,7 +133,102 @@ namespace BifrostQL.Server
         /// <see cref="BifrostIdentityOutcome.Anonymous"/>, not an identity (invariant 12).
         /// </summary>
         internal static bool Refuses(BifrostIdentityOutcome outcome, bool requireAuth) =>
-            outcome == BifrostIdentityOutcome.Unprojectable
+            outcome is BifrostIdentityOutcome.Unprojectable or BifrostIdentityOutcome.Unavailable
             || (requireAuth && outcome != BifrostIdentityOutcome.Projected);
+
+        /// <summary>The one wire text for <see cref="BifrostIdentityOutcome.Unavailable"/>.</summary>
+        internal const string UnavailableMessage =
+            "The server could not check who you are because a service it depends on is unavailable. Try again shortly.";
+
+        /// <summary>Seconds a client is asked to wait before retrying an unavailable projection.</summary>
+        internal const int UnavailableRetryAfterSeconds = 5;
+
+        /// <summary>
+        /// Sets the 503 status and <c>Retry-After</c> header every HTTP surface answers
+        /// <see cref="BifrostIdentityOutcome.Unavailable"/> with. The surface writes its own body.
+        /// </summary>
+        internal static void WriteUnavailableHeaders(HttpContext context)
+        {
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            context.Response.Headers.RetryAfter = UnavailableRetryAfterSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>
+        /// True when <paramref name="ex"/> says the server's infrastructure failed under the
+        /// projection rather than that the caller's identity cannot be mapped, anywhere in the
+        /// exception chain (wrappers such as the user-context function's server fault keep the
+        /// driver error as their inner exception): a driver error that is about the connection or
+        /// the server's state rather than the statement (<see cref="IsInfrastructureDbFault"/>: an
+        /// unreachable database, a killed pooled connection, an exhausted pool, a statement or lock
+        /// timeout), a <see cref="TimeoutException"/>, a
+        /// <see cref="System.Net.Sockets.SocketException"/>, or a cancellation the client did not
+        /// ask for. Read from types and driver codes, never from message text. A request whose own
+        /// token is cancelled is never an infrastructure fault: its driver error is the client
+        /// leaving.
+        /// <para>A refusal the identity rules themselves make (an unmapped issuer, a principal with
+        /// no subject, a function that answered no person, a function result that breaks the
+        /// contract, keys that differ only in case) stays <see cref="BifrostIdentityOutcome.Unprojectable"/>,
+        /// and so does a statement the database refused (a function that raises on purpose, a
+        /// missing function, a bad cast): retrying it changes nothing.</para>
+        /// </summary>
+        internal static bool IsInfrastructureFault(Exception ex, CancellationToken requestAborted)
+        {
+            if (requestAborted.IsCancellationRequested)
+                return false;
+            var pending = new Stack<Exception>();
+            pending.Push(ex);
+            var seen = 0;
+            while (pending.Count > 0 && seen++ < 32)
+            {
+                var current = pending.Pop();
+                switch (current)
+                {
+                    case UserContextRefusedException:
+                        return false;
+                    case System.Data.Common.DbException db:
+                        return IsInfrastructureDbFault(db);
+                    case TimeoutException:
+                    case System.Net.Sockets.SocketException:
+                    case OperationCanceledException:
+                        return true;
+                    case AggregateException aggregate:
+                        foreach (var inner in aggregate.InnerExceptions)
+                            pending.Push(inner);
+                        continue;
+                }
+                if (current.InnerException is { } next)
+                    pending.Push(next);
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Whether a driver error is about the connection or the server's state, not the statement:
+        /// the driver says it is transient (<see cref="System.Data.Common.DbException.IsTransient"/>:
+        /// Npgsql and MySqlConnector set it for connection failures, pool timeouts, deadlocks), or
+        /// its SQLSTATE class is <c>08</c> (connection exception), <c>53</c> (insufficient
+        /// resources), <c>57</c> (operator intervention: a terminated backend, a statement timeout)
+        /// or <c>58</c> (system error), or it is a lock or serialization failure (<c>40001</c>,
+        /// <c>40P01</c>, <c>55P03</c>), or it has no SQLSTATE and was caused by a timeout or a
+        /// socket, stream or OS-level failure (SQL Server's network and timeout errors).
+        /// </summary>
+        private static bool IsInfrastructureDbFault(System.Data.Common.DbException db)
+        {
+            if (db.IsTransient)
+                return true;
+            if (db.SqlState is { Length: 5 } state)
+                return state.StartsWith("08", StringComparison.Ordinal)
+                    || state.StartsWith("53", StringComparison.Ordinal)
+                    || state.StartsWith("57", StringComparison.Ordinal)
+                    || state.StartsWith("58", StringComparison.Ordinal)
+                    || state is "40001" or "40P01" or "55P03";
+            for (var inner = db.InnerException; inner != null; inner = inner.InnerException)
+            {
+                if (inner is TimeoutException or System.Net.Sockets.SocketException or System.IO.IOException
+                    or System.ComponentModel.Win32Exception)
+                    return true;
+            }
+            return false;
+        }
     }
 }

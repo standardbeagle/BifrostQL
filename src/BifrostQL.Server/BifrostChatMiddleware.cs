@@ -233,6 +233,13 @@ namespace BifrostQL.Server
                     "unauthenticated", "Authentication is required.");
                 return;
             }
+            if (outcome == BifrostIdentityOutcome.Unavailable)
+            {
+                BifrostIdentityGate.WriteUnavailableHeaders(context);
+                await WriteErrorAsync(context, StatusCodes.Status503ServiceUnavailable,
+                    "unavailable", BifrostIdentityGate.UnavailableMessage);
+                return;
+            }
             if (outcome == BifrostIdentityOutcome.Unprojectable)
             {
                 await WriteUnacceptedIdentityAsync(context);

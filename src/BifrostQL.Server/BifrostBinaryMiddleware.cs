@@ -72,6 +72,10 @@ namespace BifrostQL.Server
         /// </summary>
         private const int MaxFrameSize = 4 * 1024 * 1024;
 
+        /// <summary>RFC 6455 registered close code 1013, "Try Again Later", which
+        /// <see cref="WebSocketCloseStatus"/> does not name.</summary>
+        private const WebSocketCloseStatus TryAgainLaterCloseStatus = (WebSocketCloseStatus)1013;
+
         /// <summary>
         /// The per-connection receive buffer, rented from the shared pool. A message larger than
         /// this arrives over several receives and is accumulated in a pooled stream up to
@@ -251,8 +255,19 @@ namespace BifrostQL.Server
                 // refusal speaks only of the transport's auth requirement — it is identical for
                 // an unknown caller, a subject-less principal and an unmappable token, so it is
                 // no account-existence oracle.
-                if (_requireAuthenticatedIdentity
-                    && (await BifrostIdentityGate.ProjectAsync(context)).Outcome != BifrostIdentityOutcome.Projected)
+                var upgradeOutcome = _requireAuthenticatedIdentity
+                    ? (await BifrostIdentityGate.ProjectAsync(context)).Outcome
+                    : BifrostIdentityOutcome.Projected;
+                if (upgradeOutcome == BifrostIdentityOutcome.Unavailable)
+                {
+                    // A dependency failed under the projection: close as "try again later"
+                    // (1013), never as the policy violation a refused identity gets.
+                    _logger.LogWarning(
+                        "Closed binary WebSocket: the caller's identity could not be checked (a server dependency failed)");
+                    await TryCloseAsync(webSocket, TryAgainLaterCloseStatus, "Try again later");
+                    return;
+                }
+                if (upgradeOutcome != BifrostIdentityOutcome.Projected)
                 {
                     _logger.LogWarning(
                         "Closed binary WebSocket: the endpoint this mount serves requires authentication");
@@ -1400,6 +1415,12 @@ namespace BifrostQL.Server
                 // of escaping the message loop (M13). It projects against this message's scope,
                 // so a scoped grant resolver is never shared by two concurrent messages.
                 var (outcome, userContext) = await BifrostIdentityGate.ProjectAsync(message, services);
+                if (outcome == BifrostIdentityOutcome.Unavailable)
+                {
+                    response.Type = BifrostMessageType.Error;
+                    response.Errors.Add(BifrostIdentityGate.UnavailableMessage);
+                    return response;
+                }
                 if (outcome == BifrostIdentityOutcome.Unprojectable)
                 {
                     response.Type = BifrostMessageType.Error;

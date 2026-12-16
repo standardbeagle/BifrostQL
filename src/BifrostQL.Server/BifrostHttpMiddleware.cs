@@ -73,6 +73,14 @@ namespace BifrostQL.Server
             // projection (unmapped OIDC issuer, subject-less principal) is refused here and
             // never escapes to the host as an unhandled fault.
             var (outcome, userContext) = await BifrostIdentityGate.ProjectAsync(context);
+            if (outcome == BifrostIdentityOutcome.Unavailable)
+            {
+                // The database under the projection failed: the server's fault, retryable.
+                BifrostIdentityGate.WriteUnavailableHeaders(context);
+                await WriteErrorAsync(context, StatusCodes.Status503ServiceUnavailable,
+                    BifrostIdentityGate.UnavailableMessage);
+                return;
+            }
             if (outcome == BifrostIdentityOutcome.Unprojectable)
             {
                 await WriteErrorAsync(context, StatusCodes.Status403Forbidden,

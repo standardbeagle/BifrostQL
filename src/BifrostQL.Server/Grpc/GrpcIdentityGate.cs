@@ -65,6 +65,13 @@ namespace BifrostQL.Server.Grpc
                 projected = UserContexts.Copy(await authFactory.CreateUserContextAsync(
                     http, http.RequestServices, http.RequestAborted));
             }
+            catch (Exception ex) when (BifrostIdentityGate.IsInfrastructureFault(ex, http.RequestAborted))
+            {
+                // The database under the projection failed, not the credential: fail closed as
+                // UNAVAILABLE, which a client retries, never as UNAUTHENTICATED.
+                logger.LogError(ex, "gRPC identity projection failed because a server dependency failed; failing closed.");
+                throw GrpcRequestException.IdentityUnavailable();
+            }
             catch (Exception ex)
             {
                 // Unmapped OIDC issuer, subject-less principal, or any projection fault — fail closed.

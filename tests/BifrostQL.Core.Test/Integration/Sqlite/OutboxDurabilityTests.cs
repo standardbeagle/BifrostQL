@@ -333,4 +333,69 @@ public sealed class OutboxDurabilityTests : IAsyncLifetime
         (await ReadAsync(hook)).Dispatched.Should().BeTrue("another sink's rows keep flowing while Postmark backs off");
         (await ReadAsync(mail)).Attempts.Should().Be(1);
     }
+
+    // F2: a bad token used to be retried like any fault and dead-letter every email in 12.5 s,
+    // with only warning lines to show for it. It now pauses the sink and holds the rows.
+    [Fact]
+    public async Task A_bad_token_holds_rows_without_spending_attempts_then_delivers()
+    {
+        var ids = new[] { await SeedAsync(), await SeedAsync(), await SeedAsync() };
+        var clock = new ManualClock();
+        var badToken = true;
+        var (sink, guard, handler) = Postmark(
+            _ => badToken ? Answer(401, """{"ErrorCode":10,"Message":"Bad or missing Server API token."}""") : Answer(200, """{"MessageID":"m"}"""),
+            clock);
+        var delivery = Defaults();
+
+        await DrainAsync(sink, delivery, Created);
+        handler.Sends.Should().Be(1, "the first 401 pauses the sink; no other email is sent");
+        guard.Status.State.Should().Be(CdcSinkState.Paused);
+        guard.Status.Reason.Should().Be("Postmark returned 401 with error code 10");
+
+        // Two hours of a wrong token: the sink is probed now and then, and nothing is spent.
+        for (var minute = 10; minute <= 120; minute += 10)
+        {
+            clock.Now = new DateTimeOffset(Created).AddMinutes(minute);
+            await DrainAsync(sink, delivery, Created.AddMinutes(minute));
+        }
+        handler.Sends.Should().BeLessThan(20, "a paused sink is probed with back-off, not on every pass");
+        foreach (var id in ids)
+            (await ReadAsync(id)).Should().Be((false, 0L, false), "a configuration fault spends no attempt and kills no row");
+
+        badToken = false;
+        clock.Now = clock.Now.AddMinutes(10);
+        await DrainAsync(sink, delivery, Created.AddMinutes(130));
+        foreach (var id in ids)
+            (await ReadAsync(id)).Dispatched.Should().BeTrue("once the token is fixed every held email goes");
+        guard.Status.State.Should().Be(CdcSinkState.Healthy);
+    }
+
+    [Fact]
+    public async Task A_configuration_reload_resumes_a_paused_sink_at_once()
+    {
+        var id = await SeedAsync();
+        var clock = new ManualClock();
+        var badToken = true;
+        var (sink, guard, handler) = Postmark(_ => badToken ? Answer(401, """{"ErrorCode":10}""") : Answer(200), clock);
+
+        await DrainAsync(sink, Defaults(), Created);
+        guard.Status.State.Should().Be(CdcSinkState.Paused);
+
+        badToken = false;
+        guard.Resume("its configuration reloaded");
+        await DrainAsync(sink, Defaults(), Created);
+        (await ReadAsync(id)).Dispatched.Should().BeTrue("resuming does not wait for the next probe");
+        handler.Sends.Should().Be(2);
+    }
+
+    [Theory]
+    [InlineData(401, null)]
+    [InlineData(403, null)]
+    [InlineData(422, 400)]
+    [InlineData(422, 401)]
+    [InlineData(422, 405)]
+    [InlineData(422, 412)]
+    [InlineData(422, 413)]
+    public void Token_sender_and_account_refusals_are_configuration_faults(int status, int? code)
+        => PostmarkEventSink.ClassifyScope((System.Net.HttpStatusCode)status, code).Should().Be(EventFaultScope.Configuration);
 }

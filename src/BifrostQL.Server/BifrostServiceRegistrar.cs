@@ -401,6 +401,7 @@ namespace BifrostQL.Server
                     }
                     return handler;
                 });
+            services.TryAddSingleton<BifrostQL.Core.Modules.Cdc.CdcSinkHealth>();
             services.TryAddSingleton<BifrostQL.Core.Modules.Cdc.IEventSink>(sp =>
             {
                 var config = sp.GetRequiredService<IConfiguration>();
@@ -417,12 +418,17 @@ namespace BifrostQL.Server
                         sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.PostmarkEventSink>>());
                     // A rate limit, a 5xx or an outage backs Postmark off as a whole, so queued
                     // emails are not each sent into the same refusal; other sinks keep draining.
+                    // A rejected token, sender or account pauses it instead, holding every email until
+                    // the configuration is fixed; the health registry reports both states.
                     var guardedPostmark = new BifrostQL.Core.Modules.Cdc.GuardedEventSink(
                         "postmark",
                         postmarkSink,
                         BifrostQL.Core.Modules.Cdc.OutboxDeliverySettings.FromConfiguration(config),
                         sp.GetService<TimeProvider>(),
                         logger: sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.GuardedEventSink>>());
+                    sp.GetRequiredService<BifrostQL.Core.Modules.Cdc.CdcSinkHealth>().Register(guardedPostmark);
+                    WatchPostmarkReload(config, postmarkSink, guardedPostmark,
+                        sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.PostmarkEventSink>>());
                     sink = new BifrostQL.Core.Modules.Cdc.AggregatePrefixRoutingSink(
                         postmark.AggregatePrefix,
                         guardedPostmark,
@@ -485,6 +491,34 @@ namespace BifrostQL.Server
             // purge delete is pipeline-routed and per-tenant-scoped; a host with no retain/ttl
             // metadata idles without touching the database and picks up a reload that adds one.
             RegisterRetentionPurgeServices(services);
+        }
+
+        // A configuration reload (a rotated token, a confirmed sender) swaps the Postmark sink's
+        // settings and resumes a paused sink at once. A reloaded section that does not parse is
+        // refused with an error and the sink keeps the settings it has.
+        private static void WatchPostmarkReload(
+            IConfiguration config,
+            BifrostQL.Core.Modules.Cdc.PostmarkEventSink sink,
+            BifrostQL.Core.Modules.Cdc.GuardedEventSink guard,
+            ILogger? logger)
+        {
+            Microsoft.Extensions.Primitives.ChangeToken.OnChange(config.GetReloadToken, () =>
+            {
+                try
+                {
+                    var next = BifrostQL.Core.Modules.Cdc.PostmarkSinkSettings.FromConfiguration(config);
+                    if (next is null)
+                        return; // The section was removed; the sink is only built at startup.
+                    sink.UpdateSettings(next);
+                    guard.Resume("its configuration reloaded");
+                }
+                catch (InvalidOperationException ex)
+                {
+                    // The parser's messages name keys, never the token's value.
+                    logger?.LogError("The reloaded '{Section}' section was refused ({Error}); the Postmark sink keeps its previous settings.",
+                        BifrostQL.Core.Modules.Cdc.PostmarkSinkSettings.SectionKey, ex.Message);
+                }
+            });
         }
 
         // The `Cdc:Http` section, with loopback URLs allowed only in the Development environment.

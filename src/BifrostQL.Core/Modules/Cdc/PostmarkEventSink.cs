@@ -37,7 +37,10 @@ namespace BifrostQL.Core.Modules.Cdc
     /// apply, because an operator can fix those without changing the row. A 429, a 5xx, a timeout
     /// or a network fault is the endpoint's (<see cref="ClassifyScope"/>): the host wraps the sink
     /// in a <see cref="GuardedEventSink"/>, which then backs the whole sink off rather than
-    /// sending every queued email into the same refusal. A payload with no usable <c>To</c> is
+    /// sending every queued email into the same refusal. A 401, a 403 or a 422 whose code says
+    /// the token, the sender or the account is wrong (<see cref="ConfigurationErrorCodes"/>) pauses
+    /// the sink instead, holding every email without spending its attempts until the
+    /// configuration is fixed. A payload with no usable <c>To</c> is
     /// permanent and is never sent.</para>
     ///
     /// <para><b>Hygiene.</b> The server token is sent only in the
@@ -72,6 +75,16 @@ namespace BifrostQL.Core.Modules.Cdc
             new HashSet<int> { 300, 402, 403, 406, 1101, 1109, 1122, 1123 };
 
         /// <summary>
+        /// Postmark error codes that say the sink's configuration, not the message, is wrong, so
+        /// every email would fail the same way until an operator fixes it: 10 bad or missing server
+        /// token, 400 sender signature not found, 401 sender signature not confirmed, 405 the
+        /// account may not send (for example out of credits), 412 the account is pending approval,
+        /// 413 the account is not approved to send.
+        /// </summary>
+        public static readonly IReadOnlySet<int> ConfigurationErrorCodes =
+            new HashSet<int> { 10, 400, 401, 405, 412, 413 };
+
+        /// <summary>
         /// The most attachment bytes (decoded, summed over every attachment) one email may carry:
         /// Postmark's 10 MB message limit. A payload over it is dead-lettered without a call.
         /// </summary>
@@ -82,7 +95,7 @@ namespace BifrostQL.Core.Modules.Cdc
             { "To", "Cc", "Bcc", "ReplyTo", "Tag", "MessageStream", "TemplateModel", "Attachments" };
 
         private readonly HttpClient _http;
-        private readonly PostmarkSinkSettings _settings;
+        private volatile PostmarkSinkSettings _settings;
         private readonly ILogger? _logger;
 
         /// <param name="http">The HTTP client. Its <see cref="HttpClient.BaseAddress"/> is used when
@@ -105,7 +118,8 @@ namespace BifrostQL.Core.Modules.Cdc
         /// <inheritdoc />
         /// <remarks>Also reports the fault's scope: a 429, a 5xx, a timeout or a network fault is
         /// the endpoint's (<see cref="EventFaultScope.Endpoint"/>), so a <see cref="GuardedEventSink"/>
-        /// backs the whole sink off, and a 429's <c>Retry-After</c> is passed on.</remarks>
+        /// backs the whole sink off, and a 429's <c>Retry-After</c> is passed on. A null
+        /// <paramref name="context"/> is accepted and read as a first attempt.</remarks>
         public ValueTask<EventDelivery> DeliverAsync(
             JsonObject envelope, string idempotencyKey, EventDeliveryContext context, CancellationToken cancellationToken)
             => DeliverCoreAsync(envelope, idempotencyKey, cancellationToken);
@@ -115,8 +129,9 @@ namespace BifrostQL.Core.Modules.Cdc
         {
             if (envelope is null) throw new ArgumentNullException(nameof(envelope));
 
+            var settings = _settings; // one snapshot per send, so a reload never mixes two configurations
             var aggregate = envelope["source"]?.GetValue<string>() ?? "";
-            var alias = TemplateAlias(aggregate, _settings.AggregatePrefix);
+            var alias = TemplateAlias(aggregate, settings.AggregatePrefix);
             if (alias is null)
             {
                 _logger?.LogWarning(
@@ -125,7 +140,7 @@ namespace BifrostQL.Core.Modules.Cdc
                 return new EventDelivery(EventDeliveryResult.PermanentFailure);
             }
 
-            var body = BuildBody(envelope, alias, idempotencyKey, _settings, out var refusal);
+            var body = BuildBody(envelope, alias, idempotencyKey, settings, out var refusal);
             if (body is null)
             {
                 _logger?.LogWarning(
@@ -139,7 +154,7 @@ namespace BifrostQL.Core.Modules.Cdc
             var uri = new Uri(_http.BaseAddress ?? DefaultBaseAddress, WithTemplatePath);
             using var request = new HttpRequestMessage(HttpMethod.Post, uri) { Content = content };
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-            request.Headers.TryAddWithoutValidation(ServerTokenHeader, _settings.ServerToken);
+            request.Headers.TryAddWithoutValidation(ServerTokenHeader, settings.ServerToken);
 
             try
             {
@@ -147,7 +162,7 @@ namespace BifrostQL.Core.Modules.Cdc
                 if (response.IsSuccessStatusCode)
                     return new EventDelivery(EventDeliveryResult.Delivered);
 
-                int? errorCode = response.StatusCode == (HttpStatusCode)422
+                int? errorCode = response.StatusCode is (HttpStatusCode)422 or HttpStatusCode.Unauthorized
                     ? await ReadErrorCodeAsync(response, cancellationToken)
                     : null;
                 var result = Classify(response.StatusCode, errorCode);
@@ -184,13 +199,28 @@ namespace BifrostQL.Core.Modules.Cdc
             }
         }
 
+        /// <summary>The settings the sink sends with now.</summary>
+        public PostmarkSinkSettings Settings => _settings;
+
         /// <summary>
-        /// Whose fault a transient Postmark answer is: a 429 (rate limit) or a 5xx is the
-        /// endpoint's, so the whole sink backs off; anything else is the event's.
+        /// Swaps in reloaded settings (a rotated token, another sender); the next send uses them.
+        /// The base address stays the HTTP client's.
+        /// </summary>
+        public void UpdateSettings(PostmarkSinkSettings settings)
+            => _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+
+        /// <summary>
+        /// Whose fault a transient Postmark answer is. A 401 or 403, or a 422 whose code is in
+        /// <see cref="ConfigurationErrorCodes"/>, is the configuration's: the sink pauses until an
+        /// operator fixes it. A 429 (rate limit) or a 5xx is the endpoint's, so the whole sink
+        /// backs off. Anything else is the event's.
         /// </summary>
         public static EventFaultScope ClassifyScope(HttpStatusCode status, int? errorCode)
         {
             var code = (int)status;
+            if (code is 401 or 403
+                || (code == 422 && errorCode is int c && ConfigurationErrorCodes.Contains(c)))
+                return EventFaultScope.Configuration;
             if (code == 429 || code >= 500)
                 return EventFaultScope.Endpoint;
             return EventFaultScope.Event;

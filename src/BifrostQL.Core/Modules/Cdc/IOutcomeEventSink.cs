@@ -102,6 +102,13 @@ namespace BifrostQL.Core.Modules.Cdc
 
         /// <summary>The downstream endpoint's as a whole (429, 5xx, timeout, network): back the sink off.</summary>
         Endpoint,
+
+        /// <summary>
+        /// The sink's configuration (a rejected token, an unconfirmed sender, an account that may
+        /// not send): every event would fail the same way until an operator fixes it, so a
+        /// <see cref="GuardedEventSink"/> pauses the sink and holds the event without spending an attempt.
+        /// </summary>
+        Configuration,
     }
 
     /// <summary>

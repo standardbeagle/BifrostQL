@@ -520,7 +520,20 @@ How each response is handled:
 | A payload with no `To`, a non-text `To`, `Cc`, `Bcc` or `ReplyTo`, or an aggregate with nothing after the prefix | Dead-lettered at once, without calling Postmark. |
 | `Attachments` that is not an array of objects with a text `Name`, `Content` and `ContentType`, a `Content` that is not padded base64, or attachments over 10 MB (decoded) in total | Dead-lettered at once, without calling Postmark. |
 | 429, 5xx, a timeout (30 seconds) or a network fault | The endpoint is failing, not the email: the Postmark sink backs off as a whole. No other email is sent until the back-off ends (a `Retry-After` is honoured, up to `Cdc:Delivery:MaxBackoff`); then one email is tried, and its success resumes delivery. Held emails spend no attempts, and rows for other sinks keep draining. |
-| 401, any other 422 code (unconfirmed sender, pending account, unknown stream) | Transient: the dispatcher backs off and retries for the retry budget (`Cdc:Delivery:RetryFor`, 72 hours by default). |
+| 401 or 403, or a 422 with `ErrorCode` 10 (bad token), 400 (sender signature not found), 401 (sender not confirmed), 405 (account may not send), 412 (account pending approval) or 413 (account not approved) | A configuration problem: the Postmark sink **pauses**. Every email is held without spending its attempts, the problem is logged once as an error and reported by the health check below, and one email probes the sink every 30 seconds, doubling to `Cdc:Delivery:MaxBackoff`. The first success, or a configuration reload (a rotated token), resumes delivery. |
+| Any other 422 code (unknown stream) or other 4xx | Transient: the dispatcher backs off and retries for the retry budget (`Cdc:Delivery:RetryFor`, 72 hours by default). |
+
+To see whether the sink is delivering, register its health check. It is Unhealthy while a
+sink is paused on its configuration, Degraded while one backs off from a failing endpoint, and
+Healthy otherwise; its description and data name the sink, the reason (a status and an error
+code, never the token, an address or Postmark's message) and the next try:
+
+```csharp
+builder.Services.AddHealthChecks().AddBifrostCdcSinks();
+app.MapHealthChecks("/health");
+```
+
+Host code can read the same thing from the `CdcSinkHealth` service (`Statuses`).
 
 To exercise this path in tests without sending real email, run a Postmark stand-in that
 answers `POST /email/withTemplate` on a loopback port and point the sink at it, for example

@@ -23,7 +23,11 @@ their fixes are in the full changelog.
 
 ## Unreleased
 
-On `main` after v0.4.52; not yet on NuGet.
+On `main` after v0.4.53; not yet on NuGet.
+
+## 0.4.53 — 2026-12-16 (availability under database faults)
+
+Tag `v0.4.53` · NuGet pending.
 
 ### Fixed — availability under database faults
 

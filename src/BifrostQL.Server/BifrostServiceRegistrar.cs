@@ -370,9 +370,13 @@ namespace BifrostQL.Server
             // chosen above (AggregatePrefixRoutingSink). The section is parsed by
             // PostmarkSinkSettings.FromConfiguration, which is also the validator: a section missing
             // its token or From throws here, when the dispatcher's hosted service is built at startup.
-            services.AddHttpClient(BifrostQL.Core.Modules.Cdc.PostmarkEventSink.HttpClientName, client =>
+            // The client's base address is the section's BaseAddress (default Postmark's API), so a
+            // host can point the sink at a loopback stand-in; the parser refuses plain http elsewhere.
+            services.AddHttpClient(BifrostQL.Core.Modules.Cdc.PostmarkEventSink.HttpClientName, (sp, client) =>
             {
-                client.BaseAddress = BifrostQL.Core.Modules.Cdc.PostmarkEventSink.DefaultBaseAddress;
+                client.BaseAddress = BifrostQL.Core.Modules.Cdc.PostmarkSinkSettings
+                        .FromConfiguration(sp.GetRequiredService<IConfiguration>())?.BaseAddress
+                    ?? BifrostQL.Core.Modules.Cdc.PostmarkEventSink.DefaultBaseAddress;
                 client.Timeout = BifrostQL.Core.Modules.Cdc.PostmarkEventSink.DefaultTimeout;
             });
             // A `Cdc:Http` section puts the HTTP connector sink in front of all of that the same way:

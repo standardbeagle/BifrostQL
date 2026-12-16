@@ -395,6 +395,70 @@ public class PostmarkEventSinkTests
         act.Should().Throw<InvalidOperationException>().Which.Message.Should().Contain(PostmarkSinkSettings.AggregatePrefixKey);
     }
 
+    // ---- base address ----
+
+    private static PostmarkSinkSettings WithBaseAddress(string? baseAddress) =>
+        PostmarkSinkSettings.FromConfiguration(Config(new()
+        {
+            [PostmarkSinkSettings.ServerTokenKey] = Token,
+            [PostmarkSinkSettings.FromKey] = "noreply@example.test",
+            [PostmarkSinkSettings.BaseAddressKey] = baseAddress,
+        }))!;
+
+    [Fact]
+    public void Base_address_defaults_to_postmarks_api()
+        => Settings().BaseAddress.Should().Be(new Uri("https://api.postmarkapp.com/"));
+
+    [Theory]
+    [InlineData("http://127.0.0.1:8025", "http://127.0.0.1:8025/")]
+    [InlineData("http://localhost:8025/", "http://localhost:8025/")]
+    [InlineData("http://[::1]:8025/postmark", "http://[::1]:8025/postmark/")]
+    [InlineData("http://127.0.0.2:8025/", "http://127.0.0.2:8025/")]
+    [InlineData("https://postmark-stand-in.example.test/api", "https://postmark-stand-in.example.test/api/")]
+    public void Base_address_accepts_https_or_loopback_http_and_ends_in_a_slash(string configured, string expected)
+        => WithBaseAddress(configured).BaseAddress.Should().Be(new Uri(expected));
+
+    [Theory]
+    [InlineData("http://mail.example.test/")]
+    [InlineData("http://10.0.0.5:8025/")]
+    [InlineData("http://0.0.0.0:8025/")]
+    [InlineData("http://127.0.0.1.example.test/")]
+    public void Plain_http_to_a_host_that_is_not_loopback_is_refused(string configured)
+    {
+        var act = () => WithBaseAddress(configured);
+
+        act.Should().Throw<InvalidOperationException>()
+            .Which.Message.Should().Contain(PostmarkSinkSettings.BaseAddressKey)
+            .And.Contain("loopback").And.NotContain(Token);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("api.postmarkapp.com")]
+    [InlineData("/email")]
+    [InlineData("ftp://127.0.0.1/")]
+    [InlineData("https://user:pw@api.postmarkapp.com/")]
+    [InlineData("https://api.postmarkapp.com/?x=1")]
+    public void Base_address_that_is_not_a_plain_absolute_http_uri_is_refused(string configured)
+    {
+        var act = () => WithBaseAddress(configured);
+
+        act.Should().Throw<InvalidOperationException>()
+            .Which.Message.Should().Contain(PostmarkSinkSettings.BaseAddressKey).And.NotContain(Token);
+    }
+
+    [Fact]
+    public async Task A_path_in_the_base_address_is_kept_on_the_wire()
+    {
+        var settings = WithBaseAddress("http://127.0.0.1:8025/postmark");
+        var handler = StubHandler.Respond(HttpStatusCode.OK, """{"ErrorCode":0}""");
+        var sink = new PostmarkEventSink(new HttpClient(handler) { BaseAddress = settings.BaseAddress }, settings);
+
+        await sink.DeliverAsync(Envelope("email.welcome", new JsonObject { ["To"] = Recipient }), "1", CancellationToken.None);
+
+        handler.RequestUri.Should().Be(new Uri("http://127.0.0.1:8025/postmark/email/withTemplate"));
+    }
+
     // ---- routing ----
 
     [Fact]

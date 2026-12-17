@@ -4,6 +4,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { BifrostProvider } from '@bifrostql/react';
 import { useAppMetadata } from './use-app-metadata';
+import { SessionContext } from '../auth/session-context';
+import type { SessionState } from '../auth/session-context';
 import type { AppMetadata } from './app-metadata-types';
 
 function createFetchMock(response: unknown, ok = true, status = 200) {
@@ -145,6 +147,39 @@ describe('useAppMetadata', () => {
     const [, requestInit] = (globalThis.fetch as ReturnType<typeof vi.fn>).mock
       .calls[0];
     expect(requestInit.headers.Authorization).toBe('Bearer tok-123');
+  });
+
+  // Found by models/session.kdl: the overlay was keyed by endpoint alone, so after a sign-out or a
+  // switch of user the previous identity's overlay stayed.
+  it('fetches the overlay again when the signed-in identity changes', async () => {
+    const fetchMock = createFetchMock(sampleMetadata);
+    globalThis.fetch = fetchMock;
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const session = (id: string | null): SessionState => ({
+      identity: id ? { id, provider: 'local' } : null,
+      permissions: [],
+      isAuthenticated: id !== null,
+      isLoading: false,
+      error: null,
+      refresh: () => {},
+    });
+
+    let signedIn: string | null = 'alice';
+    const { result, rerender } = renderHook(() => useAppMetadata(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+          <BifrostProvider config={{ endpoint: 'http://localhost:5000/graphql' }}>
+            <SessionContext.Provider value={session(signedIn)}>{children}</SessionContext.Provider>
+          </BifrostProvider>
+        </QueryClientProvider>
+      ),
+    });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    signedIn = 'bob';
+    rerender();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
   });
 
   it('surfaces an error on HTTP failure', async () => {

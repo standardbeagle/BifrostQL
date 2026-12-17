@@ -1,4 +1,5 @@
 import { useContext } from 'react';
+import { SessionContext } from '../auth/session-context';
 import { useQuery } from '@tanstack/react-query';
 import { BifrostContext } from '@bifrostql/react';
 import type { AppMetadata } from './app-metadata-types';
@@ -108,10 +109,18 @@ export function useAppMetadata(): UseAppMetadataResult {
 
   const { endpoint, headers, getToken } = config;
 
+  // The overlay is per caller: it is fetched with the caller's token. Inside a SessionProvider it is
+  // keyed by the signed-in identity, so a sign-out or a switch of user fetches the new caller's overlay
+  // instead of serving the previous one's; it waits for the session to settle first. Outside one, the
+  // endpoint alone keys it, as before.
+  const session = useContext(SessionContext);
+  const identity = session ? (session.identity?.id ?? null) : undefined;
+
   const query = useQuery<AppMetadata>({
-    queryKey: ['bifrost-app-metadata', endpoint],
+    queryKey: ['bifrost-app-metadata', endpoint, identity],
     queryFn: ({ signal }) =>
       fetchAppMetadata(endpoint, headers ?? {}, signal, getToken),
+    enabled: !session?.isLoading,
   });
 
   return {

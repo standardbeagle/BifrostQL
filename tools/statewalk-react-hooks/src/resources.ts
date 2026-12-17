@@ -20,6 +20,19 @@ export type OwnCode = (file: string) => boolean;
 
 export const defaultOwnCode: OwnCode = (file) => !file.includes('/node_modules/');
 
+const SELF = (() => {
+  try {
+    return fileURLToPath(import.meta.url);
+  } catch {
+    return '';
+  }
+})();
+
+/**
+ * The file that asked for the resource: the first frame past this tracker's own patches. A resource the
+ * kit itself creates (a deferred's abort listener on the hook's signal) is the kit's, never the hook's,
+ * even though the hook's call is further up the stack: that frame comes back as '' (not owned).
+ */
 function callerFile(): string {
   const stack = new Error().stack ?? '';
   for (const line of stack.split('\n').slice(1)) {
@@ -28,7 +41,8 @@ function callerFile(): string {
     let file = m[1];
     if (file.startsWith('file://')) file = fileURLToPath(file);
     if (file.startsWith('node:')) continue;
-    if (KIT_DIR && file.startsWith(KIT_DIR)) continue;
+    if (SELF && file === SELF) continue;
+    if (KIT_DIR && file.startsWith(KIT_DIR)) return '';
     return file;
   }
   return '';

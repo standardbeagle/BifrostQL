@@ -411,6 +411,43 @@ describe('useBifrostSubscription', () => {
       expect(onData).toHaveBeenCalledWith({ orderUpdated: { id: 42 } });
     });
 
+    // Found by models/subscription.kdl: the previous subscription's last data stayed on screen after
+    // the variables changed, until the new stream sent something.
+    it("clears the previous subscription's data when the variables change", async () => {
+      const { MockWebSocket, instances } = createMockWebSocket();
+      globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket;
+
+      const { result, rerender } = renderHook(
+        ({ id }: { id: number }) =>
+          useBifrostSubscription<{ orderUpdated: { id: number } }>({
+            subscription:
+              'subscription ($id: Int) { orderUpdated(id: $id) { id } }',
+            variables: { id },
+            transport: 'websocket',
+          }),
+        { wrapper: createWrapper(), initialProps: { id: 1 } },
+      );
+
+      await act(async () => {
+        instances[0].handler.onopen?.();
+        instances[0].handler.onmessage?.({
+          data: JSON.stringify({ type: 'connection_ack' }),
+        });
+        instances[0].handler.onmessage?.({
+          data: JSON.stringify({
+            type: 'next',
+            id: '1',
+            payload: { data: { orderUpdated: { id: 1 } } },
+          }),
+        });
+      });
+      expect(result.current.data).toEqual({ orderUpdated: { id: 1 } });
+
+      rerender({ id: 2 });
+      expect(result.current.data).toBeUndefined();
+      expect(result.current.error).toBeUndefined();
+    });
+
     it('handles subscription errors', async () => {
       const { MockWebSocket, instances } = createMockWebSocket();
       globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket;

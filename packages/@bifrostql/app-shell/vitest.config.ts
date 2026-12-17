@@ -1,4 +1,4 @@
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react-swc';
 import path from 'node:path';
 import os from 'node:os';
@@ -6,6 +6,15 @@ import os from 'node:os';
 export default defineConfig({
   plugins: [react()],
   resolve: {
+    // The statewalk kit in tools/ sits outside this package, where pnpm has no node_modules: resolve its
+    // React, Testing Library and Vitest from this package, so the kit and the hooks share one React.
+    dedupe: [
+      'react',
+      'react-dom',
+      '@testing-library/react',
+      '@testing-library/dom',
+      'vitest',
+    ],
     alias: {
       '@bifrostql/react/server': path.resolve(
         __dirname,
@@ -20,6 +29,12 @@ export default defineConfig({
     },
   },
   test: {
+    // models/ holds the statewalk lifecycle models, which need statewalk on PATH: `pnpm test:models`
+    // (and testwalk's hook-models tiers) run them; the default run leaves them out.
+    exclude: [
+      ...configDefaults.exclude,
+      ...(process.env.HOOK_MODELS ? [] : ['models/**']),
+    ],
     // One worker per booked core under fleet-run (FLEET_RUN_CORES), else at most 8:
     // vitest's default of one per host CPU overruns a shared runner.
     maxWorkers:

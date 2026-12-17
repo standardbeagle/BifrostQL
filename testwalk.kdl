@@ -1,0 +1,28 @@
+// testwalk's tiers for BifrostQL's React hook lifecycle models. The repository's other suites still run
+// through `pnpm test` and `dotnet test` (see .tman.kdl); this file holds only the models for now.
+//   testwalk                      every tier
+//   testwalk --tier models        statewalk checks each model: no deadlock, every invariant holds
+//
+// Each hook model is a statewalk model (models/*.kdl beside the package) and a Vitest file that drives the
+// real hook through it with the statewalk React-hooks kit in tools/statewalk-react-hooks: the test runs
+// `statewalk check`, `gen` and `run` with its own worker as the driver, and fails with the shortest path
+// to any disagreement. The desktop UI's and edit-db's models (src/BifrostQL.UI/frontend/models,
+// examples/edit-db/models) run with those packages' own tests and are not tiers here yet.
+
+tier "models" {
+  statewalk "check" "packages/@bifrostql/react/models/query-key.kdl"
+  statewalk "check" "packages/@bifrostql/react/models/table-editing.kdl"
+  statewalk "check" "packages/@bifrostql/react/models/table-export.kdl"
+  statewalk "check" "packages/@bifrostql/react/models/subscription.kdl"
+  statewalk "check" "packages/@bifrostql/app-shell/models/session.kdl"
+}
+
+tier "react-hook-models" {
+  run "pnpm" "--dir" "packages/@bifrostql/react" "run" "test:models" "--passWithNoTests" "--reporter=junit" "--outputFile={reports}/react-hook-models.xml"
+  reports "junit"
+}
+
+tier "app-shell-hook-models" {
+  run "pnpm" "--dir" "packages/@bifrostql/app-shell" "run" "test:models" "--passWithNoTests" "--reporter=junit" "--outputFile={reports}/app-shell-hook-models.xml"
+  reports "junit"
+}

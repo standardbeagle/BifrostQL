@@ -8,6 +8,13 @@ the call-site update it requires.
 
 ## Unreleased
 
+### Fixed
+
+- `useBifrostInfinite` keys its cache on the first page's variables too: a new filter read through `buildVariables` refetches instead of keeping the previous filter's pages.
+- `useBifrostSubscription` clears `data` and `error` when the subscription or its variables change, so the previous stream's last value no longer shows.
+- `useBifrostTable` inline editing: a commit whose async `validate` answers late closes only the cell it was for, and one answering after unmount updates nothing.
+- `useBifrostTable` all-pages export (`exportCsv(true)` and friends) passes an `AbortSignal` to `fetchAll` and aborts it when the table unmounts, so no file is downloaded after the table is gone.
+
 ### Breaking changes
 
 - **`TableToolbarActions` and `ColumnManagementState` have new required

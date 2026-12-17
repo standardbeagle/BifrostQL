@@ -23,6 +23,8 @@ export interface ReactTracker {
   phase: 'idle' | 'mounted' | 'unmounted';
   lateUpdates: LateUpdate[];
   effectRuns: number;
+  /** Runs of effects that declare a dependency array: the ones a re-render with equal props must not re-run. */
+  keyedEffectRuns: number;
   effectCleanups: number;
   cleanupFaults: number;
   /** Runs whose cleanup has not run, by run id. */
@@ -41,6 +43,7 @@ export function tracker(): ReactTracker {
       phase: 'idle',
       lateUpdates: [],
       effectRuns: 0,
+      keyedEffectRuns: 0,
       effectCleanups: 0,
       cleanupFaults: 0,
       open: new Set<number>(),
@@ -56,6 +59,7 @@ export function resetTracker(): void {
   t.phase = 'idle';
   t.lateUpdates = [];
   t.effectRuns = 0;
+  t.keyedEffectRuns = 0;
   t.effectCleanups = 0;
   t.cleanupFaults = 0;
   t.open = new Set();
@@ -83,6 +87,7 @@ function wrapEffect(real: Function): Function {
       const t = tracker();
       const run = t.nextRun++;
       t.effectRuns++;
+      if (deps !== undefined) t.keyedEffectRuns++;
       t.open.add(run);
       const cleanup = create();
       return () => {

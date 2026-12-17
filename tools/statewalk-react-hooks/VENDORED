@@ -1,6 +1,6 @@
 statewalk react-hooks driver kit, vendored. Do not edit here: change it upstream and re-vendor.
 source: https://github.com/standardbeagle/statewalk/tree/main/drivers/react-hooks
-commit: 5d33c8b9b365fd7db72559a781aa3cde8cc025e9
+commit: 7eac4694b69f88723b3e63b870038e2b48744676
 vendored: 2026-12-17
 licence: MIT OR Apache-2.0
 update: node <statewalk checkout>/drivers/react-hooks/vendor.mjs <this directory>

@@ -112,13 +112,19 @@ export function useBifrostInfinite<TData = unknown, TPageParam = unknown>(
   // keys so the write hooks' invalidation (see `invalidateBifrostQueries`)
   // reaches infinite queries too; the `'infinite'` marker at index 3 can't
   // collide with `useBifrost`'s variables object there.
+  //
+  // The key also carries the first page's variables. `buildVariables` closes over the caller's filter,
+  // sort and the like, so without them a new filter kept the old filter's pages and started no request.
+  // `invalidate` below keys on the prefix, so it still reaches every variant.
   const scope = bifrostCacheScope(config);
+  const firstPageVariables = buildVariables(initialPageParam);
   const queryKey: QueryKey = [
     'bifrost',
     scope,
     query,
     'infinite',
     initialPageParam,
+    firstPageVariables,
   ];
 
   const invalidate = useCallback(

@@ -1,0 +1,95 @@
+// useBifrostSubscription's connections. Mount opens c1; the server acknowledges, sends data, drops the
+// connection or fails it before acknowledging; a drop or failure schedules a reconnect, which opens c2 on
+// the same subscription; new variables close c1 and open c2 for the new subscription. Data shown is
+// always the current subscription's: new variables show nothing until their stream sends something.
+//   statewalk check subscription.kdl
+model "subscription"
+actor "app" role="app"
+actor "server" role="server"
+actor "clock" role="time"
+
+machine "Hook" {
+    state "None" unborn=#true
+    state "Mounted" initial=#true observe="mounted; its first connection is open or opening"
+    state "Second" observe-as="Mounted" description="a second connection: a reconnect, or new variables"
+    state "Unmounted" terminal=#true
+    field "shown" type="string" initial="none" observe="the connection whose data the hook returns"
+    field "connected" type="int" initial=0 observe="1 when connectionState is connected"
+    field "lateUpdates" type="int" initial=0
+    field "leaks" type="int" initial=0 observe="sockets, timers and listeners alive after unmount"
+    instance "h1" initial="None"
+
+    action "mount" creates=#true {
+        move from="None" to="Mounted"
+        roles "app"
+        effect instance="c1" from="None" to="Connecting"
+    }
+    action "mount_strict" creates=#true {
+        move from="None" to="Mounted"
+        roles "app"
+        effect instance="c1" from="None" to="Connecting"
+    }
+    action "rerender" description="new variables" {
+        move from="Mounted" to="Second" {
+            effect instance="c2" from="None" to="Connecting"
+            effect instance="c1" from="Connecting" to="Closed"
+            effect instance="c1" from="Live" to="Closed"
+            effect instance="c1" from="Dropped" to="Closed"
+            effect instance="c1" from="Failed" to="Closed"
+        }
+        roles "app"
+        set "shown" "'none'"
+        set "connected" "0"
+    }
+    action "reconnect" environment=#true description="the reconnect timer fires" {
+        move from="Mounted" to="Second" {
+            effect instance="c2" from="None" to="Connecting"
+            effect instance="c1" from="Dropped" to="Closed"
+            effect instance="c1" from="Failed" to="Closed"
+        }
+        roles "time"
+        requires "c1 in (Dropped, Failed)"
+    }
+    action "unmount" {
+        move from="Mounted" to="Unmounted"
+        move from="Second" to="Unmounted"
+        roles "app"
+        effect machine="Conn" from="Connecting" to="Closed"
+        effect machine="Conn" from="Live" to="Closed"
+        effect machine="Conn" from="Dropped" to="Closed"
+        effect machine="Conn" from="Failed" to="Closed"
+    }
+    invariant "no-late-updates" "lateUpdates == 0"
+    invariant "no-leaks" "leaks == 0"
+}
+
+machine "Conn" {
+    state "None" unborn=#true
+    state "Connecting" initial=#true observe="opened, not yet acknowledged"
+    state "Live" observe="acknowledged and subscribed"
+    state "Dropped" observe="the server closed it after acknowledging"
+    state "Failed" observe="it failed before an acknowledgement"
+    state "Closed" terminal=#true observe="the hook closed it"
+    instance "c1" initial="None"
+    instance "c2" initial="None"
+
+    action "ack" environment=#true {
+        move from="Connecting" to="Live"
+        roles "server"
+        set "h1.connected" "1"
+    }
+    action "message" environment=#true {
+        move from="Live" to="Live"
+        roles "server"
+        set "h1.shown" "$instance"
+    }
+    action "drop" environment=#true {
+        move from="Live" to="Dropped"
+        roles "server"
+        set "h1.connected" "0"
+    }
+    action "fail" environment=#true {
+        move from="Connecting" to="Failed"
+        roles "server"
+    }
+}

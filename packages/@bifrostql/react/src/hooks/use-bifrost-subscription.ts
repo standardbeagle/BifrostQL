@@ -328,6 +328,16 @@ export function useBifrostSubscription<T = unknown>(
   const variablesKey = JSON.stringify(variables);
   const headersKey = JSON.stringify(config.headers);
 
+  // A new subscription or new variables is a different stream: the previous one's last data and error
+  // are not this one's. Cleared in the same render, like the enabled flag above.
+  const streamKey = `${subscription}\u0000${variablesKey}`;
+  const [prevStreamKey, setPrevStreamKey] = useState(streamKey);
+  if (streamKey !== prevStreamKey) {
+    setPrevStreamKey(streamKey);
+    setData(undefined);
+    setError(undefined);
+  }
+
   const connect = useCallback(
     (initialTransport: 'websocket' | 'sse') => {
       const endpoint = config.endpoint;

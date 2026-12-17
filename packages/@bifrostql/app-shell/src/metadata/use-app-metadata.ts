@@ -1,4 +1,5 @@
 import { useContext } from 'react';
+import { SessionContext } from '../auth/session-context';
 import { useQuery } from '@tanstack/react-query';
 import { BifrostContext } from '@bifrostql/react';
 import type { AppMetadata } from './app-metadata-types';
@@ -108,16 +109,26 @@ export function useAppMetadata(): UseAppMetadataResult {
 
   const { endpoint, headers, getToken } = config;
 
+  // The overlay is per caller: it is fetched with the caller's token. Inside a SessionProvider it is
+  // keyed by the signed-in identity, so a sign-out or a switch of user fetches the new caller's overlay
+  // instead of serving the previous one's; it waits for the session to settle first. Outside one, the
+  // endpoint alone keys it, as before.
+  const session = useContext(SessionContext);
+  const identity = session ? (session.identity?.id ?? null) : undefined;
+
+  const waitingForSession = session?.isLoading ?? false;
   const query = useQuery<AppMetadata>({
-    queryKey: ['bifrost-app-metadata', endpoint],
+    queryKey: ['bifrost-app-metadata', endpoint, identity],
     queryFn: ({ signal }) =>
       fetchAppMetadata(endpoint, headers ?? {}, signal, getToken),
+    enabled: !waitingForSession,
   });
 
   return {
     data: query.data,
     entities: query.data?.entities ?? {},
-    isLoading: query.isLoading,
+    // Waiting for the session is loading too: a disabled query reports isLoading false.
+    isLoading: query.isLoading || waitingForSession,
     isError: query.isError,
     error: query.error,
     refetch: () => {

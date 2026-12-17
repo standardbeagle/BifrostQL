@@ -1,0 +1,57 @@
+// An all-pages export from useTableExport: the export reads every page (request r1), then writes the
+// file. If the table unmounts while the read is out, the read is aborted and nothing is downloaded: a
+// file the user did not wait for must not appear after they have left.
+//   statewalk check table-export.kdl
+model "table-export"
+actor "user" role="user"
+actor "net" role="network"
+
+machine "Hook" {
+    state "None" unborn=#true
+    state "Idle" initial=#true observe="mounted, no export running"
+    state "Exporting" observe-as="Idle" description="an all-pages export is reading"
+    state "Done" observe-as="Idle" description="the export finished"
+    state "Unmounted" terminal=#true
+    field "downloads" type="int" initial=0 observe="files the export has written"
+    field "lateUpdates" type="int" initial=0
+    instance "h1" initial="None"
+
+    action "mount" creates=#true {
+        move from="None" to="Idle"
+        roles "user"
+    }
+    action "export_all" {
+        move from="Idle" to="Exporting"
+        roles "user"
+        effect instance="r1" from="None" to="Pending"
+    }
+    action "unmount" {
+        move from="Idle" to="Unmounted"
+        move from="Done" to="Unmounted"
+        move from="Exporting" to="Unmounted" {
+            effect instance="r1" from="Pending" to="Orphaned"
+            set "r1.abortedByHook" "1"
+        }
+        roles "user"
+    }
+    invariant "no-late-updates" "lateUpdates == 0"
+}
+
+machine "Request" {
+    state "None" unborn=#true
+    state "Pending" initial=#true observe="the page read is out"
+    state "Orphaned" observe-as="Pending" description="out, and its table is gone"
+    state "Resolved" terminal=#true observe="answered"
+    state "Ignored" observe-as="Resolved" terminal=#true description="answered after the table left"
+    field "abortedByHook" type="int" initial=0 observe="1 once the hook aborted the read"
+    instance "r1" initial="None"
+
+    action "resolve" environment=#true {
+        move from="Pending" to="Resolved" {
+            set "h1.downloads" "1"
+            effect instance="h1" from="Exporting" to="Done"
+        }
+        move from="Orphaned" to="Ignored"
+        roles "network"
+    }
+}

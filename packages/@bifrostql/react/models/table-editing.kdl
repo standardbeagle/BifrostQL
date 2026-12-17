@@ -1,0 +1,63 @@
+// useTableEditing's active cell while a commit's validation is out. A column's validate may be async;
+// the user can open another cell, cancel, or unmount before it answers. Its answer settles that one
+// commit: it closes the cell it was for if that cell is still open, and leaves any other cell alone.
+//   statewalk check table-editing.kdl
+model "table-editing"
+actor "user" role="user"
+actor "validator" role="validator"
+
+machine "Hook" {
+    state "None" unborn=#true
+    state "Mounted" initial=#true observe="the table is editable"
+    state "Unmounted" terminal=#true
+    field "lateUpdates" type="int" initial=0 observe="state updates after unmount"
+    instance "h1" initial="None"
+
+    action "mount" creates=#true {
+        move from="None" to="Mounted"
+        roles "user"
+    }
+    action "unmount" {
+        move from="Mounted" to="Unmounted"
+        roles "user"
+        effect machine="Cell" from="Editing" to="Closed"
+        effect machine="Cell" from="Committing" to="Detached"
+    }
+    invariant "no-late-updates" "lateUpdates == 0"
+}
+
+machine "Cell" {
+    state "Closed" initial=#true observe="not the cell being edited"
+    state "Editing" observe="the cell being edited"
+    state "Committing" observe-as="Editing" description="still the cell being edited; its commit's validation is out"
+    state "Detached" observe-as="Closed" description="its commit's validation is out, but it is no longer the cell being edited"
+    instance "c1" initial="Closed"
+    instance "c2" initial="Closed"
+
+    action "start" {
+        move from="Closed" to="Editing"
+        move from="Detached" to="Committing"
+        roles "user"
+        requires "h1 is Mounted"
+        effect machine="Cell" from="Editing" to="Closed"
+        effect machine="Cell" from="Committing" to="Detached"
+    }
+    action "commit" {
+        move from="Editing" to="Committing"
+        roles "user"
+        requires "h1 is Mounted"
+    }
+    action "cancel" {
+        move from="Editing" to="Closed"
+        move from="Committing" to="Detached"
+        roles "user"
+        requires "h1 is Mounted"
+    }
+    action "validated" environment=#true {
+        move from="Committing" to="Closed"
+        move from="Detached" to="Closed"
+        roles "validator"
+    }
+}
+
+invariant "one-cell-at-a-time" "count(Cell, Editing, Committing) <= 1"

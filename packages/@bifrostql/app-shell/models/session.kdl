@@ -1,0 +1,56 @@
+// app-shell's session as a host app drives it: the user signs in as A, signs out, signs in as B. Each
+// change happens on the server (the token or cookie), then the app calls useSession().refresh(), as the
+// HostedSpa sample does. ProtectedRoute shows its children only to a signed-in user, the app metadata
+// overlay belongs to whoever is signed in now, and the redirect fires once per sign-out.
+//   statewalk check session.kdl
+model "app-shell-session"
+actor "user" role="user"
+
+machine "App" {
+    state "None" unborn=#true
+    state "SignedInA" initial=#true observe="signed in as A: the protected screen"
+    state "SignedOut" observe="signed out: the login screen"
+    state "SignedInB" observe="signed in as B: the protected screen"
+    state "Unmounted" terminal=#true
+    field "identity" type="string" initial="A" observe="useSession().identity.id, or none"
+    field "metadataFor" type="string" initial="A" observe="whose metadata overlay useAppMetadata returns (anon when signed out)"
+    field "redirects" type="int" initial=0 observe="onUnauthenticated calls"
+    field "protectedRendersWhileSignedOut" type="int" initial=0 observe="commits of the protected content after the server ended the session"
+    field "lateUpdates" type="int" initial=0
+    field "leaks" type="int" initial=0
+    instance "a1" initial="None"
+
+    action "mount" creates=#true {
+        move from="None" to="SignedInA"
+        roles "user"
+    }
+    action "sign_out" {
+        move from="SignedInA" to="SignedOut"
+        move from="SignedInB" to="SignedOut"
+        roles "user"
+        set "identity" "'none'"
+        set "metadataFor" "'anon'"
+        add "redirects" "1" cap=3
+    }
+    action "sign_in_a" {
+        move from="SignedOut" to="SignedInA"
+        roles "user"
+        set "identity" "'A'"
+        set "metadataFor" "'A'"
+    }
+    action "sign_in_b" {
+        move from="SignedOut" to="SignedInB"
+        roles "user"
+        set "identity" "'B'"
+        set "metadataFor" "'B'"
+    }
+    action "unmount" {
+        move from="SignedInA" to="Unmounted"
+        move from="SignedOut" to="Unmounted"
+        move from="SignedInB" to="Unmounted"
+        roles "user"
+    }
+    invariant "no-protected-render-signed-out" "protectedRendersWhileSignedOut == 0"
+    invariant "no-late-updates" "lateUpdates == 0"
+    invariant "no-leaks" "leaks == 0"
+}

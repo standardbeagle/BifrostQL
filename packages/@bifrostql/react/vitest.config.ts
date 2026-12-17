@@ -6,6 +6,9 @@ import os from 'node:os';
 export default defineConfig({
   plugins: [react()],
   resolve: {
+    // The statewalk kit in tools/ sits outside this package, where pnpm has no node_modules: resolve its
+    // React, Testing Library and Vitest from this package, so the kit and the hooks share one React.
+    dedupe: ['react', 'react-dom', '@testing-library/react', '@testing-library/dom', 'vitest'],
     alias: {
       '@bifrostql/types/generated': path.resolve(
         __dirname,

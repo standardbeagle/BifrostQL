@@ -1,0 +1,90 @@
+// A read that clears what it showed when its inputs change. Mount starts r1; new inputs start r2,
+// supersede r1 and show nothing until r2 answers; unmount orphans what is pending; the network answers
+// in any order. The answer shown is always the current inputs'.
+//   statewalk check latest-clear.kdl
+model "latest-clear"
+actor "app" role="app"
+actor "net" role="network"
+
+machine "Hook" {
+    state "None" unborn=#true description="not mounted yet"
+    state "Mounted" initial=#true observe="mounted; its first read is out"
+    state "Changed" observe-as="Mounted" description="re-rendered with a new query: a second read is out"
+    state "Unmounted" terminal=#true observe="unmounted; its last value is frozen"
+
+    field "shown" type="string" initial="none" observe="the request whose results the hook returns"
+    field "loading" type="int" initial=0 observe="1 while the current key has no answer yet"
+    field "failed" type="int" initial=0 observe="1 when the current key's read failed"
+    // The kit's lifetime fields: nothing sets them, so any nonzero observation fails the step.
+    field "lateUpdates" type="int" initial=0 observe="state updates after unmount"
+    field "leaks" type="int" initial=0 observe="timers, listeners and subscriptions alive after unmount"
+    field "stale" type="int" initial=0 observe="1 when the shown answer is older than one since received"
+    instance "h1" initial="None"
+
+    action "mount" creates=#true {
+        move from="None" to="Mounted"
+        roles "app"
+        set "loading" "1"
+        effect instance="r1" from="None" to="Pending"
+    }
+    action "mount_strict" creates=#true {
+        move from="None" to="Mounted"
+        roles "app"
+        set "loading" "1"
+        effect instance="r1" from="None" to="Pending"
+    }
+    action "rerender" {
+        move from="Mounted" to="Changed" {
+            effect instance="r2" from="None" to="Pending"
+            effect instance="r1" from="Pending" to="Superseded"
+        }
+        roles "app"
+        set "shown" "'none'"
+        set "loading" "1"
+        set "failed" "0"
+    }
+    action "unmount" {
+        move from="Mounted" to="Unmounted"
+        move from="Changed" to="Unmounted"
+        roles "app"
+        effect machine="Request" from="Pending" to="Orphaned"
+        effect machine="Request" from="Superseded" to="Orphaned"
+    }
+
+    invariant "no-late-updates" "lateUpdates == 0"
+    invariant "no-leaks" "leaks == 0"
+    invariant "latest-wins" "stale == 0"
+}
+
+machine "Request" {
+    state "None" unborn=#true description="not started"
+    state "Pending" initial=#true observe="out, and the latest"
+    state "Superseded" observe-as="Pending" description="out, but a newer search replaced it"
+    state "Orphaned" observe-as="Pending" description="out, and its hook is gone"
+    state "Resolved" terminal=#true observe="answered"
+    state "Ignored" observe-as="Resolved" terminal=#true description="answered after it stopped mattering"
+    state "Rejected" terminal=#true observe="failed"
+    state "Dropped" observe-as="Rejected" terminal=#true description="failed after it stopped mattering"
+    instance "r1" initial="None"
+    instance "r2" initial="None"
+
+    action "resolve" environment=#true {
+        move from="Pending" to="Resolved" {
+            set "h1.shown" "$instance"
+            set "h1.loading" "0"
+            set "h1.failed" "0"
+        }
+        move from="Superseded" to="Ignored"
+        move from="Orphaned" to="Ignored"
+        roles "network"
+    }
+    action "reject" environment=#true {
+        move from="Pending" to="Rejected" {
+            set "h1.loading" "0"
+            set "h1.failed" "1"
+        }
+        move from="Superseded" to="Dropped"
+        move from="Orphaned" to="Dropped"
+        roles "network"
+    }
+}

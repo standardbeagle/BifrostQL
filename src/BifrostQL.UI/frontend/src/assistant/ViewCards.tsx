@@ -175,7 +175,7 @@ function DrillRows({ label, spec, onClose }: { label: string; spec: GridSpec; on
 type Loaded<T> = { value: T; error: null } | { value: null; error: string } | null;
 
 /** Runs `load` once its inputs are ready, and again when they change. */
-function useLoad<T>(load: (() => Promise<T>) | null): Loaded<T> {
+export function useLoad<T>(load: (() => Promise<T>) | null): Loaded<T> {
   const [state, setState] = useState<Loaded<T>>(null);
   useEffect(() => {
     if (!load) return;

@@ -1,0 +1,99 @@
+// A request the user starts by calling the hook (preview this session, connect to this server), then
+// starts again for something else, or cancels (closes the preview, disconnects). Only the latest call
+// counts: a superseded or cancelled answer changes nothing, whenever it arrives; unmount orphans what is
+// pending; the network answers in any order.
+//   statewalk check latest-on-call.kdl
+model "latest-on-call"
+actor "user" role="user"
+actor "net" role="network"
+
+machine "Hook" {
+    state "None" unborn=#true
+    state "Idle" initial=#true observe="mounted, nothing asked yet"
+    state "One" observe-as="Idle" description="the first call was made"
+    state "Two" observe-as="Idle" description="a second call superseded the first"
+    state "Unmounted" terminal=#true
+    field "shown" type="string" initial="none" observe="the call whose answer is shown"
+    field "loading" type="int" initial=0 observe="1 while the latest call is out"
+    field "failed" type="int" initial=0 observe="1 when the latest call failed"
+    field "lateUpdates" type="int" initial=0
+    field "stale" type="int" initial=0
+    instance "h1" initial="None"
+
+    action "mount" creates=#true {
+        move from="None" to="Idle"
+        roles "user"
+    }
+    action "start" description="the first call" {
+        move from="Idle" to="One" {
+            effect instance="r1" from="None" to="Pending"
+        }
+        roles "user"
+        set "loading" "1"
+        set "failed" "0"
+    }
+    action "restart" description="a call for something else" {
+        move from="One" to="Two" {
+            effect instance="r2" from="None" to="Pending"
+            effect instance="r1" from="Pending" to="Superseded"
+        }
+        roles "user"
+        set "loading" "1"
+        set "failed" "0"
+    }
+    action "cancel" description="the user closes or disconnects: nothing pending counts any more" {
+        move from="One" to="One"
+        move from="Two" to="Two"
+        roles "user"
+        effect machine="Request" from="Pending" to="Cancelled"
+        set "shown" "'none'"
+        set "loading" "0"
+        set "failed" "0"
+    }
+    action "unmount" {
+        move from="Idle" to="Unmounted"
+        move from="One" to="Unmounted"
+        move from="Two" to="Unmounted"
+        roles "user"
+        effect machine="Request" from="Pending" to="Orphaned"
+        effect machine="Request" from="Superseded" to="Orphaned"
+    }
+    invariant "no-late-updates" "lateUpdates == 0"
+    invariant "latest-wins" "stale == 0"
+}
+
+machine "Request" {
+    state "None" unborn=#true
+    state "Pending" initial=#true observe="out, and the latest"
+    state "Superseded" observe-as="Pending" description="out, but a later call replaced it"
+    state "Cancelled" observe-as="Pending" description="out, but the user cancelled"
+    state "Orphaned" observe-as="Pending" description="out, and its hook is gone"
+    state "Resolved" terminal=#true observe="answered"
+    state "Ignored" observe-as="Resolved" terminal=#true description="answered after it stopped mattering"
+    state "Rejected" terminal=#true observe="failed"
+    state "Dropped" observe-as="Rejected" terminal=#true description="failed after it stopped mattering"
+    instance "r1" initial="None"
+    instance "r2" initial="None"
+
+    action "resolve" environment=#true {
+        move from="Pending" to="Resolved" {
+            set "h1.shown" "$instance"
+            set "h1.loading" "0"
+            set "h1.failed" "0"
+        }
+        move from="Superseded" to="Ignored"
+        move from="Cancelled" to="Ignored"
+        move from="Orphaned" to="Ignored"
+        roles "network"
+    }
+    action "reject" environment=#true {
+        move from="Pending" to="Rejected" {
+            set "h1.loading" "0"
+            set "h1.failed" "1"
+        }
+        move from="Superseded" to="Dropped"
+        move from="Cancelled" to="Dropped"
+        move from="Orphaned" to="Dropped"
+        roles "network"
+    }
+}

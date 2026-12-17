@@ -4,6 +4,9 @@ import os from 'node:os';
 
 export default defineConfig({
   resolve: {
+    // The statewalk kit in tools/ sits outside this package, where pnpm has no node_modules: resolve its
+    // React, Testing Library and Vitest from this package, so the kit and the hooks share one React.
+    dedupe: ['react', 'react-dom', '@testing-library/react', '@testing-library/dom', 'vitest'],
     alias: {
       '@': path.resolve(__dirname, './src'),
     },
@@ -16,7 +19,9 @@ export default defineConfig({
       Math.max(1, Math.min(8, os.availableParallelism())),
     environment: 'jsdom',
     globals: true,
-    include: ['src/**/*.test.{ts,tsx}'],
+    // models/ holds the statewalk lifecycle models and their drivers (outside src, so the build's
+    // type check never sees the vendored kit in tools/).
+    include: ['src/**/*.test.{ts,tsx}', 'models/**/*.test.{ts,tsx}'],
     // Node 25+ defines its own global localStorage, which is undefined without
     // --localstorage-file. jsdom's window.localStorage is not copied over a global
     // that already exists, so every storage test saw undefined on Node 26.

@@ -1,0 +1,72 @@
+// A poll: mount starts check r1; the interval ticks; while a check is out a tick starts nothing (one
+// check at a time, so answers cannot arrive out of order); once it has answered, the next tick starts
+// r2. Unmount stops the clock and orphans the check out: its answer reaches nobody. Two checks bound it.
+//   statewalk check poll.kdl
+model "poll"
+actor "app" role="app"
+actor "net" role="network"
+actor "clock" role="time"
+
+machine "Hook" {
+    state "None" unborn=#true
+    state "Out1" initial=#true observe="polling; a check is out"
+    state "Idle1" observe-as="Waiting" description="the first check answered; waiting for the next tick"
+    state "Out2" observe-as="Out1" description="the second check is out"
+    state "Idle2" observe-as="Waiting" description="the second check answered"
+    state "Unmounted" terminal=#true
+    field "lateCalls" type="int" initial=0 observe="state updates and callbacks after unmount"
+    field "leaks" type="int" initial=0
+    instance "h1" initial="None"
+
+    action "mount" creates=#true {
+        move from="None" to="Out1"
+        roles "app"
+        effect instance="r1" from="None" to="Pending"
+    }
+    action "tick" environment=#true description="an interval passes" {
+        move from="Out1" to="Out1"
+        move from="Out2" to="Out2"
+        move from="Idle1" to="Out2" {
+            effect instance="r2" from="None" to="Pending"
+        }
+        roles "time"
+        clock to="interval"
+    }
+    action "unmount" {
+        move from="Out1" to="Unmounted"
+        move from="Idle1" to="Unmounted"
+        move from="Out2" to="Unmounted"
+        move from="Idle2" to="Unmounted"
+        roles "app"
+        effect machine="Request" from="Pending" to="Orphaned"
+    }
+    invariant "nothing-after-unmount" "lateCalls == 0"
+    invariant "no-leaks" "leaks == 0"
+}
+
+machine "Request" {
+    state "None" unborn=#true
+    state "Pending" initial=#true observe="the check is out"
+    state "Orphaned" observe-as="Pending" description="out, and its poller is gone"
+    state "Resolved" terminal=#true observe="answered"
+    state "Rejected" terminal=#true observe="failed"
+    instance "r1" initial="None"
+    instance "r2" initial="None"
+
+    action "resolve" environment=#true {
+        move from="Pending" to="Resolved" {
+            effect instance="h1" from="Out1" to="Idle1"
+            effect instance="h1" from="Out2" to="Idle2"
+        }
+        move from="Orphaned" to="Resolved"
+        roles "network"
+    }
+    action "reject" environment=#true {
+        move from="Pending" to="Rejected" {
+            effect instance="h1" from="Out1" to="Idle1"
+            effect instance="h1" from="Out2" to="Idle2"
+        }
+        move from="Orphaned" to="Rejected"
+        roles "network"
+    }
+}

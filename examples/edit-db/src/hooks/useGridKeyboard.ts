@@ -183,7 +183,13 @@ export function useGridKeyboard(containerRef: React.RefObject<HTMLElement | null
             }
         }
     });
-    useLayoutEffect(() => () => observer.current?.disconnect(), []);
+    // Forget the observed table too: a remount (StrictMode, Activity) finds the same table, and with
+    // `observed` still pointing at it the effect above never made a new observer.
+    useLayoutEffect(() => () => {
+        observer.current?.disconnect();
+        observer.current = null;
+        observed.current = null;
+    }, []);
 
     const focusCell = useCallback((cell: HTMLTableCellElement | null | undefined) => {
         cell?.focus();

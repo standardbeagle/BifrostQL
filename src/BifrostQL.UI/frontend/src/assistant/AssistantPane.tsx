@@ -41,7 +41,7 @@ export interface AssistantPaneProps {
 type Readiness = { state: "checking" } | { state: "ready"; health: Health } | { state: "no-key" } | { state: "no-tables"; problems: string[] } | { state: "unreachable"; error: string };
 
 /** What the server says about the chat for this profile: ready, or what it needs. */
-function useChatReadiness(serverProfile: string | null | undefined) {
+export function useChatReadiness(serverProfile: string | null | undefined) {
   const [readiness, setReadiness] = useState<Readiness>({ state: "checking" });
   const [token, setToken] = useState(0);
   const recheck = useCallback(() => setToken((value) => value + 1), []);

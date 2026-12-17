@@ -293,7 +293,7 @@ export function DashboardPane({ fetcher, store = dashboardStore, openDashboardId
 }
 
 /** The pane schema for a fetcher: null until `_dbSchema` answers, or its error. */
-function useDashboardSchema(fetcher: GraphQLFetcher): { schema: SchemaTable[] | null; schemaError: string | null } {
+export function useDashboardSchema(fetcher: GraphQLFetcher): { schema: SchemaTable[] | null; schemaError: string | null } {
   const [schema, setSchema] = useState<SchemaTable[] | null>(null);
   const [schemaError, setSchemaError] = useState<string | null>(null);
   useEffect(() => {
@@ -314,11 +314,17 @@ type DashboardFiltering = ReturnType<typeof useDashboardFilters>;
  * selections of tiles still on it, and the moves that change them. One home
  * for the Dashboards pane and an embedded dashboard (the Assistant's).
  */
-function useDashboardFilters(fetcher: GraphQLFetcher, definition: DashboardDefinition, setDefinition: (update: (current: DashboardDefinition) => DashboardDefinition) => void, schema: readonly SchemaTable[] | null, onDrill?: (table: string, filters: ChartDrillFilter[]) => void) {
+export function useDashboardFilters(fetcher: GraphQLFetcher, definition: DashboardDefinition, setDefinition: (update: (current: DashboardDefinition) => DashboardDefinition) => void, schema: readonly SchemaTable[] | null, onDrill?: (table: string, filters: ChartDrillFilter[]) => void) {
   // What clicks on visuals selected. Never saved: a dashboard opens with only its slicers' values.
   const [selections, setSelections] = useState<ActiveFilter[]>([]);
   const [orderByCount, setOrderByCount] = useState(false);
-  useEffect(() => { let live = true; void aggregateCapabilitiesFor(fetcher).then((value) => { if (live) setOrderByCount(value.orderBy); }); return () => { live = false; }; }, [fetcher]);
+  // A new fetcher's capabilities are not the old one's until it says so; a failed read leaves ordering off.
+  useEffect(() => {
+    let live = true;
+    setOrderByCount(false);
+    void aggregateCapabilitiesFor(fetcher).then((value) => { if (live) setOrderByCount(value.orderBy); }, () => {});
+    return () => { live = false; };
+  }, [fetcher]);
   const activeFilters = useMemo(() => {
     const ids = new Set(definition.tiles.map((tile) => tile.id));
     return [...definition.tiles.flatMap((tile) => slicerFilter(tile) ?? []), ...selections.filter((filter) => ids.has(filter.origin))];
@@ -446,7 +452,7 @@ function withContext<T extends { filter?: Record<string, unknown>; filterType?: 
  * whenever `run` changes. A change after the first run (a new filter context)
  * waits 150 ms, so a burst of slicer changes sends one query per tile.
  */
-function useTileRequest<T>(run: () => Promise<T>, refreshSeconds?: number): { value: T | null; error: string | null } {
+export function useTileRequest<T>(run: () => Promise<T>, refreshSeconds?: number): { value: T | null; error: string | null } {
   const [state, setState] = useState<{ value: T | null; error: string | null }>({ value: null, error: null });
   const reloadToken = useContext(DashboardReload);
   const schemaAnswered = useContext(DashboardSchemaAnswered);
@@ -454,10 +460,17 @@ function useTileRequest<T>(run: () => Promise<T>, refreshSeconds?: number): { va
   useEffect(() => {
     if (!schemaAnswered) return;
     let live = true;
+    // The latest request this effect run sent is the one shown: a slow refresh answering after a
+    // later one replaced newer data with older.
+    let sent = 0;
     // Promise.resolve().then(run): a request builder that throws synchronously
     // (an invalid table name, a chart with no dimension) becomes this tile's
     // error instead of escaping the effect and unmounting the whole app.
-    const request = () => { void Promise.resolve().then(run).then((value) => live && setState({ value, error: null })).catch((reason) => live && setState({ value: null, error: reason instanceof Error ? reason.message : String(reason) })); };
+    const request = () => {
+      const mine = ++sent;
+      const current = () => live && mine === sent;
+      void Promise.resolve().then(run).then((value) => current() && setState({ value, error: null })).catch((reason) => current() && setState({ value: null, error: reason instanceof Error ? reason.message : String(reason) }));
+    };
     const delay = ran.current ? window.setTimeout(request, 150) : (request(), undefined);
     ran.current = true;
     const timer = refreshSeconds ? window.setInterval(request, refreshSeconds * 1000) : undefined;

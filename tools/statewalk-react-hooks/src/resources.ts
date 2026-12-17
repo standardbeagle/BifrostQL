@@ -15,15 +15,24 @@ const KIT_DIR = (() => {
   }
 })();
 
-// Captured at load, before any scenario fakes timers: Vitest's fake timers fake setImmediate too.
-const realImmediate: (fn: () => void) => unknown =
-  (globalThis as any).setImmediate?.bind(globalThis) ?? ((fn: () => void) => Promise.resolve().then(fn));
-
 /** Decides whether a stack frame's file is the code under test. Default: not node_modules, not this kit. */
 export type OwnCode = (file: string) => boolean;
 
 export const defaultOwnCode: OwnCode = (file) => !file.includes('/node_modules/');
 
+const SELF = (() => {
+  try {
+    return fileURLToPath(import.meta.url);
+  } catch {
+    return '';
+  }
+})();
+
+/**
+ * The file that asked for the resource: the first frame past this tracker's own patches. A resource the
+ * kit itself creates (a deferred's abort listener on the hook's signal) is the kit's, never the hook's,
+ * even though the hook's call is further up the stack: that frame comes back as '' (not owned).
+ */
 function callerFile(): string {
   const stack = new Error().stack ?? '';
   for (const line of stack.split('\n').slice(1)) {
@@ -32,7 +41,8 @@ function callerFile(): string {
     let file = m[1];
     if (file.startsWith('file://')) file = fileURLToPath(file);
     if (file.startsWith('node:')) continue;
-    if (KIT_DIR && file.startsWith(KIT_DIR)) continue;
+    if (SELF && file === SELF) continue;
+    if (KIT_DIR && file.startsWith(KIT_DIR)) return '';
     return file;
   }
   return '';
@@ -66,21 +76,9 @@ export class ResourceTracker {
   private readonly listeners = new Map<EventTarget, Listener[]>();
   private readonly observers = new Set<{ live: boolean }>();
   private subscriptionCount = 0;
-  /** Zero-delay timers run as macrotasks so far: the session's drain stops once these stop firing. */
-  zeroDelayRuns = 0;
   private readonly undo: Array<() => void> = [];
 
-  /**
-   * @param own decides which source files are the code under test.
-   * @param zeroDelayAsMacrotask when it answers true (fake timers are on), a setTimeout with no delay runs
-   *   as the next macrotask instead of on the fake clock. @sinonjs/fake-timers schedules a zero-delay timer
-   *   created inside another timer's callback one millisecond ahead, so advancing by 0 never reaches it,
-   *   and TanStack Query notifies observers through exactly such timers. A browser runs it next.
-   */
-  constructor(
-    private readonly own: OwnCode = defaultOwnCode,
-    private readonly zeroDelayAsMacrotask: () => boolean = () => false,
-  ) {}
+  constructor(private readonly own: OwnCode = defaultOwnCode) {}
 
   private owned(): boolean {
     const file = callerFile();
@@ -147,21 +145,9 @@ export class ResourceTracker {
     const clearT = g.clearTimeout;
     const setI = g.setInterval;
     const clearI = g.clearInterval;
-    const immediate = realImmediate;
     this.replace(g, 'setTimeout', function (fn: unknown, ms?: number, ...rest: unknown[]) {
       if (typeof fn !== 'function') return setT(fn, ms, ...rest);
       const owned = self.owned();
-      if (!ms && self.zeroDelayAsMacrotask()) {
-        const handle = { zeroDelay: true, cancelled: false };
-        if (owned) timers.set(handle, 'timeout');
-        immediate(() => {
-          timers.delete(handle);
-          if (handle.cancelled) return;
-          self.zeroDelayRuns++;
-          (fn as Function)(...rest);
-        });
-        return handle;
-      }
       const id = setT(function (this: unknown, ...args: unknown[]) {
         timers.delete(id);
         return (fn as Function).apply(this, args);
@@ -171,10 +157,6 @@ export class ResourceTracker {
     });
     this.replace(g, 'clearTimeout', function (id: unknown) {
       timers.delete(id);
-      if (id && typeof id === 'object' && (id as { zeroDelay?: boolean }).zeroDelay) {
-        (id as { cancelled: boolean }).cancelled = true;
-        return;
-      }
       return clearT(id);
     });
     this.replace(g, 'setInterval', function (fn: unknown, ms?: number, ...rest: unknown[]) {

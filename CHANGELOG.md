@@ -74,7 +74,7 @@ Found by lifecycle models of the React hooks (statewalk, `packages/@bifrostql/*/
 - **`useBifrostSubscription` clears the previous stream's data when the subscription or its variables change.** The last value of the old stream stayed on screen until the new one sent something.
 - **`useBifrostTable` inline editing: a late async `validate` closes only the cell it was for.** A commit whose validation answered after the user had opened another cell closed that other cell; one answering after unmount now updates nothing.
 - **`useBifrostTable` all-pages export is aborted when the table unmounts.** The read ran on and downloaded a file after the user had left the table; `fetchAll` now gets the export's `AbortSignal`.
-- **`@bifrostql/app-shell` `useAppMetadata` follows the signed-in identity.** Inside a `SessionProvider` the overlay is keyed by the session's identity, so a sign-out or a switch of user fetches the new caller's overlay instead of serving the previous one's.
+- **`@bifrostql/app-shell` `useAppMetadata` follows the signed-in identity.** Inside a `SessionProvider` the overlay is keyed by the session's identity, so a sign-out or a switch of user fetches the new caller's overlay instead of serving the previous one's. Inside a `SessionProvider` the overlay is now requested once the session is known (reported as loading until then), one round trip after it rather than beside it.
 
 ## 0.4.55 — 2026-12-16 (CDC mail durability)
 

@@ -196,7 +196,8 @@ describe('PlanList', () => {
         screen.getByRole('button', { name: 'New plan' }),
       ).toBeInTheDocument(),
     );
-    expect(screen.getByText('Deactivate')).toBeInTheDocument();
+    // The row actions come with the rows, which can land after the header.
+    expect(await screen.findByText('Deactivate')).toBeInTheDocument();
     expect(screen.getByText('View')).toBeInTheDocument();
   });
 

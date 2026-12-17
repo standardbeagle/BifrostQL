@@ -344,10 +344,11 @@ describe('RecordPayment', () => {
     await waitFor(() =>
       expect(screen.getByTestId('record-payment-add')).toBeInTheDocument(),
     );
-    // Invoices are labelled by member name + amount, not raw ids.
+    // Invoices are labelled by member name + amount, not raw ids. The options
+    // arrive with their own read, so wait for them rather than the form.
     const invoiceSelect = screen.getByLabelText('invoice_id');
     expect(invoiceSelect.tagName).toBe('SELECT');
-    expect(invoiceSelect).toHaveTextContent('Grace Hopper');
+    await waitFor(() => expect(invoiceSelect).toHaveTextContent('Grace Hopper'));
 
     // Act
     await fillPayment(user);

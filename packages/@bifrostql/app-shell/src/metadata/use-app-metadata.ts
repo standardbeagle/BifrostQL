@@ -116,17 +116,19 @@ export function useAppMetadata(): UseAppMetadataResult {
   const session = useContext(SessionContext);
   const identity = session ? (session.identity?.id ?? null) : undefined;
 
+  const waitingForSession = session?.isLoading ?? false;
   const query = useQuery<AppMetadata>({
     queryKey: ['bifrost-app-metadata', endpoint, identity],
     queryFn: ({ signal }) =>
       fetchAppMetadata(endpoint, headers ?? {}, signal, getToken),
-    enabled: !session?.isLoading,
+    enabled: !waitingForSession,
   });
 
   return {
     data: query.data,
     entities: query.data?.entities ?? {},
-    isLoading: query.isLoading,
+    // Waiting for the session is loading too: a disabled query reports isLoading false.
+    isLoading: query.isLoading || waitingForSession,
     isError: query.isError,
     error: query.error,
     refetch: () => {

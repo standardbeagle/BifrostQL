@@ -12,6 +12,8 @@ import { setReact, type RouterHarness } from './routers.tsx';
 
 const realSetImmediate: (fn: () => void) => unknown =
   (globalThis as any).setImmediate?.bind(globalThis) ?? ((fn: () => void) => Promise.resolve().then(fn));
+
+// Captured at load, before any scenario fakes the timers.
 const realSetTimeout: (fn: () => void, ms: number) => unknown = globalThis.setTimeout.bind(globalThis);
 
 type ReactModule = typeof import('react');
@@ -111,7 +113,8 @@ export interface HookDriverSpec<P = any, R = any, S = any> {
   hook(props: P, ctx: { kit: Kit; setup: S }): R;
   /** Maps mount and rerender parameters to props. Default: rerender merges the args into the props. */
   props?(args: Record<string, unknown>, previous: P | undefined, ctx: { kit: Kit; setup: S }): P;
-  /** Providers the hook needs (a QueryClientProvider, a context). Built per mount. */
+  /** Providers the hook needs (a QueryClientProvider, a context). Built per mount. With a `router` they wrap the router, so every
+   *  element its route table renders, the hook's and any page beside it, is inside them. */
   wrapper?(ctx: { kit: Kit; setup: S }): ComponentType<{ children: ReactNode }>;
   /** A router harness (virtualRouter, memoryRouter): the hook renders inside it, and the built-in
    *  navigate, back and forward actions drive it. */
@@ -190,6 +193,8 @@ export class HookSession<P = any, R = any, S = any> {
   private error: unknown;
   private churn = 0;
   private stepCount = 0;
+  /** Calls of the hook: how a settle round sees that a render happened. */
+  private hookCalls = 0;
   private emitters = new Map<string, Emitter<any>>();
   private renderCounts = new Map<string, number>();
   private mountCounts = new Map<string, number>();
@@ -263,7 +268,7 @@ export class HookSession<P = any, R = any, S = any> {
     if (this.spec.fakeTimers !== false) {
       vi.useFakeTimers(typeof this.spec.fakeTimers === 'object' ? this.spec.fakeTimers : undefined);
     }
-    this.resources = new ResourceTracker(this.spec.ownCode, () => vi.isFakeTimers());
+    this.resources = new ResourceTracker(this.spec.ownCode);
     this.resources.install();
     this.kit = await this.makeKit();
     this.setup = this.spec.setup ? await this.spec.setup(this.kit) : (undefined as S);
@@ -363,21 +368,19 @@ export class HookSession<P = any, R = any, S = any> {
     };
   }
 
-  /**
-   * Lets promise chains, React's act queue and zero-delay timers settle: turns of the event loop until
-   * two in a row run no zero-delay timer (a data library's notify hop), at least three and at most 50.
-   */
+  /** Lets promise chains, React's act queue and zero-delay timers settle. */
   private async drain(): Promise<void> {
-    let quiet = 0;
-    for (let i = 0; i < 50 && (i < 3 || quiet < 2); i++) {
-      const before = this.resources?.zeroDelayRuns ?? 0;
+    for (let i = 0; i < 6; i++) {
       await new Promise<void>((r) => realSetImmediate(r));
-      // Zero-delay timers (TanStack Query notifies through one): advanced on fake timers, waited for on
-      // real ones, where setTimeout(0) is at least a millisecond and outlasts a setImmediate.
       if (vi.isFakeTimers()) vi.advanceTimersByTime(0);
-      else await new Promise<void>((r) => realSetTimeout(r, 0));
-      quiet = (this.resources?.zeroDelayRuns ?? 0) === before ? quiet + 1 : 0;
     }
+    // A zero-delay timer on real timers (TanStack Query tells its observers on one) fires after the immediates above.
+    if (!vi.isFakeTimers()) await new Promise<void>((r) => realSetTimeout(r, 0));
+  }
+
+  /** What a settle round compares: renders, requests started and timers due. */
+  private progress(): string {
+    return `${this.hookCalls}/${this.kit?.requests.all().length ?? 0}/${vi.isFakeTimers() ? vi.getTimerCount() : 0}`;
   }
 
   private async inAct<T>(fn: () => T | Promise<T>): Promise<T> {
@@ -386,14 +389,14 @@ export class HookSession<P = any, R = any, S = any> {
       out = await fn();
       await this.drain();
     });
-    // act() flushes the effects it queued as it exits, and those can start more work (a data library
-    // subscribes, then fetches): drain again in a fresh act until a whole round runs no zero-delay timer.
-    for (let round = 0; round < 10; round++) {
-      const before = this.resources?.zeroDelayRuns ?? 0;
+    // An update made inside act renders when act ends, and that render's effects can start more work: a read's answer renders,
+    // its effect starts a write. Keep going until two rounds in a row change nothing, so the step's consequences land in it.
+    for (let quiet = 0, round = 0; quiet < 2 && round < 20; round++) {
+      const before = this.progress();
       await act(async () => {
         await this.drain();
       });
-      if ((this.resources?.zeroDelayRuns ?? 0) === before) break;
+      quiet = this.progress() === before ? quiet + 1 : 0;
     }
     return out;
   }
@@ -420,8 +423,10 @@ export class HookSession<P = any, R = any, S = any> {
     }
     const Wrapper = ({ children }: { children: ReactNode }) => {
       let tree: ReactNode = R.createElement(Boundary, null, children);
-      if (Inner) tree = R.createElement(Inner, null, tree);
+      // The providers wrap the router, so a page its route table renders beside the hook has them too. A provider that needs the
+      // router's context belongs in the route table, around the hook.
       if (routerWrapper) tree = R.createElement(routerWrapper, null, tree);
+      if (Inner) tree = R.createElement(Inner, null, tree);
       if (strict) tree = R.createElement(R.StrictMode, null, tree);
       return tree as any;
     };
@@ -434,7 +439,10 @@ export class HookSession<P = any, R = any, S = any> {
     };
     this.props = props;
     await this.inAct(() => {
-      this.harness = renderHook((p: P) => this.spec.hook(p, { kit, setup }), { initialProps: props, wrapper: Wrapper }) as any;
+      this.harness = renderHook((p: P) => {
+        this.hookCalls++;
+        return this.spec.hook(p, { kit, setup });
+      }, { initialProps: props, wrapper: Wrapper }) as any;
     });
     if (this.phase !== 'Crashed') this.phase = 'Mounted';
     tracker().phase = 'mounted';
@@ -489,10 +497,10 @@ export class HookSession<P = any, R = any, S = any> {
           : this.spec.props
             ? this.spec.props(args, this.props, { kit, setup })
             : ({ ...(this.props as any), ...args } as P);
-        const before = tracker().effectRuns;
+        const before = tracker().keyedEffectRuns;
         this.props = props;
         await this.inAct(() => this.harness!.rerender(props));
-        if (same) this.churn += tracker().effectRuns - before;
+        if (same) this.churn += tracker().keyedEffectRuns - before;
         return { result: 'done' };
       }
       case 'unmount': {
@@ -602,7 +610,8 @@ export class HookSession<P = any, R = any, S = any> {
    *                       StrictMode remount that subscribed twice
    *   stale         the shown result is from a request older than one that has since resolved
    *   cleanupFaults a cleanup that ran twice for one effect run
-   *   churn         effect runs caused by re-rendering with equal props (unstable dependencies)
+   *   churn         runs of effects with a dependency array caused by re-rendering with equal props
+   *                 (unstable dependencies); an effect with no array runs every render by design
    *   renderErrors  1 when a render threw
    *
    * and the raw counts liveTimers, liveListeners, liveObservers, liveSubscriptions, inFlight,

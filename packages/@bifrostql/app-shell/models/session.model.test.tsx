@@ -41,6 +41,9 @@ export const sessionDriver = defineHookDriver<
 >({
   name: 'app-shell-session',
   hookMachine: 'App',
+  // Nothing here waits on time: run on the real clock, where the kit waits TanStack Query's
+  // zero-delay notify timers out.
+  fakeTimers: false,
   setup: (kit) => {
     const setup: Setup = { token: 'A', redirects: 0, signedOutAt: undefined };
     // The server: the token is the user; no token is a signed-out caller.

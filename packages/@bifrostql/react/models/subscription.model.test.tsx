@@ -5,12 +5,19 @@ import { createElement, type ReactNode } from 'react';
 import { vi } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { defineHookDriver, hookModel, type Kit } from '../../../../tools/statewalk-react-hooks/src/index.ts';
+import {
+  defineHookDriver,
+  hookModel,
+  type Kit,
+} from '../../../../tools/statewalk-react-hooks/src/index.ts';
 import { BifrostProvider } from '../src/components/bifrost-provider';
 import { useBifrostSubscription } from '../src/hooks/use-bifrost-subscription';
 
 vi.mock('react', async (importOriginal) =>
-  (await import('../../../../tools/statewalk-react-hooks/src/react-instrument.ts')).instrumentReact(await importOriginal()));
+  (
+    await import('../../../../tools/statewalk-react-hooks/src/react-instrument.ts')
+  ).instrumentReact(await importOriginal()),
+);
 
 const model = join(dirname(fileURLToPath(import.meta.url)), 'subscription.kdl');
 const RECONNECT_MS = 1000;
@@ -31,7 +38,10 @@ class FakeSocket {
   failed = false;
   closedByClient = false;
   closedStep = -1;
-  constructor(public readonly url: string, readonly step: number) {}
+  constructor(
+    public readonly url: string,
+    readonly step: number,
+  ) {}
   send() {}
   close() {
     this.closedByClient = true;
@@ -45,7 +55,9 @@ interface Setup {
 
 /** Sockets the hook opened and closed again in the same step (a StrictMode remount) get no number. */
 function socket(setup: Setup, instance: string): FakeSocket | undefined {
-  const live = setup.sockets.filter((s) => !(s.closedByClient && s.closedStep === s.step && !s.acked));
+  const live = setup.sockets.filter(
+    (s) => !(s.closedByClient && s.closedStep === s.step && !s.acked),
+  );
   return live[Number(instance.replace(/\D/g, '')) - 1];
 }
 
@@ -58,7 +70,11 @@ function socketState(s: FakeSocket | undefined): string {
 }
 
 hookModel(
-  defineHookDriver<{ topic: string }, ReturnType<typeof useBifrostSubscription<{ conn: string }>>, Setup>({
+  defineHookDriver<
+    { topic: string },
+    ReturnType<typeof useBifrostSubscription<{ conn: string }>>,
+    Setup
+  >({
     name: 'use-bifrost-subscription',
     setup: (kit: Kit) => {
       const setup: Setup = { sockets: [] };
@@ -72,14 +88,25 @@ hookModel(
           this.closedStep = kit.step;
         }
       }
-      kit.stub(globalThis as unknown as { WebSocket: unknown }, 'WebSocket', Socket);
+      kit.stub(
+        globalThis as unknown as { WebSocket: unknown },
+        'WebSocket',
+        Socket,
+      );
       return setup;
     },
-    wrapper: () => ({ children }: { children: ReactNode }) =>
-      createElement(BifrostProvider, { config: { endpoint: 'http://models.invalid/graphql' } }, children),
+    wrapper:
+      () =>
+      ({ children }: { children: ReactNode }) =>
+        createElement(
+          BifrostProvider,
+          { config: { endpoint: 'http://models.invalid/graphql' } },
+          children,
+        ),
     hook: ({ topic }) =>
       useBifrostSubscription<{ conn: string }>({
-        subscription: 'subscription Changes($topic: String) { changes(topic: $topic) { id } }',
+        subscription:
+          'subscription Changes($topic: String) { changes(topic: $topic) { id } }',
         variables: { topic },
         transport: 'websocket',
         reconnectBaseDelay: RECONNECT_MS,
@@ -97,7 +124,13 @@ hookModel(
       message: ({ setup, instance }) => {
         const s = socket(setup, instance);
         if (!s) return 'unsupported';
-        s.onmessage?.({ data: JSON.stringify({ type: 'next', id: '1', payload: { data: { conn: instance } } }) });
+        s.onmessage?.({
+          data: JSON.stringify({
+            type: 'next',
+            id: '1',
+            payload: { data: { conn: instance } },
+          }),
+        });
       },
       drop: ({ setup, instance }) => {
         const s = socket(setup, instance);
@@ -125,10 +158,14 @@ hookModel(
           shown: result?.data?.conn ?? 'none',
           connected: result?.connectionState === 'connected' ? 1 : 0,
           // A socket the hook left open is a leak like a timer is.
-          openSockets: setup.sockets.filter((s) => !s.closedByClient && !s.dropped && !s.failed).length,
+          openSockets: setup.sockets.filter(
+            (s) => !s.closedByClient && !s.dropped && !s.failed,
+          ).length,
         },
       }),
-      Conn: ({ setup, instance }) => ({ state: socketState(socket(setup, instance)) }),
+      Conn: ({ setup, instance }) => ({
+        state: socketState(socket(setup, instance)),
+      }),
     },
   }),
   { model },

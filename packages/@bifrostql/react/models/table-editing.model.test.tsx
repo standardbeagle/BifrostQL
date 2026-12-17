@@ -4,11 +4,18 @@
 import { vi } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { defineHookDriver, hookModel, type Kit } from '../../../../tools/statewalk-react-hooks/src/index.ts';
+import {
+  defineHookDriver,
+  hookModel,
+  type Kit,
+} from '../../../../tools/statewalk-react-hooks/src/index.ts';
 import { useTableEditing } from '../src/hooks/internal/use-table-editing';
 
 vi.mock('react', async (importOriginal) =>
-  (await import('../../../../tools/statewalk-react-hooks/src/react-instrument.ts')).instrumentReact(await importOriginal()));
+  (
+    await import('../../../../tools/statewalk-react-hooks/src/react-instrument.ts')
+  ).instrumentReact(await importOriginal()),
+);
 
 const here = dirname(fileURLToPath(import.meta.url));
 const rows = [
@@ -18,13 +25,24 @@ const rows = [
 const rowOf = (instance: string) => String(instance.replace(/\D/g, ''));
 
 function pendingValidation(kit: Kit, rowKey: string) {
-  return kit.requests.all().find((r) => r.label === 'validate' && r.status === 'pending' && String((r.args[1] as { id: number }).id) === rowKey);
+  return kit.requests
+    .all()
+    .find(
+      (r) =>
+        r.label === 'validate' &&
+        r.status === 'pending' &&
+        String((r.args[1] as { id: number }).id) === rowKey,
+    );
 }
 
 hookModel(
   defineHookDriver({
     name: 'use-table-editing',
-    setup: (kit) => ({ validate: kit.deferred<[unknown, Record<string, unknown>], string | null>('validate') }),
+    setup: (kit) => ({
+      validate: kit.deferred<[unknown, Record<string, unknown>], string | null>(
+        'validate',
+      ),
+    }),
     hook: (_props, { setup }) =>
       useTableEditing({
         columns: [{ field: 'name', header: 'Name', validate: setup.validate }],
@@ -58,7 +76,10 @@ hookModel(
     observe: {
       Hook: ({ phase }) => ({ state: phase }),
       Cell: ({ phase, result, instance }) => ({
-        state: phase === 'Mounted' && result?.editingCell?.rowKey === rowOf(instance) ? 'Editing' : 'Closed',
+        state:
+          phase === 'Mounted' && result?.editingCell?.rowKey === rowOf(instance)
+            ? 'Editing'
+            : 'Closed',
       }),
     },
   }),

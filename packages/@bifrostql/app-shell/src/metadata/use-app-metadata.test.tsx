@@ -154,9 +154,20 @@ describe('useAppMetadata', () => {
   it('fetches the overlay again when the signed-in identity changes', async () => {
     const fetchMock = createFetchMock(sampleMetadata);
     globalThis.fetch = fetchMock;
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     const session = (id: string | null): SessionState => ({
-      identity: id ? { id, provider: 'local' } : null,
+      identity: id
+        ? {
+            id,
+            provider: 'local',
+            orgIds: [],
+            roles: [],
+            permissions: [],
+            claims: {},
+          }
+        : null,
       permissions: [],
       isAuthenticated: id !== null,
       isLoading: false,
@@ -168,8 +179,12 @@ describe('useAppMetadata', () => {
     const { result, rerender } = renderHook(() => useAppMetadata(), {
       wrapper: ({ children }: { children: ReactNode }) => (
         <QueryClientProvider client={queryClient}>
-          <BifrostProvider config={{ endpoint: 'http://localhost:5000/graphql' }}>
-            <SessionContext.Provider value={session(signedIn)}>{children}</SessionContext.Provider>
+          <BifrostProvider
+            config={{ endpoint: 'http://localhost:5000/graphql' }}
+          >
+            <SessionContext.Provider value={session(signedIn)}>
+              {children}
+            </SessionContext.Provider>
           </BifrostProvider>
         </QueryClientProvider>
       ),

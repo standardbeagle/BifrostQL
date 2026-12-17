@@ -553,12 +553,17 @@ describe('useBifrostInfinite', () => {
   // Found by models/query-key.kdl: the key left out what buildVariables closes over, so a new filter
   // reused the old filter's pages and started no request.
   it('refetches when buildVariables asks for different variables', async () => {
-    const fetchMock = createFetchMock({ data: { users: [{ id: 1, name: 'Alice' }] } });
+    const fetchMock = createFetchMock({
+      data: { users: [{ id: 1, name: 'Alice' }] },
+    });
     globalThis.fetch = fetchMock;
 
     const { result, rerender } = renderHook(
       ({ filter }: { filter: string }) =>
-        useBifrostInfinite<{ users: Array<{ id: number; name: string }> }, number>(
+        useBifrostInfinite<
+          { users: Array<{ id: number; name: string }> },
+          number
+        >(
           'query ($filter: String, $offset: Int) { users(filter: $filter, offset: $offset) { id name } }',
           (offset) => ({ filter, offset }),
           { initialPageParam: 0, getNextPageParam: () => undefined },

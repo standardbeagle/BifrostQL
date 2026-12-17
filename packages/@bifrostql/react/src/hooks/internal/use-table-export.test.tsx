@@ -10,6 +10,7 @@ vi.mock('../../utils/table-export', async (importOriginal) => ({
 }));
 
 import { useTableExport } from './use-table-export';
+import type { FetchAllResult } from '../use-bifrost-table.types';
 
 // Found by models/table-export.kdl: an all-pages export read every page with no signal, so a table that
 // unmounted mid-read still downloaded a file afterwards.
@@ -17,10 +18,10 @@ describe('useTableExport all-pages export', () => {
   it('aborts the page read when the table unmounts, and downloads nothing', async () => {
     downloads.count = 0;
     let signal: AbortSignal | undefined;
-    let answer!: (v: { rows: Record<string, unknown>[]; truncated: boolean }) => void;
+    let answer!: (v: FetchAllResult) => void;
     const fetchAll = vi.fn((s?: AbortSignal) => {
       signal = s;
-      return new Promise<{ rows: Record<string, unknown>[]; truncated: boolean }>((resolve) => (answer = resolve));
+      return new Promise<FetchAllResult>((resolve) => (answer = resolve));
     });
     const { result, unmount } = renderHook(() =>
       useTableExport({
@@ -36,14 +37,18 @@ describe('useTableExport all-pages export', () => {
     const done = result.current.exportCsv(true).catch(() => 'aborted');
     unmount();
     expect(signal?.aborted).toBe(true);
-    answer({ rows: [{ id: 1 }, { id: 2 }], truncated: false });
+    answer({ rows: [{ id: 1 }, { id: 2 }], truncated: false, total: 2 });
     await done;
     expect(downloads.count).toBe(0);
   });
 
   it('an all-pages export on a mounted table downloads once', async () => {
     downloads.count = 0;
-    const fetchAll = vi.fn(async () => ({ rows: [{ id: 1 }], truncated: false }));
+    const fetchAll = vi.fn(async (): Promise<FetchAllResult> => ({
+      rows: [{ id: 1 }],
+      truncated: false,
+      total: 1,
+    }));
     const { result } = renderHook(() =>
       useTableExport({
         columnOrder: ['id'],

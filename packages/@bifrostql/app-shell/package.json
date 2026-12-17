@@ -29,6 +29,7 @@
     "format:fix": "prettier --write .",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:models": "HOOK_MODELS=1 vitest run models",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "typecheck": "tsrs --noEmit",

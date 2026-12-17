@@ -4,11 +4,17 @@
 import { vi } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { defineHookDriver, hookModel } from '../../../../tools/statewalk-react-hooks/src/index.ts';
+import {
+  defineHookDriver,
+  hookModel,
+} from '../../../../tools/statewalk-react-hooks/src/index.ts';
 import { useTableExport } from '../src/hooks/internal/use-table-export';
 
 vi.mock('react', async (importOriginal) =>
-  (await import('../../../../tools/statewalk-react-hooks/src/react-instrument.ts')).instrumentReact(await importOriginal()));
+  (
+    await import('../../../../tools/statewalk-react-hooks/src/react-instrument.ts')
+  ).instrumentReact(await importOriginal()),
+);
 
 // A download is a file the user sees appear; count them instead of touching the DOM.
 const downloads = vi.hoisted(() => ({ count: 0 }));
@@ -28,7 +34,10 @@ hookModel(
     setup: (kit) => {
       downloads.count = 0;
       return {
-        fetchAll: kit.deferred<[AbortSignal?], { rows: Record<string, unknown>[]; truncated: boolean }>('fetchAll', {
+        fetchAll: kit.deferred<
+          [AbortSignal?],
+          { rows: Record<string, unknown>[]; truncated: boolean }
+        >('fetchAll', {
           signal: (args) => args[0] as AbortSignal | undefined,
           respond: () => ({ rows: [{ id: 1 }, { id: 2 }], truncated: false }),
         }),
@@ -51,7 +60,10 @@ hookModel(
       },
     },
     observe: {
-      Hook: ({ phase }) => ({ state: phase === 'Mounted' ? 'Idle' : phase, fields: { downloads: downloads.count } }),
+      Hook: ({ phase }) => ({
+        state: phase === 'Mounted' ? 'Idle' : phase,
+        fields: { downloads: downloads.count },
+      }),
     },
   }),
   { model },

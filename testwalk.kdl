@@ -17,11 +17,11 @@ tier "models" {
 }
 
 tier "react-hook-models" {
-  run "pnpm" "--dir" "packages/@bifrostql/react" "exec" "vitest" "run" "models" "--passWithNoTests" "--reporter=junit" "--outputFile={reports}/react-hook-models.xml"
+  run "pnpm" "--dir" "packages/@bifrostql/react" "run" "test:models" "--passWithNoTests" "--reporter=junit" "--outputFile={reports}/react-hook-models.xml"
   reports "junit"
 }
 
 tier "app-shell-hook-models" {
-  run "pnpm" "--dir" "packages/@bifrostql/app-shell" "exec" "vitest" "run" "models" "--passWithNoTests" "--reporter=junit" "--outputFile={reports}/app-shell-hook-models.xml"
+  run "pnpm" "--dir" "packages/@bifrostql/app-shell" "run" "test:models" "--passWithNoTests" "--reporter=junit" "--outputFile={reports}/app-shell-hook-models.xml"
   reports "junit"
 }

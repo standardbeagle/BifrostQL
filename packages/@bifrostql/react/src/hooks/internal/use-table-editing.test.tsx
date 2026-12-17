@@ -379,7 +379,9 @@ describe('useTableEditing edits made while a save is in flight', () => {
 describe('useTableEditing commit with async validation', () => {
   it('a validation that answers late closes only the cell it was for', async () => {
     let answer!: (error: string | null) => void;
-    const validate = vi.fn(() => new Promise<string | null>((resolve) => (answer = resolve)));
+    const validate = vi.fn(
+      () => new Promise<string | null>((resolve) => (answer = resolve)),
+    );
     const { result } = renderHook(() =>
       useTableEditing({
         columns: [{ field: 'name', header: 'Name', validate }],

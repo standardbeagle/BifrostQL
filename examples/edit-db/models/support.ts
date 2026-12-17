@@ -1,0 +1,51 @@
+// Fakes the hook models need that jsdom lacks. A fake's live instances are its own count, which the
+// drivers add to the kit's `leaks`.
+import type { Kit } from '../../../tools/statewalk-react-hooks/src/index.ts';
+
+/** A ResizeObserver the scenario fires. `live()` counts instances still observing something. */
+export function installResizeObserver(kit: Kit) {
+  const all = new Set<{ targets: number; callback: () => void }>();
+  class FakeResizeObserver {
+    private readonly entry: { targets: number; callback: () => void };
+    constructor(callback: () => void) {
+      this.entry = { targets: 0, callback };
+      all.add(this.entry);
+    }
+    observe() {
+      this.entry.targets++;
+    }
+    unobserve() {
+      this.entry.targets = Math.max(0, this.entry.targets - 1);
+    }
+    disconnect() {
+      this.entry.targets = 0;
+    }
+  }
+  kit.stub(globalThis as any, 'ResizeObserver', FakeResizeObserver);
+  return {
+    live: () => [...all].filter((e) => e.targets > 0).length,
+    fire: () => {
+      for (const e of all) if (e.targets > 0) e.callback();
+    },
+  };
+}
+
+/** requestAnimationFrame on the fake clock, when jsdom has none: a frame is a 16 ms timer. */
+export function installAnimationFrames(kit: Kit) {
+  if (typeof globalThis.requestAnimationFrame === 'function') return;
+  kit.stub(globalThis as any, 'requestAnimationFrame', (fn: FrameRequestCallback) => setTimeout(() => fn(performance.now()), 16) as unknown as number);
+  kit.stub(globalThis as any, 'cancelAnimationFrame', (id: number) => clearTimeout(id as unknown as ReturnType<typeof setTimeout>));
+}
+
+/** An element attached to the document. Call `freshDocument()` first in each scenario's setup. */
+export function element<K extends keyof HTMLElementTagNameMap>(tag: K, html = ''): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  el.innerHTML = html;
+  document.body.appendChild(el);
+  return el;
+}
+
+/** Empties the document between scenarios. */
+export function freshDocument(): void {
+  document.body.innerHTML = '';
+}

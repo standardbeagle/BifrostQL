@@ -45,7 +45,9 @@ export default defineConfig({
   },
   plugins: [react(), watchWorkspaceLib(editDbDist)],
   resolve: {
-    dedupe: ['react', 'react-dom', '@tanstack/react-query'],
+    // The statewalk kit in tools/ (the hook models) sits outside this package, where pnpm has no
+    // node_modules: resolve its Testing Library and Vitest from here too, with the same React.
+    dedupe: ['react', 'react-dom', '@tanstack/react-query', '@testing-library/react', '@testing-library/dom', 'vitest'],
   },
   optimizeDeps: {
     // Don't pre-bundle the workspace library so vite serves the actual

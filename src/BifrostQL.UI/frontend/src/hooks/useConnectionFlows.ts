@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ConnectionInfo,
   ConnectionState,
@@ -172,12 +172,21 @@ export function useConnectionFlows({ restored, enterEditor, onRestoreFailed }: U
   const [launchProgress, setLaunchProgress] = useState('');
   const [vaultServers, setVaultServers] = useState<VaultServer[]>([]);
 
+  // Each connect is an attempt. A later connect, Disconnect and unmount end the earlier ones, whose
+  // answers then change nothing: a connect answering after Disconnect re-entered the editor, and the
+  // older of two connects answering last won.
+  const attempt = useRef(0);
+  useEffect(() => () => { attempt.current++; }, []);
+
   // Load vault servers on mount
   useEffect(() => {
+    let live = true;
     fetchVaultServers().then(({ servers, error }) => {
+      if (!live) return;
       setVaultServers(servers);
       if (error) setErrorMessage(error);
     });
+    return () => { live = false; };
   }, []);
 
   // Restore backend connection if we have a saved session (survives page reloads).
@@ -278,6 +287,8 @@ export function useConnectionFlows({ restored, enterEditor, onRestoreFailed }: U
 
   const handleConnect = useCallback(async (request: ConnectionRequest) => {
     const resolvedProvider = request.provider ?? selectedProvider ?? 'sqlserver';
+    const mine = ++attempt.current;
+    const current = () => mine === attempt.current;
     try {
       setConnectionState('connecting');
       setErrorMessage(null);
@@ -287,6 +298,7 @@ export function useConnectionFlows({ restored, enterEditor, onRestoreFailed }: U
         // Binds the file on the server: a test alone left the server serving
         // the previous database while the header named this one.
         const bound = await connectSqliteFile(sqliteTarget);
+        if (!current()) return;
 
         const info: ConnectionInfo = {
           id: Date.now().toString(),
@@ -324,7 +336,9 @@ export function useConnectionFlows({ restored, enterEditor, onRestoreFailed }: U
       const promptResult = request.requiresCredential === false
         ? await saveVaultEntry(bridgeInfo)
         : await requestCredential(bridgeInfo);
+      if (!current()) return;
       const info = await activateSavedVaultEntry(promptResult.name, request.name, resolvedProvider);
+      if (!current()) return;
 
       setConnectionInfo(info);
       saveSession(info);
@@ -332,6 +346,7 @@ export function useConnectionFlows({ restored, enterEditor, onRestoreFailed }: U
       enterEditor();
       setConnectionState('connected');
     } catch (err) {
+      if (!current()) return;
       if (err instanceof CredentialCancelledError) {
         // User dismissed the credential prompt — return to idle without
         // surfacing an error. The inline form state is still intact so
@@ -345,10 +360,13 @@ export function useConnectionFlows({ restored, enterEditor, onRestoreFailed }: U
   }, [activateSavedVaultEntry, selectedProvider, enterEditor]);
 
   const handleConnectVaultServer = useCallback(async (name: string) => {
+    const mine = ++attempt.current;
+    const current = () => mine === attempt.current;
     try {
       setConnectionState('connecting');
       setErrorMessage(null);
       const result = await connectVaultServer(name);
+      if (!current()) return;
       if (!result.success) {
         throw new Error(result.error || 'Failed to connect');
       }
@@ -369,6 +387,7 @@ export function useConnectionFlows({ restored, enterEditor, onRestoreFailed }: U
       enterEditor();
       setConnectionState('connected');
     } catch (err) {
+      if (!current()) return;
       setConnectionState('error');
       const message = toUserFacingError(err, 'Connection failed');
       setErrorMessage(message);
@@ -398,18 +417,25 @@ export function useConnectionFlows({ restored, enterEditor, onRestoreFailed }: U
     // BifrostQL is already pointed at the new file. SQLite connection strings
     // carry no credentials so this side-band bind does not re-introduce the
     // password-over-HTTP issue that prompted deleting /api/connection/set.
+    const mine = ++attempt.current;
+    const current = () => mine === attempt.current;
     const activateSqliteConnection = (info: ConnectionInfo) => {
+      if (!current()) return;
       setConnectionInfo(info);
       saveSession(info);
       // Prepend: the just-created database is the most recent one, and
       // appending put it past the cap so the trim discarded exactly the entry
-      // the user had asked for whenever the list was already full.
-      const updated = [
-        info,
-        ...recentConnections.filter((c) => c.connectionString !== info.connectionString),
-      ].slice(0, MAX_RECENT_CONNECTIONS);
-      setRecentConnections(updated);
-      saveRecentConnections(updated);
+      // the user had asked for whenever the list was already full. Read the
+      // list as it is now: a launch takes a while, and the list it started
+      // with may have changed since.
+      setRecentConnections((recent) => {
+        const updated = [
+          info,
+          ...recent.filter((c) => c.connectionString !== info.connectionString),
+        ].slice(0, MAX_RECENT_CONNECTIONS);
+        saveRecentConnections(updated);
+        return updated;
+      });
 
       enterEditor();
       setConnectionState('connected');
@@ -462,13 +488,16 @@ export function useConnectionFlows({ restored, enterEditor, onRestoreFailed }: U
         });
       }
     } catch (err) {
+      if (!current()) return;
       setConnectionState('error');
       setErrorMessage(toUserFacingError(err, 'Failed to create quickstart database'));
     } finally {
-      setIsLaunching(false);
-      setLaunchProgress('');
+      if (current()) {
+        setIsLaunching(false);
+        setLaunchProgress('');
+      }
     }
-  }, [recentConnections, enterEditor]);
+  }, [enterEditor]);
 
   /**
    * Drop a single recent connection. The hook owns both the list state and the
@@ -491,6 +520,7 @@ export function useConnectionFlows({ restored, enterEditor, onRestoreFailed }: U
   }, []);
 
   const handleDisconnect = useCallback(() => {
+    attempt.current++;
     fetch('/api/ssh/disconnect', { method: 'POST' }).catch(() => {});
     setConnectionInfo(null);
     saveSession(null);

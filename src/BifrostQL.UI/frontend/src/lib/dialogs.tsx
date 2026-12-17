@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useCallback, useRef, useState, type ReactNode } from 'react';
 import { ConfirmDialog, PromptDialog } from '@standardbeagle/edit-db';
 
 export interface ConfirmOptions {
@@ -44,6 +44,13 @@ export function useDialogs(): {
     setPending(next);
   }, []);
   const settle = useCallback(() => { current.current = null; setPending(null); }, []);
+  // A dialog open when its host unmounts answers as cancelled: its caller's await otherwise never ended.
+  useEffect(() => () => {
+    const open = current.current;
+    current.current = null;
+    if (open?.kind === 'confirm') open.resolve(false);
+    else if (open) open.resolve(null);
+  }, []);
   const confirm = useCallback((options: ConfirmOptions) => new Promise<boolean>((resolve) => open({ kind: 'confirm', options, resolve })), [open]);
   const prompt = useCallback((options: PromptOptions) => new Promise<string | null>((resolve) => open({ kind: 'prompt', options, resolve })), [open]);
 

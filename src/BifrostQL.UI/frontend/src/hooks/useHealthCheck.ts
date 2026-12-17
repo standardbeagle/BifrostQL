@@ -38,9 +38,18 @@ export function useHealthCheck(
   useEffect(() => {
     let failCount = 0;
     let unboundCount = 0;
+    // One check at a time, and none answers after unmount: a slow check overlapped the next, their
+    // answers landed out of order (an older failure counted after a newer success), and a check out at
+    // unmount still raised the banner or handed control to the connect flow.
+    let stopped = false;
+    let inFlight = false;
     const check = () => {
+      if (inFlight) return;
+      inFlight = true;
       fetchHealth()
         .then((health) => {
+          inFlight = false;
+          if (stopped) return;
           if (failCount > 0) {
             // Backend came back — clear the error banner. The editor is left
             // mounted; it re-fetches naturally as queries are retried.
@@ -60,6 +69,8 @@ export function useHealthCheck(
           }
         })
         .catch(() => {
+          inFlight = false;
+          if (stopped) return;
           failCount++;
           unboundCount = 0;
           if (failCount >= 2) {
@@ -70,7 +81,10 @@ export function useHealthCheck(
     };
     check();
     const id = setInterval(check, 5000);
-    return () => clearInterval(id);
+    return () => {
+      stopped = true;
+      clearInterval(id);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 }

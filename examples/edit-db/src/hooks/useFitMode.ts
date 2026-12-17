@@ -50,15 +50,16 @@ export function useFitMode(
             lastFitSize.current = size;
             onPageSizeChange(size);
         };
-        const raf = requestAnimationFrame(apply);
+        let frame = requestAnimationFrame(apply);
         let debounce: ReturnType<typeof setTimeout> | null = null;
         const ro = new ResizeObserver(() => {
             if (debounce) clearTimeout(debounce);
-            debounce = setTimeout(() => requestAnimationFrame(apply), 200);
+            // The frame a debounced resize asks for is cancelled at cleanup too: it ran after unmount.
+            debounce = setTimeout(() => { frame = requestAnimationFrame(apply); }, 200);
         });
         ro.observe(el);
         return () => {
-            cancelAnimationFrame(raf);
+            cancelAnimationFrame(frame);
             if (debounce) clearTimeout(debounce);
             ro.disconnect();
         };

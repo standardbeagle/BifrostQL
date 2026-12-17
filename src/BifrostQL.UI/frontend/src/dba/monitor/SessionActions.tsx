@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode } from 'react';
+import { useCallback, useState, type ReactNode, useEffect, useRef } from 'react';
 import { bridgeErrorText } from '../../lib/native-bridge';
 import { dbaSessionPreview } from '../dba-bridge';
 import { DdlPreviewDialog } from '../ddl/DdlPreviewDialog';
@@ -29,16 +29,26 @@ export function useSessionActions(engine: string): { api: SessionActionsApi | nu
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
 
+  // Only the latest call's answer counts: an earlier preview answering last opened the dialog on the
+  // session asked about before (an "End session" for the wrong one) and cleared busy too soon.
+  const latest = useRef(0);
+  useEffect(() => () => { latest.current++; }, []);
   const request = useCallback((action: DbaSessionAction, sessionId: number) => {
+    const call = ++latest.current;
     setBusy(`${action}:${sessionId}`);
     setMessage(null);
     dbaSessionPreview(action, sessionId).then(
       (section) => {
+        if (call !== latest.current) return;
         setBusy(null);
         if (section.data) setPreview({ response: section.data, action, id: sessionId });
         else setMessage({ text: section.unavailable?.sentence ?? 'The session could not be previewed.', error: true });
       },
-      (err: unknown) => { setBusy(null); setMessage({ text: bridgeErrorText(err), error: true }); },
+      (err: unknown) => {
+        if (call !== latest.current) return;
+        setBusy(null);
+        setMessage({ text: bridgeErrorText(err), error: true });
+      },
     );
   }, []);
 

@@ -4,9 +4,11 @@
 import { vi } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { defineHookDriver, hookModel, type Kit } from '../../../../tools/statewalk-react-hooks/src/index.ts';
+import { defineHookDriver, type Kit } from '../../../../tools/statewalk-react-hooks/src/index.ts';
 import { useHealthCheck } from '../src/hooks/useHealthCheck';
 import { usePolling } from '../src/dba/usePolling';
+
+import { modelTest } from './support';
 
 vi.mock('react', async (importOriginal) =>
   (await import('../../../../tools/statewalk-react-hooks/src/react-instrument.ts')).instrumentReact(await importOriginal()));
@@ -23,7 +25,7 @@ function observe(kit: Kit, phase: string, lateCalls: number) {
   return { state: out ? 'Out1' : 'Waiting', fields: { lateCalls } };
 }
 
-hookModel(
+modelTest(
   defineHookDriver({
     name: 'use-health-check',
     clock: { interval: 5000 },
@@ -39,7 +41,7 @@ hookModel(
   { model, name: 'useHealthCheck checks one at a time and stops at unmount' },
 );
 
-hookModel(
+modelTest(
   defineHookDriver({
     name: 'use-polling',
     // After a failure usePolling backs off; a tick as long as its longest backoff always reaches the next check.

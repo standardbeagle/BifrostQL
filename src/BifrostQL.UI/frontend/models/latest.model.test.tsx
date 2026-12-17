@@ -5,7 +5,7 @@ import { vi } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { expect } from 'vitest';
-import { defineHookDriver, hookModel, type Kit, type StatewalkRun } from '../../../../tools/statewalk-react-hooks/src/index.ts';
+import { defineHookDriver, type Kit, type StatewalkRun } from '../../../../tools/statewalk-react-hooks/src/index.ts';
 
 /**
  * A hook that guards with a live flag but does not abort starts a second request under StrictMode (the
@@ -26,6 +26,8 @@ import { useConnectionFlows } from '../src/hooks/useConnectionFlows';
 import { SCHEMA_RELOADED_EVENT } from '../src/lib/schema-reload';
 import { useDbaRequest } from '../src/dba/useDbaRequest';
 import { useBuilderSchema } from '../src/dba/datatools/TablePicker';
+
+import { modelTest } from './support';
 
 vi.mock('react', async (importOriginal) =>
   (await import('../../../../tools/statewalk-react-hooks/src/react-instrument.ts')).instrumentReact(await importOriginal()));
@@ -51,7 +53,7 @@ const onCall = join(here, 'latest-on-call.kdl');
 const shownOf = (n: number | null | undefined) => (n ? `r${n}` : 'none');
 
 // useModelTables reads the loaded model's tables once, and again after a schema reload.
-hookModel(
+modelTest(
   defineHookDriver({
     name: 'use-model-tables',
     setup: (kit: Kit) => {
@@ -73,7 +75,7 @@ hookModel(
 );
 
 // useLoad runs a card's load, and again when the load changes.
-hookModel(
+modelTest(
   defineHookDriver<{ load: () => Promise<{ request: number }> }>({
     name: 'use-load',
     setup: (kit: Kit) => ({ load: kit.deferred<[], { request: number }>('load') }),
@@ -89,7 +91,7 @@ hookModel(
 );
 
 // useDashboardSchema reads the pane schema for a fetcher, and again for a new one.
-hookModel(
+modelTest(
   defineHookDriver<{ fetcher: { query: () => Promise<unknown> } }>({
     name: 'use-dashboard-schema',
     setup: (kit: Kit) => ({ query: kit.deferred('schema', { respond: (r) => ({ _dbSchema: [{ request: r.n }] }) }) }),
@@ -104,7 +106,7 @@ hookModel(
 );
 
 // useSessionActions previews a session action before applying it.
-hookModel(
+modelTest(
   defineHookDriver({
     name: 'use-session-actions',
     setup: (kit: Kit) => {
@@ -132,7 +134,7 @@ hookModel(
 );
 
 // useConnectionFlows connects to a saved server; Disconnect drops it.
-hookModel(
+modelTest(
   defineHookDriver({
     name: 'use-connection-flows',
     setup: (kit: Kit) => {
@@ -164,7 +166,7 @@ hookModel(
 );
 
 // useDbaRequest runs a host request per deps version, aborting the one it replaces.
-hookModel(
+modelTest(
   defineHookDriver<{ n: number }>({
     name: 'use-dba-request',
     setup: (kit: Kit) => ({ run: kit.deferred<[AbortSignal], { request: number }>('dba', { signal: (a) => a[0] as AbortSignal }) }),
@@ -179,7 +181,7 @@ hookModel(
 );
 
 // useBuilderSchema reads the model's tables on mount and after each schema reload.
-hookModel(
+modelTest(
   defineHookDriver({
     name: 'use-builder-schema',
     setup: (kit: Kit) => {

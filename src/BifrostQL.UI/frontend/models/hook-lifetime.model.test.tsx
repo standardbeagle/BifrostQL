@@ -4,8 +4,8 @@
 import { vi } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { defineHookDriver, hookModel, type Kit } from '../../../../tools/statewalk-react-hooks/src/index.ts';
-import { element, freshDocument } from './support';
+import { defineHookDriver, type Kit } from '../../../../tools/statewalk-react-hooks/src/index.ts';
+import { element, freshDocument, modelTest } from './support';
 import { useLongUnfocused } from '../src/dba/monitor/MonitorView';
 import { useSchemaGeneration, useSchemaReloaded, useSchemaScopedFetcher, SCHEMA_RELOADED_EVENT } from '../src/lib/schema-reload';
 import { useResolvedTheme, useThemePreference } from '../src/hooks/useTheme';
@@ -64,7 +64,7 @@ function lifetime<S>(name: string, opts: {
     },
   });
 }
-const run = (spec: ReturnType<typeof lifetime>, name: string) => hookModel(spec, { model, name });
+const run = (spec: ReturnType<typeof lifetime>, name: string) => modelTest(spec, { model, name });
 
 run(lifetime('use-long-unfocused', {
   hook: () => useLongUnfocused(),

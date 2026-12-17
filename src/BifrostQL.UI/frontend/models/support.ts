@@ -49,3 +49,18 @@ export function element<K extends keyof HTMLElementTagNameMap>(tag: K, html = ''
 export function freshDocument(): void {
   document.body.innerHTML = '';
 }
+
+import { spawnSync } from 'node:child_process';
+import { test } from 'vitest';
+import { hookModel } from '../../../../tools/statewalk-react-hooks/src/index.ts';
+
+/** statewalk runs the models; where it is not installed (a CI image without it) they are skipped by
+ *  name, never passed. */
+export const statewalkAvailable = (() => {
+  const cmd = process.env.STATEWALK ?? 'statewalk';
+  return spawnSync(cmd, ['--version'], { shell: true, stdio: 'ignore' }).status === 0;
+})();
+
+export const modelTest: typeof hookModel = statewalkAvailable
+  ? hookModel
+  : (_spec, opts) => test.skip(`${opts.name ?? opts.model} (statewalk is not installed: model not run)`, () => {});

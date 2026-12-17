@@ -4,8 +4,8 @@ import { createRef, useRef } from 'react';
 import { vi } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { defineHookDriver, hookModel, type Kit } from '../../../tools/statewalk-react-hooks/src/index.ts';
-import { element, freshDocument, installAnimationFrames, installResizeObserver } from './support';
+import { defineHookDriver, type Kit } from '../../../tools/statewalk-react-hooks/src/index.ts';
+import { element, freshDocument, installAnimationFrames, installResizeObserver, modelTest } from './support';
 import { useGridKeyboard } from '../src/hooks/useGridKeyboard';
 import { useFitMode } from '../src/hooks/useFitMode';
 import { useRowHoverActions } from '../src/hooks/useRowHoverActions';
@@ -65,7 +65,7 @@ function lifetime<S>(name: string, opts: {
   });
 }
 
-const run = (spec: ReturnType<typeof lifetime>, name: string) => hookModel(spec, { model, name });
+const run = (spec: ReturnType<typeof lifetime>, name: string) => modelTest(spec, { model, name });
 
 // useGridKeyboard keeps one tab stop by watching the grid's rows with a MutationObserver.
 run(

@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import {
   rowsToCsv,
   rowsToJson,
@@ -49,6 +49,17 @@ export function useTableExport({
     return { fields: orderedVisible, headers };
   }, [columnOrder, visibleColumns, columns]);
 
+  // Every all-pages read this table started, aborted when the table unmounts: a download nobody waited
+  // for must not appear after the table is gone.
+  const reads = useRef(new Set<AbortController>());
+  useEffect(() => {
+    const live = reads.current;
+    return () => {
+      for (const controller of live) controller.abort();
+      live.clear();
+    };
+  }, []);
+
   // The loaded page, or every row of the query when `allPages` is asked
   // for. Writing the page happens synchronously in the caller's event (a
   // download must start inside the click); every page waits for the read.
@@ -64,10 +75,17 @@ export function useTableExport({
           truncated: false,
         }));
       }
-      return fetchAll().then(async ({ rows, truncated }) => {
-        await write(rows);
-        return { rows: rows.length, truncated };
-      });
+      const controller = new AbortController();
+      reads.current.add(controller);
+      return fetchAll(controller.signal)
+        .then(async ({ rows, truncated }) => {
+          if (controller.signal.aborted) {
+            throw new DOMException('The export was aborted.', 'AbortError');
+          }
+          await write(rows);
+          return { rows: rows.length, truncated };
+        })
+        .finally(() => reads.current.delete(controller));
     },
     [data, fetchAll],
   );

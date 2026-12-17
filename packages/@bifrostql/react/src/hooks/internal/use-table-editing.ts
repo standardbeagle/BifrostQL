@@ -130,6 +130,15 @@ export function useTableEditing<T = Record<string, unknown>>({
     onSaveErrorRef.current = onSaveError;
   });
 
+  // A commit awaits its validation; one that answers after the table unmounted settles nothing.
+  const mountedRef = useRef(true);
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   /**
    * Record a write failure against the row and hand it to the caller. The
    * row's dirty changes are deliberately preserved so the edit can be retried
@@ -305,6 +314,7 @@ export function useTableEditing<T = Record<string, unknown>>({
       mergedRow,
       field in editState.changes,
     );
+    if (!mountedRef.current) return;
 
     if (error) {
       setDirtyRows((prev) => {
@@ -329,7 +339,13 @@ export function useTableEditing<T = Record<string, unknown>>({
       return next;
     });
 
-    setEditingCell(null);
+    // Close the cell this commit was for, and only if it is still the one being edited: an async
+    // validate can answer after the user opened another cell, which must stay open.
+    setEditingCell((current) =>
+      current && current.rowKey === rk && current.field === field
+        ? null
+        : current,
+    );
 
     if (autoSave && onRowUpdate && editState.changes[field] !== undefined) {
       const changes = { [field]: editState.changes[field] };

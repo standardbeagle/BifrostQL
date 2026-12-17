@@ -6,7 +6,8 @@
 // Each hook model is a statewalk model (models/*.kdl beside the package) and a Vitest file that drives the
 // real hook through it with the statewalk React-hooks kit in tools/statewalk-react-hooks: the test runs
 // `statewalk check`, `gen` and `run` with its own worker as the driver, and fails with the shortest path
-// to any disagreement. edit-db's models are added by the router-migration branch.
+// to any disagreement. The desktop UI's and edit-db's models (src/BifrostQL.UI/frontend/models,
+// examples/edit-db/models) run with those packages' own tests and are not tiers here yet.
 
 tier "models" {
   statewalk "check" "packages/@bifrostql/react/models/query-key.kdl"

@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type PointerEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react';
 
 export interface HoveredRow {
     rowId: string;
@@ -72,6 +72,12 @@ export function useRowHoverActions(): UseRowHoverActionsResult {
         pressMoved.current = true;
         cancelPress();
     }, [cancelPress]);
+
+    // Neither timer may outlive the row actions: each sets state when it fires.
+    useEffect(() => () => {
+        if (dismissTimer.current) clearTimeout(dismissTimer.current);
+        if (pressTimer.current) clearTimeout(pressTimer.current);
+    }, []);
 
     const consumeSuppressedClick = useCallback(() => {
         if (!suppressClick.current) return false;

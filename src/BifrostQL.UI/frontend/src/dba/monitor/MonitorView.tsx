@@ -16,7 +16,7 @@ const INTERVALS_S = [1, 2, 5, 10, 30] as const;
 export const UNFOCUSED_PAUSE_MS = 60_000;
 
 /** True once the window has been unfocused for {@link UNFOCUSED_PAUSE_MS}; false again on focus. */
-function useLongUnfocused(): boolean {
+export function useLongUnfocused(): boolean {
   const [idle, setIdle] = useState(false);
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;

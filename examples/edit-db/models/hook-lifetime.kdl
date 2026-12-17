@@ -1,0 +1,67 @@
+// The lifetime every hook with a listener, timer, observer, subscription or store shares: it mounts
+// (or mounts twice, under StrictMode), the outside world triggers it (a key, a resize, a pointer, an
+// event on a channel), time passes, its parent re-renders it with equal props, and it unmounts, after
+// which the page carries on: time still passes and events still fire. One model, one driver per hook:
+// each binds "trigger" to what that hook listens for and "armed" to whether it would answer it.
+//   statewalk check hook-lifetime.kdl
+model "hook-lifetime"
+actor "user" role="user"
+actor "clock" role="time"
+
+machine "Hook" {
+    state "None" unborn=#true
+    state "Mounted" initial=#true observe="mounted and armed"
+    state "Busy" observe-as="Mounted" description="mounted, with work its trigger scheduled still to run"
+    state "Unmounted" terminal=#true observe="unmounted; nothing of it is left"
+    field "armed" type="int" initial=0 observe="1 while the hook answers its trigger"
+    field "leaks" type="int" initial=0 observe="its timers, listeners, observers and subscriptions alive after unmount"
+    field "lateUpdates" type="int" initial=0 observe="its state updates after unmount"
+    field "duplicateListeners" type="int" initial=0 observe="an event target holding two of its listeners for one event"
+    field "churn" type="int" initial=0 observe="effect runs a re-render with equal props caused"
+    instance "h1" initial="None"
+
+    action "mount" creates=#true {
+        move from="None" to="Mounted"
+        roles "user"
+        set "armed" "1"
+    }
+    action "mount_strict" creates=#true description="mount under StrictMode: effects run, clean up and run again" {
+        move from="None" to="Mounted"
+        roles "user"
+        set "armed" "1"
+    }
+    action "trigger" description="what the hook listens for happens" {
+        move from="Mounted" to="Busy"
+        move from="Busy" to="Busy"
+        move from="Unmounted" to="Unmounted"
+        roles "user"
+    }
+    action "tick" environment=#true description="two minutes pass: everything scheduled has run" {
+        move from="Mounted" to="Mounted"
+        move from="Busy" to="Mounted"
+        move from="Unmounted" to="Unmounted"
+        roles "time"
+        clock by="PT2M"
+    }
+    action "tick_short" environment=#true description="a fifth of a second passes: a debounce fires, a frame has not" {
+        move from="Busy" to="Busy"
+        roles "time"
+        clock by="PT0.2S"
+    }
+    action "rerender_same" {
+        move from="Mounted" to="Mounted"
+        move from="Busy" to="Busy"
+        roles "user"
+    }
+    action "unmount" {
+        move from="Mounted" to="Unmounted"
+        move from="Busy" to="Unmounted"
+        roles "user"
+        set "armed" "0"
+    }
+
+    invariant "no-leaks" "leaks == 0"
+    invariant "no-late-updates" "lateUpdates == 0"
+    invariant "one-listener-per-event" "duplicateListeners == 0"
+    invariant "stable-effects" "churn == 0"
+}

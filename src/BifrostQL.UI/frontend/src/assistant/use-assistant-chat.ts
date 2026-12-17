@@ -40,6 +40,8 @@ export function useAssistantChat(client: ChatClient, onUnavailable?: () => void)
   const [conversationId, setConversationId] = useState<number | null>(null);
   const [streaming, setStreaming] = useState(false);
   const abort = useRef<AbortController | null>(null);
+  // Read synchronously: `streaming` from the render closure let two sends in one tick both start.
+  const sending = useRef(false);
   const nextKey = useRef(0);
   const nextTurn = useRef(0);
 
@@ -103,7 +105,8 @@ export function useAssistantChat(client: ChatClient, onUnavailable?: () => void)
 
   const send = useCallback(async (question: string) => {
     const content = question.trim();
-    if (!content || streaming) return;
+    if (!content || streaming || sending.current) return;
+    sending.current = true;
     const id = nextTurn.current++;
     setTurns((current) => [...current, { id, question: content, items: [], status: "streaming" }]);
     setStreaming(true);
@@ -113,6 +116,9 @@ export function useAssistantChat(client: ChatClient, onUnavailable?: () => void)
       let conversation = conversationId;
       if (conversation === null) {
         conversation = await client.createConversation(content.slice(0, 80));
+        // A client change or reset while it was created aborted this send: the conversation belongs to
+        // the previous client and must not become the new one's.
+        if (controller.signal.aborted) throw new DOMException('The send was cancelled.', 'AbortError');
         setConversationId(conversation);
       }
       for await (const event of client.streamMessage(conversation, content, controller.signal)) apply(id, event);
@@ -133,6 +139,7 @@ export function useAssistantChat(client: ChatClient, onUnavailable?: () => void)
       }
     } finally {
       if (abort.current === controller) abort.current = null;
+      sending.current = false;
       setStreaming(false);
     }
   }, [apply, client, conversationId, onUnavailable, streaming, update]);

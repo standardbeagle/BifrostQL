@@ -20,17 +20,25 @@ const COUNTABLE = new Set(['table', 'partition']);
  * The loaded model's tables, fetched when a node first offers "Open in grid", and again for the
  * next such node after a schema reload (a table made since is then offered).
  */
-function useModelTables(wanted: boolean): ModelTable[] | null {
+export function useModelTables(wanted: boolean): ModelTable[] | null {
   const [tables, setTables] = useState<ModelTable[] | null>(null);
   const schemaGeneration = useSchemaGeneration();
   const asked = useRef<number | null>(null);
   useEffect(() => {
     if (!wanted || asked.current === schemaGeneration) return;
     asked.current = schemaGeneration;
+    // A read superseded by a reload's, or outlived by the panel, changes nothing; one that never
+    // answered is asked again by the next run (a StrictMode remount, a re-wanted node).
+    let live = true;
+    let answered = false;
     getBuilderSchema().then(
-      (schema) => setTables(schema.tables.map((t) => ({ schema: t.schema, name: t.name, graphQlName: t.graphQlName }))),
-      () => setTables([]),
+      (schema) => { answered = true; if (live) setTables(schema.tables.map((t) => ({ schema: t.schema, name: t.name, graphQlName: t.graphQlName }))); },
+      () => { answered = true; if (live) setTables([]); },
     );
+    return () => {
+      live = false;
+      if (!answered) asked.current = null;
+    };
   }, [wanted, schemaGeneration]);
   return tables;
 }

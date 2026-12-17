@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 /**
  * Persistent, drag-resizable panel dimension for the shell's panes (SQL
@@ -47,6 +47,10 @@ function saveSize(key: string, value: number): void {
 export function usePanelSize({ key, initial, min, max, axis, invert = false }: PanelSizeOptions) {
   const [size, setSize] = useState(() => loadSize(key, initial, min, max));
   const dragState = useRef<{ start: number; startSize: number } | null>(null);
+  // Removes the drag's listeners from the separator: run when the drag ends, when a new one starts
+  // and when the panel unmounts, so a drag never outlives the panel.
+  const endDrag = useRef<(() => void) | null>(null);
+  useEffect(() => () => endDrag.current?.(), []);
 
   const apply = useCallback((next: number) => {
     const clamped = clamp(next, min, max);
@@ -59,7 +63,6 @@ export function usePanelSize({ key, initial, min, max, axis, invert = false }: P
     e.preventDefault();
     const target = e.currentTarget;
     target.setPointerCapture(e.pointerId);
-    dragState.current = { start: axis === 'x' ? e.clientX : e.clientY, startSize: size };
 
     const onMove = (ev: PointerEvent) => {
       if (!dragState.current) return;
@@ -67,13 +70,20 @@ export function usePanelSize({ key, initial, min, max, axis, invert = false }: P
       const delta = (pos - dragState.current.start) * (invert ? -1 : 1);
       apply(dragState.current.startSize + delta);
     };
-    const onUp = (ev: PointerEvent) => {
+    const detach = () => {
       dragState.current = null;
-      try { target.releasePointerCapture(ev.pointerId); } catch { /* already released */ }
       target.removeEventListener('pointermove', onMove);
       target.removeEventListener('pointerup', onUp);
       target.removeEventListener('pointercancel', onUp);
+      if (endDrag.current === detach) endDrag.current = null;
     };
+    const onUp = (ev: PointerEvent) => {
+      try { target.releasePointerCapture(ev.pointerId); } catch { /* already released */ }
+      detach();
+    };
+    endDrag.current?.();
+    dragState.current = { start: axis === 'x' ? e.clientX : e.clientY, startSize: size };
+    endDrag.current = detach;
     target.addEventListener('pointermove', onMove);
     target.addEventListener('pointerup', onUp);
     target.addEventListener('pointercancel', onUp);

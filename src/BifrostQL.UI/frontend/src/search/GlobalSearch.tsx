@@ -36,7 +36,7 @@ const KIND_LABELS: Record<SearchKind, [string, string]> = {
 
 const MATCH_LABELS: Record<MatchMode, string> = { contains: 'Contains', prefix: 'Starts with', exact: 'Exact name' };
 
-function useDebounced<V>(value: V, ms: number): V {
+export function useDebounced<V>(value: V, ms: number): V {
   const [debounced, setDebounced] = useState(value);
   useEffect(() => {
     const timer = setTimeout(() => setDebounced(value), ms);

@@ -21,7 +21,7 @@ export function installResizeObserver(kit: Kit) {
       this.entry.targets = 0;
     }
   }
-  kit.stub(globalThis as any, 'ResizeObserver', FakeResizeObserver);
+  kit.stub(globalThis as unknown as Record<string, unknown>, 'ResizeObserver', FakeResizeObserver);
   return {
     live: () => [...all].filter((e) => e.targets > 0).length,
     fire: () => {
@@ -33,8 +33,8 @@ export function installResizeObserver(kit: Kit) {
 /** requestAnimationFrame on the fake clock, when jsdom has none: a frame is a 16 ms timer. */
 export function installAnimationFrames(kit: Kit) {
   if (typeof globalThis.requestAnimationFrame === 'function') return;
-  kit.stub(globalThis as any, 'requestAnimationFrame', (fn: FrameRequestCallback) => setTimeout(() => fn(performance.now()), 16) as unknown as number);
-  kit.stub(globalThis as any, 'cancelAnimationFrame', (id: number) => clearTimeout(id as unknown as ReturnType<typeof setTimeout>));
+  kit.stub(globalThis as unknown as Record<string, unknown>, 'requestAnimationFrame', (fn: FrameRequestCallback) => setTimeout(() => fn(performance.now()), 16) as unknown as number);
+  kit.stub(globalThis as unknown as Record<string, unknown>, 'cancelAnimationFrame', (id: number) => clearTimeout(id as unknown as ReturnType<typeof setTimeout>));
 }
 
 /** An element attached to the document. Call `freshDocument()` first in each scenario's setup. */

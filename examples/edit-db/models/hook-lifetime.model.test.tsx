@@ -1,3 +1,6 @@
+/* eslint-disable react-hooks/rules-of-hooks, @typescript-eslint/no-explicit-any --
+   Each driver's `hook` callback is rendered as a hook by renderHook, so the hooks it calls run in hook
+   order; the harness reads each hook's own result shape, typed per driver only by what it calls. */
 // edit-db's listener, timer and observer hooks against models/hook-lifetime.kdl: one model, one driver
 // per hook. Each binds "trigger" to what its hook listens for and "armed" to whether it would answer.
 import { createRef, useRef } from 'react';

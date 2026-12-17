@@ -8,7 +8,7 @@ import type { Column, SchemaContextValue, Table } from '../types/schema';
 // them (query builders, filter parsing, grouping) is the real code.
 let currentQuery = '';
 const navigate = vi.fn();
-vi.mock('./usePath', () => ({
+vi.mock('../lib/router', () => ({
     useSearchParams: () => ({ search: new URLSearchParams(currentQuery), hash: '' }),
     useNavigate: () => navigate,
     Link: () => null,

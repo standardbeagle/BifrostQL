@@ -4,7 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import type { Table } from './types/schema';
 
 let params: Record<string, string> = {};
-vi.mock('./hooks/usePath', () => ({
+vi.mock('./lib/router', () => ({
     useParams: () => params,
     Link: ({ to, children, className }: { to: string; children: React.ReactNode; className?: string }) => <a href={to} className={className}>{children}</a>,
 }));

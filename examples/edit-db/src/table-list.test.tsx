@@ -28,7 +28,7 @@ vi.mock('./hooks/useToast', () => ({
   useToast: () => ({ toast: exportMock.toast }),
 }));
 
-vi.mock('./hooks/usePath', () => ({
+vi.mock('./lib/router', () => ({
   usePath: () => pathMock.current,
   // Passes the rest through like the real Link (tabIndex, aria-current, data-*).
   Link: ({ children, to, ...props }: { children: React.ReactNode; to: string } & Record<string, unknown>) => (

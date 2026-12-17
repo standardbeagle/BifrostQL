@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Column, SchemaContextValue, Table } from '../types/schema';
 
 const navigate = vi.fn();
-vi.mock('./usePath', () => ({ useNavigate: () => navigate }));
+vi.mock('../lib/router', () => ({ useNavigate: () => navigate }));
 let schema: SchemaContextValue;
 vi.mock('./useSchema', () => ({ useSchema: () => schema }));
 const query = vi.fn();

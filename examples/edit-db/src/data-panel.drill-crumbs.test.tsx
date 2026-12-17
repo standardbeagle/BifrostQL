@@ -5,7 +5,7 @@ import type { Column, Join, SchemaContextValue, Table } from './types/schema';
 import type { DrillFrame } from './lib/drill-stack';
 
 const params: Record<string, string> = { table: '' };
-vi.mock('./hooks/usePath', () => ({
+vi.mock('./lib/router', () => ({
     useParams: () => params,
     Link: ({ to, children }: { to: string; children: React.ReactNode }) => <a href={to}>{children}</a>,
 }));

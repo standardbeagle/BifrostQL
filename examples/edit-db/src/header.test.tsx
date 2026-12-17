@@ -15,7 +15,7 @@ vi.mock('./hooks/useColumnNav', () => ({
     useColumnNav: () => ({ columns: [], focusedIndex: 0, focusColumn: vi.fn(), closeColumn: vi.fn() }),
 }));
 vi.mock('./hooks/useEditorConfig', () => ({ useEditorConfig: () => ({}) }));
-vi.mock('./hooks/usePath', () => ({
+vi.mock('./lib/router', () => ({
     useParams: () => ({ table: route.table }),
     useNavigate: () => vi.fn(),
     useSearchParams: () => ({ search: new URLSearchParams() }),

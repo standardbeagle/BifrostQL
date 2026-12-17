@@ -373,3 +373,39 @@ describe('useTableEditing edits made while a save is in flight', () => {
     });
   });
 });
+
+// Found by models/table-editing.kdl: a commit's async validation, answered after the user had opened
+// another cell, closed that other cell.
+describe('useTableEditing commit with async validation', () => {
+  it('a validation that answers late closes only the cell it was for', async () => {
+    let answer!: (error: string | null) => void;
+    const validate = vi.fn(() => new Promise<string | null>((resolve) => (answer = resolve)));
+    const { result } = renderHook(() =>
+      useTableEditing({
+        columns: [{ field: 'name', header: 'Name', validate }],
+        editable: true,
+        writable: () => true,
+        data,
+        rowKey: 'id',
+        autoSave: false,
+        onRowUpdate: undefined,
+        onBatchSave: undefined,
+        refetch: () => {},
+      }),
+    );
+
+    act(() => result.current.editing.startEditing('1', 'name'));
+    let commit!: Promise<void>;
+    act(() => {
+      commit = result.current.editing.commitCell();
+    });
+    act(() => result.current.editing.startEditing('2', 'name'));
+    expect(result.current.editingCell).toEqual({ rowKey: '2', field: 'name' });
+
+    await act(async () => {
+      answer(null);
+      await commit;
+    });
+    expect(result.current.editingCell).toEqual({ rowKey: '2', field: 'name' });
+  });
+});

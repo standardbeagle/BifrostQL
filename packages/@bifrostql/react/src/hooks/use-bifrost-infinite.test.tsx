@@ -549,4 +549,28 @@ describe('useBifrostInfinite', () => {
     ]);
     expect(result.current.hasNextPage).toBe(false);
   });
+
+  // Found by models/query-key.kdl: the key left out what buildVariables closes over, so a new filter
+  // reused the old filter's pages and started no request.
+  it('refetches when buildVariables asks for different variables', async () => {
+    const fetchMock = createFetchMock({ data: { users: [{ id: 1, name: 'Alice' }] } });
+    globalThis.fetch = fetchMock;
+
+    const { result, rerender } = renderHook(
+      ({ filter }: { filter: string }) =>
+        useBifrostInfinite<{ users: Array<{ id: number; name: string }> }, number>(
+          'query ($filter: String, $offset: Int) { users(filter: $filter, offset: $offset) { id name } }',
+          (offset) => ({ filter, offset }),
+          { initialPageParam: 0, getNextPageParam: () => undefined },
+        ),
+      { wrapper: createWrapper(), initialProps: { filter: 'a' } },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    rerender({ filter: 'b' });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    const body = JSON.parse(fetchMock.mock.calls[1][1].body as string);
+    expect(body.variables.filter).toBe('b');
+  });
 });

@@ -83,10 +83,18 @@ describe('ER diagram, wired to the real renderer and the real editor', () => {
   // UI-038: React Flow's own chrome (canvas, minimap, zoom controls) was its
   // light default on the dark app.
   it('renders the diagram in React Flow\'s dark color mode', async () => {
-    render(<ErdPane fetcher={fetcher as never} onOpenTable={vi.fn()} />);
-    await screen.findByTitle('Open orderItems in editor');
-    const flow = document.querySelector('.react-flow');
-    expect(flow?.classList.contains('dark')).toBe(true);
+    // jsdom >= 31.3 implements matchMedia (prefers-color-scheme: light), so
+    // System no longer resolves to dark here: choose Dark explicitly.
+    act(() => themeStore.setPreference('dark'));
+    try {
+      render(<ErdPane fetcher={fetcher as never} onOpenTable={vi.fn()} />);
+      await screen.findByTitle('Open orderItems in editor');
+      const flow = document.querySelector('.react-flow');
+      expect(flow?.classList.contains('dark')).toBe(true);
+    } finally {
+      act(() => themeStore.setPreference('system'));
+      localStorage.clear();
+    }
   });
 
   it('switches React Flow to its light color mode with the light theme, live', async () => {

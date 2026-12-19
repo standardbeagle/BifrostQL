@@ -9,7 +9,7 @@ enabled in the session that executes this plan.
 Decisions already made:
 - **dev.to: draft-only.** Every dev.to article is delivered as a markdown file
   with dev.to frontmatter (`published: false`, `canonical_url` pointing at the
-  docs site). Andy pastes/publishes. No API key in devkey.
+  docs site). Andy pastes/publishes. No API key in BeagleTerm's secrets.
 - **Videos: automated**, agnt-style — Playwright drives the real app, records
   webm per scene; narration comes from a locally pulled TTS model and is muxed
   with ffmpeg. Videos are self-hosted in the docs site (webm + poster still),
@@ -108,7 +108,7 @@ Adapt `agnt/docs-site/screenshots/` (see its README) to BifrostQL:
 2. **Narration**: per-scene narration script written alongside the article
    (same grounded facts). Pull a local TTS model — Piper
    (`rhasspy/piper`, ONNX voices, CPU-only, no cloud key) as default;
-   Deepgram Aura only if Andy later grants a key via devkey. Pipeline:
+   Deepgram Aura only if Andy later adds a key in BeagleTerm. Pipeline:
    narration.txt → wav per scene → `ffmpeg -i scene.webm -i scene.wav -c:v copy
    -c:a libopus scene-narrated.webm`. Scene timing driven by the narration
    durations (Playwright waits keyed to audio-segment lengths).

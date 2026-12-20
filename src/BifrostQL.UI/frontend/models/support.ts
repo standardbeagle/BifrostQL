@@ -54,13 +54,13 @@ import { spawnSync } from 'node:child_process';
 import { test } from 'vitest';
 import { hookModel } from '../../../../tools/statewalk-react-hooks/src/index.ts';
 
-/** statewalk runs the models; where it is not installed (a CI image without it) they are skipped by
- *  name, never passed. */
+/** statewalk runs the models. A developer's machine without it skips them by name; in CI they run
+ *  regardless, so a job that lacks statewalk fails. */
 export const statewalkAvailable = (() => {
   const cmd = process.env.STATEWALK ?? 'statewalk';
   return spawnSync(cmd, ['--version'], { shell: true, stdio: 'ignore' }).status === 0;
 })();
 
-export const modelTest: typeof hookModel = statewalkAvailable
+export const modelTest: typeof hookModel = statewalkAvailable || process.env.CI
   ? hookModel
   : (_spec, opts) => test.skip(`${opts.name ?? opts.model} (statewalk is not installed: model not run)`, () => {});

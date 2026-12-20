@@ -15,6 +15,8 @@ on:
       - 'src/BifrostQL.UI/frontend/**'
       - 'samples/HostedSpa/spa/**'
       - 'pnpm-lock.yaml'
+      - 'tools/statewalk-react-hooks/**'
+      - 'testwalk.kdl'
       - '.github/workflows/js-packages.yml'
   pull_request:
     branches: [main]
@@ -24,6 +26,8 @@ on:
       - 'src/BifrostQL.UI/frontend/**'
       - 'samples/HostedSpa/spa/**'
       - 'pnpm-lock.yaml'
+      - 'tools/statewalk-react-hooks/**'
+      - 'testwalk.kdl'
       - '.github/workflows/js-packages.yml'
 
 # Opt JavaScript-based actions into Node.js 24 ahead of the 2026-09-16
@@ -56,5 +60,19 @@ jobs:
       - name: Build workspace packages
         run: pnpm -r --if-present --sort build
 
+      # The React hook lifecycle models (testwalk.kdl, models/*.kdl). The desktop UI's and edit-db's run
+      # inside test:js; the react and app-shell packages' run through testwalk.
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install testwalk and statewalk
+        run: |
+          dotnet tool install -g Testwalk --version 0.2.5
+          dotnet tool install -g Statewalk --version 1.2.0
+
       - name: Test shipped JS packages
         run: pnpm test:js
+
+      - name: Test the hook lifecycle models
+        run: pnpm test:models --events none

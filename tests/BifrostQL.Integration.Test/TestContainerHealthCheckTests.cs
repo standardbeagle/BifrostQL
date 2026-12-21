@@ -28,6 +28,25 @@ public sealed partial class TestContainerHealthCheckTests
     }
 
     /// <summary>
+    /// Every test database runs with a memory cap (swap included), a CPU cap and the label that names
+    /// its owner: build3, 2026-12-21, had all three running with none.
+    /// </summary>
+    [Fact]
+    public void Every_test_database_is_limited_and_labelled()
+    {
+        var compose = File.ReadAllText(ComposeFile());
+        foreach (var service in Services)
+        {
+            var block = ServiceBlock().Matches(compose).First(m => m.Groups["name"].Value == service).Value;
+            var mem = Regex.Match(block, @"(?m)^    mem_limit: *(\S+)\s*$");
+            Assert.True(mem.Success, $"{service} has no mem_limit");
+            Assert.Matches($@"(?m)^    memswap_limit: *{Regex.Escape(mem.Groups[1].Value)}\s*$", block);
+            Assert.Matches(@"(?m)^    cpus: *\d+(\.\d+)?\s*$", block);
+            Assert.Matches(@"(?m)^    labels:\n      shared-test-service: BifrostQL\s*$", block);
+        }
+    }
+
+    /// <summary>
     /// The Performance pane's Postgres facts (tests/BifrostQL.Dba.Test) read pg_stat_statements,
     /// which loads only at server start: the local container preloads it.
     /// </summary>

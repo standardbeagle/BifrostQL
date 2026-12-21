@@ -53,6 +53,16 @@
 # tests, and tman would remove them when the first run ended.
 name: bifrost-test
 
+# Limits and labels. Each database has a memory and CPU cap, so a runaway query or
+# a leaked connection storm cannot take the shared box's memory (build3,
+# 2026-12-21: all three ran with none). Measured peaks after a test session on
+# build3: bifrost-mssql 1.6 GB, bifrost-mysql 0.7 GB, bifrost-pg 0.2 GB (up to
+# 500 connections in the release tier, about 10 MB each). SQL Server needs 2 GB
+# to start and sizes its buffer pool from the container's limit. Every service
+# carries `shared-test-service: BifrostQL`, so a look at the box can name who
+# made it without reading compose labels. Changing a limit or a label recreates
+# the container on the next `up`, like any other setting here.
+#
 # Health checks: docker probes at start_interval (1s) until a container is healthy,
 # so `up --wait` returns as soon as the database answers, and every 30s after that.
 # Each probe is a `docker exec` of a client inside the container; at 5s they kept
@@ -66,6 +76,11 @@ services:
     image: mcr.microsoft.com/mssql/server:2022-latest
     container_name: bifrost-mssql
     restart: "no"
+    mem_limit: 3g
+    memswap_limit: 3g
+    cpus: 4
+    labels:
+      shared-test-service: BifrostQL
     # No server flags: SQL Server's durability knobs are per database
     # (RECOVERY SIMPLE, DELAYED_DURABILITY = FORCED), applied by TestDatabases at
     # create. Its data stays on disk for the same memory reason as Postgres.
@@ -88,6 +103,11 @@ services:
     image: postgres:16
     container_name: bifrost-pg
     restart: "no"
+    mem_limit: 2g
+    memswap_limit: 2g
+    cpus: 4
+    labels:
+      shared-test-service: BifrostQL
     # max_connections: the release tier runs the net9/net10/net11 test hosts in
     # parallel, which exhausts Postgres's default 100 ("sorry, too many clients already").
     # fsync=off: never wait for the disk; a container crash can corrupt the cluster,
@@ -125,6 +145,11 @@ services:
     image: mysql:8.4
     container_name: bifrost-mysql
     restart: "no"
+    mem_limit: 2g
+    memswap_limit: 2g
+    cpus: 4
+    labels:
+      shared-test-service: BifrostQL
     # CI raises max_connections to 500 before the release tier (dotnet.yml); the
     # net9/net10/net11 test hosts run in parallel and exhaust the default 151.
     # local_infile lets the MySQL bulk batch stream its staging load (MySqlBulkCopy);

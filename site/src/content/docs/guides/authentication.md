@@ -656,7 +656,7 @@ BEGIN
 END $$;
 ```
 
-Metadata then reads the keys like any claim: `tenant-filter` reads `tenant_id`, `user-audit-key: person_id` stamps actors, `policy-*` rules, transition brackets and bypass roles read `roles`, and `auto-filter: person_id:visible_person_ids` reads the array.
+Metadata then reads the keys like any claim: `tenant-filter` reads `tenant_id`, `user-audit-key: person_id` stamps actors, `policy-*` rules and transition brackets read `roles` and `permissions`, bypass roles read `roles`, and `auto-filter: person_id:visible_person_ids` reads the array.
 
 ### What the row does to the context
 

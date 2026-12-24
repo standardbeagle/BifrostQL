@@ -43,10 +43,11 @@ defaults {
     retain "24h"
 }
 
-// Default gate: every test project on the current TFM, Fuzz excluded. Extra args
-// pass through, so `./test tests/BifrostQL.Server.Test` scopes it to one project.
-// Deliberately not `npm run test` — this repo is pnpm-only, and the root test
-// script bypasses the epic/release tier split these scripts exist to enforce.
+// Default gate: testwalk's `epic` tier (testwalk.kdl) through scripts/test.sh, every
+// test project on the current TFM, Fuzz excluded. Extra args
+// pass through, so `./test tests/BifrostQL.Server.Test` scopes it to one project and
+// `./test --tier models` names another tier.
+// Not `pnpm test`, which runs the JS suites and the hook models after this tier.
 //
 // cores/mem are a floor under the queue's measured history, which sees only
 // this run's process tree. The integration suites' SQL work runs in the
@@ -56,7 +57,7 @@ defaults {
 // databases' cgroups 127 cpu-s and +634MB; 37s wall = 12.8 cores (40%),
 // 8159MB. A percentage, because MSBuild and the test hosts fan out per core.
 alias "test" {
-    command "./scripts/test-epic.sh"
+    command "./scripts/test.sh"
     max-time "30m"
     cores "40%"
     mem "8159m"
@@ -65,13 +66,13 @@ alias "test" {
 // JS workspace only: 7 packages, ~1800 vitest tests. Useful when a change is
 // frontend-only and the .NET gate is not implicated.
 alias "test-js" {
-    command "pnpm"
-    args "test:js"
+    command "testwalk"
+    args "--tier" "js"
     max-time "20m"
 }
 
 // Release tier: the full net9.0/net10.0/net11.0 matrix plus the Fuzz category,
-// gated before pack-publish. The script brings up docker-compose.test.yml first;
+// gated before pack-publish. scripts/test-release.sh brings up docker-compose.test.yml first;
 // the Integration project reads the connection strings from its runsettings.
 //
 // Floor: memory is the release tier's measured cold-build peak, 10943MB on
@@ -79,7 +80,8 @@ alias "test-js" {
 // under dockerd, outside the tree, so the booking stays a lower bound. Cores
 // stay at the epic tier's measured share (see `test`).
 alias "test-release" {
-    command "./scripts/test-release.sh"
+    command "testwalk"
+    args "--tier" "release"
     max-time "90m"
     cores "40%"
     mem "10943m"

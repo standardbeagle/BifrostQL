@@ -1,15 +1,43 @@
-// testwalk's tiers for BifrostQL's React hook lifecycle models. The repository's other suites still run
-// through `pnpm test` and `dotnet test` (see .tman.kdl); this file holds only the models for now.
-//   testwalk                      every tier
-//   testwalk --tier models        statewalk checks each model: no deadlock, every invariant holds
+// BifrostQL's test plan. `./test` (`tman test`, scripts/test.sh) runs testwalk over it:
+//   ./test                              the epic tier, the default gate
+//   ./test tests/BifrostQL.Server.Test  the epic tier's tests in one project
+//   ./test --tier js                    a tier by name; every tier but `epic` is named only
+//   pnpm test                           the epic tier, the JS suites and the hook models
 //
+// The .NET tiers are plain commands rather than testwalk's dotnet driver, which would retry a
+// failed test and pass it as a flake.
+
+// Every test project on the current TFM, Fuzz excluded. A selection is a project path, then
+// further `dotnet test` arguments.
+tier "epic" {
+  run "bash" "scripts/test-epic.sh"
+  select "{select}"
+  reports "trx"
+}
+
+// The full net9/net10/net11 matrix plus the Fuzz category, run before a release tag.
+tier "release" {
+  named-only
+  run "bash" "scripts/test-release.sh"
+  reports "trx"
+}
+
+// The tested JS packages' Vitest suites. pnpm prints each package's results; there is no one report.
+tier "js" {
+  named-only
+  run "pnpm" "test:js"
+  reports "none"
+}
+
 // Each hook model is a statewalk model (models/*.kdl beside the package) and a Vitest file that drives the
 // real hook through it with the statewalk React-hooks kit in tools/statewalk-react-hooks: the test runs
 // `statewalk check`, `gen` and `run` with its own worker as the driver, and fails with the shortest path
 // to any disagreement. The desktop UI's and edit-db's models (src/BifrostQL.UI/frontend/models,
 // examples/edit-db/models) run with those packages' own tests and are not tiers here yet.
+// `pnpm test:models` runs the three tiers below.
 
 tier "models" {
+  named-only
   statewalk "check" "packages/@bifrostql/react/models/query-key.kdl"
   statewalk "check" "packages/@bifrostql/react/models/table-editing.kdl"
   statewalk "check" "packages/@bifrostql/react/models/table-export.kdl"
@@ -18,11 +46,13 @@ tier "models" {
 }
 
 tier "react-hook-models" {
+  named-only
   run "pnpm" "--dir" "packages/@bifrostql/react" "run" "test:models" "--passWithNoTests" "--reporter=junit" "--outputFile={reports}/react-hook-models.xml"
   reports "junit"
 }
 
 tier "app-shell-hook-models" {
+  named-only
   run "pnpm" "--dir" "packages/@bifrostql/app-shell" "run" "test:models" "--passWithNoTests" "--reporter=junit" "--outputFile={reports}/app-shell-hook-models.xml"
   reports "junit"
 }

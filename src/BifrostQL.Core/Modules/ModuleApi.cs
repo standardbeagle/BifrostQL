@@ -96,6 +96,7 @@ public static class ModuleApiRegistry
     {
         new SoftDeleteModuleApi(),
         new OperationId.OperationIdModuleApi(),
+        new StateAudit.TransitionReason(),
     };
 
     // Consumer modules registered via AddBifrostQL(o => o.AddModuleApi<T>()). The four

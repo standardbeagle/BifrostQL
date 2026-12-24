@@ -3,6 +3,7 @@ using BifrostQL.Core.Model;
 using BifrostQL.Core.Schema;
 using BifrostQL.Core.Modules;
 using BifrostQL.Core.Modules.OperationId;
+using BifrostQL.Core.Modules.StateAudit;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Model;
 using GraphQL;
@@ -319,7 +320,8 @@ namespace BifrostQL.Core.Resolvers
             IDbConnFactory conFactory, OperationWriteScope? writeScope, string parameterName = "update")
         {
             var propertyInfo = GetPropertyInfo(context, table, parameterName);
-            var ctx = BuildPipelineContext(context, model, conFactory, mutationTransformers, writeScope: writeScope);
+            var ctx = BuildPipelineContext(context, model, conFactory, mutationTransformers,
+                TransitionReason.ArgumentsOf(ModuleApiRegistry.CaptureMutationArguments(context, table)), writeScope);
             var (value, affectedRows) = await TableMutationPipeline.UpdateWithAffectedRowsAsync(table, propertyInfo, ctx);
             // A scoped-away (tenant/policy/soft-delete) or vanished row affects zero
             // rows, and Value is the KEY on a single-key table, not a count
@@ -381,7 +383,10 @@ namespace BifrostQL.Core.Resolvers
             var builder = new SaveTreeBuilder();
             var operations = builder.BuildOperations(table, tree);
 
-            var executor = new TreeSyncExecutor(dialect);
+            var executor = new TreeSyncExecutor(dialect)
+            {
+                ModuleArguments = TransitionReason.ArgumentsOf(ModuleApiRegistry.CaptureMutationArguments(context, table)),
+            };
             var (rootId, rootWrite) = writeScope is null
                 ? await executor.ExecuteWithRootWriteAsync(
                     operations, conFactory, mutationTransformers, model, context.UserContext, context.RequestServices,
@@ -444,7 +449,10 @@ namespace BifrostQL.Core.Resolvers
                 dialect, model, context.UserContext, context.RequestServices);
             // Load, diff and write share one connection and one transaction (SyncAsync),
             // so a concurrent writer cannot slip a change in between the load and the writes.
-            var executor = new TreeSyncExecutor(dialect);
+            var executor = new TreeSyncExecutor(dialect)
+            {
+                ModuleArguments = TransitionReason.ArgumentsOf(ModuleApiRegistry.CaptureMutationArguments(context, table)),
+            };
             var (rootId, rootWrite) = await executor.SyncWithRootWriteAsync(
                 table, tree, loader, new TreeSyncEngine(model), conFactory, mutationTransformers, model,
                 context.UserContext, context.RequestServices, context.CancellationToken);

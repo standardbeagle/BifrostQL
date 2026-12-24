@@ -90,6 +90,8 @@ namespace BifrostQL.Server
             // can name the generated identity. A host/test may register additional hooks.
             services.AddSingleton<IInTransactionMutationHook, BifrostQL.Core.Modules.Deferred.DeferredDeltaMutationHook>();
             services.AddSingleton<IInTransactionMutationHook, BifrostQL.Core.Modules.Cdc.OutboxMutationHook>();
+            // The audit row of a transition on a state-audit: in-transaction table.
+            services.AddSingleton<IInTransactionMutationHook, BifrostQL.Core.Modules.StateAudit.StateAuditMutationHook>();
             services.AddSingleton<InTransactionMutationHooks>(sp => new InTransactionMutationHooks(
                 sp.GetServices<IInTransactionMutationHook>().ToArray()));
 

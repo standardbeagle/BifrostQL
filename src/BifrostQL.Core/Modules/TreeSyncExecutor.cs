@@ -45,6 +45,9 @@ public sealed class TreeSyncExecutor
         _dialect = dialect ?? throw new ArgumentNullException(nameof(dialect));
     }
 
+    /// <summary>The root field's module arguments that apply to every node: a state transition's reason.</summary>
+    public IReadOnlyDictionary<string, object?> ModuleArguments { get; init; } = ModuleApiRegistry.EmptyArguments;
+
     /// <summary>
     /// Runs the operations and returns the primary key of the root (depth 0)
     /// insert, or null if the root was not an insert.
@@ -467,6 +470,7 @@ public sealed class TreeSyncExecutor
                     Transaction = transaction,
                     Dialect = _dialect,
                     RecordsOperationId = recordsOperationId,
+                    ModuleArguments = ModuleArguments,
                     MutationState = nodeState,
                     CancellationToken = cancellationToken,
                 };

@@ -3,6 +3,7 @@ using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
 using BifrostQL.Core.Modules.Approval;
+using BifrostQL.Core.Modules.StateAudit;
 using BifrostQL.Core.QueryModel;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -697,7 +698,7 @@ namespace BifrostQL.Core.Resolvers
                 ctx.MutationTransformers, ctx.TransformContext, ctx.Ct);
             var updateTransformContext = currentRow is null
                 ? ctx.TransformContext
-                : ctx.TransformContext.With(currentRow: currentRow);
+                : ctx.TransformContext.With(currentRow: currentRow, moduleArguments: TransitionReason.ArgumentsOf(ctx.ModuleArguments));
 
             // Mutation transformers (e.g. the authorization policy engine) gate
             // the update before any SQL is built; non-empty Errors abort it.

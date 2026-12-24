@@ -228,7 +228,14 @@ namespace BifrostQL.Core.Modules.Approval
         // they are omitted too (nullable). The remaining columns are keyed by the slice-1
         // store constants — never string literals — so the contract cannot drift.
         private static Dictionary<string, object?> BuildPendingRow(MutationObserverContext context)
-            => new(StringComparer.OrdinalIgnoreCase)
+        {
+            var requester = RequesterContextProjection.Project(context.Model!, context.UserContext);
+            // The reason the requester gave for a state transition goes into the audit row the
+            // replay writes, so it is kept with the change under the key the replay reads it from.
+            if (context.MutationState.TryGetValue(StateTransitionInfo.MutationStateKey, out var parked)
+                && parked is StateTransitionInfo { Reason: { } reason })
+                requester[StateAudit.TransitionReason.UserContextKey] = reason;
+            return new(StringComparer.OrdinalIgnoreCase)
             {
                 [PendingChangeStore.ColTable] = Qualify(context.Table),
                 [PendingChangeStore.ColOp] = LogicalMutationType(context).ToString().ToLowerInvariant(),
@@ -246,9 +253,10 @@ namespace BifrostQL.Core.Modules.Approval
                 // carries the raw ClaimsPrincipal (an object cycle) and other opaque entries.
                 // See RequesterContextProjection for what replay consumes and why.
                 [PendingChangeStore.ColRequesterContext] =
-                    JsonSerializer.Serialize(RequesterContextProjection.Project(context.Model!, context.UserContext)),
+                    JsonSerializer.Serialize(requester),
                 [PendingChangeStore.ColState] = PendingChangeStore.StatePending,
             };
+        }
 
         private static string Qualify(IDbTable table) => $"{table.TableSchema}.{table.DbName}";
     }

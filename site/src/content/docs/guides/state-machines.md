@@ -20,7 +20,9 @@ main.members {
 }
 ```
 
-If a table sets any state-machine key, all four required keys (`state-column`, `initial-state`, `states`, and `transitions`) must be present. See the [Metadata Key Reference](/BifrostQL/reference/metadata-keys/#state-machine) for the generated allow-list.
+The three `state-audit` keys can also be set on `:root`, as the default for every state-machine table; a table's own value wins.
+
+If a table sets any other state-machine key, all four required keys (`state-column`, `initial-state`, `states`, and `transitions`) must be present. See the [Metadata Key Reference](/BifrostQL/reference/metadata-keys/#state-machine) for the generated allow-list.
 
 | Key | Syntax | Required | Default | Load-time validation |
 |---|---|---|---|---|
@@ -31,6 +33,9 @@ If a table sets any state-machine key, all four required keys (`state-column`, `
 | `transition-not-by` | Comma-separated `from->to:column` rules | No | None | Each `from->to` must be declared in `transitions`, and may be listed once per column; `column` must exist (`author column does not exist`) and either declare `populate: created-by` or be a `transition-actors` column recording the transition's from state (`author column must declare populate: created-by, or be a 'transition-actors' column ...`). |
 | `transition-not-by-messages` | `\|`-separated `from->to = Sentence.` entries | No | None | Each entry needs `=` and a sentence, names a transition that has a `transition-not-by` rule, and appears once. |
 | `transition-actors` | Comma-separated `state:column` entries | No | None | The state must be in `states`; the column must exist, be nullable, have no database default, and not be a key, the state column or a `populate` column; a column appears once; the model must set `:root { user-audit-key }`. |
+| `state-audit` | `after-commit` or `in-transaction` | No | `after-commit` | Another value fails load. See [Commit the audit row with the transition](#commit-the-audit-row-with-the-transition). |
+| `state-audit-table` | `schema.table` or a bare table name | No | `audit_log` | Needs `state-audit: in-transaction`; the table must exist and be another table. |
+| `state-audit-columns` | Comma-separated `field=column` entries | No | The `audit_log` columns | Needs `state-audit: in-transaction`; each column must exist, and every required column of the audit table must be listed. |
 
 Use `|` between transitions in metadata rule strings. Semicolons separate properties outside backticks, so `|` keeps the transition list inside one property.
 
@@ -203,6 +208,8 @@ It also leaves out a transition a `transition-not-by` rule would refuse the call
 
 ## Audit trail
 
+By default the audit row is written after the transition commits, so a failure can lose it. To make the two commit together, see [Commit the audit row with the transition](#commit-the-audit-row-with-the-transition).
+
 Accepted state transitions emit a `StateTransitionInfo` event after the database update commits. The default server observer (`StateTransitionAuditObserver`) writes an `audit_log` row through `IBifrostWorkflowExecutor` using an internal engine marker, so the audit insert runs through BifrostQL's mutation pipeline and passes policy grants on `audit_log` even when clients only hold `read` access.
 
 The `audit_log` table must exist in the database with the columns `StateTransitionAuditObserver` writes:
@@ -226,6 +233,52 @@ The default audit action format is:
 For example, changing `main.members.status` from `pending` to `active` writes `main.members.pending->active`.
 
 Observers run after the state-changing transaction has committed. If `audit_log` does not exist or an observer throws, `StateTransitionObservers` catches the failure and continues; the committed state transition is not rolled back. The default registration gives `StateTransitionObservers` no logger, so the failure is not logged; register it with a logger, as in the snippet below, to see it.
+
+### Commit the audit row with the transition
+
+`state-audit: in-transaction` writes the audit row on the connection and transaction of the `UPDATE`, after it changed the row. If the audit row cannot be written, the transition rolls back and answers "This change could not be recorded in its audit log, so it was not made."; an update that changes no row, or no state, writes none. It holds on single-row updates, upserts, `_batch`, `save`, `sync` and server operations, one row per transition. The key is available from the next release; v0.4.55 and earlier always write the row after the commit.
+
+```text
+:root { state-audit: in-transaction }
+```
+
+That writes to `audit_log` in the shape above. A table can name its own audit table and columns:
+
+```text
+main.members {
+  state-audit: in-transaction;
+  state-audit-table: main.member_moves;
+  state-audit-columns: `entity-id=member_key, actor=moved_by, from=old_status, to=new_status, at=moved_at, reason=reason`
+}
+```
+
+| Field | Value written |
+|---|---|
+| `action` | `<schema>.<table>.<from>-><to>` |
+| `entity` | `<schema>.<table>` |
+| `entity-id` | The full primary key as a JSON object |
+| `actor` | The caller's user id, or `anonymous` |
+| `tenant` | The caller's tenant, or null |
+| `from`, `to` | The state before and after |
+| `event` | The transition's `@event`, or `StateTransitioned` |
+| `at` | UTC time of the write, in a column with or without a time zone |
+| `reason` | The caller's `_transitionReason`, or null |
+
+The list replaces the default one, so name every column you want filled. A field with nothing to record (no tenant, no reason) leaves its column to the column's default, or null. A value is cast to its column's type: an actor id that is not a number cannot go into an `INT` column, and then the transition fails.
+
+**Reasons.** Mapping `reason` adds a `_transitionReason: String` argument to the table's mutation fields:
+
+```graphql
+mutation {
+  members(update: { memberId: 2, status: "inactive" }, _transitionReason: "Moved away")
+}
+```
+
+A reason holds up to 2000 characters, or the column's length when shorter; a longer one is refused, and no error repeats it. If the column is `NOT NULL` without a default, a transition without a reason is refused. One reason covers every transition of a batch or save, and the argument is on the field of the table that maps it: a `save` rooted at another table has none. An insert or a write that changes no state ignores it, and a write held for approval keeps it for the row written on approval. Server code sets the user-context key `TransitionReason.UserContextKey` instead.
+
+A trigger on the audit table that drops the row counts as a failure too, so a table that routes its rows elsewhere with such a trigger cannot be the target. Codes you list in `db-error-passthrough` pass on the audit table's own errors as well.
+
+The rows are as safe as the table: give it `policy-actions: read`, or `visibility: hidden`, so that no caller can add or change one. BifrostQL writes this row itself, so the audit table's policies, tenant filter and `populate` columns do not apply to it, and the table may be `visibility: hidden`. `StateTransitionAuditObserver` writes nothing for such a table; other transition observers still run after the commit.
 
 ### Customizing transition observers
 

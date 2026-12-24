@@ -950,6 +950,83 @@ namespace BifrostQL.Core.Model
             /// column listed twice, and a model without <c>user-audit-key</c>.</para>
             /// </summary>
             public const string TransitionActors = "transition-actors";
+
+            /// <summary>
+            /// When a transition's audit row is written, on a table or on <c>:root</c> as the
+            /// default for every state-machine table (the table's value wins).
+            /// <c>in-transaction</c> writes it with the transition, after the UPDATE changed the
+            /// row and on the same connection and transaction: they commit together, and an audit
+            /// row that cannot be written rolls the transition back. <c>after-commit</c>, the
+            /// default, writes it once the transition has committed, where a failure loses the row.
+            /// <para>With <c>in-transaction</c> the row is written by BifrostQL itself, so no
+            /// policy, tenant filter or <c>populate</c> column of the audit table applies to it.</para>
+            /// <para>Model load refuses another value, and <c>in-transaction</c> when the audit
+            /// table or a listed column is missing.</para>
+            /// </summary>
+            public const string Audit = "state-audit";
+
+            /// <summary>
+            /// The table <c>state-audit: in-transaction</c> writes to, <c>schema.table</c> or a bare
+            /// name; <c>audit_log</c> when absent. On a table or on <c>:root</c>. It may be a table
+            /// with <c>visibility: hidden</c>. Model load refuses the key where the audit row is
+            /// written after commit, which always writes to <c>audit_log</c>.
+            /// </summary>
+            public const string AuditTable = "state-audit-table";
+
+            /// <summary>
+            /// The audit row's columns for <c>state-audit: in-transaction</c>, a comma-separated
+            /// <c>field=column</c> list on a table or on <c>:root</c>. It replaces the default list,
+            /// <c>action=action, entity=entity_type, entity-id=entity_id, actor=actor_user_id,
+            /// tenant=tenant_id, event=summary, at=created_at</c>. Fields: <c>action</c>
+            /// (<c>schema.table.from-&gt;to</c>), <c>entity</c> (<c>schema.table</c>), <c>entity-id</c>
+            /// (the primary key as a JSON object), <c>actor</c> (the caller's user id), <c>tenant</c>
+            /// (the caller's tenant, null without one), <c>from</c>, <c>to</c>, <c>event</c> (the
+            /// transition's <c>@event</c>, else <c>StateTransitioned</c>), <c>at</c> (UTC) and
+            /// <c>reason</c>.
+            /// <para><c>reason</c> adds a <c>_transitionReason: String</c> argument to the table's
+            /// mutation fields and stores its value, up to 2000 characters or the column's length.
+            /// One reason covers every transition of the write. A <c>NOT NULL</c> reason column with no default makes the
+            /// reason required.</para>
+            /// <para>Model load refuses an unknown field, a repeated field or column, a column that
+            /// is missing, encrypted, or filled by the database, and an audit table with a
+            /// <c>NOT NULL</c> column that has no default and is not listed.</para>
+            /// </summary>
+            public const string AuditColumns = "state-audit-columns";
+
+            /// <summary><see cref="Audit"/> value: the audit row is written after the transition commits (the default).</summary>
+            public const string AuditAfterCommit = "after-commit";
+
+            /// <summary><see cref="Audit"/> value: the audit row commits with the transition.</summary>
+            public const string AuditInTransaction = "in-transaction";
+
+            /// <summary>The audit table when <see cref="AuditTable"/> names none.</summary>
+            public const string DefaultAuditTable = "audit_log";
+
+            /// <summary>The audit row's columns when <see cref="AuditColumns"/> lists none.</summary>
+            public const string DefaultAuditColumns =
+                "action=action, entity=entity_type, entity-id=entity_id, actor=actor_user_id, tenant=tenant_id, event=summary, at=created_at";
+
+            /// <summary>The keys a table takes from <c>:root</c> when it has none of its own.</summary>
+            public static readonly IReadOnlyList<string> AuditKeys = new[] { Audit, AuditTable, AuditColumns };
+
+            /// <summary>The fields <see cref="AuditColumns"/> can map to a column.</summary>
+            public static class AuditField
+            {
+                public const string Action = "action";
+                public const string Entity = "entity";
+                public const string EntityId = "entity-id";
+                public const string Actor = "actor";
+                public const string Tenant = "tenant";
+                public const string From = "from";
+                public const string To = "to";
+                public const string Event = "event";
+                public const string At = "at";
+                public const string Reason = "reason";
+
+                /// <summary>Every field, in the order the audit columns are documented.</summary>
+                public static readonly IReadOnlyList<string> All =
+                    new[] { Action, Entity, EntityId, Actor, Tenant, From, To, Event, At, Reason };
+            }
         }
 
         /// <summary>

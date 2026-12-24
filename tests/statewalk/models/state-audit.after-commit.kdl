@@ -1,0 +1,38 @@
+// The unprotected order (state-audit: after-commit, the default): the transition commits, then the
+// audit row is written on its own. `statewalk check` must FAIL here on the invariant that
+// state-audit.kdl keeps.
+model "state-audit-after-commit"
+actor "caller" role="caller"
+actor "database" role="database"
+
+machine "Write" {
+    state "Idle" initial=#true terminal=#true observe="the row is in its old state; no transaction open"
+    state "Done" terminal=#true observe="the row is in its new state; no transaction open"
+    state "Updated" observe="the UPDATE changed the row; not committed"
+    state "Committed" observe="the transition is committed; its audit row is not written"
+
+    field "moved" type="int" initial="0" observe="committed transitions of the row"
+    field "audited" type="int" initial="0" observe="committed audit rows of the row"
+    instance "w1" initial="Idle"
+
+    action "update" {
+        move from="Idle" to="Updated"
+        roles "caller"
+    }
+    action "commit" {
+        move from="Updated" to="Committed"
+        roles "caller"
+        set "moved" "moved + 1"
+    }
+    action "writeAudit" {
+        move from="Committed" to="Done"
+        roles "caller"
+        set "audited" "audited + 1"
+    }
+    action "auditRefused" environment=#true description="the failure is caught and the transition stays" {
+        move from="Committed" to="Done"
+        roles "database"
+    }
+}
+
+invariant "every-transition-has-its-audit-row" "not (w1 is Done) or w1.moved == w1.audited"

@@ -178,6 +178,12 @@ public sealed class DbModelTestFixture
             foreach (var table in _tables.Values)
                 table.Metadata.TryAdd(MetadataKeys.Policy.AdminRole, adminRole);
 
+        // And state-audit's defaults reach every state-machine table.
+        foreach (var key in MetadataKeys.StateMachine.AuditKeys)
+            if (_modelMetadata.TryGetValue(key, out var auditValue))
+                foreach (var table in _tables.Values.Where(t => t.Metadata.ContainsKey(MetadataKeys.StateMachine.StateColumn)))
+                    table.Metadata.TryAdd(key, auditValue);
+
         var model = new TestDbModel(_tables, _modelMetadata);
         if (_eavConfigs.Count > 0)
             model.EavConfigs = _eavConfigs;

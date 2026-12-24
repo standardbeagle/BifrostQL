@@ -796,7 +796,7 @@ main.orders { transitions: draft->submitted|submitted->approved[manager] }
 A transition with no bracket is open to any caller who passes the table's policy. The
 bracketed grant on `submitted->approved` restricts that edge to callers holding `manager`, as a
 role or as a permission your grant resolver adds, and to admins. (Permissions count here from
-v0.4.56; earlier versions read the roles alone.)
+the next release; v0.4.55 and earlier read the roles alone.)
 See [Metadata-Defined State Machines](/BifrostQL/guides/state-machines/) for the full
 transition syntax.
 

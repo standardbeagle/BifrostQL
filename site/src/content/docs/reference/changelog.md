@@ -25,6 +25,10 @@ their fixes are in the full changelog.
 
 On `main` after v0.4.55; not yet on NuGet.
 
+### Changed
+
+- **A bracketed transition qualifier accepts a permission as well as a role (behaviour change).** `transitions: submitted->approved[orders.approve]` read the caller's `roles` alone, so a permission from the token or from the host's `IGrantResolver` could never unlock the edge although it satisfied the same name in `policy-actions`. The gate and `_availableTransitions` now use the one bracket rule. A model whose qualifier has the same name as a permission now admits that permission's holders, and a caller holding the `policy-admin-role` name as a permission passes too; every other caller is refused with the same message as before.
+
 ## 0.4.55 — 2026-12-16 (CDC mail durability)
 
 Tag `v0.4.55` · NuGet `0.4.1050`.

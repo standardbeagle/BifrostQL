@@ -783,7 +783,7 @@ overlay agree on what a caller can see (see
 
 ## Gate a state transition by role
 
-A state machine's transitions can require a role, checked through the same evaluator.
+A state machine's transitions can require a grant (a role or a permission), checked through the same evaluator.
 Separate transitions with `|` because `;` separates metadata properties inside `{ ... }`:
 
 ```text
@@ -793,8 +793,9 @@ main.orders { states: draft,submitted,approved }
 main.orders { transitions: draft->submitted|submitted->approved[manager] }
 ```
 
-A transition with no role list is open to any caller who passes the table's policy. The
-bracketed roles on `submitted->approved` restrict that edge to `manager` and to admins.
+A transition with no bracket is open to any caller who passes the table's policy. The
+bracketed grant on `submitted->approved` restricts that edge to callers holding `manager`, as a
+role or as a permission your grant resolver adds, and to admins.
 See [Metadata-Defined State Machines](/BifrostQL/guides/state-machines/) for the full
 transition syntax.
 

@@ -27,7 +27,7 @@ If a table sets any state-machine key, all four required keys (`state-column`, `
 | `state-column` | Database column name | Yes (with any state-machine key) | None | Column must exist on the table (`state column does not exist`). |
 | `initial-state` | Single state name | Yes | None | Must be non-empty and listed in `states` (`Invalid state-machine metadata.`). |
 | `states` | Comma-separated state names | Yes | None | Must contain at least one state (`Invalid state-machine metadata.`). |
-| `transitions` | `\|`- or `;`-separated `from->to[roles]@event` entries; `[roles]` and `@event` are optional | Yes | `[roles]` omitted = open to any caller; `@event` omitted = `StateTransitioned` | At least one transition; `from` and `to` must be in `states`; malformed `[...]` or blank/duplicate `@` fails load (`Invalid state-machine metadata.`). |
+| `transitions` | `\|`- or `;`-separated `from->to[grants]@event` entries; `[grants]` and `@event` are optional | Yes | `[grants]` omitted = open to any caller; `@event` omitted = `StateTransitioned` | At least one transition; `from` and `to` must be in `states`; malformed `[...]` or blank/duplicate `@` fails load (`Invalid state-machine metadata.`). |
 | `transition-not-by` | Comma-separated `from->to:column` rules | No | None | Each `from->to` must be declared in `transitions`, and may be listed once per column; `column` must exist (`author column does not exist`) and either declare `populate: created-by` or be a `transition-actors` column recording the transition's from state (`author column must declare populate: created-by, or be a 'transition-actors' column ...`). |
 | `transition-not-by-messages` | `\|`-separated `from->to = Sentence.` entries | No | None | Each entry needs `=` and a sentence, names a transition that has a `transition-not-by` rule, and appears once. |
 | `transition-actors` | Comma-separated `state:column` entries | No | None | The state must be in `states`; the column must exist, be nullable, have no database default, and not be a key, the state column or a `populate` column; a column appears once; the model must set `:root { user-audit-key }`. |
@@ -37,7 +37,7 @@ Use `|` between transitions in metadata rule strings. Semicolons separate proper
 Each transition entry has three parts:
 
 - `from->to` (required): source and target states, both listed in `states`.
-- `[role1,role2]` (optional): comma-separated roles; the caller must hold at least one listed role (or the model's `:root { policy-admin-role }`). When omitted, any caller allowed by table policies may take the transition.
+- `[grant1,grant2]` (optional): comma-separated grants, each a role or a permission; the caller must hold at least one (or the model's `:root { policy-admin-role }`). When omitted, any caller allowed by table policies may take the transition.
 - `@event` (optional): event name passed to transition observers as `StateTransitionInfo.EventName` and written to `audit_log.summary` by the default audit observer. When omitted, it defaults to `StateTransitioned`.
 
 ## How transitions are enforced
@@ -51,7 +51,7 @@ State comparisons against `states`, `initial-state`, and `transitions` are case-
 
 The current-state read runs inside the update's transaction and takes the dialect's update lock (`WITH (UPDLOCK)` on SQL Server, `FOR UPDATE` on PostgreSQL and MySQL; SQLite serializes writers), so a concurrent transition of the same row waits instead of validating against the same stale state. The `UPDATE` also re-checks the state it was validated from: `state = <loaded state>` is ANDed into its `WHERE`. If the row left that state (or disappeared) between the read and the write, the update affects no rows and fails with a `CONFLICT` error and rolls back, rather than applying a transition nobody validated. This holds for state-preserving updates too — writing `open` over a row that just moved to `review` would be an unvalidated `review -> open`. Reload the row and retry on `CONFLICT`.
 
-Role qualifiers in `[]` are checked against the authenticated user context. The role the model names in `:root { policy-admin-role }` bypasses policy and state-machine role checks, matching the rest of the [authorization pipeline](/BifrostQL/guides/authorization/#the-admin-role); with no such key, no role does.
+Qualifiers in `[]` are grants, matched by the same rule as a `policy-actions` bracket: the caller's roles and permissions, including permissions your [grant resolver](/BifrostQL/guides/authentication/#loading-grants-per-request-igrantresolver) adds (`submitted->approved[orders.approve]`). A role and a permission with the same name both satisfy the qualifier. Permissions count from the next release; v0.4.55 and earlier read the roles alone. `_policyGrants` does not list transition qualifiers; add one to `policy-extra-grants` if a profile editor should offer it. The role the model names in `:root { policy-admin-role }` bypasses policy and state-machine role checks, matching the rest of the [authorization pipeline](/BifrostQL/guides/authorization/#the-admin-role); with no such key, no role does.
 
 Rejected mutations return a generic error:
 
@@ -77,7 +77,7 @@ mutation {
 }
 ```
 
-An illegal transition (such as `pending` to `deceased`) or a transition requested without a qualifying role fails with the generic message and the default `extensions.code`, `BIFROST_EXECUTION_ERROR`:
+An illegal transition (such as `pending` to `deceased`) or a transition requested without a qualifying grant fails with the generic message and the default `extensions.code`, `BIFROST_EXECUTION_ERROR`:
 
 ```graphql
 mutation {
@@ -178,11 +178,11 @@ main.week_submissions {
 }
 ```
 
-The sentence answers only a caller whom a listed column names: the stored author, or an actor the record lists. Every other refusal keeps `State transition is not permitted.`: an undeclared transition, a missing role, an unknown author, an empty or missing record, and a caller with no audit actor. The error code stays `BIFROST_EXECUTION_ERROR`.
+The sentence answers only a caller whom a listed column names: the stored author, or an actor the record lists. Every other refusal keeps `State transition is not permitted.`: an undeclared transition, a missing grant, an unknown author, an empty or missing record, and a caller with no audit actor. The error code stays `BIFROST_EXECUTION_ERROR`.
 
 ## Query the allowed next states
 
-Every table with a state machine exposes an `_availableTransitions` field that returns the target states the current caller may move that row to, filtered by the caller's roles and by `transition-not-by`:
+Every table with a state machine exposes an `_availableTransitions` field that returns the target states the current caller may move that row to, filtered by the caller's grants and by `transition-not-by`:
 
 ```graphql
 {
@@ -196,7 +196,7 @@ Every table with a state machine exposes an `_availableTransitions` field that r
 }
 ```
 
-`_availableTransitions` returns `[String!]` — the reachable next states from the row's current state, with role checks applied. A caller holding `:root { policy-admin-role }` sees the full set of role-gated transitions; a caller with no qualifying role sees `[]`. When the row's state column is `null` or empty, `_availableTransitions` returns `null` rather than `[]`. Build action buttons from this list.
+`_availableTransitions` returns `[String!]` — the reachable next states from the row's current state, with the qualifier checks applied. A caller holding `:root { policy-admin-role }` sees the full set of role-gated transitions; a caller with no qualifying grant sees `[]`. When the row's state column is `null` or empty, `_availableTransitions` returns `null` rather than `[]`. Build action buttons from this list.
 
 It also leaves out a transition a `transition-not-by` rule would refuse the caller, by the write's own comparison: the author column or record names the caller, the author or record is unknown, or the caller has no audit actor. The field reads the rule's columns itself, so the query need not select them. They are read under the caller's column rules: a column the caller may not read is masked, which leaves the rule's transitions out, and one whose `deny-mode` is `refuse` refuses the field. The offer is read with the row and can be stale by the time the caller acts; the write judges again under the row lock.
 

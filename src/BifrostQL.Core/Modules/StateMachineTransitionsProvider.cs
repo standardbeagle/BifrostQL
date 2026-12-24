@@ -8,7 +8,7 @@ namespace BifrostQL.Core.Modules;
 /// <c>_availableTransitions</c> field emitted on state-machine tables. For each
 /// row it reads the current state-column value, asks the table's
 /// <see cref="StateMachineDefinition"/> for outgoing transitions, filters them
-/// to the set the caller's roles permit (reusing <see cref="StateMachineRoleGate"/>,
+/// to the set the caller's grants permit (reusing <see cref="StateMachineRoleGate"/>,
 /// the same rule the mutation enforcement path uses) and the set no
 /// <c>transition-not-by</c> rule refuses the caller (<see cref="TransitionActors.Judge"/>,
 /// the write's own comparison), and returns the distinct list of reachable target

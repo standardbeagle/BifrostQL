@@ -1,44 +1,28 @@
-using System.Collections;
-using BifrostQL.Core.Model;
-
 namespace BifrostQL.Core.Auth;
 
 /// <summary>
-/// Shared role-gating logic for state-machine transitions. Both the mutation
+/// The gate on a state-machine transition's <c>[...]</c> qualifiers. Both the mutation
 /// enforcement path (<c>StateMachineMutationTransformer</c>) and the read-only
 /// <c>_availableTransitions</c> discovery field reuse this single rule so the
 /// "can this caller use this transition" decision is derived in exactly one
-/// place.
+/// place. A qualifier is a grant like any other: a role, or a permission the token carries or
+/// the host's <see cref="IGrantResolver"/> adds.
 /// </summary>
 public static class StateMachineRoleGate
 {
-    private const string UserIdContextKey = MetadataKeys.Auth.DefaultUserIdContextKey;
-    private const string RolesContextKey = MetadataKeys.Auth.DefaultRolesContextKey;
-
     /// <summary>
-    /// Builds the caller identity (user id + roles) from a request user context.
+    /// The caller's identity from a request user context: the one every policy check uses
+    /// (<see cref="PolicyIdentity"/>), so a transition reads the same grants as
+    /// <c>policy-actions</c>.
     /// </summary>
     public static AppIdentity BuildIdentity(IDictionary<string, object?> userContext)
-    {
-        if (userContext is null) throw new ArgumentNullException(nameof(userContext));
-
-        var userId = userContext.TryGetValue(UserIdContextKey, out var idValue) && idValue is not null
-            ? idValue.ToString()
-            : null;
-
-        if (string.IsNullOrWhiteSpace(userId))
-            userId = "anonymous";
-
-        return new AppIdentity(userId, "state-machine-context", roles: ExtractRoles(userContext))
-        {
-            IsEngine = PolicyIdentity.IsEngineWrite(userContext),
-        };
-    }
+        => PolicyIdentity.FromUserContext(userContext);
 
     /// <summary>
     /// Answers whether <paramref name="identity"/> is permitted to use
-    /// <paramref name="transition"/>. Transitions with no required roles are open
-    /// to every caller; otherwise the caller must hold one of the required roles
+    /// <paramref name="transition"/>, by the one bracket rule
+    /// (<see cref="PolicyEvaluator.HoldsAnyGrant"/>): a transition with no qualifier is open to
+    /// every caller; otherwise the caller must hold one of them as a role or a permission
     /// (or the table's <paramref name="adminRole"/>, the model's
     /// <c>:root { policy-admin-role }</c>; none when null).
     /// </summary>
@@ -52,44 +36,6 @@ public static class StateMachineRoleGate
         if (identity is null) throw new ArgumentNullException(nameof(identity));
         if (evaluator is null) throw new ArgumentNullException(nameof(evaluator));
 
-        if (transition.RequiredRoles.Count == 0)
-            return true;
-
-        var transitionPolicy = new TablePolicy(
-            allowedActions: new[] { PolicyAction.Update },
-            rowScopeExpression: "state-machine-role-gate",
-            rowScopeRoles: transition.RequiredRoles)
-        {
-            AdminRole = adminRole,
-        };
-
-        return evaluator.CanAct(transitionPolicy, PolicyAction.Update, identity).Allowed &&
-               (identity.Roles.Any(transition.RequiredRoles.Contains) || evaluator.IsAdmin(adminRole, identity));
-    }
-
-    private static IReadOnlyList<string> ExtractRoles(IDictionary<string, object?> userContext)
-    {
-        if (!userContext.TryGetValue(RolesContextKey, out var rolesValue) || rolesValue is null)
-            return Array.Empty<string>();
-
-        if (rolesValue is string singleRole)
-            return new[] { singleRole };
-
-        if (rolesValue is IEnumerable<string> typedRoles)
-            return typedRoles.ToArray();
-
-        if (rolesValue is IEnumerable sequence)
-        {
-            var result = new List<string>();
-            foreach (var item in sequence)
-            {
-                var role = item?.ToString();
-                if (!string.IsNullOrWhiteSpace(role))
-                    result.Add(role);
-            }
-            return result;
-        }
-
-        return Array.Empty<string>();
+        return evaluator.HoldsAnyGrant(identity, transition.RequiredRoles, adminRole);
     }
 }

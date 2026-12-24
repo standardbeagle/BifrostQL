@@ -819,7 +819,9 @@ namespace BifrostQL.Core.Model
 
             /// <summary>
             /// Semicolon- or pipe-separated transition list. Format:
-            /// <c>from-&gt;to[role1,role2]@event</c>. Roles and event are optional.
+            /// <c>from-&gt;to[grant1,grant2]@event</c>. Grants and event are optional. A bracketed
+            /// grant is a role or a permission, a permission from the host's grant resolver
+            /// included, the same rule as a <c>policy-actions</c> bracket.
             /// </summary>
             public const string Transitions = "transitions";
 

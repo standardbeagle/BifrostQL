@@ -3,6 +3,7 @@
 # Runs every test project on the single current TFM (net10.0) and excludes the
 # Fuzz category. The full net9/net10/net11 matrix and the fuzzers run in the
 # release tier instead: scripts/test-release.sh, gated before pack-publish.
+# This is the command of testwalk.kdl's `epic` tier; `./test` runs it through testwalk.
 #
 #   ./scripts/test-epic.sh                # whole solution, epic tier
 #   ./scripts/test-epic.sh tests/BifrostQL.Server.Test   # one project
@@ -21,4 +22,8 @@ docker compose -f docker-compose.test.yml up -d --wait
 
 TARGET="${1:-BifrostQL.sln}"
 
-dotnet test "$TARGET" --filter "Category!=Fuzz" "${@:2}"
+# In a testwalk tier the TRX reports go where testwalk reads them; run by hand, none are written.
+REPORTS=()
+[ -z "${TESTWALK_TEST_REPORTS:-}" ] || REPORTS=(--logger trx --results-directory "$TESTWALK_TEST_REPORTS")
+
+dotnet test "$TARGET" --filter "Category!=Fuzz" "${REPORTS[@]}" "${@:2}"

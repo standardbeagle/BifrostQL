@@ -8,10 +8,11 @@ This file holds only rules that change what you do. The incidents behind them li
 
 ```bash
 dotnet build BifrostQL.sln
-dotnet test                                   # epic tier
-dotnet test --filter "FullyQualifiedName=TestName"
-scripts/test-epic.sh                          # epic tier, excludes Category=Fuzz
-scripts/test-release.sh                       # release tier: net9/10/11 + Fuzz (-p:ReleaseTests=true)
+tman test                                     # epic tier through testwalk (testwalk.kdl), excludes Category=Fuzz; the test entry point
+tman test tests/BifrostQL.Server.Test         # one project; further args go to dotnet test
+tman test-by-name '<name from tman list-tests>'  # one test
+tman test-js                                  # the JS packages' suites
+tman test-release                             # release tier: net9/10/11 + Fuzz (-p:ReleaseTests=true)
 scripts/build-ui-spa.sh && pnpm --dir tests/BifrostQL.UI.E2E e2e   # desktop E2E, on its own (never in pnpm -r test)
 ./dev-ui.sh [--port 5000]                     # desktop UI dev mode (edit-db watch + backend + Vite)
 dotnet run --project src/BifrostQL.Host --framework net10.0       # web server

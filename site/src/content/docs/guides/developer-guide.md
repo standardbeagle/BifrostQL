@@ -102,6 +102,8 @@ The repository defines two test tiers:
 ./scripts/test-release.sh
 ```
 
+With [tman](https://github.com/standardbeagle/tman) and [testwalk](https://github.com/standardbeagle/testwalk) installed, `tman test` runs the epic tier supervised and judges it from its test reports. Add a project path to run one project, or `--tier <name>` for another tier in `testwalk.kdl`. `tman test-release` runs the release tier the same way.
+
 Both scripts start `docker-compose.test.yml` (loopback ports `51433` for SQL Server, `55440` for PostgreSQL, and `53306` for MySQL) and run `scripts/build-ui-spa.sh` before invoking `dotnet test`. Outside CI, `BifrostQL.Integration.Test` reads the local container connection strings from `tests/BifrostQL.Integration.Test/local-databases.runsettings`.
 
 ### Test databases

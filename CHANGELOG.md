@@ -82,6 +82,7 @@ On `main` after v0.4.55; not yet on NuGet.
 ### Fixed
 
 - **On SQL Server, a trigger's `THROW 51000` in a large `_batch` answers as the trigger's refusal.** The set-based path (50 actions or more by default) uses the same number for its own concurrency check, so it answered `CONFLICT` "The concurrency token no longer matches" instead of what `db-error-passthrough` or `DATABASE_ERROR` says. A single write and a small batch were right already.
+- **A nested `save` or `sync` can make a state transition (behaviour change).** Every one was refused with "State transition is not permitted.", because the tree never read the row's stored state. It is now judged as a single-row update is: against the stored state under its lock, with the transition's grants and the caller's tenant and row scope. A refused transition rolls the whole tree back, and transition observers (the `audit_log` row among them) hear of each one after the commit.
 
 Found by lifecycle models of the React hooks (statewalk, `packages/@bifrostql/*/models`), each pinned by a test that failed first:
 

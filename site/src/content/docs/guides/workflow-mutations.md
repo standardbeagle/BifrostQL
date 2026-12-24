@@ -37,15 +37,15 @@ Choose the right server-side workflow surface for the job:
 
 | Mechanism | When to pick it | Transaction boundary |
 |---|---|---|
-| **Sidecar workflow endpoint** (this guide) | You want a custom ASP.NET route (`POST /workflows/...`) with arbitrary C# logic, external HTTP calls, or custom HTTP status codes. | Each `IBifrostWorkflowExecutor` call opens its own connection and commits separately. |
-| **[Server operation](/BifrostQL/guides/server-operations/)** (`IBifrostOperation`) | The steps must commit or roll back together, or clients should call the operation as a GraphQL field on `/graphql`. | One database transaction across all reads and writes in the mutation operation. |
-| **[Metadata-driven workflow](/BifrostQL/guides/workflows/)** | The sequence is declarative JSON in app metadata (manual, `on-mutation`, `on-state-transition`, or scheduled triggers) and needs no custom C# route. | Each step runs through `IWorkflowDataExecutor` and commits separately. |
+| **Sidecar workflow endpoint** (this guide) | You want a custom ASP.NET route (`POST /workflows/...`) with arbitrary C# logic, external HTTP calls, or custom HTTP status codes. | Calls made inside `RunInTransactionAsync` commit or roll back together; a call made on the executor itself commits on its own. |
+| **[Server operation](/BifrostQL/guides/server-operations/)** (`IBifrostOperation`) | Clients should call the operation as a GraphQL field on `/graphql`, with typed input and output. | One database transaction across all reads and writes in the mutation operation. |
+| **[Metadata-driven workflow](/BifrostQL/guides/workflows/)** | The sequence is declarative JSON in app metadata (manual, `on-mutation`, `on-state-transition`, or scheduled triggers) and needs no custom C# route. | One database transaction for all the steps of a run. |
 
 Sidecar workflow endpoints sit alongside generated CRUD and issue Bifrost mutations internally, keeping single-row writes on the generated fields.
 
 ## The sidecar endpoint pattern
 
-A workflow mutation is an ASP.NET endpoint hosted alongside the Bifrost GraphQL endpoint that orchestrates one or more Bifrost mutations server-side. It lives in the same host process and shares the same user context, on a separate route from `/graphql`. Each `IBifrostWorkflowExecutor` call opens its own connection and commits its own transaction, so the steps are **not** atomic: if a later step fails, earlier steps stay committed. When the steps must commit or roll back together, write a [server operation](/BifrostQL/guides/server-operations/) instead — a mutation operation runs all its reads and writes in one transaction, on `/graphql`.
+A workflow mutation is an ASP.NET endpoint hosted alongside the Bifrost GraphQL endpoint that orchestrates one or more Bifrost mutations server-side. It lives in the same host process and shares the same user context, on a separate route from `/graphql`. Steps that must commit or roll back together run inside `RunInTransactionAsync`: every call on the transaction object it hands you shares one connection and one transaction, and a failure in any of them leaves nothing written. A call made on the executor itself opens its own connection and commits on its own.
 
 The example below uses `organization_memberships` and `audit_log` from `org-model.sql` together with an illustrative application `payments` table:
 
@@ -85,44 +85,50 @@ app.MapPost("/workflows/membership/renew", async (
     if (!string.Equals(status, "expired", StringComparison.OrdinalIgnoreCase))
         return Results.BadRequest("Only expired memberships can be renewed.");
 
-    // 3. Transition state with a guarded update so a concurrent write cannot be
-    //    overwritten, then record the payment through the same mutation pipeline.
+    // 3. Copy userContext and add the server-only `workflow.audit` grant for the audit
+    //    entry (see "Scope and lock down the audit log").
+    var auditContext = UserContexts.Copy(userContext);
+    auditContext[MetadataKeys.Auth.DefaultPermissionsContextKey] =
+        PolicyIdentity.ExtractPermissions(userContext).Append("workflow.audit").ToArray();
+
+    // 4. Transition the state with a guarded update so a concurrent write cannot be
+    //    overwritten, record the payment, and write the audit entry. The three rows
+    //    commit together or not at all.
     try
     {
-        await bifrost.TransitionAsync(
-            new WorkflowTransition("organization_memberships", request.MembershipId, "status", "expired", "active"),
-            userContext,
-            ct);
+        var paymentId = await bifrost.RunInTransactionAsync(async tx =>
+        {
+            await tx.TransitionAsync(
+                new WorkflowTransition("organization_memberships", request.MembershipId, "status", "expired", "active"),
+                userContext,
+                ct);
+
+            var payment = await tx.InsertAsync("payments", new
+            {
+                tenant_id = userContext["tenant_id"],
+                membership_id = request.MembershipId,
+                amount = request.Amount,
+            }, userContext, ct);
+
+            await tx.InsertAsync("audit_log", new
+            {
+                tenant_id = userContext["tenant_id"],
+                actor_user_id = userContext["user_id"],
+                action = "membership.renewed",
+                entity_type = "organization_memberships",
+                entity_id = request.MembershipId.ToString(),
+                summary = $"Membership {request.MembershipId} renewed by payment {payment}",
+            }, auditContext, ct);
+
+            return payment;
+        }, ct);
+
+        return Results.Ok(new { paymentId });
     }
     catch (InvalidOperationException ex) when (HasErrorCode(ex, BifrostExecutionError.ConflictCode))
     {
         return Results.Conflict("Membership status changed concurrently. Reload and retry.");
     }
-
-    await bifrost.InsertAsync("payments", new
-    {
-        tenant_id = userContext["tenant_id"],
-        membership_id = request.MembershipId,
-        amount = request.Amount,
-    }, userContext, ct);
-
-    // 4. Write the audit entry with a copy of userContext carrying the server-only
-    //    `workflow.audit` grant (see "Scope and lock down the audit log").
-    var auditContext = UserContexts.Copy(userContext);
-    auditContext[MetadataKeys.Auth.DefaultPermissionsContextKey] =
-        PolicyIdentity.ExtractPermissions(userContext).Append("workflow.audit").ToArray();
-
-    await bifrost.InsertAsync("audit_log", new
-    {
-        tenant_id = userContext["tenant_id"],
-        actor_user_id = userContext["user_id"],
-        action = "membership.renewed",
-        entity_type = "organization_memberships",
-        entity_id = request.MembershipId.ToString(),
-        summary = $"Membership {request.MembershipId} renewed",
-    }, auditContext, ct);
-
-    return Results.Ok();
 }).RequireAuthorization();
 
 static bool HasErrorCode(Exception ex, string code)
@@ -140,7 +146,7 @@ record RenewMembershipRequest(int MembershipId, decimal Amount);
 
 ### `IBifrostWorkflowExecutor` reference
 
-`AddBifrostQL` and `AddBifrostEndpoints` register `IBifrostWorkflowExecutor` (and its base interface `IWorkflowDataExecutor`) automatically as a singleton. Every method executes through `BifrostDocumentExecutor` in its own connection and transaction, and accepts an optional `CancellationToken`.
+`AddBifrostQL` and `AddBifrostEndpoints` register `IBifrostWorkflowExecutor` (and its base interface `IWorkflowDataExecutor`) automatically as a singleton. Every method executes through `BifrostDocumentExecutor` and accepts an optional `CancellationToken`. Outside `RunInTransactionAsync` each call uses its own connection and transaction.
 
 | Method | Return type | Behavior and exceptions |
 |---|---|---|
@@ -148,6 +154,22 @@ record RenewMembershipRequest(int MembershipId, decimal Amount);
 | `InsertAsync(string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)` | `Task` | Inserts one row from an anonymous object, POCO, or `IDictionary<string, object?>` (matched by DB or GraphQL column name). Throws `ArgumentException` for blank `table`, empty `values`, or unknown columns; throws `InvalidOperationException` on policy, validation, or database errors. |
 | `UpdateAsync(string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)` | `Task` | Updates one row through the mutation pipeline. Same argument and pipeline error behavior as `InsertAsync`. |
 | `TransitionAsync(WorkflowTransition transition, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)` | `Task` | Sends only the primary key and `StateColumn` (`From` → `To`), adding `stateColumn = From` to the `UPDATE` `WHERE`. Throws `ArgumentException` if the table does not have a single-column primary key or if `StateColumn` is not on the table. If another writer moved the row first, nothing is written and `InvalidOperationException` is thrown with a `CONFLICT` error in its `InnerException` chain. |
+| `RunInTransactionAsync<T>(Func<IWorkflowTransaction, Task<T>> work, CancellationToken cancellationToken = default)` | `Task<T>` | Runs `work` with every call it makes on its `IWorkflowTransaction` in one transaction. Commits when `work` returns; rolls back when it throws, and rethrows that exception unchanged. |
+
+`IWorkflowTransaction` has the methods above, with these differences:
+
+- `InsertAsync` returns the row's key (`Task<object?>`), as the generated `insert` field does.
+- `DeleteAsync(string table, object key, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)` deletes the row the key columns name and returns the number of rows affected. A table with a soft-delete column is soft-deleted.
+- A read sees the writes the transaction has already made.
+- Calls run one at a time, even when started together, and a call made after the transaction has ended is refused.
+- Every call runs the full pipeline (tenant filter, policy, state machine, hooks) as the `userContext` it is given. Post-commit observers run once, after the commit, and never for a transaction that rolled back.
+- A failed or refused write ends the transaction. Catching its exception does not save the earlier steps: `RunInTransactionAsync` then rolls back and throws `InvalidOperationException` with the write's error inside.
+- A write to an [approval-gated](/BifrostQL/guides/approval-workflows/) table is refused, because it is queued for approval rather than applied.
+- The request's [operation id](/BifrostQL/guides/mutations/#operation-ids) is not used: an id names one write that commits on its own. A table with `operation-id: required` therefore refuses every write in a transaction.
+
+`RunInTransactionAsync` is available from the next release; v0.4.55 and earlier commit each call on its own.
+
+Rows a transaction writes stay locked until it ends, so make slow calls, such as an HTTP request to a payment provider, before it or after it.
 
 When any GraphQL/pipeline error occurs, `BifrostWorkflowExecutor` throws `InvalidOperationException` whose `InnerException` is GraphQL.NET's `ExecutionError` (preferring any error with `Code == "CONFLICT"`, else the first error), which in turn wraps the underlying `BifrostExecutionError` carrying `ErrorCode` (`BifrostExecutionError.ConflictCode`, `BifrostExecutionError.AccessDeniedCode`, and so on). Walk `ex.InnerException` as shown in `HasErrorCode` above to branch on error codes without string-matching error messages.
 
@@ -155,7 +177,7 @@ On a host with more than one registered GraphQL endpoint, the executor resolves 
 
 Key properties of the pattern:
 
-- **It runs server-side.** The endpoint is the only thing that knows how to compose the steps. A client cannot *choose* to do half a renewal, though a failure partway through leaves earlier steps committed (see above).
+- **It runs server-side.** The endpoint is the only thing that knows how to compose the steps. A client cannot do half a renewal, and with `RunInTransactionAsync` neither can a failure partway through.
 - **It reuses the Bifrost mutation pipeline.** Every `UpdateAsync`, `InsertAsync`, and `TransitionAsync` call runs the `IMutationTransformer` chain, so `tenant-filter`, `PolicyMutationTransformer`, and `AuditMutationTransformer` apply.
 - **State changes that depend on the state you read use `TransitionAsync`.** `UpdateAsync` writes whatever you send, so a read-check-write can overwrite a state another request set in between. `TransitionAsync(new WorkflowTransition(table, id, stateColumn, from, to), userContext, ct)` sends only the key and the state column, and the `UPDATE` matches only while the row still holds `from`. If it moved, nothing is written and the call throws `InvalidOperationException` wrapping a `BifrostExecutionError` with `ErrorCode == BifrostExecutionError.ConflictCode` (`"CONFLICT"`). It requires a single-column primary key.
 - **Every executor call takes an optional `CancellationToken`.** Pass `http.RequestAborted` so an abandoned request stops issuing writes.
@@ -168,7 +190,7 @@ Key properties of the pattern:
 A workflow endpoint **must not reimplement authorization**. The repository already has a server-side policy engine — `PolicyEvaluator`, `PolicyFilterTransformer`, and `PolicyMutationTransformer` (`src/BifrostQL.Core/Auth/`, `src/BifrostQL.Core/Modules/`) — described in the [Authorization](/BifrostQL/guides/authorization/) and [Module System](/BifrostQL/guides/modules/) guides. Workflow endpoints share it two ways:
 
 1. **Through the pipeline, automatically.** Because the endpoint issues its writes through the Bifrost mutation pipeline, `PolicyMutationTransformer` runs on every one of them. If the caller lacks `update` on `organization_memberships`, the `TransitionAsync` or `UpdateAsync` call inside the endpoint is rejected just like a direct GraphQL mutation.
-2. **For a pre-flight gate, explicitly.** When the endpoint wants to reject the *whole* operation up front (rather than failing on step 3 of 4 and leaving steps 1–2 applied), inject `IPolicyGateAccessor` (registered scoped by `AddBifrostQL`). Passing the `userContext` you already projected avoids projecting the caller twice and loads the endpoint's `IDbModel` from `PathCache<Inputs>` on demand:
+2. **For a pre-flight gate, explicitly.** When the endpoint wants to reject the *whole* operation up front (rather than failing on step 3 of 4), inject `IPolicyGateAccessor` (registered scoped by `AddBifrostQL`). Passing the `userContext` you already projected avoids projecting the caller twice and loads the endpoint's `IDbModel` from `PathCache<Inputs>` on demand:
 
    ```csharp
    // Inject IPolicyGateAccessor into the endpoint handler.

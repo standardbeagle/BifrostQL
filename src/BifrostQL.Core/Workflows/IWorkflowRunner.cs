@@ -7,7 +7,10 @@ namespace BifrostQL.Core.Workflows;
 /// <summary>
 /// Runs a workflow's steps in order through <see cref="IWorkflowDataExecutor"/>. A step failure
 /// returns a failed <see cref="WorkflowRunResult"/>; cancelling <c>cancellationToken</c> stops the
-/// run with <see cref="OperationCanceledException"/>, never a step failure.
+/// run with <see cref="OperationCanceledException"/>, never a step failure. When the executor is an
+/// <see cref="ITransactionalWorkflowExecutor"/> (BifrostQL's own is), the steps run in one
+/// transaction: a failed or cancelled run leaves nothing written, including the steps its trace
+/// reports as succeeded.
 /// </summary>
 public interface IWorkflowRunner
 {
@@ -92,8 +95,46 @@ public sealed class WorkflowRunner : IWorkflowRunner
         if (inputError is not null)
             return Failed("invalid_input", inputError, Array.Empty<WorkflowStepTrace>());
 
+        if (_executor is not ITransactionalWorkflowExecutor transactional)
+            return await RunStepsAsync(workflow, inputs, userContext, _executor, cancellationToken);
+
+        WorkflowRunResult? result = null;
+        var opened = false;
+        try
+        {
+            return await transactional.RunInTransactionAsync(async transaction =>
+            {
+                opened = true;
+                result = await RunStepsAsync(workflow, inputs, userContext, transaction, cancellationToken);
+                return result.Succeeded ? result : throw new RollBackException();
+            }, cancellationToken);
+        }
+        catch (RollBackException)
+        {
+            return result!;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && (!opened || result is { Succeeded: true }))
+        {
+            // No step failed: the transaction could not be opened (no database, no endpoint), or every
+            // step succeeded and the commit did not (a deferred constraint, a lost connection).
+            var code = IsConflict(ex) ? "conflict" : "step_failed";
+            BifrostErrorSink.Logger?.LogWarning(
+                ex, "Workflow '{WorkflowName}' could not {Phase} its transaction, code {Code}.", workflow.Name, opened ? "commit" : "open", code);
+            return Failed(code,
+                opened ? "Workflow could not be committed." : "Workflow could not be started.",
+                result?.Trace ?? Array.Empty<WorkflowStepTrace>());
+        }
+    }
+
+    private async Task<WorkflowRunResult> RunStepsAsync(
+        WorkflowDefinition workflow,
+        IDictionary<string, object?> inputs,
+        IDictionary<string, object?> userContext,
+        IWorkflowDataExecutor executor,
+        CancellationToken cancellationToken)
+    {
         var trace = new List<WorkflowStepTrace>();
-        var context = new WorkflowExecutionContext(inputs, userContext, trace, cancellationToken);
+        var context = new WorkflowExecutionContext(executor, inputs, userContext, trace, cancellationToken);
 
         var outcome = await ExecuteStepsAsync(workflow.Steps, context);
         if (!outcome.Succeeded)
@@ -235,7 +276,7 @@ public sealed class WorkflowRunner : IWorkflowRunner
         var table = RequiredString(payload, "table");
         var id = ResolveValue(RequiredProperty(payload, "id"), context)
             ?? throw new WorkflowStepException("step_failed", StepError);
-        var row = await _executor.QuerySingleAsync(table, id, context.UserContext, context.CancellationToken);
+        var row = await context.Executor.QuerySingleAsync(table, id, context.UserContext, context.CancellationToken);
         if (row is null
             && payload.TryGetProperty("required", out var required)
             && required.ValueKind == JsonValueKind.True)
@@ -251,9 +292,9 @@ public sealed class WorkflowRunner : IWorkflowRunner
         var values = ResolveObject(RequiredProperty(payload, "values"), context);
 
         if (string.Equals(action, "insert", StringComparison.OrdinalIgnoreCase))
-            await _executor.InsertAsync(table, values, context.UserContext, context.CancellationToken);
+            await context.Executor.InsertAsync(table, values, context.UserContext, context.CancellationToken);
         else if (string.Equals(action, "update", StringComparison.OrdinalIgnoreCase))
-            await _executor.UpdateAsync(table, values, context.UserContext, context.CancellationToken);
+            await context.Executor.UpdateAsync(table, values, context.UserContext, context.CancellationToken);
         else
             throw new WorkflowStepException("step_failed", StepError);
 
@@ -270,7 +311,7 @@ public sealed class WorkflowRunner : IWorkflowRunner
         var from = RequiredString(payload, "from");
         var to = RequiredString(payload, "to");
 
-        var row = await _executor.QuerySingleAsync(table, id, context.UserContext, context.CancellationToken);
+        var row = await context.Executor.QuerySingleAsync(table, id, context.UserContext, context.CancellationToken);
         if (row is null
             || !row.TryGetValue(stateColumn, out var current)
             || !string.Equals(current?.ToString(), from, StringComparison.OrdinalIgnoreCase))
@@ -282,7 +323,7 @@ public sealed class WorkflowRunner : IWorkflowRunner
         // the state read above. Echoing the whole row back failed on any column the update input
         // leaves out (computed, blind-index), overwrote concurrent edits to other columns, and let
         // a concurrent transition between this read and the write go unseen.
-        await _executor.TransitionAsync(
+        await context.Executor.TransitionAsync(
             new WorkflowTransition(table, id, stateColumn, Convert.ToString(current, System.Globalization.CultureInfo.InvariantCulture)!, to),
             context.UserContext, context.CancellationToken);
         return new Dictionary<string, object?>(row, StringComparer.OrdinalIgnoreCase)
@@ -330,7 +371,7 @@ public sealed class WorkflowRunner : IWorkflowRunner
         // the caller's tenant, so the tenant filter still pins the row to the caller's tenant.
         var auditContext = Auth.UserContexts.Copy(context.UserContext);
         auditContext[Auth.PolicyIdentity.EngineContextKey] = Auth.PolicyIdentity.EngineMarker;
-        await _executor.InsertAsync("audit_log", values, auditContext, context.CancellationToken);
+        await context.Executor.InsertAsync("audit_log", values, auditContext, context.CancellationToken);
         return values;
     }
 
@@ -364,7 +405,7 @@ public sealed class WorkflowRunner : IWorkflowRunner
         var branches = inlineSteps.Select(s =>
         {
             var branchTrace = new List<WorkflowStepTrace>();
-            var isolated = new WorkflowExecutionContext(context.Inputs, context.UserContext, branchTrace, context.CancellationToken);
+            var isolated = new WorkflowExecutionContext(context.Executor, context.Inputs, context.UserContext, branchTrace, context.CancellationToken);
             foreach (var (key, value) in context.NamedOutputs)
                 isolated.NamedOutputs[key] = value;
             return (task: RunStepAsync(s, isolated), trace: branchTrace);
@@ -557,11 +598,13 @@ public sealed class WorkflowRunner : IWorkflowRunner
     private sealed class WorkflowExecutionContext
     {
         public WorkflowExecutionContext(
+            IWorkflowDataExecutor executor,
             IDictionary<string, object?> inputs,
             IDictionary<string, object?> userContext,
             List<WorkflowStepTrace> trace,
             CancellationToken cancellationToken)
         {
+            Executor = executor;
             Inputs = inputs;
             UserContext = userContext;
             Trace = trace;
@@ -569,6 +612,9 @@ public sealed class WorkflowRunner : IWorkflowRunner
         }
 
         public CancellationToken CancellationToken { get; }
+
+        /// <summary>The run's data access: its transaction, or the runner's executor when it has none.</summary>
+        public IWorkflowDataExecutor Executor { get; }
 
         public IDictionary<string, object?> Inputs { get; }
         public IDictionary<string, object?> UserContext { get; }
@@ -593,6 +639,9 @@ public sealed class WorkflowRunner : IWorkflowRunner
         WorkflowStep? FailedStep,
         StepRunResult? FailedResult,
         object? LastOutput);
+
+    /// <summary>Leaves the transaction body of a failed run, so the transaction rolls back.</summary>
+    private sealed class RollBackException : Exception;
 
     private sealed class WorkflowStepException : Exception
     {

@@ -505,7 +505,7 @@ until it ends.
 |---|---|---|---|
 | Server operation (`IBifrostOperation`) | Custom root query or mutation field on `/graphql` (in introspection) | One shared transaction for all reads and writes in a mutation operation | Multi-step business logic that must commit or roll back as a unit and be callable on `/graphql` |
 | Mutation hook (`IBeforeCommitMutationHook`, `IInTransactionMutationHook`) | Runs on existing generated table mutations | Joins the table mutation's transaction | Enforcing invariants, vetoing writes, or writing dependent rows whenever any caller mutates a table |
-| Workflow (`IBifrostWorkflowExecutor`) | Sidecar ASP.NET route or app-metadata workflow definition | Each step opens and commits its own transaction | Multi-step orchestration outside `/graphql` where steps do not need one database transaction |
+| Workflow (`IBifrostWorkflowExecutor`) | Sidecar ASP.NET route or app-metadata workflow definition | One transaction for the calls inside `RunInTransactionAsync` and for the steps of a declared workflow; otherwise each call commits on its own | Multi-step orchestration outside `/graphql` |
 
 ## Limits
 

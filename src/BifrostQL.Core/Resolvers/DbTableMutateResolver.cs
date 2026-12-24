@@ -48,10 +48,14 @@ namespace BifrostQL.Core.Resolvers
             if (action == MutationAction.InsertWithFiles)
                 return Coerce(await InsertWithFilesObject(context, table, mutationTransformers, model, conFactory, Coerce));
 
+            // A write in a workflow transaction belongs to it whatever id the request carried: the id
+            // path below opens and commits a scope of its own.
+            var ambient = OperationWriteScope.Ambient(context.UserContext);
+
             // A write carrying a caller operation id runs inside one operation scope that also
             // claims and records the id, so the record commits with the write or not at all.
             var operationId = OperationIdExecution.Resolve(context, table);
-            if (operationId is not null)
+            if (operationId is not null && ambient is null)
             {
                 if (action is not (MutationAction.Insert or MutationAction.Update or MutationAction.Upsert
                     or MutationAction.Delete or MutationAction.Save))
@@ -67,7 +71,13 @@ namespace BifrostQL.Core.Resolvers
                     context.CancellationToken));
             }
 
-            return Coerce(await DispatchAsync(action, context, table, mutationTransformers, model, conFactory, dialect, writeScope: null));
+            // A gated write commits a pending row and then fails, which cannot be one step of an
+            // all-or-nothing transaction; server operations refuse it the same way.
+            if (ambient is not null && Modules.Approval.ApprovalConfig.FromTable(table).RequiresApproval)
+                throw new BifrostExecutionError(
+                    $"'{table.GraphQlName}' cannot be written in a workflow transaction: the table is approval-gated, " +
+                    "and a gated write is queued for approval rather than applied.");
+            return Coerce(await DispatchAsync(action, context, table, mutationTransformers, model, conFactory, dialect, ambient));
 
             // This field carries two different meanings — the affected row's KEY, or
             // an affected-row COUNT for a delete or a composite key — through ONE
@@ -223,9 +233,11 @@ namespace BifrostQL.Core.Resolvers
                 WriteScope = writeScope,
                 InsertContent = insertContent,
                 // This resolver opens a write scope only for a write carrying an operation id
-                // (OperationIdExecution.ExecuteAsync), so the scope is the id's evidence. A check run
-                // ahead of that scope says so itself.
-                RecordsOperationId = writeScope is not null || recordsOperationId,
+                // (OperationIdExecution.ExecuteAsync), so the scope is the id's evidence, unless it is
+                // the ambient one of a workflow transaction, which records no id. A check run ahead
+                // of that scope says so itself.
+                RecordsOperationId = recordsOperationId
+                    || writeScope is not null && !ReferenceEquals(writeScope, OperationWriteScope.Ambient(context.UserContext)),
                 Model = model,
                 ConnFactory = conFactory,
                 Transformers = mutationTransformers,

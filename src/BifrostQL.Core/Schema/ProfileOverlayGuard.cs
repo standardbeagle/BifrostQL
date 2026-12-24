@@ -26,7 +26,7 @@ namespace BifrostQL.Core.Schema;
 /// <item>a key absent from the base is added: <c>tenant-filter</c>, <c>auto-filter</c>,
 /// <c>soft-delete</c>, <c>policy-read-deny</c>, <c>policy-write-deny</c>, <c>policy-self-deny</c>,
 /// <c>policy-row-scope</c>, <c>policy-write-scope</c>, <c>read-requires</c>,
-/// <c>write-requires</c>, <c>writable-values</c>, <c>policy-write-when</c>, and <c>policy-actions</c> on a table the base
+/// <c>write-requires</c>, <c>writable-values</c>, <c>policy-write-when</c>, <c>fk-requires</c>, and <c>policy-actions</c> on a table the base
 /// leaves without any policy;</item>
 /// <item><c>policy-default</c> is added as <c>deny</c>.</item>
 /// </list>
@@ -41,7 +41,8 @@ public static class ProfileOverlayGuard
         // The refusal's wording, not a rule: a profile may word it its own way.
         .Where(key => !string.Equals(key, MetadataKeys.Policy.WriteRequiresMessage, StringComparison.OrdinalIgnoreCase)
                       && !string.Equals(key, MetadataKeys.Policy.WriteScopeMessage, StringComparison.OrdinalIgnoreCase)
-                      && !string.Equals(key, MetadataKeys.Policy.WriteWhenCode, StringComparison.OrdinalIgnoreCase))
+                      && !string.Equals(key, MetadataKeys.Policy.WriteWhenCode, StringComparison.OrdinalIgnoreCase)
+                      && !string.Equals(key, MetadataKeys.Policy.FkRequiresCode, StringComparison.OrdinalIgnoreCase))
         .Distinct(StringComparer.OrdinalIgnoreCase)
         .ToArray();
 
@@ -65,7 +66,7 @@ public static class ProfileOverlayGuard
         MetadataKeys.Policy.ReadDeny, MetadataKeys.Policy.WriteDeny,
         MetadataKeys.Policy.RowScope, MetadataKeys.Policy.WriteScope, MetadataKeys.Policy.ReadRequires,
         MetadataKeys.Policy.WriteRequires, MetadataKeys.Policy.WritableValues, MetadataKeys.Policy.SelfDeny,
-        MetadataKeys.Policy.WriteWhen,
+        MetadataKeys.Policy.WriteWhen, MetadataKeys.Policy.FkRequires,
     };
 
     /// <summary>

@@ -27,7 +27,7 @@ public sealed class ProfileOverlayGuardTests : IAsyncLifetime
             "DROP TABLE IF EXISTS orders; DROP TABLE IF EXISTS ledger; DROP TABLE IF EXISTS audit;" +
             "CREATE TABLE orders (id INTEGER PRIMARY KEY, tenant_id TEXT NOT NULL, other_tenant TEXT NULL, " +
             "deleted_at TEXT NULL, removed_at TEXT NULL, secret TEXT NULL, note TEXT NULL);" +
-            "CREATE TABLE ledger (id INTEGER PRIMARY KEY, amount TEXT NULL);" +
+            "CREATE TABLE ledger (id INTEGER PRIMARY KEY, amount TEXT NULL, order_id INTEGER NULL REFERENCES orders(id));" +
             "CREATE TABLE audit (id INTEGER PRIMARY KEY, entry TEXT NULL);", _keepAlive);
         await cmd.ExecuteNonQueryAsync();
     }
@@ -87,6 +87,7 @@ public sealed class ProfileOverlayGuardTests : IAsyncLifetime
         "*.orders { policy-row-scope: id = {user_id} }",
         "*.ledger { policy-default: deny }",
         "*.ledger { policy-write-when: amount is null; policy-write-when-code: closed; policy-write-when-actions: delete }",
+        "*.ledger.order_id { fk-requires: id is not null; fk-requires-code: closed }",
         "*.orders { tenant-filter: tenant_id }",
     };
 
@@ -119,6 +120,16 @@ public sealed class ProfileOverlayGuardTests : IAsyncLifetime
             new[] { $"*.ledger {{ {overlay} }}" });
 
         widened.Should().ContainSingle().Which.Should().Contain(expected);
+    }
+
+    [Fact]
+    public async Task Changing_the_bases_fk_requires_is_widening()
+    {
+        var widened = await WideningAsync(
+            new[] { "*.ledger.order_id { fk-requires: id is not null; fk-requires-code: closed }" },
+            new[] { "*.ledger.order_id { fk-requires: id is null; fk-requires-code: shut }" });
+
+        widened.Should().ContainSingle().Which.Should().Contain("'fk-requires' changes from 'id is not null'");
     }
 
     [Fact]

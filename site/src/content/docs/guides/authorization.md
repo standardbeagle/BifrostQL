@@ -96,6 +96,8 @@ generated allow-list.
 | `policy-write-when` | table | `and`-joined terms: `column = literal`, `column <> literal`, `column is null`, `column is not null` | None; a stored row's own values never refuse an update or delete |
 | `policy-write-when-code` | table | Error code (letters, digits, `_`) | Required with `policy-write-when` |
 | `policy-write-when-actions` | table | `update`, `delete` or both | Both |
+| `fk-requires` | column | `and`-joined terms over the parent table, as for `policy-write-when` | None; any parent row may be referenced |
+| `fk-requires-code` | column | Error code (letters, digits, `_`) | Required with `fk-requires` |
 | `policy-self-deny` | table | Comma list of column names | None; callers may update listed columns on their own row if otherwise allowed. |
 | `policy-self-column` | table | Single column name | `user_id` (used only when `policy-self-deny` is set on the table). |
 
@@ -411,6 +413,42 @@ A write to a row that fails the condition is refused, and nothing is written:
 
 GraphQL clients get the declared code. gRPC, OData, pgwire and the other front doors refuse the
 write with their own generic failure.
+
+## Require a live parent row
+
+`fk-requires` on a foreign key's column states what the referenced row must look like before a
+write may point at it, such as "time goes only on a live task". Available from the next release;
+v0.4.55 and earlier do not know the key.
+
+```text
+public.project_tasks.task_id { fk-requires: archived = false; fk-requires-code: task_not_live }
+```
+
+The terms are those of [`policy-write-when`](#close-a-row-to-further-writes), over the parent
+table's columns. If the parent table has `soft-delete`, a deleted parent is refused as well, with
+no term for it.
+
+A refused write answers the declared code, and a `_batch`, `save` or `sync` rolls back whole:
+
+```json
+{ "errors": [{ "message": "A referenced row can no longer be used.", "extensions": { "code": "task_not_live" } }] }
+```
+
+- It is judged on every insert that makes the reference and on an update that names the foreign
+  key, even with the stored value. An update that does not name it may keep a parent that has since
+  closed, so old rows stay editable. A foreign key column that is part of the table's own primary
+  key only finds the row, so an update may always name it. A delete is never judged. A nested `save` child names the key it is nested under.
+- The parent is read in the write's own transaction, under a lock that makes a concurrent change to
+  it wait (or the write wait for the change and judge what it left). On PostgreSQL and MySQL other
+  writes that reference the same parent are not blocked. On SQL Server they wait for each other
+  until the first commits, so keep a batch that references a busy parent short; two batches that
+  reference the same parents in opposite orders can deadlock, and the loser answers `SAVE_CONFLICT`.
+- Another tenant's parent and a missing one keep the tenant check's answer, `ACCESS_DENIED` with
+  "A referenced row is not available.", so the code never confirms that such a row exists. Where
+  the parent table has no `tenant-filter`, a missing parent fails the condition.
+- A `NULL` foreign key references nothing and passes. The admin role does not bypass the rule.
+- Model load refuses the key on a column that is not in exactly one database foreign key, a
+  condition the parent table cannot answer, and a missing code.
 
 ## Deny columns
 

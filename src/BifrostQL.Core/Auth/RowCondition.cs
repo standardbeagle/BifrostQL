@@ -24,7 +24,7 @@ internal sealed record RowConditionTerm(ColumnDto Column, RowConditionOperator O
 
 /// <summary>
 /// The grammar of a condition metadata declares over one stored row
-/// (<c>policy-write-when</c>): terms joined by <c>and</c>, each
+/// (<c>policy-write-when</c>, <c>fk-requires</c>): terms joined by <c>and</c>, each
 /// <c>column = literal</c>, <c>column &lt;&gt; literal</c>, <c>column is null</c> or
 /// <c>column is not null</c>. A literal is a number, <c>true</c>, <c>false</c> or text in single
 /// quotes (<c>''</c> is one quote). The one parser: the model-load validator and the write path

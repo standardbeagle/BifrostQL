@@ -774,6 +774,35 @@ namespace BifrostQL.Core.Model
             public const string WriteWhenActions = "policy-write-when-actions";
 
             /// <summary>
+            /// Column-level condition the row a foreign key REFERENCES must meet for a write to
+            /// make the reference, such as "time goes only on a live task". Terms as for
+            /// <see cref="WriteWhen"/>, over the parent table's columns. Example:
+            /// <c>public.project_tasks.task_id { fk-requires: archived = false; fk-requires-code: task_not_live }</c>
+            /// <para>
+            /// Judged on every insert that makes the reference and on an update that names a column
+            /// of the foreign key; an update that leaves the reference alone may keep a parent that
+            /// has since closed. A parent table with <c>soft-delete</c> must also not be deleted.
+            /// The parent is read in the write's transaction under the reference lock, so a
+            /// concurrent change to it is either seen or waits. A refusal answers
+            /// <c>extensions.code</c> <see cref="FkRequiresCode"/> with "A referenced row can no
+            /// longer be used."; a <c>_batch</c> or save rolls back whole.
+            /// </para>
+            /// <para>
+            /// A parent of another tenant, or a missing one, still answers the tenant check's own
+            /// message. Where the parent has no <c>tenant-filter</c>, a missing parent fails the
+            /// condition. The admin role does not bypass it. The column must be part of exactly one
+            /// database foreign key; anything the parent table cannot answer refuses model load.
+            /// </para>
+            /// </summary>
+            public const string FkRequires = "fk-requires";
+
+            /// <summary>
+            /// The error code a write refused by <see cref="FkRequires"/> answers with, on the same
+            /// column. Required with it; the same form as <see cref="WriteWhenCode"/>.
+            /// </summary>
+            public const string FkRequiresCode = "fk-requires-code";
+
+            /// <summary>
             /// Model-level (<c>:root</c>) comma-separated list of grant names (roles or
             /// permissions) to add to the <c>_policyGrants</c> catalogue: grants your database
             /// or server code checks (a row-level security policy, a view, a server operation)

@@ -29,6 +29,10 @@ On `main` after v0.4.55; not yet on NuGet.
 
 - **A bracketed transition qualifier accepts a permission as well as a role (behaviour change).** `transitions: submitted->approved[orders.approve]` read the caller's `roles` alone, so a permission from the token or from the host's `IGrantResolver` could never unlock the edge although it satisfied the same name in `policy-actions`. The gate and `_availableTransitions` now use the one bracket rule. A model whose qualifier has the same name as a permission now admits that permission's holders, and a caller holding the `policy-admin-role` name as a permission passes too; every other caller is refused with the same message as before.
 
+### Fixed
+
+- **On SQL Server, a trigger's `THROW 51000` in a large `_batch` answers as the trigger's refusal.** The set-based path (50 actions or more by default) uses the same number for its own concurrency check, so it answered `CONFLICT` "The concurrency token no longer matches" instead of what `db-error-passthrough` or `DATABASE_ERROR` says. A single write and a small batch were right already.
+
 ## 0.4.55 — 2026-12-16 (CDC mail durability)
 
 Tag `v0.4.55` · NuGet `0.4.1050`.

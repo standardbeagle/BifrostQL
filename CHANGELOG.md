@@ -72,6 +72,8 @@ On `main` after v0.4.55; not yet on NuGet.
 
 ### Fixed
 
+- **On SQL Server, a trigger's `THROW 51000` in a large `_batch` answers as the trigger's refusal.** The set-based path (50 actions or more by default) uses the same number for its own concurrency check, so it answered `CONFLICT` "The concurrency token no longer matches" instead of what `db-error-passthrough` or `DATABASE_ERROR` says. A single write and a small batch were right already.
+
 Found by lifecycle models of the React hooks (statewalk, `packages/@bifrostql/*/models`), each pinned by a test that failed first:
 
 - **`useBifrostInfinite` refetches when `buildVariables` asks for different variables.** The cache key held the query and the initial page param, not what `buildVariables` reads, so changing a filter kept the previous filter's pages and started no request.

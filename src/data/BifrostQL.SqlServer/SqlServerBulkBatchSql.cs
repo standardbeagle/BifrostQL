@@ -18,7 +18,9 @@ internal static class SqlServerBulkBatchSql
     internal const string GroupColumn = "__grp";
     internal const string ConflictColumn = "__conflict";
     internal const string StagedColumnPrefix = "__c_";
+    // An app's trigger may THROW the same number, so the pair is what names the conflict.
     internal const string ConflictErrorNumber = "51000";
+    internal const string ConflictErrorMessage = "BIFROST_BULK_CONFLICT";
 
     internal static string StagedColumn(string column) => StagedColumnPrefix + column;
 
@@ -100,7 +102,7 @@ internal static class SqlServerBulkBatchSql
         sb.Append("IF EXISTS (SELECT 1 FROM ").Append(stage).Append(" s WHERE s.")
           .Append(dialect.EscapeIdentifier(ConflictColumn)).Append(" = 1 AND NOT EXISTS (SELECT 1 FROM ")
           .Append(outTable).Append(" o WHERE o.").Append(seq).Append(" = s.").Append(seq).Append("))\r\n")
-          .Append("    THROW ").Append(ConflictErrorNumber).Append(", N'BIFROST_BULK_CONFLICT', 1;\r\n");
+          .Append("    THROW ").Append(ConflictErrorNumber).Append(", N'").Append(ConflictErrorMessage).Append("', 1;\r\n");
         if (ownTransaction)
         {
             sb.Append(dialect.CommitTransactionSql).Append("\r\nEND TRY\r\nBEGIN CATCH\r\n");

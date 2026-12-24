@@ -731,6 +731,49 @@ namespace BifrostQL.Core.Model
             public const string WriteScopeMessage = "write-scope-message";
 
             /// <summary>
+            /// Table-level condition the STORED row must meet for an update or delete to touch it,
+            /// such as "protected rows are never changed" or "locked time stays as it is". Terms
+            /// are joined by <c>and</c>, each <c>column = literal</c>, <c>column &lt;&gt; literal</c>,
+            /// <c>column is null</c> or <c>column is not null</c>; a literal is a number,
+            /// <c>true</c>, <c>false</c> or text in single quotes. Example:
+            /// <c>public.invoice_item_types { policy-write-when: is_protected = false; policy-write-when-code: protected_item_type; policy-write-when-actions: update,delete }</c>
+            /// <para>
+            /// A write that names a row failing the condition is refused with
+            /// <c>extensions.code</c> set to <see cref="WriteWhenCode"/> and the message "This
+            /// record can no longer be changed this way."; a <c>_batch</c> or save rolls back
+            /// whole. The row is read under the update lock in the write's transaction, so a
+            /// concurrent change to it is seen. The row as the write would leave it is not judged:
+            /// an update may set the column that closes the row. A comparison with a NULL column is
+            /// not true, so such a row is refused. Reads and inserts are unaffected.
+            /// </para>
+            /// <para>
+            /// It is a rule about the row, not the caller: the admin role does not bypass it. A row
+            /// the caller cannot reach (another tenant's, one outside a row or write scope) answers
+            /// as it did without the key, never with the code. The row's <c>_can</c> field reports
+            /// it. Filtered (set-based) updates are refused on the table, and its batches take the
+            /// per-row path. A malformed term, an unknown column or a value the column cannot hold
+            /// refuses model load. Unlike the other <c>policy-*</c> keys it does not make the table
+            /// policy-governed.
+            /// </para>
+            /// </summary>
+            public const string WriteWhen = "policy-write-when";
+
+            /// <summary>
+            /// The error code a write refused by <see cref="WriteWhen"/> answers with, as
+            /// <c>extensions.code</c>. Required with it. Letters, digits and <c>_</c>, starting with
+            /// a letter, at most 64 characters; one of BifrostQL's own codes (<c>CONFLICT</c>,
+            /// <c>ACCESS_DENIED</c>, ...) refuses model load. GraphQL clients see it; the other
+            /// front doors answer the refusal with their own generic failure.
+            /// </summary>
+            public const string WriteWhenCode = "policy-write-when-code";
+
+            /// <summary>
+            /// The writes <see cref="WriteWhen"/> judges: <c>update</c>, <c>delete</c> or both,
+            /// comma-separated. Absent means both. A soft delete is a delete.
+            /// </summary>
+            public const string WriteWhenActions = "policy-write-when-actions";
+
+            /// <summary>
             /// Model-level (<c>:root</c>) comma-separated list of grant names (roles or
             /// permissions) to add to the <c>_policyGrants</c> catalogue: grants your database
             /// or server code checks (a row-level security policy, a view, a server operation)

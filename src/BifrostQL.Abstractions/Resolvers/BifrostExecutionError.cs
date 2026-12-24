@@ -36,6 +36,13 @@ namespace BifrostQL.Core.Resolvers
         public string? ErrorCode { get; init; }
 
         /// <summary>
+        /// True when <see cref="ErrorCode"/> is a code the model's metadata declares for a refusal
+        /// of this row (<c>policy-write-when-code</c>), not one of BifrostQL's own. Code that acts
+        /// on the condition cannot list such codes, so it asks this instead.
+        /// </summary>
+        public bool IsDeclaredRefusal { get; init; }
+
+        /// <summary>
         /// The name of the database constraint that refused the write, for a
         /// <see cref="ConflictCode"/>, <see cref="ExclusionViolationCode"/>,
         /// <see cref="ForeignKeyViolationCode"/> or <see cref="CheckViolationCode"/> error whose

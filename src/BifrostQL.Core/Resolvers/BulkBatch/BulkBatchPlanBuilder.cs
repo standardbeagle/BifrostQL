@@ -225,6 +225,13 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                 reason = "policy-write-scope reads through the write transaction on this table";
                 return false;
             }
+            // policy-write-when refuses a stored row that fails its condition through a locked read
+            // of it in the write's transaction (WriteWhenGuard).
+            if (Auth.WriteWhen.AppliesTo(table))
+            {
+                reason = "policy-write-when reads the stored row through the write transaction on this table";
+                return false;
+            }
             // policy-self-deny refuses the caller's own row through a locked read of it in the
             // write's transaction (SelfDenyGuard), which the plan's chain cannot make.
             if (Auth.PolicyConfigCollector.FromTable(table).SelfDenyColumns.Count > 0)

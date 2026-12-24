@@ -47,7 +47,10 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
             $"{TableSchema}.{table} {{ deferrable: enabled; undo-window: 1h; concurrency-token: version; history: enabled }}";
         Model = await new DbModelLoader(ConnFactory, new MetadataLoader(new[]
         {
-            Deferrable("clients"), Deferrable("projects"), Deferrable("entries"), Deferrable("readings"),
+            Deferrable("clients"),
+            // A client someone has since marked locked is closed to every write, the undo's included.
+            $"{TableSchema}.clients {{ policy-write-when: name <> 'locked'; policy-write-when-code: client_locked }}",
+            Deferrable("projects"), Deferrable("entries"), Deferrable("readings"),
             $"{TableSchema}.receipts {{ deferrable: enabled; undo-window: 1h; concurrency-token: version; history: enabled; tenant-filter: account_id; " +
                 "storage: `bucket:receipts;provider:local` }",
             $"{TableSchema}.receipts.attachment {{ file: document }}",
@@ -233,6 +236,25 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         (await CountAsync("clients", "id = 1")).Should().Be(1);
         (await CountAsync("clients", "id = 2")).Should().Be(0, "the undo went on after the refusal");
         (await CountAsync("projects", "id = 10")).Should().Be(1);
+        (await StateAsync(changeSet)).Should().Be("partial");
+    }
+
+    [SkippableFact]
+    public async Task Undo_OfARowClosedSince_IsAConflictWithTheDeclaredCode_AndTheRestIsUndone()
+    {
+        Skip.IfNot(Available, "test database environment variable not set");
+        await ExecAsync("INSERT INTO clients (id, name, note, version) VALUES (1, 'Acme', 'a', 1), (2, 'Globex', 'b', 1)");
+        // Client 1 is written last, so its inverse replays first and is refused first.
+        var changeSet = await BatchAsync("clients",
+            new MutationBatchAction(MutationIntentAction.Update, new Dictionary<string, object?> { ["id"] = 2, ["note"] = "set", ["version"] = 1 }),
+            new MutationBatchAction(MutationIntentAction.Update, new Dictionary<string, object?> { ["id"] = 1, ["note"] = "set", ["version"] = 1 }));
+        await ExecAsync("UPDATE clients SET name = 'locked' WHERE id = 1");
+
+        var result = await UndoAsync(changeSet);
+
+        ShouldBe(result, changeSet, 1, Conflict("clients", 1, "client_locked"));
+        (await CountAsync("clients", "id = 1 AND note = 'set'")).Should().Be(1);
+        (await CountAsync("clients", "id = 2 AND note = 'b'")).Should().Be(1, "the undo went on after the refusal");
         (await StateAsync(changeSet)).Should().Be("partial");
     }
 

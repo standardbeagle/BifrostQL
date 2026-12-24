@@ -123,7 +123,7 @@ public sealed class DeferredUndoEngine
                 else
                     conflicts.Add(new DeferredUndoConflict(delta.Table, delta.Pk, BifrostExecutionError.ConflictCode));
             }
-            catch (BifrostExecutionError error) when (IsRowRefusal(error.ErrorCode))
+            catch (BifrostExecutionError error) when (IsRowRefusal(error))
             {
                 // The step's own transaction rolled back; the row keeps its current state.
                 conflicts.Add(new DeferredUndoConflict(delta.Table, delta.Pk, error.ErrorCode!));
@@ -145,8 +145,10 @@ public sealed class DeferredUndoEngine
     /// <c>undoing</c>, and a later call resumes it. Before, only <c>CONFLICT</c> counted, so a
     /// foreign key that now has children, a check or a trigger refusal stopped the undo midway
     /// after earlier steps had committed, and every resume stopped on the same row again.
+    /// A code the model declares (<see cref="BifrostExecutionError.IsDeclaredRefusal"/>) is a
+    /// refusal of the row by definition.
     /// </summary>
-    internal static bool IsRowRefusal(string? errorCode) => errorCode is
+    internal static bool IsRowRefusal(BifrostExecutionError error) => error.IsDeclaredRefusal || error.ErrorCode is
         BifrostExecutionError.ConflictCode
         or BifrostExecutionError.ForeignKeyViolationCode
         or BifrostExecutionError.CheckViolationCode

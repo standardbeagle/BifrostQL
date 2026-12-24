@@ -232,6 +232,19 @@ namespace BifrostQL.Core.Model
             /// </summary>
             public const string ConstraintMessages = "constraint-messages";
 
+            /// <summary>
+            /// Table-level error codes for this table's unique constraints, so a client can tell
+            /// "this slot is taken" from any other conflict. Entries are separated by <c>|</c>, each
+            /// <c>constraint_name -&gt; code</c>. Example:
+            /// <c>public.bookings { db-refusal-constraint: bookings_slot_unique -&gt; slot_taken }</c>
+            /// A write that unique constraint refuses answers <c>extensions.code</c> with the code
+            /// instead of <c>CONFLICT</c>; its sentence comes from <c>constraint-messages</c>. On
+            /// SQLite the name is the unique index's. GraphQL clients see it; the other front doors
+            /// keep their own answer. Model load refuses an entry of another shape, a constraint
+            /// listed twice, and a code that is one of BifrostQL's own.
+            /// </summary>
+            public const string DbRefusalConstraint = "db-refusal-constraint";
+
             /// <summary>HTML5 input type override.</summary>
             public const string InputType = "input-type";
 
@@ -1201,6 +1214,20 @@ namespace BifrostQL.Core.Model
             /// </para>
             /// </summary>
             public const string DbErrorPassthrough = "db-error-passthrough";
+
+            /// <summary>
+            /// Model-level refusals your own SQL writes, answered with an error code your app
+            /// declares. Entries are separated by <c>|</c>, each
+            /// <c>&lt;database error code&gt; prefix &lt;text&gt; [-&gt; code]</c>. Example:
+            /// <c>:root { db-refusal: 23514 prefix booking_refused: | 50000 prefix Locked: -&gt; week_locked }</c>
+            /// A failure with that SQLSTATE or dialect error number, whose message starts with the
+            /// text, answers <c>extensions.code</c> with the code and, as its message, what the SQL
+            /// wrote after the prefix. Without <c>-&gt;</c> the code is the prefix less its trailing
+            /// colon. Every other error keeps its sanitized answer. GraphQL clients see it; the
+            /// other front doors keep the sanitized answer. Model load refuses an entry of another
+            /// shape, one listed twice, and a code that is one of BifrostQL's own.
+            /// </summary>
+            public const string DbRefusal = "db-refusal";
 
             /// <summary>
             /// Model-level PostgreSQL notification channel that reloads the schema, such as

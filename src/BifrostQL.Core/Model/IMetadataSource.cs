@@ -113,6 +113,7 @@ namespace BifrostQL.Core.Model
             MetadataKeys.Batch.DuplicatePolicy,
             // Operator sentences for named constraint refusals (ConstraintMessages).
             MetadataKeys.Validation.ConstraintMessages,
+            MetadataKeys.Validation.DbRefusalConstraint,
             MetadataKeys.FilteredUpdate.Enabled,
             MetadataKeys.FilteredUpdate.MaxAffected,
             MetadataKeys.DataType.Type,
@@ -347,6 +348,7 @@ namespace BifrostQL.Core.Model
             MetadataKeys.Model.MaxQueryRows,
             MetadataKeys.Model.MutationForms,
             MetadataKeys.Model.DbErrorPassthrough,
+            MetadataKeys.Model.DbRefusal,
             // The PostgreSQL channel whose NOTIFY reloads the schema (a miscased key must be
             // flagged, not leave the host silently never reloading).
             MetadataKeys.Model.SchemaReloadChannel,

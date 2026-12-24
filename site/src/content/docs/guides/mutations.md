@@ -764,10 +764,37 @@ which table a violation belongs to. Model load refuses an entry with no `=` or n
 malformed bracket, a column the table does not have, and a constraint listed twice, on one table
 or on two.
 
-It works where the database names the constraint: every kind on PostgreSQL, a foreign key and a
-check on MySQL and SQL Server, a check on SQLite (see the tables above). A unique violation on
-MySQL, SQL Server or SQLite names no constraint, so it keeps `A conflicting record already
-exists.`.
+It works where the database names the constraint: every kind on PostgreSQL, a unique key, a
+foreign key and a check on MySQL and SQL Server, and a check on SQLite (see the tables above).
+SQLite reports only the columns of a unique violation, so there the name to list is that of the
+unique index on those columns (`CREATE UNIQUE INDEX clients_email_unique ON clients (email)`).
+
+### Giving a unique constraint its own code
+
+Every unique violation answers `CONFLICT`. To let a client act on one of them ("this slot is
+taken, pick another"), declare a code for the constraint on its table (from the next release;
+v0.4.55 and earlier do not know the key):
+
+```
+public.bookings { db-refusal-constraint: bookings_slot_unique -> slot_taken; constraint-messages: bookings_slot_unique[slot] = That slot is taken. }
+```
+
+```json
+{ "message": "That slot is taken.",
+  "extensions": { "code": "slot_taken", "constraint": "bookings_slot_unique", "columns": ["slot"] } }
+```
+
+- Entries are separated by `|`, each `constraint_name -> code`. The name is matched as
+  `constraint-messages` matches it, on PostgreSQL, SQL Server, MySQL and SQLite.
+- The sentence comes from `constraint-messages`. Without an entry there, the answer keeps the
+  sentence BifrostQL writes ("A record with this Slot already exists.").
+- A code is letters, digits and `_`, starts with a letter, and cannot be one of BifrostQL's own.
+- The table's own entry answers. MySQL before 8.0.19 does not say which table refused the write,
+  so there the code is used only when one table of the model has a unique index of that name.
+- SQL Server gives the constraint's name only inside its message, which BifrostQL reads in
+  English. A login with another language keeps `CONFLICT`.
+- A unique constraint you do not list keeps `CONFLICT`. A client that treats `CONFLICT` as
+  "already exists" must learn the new code before you declare it.
 
 A registered `IDatabaseErrorMapper` that answers the violation wins over the sentence. The
 sentence also wins over `db-error-passthrough` for these four kinds. It applies to every GraphQL
@@ -825,6 +852,46 @@ The passthrough applies to every GraphQL field, over HTTP and over the binary We
 a generated write, a `_batch`, `save`/`sync`, a server operation, and a read whose SQL raises a
 listed code. Other front doors (gRPC, pgwire, RESP, the MCP and protocol adapters) keep the
 sanitized answer, because they never forward a database message.
+
+### Answering a trigger's refusal with a code
+
+`db-error-passthrough` answers `VALIDATION_FAILED` for everything its codes cover, and passes on
+every message raised with them. To give a trigger's refusal its own code, start the message with
+a prefix and declare the prefix at the root of the model (from the next release; v0.4.55 and
+earlier do not know the key):
+
+```
+:root { db-refusal: 23514 prefix booking_refused: | P0001 prefix Locked: -> week_locked }
+```
+
+```sql
+RAISE EXCEPTION 'booking_refused: The studio is closed that day.' USING ERRCODE = '23514';
+```
+
+```json
+{ "message": "The studio is closed that day.",
+  "extensions": { "code": "booking_refused" } }
+```
+
+- Entries are separated by `|`, each `<database error code> prefix <text> [-> code]`. The database
+  error code is the one `db-error-passthrough` takes: a SQLSTATE, or the dialect's error number
+  (SQL Server's `THROW 51000, 'booking_refused: …', 1` is `51000`; `RAISERROR` with a string is
+  `50000`).
+- The message must start with the text, in the same case. The client gets what follows it. A
+  message with nothing after the prefix is not matched.
+- Without `-> code` the code is the prefix less its trailing colon. A code is letters, digits and
+  `_`, starts with a letter, and cannot be one of BifrostQL's own.
+- An error no entry matches is answered as before: `DATABASE_ERROR` with the fixed sentence, or
+  what `constraint-messages` and `db-error-passthrough` say. PostgreSQL's `DETAIL` and `HINT` are
+  never sent.
+- The database's own deadlock errors (`40P01`, `1205`, `1213`) are refused at model load: they
+  always answer `SAVE_CONFLICT`.
+- When several prefixes match, the longest answers. The entry wins over `constraint-messages` and
+  `db-error-passthrough`, and a registered `IDatabaseErrorMapper` wins over the entry.
+
+Put no value a caller may not see in the message: BifrostQL sends the text as your SQL wrote it.
+Like the passthrough, this applies to every GraphQL field, a `_batch` included (with
+`extensions.actionIndex`), and other front doors keep the sanitized answer.
 
 ### Answering a violation with your own code
 

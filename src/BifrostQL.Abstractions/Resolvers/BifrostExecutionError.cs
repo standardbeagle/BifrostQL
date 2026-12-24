@@ -523,6 +523,12 @@ namespace BifrostQL.Core.Resolvers
             return false;
         }
 
+        /// <summary>Whether <paramref name="code"/>, as a model names a database error, is one <see cref="IsDeadlockVictim"/> answers for.</summary>
+        public static bool IsDeadlockCode(string code)
+            => string.Equals(code, DeadlockDetectedSqlState, StringComparison.OrdinalIgnoreCase)
+               || code == SqlServerDeadlockVictimNumber
+               || code == MySqlDeadlockErrorCode.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
         /// <summary>PostgreSQL SQLSTATE <c>40P01</c> <c>deadlock_detected</c>.</summary>
         private const string DeadlockDetectedSqlState = "40P01";
 

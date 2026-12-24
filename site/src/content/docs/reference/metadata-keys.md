@@ -28,7 +28,7 @@ connection string it only checks that each rule parses.
 `column` keys in a `schema.table.column` rule.
 
 <!-- generated:begin key-count -->
-Model load accepts **194** built-in keys: 52 at model scope, 113 at table scope and 48 at column scope (a key can be valid at more than one scope).
+Model load accepts **196** built-in keys: 53 at model scope, 114 at table scope and 48 at column scope (a key can be valid at more than one scope).
 <!-- generated:end key-count -->
 
 ## Keys by feature
@@ -253,6 +253,7 @@ Model load accepts **194** built-in keys: 52 at model scope, 113 at table scope 
 | Key | Applies to | Description |
 |---|---|---|
 | `db-error-passthrough` | model | Model-level comma-separated list of database error codes whose own message reaches the client, such as `:root { db-error-passthrough: P0001 }` for a trigger's `RAISE EXCEPTION`. A write that fails with a listed code answers `extensions.code: VALIDATION_FAILED` with the message the SQL wrote, verbatim, and `extensions.constraint` from PostgreSQL's `RAISE ... USING CONSTRAINT`. A code is a SQLSTATE (PostgreSQL `P0001`, MySQL `45000` for `SIGNAL`) or a dialect error number (SQL Server's `THROW` number such as `50000`, SQLite's `1811` for a trigger's `RAISE(ABORT, …)`). Every unlisted error keeps its sanitized answer. Applies to every GraphQL field, over HTTP and the binary WebSocket transport; other front doors keep the sanitized answer. |
+| `db-refusal` | model | Model-level refusals your own SQL writes, answered with an error code your app declares. Entries are separated by `\|`, each `<database error code> prefix <text> [-> code]`. Example: `:root { db-refusal: 23514 prefix booking_refused: \| 50000 prefix Locked: -> week_locked }` A failure with that SQLSTATE or dialect error number, whose message starts with the text, answers `extensions.code` with the code and, as its message, what the SQL wrote after the prefix. Without `->` the code is the prefix less its trailing colon. Every other error keeps its sanitized answer. GraphQL clients see it; the other front doors keep the sanitized answer. Model load refuses an entry of another shape, one listed twice, and a code that is one of BifrostQL's own. |
 | `de-pluralize` | model | Accepted by model load but has no effect: nothing in BifrostQL reads it. |
 | `default-limit` | model | Accepted by model load but has no effect: nothing in BifrostQL reads it. An omitted `limit` returns 100 rows, capped by `max-query-rows`. |
 | `max-query-rows` | model | Model-level ceiling on rows a single query may return, set in the `:root` rule of the host's `BifrostQL:Metadata`: `:root { max-query-rows: 10000 }`. Clamps the no-limit sentinel (`limit: -1`) and any explicit limit above the ceiling, on the root query and on every nested collection (per parent for paged collections), so no client can materialize an unbounded table read. The value must be an integer of at least 2; anything else, including 1, refuses model load. The ceiling is 10000 when the key is absent or its value is blank. |
@@ -400,6 +401,7 @@ Model load accepts **194** built-in keys: 52 at model scope, 113 at table scope 
 | Key | Applies to | Description |
 |---|---|---|
 | `constraint-messages` | table | Table-level sentences for database constraint refusals, so a screen can say "This client still has projects" and put the error under a field. Entries are separated by `\|`, each `constraint_name[column, ...] = Sentence.`; the bracket is optional and names database columns of this table. When a write is refused by a listed unique, foreign-key, check or exclusion constraint, the GraphQL error answers with the sentence instead of the generic one, keeps its `extensions.code` and `extensions.constraint`, and adds `extensions.columns` with the columns' GraphQL field names. Example: `public.clients { constraint-messages: projects_client_fk = This client still has projects. Archive it instead. \| clients_email_unique[email] = Another client already uses this email. }` |
+| `db-refusal-constraint` | table | Table-level error codes for this table's unique constraints, so a client can tell "this slot is taken" from any other conflict. Entries are separated by `\|`, each `constraint_name -> code`. Example: `public.bookings { db-refusal-constraint: bookings_slot_unique -> slot_taken }` A write that unique constraint refuses answers `extensions.code` with the code instead of `CONFLICT`; its sentence comes from `constraint-messages`. On SQLite the name is the unique index's. GraphQL clients see it; the other front doors keep their own answer. Model load refuses an entry of another shape, a constraint listed twice, and a code that is one of BifrostQL's own. |
 | `input-type` | column | HTML5 input type override. |
 | `max` | column | Maximum value for numeric types. |
 | `maxlength` | column | Maximum length for strings. |

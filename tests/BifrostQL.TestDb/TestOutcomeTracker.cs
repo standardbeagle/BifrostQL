@@ -219,6 +219,8 @@ public sealed class TestOutcomeTracker
             }
             catch (Exception error)
             {
+                // The runner prints a cleanup failure's type only, so the log is where its cause is.
+                TestDatabaseLog.Write($"FAILED to drop {database.Engine} database {database.Name} after {database.Scope.DisplayName} passed: {error.Message}");
                 ReportError(new InvalidOperationException(
                     $"Dropping test database {database.Name} ({database.Engine}) after {database.Scope.DisplayName} passed failed.", error));
                 throw;

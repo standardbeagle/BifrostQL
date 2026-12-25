@@ -12,6 +12,12 @@ namespace BifrostQL.TestDb;
 /// </summary>
 public static class TestDatabaseDrop
 {
+    /// <summary>
+    /// A loaded machine can take longer than the drivers' 30 seconds to end a database's sessions
+    /// and delete its files; a drop given up then fails a run whose tests all passed.
+    /// </summary>
+    private const int TimeoutSeconds = 180;
+
     public static Task DropAsync(TestEngine engine, string masterConnectionString, string databaseName) => engine switch
     {
         TestEngine.SqlServer => SqlServerAsync(masterConnectionString, databaseName),
@@ -31,6 +37,7 @@ public static class TestDatabaseDrop
         await using var conn = new SqlConnection(masterConnectionString);
         await conn.OpenAsync();
         await using var cmd = conn.CreateCommand();
+        cmd.CommandTimeout = TimeoutSeconds;
         cmd.CommandText = $"""
             IF DB_ID(N'{databaseName}') IS NOT NULL
             BEGIN
@@ -51,6 +58,7 @@ public static class TestDatabaseDrop
         await using var conn = new NpgsqlConnection(masterConnectionString);
         await conn.OpenAsync();
         await using var cmd = conn.CreateCommand();
+        cmd.CommandTimeout = TimeoutSeconds;
         cmd.CommandText = $"DROP DATABASE IF EXISTS \"{databaseName}\" WITH (FORCE)";
         await cmd.ExecuteNonQueryAsync();
     }
@@ -68,6 +76,7 @@ public static class TestDatabaseDrop
         await using var conn = new MySqlConnection(masterConnectionString);
         await conn.OpenAsync();
         await using var cmd = conn.CreateCommand();
+        cmd.CommandTimeout = TimeoutSeconds;
         cmd.CommandText = $"DROP DATABASE IF EXISTS `{databaseName}`";
         await cmd.ExecuteNonQueryAsync();
     }

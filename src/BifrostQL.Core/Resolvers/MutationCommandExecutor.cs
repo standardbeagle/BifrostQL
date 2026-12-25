@@ -283,8 +283,9 @@ namespace BifrostQL.Core.Resolvers
         /// Whether <paramref name="table"/>'s inserts can share one statement on <paramref name="dialect"/>.
         /// Never on a <c>policy-write-scope</c> table: each row's scope check must see the rows
         /// written before it in the same batch or save level, so each row is checked and written
-        /// in turn. Never on a <c>policy-self-deny</c> table either: each inserted row is re-read
-        /// to refuse the caller's own row (SelfDenyGuard.InsertCheck).
+        /// in turn (a <c>_batch</c> run asks <see cref="CanInsertCheckedRun"/>). Never on a
+        /// <c>policy-self-deny</c> table either: each inserted row is re-read to refuse the
+        /// caller's own row (SelfDenyGuard.InsertCheck).
         /// </summary>
         internal static bool CanInsertMany(ISqlDialect dialect, IDbTable table)
             => dialect.OrderedInsertReturningParameterLimit is not null && table.KeyColumns.Any()
@@ -296,6 +297,15 @@ namespace BifrostQL.Core.Resolvers
         /// </summary>
         internal static bool ChecksEachInsertedRow(IDbTable table)
             => WriteScope.AppliesTo(table) || PolicyConfigCollector.FromTable(table).SelfDenyColumns.Count > 0;
+
+        /// <summary>
+        /// <see cref="CanInsertMany"/> for a caller that checks the write scope of the whole run
+        /// itself, before and after the statement (<see cref="WriteScopeGuard.InsertRunCheck"/>),
+        /// and can undo it.
+        /// </summary>
+        internal static bool CanInsertCheckedRun(ISqlDialect dialect, IDbTable table)
+            => dialect.OrderedInsertReturningParameterLimit is not null && table.KeyColumns.Any()
+               && PolicyConfigCollector.FromTable(table).SelfDenyColumns.Count == 0;
 
         /// <summary>
         /// Inserts <paramref name="rows"/>, which all write the same <paramref name="columns"/>, with
@@ -321,11 +331,11 @@ namespace BifrostQL.Core.Resolvers
         internal static async ValueTask<(object?[] Keys, IReadOnlyDictionary<string, object?>[] Images)> ExecuteInsertManyReturning(
             DbConnection conn, DbTransaction? transaction, ISqlDialect dialect, IDbTable table,
             IReadOnlyList<string> columns, IReadOnlyList<IReadOnlyDictionary<string, object?>> rows,
-            IReadOnlyCollection<string> imageColumns, CancellationToken cancellationToken = default)
+            IReadOnlyCollection<string> imageColumns, CancellationToken cancellationToken = default, bool scopeIsChecked = false)
         {
-            // A write-scoped table checks each inserted row before the next is written
-            // (CanInsertMany keeps it off this path); never write its rows unchecked.
-            if (ChecksEachInsertedRow(table))
+            // Never write the rows of a write-scoped table unchecked: CanInsertMany keeps it off
+            // this path, but for a caller that checks the run itself (CanInsertCheckedRun).
+            if (scopeIsChecked ? !CanInsertCheckedRun(dialect, table) : ChecksEachInsertedRow(table))
                 throw new InvalidOperationException("A policy-write-scope or policy-self-deny table inserts one row per statement.");
             var parameterLimit = dialect.OrderedInsertReturningParameterLimit
                 ?? throw new BifrostExecutionError(

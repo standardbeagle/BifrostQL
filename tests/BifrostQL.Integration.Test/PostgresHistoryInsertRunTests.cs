@@ -1,6 +1,4 @@
-using System.Collections.Concurrent;
 using System.Data.Common;
-using System.Diagnostics;
 using System.Text.Json;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
@@ -129,7 +127,7 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
     private readonly CountingHook _hook = new();
     private readonly CountingWriter _writer = new();
     private PostgresGraphQlHost? _host;
-    private Statements? _statements;
+    private NpgsqlStatements? _statements;
 
     public async Task InitializeAsync()
     {
@@ -139,7 +137,7 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
             s.AddSingleton<IBeforeCommitMutationHook>(_hook);
             s.AddSingleton<IHistoryWriter>(_writer);
         });
-        _statements = new Statements(new NpgsqlConnectionStringBuilder(_host.ConnectionString).Database!);
+        _statements = new NpgsqlStatements(new NpgsqlConnectionStringBuilder(_host.ConnectionString).Database!);
     }
 
     public async Task DisposeAsync()
@@ -469,34 +467,5 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
             => RowsSeen.Add(await CountInTransactionAsync(context, "own_writer"));
 
         public ValueTask EraseAsync(HistoryRecord record, MutationObserverContext context) => ValueTask.CompletedTask;
-    }
-
-    /// <summary>The SQL Npgsql ran against one database, from its tracing.</summary>
-    private sealed class Statements : IDisposable
-    {
-        private readonly ConcurrentQueue<string> _sql = new();
-        private readonly ActivityListener _listener;
-
-        public Statements(string database)
-        {
-            _listener = new ActivityListener
-            {
-                ShouldListenTo = source => source.Name == "Npgsql",
-                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-                ActivityStopped = activity =>
-                {
-                    if (activity.GetTagItem("db.namespace") as string == database
-                        && activity.GetTagItem("db.query.text") is string sql)
-                        _sql.Enqueue(sql);
-                },
-            };
-            ActivitySource.AddActivityListener(_listener);
-        }
-
-        public int Count(string verb, string table)
-            => _sql.Count(s => s.StartsWith(verb, StringComparison.Ordinal)
-                               && s.Split("WHERE", 2)[0].Split("VALUES", 2)[0].Contains(table, StringComparison.Ordinal));
-
-        public void Dispose() => _listener.Dispose();
     }
 }

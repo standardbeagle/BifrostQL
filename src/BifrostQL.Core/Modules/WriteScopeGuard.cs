@@ -148,8 +148,133 @@ internal static class WriteScopeGuard
             return IsOne(await ScalarAsync(_context, sql, parameters, keyData: null));
         }
 
+        /// <summary>
+        /// The check of a whole insert run, or null when a row carries none (the caller is not
+        /// bound). Every row of a run is of one table and one caller, so the rows share the terms
+        /// and the caller's values.
+        /// </summary>
+        internal static InsertRunCheck? ForRun(
+            IReadOnlyList<(IReadOnlyDictionary<string, object?> Data, InsertedRowCheck? Check)> rows, int parameterLimit)
+            => rows.Count == 0 || rows[0].Check is not { } check
+                ? null
+                : new InsertRunCheck(
+                    check._table, check._terms, check._values, check._context, rows.Select(r => r.Data).ToList(), parameterLimit);
+
         private static BifrostExecutionError Denied(IDbTable table)
             => new(WriteScope.RefusalFor(table, WriteScope.DeniedMessage)) { ErrorCode = BifrostExecutionError.AccessDeniedCode };
+    }
+
+    /// <summary>
+    /// The write scope of rows inserted together. The per-row check asks after each row; one check
+    /// after the last row would also count a membership that a later row's trigger wrote. So the
+    /// run is asked twice: before it is written, whether every row as proposed is in scope, and
+    /// after, whether every stored row is in scope and still holds the scoped values that were
+    /// asked about. What goes unseen is a row that was out of scope only at its own turn: triggers
+    /// of the run took a membership away and gave it, or another one, back, or moved a scoped value
+    /// out and back. A false answer is not a refusal (a default, a trigger or an earlier row may
+    /// bring a row into scope): the caller undoes the run and writes its rows one by one, each
+    /// judged by <see cref="InsertedRowCheck"/>.
+    /// </summary>
+    internal sealed class InsertRunCheck
+    {
+        private const int MaxProposalsPerStatement = 50;
+
+        private readonly IDbTable _table;
+        private readonly IReadOnlyList<ResolvedWriteScopeTerm> _terms;
+        private readonly IReadOnlyList<IReadOnlyList<object>> _values;
+        private readonly MutationTransformContext _context;
+        private readonly IReadOnlyList<ColumnDto> _columns;
+        // The rows by the scoped values they propose. Two values that only print alike share a
+        // group: its rows are then compared with the first one's, and the others fail.
+        private readonly List<IGrouping<string, (object?[] Scoped, int Row)>> _proposals;
+        private readonly IReadOnlyList<IReadOnlyDictionary<string, object?>> _rows;
+        private readonly int _parameterLimit;
+        private readonly int _scopeParameters;
+
+        internal InsertRunCheck(
+            IDbTable table, IReadOnlyList<ResolvedWriteScopeTerm> terms, IReadOnlyList<IReadOnlyList<object>> values,
+            MutationTransformContext context, IReadOnlyList<IReadOnlyDictionary<string, object?>> rows, int parameterLimit)
+        {
+            _table = table;
+            _terms = terms;
+            _values = values;
+            _context = context;
+            _columns = terms.Select(t => t.Column).DistinctBy(c => c.DbName, StringComparer.OrdinalIgnoreCase).ToList();
+            _proposals = rows
+                .Select((row, i) => (Scoped: _columns.Select(c => ValueOf(row, c)).ToArray(), Row: i))
+                .GroupBy(r => string.Join("\u0000", r.Scoped.Select(v =>
+                    $"{v?.GetType()}:{Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture)}")))
+                .ToList();
+            _rows = rows;
+            _parameterLimit = parameterLimit;
+            // The most one rendering binds: each term's caller values, its flag and its column.
+            _scopeParameters = values.Sum(v => v.Count) + 2 * terms.Count;
+        }
+
+        /// <summary>Whether every row, as proposed, is in scope before any of the run is written.</summary>
+        public async ValueTask<bool> ProposedInScopeAsync()
+        {
+            var dialect = _context.Dialect!;
+            foreach (var page in _proposals.Chunk(Math.Clamp(_parameterLimit / _scopeParameters, 1, MaxProposalsPerStatement)))
+            {
+                var parameters = new SqlParameterCollection();
+                var all = page.Select(p => "(" + WriteScope.Render(
+                    _terms, _values, WriteScope.ProposedRow(DataOf(p.First().Scoped)), dialect, parameters) + ")").ToList();
+                var sql = $"SELECT CASE WHEN {string.Join(" AND ", all)} THEN 1 ELSE 0 END;";
+                if (!IsOne(await ScalarAsync(_context, sql, parameters, keyData: null)))
+                    return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Whether every row of the written run, by the <paramref name="returned"/> keys in row order,
+        /// is stored in scope with the scoped values it proposed. The rows are found as a single insert's
+        /// is (<see cref="MutationCommandExecutor.InsertedKey"/>): a composite key by the values written,
+        /// so one the caller left out or a trigger replaced makes the answer false, as does a row that is gone.
+        /// </summary>
+        public async ValueTask<bool> StoredInScopeAsync(IReadOnlyList<object?> returned)
+        {
+            var dialect = _context.Dialect!;
+            var keys = _rows.Select((row, i) => MutationCommandExecutor.InsertedKey(dialect, _table, row, returned[i])).ToList();
+            if (keys.Contains(null))
+                return false;
+            var keyColumns = _table.KeyColumns.ToList();
+            var rowsPerStatement = Math.Max(1, (_parameterLimit - _scopeParameters) / (keyColumns.Count + _columns.Count));
+            var found = 0L;
+            foreach (var page in _proposals
+                         .SelectMany(p => p.Select(r => (Group: p, r.Row)))
+                         .Chunk(rowsPerStatement))
+            {
+                var parameters = new SqlParameterCollection();
+                string Equal(ColumnDto column, object? value)
+                {
+                    var name = dialect.EscapeIdentifier(column.DbName);
+                    if (value is null)
+                        return $"{name} IS NULL";
+                    var bound = parameters.AddParameter(value);
+                    return $"{name} = {DbParameterBinder.ComparisonPlaceholder(dialect, bound.Name, column.ParameterDataType, value)}";
+                }
+                string KeyOf(Dictionary<string, object?> key)
+                    => "(" + string.Join(" AND ", keyColumns.Select(c => Equal(c, key[c.ColumnName]))) + ")";
+
+                var rows = page.GroupBy(r => r.Group).Select(g =>
+                    "(" + string.Join(" AND ", _columns.Select((c, i) => Equal(c, g.Key.First().Scoped[i])))
+                    + " AND (" + string.Join(" OR ", g.Select(r => KeyOf(keys[r.Row]!))) + "))").ToList();
+                var scope = WriteScope.Render(_terms, _values, WriteScope.StoredRow, dialect, parameters);
+                var sql = $"SELECT COUNT(*) FROM {dialect.TableReference(_table.TableSchema, _table.DbName)} " +
+                          $"WHERE ({string.Join(" OR ", rows)}) AND ({scope});";
+                found += Convert.ToInt64(
+                    await ScalarAsync(_context, sql, parameters, keyData: null), System.Globalization.CultureInfo.InvariantCulture);
+            }
+            return found == _rows.Count;
+        }
+
+        private Dictionary<string, object?> DataOf(object?[] scoped)
+            => _columns.Select((c, i) => (c.DbName, Value: scoped[i])).ToDictionary(p => p.DbName, p => p.Value, StringComparer.OrdinalIgnoreCase);
+
+        private static object? ValueOf(IReadOnlyDictionary<string, object?> row, ColumnDto column)
+            => row.FirstOrDefault(kv => string.Equals(kv.Key, column.DbName, StringComparison.OrdinalIgnoreCase)).Value;
     }
 
     private static async Task<object?> ScalarAsync(

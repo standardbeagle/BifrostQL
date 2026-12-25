@@ -225,7 +225,10 @@ The check is SQL that runs inside the write's transaction. Membership rows writt
 earlier in the same `_batch`, `save` or server operation therefore count. A batch can
 add the caller as a project's manager and then add the project's tasks. On a write-scoped
 table, each row of a batch or save level is checked and written in turn, so the rows
-before it are visible. A `_batch` on the table never takes the set-based bulk path.
+before it are visible. On PostgreSQL, adjacent inserts in a `_batch` are written together
+when all of them are in scope both before and after the run, and in turn otherwise; see
+[With a write scope](/BifrostQL/reference/bulk-batch-performance/#with-a-write-scope).
+A `_batch` on the table never takes the set-based bulk path.
 
 A write outside the scope is refused with `ACCESS_DENIED` and the message `The write is
 outside the caller's write scope.`, and the whole write rolls back, the rest of its

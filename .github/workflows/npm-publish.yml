@@ -17,6 +17,11 @@ on:
         description: "Package version to publish (match the NuGet set, e.g. 0.4.583)"
         required: true
         type: string
+      source:
+        description: "Tag or commit to build the package from (default: the ref this run starts on)"
+        required: false
+        default: ""
+        type: string
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
@@ -34,7 +39,11 @@ jobs:
       VERSION: ${{ inputs.version }}
 
     steps:
+      # A release whose publish failed on this workflow itself is repeated from main with
+      # source=<its tag>: main's workflow, the tag's code.
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source || github.ref }}
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -78,6 +87,14 @@ jobs:
 
       - name: Build workspace packages
         run: pnpm -r --if-present --sort build
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install statewalk
+        # edit-db's hook model tests run the statewalk command; same version as js-packages.yml.
+        run: dotnet tool install -g Statewalk --version 1.2.0
 
       - name: Test edit-db
         run: pnpm --dir examples/edit-db test

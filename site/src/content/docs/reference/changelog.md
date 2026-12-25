@@ -37,7 +37,11 @@ On `main` after v0.4.56; not yet on NuGet.
 
 ## 0.4.56 — 2026-12-24 (authorization on writes, refusal codes, atomic workflows)
 
-Tag `v0.4.56` · NuGet pending.
+Tag `v0.4.56` · NuGet `0.4.1094`.
+
+### Security
+
+- **The foreign-key check on an update no longer tells a caller about a row they cannot see.** NuGet `0.4.1050` (v0.4.55) and earlier are affected. On a table with a multi-column foreign key that this check covers, an update aimed at a row hidden from the caller (by a row rule, or because it is soft-deleted) could get a different answer than an update of a row that does not exist, so the answers could show that the hidden row exists and, indirectly, what its foreign key points to. No other column was exposed and the hidden row was not changed; another tenant's rows already answered like missing ones. A hidden row now answers exactly like a missing one. The same fix closes a race in which a row that came into the caller's reach during such an update could store a reference that had not been checked. Upgrade if you use row rules or soft delete on such a table; no configuration change is needed.
 
 ### Added
 

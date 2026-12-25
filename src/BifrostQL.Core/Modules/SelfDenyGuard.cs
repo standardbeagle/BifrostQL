@@ -47,16 +47,11 @@ internal static class SelfDenyGuard
     /// <summary>
     /// Whether none of the rows a run of updates just wrote is the caller's own. Triggers run after the
     /// statement has written every row, so one that bound a later row to the caller, which that row's
-    /// own update would have been refused for, shows here. True when the rule does not judge
-    /// <paramref name="setColumns"/>.
+    /// own update would have been refused for, shows here.
     /// </summary>
     public static async Task<bool> RunIsNotOwnAsync(
-        MutationSetContext set, IReadOnlyList<string> setColumns, IReadOnlyList<IReadOnlyDictionary<string, object?>> rows)
+        MutationSetContext set, SelfDenyRule rule, IReadOnlyList<IReadOnlyDictionary<string, object?>> rows)
     {
-        var policy = PolicyConfigCollector.FromTable(set.Table);
-        if (!setColumns.Any(c => policy.SelfDenyColumns.Contains(c) || string.Equals(c, policy.SelfColumn, StringComparison.OrdinalIgnoreCase))
-            || SelfDeny.For(set.Model!, set.Table, policy, set.UserContext, out _) is not { } rule)
-            return true;
         var notOwn = TableFilter.MutationPredicate((dialect, parameters) =>
         {
             var before = parameters.Parameters.Count;

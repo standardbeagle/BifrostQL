@@ -67,7 +67,7 @@ The fast path engages when all of these hold; anything else falls back to the pe
 - no upsert actions (the upsert existence probe is per-row by design),
 - no empty-column inserts (a default-values insert `insert: {}` has no columns to stage),
 - the table has no state machine, or the provider is PostgreSQL ([updates and deletes with a state machine](#updates-and-deletes-with-a-state-machine)) and the table does not set `state-audit: in-transaction`,
-- every row's transformer filter (tenant scope, policy row scope, soft-delete guard) renders identically — true for normal tenant/policy filters, and for a `concurrency-token` of type `smallint`, `int` or `bigint`, which the shared statement checks against each row's own staged version. Filters that vary per row, such as a decimal, date or `rowversion` token at *different* versions in one batch, fall back. On a table with change history, a write scope or a state machine a new filter starts a new run instead,
+- every row's transformer filter (tenant scope, policy row scope, soft-delete guard) renders identically — true for normal tenant/policy filters, and for a `concurrency-token` of type `smallint`, `int` or `bigint`, which the shared statement checks against each row's own staged version. Filters that vary per row, such as a decimal, date or `rowversion` token at *different* versions in one batch, fall back. On a table with change history, a write scope, a state machine or `policy-self-deny` a new filter starts a new run instead,
 - the document has at most 8 runs (see [How the fast path keeps document order](#how-the-fast-path-keeps-document-order)).
 
 ### With an operation id
@@ -178,7 +178,7 @@ The conditions listed under [change history](#with-change-history) apply here to
 
 ### Batches that mix inserts with updates and deletes
 
-On PostgreSQL, a batch on a table with change history, a write scope or a state machine is written in document order, one stretch at a time. A stretch of adjacent inserts shares its statements as described under [change history](#with-change-history) and [write scope](#with-a-write-scope). A stretch of adjacent updates and deletes counts as a batch of its own: from `bulk-batch-threshold` actions on, and with at most 8 runs, it takes the fast path when its turn comes, so it sees what the stretches before it wrote. At most 8 stretches of a batch take the fast path, because each run stages its rows in temporary tables whose locks PostgreSQL holds until the batch commits; later ones go row by row. Upserts are written one by one and end a stretch. If one stretch has to go row by row, the others keep their shared statements; if an action is refused, the whole batch is rolled back. Send the updates and deletes next to each other if the batch has a choice.
+On PostgreSQL, a batch on a table with change history, a write scope, a state machine or `policy-self-deny` is written in document order, one stretch at a time. A stretch of adjacent inserts shares its statements as described under [change history](#with-change-history) and [write scope](#with-a-write-scope). A stretch of adjacent updates and deletes counts as a batch of its own: from `bulk-batch-threshold` actions on, and with at most 8 runs, it takes the fast path when its turn comes, so it sees what the stretches before it wrote. At most 8 stretches of a batch take the fast path, because each run stages its rows in temporary tables whose locks PostgreSQL holds until the batch commits; later ones go row by row. Upserts are written one by one and end a stretch. If one stretch has to go row by row, the others keep their shared statements; if an action is refused, the whole batch is rolled back. Send the updates and deletes next to each other if the batch has a choice.
 
 ### Updates and deletes with a write scope
 
@@ -218,7 +218,17 @@ Inserts share their statements as on any other table, in document order: only ad
 
 ### Updates and deletes with policy-self-deny
 
-On PostgreSQL, a batch of updates and deletes on a table with [`policy-self-deny`](/BifrostQL/guides/authorization/) takes the set-based fast path, under [its rules](#when-the-fast-path-runs). The shared statement carries "not the caller's own row". If a row is not written, or a trigger of the run bound one of its rows to the caller, the batch is rolled back to a savepoint and its rows are written and judged one by one, so the refusal names its action. A trigger that binds a later row of the run to the caller and releases it again is not noticed; set `bulk-batch-threshold: 0` on a table with such a trigger. Updates that give rows to different new owners are a run each. Inserts go one by one.
+On PostgreSQL, a batch of updates and deletes on a table with [`policy-self-deny`](/BifrostQL/guides/authorization/) takes the set-based fast path, under [its rules](#when-the-fast-path-runs). The shared statement carries "not the caller's own row". If a row is not written, or a trigger of the run bound one of its rows to the caller, the batch is rolled back to a savepoint and its rows are written and judged one by one, so the refusal names its action. Updates that give rows to different new owners are a run each, and past 8 runs the rows go one by one. Inserts always do.
+
+The rows are also written one by one when an action does not name the full primary key, when an update has nothing left to write once the server's own columns are taken out, when a run deletes several rows of a table with a foreign key to itself, or when a run of several updates sets a column that a foreign key follows.
+
+What a trigger does to a later row of the same run is not noticed when it:
+
+- binds the row to the caller and releases it again;
+- binds the row to the caller only while it still holds its old values, which the run has already replaced;
+- moves the row out of the caller's reach, to another tenant for example, on a table without change history.
+
+What a delete's trigger or cascade hides is the same as [with change history](#updates-and-deletes-with-change-history). Set `bulk-batch-threshold: 0` on a table with such triggers.
 
 ## Streaming staging loads
 

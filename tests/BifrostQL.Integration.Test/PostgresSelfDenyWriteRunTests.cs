@@ -18,7 +18,7 @@ public sealed class PostgresSelfDenyWriteRunTests : IAsyncLifetime
         """
         CREATE TABLE {0} (
             id INT PRIMARY KEY, account_id TEXT NOT NULL, user_id TEXT NULL, rate INT NOT NULL DEFAULT 1,
-            status TEXT NOT NULL DEFAULT 'active', project_id INT NOT NULL DEFAULT 1, note TEXT);
+            status TEXT NOT NULL DEFAULT 'active', project_id INT NOT NULL DEFAULT 1, created_by TEXT NULL, note TEXT);
         INSERT INTO {0} (id, account_id, user_id) SELECT i, 'acct-a', 'u' || i FROM generate_series(1, 100) i;
         INSERT INTO {0} (id, account_id, user_id) VALUES (901, 'acct-a', 'mia'), (902, 'acct-a', NULL), (903, 'acct-b', 'mia');
         CREATE TRIGGER {0}_after AFTER UPDATE ON {0} FOR EACH ROW EXECUTE FUNCTION bind_next();
@@ -56,13 +56,19 @@ public sealed class PostgresSelfDenyWriteRunTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
-        var ddl = Ddl + string.Concat(Tables.SelectMany(t => new[] { t.Table, t.Table + "_single" })
+        var ddl = Ddl + string.Concat(Tables.Append((Table: "keyed", Rules: "")).SelectMany(t => new[] { t.Table, t.Table + "_single" })
             .Select(t => TableDdl.Replace("{0}", t, StringComparison.Ordinal)));
         var metadata = new List<string> { ":root { history-table: public.change_history; user-audit-key: user_id }" };
         foreach (var (table, rules) in Tables)
         {
             metadata.Add($"public.{table} {{ tenant-filter: account_id; policy-self-deny: rate, status{rules}; bulk-batch-threshold: 2 }}");
             metadata.Add($"public.{table}_single {{ tenant-filter: account_id; policy-self-deny: rate, status{rules}; bulk-batch-threshold: 0 }}");
+        }
+        // The rule names the key, so it covers every update, and a column the server takes out of updates.
+        foreach (var (table, threshold) in new[] { ("keyed", 2), ("keyed_single", 0) })
+        {
+            metadata.Add($"public.{table} {{ tenant-filter: account_id; policy-self-deny: id, created_by; bulk-batch-threshold: {threshold} }}");
+            metadata.Add($"public.{table}.created_by {{ populate: created-by }}");
         }
         _host = await PostgresGraphQlHost.StartAsync("self_writes", ddl, metadata);
         _statements = new NpgsqlStatements(new NpgsqlConnectionStringBuilder(_host.ConnectionString).Database!);
@@ -104,23 +110,25 @@ public sealed class PostgresSelfDenyWriteRunTests : IAsyncLifetime
             data.Add(table, 1, new[] { "update: { id: 1, user_id: \"ann\" }", "update: { id: 2, user_id: \"ann\" }" });
             data.Add(table, 1, new[] { "update: { id: 1, user_id: null }", "update: { id: 901, user_id: null }" });
             data.Add(table, 1, new[] { Rate(1), Rate(2), "insert: { id: 2001, user_id: \"ann\", rate: 4 }", Rate(2001), Rate(3) });
+            // Where nothing reads the rows first, the statement ran and was undone.
+            var undone = table == "staff" ? 1 : 0;
             // The caller's own row, before the batch or by its hand.
-            data.Add(table, 0, new[] { Rate(1), Rate(901), Rate(2) });
-            data.Add(table, 0, new[] { Rate(1), "update: { id: 901, status: \"archived\" }" });
-            data.Add(table, 0, new[] { "update: { id: 1, user_id: \"ann\" }", "update: { id: 2, user_id: \"mia\" }" });
-            data.Add(table, 0, new[] { "update: { id: 1, rate: 5, user_id: \"mia\" }", "update: { id: 2, rate: 5, user_id: \"mia\" }" });
-            data.Add(table, 0, new[] { Rate(1), Rate(2), "insert: { id: 2001, user_id: \"mia\", rate: 4 }" });
+            data.Add(table, undone, new[] { Rate(1), Rate(901), Rate(2) });
+            data.Add(table, undone, new[] { Rate(1), "update: { id: 901, status: \"archived\" }" });
+            data.Add(table, undone, new[] { "update: { id: 1, user_id: \"ann\" }", "update: { id: 2, user_id: \"mia\" }" });
+            data.Add(table, undone, new[] { "update: { id: 1, rate: 5, user_id: \"mia\" }", "update: { id: 2, rate: 5, user_id: \"mia\" }" });
+            data.Add(table, undone, new[] { Rate(1), Rate(2), "insert: { id: 2001, user_id: \"mia\", rate: 4 }" });
             // Another tenant's row of the caller, and one that is not there, are skipped.
-            data.Add(table, 0, new[] { Rate(1), Rate(903) });
-            data.Add(table, 0, new[] { Rate(1), Rate(5000) });
+            data.Add(table, undone, new[] { Rate(1), Rate(903) });
+            data.Add(table, undone, new[] { Rate(1), Rate(5000) });
             // A trigger binds the next row to the caller, or frees it, in the same run or before a later one.
-            data.Add(table, 0, new[] { Rate(1, "bind next"), Rate(2, "x") });
-            data.Add(table, 0, new[] { Rate(100, "x"), Rate(1, "bind next"), Rate(3, "x"), Rate(2, "x") });
-            data.Add(table, 0, new[]
+            data.Add(table, undone, new[] { Rate(1, "bind next"), Rate(2, "x") });
+            data.Add(table, undone, new[] { Rate(100, "x"), Rate(1, "bind next"), Rate(3, "x"), Rate(2, "x") });
+            data.Add(table, undone, new[]
             {
                 "update: { id: 1, note: \"bind next\" }", "update: { id: 3, note: \"x\" }", Rate(2), Rate(4),
             });
-            data.Add(table, 0, new[] { "update: { id: 1, note: \"free next\" }", "update: { id: 3, note: \"x\" }", Rate(2), Rate(4) });
+            data.Add(table, undone, new[] { "update: { id: 1, note: \"free next\" }", "update: { id: 3, note: \"x\" }", Rate(2), Rate(4) });
         }
         return data;
     }
@@ -140,6 +148,30 @@ public sealed class PostgresSelfDenyWriteRunTests : IAsyncLifetime
         (await RowsAsync($"SELECT row_to_json(t)::text AS row FROM {table} t ORDER BY id"))
             .Should().Equal(await RowsAsync($"SELECT row_to_json(t)::text AS row FROM {table}_single t ORDER BY id"));
         (await TrailAsync(table)).Should().Equal(await TrailAsync(table + "_single"));
+    }
+
+    /// <summary>What the rule judged is not always what the statement sets: a key, or a column the server owns.</summary>
+    [SkippableTheory]
+    [InlineData(1, "update: { id: 1, note: \"x\" }", "update: { id: 2, note: \"y\" }")]
+    [InlineData(1, "update: { id: 1, note: \"bind next\" }", "update: { id: 2, note: \"y\" }")]
+    [InlineData(1, "update: { id: 1, note: \"x\" }", "update: { id: 901, note: \"y\" }")]
+    [InlineData(0, "update: { id: 1, note: \"x\" }", "update: { id: 901, created_by: \"y\" }")]
+    public async Task A_rule_over_columns_the_statement_does_not_set_still_holds(int shared, params string[] actions)
+        => await A_batch_does_what_single_writes_do("keyed", shared, actions);
+
+    [SkippableTheory]
+    [InlineData("update: { id: 2, note: \"y\" }", "bind next")]
+    [InlineData("update: { id: 901, created_by: \"y\" }", "x")]
+    public async Task A_row_judged_by_its_key_is_refused_by_name(string refused, string note)
+    {
+        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+
+        var extensions = PostgresGraphQlHost.FirstError(await BatchAsync("keyed", $"update: {{ id: 1, note: \"{note}\" }}", refused))
+            .GetProperty("extensions");
+
+        extensions.GetProperty("code").GetString().Should().Be("ACCESS_DENIED");
+        extensions.GetProperty("actionIndex").GetInt32().Should().Be(1);
+        (await _host!.CountAsync("SELECT count(*) FROM keyed WHERE note IS NOT NULL")).Should().Be(0);
     }
 
     /// <summary>The run was written before the trigger's change could be seen, then undone.</summary>

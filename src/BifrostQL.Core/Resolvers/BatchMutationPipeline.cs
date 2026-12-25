@@ -583,7 +583,7 @@ namespace BifrostQL.Core.Resolvers
                     return null;
                 if (states is not null && rows.Count > 1 && !await states.StoredAsWrittenAsync(group.SetColumns, keys))
                     return null;
-                if (operation == MutationType.Update && rows.Count > 1 && !await SelfDenyGuard.RunIsNotOwnAsync(set, group.SetColumns, keys))
+                if (built.SelfDenyRules[group.Id] is { } selfDeny && rows.Count > 1 && !await SelfDenyGuard.RunIsNotOwnAsync(set, selfDeny, keys))
                     return null;
                 if (captured is not null)
                 {

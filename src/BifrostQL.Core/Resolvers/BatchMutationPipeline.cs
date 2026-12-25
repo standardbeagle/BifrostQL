@@ -228,8 +228,17 @@ namespace BifrostQL.Core.Resolvers
                     table, ctx.Transformers, ctx.Model, dialect, conn, transaction,
                     ctx.UserContext, transformContext.With(write: (conn, transaction, dialect, ct)),
                     ctx.ModuleArguments, ct, ctx.ConnFactory, transactionState, new List<MutationSetRow>());
+                var recordsHistory = MutationNotifier.RecordsHistory(ctx.Services, table);
+                // Nothing runs between an insert run's checks and its statement, so a parent row
+                // accepted for one row is accepted for the next.
+                var checksRunFirst = !MutationNotifier.AnyBeforeCommitHookAppliesBesideHistory(ctx.Services, table);
                 var insertsShareAStatement = MutationCommandExecutor.CanInsertMany(dialect, table)
-                    && !MutationNotifier.AnyPerRowInTransactionHookApplies(ctx.Services, table);
+                    && !MutationNotifier.AnyPerRowInTransactionHookAppliesToInsertRun(ctx.Services, ctx.Model, table)
+                    // A history table's rows were always judged one after the other: they still are
+                    // when a check may read what an earlier row wrote, and the run must be undoable.
+                    && (!recordsHistory
+                        || (checksRunFirst && transaction.SupportsSavepoints
+                            && !ctx.Transformers.Any(t => t.RequiresWriteTransaction(table) && !t.ChecksBatchBeforeWriting(table))));
                 for (var i = 0; i < actions.Count;)
                 {
                     var run = 1;
@@ -238,7 +247,13 @@ namespace BifrostQL.Core.Resolvers
                         run++;
                     if (run > 1)
                     {
-                        outcomes.AddRange(await ExecuteInsertRun(execContext, actions.Skip(i).Take(run).ToList()));
+                        var rows = actions.Skip(i).Take(run).ToList();
+                        var runContext = checksRunFirst
+                            ? execContext with { TransformContext = execContext.TransformContext.WithVerifiedReferences() }
+                            : execContext;
+                        outcomes.AddRange(recordsHistory
+                            ? await ExecuteRecordedInsertRun(execContext, runContext, rows)
+                            : (await ExecuteInsertRun(runContext, rows, recordsHistory: false))!);
                     }
                     else
                     {
@@ -249,19 +264,7 @@ namespace BifrostQL.Core.Resolvers
                     }
                     i += run;
                 }
-                await MutationNotifier.RunSetAwareInTransactionHooksAsync(ctx.Services, new MutationSetContext
-                {
-                    Table = table,
-                    Rows = execContext.SetRows,
-                    UserContext = ctx.UserContext,
-                    Connection = conn,
-                    Transaction = transaction,
-                    Model = ctx.Model,
-                    Dialect = dialect,
-                    ConnFactory = ctx.ConnFactory,
-                    TransactionState = transactionState,
-                    CancellationToken = ct,
-                });
+                await MutationNotifier.RunSetAwareInTransactionHooksAsync(ctx.Services, SetContext(execContext, execContext.SetRows));
             }
 
             // The fast path for a table whose transformers read through the write's transaction:
@@ -532,10 +535,13 @@ namespace BifrostQL.Core.Resolvers
         /// before anything is written), a row the approval gate diverts is held, and the rest are
         /// written by one multi-row <c>INSERT … RETURNING</c> per distinct column set, their keys
         /// joining the set the set-aware hooks receive. Only taken when no per-row in-transaction
-        /// hook applies (each would need its call before the next row's statement).
+        /// hook applies (each would need its call before the next row's statement), the
+        /// change-history writer aside: with <paramref name="recordsHistory"/> it records the whole
+        /// run after it is written, and only adjacent rows of one column set share a statement.
+        /// Null when it cannot (a trigger changed a row): the run is then the caller's to undo.
         /// </summary>
-        private static async Task<List<BatchActionOutcome>> ExecuteInsertRun(
-            BatchExecutionContext ctx, IReadOnlyList<BatchAction> rows)
+        private static async Task<List<BatchActionOutcome>?> ExecuteInsertRun(
+            BatchExecutionContext ctx, IReadOnlyList<BatchAction> rows, bool recordsHistory)
         {
             var outcomes = new List<BatchActionOutcome>(rows.Count);
             var written = new List<(Dictionary<string, object?> Data, IDictionary<string, object?> State, StateTransitionInfo? Transition, int Index)>();
@@ -557,21 +563,100 @@ namespace BifrostQL.Core.Resolvers
                 });
             }
 
+            var imageColumns = recordsHistory
+                ? Modules.History.HistoryMutationHook.InsertRunColumns(ctx.Table)
+                : Array.Empty<string>();
             var keys = new object?[written.Count];
-            foreach (var group in Enumerable.Range(0, written.Count).GroupBy(i => MutationCommandExecutor.ColumnSetKey(written[i].Data)))
+            var images = new IReadOnlyDictionary<string, object?>[imageColumns.Count == 0 ? 0 : written.Count];
+            // A recorded run is written in document order, so a generated key and an insert trigger
+            // answer as they do row by row: only neighbours share a statement there.
+            var stretch = 0;
+            var lastColumns = "";
+            (string Columns, int Stretch) GroupOf(int i)
+            {
+                var columns = MutationCommandExecutor.ColumnSetKey(written[i].Data);
+                if (recordsHistory && columns != lastColumns)
+                    stretch++;
+                lastColumns = columns;
+                return (columns, stretch);
+            }
+            foreach (var group in Enumerable.Range(0, written.Count).GroupBy(GroupOf))
             {
                 var indices = group.ToList();
-                var groupKeys = await InsertGroupAsync(ctx, indices.Select(i => (written[i].Data, written[i].Index)).ToList());
+                var (groupKeys, groupImages) = await InsertGroupAsync(
+                    ctx, indices.Select(i => (written[i].Data, written[i].Index)).ToList(), imageColumns);
                 for (var g = 0; g < indices.Count; g++)
+                {
                     keys[indices[g]] = groupKeys[g];
+                    if (images.Length > 0)
+                        images[indices[g]] = groupImages[g];
+                }
             }
+            var setRows = written
+                .Select((w, i) => new MutationSetRow(MutationType.Insert, w.Data, keys[i], w.State))
+                .ToList();
+            if (images.Length > 0
+                && !await Modules.History.HistoryMutationHook.TryRecordInsertRunAsync(
+                    SetContext(ctx, setRows), images, ctx.Dialect.OrderedInsertReturningParameterLimit!.Value))
+                return null;
+            ctx.SetRows.AddRange(setRows);
             for (var i = 0; i < written.Count; i++)
             {
-                ctx.SetRows.Add(new MutationSetRow(MutationType.Insert, written[i].Data, keys[i], written[i].State));
                 outcomes.Add(new BatchActionOutcome(1, MutationType.Insert, written[i].Data, written[i].Transition));
             }
             return outcomes;
         }
+
+        private const string RecordedRunSavepoint = "bifrost_recorded_run";
+
+        /// <summary>
+        /// <see cref="ExecuteInsertRun"/> on a table that records change history, under a savepoint.
+        /// When the run cannot be recorded whole, or anything refuses it, it is undone and its rows
+        /// are written, judged and recorded one by one: the images, the outcome and the action a
+        /// refusal names are then those of the per-row order. A cancellation, a deadlock or a
+        /// timeout is no row's refusal and propagates.
+        /// </summary>
+        private static async Task<List<BatchActionOutcome>> ExecuteRecordedInsertRun(
+            BatchExecutionContext ctx, BatchExecutionContext runContext, IReadOnlyList<BatchAction> rows)
+        {
+            await ctx.Transaction.SaveAsync(RecordedRunSavepoint, ctx.Ct);
+            Exception? refusal = null;
+            try
+            {
+                if (await ExecuteInsertRun(runContext, rows, recordsHistory: true) is { } recorded)
+                {
+                    await ctx.Transaction.ReleaseAsync(RecordedRunSavepoint, ctx.Ct);
+                    return recorded;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && !IsOfTheMoment(ex))
+            {
+                refusal = ex;
+            }
+
+            try
+            {
+                await ctx.Transaction.RollbackAsync(RecordedRunSavepoint, ctx.Ct);
+            }
+            catch (Exception ex) when (refusal is not null && ex is not OperationCanceledException)
+            {
+                // The connection is gone, and the first error says why.
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(refusal);
+            }
+
+            var outcomes = new List<BatchActionOutcome>(rows.Count);
+            foreach (var row in rows)
+            {
+                if (await AtAction(row.Index, () => ExecuteAction(WithFreshMutationState(ctx), row)) is { } outcome)
+                    outcomes.Add(outcome);
+            }
+            return outcomes;
+        }
+
+        /// <summary>A deadlock or a statement timeout: about the moment, not about any row.</summary>
+        private static bool IsOfTheMoment(Exception ex)
+            => (ex as BifrostExecutionError ?? BifrostExecutionError.FromDatabaseException(ex)).ErrorCode
+                is BifrostExecutionError.SaveConflictCode or BifrostExecutionError.StatementTimeoutCode;
 
         /// <summary>
         /// True when a set-based statement's failure is a refusal of some row rather than of the
@@ -659,13 +744,15 @@ namespace BifrostQL.Core.Resolvers
         /// the database refuses. A transaction without savepoints leaves the refusal without
         /// an index.
         /// </summary>
-        private static async Task<object?[]> InsertGroupAsync(
-            BatchExecutionContext ctx, IReadOnlyList<(Dictionary<string, object?> Data, int Index)> rows)
+        private static async Task<(object?[] Keys, IReadOnlyDictionary<string, object?>[] Images)> InsertGroupAsync(
+            BatchExecutionContext ctx, IReadOnlyList<(Dictionary<string, object?> Data, int Index)> rows,
+            IReadOnlyCollection<string> imageColumns)
         {
-            async Task<object?[]> Insert(IReadOnlyList<(Dictionary<string, object?> Data, int Index)> group)
-                => await MutationCommandExecutor.ExecuteInsertMany(
+            async Task<(object?[] Keys, IReadOnlyDictionary<string, object?>[] Images)> Insert(
+                IReadOnlyList<(Dictionary<string, object?> Data, int Index)> group)
+                => await MutationCommandExecutor.ExecuteInsertManyReturning(
                     ctx.Conn, ctx.Transaction, ctx.Dialect, ctx.Table, group[0].Data.Keys.ToList(),
-                    group.Select(r => (IReadOnlyDictionary<string, object?>)r.Data).ToList(), ctx.Ct);
+                    group.Select(r => (IReadOnlyDictionary<string, object?>)r.Data).ToList(), imageColumns, ctx.Ct);
 
             if (rows.Count == 1)
                 return await AtAction(rows[0].Index, () => Insert(rows));
@@ -701,6 +788,20 @@ namespace BifrostQL.Core.Resolvers
             // row (or the state moved under it). Raise it unattributed; the batch rolls back.
             throw BifrostExecutionError.FromDatabaseException(shared);
         }
+
+        private static MutationSetContext SetContext(BatchExecutionContext ctx, IReadOnlyList<MutationSetRow> rows) => new()
+        {
+            Table = ctx.Table,
+            Rows = rows,
+            UserContext = ctx.UserContext,
+            Connection = ctx.Conn,
+            Transaction = ctx.Transaction,
+            Model = ctx.Model,
+            Dialect = ctx.Dialect,
+            ConnFactory = ctx.ConnFactory,
+            TransactionState = ctx.TransactionState,
+            CancellationToken = ctx.Ct,
+        };
 
         private static MutationObserverContext HookContext(BatchExecutionContext ctx, MutationType type, IDictionary<string, object?> data) => new()
         {

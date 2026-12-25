@@ -109,6 +109,18 @@ namespace BifrostQL.Core.Resolvers
         public static bool AnyPerRowInTransactionHookApplies(IServiceProvider? services, IDbTable table)
             => services?.GetService<InTransactionMutationHooks>()?.AnyPerRowApplies(table) == true;
 
+        /// <summary>Whether an in-transaction hook must run between the rows of an insert run on <paramref name="table"/>.</summary>
+        public static bool AnyPerRowInTransactionHookAppliesToInsertRun(IServiceProvider? services, IDbModel model, IDbTable table)
+            => services?.GetService<InTransactionMutationHooks>()?.AnyPerRowAppliesToInsertRun(model, table) == true;
+
+        /// <summary>Whether writes to <paramref name="table"/> are recorded by the change-history writer.</summary>
+        public static bool RecordsHistory(IServiceProvider? services, IDbTable table)
+            => services?.GetService<InTransactionMutationHooks>()?.RecordsHistory(table) == true;
+
+        /// <summary>Whether a before-commit hook other than the change-history writer applies to <paramref name="table"/>.</summary>
+        public static bool AnyBeforeCommitHookAppliesBesideHistory(IServiceProvider? services, IDbTable table)
+            => services?.GetService<BeforeCommitMutationHooks>()?.AnyAppliesBesideHistory(table) == true;
+
         public static async ValueTask NotifyStateTransitionAsync(
             IServiceProvider? services,
             StateTransitionInfo? transition,

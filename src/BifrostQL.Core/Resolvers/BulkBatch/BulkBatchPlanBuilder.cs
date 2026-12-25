@@ -3,6 +3,7 @@ using System.Globalization;
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
+using BifrostQL.Core.Modules.StateAudit;
 using BifrostQL.Core.QueryModel;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -16,8 +17,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
     /// <see cref="BulkBatchPlan"/>. Every condition the set-based statements cannot honor —
     /// an in-transaction hook that APPLIES TO THE TABLE (approval/CDC need per-row
     /// before-images and identities; the built-ins are registered in every host and no-op per
-    /// table, so applicability is the question, never registration), upserts (per-row existence probe), state machines (per-row current-row
-    /// load), a transformer whose reads must see the rows written before it in the batch
+    /// table, so applicability is the question, never registration), upserts (per-row existence probe), a transformer whose reads must see the rows written before it in the batch
     /// (<see cref="IMutationTransformer.RequiresWriteTransaction"/> without
     /// <see cref="IMutationTransformer.ChecksBatchBeforeWriting"/>), heterogeneous transformer filters
     /// on a table whose runs share one plan — returns null so the caller keeps the
@@ -35,14 +35,17 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
         internal const int MaxStretches = 8;
 
         /// <summary>The observer-facing shadow of one staged action, indexed by staging seq.</summary>
-        internal sealed record PendingOutcome(int Seq, MutationType MutationType, IDictionary<string, object?> Data);
+        internal sealed record PendingOutcome(
+            int Seq, MutationType MutationType, IDictionary<string, object?> Data, StateTransitionInfo? Transition);
 
         /// <param name="PriorScopes">
         /// By group id, the scope every transformer before the write scope put on the group's rows; null
         /// where there is none, or no write scope that reads them.
         /// </param>
+        /// <param name="States">The stored rows the updates of a state-machine table were judged by; null where there are none.</param>
         internal sealed record BuiltBulkBatch(
-            BulkBatchPlan Plan, IReadOnlyList<PendingOutcome> Outcomes, IReadOnlyList<TableFilter?> PriorScopes);
+            BulkBatchPlan Plan, IReadOnlyList<PendingOutcome> Outcomes, IReadOnlyList<TableFilter?> PriorScopes,
+            StateRunGuard? States);
 
         /// <summary>
         /// The table's bulk fast-path threshold (<see cref="MetadataKeys.Batch.BulkThreshold"/>,
@@ -102,15 +105,26 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
             // Any repeated update/delete key tuple falls back to the per-row path.
             var seenKeys = new HashSet<string>(StringComparer.Ordinal);
             var seq = 0;
-            // A recorded or write-scoped row is read around its statement by its full primary key.
-            var readsRows = MutationNotifier.RecordsHistory(ctx.Services, table) || Auth.WriteScope.AppliesTo(table);
+            // A recorded or write-scoped row, or one with a state machine, is read around its statement by its full primary key.
+            var readsRows = AppliesRunByRun(table, ctx);
             var requiredKey = readsRows
                 ? table.KeyColumns.Select(k => k.ColumnName).ToList()
                 : new List<string>();
             if (readsRows && requiredKey.Count == 0)
             {
-                logger?.LogDebug("Bulk batch fast path skipped for {Table}: recorded or write-scoped rows have no primary key to read them by", table.DbName);
+                logger?.LogDebug("Bulk batch fast path skipped for {Table}: its rows are read around their statement and have no primary key to read them by", table.DbName);
                 return null;
+            }
+
+            StateRunGuard? states = null;
+            if (StateMachineConfigCollector.FromTable(table) is { } definition && actions.Any(a => a.Action == MutationAction.Update))
+            {
+                states = await LoadStatesAsync(table, definition, actions, ctx, transformContext, dialect);
+                if (states is null)
+                {
+                    logger?.LogDebug("Bulk batch fast path skipped for {Table}: a row's stored state cannot be read together with the others'", table.DbName);
+                    return null;
+                }
             }
 
             foreach (var action in actions)
@@ -121,7 +135,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                     staged = action.Action switch
                     {
                         MutationAction.Insert => await StageInsert(table, action.Data, ctx, transformContext),
-                        MutationAction.Update => await StageUpdate(table, action.Data, ctx, transformContext, dialect),
+                        MutationAction.Update => await StageUpdate(table, action.Data, ctx, transformContext, dialect, states),
                         MutationAction.Delete => await StageDelete(table, action.Data, ctx, transformContext, dialect),
                         _ => throw new InvalidOperationException($"Unexpected bulk action '{action.Action}'."),
                     };
@@ -156,12 +170,12 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                     continue; // the per-row path skips these rows too (empty data, missing key)
                 }
 
-                var (op, setColumns, keyColumns, values, filter, conflict, mutationType, observerData) = staged;
+                var (op, setColumns, keyColumns, values, filter, conflict, mutationType, observerData, transition) = staged;
 
                 if (requiredKey.Any(k => !keyColumns.Contains(k, StringComparer.OrdinalIgnoreCase)
                                          || !values.TryGetValue(k, out var part) || part is null))
                 {
-                    logger?.LogDebug("Bulk batch fast path skipped for {Table}: a recorded or write-scoped row is not named by its full primary key", table.DbName);
+                    logger?.LogDebug("Bulk batch fast path skipped for {Table}: a row that is read around its statement is not named by its full primary key", table.DbName);
                     return null;
                 }
 
@@ -202,7 +216,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                 }
 
                 rows.Add(new BulkStagedAction(seq, op, groups.Count - 1, conflict, values));
-                outcomes.Add(new PendingOutcome(seq, mutationType, observerData));
+                outcomes.Add(new PendingOutcome(seq, mutationType, observerData, transition));
                 seq++;
             }
 
@@ -221,18 +235,59 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                     .Select(c => table.ColumnLookup.TryGetValue(c, out var column) ? column.ParameterDataType : null)
                     .ToList(),
             };
-            return new BuiltBulkBatch(plan, outcomes, priorScopes);
+            return new BuiltBulkBatch(plan, outcomes, priorScopes, states);
         }
 
         /// <summary>
+        /// Reads and locks the rows of the batch's updates, under the scope the chain gives a payload of
+        /// the key alone, as the per-row path does (<see cref="MutationCommandExecutor.LoadCurrentStateMachineRow"/>).
+        /// Null when a row must be read on its own: it is not named by its full key, its scope is not the
+        /// others', or it is not there for this caller.
+        /// </summary>
+        private static async Task<StateRunGuard?> LoadStatesAsync(
+            IDbTable table, StateMachineDefinition definition, IReadOnlyList<BatchMutationPipeline.BatchAction> actions,
+            MutationPipelineContext ctx, MutationTransformContext transformContext, ISqlDialect dialect)
+        {
+            var keys = new List<IReadOnlyDictionary<string, object?>>();
+            TableFilter? scope = null;
+            (string WhereSuffix, IReadOnlyList<SqlParameterInfo> Parameters)? rendered = null;
+            foreach (var action in actions.Where(a => a.Action == MutationAction.Update))
+            {
+                var (key, _) = MutationArgumentBinder.SplitKeyAndSet(
+                    table, new Dictionary<string, object?>(action.Data, StringComparer.OrdinalIgnoreCase));
+                if (table.KeyColumns.Any(k => !key.TryGetValue(k.ColumnName, out var part) || part is null))
+                    return null;
+                keys.Add(key);
+                var probe = await ctx.Transformers.TransformAsync(
+                    table, MutationType.Update, new Dictionary<string, object?>(key, StringComparer.OrdinalIgnoreCase), transformContext);
+                // The write scope's own condition is asked of the run (WriteScopeGuard.WriteRunScope).
+                var rowScope = transformContext.WriteRunScope is { Binds: true } run ? run.PriorScope : probe.AdditionalFilter;
+                var renderedRow = MutationCommandExecutor.RenderAdditionalFilter(rowScope, dialect);
+                if (rendered is null)
+                    (scope, rendered) = (rowScope, renderedRow);
+                else if (!FiltersMatch(rendered.Value, renderedRow))
+                    return null;
+            }
+            return await StateRunGuard.TryLoadAsync(table, definition, transformContext, keys, scope);
+        }
+
+        /// <summary>
+        /// Whether the batch's updates and deletes are applied one run at a time, with their rows read
+        /// around each statement: the table has change history, a write scope or a state machine.
+        /// </summary>
+        internal static bool AppliesRunByRun(IDbTable table, MutationPipelineContext ctx)
+            => MutationNotifier.RecordsHistory(ctx.Services, table)
+               || Auth.WriteScope.AppliesTo(table)
+               || StateMachineConfigCollector.FromTable(table) is not null;
+
+        /// <summary>
         /// Whether the plan must be built inside the write's transaction, because a transformer
-        /// reads (and locks) through it on <paramref name="table"/>, or the table's change history or
-        /// write scope does.
+        /// reads (and locks) through it on <paramref name="table"/>, or the table's change history,
+        /// write scope or state machine does.
         /// </summary>
         internal static bool PlansInTransaction(IDbTable table, MutationPipelineContext ctx)
             => ctx.Transformers.Any(t => t.RequiresWriteTransaction(table))
-               || MutationNotifier.RecordsHistory(ctx.Services, table)
-               || Auth.WriteScope.AppliesTo(table);
+               || AppliesRunByRun(table, ctx);
 
         internal static bool IsEligible(
             IDbTable table,
@@ -261,9 +316,13 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                 reason = "batch contains an insert with no columns (a default-values insert has no staging row)";
                 return false;
             }
-            if (StateMachineConfigCollector.FromTable(table) is not null)
+            // The updates of a state-machine table are judged by rows read together (StateRunGuard), one run
+            // at a time. The per-row loop writes its inserts, which share their statements there.
+            if (StateMachineConfigCollector.FromTable(table) is not null
+                && (actions.Any(a => a.Action == MutationAction.Insert)
+                    || !WriteScopeGuard.WriteRunScope.TakesWriteRuns(ctx.ConnFactory.Dialect)))
             {
-                reason = "table has a state machine (needs the per-row current-row load)";
+                reason = "the table's state machine is checked in the per-row loop for this batch";
                 return false;
             }
             // Per-TABLE applicability, never mere registration: every host registers the
@@ -364,7 +423,8 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
             (string WhereSuffix, IReadOnlyList<SqlParameterInfo> Parameters) Filter,
             bool ConflictOnNoRows,
             MutationType MutationType,
-            IDictionary<string, object?> ObserverData)
+            IDictionary<string, object?> ObserverData,
+            StateTransitionInfo? Transition = null)
         {
             /// <summary>The row can only be written by its own statement, so the batch goes per row.</summary>
             public static readonly StagedRowParts Unshareable = new(
@@ -390,7 +450,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
 
         private static async Task<StagedRowParts?> StageUpdate(
             IDbTable table, Dictionary<string, object?> data,
-            MutationPipelineContext ctx, MutationTransformContext transformContext, ISqlDialect dialect)
+            MutationPipelineContext ctx, MutationTransformContext transformContext, ISqlDialect dialect, StateRunGuard? states)
         {
             var caseData = new Dictionary<string, object?>(data, StringComparer.OrdinalIgnoreCase);
             var (keyData, setData) = MutationArgumentBinder.SplitKeyAndSet(table, caseData);
@@ -405,7 +465,11 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                 return null;
             }
 
-            // No CurrentRow: state-machine tables were gated off, and only they read it.
+            // Only a state-machine table has a CurrentRow, as on the per-row path.
+            if (states is not null)
+                transformContext = transformContext
+                    .With(currentRow: states.StateOf(keyData), moduleArguments: TransitionReason.ArgumentsOf(ctx.ModuleArguments))
+                    .WithLockedRow(states.RowOf(keyData));
             var version = new StagedVersionGuard();
             var transformResult = await ctx.Transformers.TransformAsync(
                 table, MutationType.Update, caseData, transformContext.WithStagedVersion(version));
@@ -421,7 +485,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
 
             return new StagedRowParts(
                 BulkOpCode.Update, setColumns, keyData.Keys.ToList(), updatedData,
-                filter, transformResult.ConflictOnNoRows, MutationType.Update, updatedData);
+                filter, transformResult.ConflictOnNoRows, MutationType.Update, updatedData, transformResult.StateTransition);
         }
 
         private static async Task<StagedRowParts?> StageDelete(

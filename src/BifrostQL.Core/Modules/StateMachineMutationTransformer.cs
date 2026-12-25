@@ -36,12 +36,18 @@ public sealed class StateMachineMutationTransformer : IMutationTransformer, IMod
 
     /// <summary>
     /// A <c>transition-not-by</c> rule reads the row's author, and a <c>transition-actors</c>
-    /// record is read and extended, inside the write's transaction, so such a table stays off the
-    /// bulk batch path, where no transaction exists yet.
+    /// record is read and extended, inside the write's transaction.
     /// </summary>
     public bool RequiresWriteTransaction(IDbTable table)
         => StateMachineConfigCollector.FromTable(table) is { } definition
            && (definition.ActorRecords.Count > 0 || definition.Transitions.Any(t => t.DistinctActorColumns.Count > 0));
+
+    /// <summary>
+    /// A batch's updates may be judged before the first is written: their rows are read and locked
+    /// together, and asked about again around each statement (<see cref="StateRunGuard"/>). An insert
+    /// reads nothing.
+    /// </summary>
+    public bool ChecksBatchBeforeWriting(IDbTable table) => true;
 
     public ValueTask<MutationTransformResult> TransformAsync(
         IDbTable table,
@@ -130,7 +136,7 @@ public sealed class StateMachineMutationTransformer : IMutationTransformer, IMod
             var columns = transition.DistinctActorColumns.Concat(entering.Select(r => r.Column))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
-            var row = await context.LoadRowForUpdateAsync(table, columns, entityKey);
+            var row = context.LockedRow ?? await context.LoadRowForUpdateAsync(table, columns, entityKey);
             if (row is null)
                 return Denied(mutationType, data);
             object? Read(string column) => row.TryGetValue(column, out var value) ? value : null;

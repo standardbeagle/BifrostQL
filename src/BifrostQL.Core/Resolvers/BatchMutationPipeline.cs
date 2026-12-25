@@ -253,7 +253,7 @@ namespace BifrostQL.Core.Resolvers
                 // The per-row loop writes the inserts of these tables, so a batch with inserts takes the
                 // fast path one stretch of updates and deletes at a time, each planned in its turn. A batch
                 // of updates and deletes alone had its attempt above, and its rows go one by one here.
-                var stretchesShareStatements = planInTransaction && (recordsHistory || isWriteScoped)
+                var stretchesShareStatements = planInTransaction && BulkBatch.BulkBatchPlanBuilder.AppliesRunByRun(table, ctx)
                     && actions.Any(a => a.Action is not (MutationAction.Update or MutationAction.Delete));
                 var stretchesLeft = BulkBatch.BulkBatchPlanBuilder.MaxStretches;
                 for (var i = 0; i < actions.Count;)
@@ -339,9 +339,9 @@ namespace BifrostQL.Core.Resolvers
                 if (built is null || checks.StoredRowRead)
                     return null;
                 var records = MutationNotifier.RecordsHistory(ctx.Services, table);
-                // A table with a write scope is undone and written per row for an exempt caller too, so a
+                // Such a table is undone and written per row for a caller its write scope exempts too, so a
                 // refusal inside a host operation still names its action.
-                if (records || Auth.WriteScope.AppliesTo(table))
+                if (BulkBatch.BulkBatchPlanBuilder.AppliesRunByRun(table, ctx))
                 {
                     var whole = await UndoableAsync(transaction, WriteRunSavepoint, transactionState, ct, async () =>
                         await ApplyRunsAsync(ctx, executor, built, records, writeScope, new MutationSetContext
@@ -506,7 +506,7 @@ namespace BifrostQL.Core.Resolvers
         }
 
         /// <summary>
-        /// Applies the plan of a table with change history or a write scope, one run at a time: the run's rows are read and locked, written by one statement, checked, read
+        /// Applies the plan of a table with change history, a write scope or a state machine, one run at a time: the run's rows are read and locked, written by one statement, checked, read
         /// back and recorded together, before the next run starts, so a run sees what the runs before it
         /// did. Null when only the per-row order can give the answer or the trail; the caller then
         /// undoes everything this wrote.
@@ -543,6 +543,15 @@ namespace BifrostQL.Core.Resolvers
                     : null;
                 if (scope.Binds && scoped is null)
                     return null;
+                // The rows were judged by what they held before the batch wrote anything. A run that leaves the
+                // state alone rests on none of it.
+                var states = group.Op == BulkBatch.BulkOpCode.Update
+                    && Auth.StateMachineConfigCollector.FromTable(set.Table) is { } machine
+                    && group.SetColumns.Contains(machine.StateColumn, StringComparer.OrdinalIgnoreCase)
+                        ? built.States
+                        : null;
+                if (states is not null && group.Id > 0 && !await states.StillAsJudgedAsync(keys))
+                    return null;
                 var captured = records
                     ? await Modules.History.HistoryMutationHook.CaptureWriteRunAsync(set, keys)
                     : null;
@@ -558,6 +567,8 @@ namespace BifrostQL.Core.Resolvers
                     return null;
                 // The write scope judges the rows as written, before anything records them.
                 if (scoped is not null && !await scoped.StillHoldsAsync())
+                    return null;
+                if (states is not null && rows.Count > 1 && !await states.StoredAsWrittenAsync(group.SetColumns, keys))
                     return null;
                 if (captured is not null)
                 {
@@ -627,7 +638,7 @@ namespace BifrostQL.Core.Resolvers
             return built.Outcomes
                 .Select(o => new BatchActionOutcome(
                     o.MutationType == MutationType.Insert ? 1 : affectedBySeq.GetValueOrDefault(o.Seq),
-                    o.MutationType, o.Data, Transition: null))
+                    o.MutationType, o.Data, o.Transition))
                 .ToList();
         }
 

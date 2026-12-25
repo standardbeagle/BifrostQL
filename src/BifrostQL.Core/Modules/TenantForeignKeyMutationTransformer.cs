@@ -358,6 +358,7 @@ public sealed class TenantForeignKeyMutationTransformer : IMutationTransformer, 
         var scoped = !string.IsNullOrWhiteSpace(ownTenantColumn);
         if (scoped)
             columns.Add(ownTenantColumn!);
+        context.NoteStoredRowRead();
         // A row outside the scope already on the write is one the update will not match, so its
         // stored values do not decide the answer.
         var row = await context.LoadScopedRowForUpdateAsync(table, columns, key, context.PriorScope);

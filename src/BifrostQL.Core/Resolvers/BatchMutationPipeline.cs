@@ -268,22 +268,25 @@ namespace BifrostQL.Core.Resolvers
             // every row's chain runs first, on the transaction and before anything is written, then
             // the rows are applied set-based on it. Null leaves the transaction clean for the
             // per-row loop: an ineligible batch, a staging failure (rolled back to its savepoint),
-            // or a row the chain refused, which the per-row loop judges again in document order (an
-            // earlier row's trigger may have made it valid) and names.
+            // a row judged by what the table stores, or a row the chain refused, which the per-row
+            // loop judges again in document order (an earlier row's trigger may have made it valid)
+            // and names.
             async Task<(int Total, List<BatchActionOutcome> Outcomes)?> TryRunSetBasedAsync(
                 DbConnection conn, DbTransaction transaction, BulkBatch.IBulkBatchExecutor executor)
             {
                 BulkBatch.BulkBatchPlanBuilder.BuiltBulkBatch? built;
+                var checks = transformContext.With(write: (conn, transaction, ctx.ConnFactory.Dialect, ct)).WithVerifiedReferences();
                 try
                 {
-                    built = await BulkBatch.BulkBatchPlanBuilder.TryBuildAsync(table, actions, ctx,
-                        transformContext.With(write: (conn, transaction, ctx.ConnFactory.Dialect, ct)).WithVerifiedReferences());
+                    built = await BulkBatch.BulkBatchPlanBuilder.TryBuildAsync(table, actions, ctx, checks);
                 }
                 catch (BifrostExecutionError ex) when (!CausedByDatabase(ex))
                 {
                     return null;
                 }
-                if (built is null)
+                // A row judged by a stored row of this table: an earlier row of the batch, or its
+                // trigger, may write that row before this one applies.
+                if (built is null || checks.StoredRowRead)
                     return null;
                 try
                 {

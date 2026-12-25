@@ -331,6 +331,7 @@ public sealed class MutationTransformContext
             Dialect = write?.Dialect ?? Dialect,
             CancellationToken = write?.CancellationToken ?? CancellationToken,
             _verifiedReferences = _verifiedReferences,
+            _storedRowRead = _storedRowRead,
         };
 
     // The parent rows a check has read, locked and accepted while a batch's rows are judged
@@ -347,8 +348,28 @@ public sealed class MutationTransformContext
     {
         var copy = With();
         copy._verifiedReferences = new HashSet<string>(StringComparer.Ordinal);
+        copy._storedRowRead = new System.Runtime.CompilerServices.StrongBox<bool>();
         return copy;
     }
+
+    // Shared by every context the phase's rows are judged with. Null on every other path.
+    private System.Runtime.CompilerServices.StrongBox<bool>? _storedRowRead;
+
+    /// <summary>
+    /// Records that a row's answer rests on a stored row of the written table, which an earlier
+    /// row of the batch (or its trigger) may still write.
+    /// </summary>
+    internal void NoteStoredRowRead()
+    {
+        if (_storedRowRead is { } read)
+            read.Value = true;
+    }
+
+    /// <summary>
+    /// Whether an answer of this phase may differ once the batch's earlier rows are written
+    /// (<see cref="NoteStoredRowRead"/>): the rows must then be judged and written one by one.
+    /// </summary>
+    internal bool StoredRowRead => _storedRowRead is { Value: true };
 
     /// <summary>Whether <see cref="RememberReference"/> recorded this row in the current phase.</summary>
     internal bool ReferenceVerified(IDbTable parent, IReadOnlyDictionary<string, object?> key)

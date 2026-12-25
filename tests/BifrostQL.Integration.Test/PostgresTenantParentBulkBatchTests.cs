@@ -30,6 +30,16 @@ public sealed class PostgresTenantParentBulkBatchTests : IAsyncLifetime
             id INT PRIMARY KEY,
             account_id TEXT NOT NULL REFERENCES accounts (id),
             parent_id INT REFERENCES folders (id));
+        CREATE TABLE bays (
+            zone INT NOT NULL, bay INT NOT NULL,
+            account_id TEXT NOT NULL REFERENCES accounts (id), PRIMARY KEY (zone, bay));
+        CREATE TABLE shifts (
+            id INT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts (id),
+            zone INT NOT NULL, bay INT NOT NULL, moves INT,
+            FOREIGN KEY (zone, bay) REFERENCES bays (zone, bay));
+        CREATE FUNCTION move_shift() RETURNS trigger LANGUAGE plpgsql AS
+            $$ BEGIN UPDATE shifts SET zone = 2 WHERE id = NEW.moves; RETURN NULL; END $$;
+        CREATE TRIGGER shifts_move AFTER INSERT ON shifts FOR EACH ROW WHEN (NEW.moves IS NOT NULL) EXECUTE FUNCTION move_shift();
         CREATE TABLE operation_ids (
             tenant TEXT NOT NULL, caller TEXT NOT NULL, operation_id TEXT NOT NULL, field_name TEXT NOT NULL,
             table_name TEXT NOT NULL, action TEXT NOT NULL, target_key TEXT NOT NULL, input_hash TEXT NOT NULL,
@@ -37,6 +47,8 @@ public sealed class PostgresTenantParentBulkBatchTests : IAsyncLifetime
             PRIMARY KEY (tenant, caller, operation_id, field_name));
         INSERT INTO accounts VALUES ('acct-a'), ('acct-b');
         INSERT INTO projects VALUES (1, 'acct-a'), (2, 'acct-a'), (9, 'acct-b');
+        INSERT INTO bays VALUES (1, 1, 'acct-a'), (1, 2, 'acct-a'), (1, 3, 'acct-b'), (2, 1, 'acct-a'), (2, 2, 'acct-b');
+        INSERT INTO shifts VALUES (1, 'acct-a', 1, 1);
         INSERT INTO entries VALUES (1, 'acct-a', 1, 'one'), (2, 'acct-a', 1, 'two'), (90, 'acct-b', 9, 'theirs');
         """;
 
@@ -48,6 +60,8 @@ public sealed class PostgresTenantParentBulkBatchTests : IAsyncLifetime
         "public.projects { tenant-filter: account_id }",
         "public.entries { tenant-filter: account_id; bulk-batch-threshold: 2; operation-id: optional }",
         "public.folders { tenant-filter: account_id; bulk-batch-threshold: 2 }",
+        "public.bays { tenant-filter: account_id }",
+        "public.shifts { tenant-filter: account_id; bulk-batch-threshold: 2 }",
     };
 
     private readonly CapturingLoggerProvider _logs = new();
@@ -159,6 +173,53 @@ public sealed class PostgresTenantParentBulkBatchTests : IAsyncLifetime
         PostgresGraphQlHost.AssertNoErrors(reply);
         StagedBatches().Should().Be(0);
         (await _host!.CountAsync("SELECT count(*) FROM folders WHERE account_id = 'acct-a'")).Should().Be(2);
+    }
+
+    /// <summary>
+    /// An update that names one column of a two-column foreign key takes the other from the stored
+    /// row, and an earlier action (or its trigger) may write that row. The reference judged must be
+    /// the one the batch stores: (1, 3) and (2, 2) are another tenant's.
+    /// </summary>
+    [SkippableTheory]
+    [InlineData("{ insert: { id: 10, zone: 1, bay: 1 } }, { update: { id: 10, bay: 3 } }")]
+    [InlineData("{ insert: { id: 10, zone: 1, bay: 1, moves: 1 } }, { update: { id: 1, bay: 2 } }")]
+    public async Task A_partial_foreign_key_is_judged_with_what_the_batch_wrote(string actions)
+    {
+        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+
+        var reply = await AsMia($$"""mutation { shifts_batch(actions: [{{actions}}]) }""");
+
+        var extensions = PostgresGraphQlHost.FirstError(reply).GetProperty("extensions");
+        extensions.GetProperty("code").GetString().Should().Be("ACCESS_DENIED");
+        extensions.GetProperty("actionIndex").GetInt32().Should().Be(1);
+        (await _host!.CountAsync("SELECT count(*) FROM shifts WHERE zone = 1 AND bay = 1")).Should().Be(1);
+        (await _host.CountAsync("SELECT count(*) FROM shifts")).Should().Be(1);
+    }
+
+    [SkippableFact]
+    public async Task A_partial_foreign_key_on_a_row_the_batch_inserted_is_written()
+    {
+        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+
+        PostgresGraphQlHost.AssertNoErrors(await AsMia("""
+            mutation { shifts_batch(actions: [{ insert: { id: 10, zone: 1, bay: 1 } }, { update: { id: 10, bay: 2 } }]) }
+            """));
+
+        (await _host!.CountAsync("SELECT count(*) FROM shifts WHERE id = 10 AND bay = 2")).Should().Be(1);
+    }
+
+    /// <summary>A write that names the whole foreign key reads no stored row, so the batch stays set-based.</summary>
+    [SkippableFact]
+    public async Task A_whole_two_column_foreign_key_is_written_set_based()
+    {
+        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+
+        PostgresGraphQlHost.AssertNoErrors(await AsMia("""
+            mutation { shifts_batch(actions: [{ insert: { id: 10, zone: 1, bay: 1 } }, { update: { id: 1, zone: 1, bay: 2 } }]) }
+            """));
+
+        StagedBatches().Should().Be(1);
+        (await _host!.CountAsync("SELECT count(*) FROM shifts WHERE id = 1 AND bay = 2")).Should().Be(1);
     }
 
     private int StagedBatches()

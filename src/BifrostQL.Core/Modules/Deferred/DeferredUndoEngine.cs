@@ -123,10 +123,10 @@ public sealed class DeferredUndoEngine
                 else
                     conflicts.Add(new DeferredUndoConflict(delta.Table, delta.Pk, BifrostExecutionError.ConflictCode));
             }
-            catch (BifrostExecutionError error) when (IsRowRefusal(error))
+            catch (BifrostExecutionError error) when (RowRefusalCode(error) is not null)
             {
                 // The step's own transaction rolled back; the row keeps its current state.
-                conflicts.Add(new DeferredUndoConflict(delta.Table, delta.Pk, error.ErrorCode!));
+                conflicts.Add(new DeferredUndoConflict(delta.Table, delta.Pk, RowRefusalCode(error)!));
             }
         }
 
@@ -135,6 +135,14 @@ public sealed class DeferredUndoEngine
         await SetStateAsync(changeSetId, conflicts.Count == 0 ? Undone : Partial, claim, cancellationToken);
         return new DeferredUndoResult(changeSetId, undone, conflicts.Count, false) { Conflicts = conflicts };
     }
+
+    /// <summary>
+    /// The code of an error that refuses one row's inverse (<see cref="IsRowRefusal"/>), or null.
+    /// An error the model declares in <c>db-refusal</c> is one too, under its declared code: it
+    /// arrives here as the database raised it, before <see cref="DatabaseErrorMapping"/> answers.
+    /// </summary>
+    private string? RowRefusalCode(BifrostExecutionError error)
+        => DeclaredRefusals.FromPrefix(error, _model)?.ErrorCode ?? (IsRowRefusal(error) ? error.ErrorCode : null);
 
     /// <summary>
     /// The error codes that refuse one row's inverse: the database or a rule said no to THIS

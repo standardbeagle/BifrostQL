@@ -7,9 +7,11 @@ namespace BifrostQL.Core.Resolvers
 {
     /// <summary>
     /// The one place a database error's answer is chosen after BifrostQL classified it: a host's
-    /// <see cref="IDatabaseErrorMapper"/>s first, then the model's <c>constraint-messages</c>,
+    /// <see cref="IDatabaseErrorMapper"/>s first, then the model's <c>db-refusal</c> prefixes, then
+    /// its <c>constraint-messages</c>,
     /// then a default naming the unique key's or foreign key's columns, then its
-    /// <c>db-error-passthrough</c> list. Called where a GraphQL field's
+    /// <c>db-error-passthrough</c> list. A unique refusal's code is the one its table declares in
+    /// <c>db-refusal-constraint</c>, whatever words it. Called where a GraphQL field's
     /// <see cref="BifrostExecutionError"/> becomes the client's error
     /// (<see cref="BifrostDispatcher"/>), so a generated write, a <c>_batch</c>, a tree write and a
     /// server operation are answered alike.
@@ -18,7 +20,8 @@ namespace BifrostQL.Core.Resolvers
     {
         /// <summary>
         /// The answer for <paramref name="error"/>: the first non-null answer of the registered
-        /// mappers for its <see cref="BifrostExecutionError.ConstraintViolation"/>; else, for a
+        /// mappers for its <see cref="BifrostExecutionError.ConstraintViolation"/>; else the code
+        /// and authored text of the <c>db-refusal</c> entry its message starts with; else, for a
         /// classified constraint refusal whose constraint a table lists in
         /// <c>constraint-messages</c>, that sentence with the same code and constraint and the
         /// listed columns' GraphQL field names; else, for a unique or foreign-key refusal the
@@ -41,12 +44,25 @@ namespace BifrostQL.Core.Resolvers
                 }
             }
 
-            if (model is not null && FromConstraintMessages(error, model) is { } worded)
-                return worded;
+            if (model is not null && DeclaredRefusals.FromPrefix(error, model) is { } declared)
+            {
+                // Logged at Debug, as a passed-through message below is.
+                BifrostErrorSink.Sanitized(
+                    declared.Message,
+                    $"Database error answered as {declared.ErrorCode} because its message starts with a prefix declared in {MetadataKeys.Model.DbRefusal} (was {error.ErrorCode}).",
+                    nameof(DatabaseErrorMapping),
+                    declared.ErrorCode);
+                return declared;
+            }
 
-            if (model is not null && userContext is not null
-                && (FromUniqueColumns(error, model, userContext) ?? FromForeignKeyLink(error, model, userContext)) is { } named)
-                return named;
+            if (model is not null)
+            {
+                var worded = FromConstraintMessages(error, model)
+                    ?? (userContext is null ? null
+                        : FromUniqueColumns(error, model, userContext) ?? FromForeignKeyLink(error, model, userContext));
+                if ((WithDeclaredCode(worded ?? error, model) ?? worded) is { } answered)
+                    return answered;
+            }
 
             if (model is null
                 || BifrostExecutionError.FromListedDatabaseError(error, PassthroughCodes(model)) is not { } passed)
@@ -64,6 +80,48 @@ namespace BifrostQL.Core.Resolvers
                 ErrorCode = wire.ErrorCode,
                 ConstraintName = passed.ConstraintName,
             };
+        }
+
+        /// <summary>
+        /// <paramref name="answer"/> with the code its table declares in
+        /// <c>db-refusal-constraint</c> for the unique constraint that refused the write, or null
+        /// when none is declared.
+        /// </summary>
+        private static BifrostExecutionError? WithDeclaredCode(BifrostExecutionError answer, IDbModel model)
+        {
+            if (answer.ConstraintViolation is not { Kind: DatabaseConstraintKind.Unique } violation
+                || answer.ErrorCode != BifrostExecutionError.ConflictCode
+                || ConstraintNameOf(answer, model) is not { } constraint
+                || DeclaredRefusals.CodeFor(model, violation, constraint) is not { } code)
+                return null;
+            return new BifrostExecutionError(answer.Message, answer)
+            {
+                ErrorCode = code,
+                IsDeclaredRefusal = true,
+                ConstraintName = constraint,
+                ConstraintViolation = violation,
+                Columns = answer.Columns,
+            };
+        }
+
+        /// <summary>
+        /// The name of the constraint that refused the write: the driver's, or for SQLite, whose
+        /// unique refusal names only the columns, the one unique index of the model on exactly
+        /// those columns. Null when neither says.
+        /// </summary>
+        private static string? ConstraintNameOf(BifrostExecutionError error, IDbModel model)
+        {
+            if (error.ConstraintName is { Length: > 0 } reported)
+                return reported;
+            if (error.ConstraintViolation is not { Kind: DatabaseConstraintKind.Unique, TableName: { } table, ColumnNames: { Count: > 0 } columns })
+                return null;
+            var names = model.Tables
+                .Where(t => string.Equals(t.DbName, table, StringComparison.OrdinalIgnoreCase))
+                .SelectMany(t => t.Indexes)
+                .Where(i => i.IsUnique && i.ColumnNames.SequenceEqual(columns, StringComparer.OrdinalIgnoreCase))
+                .Select(i => i.Name)
+                .ToList();
+            return names.Count == 1 ? names[0] : null;
         }
 
         private static readonly HashSet<string> ConstraintCodes = new(StringComparer.Ordinal)
@@ -84,7 +142,7 @@ namespace BifrostQL.Core.Resolvers
         {
             if (error.ConstraintViolation is null
                 || error.ErrorCode is not { } code || !ConstraintCodes.Contains(code)
-                || error.ConstraintName is not { Length: > 0 } constraint
+                || ConstraintNameOf(error, model) is not { } constraint
                 || ConstraintMessages.Find(model, error.ConstraintViolation, constraint) is not { } message)
                 return null;
 
@@ -226,15 +284,21 @@ namespace BifrostQL.Core.Resolvers
             var codes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var token in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
-                if (token.Length > MaxCodeLength || !token.All(char.IsAsciiLetterOrDigit))
-                    throw new InvalidOperationException(
-                        $"'{token}' is not a database error code (expected a SQLSTATE such as P0001 or an error number such as 50000).");
+                RequireDatabaseCode(token);
                 codes.Add(token);
             }
 
             if (codes.Count == 0)
                 throw new InvalidOperationException("the list names no database error code.");
             return codes;
+        }
+
+        /// <summary>Throws <see cref="InvalidOperationException"/> unless <paramref name="token"/> is a SQLSTATE or a dialect error number.</summary>
+        internal static void RequireDatabaseCode(string token)
+        {
+            if (token.Length > MaxCodeLength || !token.All(char.IsAsciiLetterOrDigit))
+                throw new InvalidOperationException(
+                    $"'{token}' is not a database error code (expected a SQLSTATE such as P0001 or an error number such as 50000).");
         }
 
         private const int MaxCodeLength = 10;

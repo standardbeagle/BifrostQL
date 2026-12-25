@@ -185,7 +185,7 @@ public sealed class ConstraintFieldNamingTests
     }
 
     /// <summary>A BifrostQL server over <paramref name="connectionString"/>, through <c>AddBifrostQL</c>.</summary>
-    private sealed class Host : IAsyncDisposable
+    internal sealed class Host : IAsyncDisposable
     {
         private readonly IHost _host;
         private readonly HttpClient _client;
@@ -196,13 +196,16 @@ public sealed class ConstraintFieldNamingTests
             _client = host.GetTestClient();
         }
 
-        public static async Task<Host> StartAsync(string provider, string connectionString)
+        public static async Task<Host> StartAsync(string provider, string connectionString, params string[] metadata)
         {
-            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            var settings = new Dictionary<string, string?>
             {
                 ["Bifrost:DisableAuth"] = "true",
                 ["Bifrost:Path"] = "/graphql",
-            }).Build();
+            };
+            for (var i = 0; i < metadata.Length; i++)
+                settings[$"Bifrost:Metadata:{i}"] = metadata[i];
+            var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
             var host = await new HostBuilder().ConfigureWebHost(web =>
             {
                 web.UseTestServer();

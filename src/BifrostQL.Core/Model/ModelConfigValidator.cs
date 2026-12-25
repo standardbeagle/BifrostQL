@@ -68,6 +68,14 @@ namespace BifrostQL.Core.Model
                 }
                 try
                 {
+                    Resolvers.DeclaredRefusals.ByPrefix(model);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    errors.Add($"  :root [{MetadataKeys.Model.DbRefusal}]: {ex.Message}");
+                }
+                try
+                {
                     Auth.PolicyConfigCollector.ExtraGrants(model);
                 }
                 catch (InvalidOperationException ex)
@@ -145,6 +153,7 @@ namespace BifrostQL.Core.Model
                 ValidateWriteScope(model, table, errors);
                 ValidateWriteWhen(model, table, errors);
                 ValidateFkRequires(model, table, errors);
+                ValidateDbRefusalConstraint(table, errors);
                 ValidateCdcTokens(table, errors);
                 ValidateHistoryTokens(table, errors);
                 ValidateFtsColumns(table, errors);
@@ -1231,6 +1240,20 @@ namespace BifrostQL.Core.Model
             foreach (var key in new[] { MetadataKeys.Policy.WriteWhenCode, MetadataKeys.Policy.WriteWhenActions })
                 if (table.GetMetadataValue(key) is { } value)
                     errors.Add(Problem(table, key, value, $"the table has no '{MetadataKeys.Policy.WriteWhen}'"));
+        }
+
+        /// <summary><c>db-refusal-constraint</c> read by the answer's own function (<see cref="Resolvers.DeclaredRefusals.ByConstraint"/>).</summary>
+        private static void ValidateDbRefusalConstraint(IDbTable table, List<string> errors)
+        {
+            try
+            {
+                Resolvers.DeclaredRefusals.ByConstraint(table);
+            }
+            catch (InvalidOperationException ex)
+            {
+                var key = MetadataKeys.Validation.DbRefusalConstraint;
+                errors.Add(Problem(table, key, table.GetMetadataValue(key), ex.Message));
+            }
         }
 
         /// <summary>

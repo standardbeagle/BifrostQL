@@ -334,7 +334,7 @@ rolled back alone and the rows already undone stay undone. A set with any such r
 | `VALIDATION_FAILED` | A trigger refused it with a code listed in `db-error-passthrough` |
 | `ACCESS_DENIED` | The caller may write the table but not this row: it is outside their `policy-write-scope`, or it is their own row and the inverse writes a `policy-self-deny` field. (A caller who may not write a table in the set at all is refused the whole undo before any row runs, see [Reversal rules and concurrency](#reversal-rules-and-concurrency).) |
 | `INVALID_VALUE` | A captured value no longer reads as its column's type |
-| A code your model declares | The row has closed since, under [`policy-write-when`](/BifrostQL/guides/authorization/#close-a-row-to-further-writes) |
+| A code your model declares | The row has closed since, under [`policy-write-when`](/BifrostQL/guides/authorization/#close-a-row-to-further-writes), or a trigger refused it with a [`db-refusal`](/BifrostQL/guides/mutations/#answering-a-triggers-refusal-with-a-code) prefix |
 
 ```json
 {

@@ -453,13 +453,14 @@ namespace BifrostQL.Core.Resolvers
         /// <summary>
         /// True when a set-based statement's failure is a refusal of some row rather than of the
         /// batch: a classified constraint violation, a value the column cannot hold
-        /// (<c>INVALID_VALUE</c>, such as a label an enum lacks), or a driver error whose code the
-        /// model lists in <c>db-error-passthrough</c> (a trigger's own refusal), which the GraphQL
-        /// answer words as <c>VALIDATION_FAILED</c>. The per-row replay names the refused action.
+        /// (<c>INVALID_VALUE</c>, such as a label an enum lacks), or a trigger's own refusal: a
+        /// driver error the model declares in <c>db-refusal</c>, or whose code it lists in
+        /// <c>db-error-passthrough</c>, which the GraphQL answer words as <c>VALIDATION_FAILED</c>. The per-row replay names the refused action.
         /// </summary>
         private static bool IsRowRefusal(BifrostExecutionError error, IDbModel model)
             => error.ConstraintViolation is not null
                || error.ErrorCode == BifrostExecutionError.InvalidValueCode
+               || DeclaredRefusals.FromPrefix(error, model) is not null
                || BifrostExecutionError.FromListedDatabaseError(error, DatabaseErrorMapping.PassthroughCodes(model)) is not null;
 
         /// <summary>

@@ -232,16 +232,19 @@ namespace BifrostQL.Core.Resolvers
                 // Nothing runs between an insert run's checks and its statement, so a parent row
                 // accepted for one row is accepted for the next, and asked about once more after it.
                 var checksRunFirst = !MutationNotifier.AnyBeforeCommitHookAppliesBesideHistory(ctx.Services, table);
+                var checksParents = ctx.Transformers.Any(t => t.RequiresWriteTransaction(table));
+                // A run is undone, and written row by row, when a trigger changed what its history or
+                // its parent checks rest on. A before-commit hook runs once per row, so where one
+                // applies a run cannot be undone and these rows are written one by one.
+                var runsAreUndoable = recordsHistory || checksParents;
                 var insertsShareAStatement = MutationCommandExecutor.CanInsertMany(dialect, table)
                     && !MutationNotifier.AnyPerRowInTransactionHookAppliesToInsertRun(ctx.Services, ctx.Model, table)
                     // A check that may read what an earlier row wrote runs right before its own row.
                     && !ctx.Transformers.Any(t => t.RequiresWriteTransaction(table) && !t.ChecksBatchBeforeWriting(table))
+                    && (!runsAreUndoable || (checksRunFirst && transaction.SupportsSavepoints))
+                    // A recorded run needs row versions, and a threshold of 0 keeps its table per row.
                     && (!recordsHistory
-                        || (checksRunFirst && transaction.SupportsSavepoints && dialect.StoredRowVersionExpression is not null));
-                // A run is undone, and written row by row, when a trigger changed what its history or
-                // its parent checks rest on.
-                var runsAreUndoable = recordsHistory
-                    || (checksRunFirst && transaction.SupportsSavepoints && ctx.Transformers.Any(t => t.RequiresWriteTransaction(table)));
+                        || (dialect.StoredRowVersionExpression is not null && BulkBatch.BulkBatchPlanBuilder.GetBulkThreshold(table) > 0));
                 for (var i = 0; i < actions.Count;)
                 {
                     var run = 1;
@@ -290,10 +293,10 @@ namespace BifrostQL.Core.Resolvers
                 {
                     return null;
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException && ctx.Operation is null
-                                           && IsRowRefusal(AsBifrostError(ex), ctx.Model))
+                catch (Exception ex) when (ex is not OperationCanceledException && ctx.Operation is null && !IsOfTheMoment(ex))
                 {
-                    // The database refused a value a check read by: the per-row run names its action.
+                    // The database refused a value a check read by, which SQL Server reports with no
+                    // SQLSTATE to tell it by. Nothing is written yet: the per-row run names the action.
                     throw new FastPathRefusal(AsBifrostError(ex));
                 }
                 // A row judged by a stored row of this table: an earlier row of the batch, or its
@@ -805,9 +808,9 @@ namespace BifrostQL.Core.Resolvers
                 return keys;
             }
             catch (Exception ex) when (ex is not OperationCanceledException and not BifrostExecutionError
-                                       && !BifrostExecutionError.IsDeadlockVictim(ex))
+                                       && !IsOfTheMoment(ex))
             {
-                // A deadlock victim is not any row's refusal: it propagates, and the batch rolls back.
+                // A deadlock or a timeout is not any row's refusal: it propagates, and the batch rolls back.
                 shared = ex;
             }
 

@@ -68,11 +68,22 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
             id INT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts (id),
             locker_id INT NOT NULL REFERENCES lockers (id), to_account TEXT);
         CREATE TABLE plain_handovers (LIKE handovers INCLUDING ALL, FOREIGN KEY (locker_id) REFERENCES lockers (id));
+        CREATE TABLE hooked_handovers (LIKE handovers INCLUDING ALL, FOREIGN KEY (locker_id) REFERENCES lockers (id));
+        CREATE TABLE counters (last INT NOT NULL);
+        INSERT INTO counters VALUES (0);
+        CREATE TABLE numbered (id INT PRIMARY KEY, no INT);
+        CREATE FUNCTION take_number() RETURNS trigger LANGUAGE plpgsql AS
+            $$ BEGIN NEW.no := (SELECT last + 1 FROM counters); RETURN NEW; END $$;
+        CREATE FUNCTION keep_number() RETURNS trigger LANGUAGE plpgsql AS
+            $$ BEGIN UPDATE counters SET last = NEW.no; RETURN NULL; END $$;
+        CREATE TRIGGER numbered_take BEFORE INSERT ON numbered FOR EACH ROW EXECUTE FUNCTION take_number();
+        CREATE TRIGGER numbered_keep AFTER INSERT ON numbered FOR EACH ROW EXECUTE FUNCTION keep_number();
         CREATE TABLE plain_folders (
             id INT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts (id), parent_id INT REFERENCES plain_folders (id));
         CREATE FUNCTION hand_over() RETURNS trigger LANGUAGE plpgsql AS
             $$ BEGIN UPDATE lockers SET account_id = NEW.to_account WHERE id = NEW.locker_id; RETURN NULL; END $$;
         CREATE TRIGGER handovers_move AFTER INSERT ON handovers FOR EACH ROW WHEN (NEW.to_account IS NOT NULL) EXECUTE FUNCTION hand_over();
+        CREATE TRIGGER hooked_move AFTER INSERT ON hooked_handovers FOR EACH ROW WHEN (NEW.to_account IS NOT NULL) EXECUTE FUNCTION hand_over();
         CREATE TRIGGER plain_move AFTER INSERT ON plain_handovers FOR EACH ROW WHEN (NEW.to_account IS NOT NULL) EXECUTE FUNCTION hand_over();
         CREATE TABLE change_history (
             id BIGSERIAL PRIMARY KEY, entity TEXT NOT NULL, entity_id JSONB NOT NULL, op TEXT NOT NULL,
@@ -108,6 +119,8 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
         "public.lockers { tenant-filter: account_id }",
         "public.handovers { tenant-filter: account_id; history: enabled }",
         "public.plain_handovers { tenant-filter: account_id }",
+        "public.hooked_handovers { tenant-filter: account_id }",
+        "public.numbered { history: enabled; bulk-batch-threshold: 0 }",
         "public.plain_folders { tenant-filter: account_id }",
         "public.bookings { history: enabled }",
         "public.bookings.slot_id { fk-requires: open = true; fk-requires-code: slot_closed }",
@@ -227,6 +240,7 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
     [SkippableTheory]
     [InlineData("handovers")]
     [InlineData("plain_handovers")]
+    [InlineData("hooked_handovers")]
     public async Task A_parent_moved_by_an_earlier_row_refuses_a_later_one(string table)
     {
         Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
@@ -248,6 +262,7 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
     [SkippableTheory]
     [InlineData("handovers")]
     [InlineData("plain_handovers")]
+    [InlineData("hooked_handovers")]
     public async Task A_parent_moved_by_the_last_row_is_accepted(string table)
     {
         Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
@@ -258,6 +273,20 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
             """));
 
         (await _host!.CountAsync($"SELECT count(*) FROM {table}")).Should().Be(2);
+    }
+
+    /// <summary>The number a row takes is stored by the trigger of the row before it.</summary>
+    [SkippableFact]
+    public async Task A_threshold_of_zero_writes_the_rows_of_a_recorded_table_one_by_one()
+    {
+        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+
+        PostgresGraphQlHost.AssertNoErrors(await AsMia("""
+            mutation { numbered_batch(actions: [{ insert: { id: 1 } }, { insert: { id: 2 } }, { insert: { id: 3 } }]) }
+            """));
+
+        (await _host!.RowsAsync("SELECT n.id, n.no, h.after->>'no' AS recorded FROM numbered n JOIN change_history h ON h.entity_id = jsonb_build_object('id', n.id) ORDER BY n.id"))
+            .Select(r => $"{r["id"]}:{r["no"]}:{r["recorded"]}").Should().Equal("1:1:1", "2:2:2", "3:3:3");
     }
 
     [SkippableFact]
@@ -421,11 +450,11 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
     {
         public List<long> RowsSeen { get; } = new();
 
-        public bool AppliesTo(IDbTable table) => table.DbName == "hooked";
+        public bool AppliesTo(IDbTable table) => table.DbName is "hooked" or "hooked_handovers";
 
         public async ValueTask<IReadOnlyList<string>> BeforeCommitAsync(MutationObserverContext context)
         {
-            RowsSeen.Add(await CountInTransactionAsync(context, "hooked"));
+            RowsSeen.Add(await CountInTransactionAsync(context, context.Table.DbName));
             return Array.Empty<string>();
         }
     }

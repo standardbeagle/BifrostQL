@@ -27,11 +27,14 @@ public abstract class MovedParentBulkBatchTestBase : IAsyncLifetime
 {
     protected abstract TestEngine Engine { get; }
     protected abstract string Provider { get; }
+    protected abstract string UuidType { get; }
     protected abstract IDbConnFactory CreateConnFactory(string connectionString);
     protected abstract void RegisterProvider();
 
     /// <summary>After an insert into <c>handovers</c>, moves its locker to <c>to_tenant</c> where that is set.</summary>
     protected abstract string[] TriggerDdl { get; }
+
+    private const string Cabinet = "0b8f4e0a-3c59-4c55-9f0e-6b1f7a1d2c01";
 
     private readonly CapturingLoggerProvider _logs = new();
     private TestDatabase? _db;
@@ -53,6 +56,13 @@ public abstract class MovedParentBulkBatchTestBase : IAsyncLifetime
                          to_tenant VARCHAR(20) NULL, FOREIGN KEY (locker_id) REFERENCES lockers (id))
                      """,
                      "INSERT INTO lockers (id, tenant_id) VALUES (1, 'a'), (2, 'a'), (3, 'a')",
+                     $"CREATE TABLE cabinets (id {UuidType} NOT NULL PRIMARY KEY, tenant_id VARCHAR(20) NOT NULL)",
+                     $"""
+                     CREATE TABLE placements (
+                         id INT NOT NULL PRIMARY KEY, tenant_id VARCHAR(20) NOT NULL, cabinet_id {UuidType} NOT NULL,
+                         FOREIGN KEY (cabinet_id) REFERENCES cabinets (id))
+                     """,
+                     $"INSERT INTO cabinets (id, tenant_id) VALUES ('{Cabinet}', 'a')",
                  }.Concat(TriggerDdl))
             await ExecAsync(statement);
 
@@ -62,6 +72,8 @@ public abstract class MovedParentBulkBatchTestBase : IAsyncLifetime
             ["Bifrost:Path"] = "/graphql",
             ["Bifrost:Metadata:0"] = "*.lockers { tenant-filter: tenant_id }",
             ["Bifrost:Metadata:1"] = "*.handovers { tenant-filter: tenant_id; bulk-batch-threshold: 2 }",
+            ["Bifrost:Metadata:2"] = "*.cabinets { tenant-filter: tenant_id }",
+            ["Bifrost:Metadata:3"] = "*.placements { tenant-filter: tenant_id; bulk-batch-threshold: 2 }",
         }).Build();
         RegisterProvider();
         _host = await new HostBuilder().ConfigureWebHost(web =>
@@ -151,6 +163,21 @@ public abstract class MovedParentBulkBatchTestBase : IAsyncLifetime
         (await CountAsync("SELECT COUNT(*) FROM handovers WHERE tenant_id = 'a'")).Should().Be(2);
     }
 
+    /// <summary>The database, not Bifrost, refuses the value when the parent is looked up by it.</summary>
+    [SkippableFact]
+    public async Task A_malformed_reference_names_its_action()
+    {
+        Skip.If(_host is null, "database not configured");
+
+        var reply = await PostAsync($$"""
+            mutation { placements_batch(actions: [
+              { insert: { id: 1, cabinet_id: "{{Cabinet}}" } }, { insert: { id: 2, cabinet_id: "nope" } }]) }
+            """);
+
+        PostgresGraphQlHost.FirstError(reply).GetProperty("extensions").GetProperty("actionIndex").GetInt32().Should().Be(1);
+        (await CountAsync("SELECT COUNT(*) FROM placements")).Should().Be(0);
+    }
+
     private int StagedBatches()
         => _logs.Lines.Count(l => l.Category == "BifrostQL.BulkBatch"
             && (l.Message.Contains(" streamed ", StringComparison.Ordinal) || l.Message.Contains("with the chunked INSERT", StringComparison.Ordinal)));
@@ -189,6 +216,7 @@ public abstract class MovedParentBulkBatchTestBase : IAsyncLifetime
 public sealed class PostgresMovedParentBulkBatchTests : MovedParentBulkBatchTestBase
 {
     protected override TestEngine Engine => TestEngine.Postgres;
+    protected override string UuidType => "uuid";
     protected override string Provider => "postgres";
     protected override IDbConnFactory CreateConnFactory(string connectionString) => new BifrostQL.Ngsql.PostgresDbConnFactory(connectionString);
     protected override void RegisterProvider()
@@ -207,6 +235,7 @@ public sealed class PostgresMovedParentBulkBatchTests : MovedParentBulkBatchTest
 public sealed class MySqlMovedParentBulkBatchTests : MovedParentBulkBatchTestBase
 {
     protected override TestEngine Engine => TestEngine.MySql;
+    protected override string UuidType => "char(36)";
     protected override string Provider => "mysql";
     protected override IDbConnFactory CreateConnFactory(string connectionString) => new BifrostQL.MySql.MySqlDbConnFactory(connectionString);
     protected override void RegisterProvider()
@@ -226,6 +255,7 @@ public sealed class MySqlMovedParentBulkBatchTests : MovedParentBulkBatchTestBas
 public sealed class SqlServerMovedParentBulkBatchTests : MovedParentBulkBatchTestBase
 {
     protected override TestEngine Engine => TestEngine.SqlServer;
+    protected override string UuidType => "uniqueidentifier";
     protected override string Provider => "sqlserver";
     protected override IDbConnFactory CreateConnFactory(string connectionString) => new BifrostQL.SqlServer.SqlServerDbConnFactory(connectionString);
     protected override void RegisterProvider()

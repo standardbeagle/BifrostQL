@@ -53,6 +53,27 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
         CREATE FUNCTION close_slot() RETURNS trigger LANGUAGE plpgsql AS
             $$ BEGIN UPDATE slots SET open = false WHERE id = NEW.slot_id; RETURN NULL; END $$;
         CREATE TRIGGER bookings_close AFTER INSERT ON bookings FOR EACH ROW EXECUTE FUNCTION close_slot();
+        CREATE TABLE prices (id INT PRIMARY KEY, item INT NOT NULL, kind TEXT NOT NULL, is_current BOOLEAN NOT NULL DEFAULT true);
+        CREATE FUNCTION set_current() RETURNS trigger LANGUAGE plpgsql AS
+            $$ BEGIN
+                IF NEW.kind = 'price' THEN
+                    UPDATE prices SET is_current = false WHERE id = NEW.id;
+                ELSE
+                    UPDATE prices SET is_current = true WHERE item = NEW.item AND kind = 'price';
+                END IF;
+                RETURN NULL; END $$;
+        CREATE TRIGGER prices_current AFTER INSERT ON prices FOR EACH ROW EXECUTE FUNCTION set_current();
+        CREATE TABLE lockers (id INT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts (id));
+        CREATE TABLE handovers (
+            id INT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts (id),
+            locker_id INT NOT NULL REFERENCES lockers (id), to_account TEXT);
+        CREATE TABLE plain_handovers (LIKE handovers INCLUDING ALL, FOREIGN KEY (locker_id) REFERENCES lockers (id));
+        CREATE TABLE plain_folders (
+            id INT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts (id), parent_id INT REFERENCES plain_folders (id));
+        CREATE FUNCTION hand_over() RETURNS trigger LANGUAGE plpgsql AS
+            $$ BEGIN UPDATE lockers SET account_id = NEW.to_account WHERE id = NEW.locker_id; RETURN NULL; END $$;
+        CREATE TRIGGER handovers_move AFTER INSERT ON handovers FOR EACH ROW WHEN (NEW.to_account IS NOT NULL) EXECUTE FUNCTION hand_over();
+        CREATE TRIGGER plain_move AFTER INSERT ON plain_handovers FOR EACH ROW WHEN (NEW.to_account IS NOT NULL) EXECUTE FUNCTION hand_over();
         CREATE TABLE change_history (
             id BIGSERIAL PRIMARY KEY, entity TEXT NOT NULL, entity_id JSONB NOT NULL, op TEXT NOT NULL,
             actor TEXT NULL, changed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -65,6 +86,7 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
             PRIMARY KEY (tenant, caller, operation_id, field_name));
         INSERT INTO accounts VALUES ('acct-a'), ('acct-b');
         INSERT INTO slots VALUES (1, true);
+        INSERT INTO lockers VALUES (1, 'acct-a'), (2, 'acct-a');
         INSERT INTO projects VALUES (1, 'acct-a'), (2, 'acct-a'), (9, 'acct-b');
         """;
 
@@ -82,6 +104,11 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
         "public.hooked { history: enabled }",
         "public.own_writer { history: enabled; history-writer: counting }",
         "public.folders { tenant-filter: account_id; history: enabled }",
+        "public.prices { history: enabled }",
+        "public.lockers { tenant-filter: account_id }",
+        "public.handovers { tenant-filter: account_id; history: enabled }",
+        "public.plain_handovers { tenant-filter: account_id }",
+        "public.plain_folders { tenant-filter: account_id }",
         "public.bookings { history: enabled }",
         "public.bookings.slot_id { fk-requires: open = true; fk-requires-code: slot_closed }",
     };
@@ -124,7 +151,7 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
         _statements!.Count("INSERT INTO", "\"entries\"").Should().Be(1);
         _statements.Count("INSERT INTO", "\"change_history\"").Should().Be(1);
         _statements.Count("SELECT", "\"entries\"").Should().Be(1, "the whole run is read back once");
-        _statements.Count("SELECT", "\"projects\"").Should().Be(2, "each parent is read and locked once");
+        _statements.Count("SELECT", "\"projects\"").Should().Be(3, "each parent is read and locked once, and both are asked about together after the run");
         (await _host!.CountAsync("""
             SELECT count(*) FROM change_history h JOIN entries e ON h.entity_id = jsonb_build_object('id', e.id)
             WHERE h.op = 'insert' AND h.actor = 'mia' AND h.account_id = 'acct-a' AND h.before IS NULL
@@ -173,6 +200,64 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
             .Select(r => $"{r["id"]}:{r["place"]}").Should().BeEquivalentTo("1:1", "2:1", "3:1");
         (await _host.CountAsync("SELECT place FROM ranked WHERE id = 1")).Should().Be(3);
         (await _host.CountAsync("SELECT count(*) FROM ranked")).Should().Be(3);
+    }
+
+    /// <summary>
+    /// The price's own trigger clears its flag and the withdrawal's sets it again, so the row reads
+    /// back as it was inserted. Written alone, the price's image holds the cleared flag.
+    /// </summary>
+    [SkippableFact]
+    public async Task A_row_changed_and_changed_back_leaves_the_trail_single_inserts_leave()
+    {
+        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        string[] rows = { "{ id: 1, item: 7, kind: \"price\" }", "{ id: 2, item: 7, kind: \"withdrawal\" }" };
+        foreach (var row in rows)
+            PostgresGraphQlHost.AssertNoErrors(await AsMia($$"""mutation { prices(insert: {{row}}) }"""));
+        var single = await TrailAsync("prices");
+        await ResetAsync("prices");
+
+        PostgresGraphQlHost.AssertNoErrors(await AsMia(
+            $$"""mutation { prices_batch(actions: [{{string.Join(",", rows.Select(r => $"{{ insert: {r} }}"))}}]) }"""));
+
+        single[0].Should().Contain("\"is_current\": false");
+        (await TrailAsync("prices")).Should().Equal(single);
+    }
+
+    /// <summary>The first row's trigger gives its locker to another tenant, so the third may not name it.</summary>
+    [SkippableTheory]
+    [InlineData("handovers")]
+    [InlineData("plain_handovers")]
+    public async Task A_parent_moved_by_an_earlier_row_refuses_a_later_one(string table)
+    {
+        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+
+        var reply = await AsMia($$"""
+            mutation { {{table}}_batch(actions: [
+              { insert: { id: 1, locker_id: 1, to_account: "acct-b" } },
+              { insert: { id: 2, locker_id: 2, to_account: null } },
+              { insert: { id: 3, locker_id: 1, to_account: null } }]) }
+            """);
+
+        var extensions = PostgresGraphQlHost.FirstError(reply).GetProperty("extensions");
+        extensions.GetProperty("code").GetString().Should().Be("ACCESS_DENIED");
+        extensions.GetProperty("actionIndex").GetInt32().Should().Be(2);
+        (await _host!.CountAsync($"SELECT count(*) FROM {table}")).Should().Be(0);
+        (await _host.CountAsync("SELECT count(*) FROM lockers WHERE account_id = 'acct-a'")).Should().Be(2);
+    }
+
+    [SkippableTheory]
+    [InlineData("handovers")]
+    [InlineData("plain_handovers")]
+    public async Task A_parent_moved_by_the_last_row_is_accepted(string table)
+    {
+        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+
+        PostgresGraphQlHost.AssertNoErrors(await AsMia($$"""
+            mutation { {{table}}_batch(actions: [
+              { insert: { id: 1, locker_id: 1, to_account: null } }, { insert: { id: 2, locker_id: 1, to_account: "acct-b" } }]) }
+            """));
+
+        (await _host!.CountAsync($"SELECT count(*) FROM {table}")).Should().Be(2);
     }
 
     [SkippableFact]
@@ -274,16 +359,19 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
     }
 
     /// <summary>A child may name a parent written earlier in the same batch, so this table keeps the per-row order.</summary>
-    [SkippableFact]
-    public async Task A_row_may_name_a_parent_inserted_before_it()
+    [SkippableTheory]
+    [InlineData("folders", 2)]
+    [InlineData("plain_folders", 0)]
+    public async Task A_row_may_name_a_parent_inserted_before_it(string table, int recorded)
     {
         Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await AsMia("""
-            mutation { folders_batch(actions: [{ insert: { id: 1 } }, { insert: { id: 2, parent_id: 1 } }]) }
-            """));
+            mutation { TABLE_batch(actions: [{ insert: { id: 1 } }, { insert: { id: 2, parent_id: 1 } }]) }
+            """.Replace("TABLE", table, StringComparison.Ordinal)));
 
-        (await _host!.CountAsync("SELECT count(*) FROM change_history")).Should().Be(2);
+        (await _host!.CountAsync($"SELECT count(*) FROM {table}")).Should().Be(2);
+        (await _host.CountAsync("SELECT count(*) FROM change_history")).Should().Be(recorded);
     }
 
     /// <summary>The first booking's trigger closes the slot, so the second names a closed one.</summary>

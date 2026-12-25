@@ -230,15 +230,18 @@ namespace BifrostQL.Core.Resolvers
                     ctx.ModuleArguments, ct, ctx.ConnFactory, transactionState, new List<MutationSetRow>());
                 var recordsHistory = MutationNotifier.RecordsHistory(ctx.Services, table);
                 // Nothing runs between an insert run's checks and its statement, so a parent row
-                // accepted for one row is accepted for the next.
+                // accepted for one row is accepted for the next, and asked about once more after it.
                 var checksRunFirst = !MutationNotifier.AnyBeforeCommitHookAppliesBesideHistory(ctx.Services, table);
                 var insertsShareAStatement = MutationCommandExecutor.CanInsertMany(dialect, table)
                     && !MutationNotifier.AnyPerRowInTransactionHookAppliesToInsertRun(ctx.Services, ctx.Model, table)
-                    // A history table's rows were always judged one after the other: they still are
-                    // when a check may read what an earlier row wrote, and the run must be undoable.
+                    // A check that may read what an earlier row wrote runs right before its own row.
+                    && !ctx.Transformers.Any(t => t.RequiresWriteTransaction(table) && !t.ChecksBatchBeforeWriting(table))
                     && (!recordsHistory
-                        || (checksRunFirst && transaction.SupportsSavepoints
-                            && !ctx.Transformers.Any(t => t.RequiresWriteTransaction(table) && !t.ChecksBatchBeforeWriting(table))));
+                        || (checksRunFirst && transaction.SupportsSavepoints && dialect.StoredRowVersionExpression is not null));
+                // A run is undone, and written row by row, when a trigger changed what its history or
+                // its parent checks rest on.
+                var runsAreUndoable = recordsHistory
+                    || (checksRunFirst && transaction.SupportsSavepoints && ctx.Transformers.Any(t => t.RequiresWriteTransaction(table)));
                 for (var i = 0; i < actions.Count;)
                 {
                     var run = 1;
@@ -251,9 +254,9 @@ namespace BifrostQL.Core.Resolvers
                         var runContext = checksRunFirst
                             ? execContext with { TransformContext = execContext.TransformContext.WithVerifiedReferences() }
                             : execContext;
-                        outcomes.AddRange(recordsHistory
-                            ? await ExecuteRecordedInsertRun(execContext, runContext, rows)
-                            : (await ExecuteInsertRun(runContext, rows, recordsHistory: false))!);
+                        outcomes.AddRange(runsAreUndoable
+                            ? await ExecuteUndoableInsertRun(execContext, runContext, rows, recordsHistory)
+                            : await ExecuteInsertRun(runContext, rows, recordsHistory: false) ?? throw ParentMoved());
                     }
                     else
                     {
@@ -287,6 +290,12 @@ namespace BifrostQL.Core.Resolvers
                 {
                     return null;
                 }
+                catch (Exception ex) when (ex is not OperationCanceledException && ctx.Operation is null
+                                           && IsRowRefusal(AsBifrostError(ex), ctx.Model))
+                {
+                    // The database refused a value a check read by: the per-row run names its action.
+                    throw new FastPathRefusal(AsBifrostError(ex));
+                }
                 // A row judged by a stored row of this table: an earlier row of the batch, or its
                 // trigger, may write that row before this one applies.
                 if (built is null || checks.StoredRowRead)
@@ -294,11 +303,22 @@ namespace BifrostQL.Core.Resolvers
                 try
                 {
                     var result = await JoinBulkAsync(table, ctx, executor, built, conn, transaction);
-                    return result is null ? null : (result.TotalAffected, OutcomesOf(built, result));
+                    if (result is null)
+                        return null;
+                    // A trigger of this table moved a parent to another tenant: a row after it may
+                    // name a parent that is no longer the caller's, which the per-row run decides.
+                    // A host operation has no second run, so there the batch is refused.
+                    if (!await TenantForeignKeyMutationTransformer.AcceptedReferencesHoldAsync(checks))
+                    {
+                        if (ctx.Operation is null)
+                            throw new FastPathRefusal(ParentMoved());
+                        throw ParentMoved();
+                    }
+                    return (result.TotalAffected, OutcomesOf(built, result));
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException && ctx.Operation is null)
+                catch (Exception ex) when (ex is not OperationCanceledException and not FastPathRefusal && ctx.Operation is null)
                 {
-                    var error = ex as BifrostExecutionError ?? BifrostExecutionError.FromDatabaseException(ex);
+                    var error = AsBifrostError(ex);
                     if (IsRowRefusal(error, ctx.Model))
                         throw new FastPathRefusal(error);
                     throw;
@@ -538,7 +558,8 @@ namespace BifrostQL.Core.Resolvers
         /// hook applies (each would need its call before the next row's statement), the
         /// change-history writer aside: with <paramref name="recordsHistory"/> it records the whole
         /// run after it is written, and only adjacent rows of one column set share a statement.
-        /// Null when it cannot (a trigger changed a row): the run is then the caller's to undo.
+        /// Null when it cannot (a trigger changed a row), or when a trigger moved a parent a row was
+        /// accepted for: the run is then the caller's to undo.
         /// </summary>
         private static async Task<List<BatchActionOutcome>?> ExecuteInsertRun(
             BatchExecutionContext ctx, IReadOnlyList<BatchAction> rows, bool recordsHistory)
@@ -592,6 +613,8 @@ namespace BifrostQL.Core.Resolvers
                         images[indices[g]] = groupImages[g];
                 }
             }
+            if (!await TenantForeignKeyMutationTransformer.AcceptedReferencesHoldAsync(ctx.TransformContext))
+                return null;
             var setRows = written
                 .Select((w, i) => new MutationSetRow(MutationType.Insert, w.Data, keys[i], w.State))
                 .ToList();
@@ -607,25 +630,25 @@ namespace BifrostQL.Core.Resolvers
             return outcomes;
         }
 
-        private const string RecordedRunSavepoint = "bifrost_recorded_run";
+        private const string InsertRunSavepoint = "bifrost_insert_run";
 
         /// <summary>
-        /// <see cref="ExecuteInsertRun"/> on a table that records change history, under a savepoint.
-        /// When the run cannot be recorded whole, or anything refuses it, it is undone and its rows
-        /// are written, judged and recorded one by one: the images, the outcome and the action a
+        /// <see cref="ExecuteInsertRun"/> under a savepoint, for a table that records change history or
+        /// whose rows' parents are checked. When the run does not stand whole, or anything refuses it,
+        /// it is undone and its rows are written, judged and recorded one by one: the images, the outcome and the action a
         /// refusal names are then those of the per-row order. A cancellation, a deadlock or a
         /// timeout is no row's refusal and propagates.
         /// </summary>
-        private static async Task<List<BatchActionOutcome>> ExecuteRecordedInsertRun(
-            BatchExecutionContext ctx, BatchExecutionContext runContext, IReadOnlyList<BatchAction> rows)
+        private static async Task<List<BatchActionOutcome>> ExecuteUndoableInsertRun(
+            BatchExecutionContext ctx, BatchExecutionContext runContext, IReadOnlyList<BatchAction> rows, bool recordsHistory)
         {
-            await ctx.Transaction.SaveAsync(RecordedRunSavepoint, ctx.Ct);
+            await ctx.Transaction.SaveAsync(InsertRunSavepoint, ctx.Ct);
             Exception? refusal = null;
             try
             {
-                if (await ExecuteInsertRun(runContext, rows, recordsHistory: true) is { } recorded)
+                if (await ExecuteInsertRun(runContext, rows, recordsHistory) is { } recorded)
                 {
-                    await ctx.Transaction.ReleaseAsync(RecordedRunSavepoint, ctx.Ct);
+                    await ctx.Transaction.ReleaseAsync(InsertRunSavepoint, ctx.Ct);
                     return recorded;
                 }
             }
@@ -636,7 +659,7 @@ namespace BifrostQL.Core.Resolvers
 
             try
             {
-                await ctx.Transaction.RollbackAsync(RecordedRunSavepoint, ctx.Ct);
+                await ctx.Transaction.RollbackAsync(InsertRunSavepoint, ctx.Ct);
             }
             catch (Exception ex) when (refusal is not null && ex is not OperationCanceledException)
             {
@@ -672,6 +695,13 @@ namespace BifrostQL.Core.Resolvers
                || IsRowErrorState(error)
                || DeclaredRefusals.FromPrefix(error, model) is not null
                || BifrostExecutionError.FromListedDatabaseError(error, DatabaseErrorMapping.PassthroughCodes(model)) is not null;
+
+        /// <summary>The refusal of a batch whose trigger moved a parent out of the caller's tenant, where no per-row run can name the row.</summary>
+        private static BifrostExecutionError ParentMoved()
+            => new(TenantForeignKeyMutationTransformer.RefusalMessage) { ErrorCode = BifrostExecutionError.AccessDeniedCode };
+
+        private static BifrostExecutionError AsBifrostError(Exception ex)
+            => ex as BifrostExecutionError ?? BifrostExecutionError.FromDatabaseException(ex);
 
         /// <summary>True when a driver error lies behind <paramref name="error"/>, so a transaction it ran in may be aborted.</summary>
         private static bool CausedByDatabase(Exception? error)

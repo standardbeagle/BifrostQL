@@ -184,6 +184,13 @@ public sealed class PostgresDialect : StandardConcatDialectBase
     public override int? OrderedInsertReturningParameterLimit => 65535;
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Every update stores a new row version at a new place (<c>ctid</c>), in another partition's
+    /// table perhaps (<c>tableoid</c>), and no place is reused while the transaction that wrote it runs.
+    /// </remarks>
+    public override string? StoredRowVersionExpression => "tableoid::text || ctid::text";
+
+    /// <inheritdoc />
     public override bool ComparesAsUuid(string? dataType) => StringNormalizer.NormalizeType(dataType) is "uuid";
 
     /// <inheritdoc />

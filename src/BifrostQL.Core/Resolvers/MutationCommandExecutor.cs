@@ -316,6 +316,7 @@ namespace BifrostQL.Core.Resolvers
         /// <summary>
         /// <see cref="ExecuteInsertMany"/>, which also returns each row's <paramref name="imageColumns"/>
         /// as its INSERT left them: after defaults and BEFORE triggers, before any AFTER trigger.
+        /// <see cref="StoredRowVersion"/> may be one of them.
         /// </summary>
         internal static async ValueTask<(object?[] Keys, IReadOnlyDictionary<string, object?>[] Images)> ExecuteInsertManyReturning(
             DbConnection conn, DbTransaction? transaction, ISqlDialect dialect, IDbTable table,
@@ -335,7 +336,7 @@ namespace BifrostQL.Core.Resolvers
             if (columns.Count == 0)
                 throw new BifrostExecutionError("Inserting many rows in one statement needs at least one column per row.");
 
-            var returning = string.Join(",", keyColumns.Concat(imageColumns).Select(dialect.EscapeIdentifier));
+            var returning = string.Join(",", keyColumns.Concat(imageColumns).Select(c => ImageColumn(dialect, c)));
             var rowsPerStatement = Math.Max(1, parameterLimit / columns.Count);
 
             var keys = new object?[rows.Count];
@@ -418,18 +419,19 @@ namespace BifrostQL.Core.Resolvers
         }
 
         /// <summary>
-        /// The <paramref name="columns"/> of every row whose key is in <paramref name="keys"/> (each a
-        /// full key, column → value), read without a lock in as few statements as
-        /// <paramref name="parameterLimit"/> allows, in no particular order.
+        /// The <paramref name="columns"/> of every row whose <paramref name="keyColumns"/> hold one of
+        /// <paramref name="keys"/> (each column → value), read in as few statements as
+        /// <paramref name="parameterLimit"/> allows, in no particular order, under
+        /// <paramref name="locking"/> or without a lock.
         /// </summary>
         internal static async Task<List<IReadOnlyDictionary<string, object?>>> LoadRowsByKeys(
             DbConnection conn, DbTransaction? transaction, ISqlDialect dialect, IDbTable table,
-            IReadOnlyCollection<string> columns, IReadOnlyList<IReadOnlyDictionary<string, object?>> keys,
-            int parameterLimit, CancellationToken cancellationToken)
+            IReadOnlyList<ColumnDto> keyColumns, IReadOnlyCollection<string> columns,
+            IReadOnlyList<IReadOnlyDictionary<string, object?>> keys, int parameterLimit, CancellationToken cancellationToken,
+            (string TableHint, string Clause) locking = default)
         {
-            var keyColumns = table.KeyColumns.ToList();
-            var select = $"SELECT {string.Join(",", columns.Select(dialect.EscapeIdentifier))} " +
-                         $"FROM {dialect.TableReference(table.TableSchema, table.DbName)} WHERE ";
+            var select = $"SELECT {string.Join(",", columns.Select(c => ImageColumn(dialect, c)))} " +
+                         $"FROM {dialect.TableReference(table.TableSchema, table.DbName)}{locking.TableHint} WHERE ";
             var keysPerStatement = Math.Max(1, parameterLimit / keyColumns.Count);
             var loaded = new List<IReadOnlyDictionary<string, object?>>(keys.Count);
             for (var start = 0; start < keys.Count; start += keysPerStatement)
@@ -447,13 +449,27 @@ namespace BifrostQL.Core.Resolvers
                 cmd.CommandText = select + (keyColumns.Count == 1
                     ? $"{dialect.EscapeIdentifier(keyColumns[0].ColumnName)} IN ({string.Join(",", page.Select(k => Bind(k, keyColumns[0])))})"
                     : string.Join(" OR ", page.Select(k =>
-                        $"({string.Join(" AND ", keyColumns.Select(c => $"{dialect.EscapeIdentifier(c.ColumnName)} = {Bind(k, c)}"))})"))) + ";";
+                        $"({string.Join(" AND ", keyColumns.Select(c => $"{dialect.EscapeIdentifier(c.ColumnName)} = {Bind(k, c)}"))})")))
+                    + $"{locking.Clause};";
                 await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
                 while (await reader.ReadAsync(cancellationToken))
                     loaded.Add(ReadImage(reader, columns, 0));
             }
             return loaded;
         }
+
+        /// <summary>
+        /// Asks <see cref="ExecuteInsertManyReturning"/> and <see cref="LoadRowsByKeys"/> for the
+        /// row's stored version (<see cref="ISqlDialect.StoredRowVersionExpression"/>) under this name,
+        /// which no column can have.
+        /// </summary>
+        internal const string StoredRowVersion = "\0version";
+
+        private static string ImageColumn(ISqlDialect dialect, string column)
+            => column != StoredRowVersion
+                ? dialect.EscapeIdentifier(column)
+                : dialect.StoredRowVersionExpression
+                  ?? throw new InvalidOperationException($"{dialect.GetType().Name} has no stored row version.");
 
         private static Dictionary<string, object?> ReadImage(DbDataReader reader, IReadOnlyCollection<string> columns, int offset)
         {

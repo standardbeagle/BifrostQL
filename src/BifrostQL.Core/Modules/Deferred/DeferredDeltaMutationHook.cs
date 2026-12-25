@@ -42,7 +42,8 @@ public sealed class DeferredDeltaMutationHook : IInTransactionMutationHook
         IDbModel Model,
         IDbTable ChangeSetTable,
         IDbTable DeltaTable,
-        HashSet<string> TouchedTables);
+        // Replaced, never changed in place: undoing a run puts the state bag's earlier entry back.
+        IReadOnlyList<string> TouchedTables);
 
     /// <summary>Returns the change set created for the current mutation transaction.</summary>
     public static bool TryGetActiveChangeSetId(IDictionary<string, object?> transactionState, out object? id)
@@ -61,6 +62,37 @@ public sealed class DeferredDeltaMutationHook : IInTransactionMutationHook
     /// below uses to no-op — so a set-based fast path may skip it elsewhere.
     /// </summary>
     public bool AppliesTo(IDbTable table) => DeferredConfig.FromTable(table).IsDeferrable;
+
+    /// <summary>
+    /// Whether a run of writes of <paramref name="table"/> can be recorded together
+    /// (<see cref="RecordRunAsync"/>) from the images its change history read, which must hold every column.
+    /// </summary>
+    internal static bool TakesRuns(IDbTable table)
+    {
+        var history = HistoryConfig.FromTable(table);
+        return history.RecordsHistory && history.TracksAllColumns;
+    }
+
+    /// <summary>
+    /// Records a run of writes as the per-row calls would have: one delta per row, in row order, on the
+    /// transaction's change set. <paramref name="images"/> holds each row of
+    /// <see cref="MutationSetContext.Rows"/> as stored before and after the run.
+    /// </summary>
+    internal static async ValueTask RecordRunAsync(
+        MutationSetContext context, IReadOnlyList<HistoryMutationHook.RowImages> images, int parameterLimit)
+    {
+        if (context.Rows.Count == 0)
+            return;
+        var changeSet = await GetOrCreateChangeSetAsync(context, DeferredConfig.FromTable(context.Table));
+        var deltas = context.Rows
+            .Select((row, i) => DeltaOf(
+                changeSet, context.Table, row.MutationType,
+                ResolveKeyData(context.Table, row.Data, row.Key, images[i].Before, row.MutationType),
+                images[i].Before, images[i].After))
+            .ToList();
+        await MutationCommandExecutor.InsertOwnRows(
+            context.Connection, context.Transaction, context.Dialect!, changeSet.DeltaTable, deltas, parameterLimit, context.CancellationToken);
+    }
 
     public async ValueTask AfterWriteInTransactionAsync(MutationObserverContext context)
     {
@@ -86,7 +118,7 @@ public sealed class DeferredDeltaMutationHook : IInTransactionMutationHook
                 $"No before-image exists for deferrable {context.MutationType.ToString().ToLowerInvariant()} of " +
                 $"'{context.Table.TableSchema}.{context.Table.DbName}'. Refusing to create an empty reverse delta.");
 
-        var activeChangeSet = await GetOrCreateChangeSetAsync(context, config);
+        var activeChangeSet = await GetOrCreateChangeSetAsync(MutationSetContext.FromRow(context), config);
         var key = ResolveKeyData(context.Table, context.Data, context.Result, capturedBefore, operation);
         IReadOnlyDictionary<string, object?>? storedAfter = null;
         if (operation != MutationType.Delete)
@@ -101,27 +133,32 @@ public sealed class DeferredDeltaMutationHook : IInTransactionMutationHook
         }
 
         var deltaTable = activeChangeSet.DeltaTable;
-        var delta = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
-        {
-            [MetadataKeys.Deferred.ChangeSetDelta.Column.ChangeSetId] = activeChangeSet.Id,
-            [MetadataKeys.Deferred.ChangeSetDelta.Column.Table] = $"{context.Table.TableSchema}.{context.Table.DbName}",
-            [MetadataKeys.Deferred.ChangeSetDelta.Column.Pk] = JsonSerializer.Serialize(key),
-            [MetadataKeys.Deferred.ChangeSetDelta.Column.Op] = operation.ToString().ToLowerInvariant(),
-            [MetadataKeys.Deferred.ChangeSetDelta.Column.InverseOp] = InverseOperation(operation),
-            [MetadataKeys.Deferred.ChangeSetDelta.Column.BeforeImage] = capturedBefore is null ? null : JsonSerializer.Serialize(capturedBefore),
-            // The inverse predicate must compare against the row exactly as the database stored
-            // it, not the write input: defaults, triggers, and generated concurrency tokens are
-            // otherwise absent or stale. Deletes retain their pre-delete token in before_image.
-            [MetadataKeys.Deferred.ChangeSetDelta.Column.AfterImage] = storedAfter is null ? null : JsonSerializer.Serialize(storedAfter),
-            [MetadataKeys.Deferred.ChangeSetDelta.Column.CreatedAt] = DateTime.UtcNow,
-        };
+        var delta = DeltaOf(activeChangeSet, context.Table, operation, key, capturedBefore, storedAfter);
 
         var tableRef = context.Dialect.TableReference(deltaTable.TableSchema, deltaTable.DbName);
         var sql = MutationCommandExecutor.BuildInsertInto(context.Dialect, deltaTable, tableRef, delta.Keys) + ";";
         await MutationCommandExecutor.ExecuteNonQuery(context.Connection, context.Transaction, sql, delta, cancellationToken: context.CancellationToken);
     }
 
-    private static async ValueTask<ActiveChangeSet> GetOrCreateChangeSetAsync(MutationObserverContext context, DeferredConfig config)
+    private static Dictionary<string, object?> DeltaOf(
+        ActiveChangeSet changeSet, IDbTable table, MutationType operation, Dictionary<string, object?> key,
+        IReadOnlyDictionary<string, object?>? before, IReadOnlyDictionary<string, object?>? after)
+        => new(StringComparer.OrdinalIgnoreCase)
+        {
+            [MetadataKeys.Deferred.ChangeSetDelta.Column.ChangeSetId] = changeSet.Id,
+            [MetadataKeys.Deferred.ChangeSetDelta.Column.Table] = $"{table.TableSchema}.{table.DbName}",
+            [MetadataKeys.Deferred.ChangeSetDelta.Column.Pk] = JsonSerializer.Serialize(key),
+            [MetadataKeys.Deferred.ChangeSetDelta.Column.Op] = operation.ToString().ToLowerInvariant(),
+            [MetadataKeys.Deferred.ChangeSetDelta.Column.InverseOp] = InverseOperation(operation),
+            [MetadataKeys.Deferred.ChangeSetDelta.Column.BeforeImage] = before is null ? null : JsonSerializer.Serialize(before),
+            // The inverse predicate must compare against the row exactly as the database stored
+            // it, not the write input: defaults, triggers, and generated concurrency tokens are
+            // otherwise absent or stale. Deletes retain their pre-delete token in before_image.
+            [MetadataKeys.Deferred.ChangeSetDelta.Column.AfterImage] = after is null ? null : JsonSerializer.Serialize(after),
+            [MetadataKeys.Deferred.ChangeSetDelta.Column.CreatedAt] = DateTime.UtcNow,
+        };
+
+    private static async ValueTask<ActiveChangeSet> GetOrCreateChangeSetAsync(MutationSetContext context, DeferredConfig config)
     {
         var changeSetTable = RequireTable(context.Model!, MetadataKeys.Deferred.ChangeSet.Table);
         var deltaTable = RequireTable(context.Model!, MetadataKeys.Deferred.ChangeSetDelta.Table);
@@ -132,8 +169,9 @@ public sealed class DeferredDeltaMutationHook : IInTransactionMutationHook
 
             ValidateActiveChangeSet(active, context, changeSetTable, deltaTable);
             var touchedTableName = $"{context.Table.TableSchema}.{context.Table.DbName}";
-            if (active.TouchedTables.Add(touchedTableName))
+            if (!active.TouchedTables.Contains(touchedTableName, StringComparer.Ordinal))
             {
+                active = active with { TouchedTables = active.TouchedTables.Append(touchedTableName).ToList() };
                 var changeSetTableRef = context.Dialect!.TableReference(changeSetTable.TableSchema, changeSetTable.DbName);
                 var update = new Dictionary<string, object?>
                 {
@@ -143,6 +181,7 @@ public sealed class DeferredDeltaMutationHook : IInTransactionMutationHook
                 var sql = $"UPDATE {changeSetTableRef} SET {context.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.Tables)}=" +
                           $"@{MetadataKeys.Deferred.ChangeSet.Column.Tables} WHERE {context.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.Id)}=@{MetadataKeys.Deferred.ChangeSet.Column.Id};";
                 await MutationCommandExecutor.ExecuteNonQuery(context.Connection!, context.Transaction, sql, update, cancellationToken: context.CancellationToken);
+                context.TransactionState[ActiveChangeSetKey] = active;
             }
             return active;
         }
@@ -173,13 +212,13 @@ public sealed class DeferredDeltaMutationHook : IInTransactionMutationHook
         var created = new ActiveChangeSet(
             id, HeldLifecycle, HookSource, context.Connection!, context.Transaction,
             (object?)context.Transaction ?? context.Connection!, context.Model!, changeSetTable, deltaTable,
-            new HashSet<string>(StringComparer.Ordinal) { tableName });
+            new[] { tableName });
         context.TransactionState[ActiveChangeSetKey] = created;
         return created;
     }
 
     private static void ValidateActiveChangeSet(
-        ActiveChangeSet active, MutationObserverContext context, IDbTable changeSetTable, IDbTable deltaTable)
+        ActiveChangeSet active, MutationSetContext context, IDbTable changeSetTable, IDbTable deltaTable)
     {
         if (active.Id is null
             || active.Lifecycle != HeldLifecycle

@@ -241,9 +241,19 @@ public sealed class InTransactionMutationHooks
         return false;
     }
 
-    /// <summary>True when a hook other than the change-history writer applies to <paramref name="table"/>.</summary>
-    internal bool AnyAppliesBesideHistory(IDbTable table)
-        => _hooks.Any(hook => hook is not History.HistoryMutationHook && hook.AppliesTo(table));
+    /// <summary>
+    /// True when a hook that cannot record a run of a table with change history applies to
+    /// <paramref name="table"/>: any but the history writer and, where it can, the undo-record writer.
+    /// </summary>
+    internal bool AnyAppliesBesideRunRecorders(IDbTable table)
+        => _hooks.Any(hook => hook is not History.HistoryMutationHook && !RecordsUndoOfRuns(hook, table) && hook.AppliesTo(table));
+
+    /// <summary>Whether writes of <paramref name="table"/> leave undo records, taken from a run's history images.</summary>
+    internal bool RecordsUndoOfRuns(IDbTable table)
+        => RecordsHistory(table) && _hooks.Any(hook => RecordsUndoOfRuns(hook, table));
+
+    private static bool RecordsUndoOfRuns(IInTransactionMutationHook hook, IDbTable table)
+        => hook is Deferred.DeferredDeltaMutationHook && hook.AppliesTo(table) && Deferred.DeferredDeltaMutationHook.TakesRuns(table);
 
     /// <summary>Whether a hook of type <typeparamref name="THook"/> is registered.</summary>
     internal bool Has<THook>() where THook : IInTransactionMutationHook => _hooks.Any(h => h is THook);
@@ -262,10 +272,11 @@ public sealed class InTransactionMutationHooks
 
     /// <summary>
     /// <see cref="AnyPerRowApplies"/> for a run of inserts: the change-history writer takes one
-    /// whole, except where it calls a host's own writer.
+    /// whole, except where it calls a host's own writer, and so does the undo-record writer beside it.
     /// </summary>
     internal bool AnyPerRowAppliesToInsertRun(IDbModel model, IDbTable table)
         => _hooks.Any(hook => hook is not IInTransactionSetMutationHook && hook.AppliesTo(table)
+                              && !(RecordsHistory(table) && RecordsUndoOfRuns(hook, table))
                               && !(hook is History.HistoryMutationHook && History.HistoryMutationHook.TakesInsertRuns(model, table)));
 
     /// <summary>Whether the change-history writer is registered and applies to <paramref name="table"/>.</summary>

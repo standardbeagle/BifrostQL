@@ -529,6 +529,28 @@ public sealed class PostgresDeferredUndoDialectTests : DeferredUndoDialectTestBa
         (await CountAsync("entries", "id = 2 AND minutes = 20")).Should().Be(1, "the undo went on after the refusal");
     }
 
+    /// <summary>Enough rows to share statements: the undo of the batch puts every one of them back.</summary>
+    [SkippableFact]
+    public async Task Undo_OfABatchThatSharedStatements_RestoresEveryRow()
+    {
+        Skip.IfNot(Available, "test database environment variable not set");
+        await ExecAsync("INSERT INTO projects (id, name, version) VALUES (1, 'Site', 1)");
+        await ExecAsync("INSERT INTO entries (id, project_id, minutes, version) SELECT i, 1, i, i FROM generate_series(1, 90) i");
+        var before = await ScalarAsync("SELECT string_agg(concat_ws('/', id, project_id, minutes, note), ',' ORDER BY id) FROM entries");
+        var changeSet = await BatchAsync("entries",
+            Enumerable.Range(1, 50).Select(i => new MutationBatchAction(MutationIntentAction.Update,
+                    new Dictionary<string, object?> { ["id"] = i, ["minutes"] = 500 + i, ["version"] = i }))
+                .Concat(Enumerable.Range(51, 40).Select(i => Delete(i)))
+                .Concat(Enumerable.Range(201, 10).Select(i => Insert(new() { ["id"] = i, ["project_id"] = 1, ["minutes"] = 1 })))
+                .ToArray());
+        (await CountAsync("entries", "minutes > 500 OR id > 200")).Should().Be(60);
+
+        var result = await UndoAsync(changeSet);
+
+        ShouldBe(result, changeSet, 100);
+        (await ScalarAsync("SELECT string_agg(concat_ws('/', id, project_id, minutes, note), ',' ORDER BY id) FROM entries")).Should().Be(before);
+    }
+
     protected override async Task<IDbConnFactory> CreateDatabaseAsync()
     {
         _db = await TestDatabases.CreateAsync(TestEngine.Postgres, "undo");

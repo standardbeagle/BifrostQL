@@ -106,7 +106,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
             // Any repeated update/delete key tuple falls back to the per-row path.
             var seenKeys = new HashSet<string>(StringComparer.Ordinal);
             var seq = 0;
-            // A recorded or write-scoped row, or one with a state machine, is read around its statement by its full primary key.
+            // A row of such a table is read around its statement by its full primary key.
             var readsRows = AppliesRunByRun(ctx.Services, table);
             var requiredKey = readsRows
                 ? table.KeyColumns.Select(k => k.ColumnName).ToList()
@@ -274,17 +274,19 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
 
         /// <summary>
         /// Whether the batch's updates and deletes are applied one run at a time, with their rows read
-        /// around each statement: the table has change history, a write scope or a state machine.
+        /// around each statement: the table has change history, a write scope, a state machine or
+        /// <c>policy-self-deny</c>.
         /// </summary>
         internal static bool AppliesRunByRun(IServiceProvider? services, IDbTable table)
             => MutationNotifier.RecordsHistory(services, table)
                || Auth.WriteScope.AppliesTo(table)
-               || StateMachineConfigCollector.FromTable(table) is not null;
+               || StateMachineConfigCollector.FromTable(table) is not null
+               || PolicyConfigCollector.FromTable(table).SelfDenyColumns.Count > 0;
 
         /// <summary>
         /// Whether the plan must be built inside the write's transaction, because a transformer
         /// reads (and locks) through it on <paramref name="table"/>, or the table's change history,
-        /// write scope or state machine does.
+        /// write scope, state machine or <c>policy-self-deny</c> does.
         /// </summary>
         internal static bool PlansInTransaction(IDbTable table, MutationPipelineContext ctx)
             => ctx.Transformers.Any(t => t.RequiresWriteTransaction(table))
@@ -376,11 +378,13 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                 reason = "policy-write-when reads the stored row through the write transaction on this table";
                 return false;
             }
-            // policy-self-deny refuses the caller's own row through a locked read of it in the
-            // write's transaction (SelfDenyGuard), which the plan's chain cannot make.
-            if (Auth.PolicyConfigCollector.FromTable(table).SelfDenyColumns.Count > 0)
+            // policy-self-deny refuses the caller's own row. A run is checked around its statement
+            // (SelfDenyGuard.RunIsNotOwnAsync); an insert is judged as stored, in the per-row loop.
+            if (Auth.PolicyConfigCollector.FromTable(table).SelfDenyColumns.Count > 0
+                && (actions.Any(a => a.Action == MutationAction.Insert)
+                    || !WriteScopeGuard.WriteRunScope.TakesWriteRuns(ctx.ConnFactory.Dialect)))
             {
-                reason = "policy-self-deny reads the caller's own row through the write transaction on this table";
+                reason = "policy-self-deny is checked in the per-row loop for this batch";
                 return false;
             }
             // An update that sends a file column back unchanged is checked against the stored row

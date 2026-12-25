@@ -519,7 +519,7 @@ namespace BifrostQL.Core.Resolvers
         }
 
         /// <summary>
-        /// Applies the plan of a table with change history, a write scope or a state machine, one run at a time: the run's rows are read and locked, written by one statement, checked, read
+        /// Applies the plan of a table with change history, a write scope, a state machine or <c>policy-self-deny</c>, one run at a time: the run's rows are read and locked, written by one statement, checked, read
         /// back and recorded together, before the next run starts, so a run sees what the runs before it
         /// did. Null when only the per-row order can give the answer or the trail; the caller then
         /// undoes everything this wrote.
@@ -582,6 +582,8 @@ namespace BifrostQL.Core.Resolvers
                 if (scoped is not null && !await scoped.StillHoldsAsync())
                     return null;
                 if (states is not null && rows.Count > 1 && !await states.StoredAsWrittenAsync(group.SetColumns, keys))
+                    return null;
+                if (operation == MutationType.Update && rows.Count > 1 && !await SelfDenyGuard.RunIsNotOwnAsync(set, group.SetColumns, keys))
                     return null;
                 if (captured is not null)
                 {

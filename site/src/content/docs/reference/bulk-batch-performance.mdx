@@ -196,7 +196,7 @@ The batch is rolled back to a savepoint and its rows are written and judged one 
 
 What two checks cannot see is the same as for [inserts](#with-a-write-scope), and what a delete's trigger or cascade hides is the same as [with change history](#updates-and-deletes-with-change-history). Set `bulk-batch-threshold: 0` on a table with such triggers, and on one whose deletes give a membership back through `ON DELETE SET DEFAULT`.
 
-The rows go one by one from the start when they stand in a stretch, between inserts or upserts, of fewer than `bulk-batch-threshold` actions, when an action does not name the full primary key, when a row has nothing left to write once the server's own columns are taken out, or when the table has `policy-self-deny` or `policy-write-when`.
+The rows go one by one from the start when they stand in a stretch, between inserts or upserts, of fewer than `bulk-batch-threshold` actions, when an action does not name the full primary key, when a row has nothing left to write once the server's own columns are taken out, or when the table has `policy-write-when`.
 
 ### Updates and deletes with a state machine
 
@@ -215,6 +215,10 @@ The checks cannot see a row that was different only at its own turn: a trigger t
 The rows go one by one from the start when an update does not name the full primary key, or when the table has `state-audit: in-transaction`.
 
 Inserts share their statements as on any other table, in document order: only adjacent rows with the same columns do. An insert is judged by its own values alone, so its run needs no second look. `bulk-batch-threshold: 0` keeps the inserts of such a table one by one too.
+
+### Updates and deletes with policy-self-deny
+
+On PostgreSQL, a batch of updates and deletes on a table with [`policy-self-deny`](/BifrostQL/guides/authorization/) takes the set-based fast path, under [its rules](#when-the-fast-path-runs). The shared statement carries "not the caller's own row". If a row is not written, or a trigger of the run bound one of its rows to the caller, the batch is rolled back to a savepoint and its rows are written and judged one by one, so the refusal names its action. A trigger that binds a later row of the run to the caller and releases it again is not noticed; set `bulk-batch-threshold: 0` on a table with such a trigger. Updates that give rows to different new owners are a run each. Inserts go one by one.
 
 ## Streaming staging loads
 

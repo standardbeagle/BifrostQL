@@ -9,7 +9,7 @@
 # Postgres is a `docker run` step there so it can take this file's -c flags).
 #
 #   docker compose -f docker-compose.test.yml up -d --wait   # scripts/test-epic.sh does this
-#   docker compose -f docker-compose.test.yml down
+#   docker compose -f docker-compose.test.yml down -v   # -v: else each round leaves its unnamed data volumes behind
 #
 # They start on demand and stop when idle: a bare `dotnet test` (worktrack command
 # steps, fleet-run, an IDE) of a project registering OutcomeTrackingTestFramework
@@ -111,7 +111,7 @@ services:
     # max_connections: the release tier runs the net9/net10/net11 test hosts in
     # parallel, which exhausts Postgres's default 100 ("sorry, too many clients already").
     # fsync=off: never wait for the disk; a container crash can corrupt the cluster,
-    #   which for throwaway test data means `docker compose down` and up again.
+    #   which for throwaway test data means `docker compose down -v` and up again.
     # synchronous_commit=off: COMMIT returns before its WAL is written out.
     # full_page_writes=off: no full-page images in WAL after a checkpoint (only needed
     #   for torn-page recovery after a crash, which fsync=off has given up anyway).

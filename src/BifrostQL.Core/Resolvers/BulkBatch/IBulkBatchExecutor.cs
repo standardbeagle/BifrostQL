@@ -41,7 +41,15 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
         IReadOnlyList<string> SetColumns,
         IReadOnlyList<string> KeyColumns,
         string FilterSql,
-        IReadOnlyList<SqlParameterInfo> FilterParameters);
+        IReadOnlyList<SqlParameterInfo> FilterParameters)
+    {
+        /// <summary>
+        /// Asks for each affected row's stored version (<see cref="ISqlDialect.StoredRowVersionExpression"/>)
+        /// in <see cref="BulkBatchResult.RowVersions"/>: as this statement left the row, or for a
+        /// delete as it found it. Set only on a dialect that has one.
+        /// </summary>
+        public bool ReturnsRowVersion { get; init; }
+    }
 
     /// <summary>
     /// A fully transformed batch, ready for a dialect's set-based execution: load
@@ -75,7 +83,14 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
     /// </summary>
     /// <param name="StagingLoad">How the staging table was loaded, so a fallback from the
     /// streaming load is visible to logs and tests instead of silent.</param>
-    public sealed record BulkBatchResult(int TotalAffected, IReadOnlyList<int> AffectedSeqs, BulkStagingLoad StagingLoad);
+    public sealed record BulkBatchResult(int TotalAffected, IReadOnlyList<int> AffectedSeqs, BulkStagingLoad StagingLoad)
+    {
+        /// <summary>
+        /// The stored version of each row in <see cref="AffectedSeqs"/>, in its order, when a group
+        /// asked for it (<see cref="BulkOpGroup.ReturnsRowVersion"/>); else null.
+        /// </summary>
+        public IReadOnlyList<string>? RowVersions { get; init; }
+    }
 
     /// <summary>
     /// How an executor loaded its staging table: streamed through the provider's bulk protocol

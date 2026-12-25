@@ -442,6 +442,10 @@ namespace BifrostQL.Core.Resolvers
         {
             var select = $"SELECT {string.Join(",", columns.Select(c => ImageColumn(dialect, c)))} " +
                          $"FROM {dialect.TableReference(table.TableSchema, table.DbName)}{locking.TableHint} WHERE ";
+            // Rows are locked in key order, so two batches that share rows do not deadlock on them here.
+            var order = locking == default
+                ? ""
+                : $" ORDER BY {string.Join(",", keyColumns.Select(c => dialect.EscapeIdentifier(c.ColumnName)))}";
             var keysPerStatement = Math.Max(1, parameterLimit / keyColumns.Count);
             var loaded = new List<IReadOnlyDictionary<string, object?>>(keys.Count);
             for (var start = 0; start < keys.Count; start += keysPerStatement)
@@ -460,7 +464,7 @@ namespace BifrostQL.Core.Resolvers
                     ? $"{dialect.EscapeIdentifier(keyColumns[0].ColumnName)} IN ({string.Join(",", page.Select(k => Bind(k, keyColumns[0])))})"
                     : string.Join(" OR ", page.Select(k =>
                         $"({string.Join(" AND ", keyColumns.Select(c => $"{dialect.EscapeIdentifier(c.ColumnName)} = {Bind(k, c)}"))})")))
-                    + $"{locking.Clause};";
+                    + $"{order}{locking.Clause};";
                 await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
                 while (await reader.ReadAsync(cancellationToken))
                     loaded.Add(ReadImage(reader, columns, 0));

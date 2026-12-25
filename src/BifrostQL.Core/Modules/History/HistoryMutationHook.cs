@@ -336,6 +336,79 @@ namespace BifrostQL.Core.Modules.History
         }
 
         /// <summary>
+        /// Whether a run of updates or deletes of <paramref name="table"/>, applied by one statement,
+        /// can be recorded together (<see cref="TryRecordWriteRunAsync"/>). A host's own writer is
+        /// called per row, and an erasure purge replaces each row's trail instead of adding to it.
+        /// </summary>
+        internal static bool TakesWriteRuns(IDbModel model, IDbTable table, ISqlDialect dialect, IDictionary<string, object?> userContext)
+            => dialect.StoredRowVersionExpression is not null
+               && dialect.OrderedInsertReturningParameterLimit is not null
+               && HistoryConfig.UsesTableWriter(model, table)
+               && !HistoryErasure.IsErasurePurge(userContext);
+
+        /// <summary>
+        /// The rows a run of updates or deletes is about to change, read and locked by their
+        /// <paramref name="keys"/>, each with its stored version. The per-row capture
+        /// (<see cref="BeforeCommitAsync"/>), once for the run.
+        /// </summary>
+        internal static async ValueTask<IReadOnlyList<IReadOnlyDictionary<string, object?>>> CaptureWriteRunAsync(
+            MutationSetContext context, IReadOnlyList<IReadOnlyDictionary<string, object?>> keys)
+            => await LoadVersionedAsync(context, HistoryConfig.FromTable(context.Table), keys, forUpdate: true);
+
+        /// <summary>
+        /// Records a run of updates or deletes that one statement applied, as the per-row calls would
+        /// have: the same images, one history row per changed row, in row order.
+        /// <paramref name="versions"/> holds, by row of <see cref="MutationSetContext.Rows"/>, the version
+        /// the statement left (an update) or found (a delete). A row that is stored under another
+        /// version was written again by a trigger, and only the per-row order says what its image must
+        /// show: false then, with nothing recorded, and the caller undoes the run and writes it row by row.
+        /// That holds for an operation the table does not record too, whose rows must still end the same.
+        /// </summary>
+        internal static async ValueTask<bool> TryRecordWriteRunAsync(
+            MutationSetContext context, MutationType operation, IReadOnlyList<IReadOnlyDictionary<string, object?>> captured,
+            IReadOnlyList<IReadOnlyDictionary<string, object?>> keys, IReadOnlyList<string> versions)
+        {
+            var table = context.Table;
+            var config = HistoryConfig.FromTable(table);
+            // Rows are paired by version, and an update's two images by the key as stored: the keys
+            // the caller wrote may spell a value otherwise.
+            var keyColumns = table.KeyColumns.Select(k => k.ColumnName).ToList();
+            object?[] KeyOf(IReadOnlyDictionary<string, object?> image) => keyColumns.Select(k => image[k]).ToArray();
+            static Dictionary<string, IReadOnlyDictionary<string, object?>> ByVersion(IEnumerable<IReadOnlyDictionary<string, object?>> images)
+                => images.ToDictionary(i => (string)i[MutationCommandExecutor.StoredRowVersion]!, StringComparer.Ordinal);
+
+            var isDelete = operation == MutationType.Delete;
+            var written = ByVersion(isDelete ? captured : await LoadVersionedAsync(context, config, keys, forUpdate: false));
+            var beforeByKey = new Dictionary<object?[], IReadOnlyDictionary<string, object?>>(ImageValues.Comparer);
+            foreach (var image in captured)
+                beforeByKey[KeyOf(image)] = image;
+
+            var records = new List<HistoryRecord>(context.Rows.Count);
+            for (var i = 0; i < context.Rows.Count; i++)
+            {
+                if (!written.Remove(versions[i], out var image) || !beforeByKey.TryGetValue(KeyOf(image), out var before))
+                    return false;
+                if (!config.Records(operation))
+                    continue;
+                var keyData = ResolveKeyData(table, context.Rows[i].Data, result: null, operation);
+                if (RecordOf(context.Model!, table, context.UserContext, config, operation, keyData, before, isDelete ? null : image) is { } record)
+                    records.Add(record);
+            }
+
+            if (records.Count > 0)
+                await HistoryTableWriter.WriteRunAsync(records, context, context.Dialect!.OrderedInsertReturningParameterLimit!.Value);
+            return true;
+        }
+
+        private static Task<List<IReadOnlyDictionary<string, object?>>> LoadVersionedAsync(
+            MutationSetContext context, HistoryConfig config, IReadOnlyList<IReadOnlyDictionary<string, object?>> keys, bool forUpdate)
+            => MutationCommandExecutor.LoadRowsByKeys(
+                context.Connection, context.Transaction, context.Dialect!, context.Table, context.Table.KeyColumns.ToList(),
+                ReadColumns(context.Table, config).Append(MutationCommandExecutor.StoredRowVersion).ToList(),
+                keys, context.Dialect!.OrderedInsertReturningParameterLimit!.Value, context.CancellationToken,
+                forUpdate ? (context.Dialect.UpdateLockTableHint, context.Dialect.UpdateLockClause) : default);
+
+        /// <summary>
         /// Whether two cells read from one column hold the same value, arrays element by element. A
         /// type with no value equality counts as different, which costs a per-row run and never a
         /// wrong image.
@@ -497,8 +570,8 @@ namespace BifrostQL.Core.Modules.History
             => row.TryGetValue(column, out var value) ? value : null;
 
         // Both images are read from the same table through the same reader, so a column's
-        // values share a CLR type and Equals compares them faithfully. Byte arrays are the
-        // exception — reference equality would report every binary column as changed.
+        // values share a CLR type and Equals compares them faithfully. Arrays and other collections
+        // are the exception: reference equality would report every such column as changed.
         private static bool ValuesEqual(object? left, object? right)
         {
             if (left is null || right is null)
@@ -507,7 +580,21 @@ namespace BifrostQL.Core.Modules.History
             if (left is byte[] leftBytes && right is byte[] rightBytes)
                 return leftBytes.AsSpan().SequenceEqual(rightBytes);
 
+            if (left is System.Collections.ICollection leftItems && right is System.Collections.ICollection rightItems)
+                return leftItems.Count == rightItems.Count
+                       && SameShape(left, right)
+                       && leftItems.Cast<object?>().Zip(rightItems.Cast<object?>()).All(pair => ValuesEqual(pair.First, pair.Second));
+
             return Equals(left, right);
+        }
+
+        // {{1,2}} and {{1},{2}} hold the same items.
+        private static bool SameShape(object left, object right)
+        {
+            if (left is not Array leftArray || right is not Array rightArray)
+                return true;
+            return leftArray.Rank == rightArray.Rank
+                   && Enumerable.Range(0, leftArray.Rank).All(d => leftArray.GetLength(d) == rightArray.GetLength(d));
         }
 
         private static IReadOnlyDictionary<string, object?> Project(

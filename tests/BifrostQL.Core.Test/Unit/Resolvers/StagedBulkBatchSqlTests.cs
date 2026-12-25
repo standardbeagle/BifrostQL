@@ -42,7 +42,7 @@ public sealed class StagedBulkBatchSqlTests
         ddl[0].Should().Contain("\"__seq\"").And.Contain("\"__op\"").And.Contain("\"__grp\"").And.Contain("\"__conflict\"");
         ddl[0].Should().Contain("NULLIF(t.\"status\", t.\"status\") AS \"__c_status\"");
         ddl[1].Should().Contain("CREATE INDEX ON \"bifrost_batch_abc\" (\"__seq\")");
-        ddl[2].Should().Be("CREATE TEMP TABLE \"bifrost_out_abc\" (\"__seq\" INT NOT NULL);");
+        ddl[2].Should().Be("CREATE TEMP TABLE \"bifrost_out_abc\" (\"__seq\" INT NOT NULL, \"__version\" TEXT);");
     }
 
     [Fact]
@@ -64,7 +64,7 @@ public sealed class StagedBulkBatchSqlTests
         var update = statements[1].Sql;
         update.Should().StartWith("WITH applied AS (UPDATE ");
         update.Should().Contain("RETURNING s.\"__seq\" AS applied_seq");
-        update.Should().Contain("INSERT INTO \"bifrost_out_abc\" SELECT applied_seq FROM applied");
+        update.Should().Contain("INSERT INTO \"bifrost_out_abc\"(\"__seq\") SELECT applied_seq FROM applied");
         update.Should().Contain("t.\"order_id\" = s.\"__c_order_id\" AND t.\"line_no\" = s.\"__c_line_no\"");
         update.Should().Contain("s.\"__op\" = 'U' AND s.\"__grp\" = 1 AND (\"tenant_id\" = @p0)");
 

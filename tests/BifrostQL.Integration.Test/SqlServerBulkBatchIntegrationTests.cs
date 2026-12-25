@@ -2,6 +2,7 @@ using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Schema;
+using BifrostQL.Integration.Test.Infrastructure;
 using BifrostQL.Model;
 using BifrostQL.SqlServer;
 using FluentAssertions;
@@ -179,6 +180,41 @@ public sealed class SqlServerBulkBatchIntegrationTests : IAsyncLifetime
         fastState.Should().HaveCount(4);
         fastState.Should().Contain(r => r.StartsWith("2|") && r.Contains("paid"));
         fastState.Should().NotContain(r => r.StartsWith("3|"));
+    }
+
+    // ---- a trigger's own THROW is the trigger's refusal, whatever number it uses ----
+
+    /// <summary>
+    /// 51000 is the number the conflict check itself throws. A trigger that used it was answered
+    /// as a stale concurrency token, on a batch large enough for this path only.
+    /// </summary>
+    [SkippableTheory]
+    [InlineData(51000, 1)]
+    [InlineData(51000, 0)]
+    [InlineData(51001, 1)]
+    public async Task ATriggersThrow_AnswersItsOwnSentence_AndNamesTheRow(int number, int threshold)
+    {
+        Skip.IfNot(SqlServerGraphQlHost.IsConfigured, SqlServerGraphQlHost.SkipReason);
+        await using var host = await SqlServerGraphQlHost.StartAsync("bulk trigger throw", new[]
+        {
+            "CREATE TABLE entries (id INT PRIMARY KEY, note NVARCHAR(50) NULL)",
+            $"""
+            CREATE TRIGGER entries_guard ON entries AFTER INSERT AS
+            IF EXISTS (SELECT 1 FROM inserted WHERE note = 'locked') THROW {number}, 'This week is locked.', 1;
+            """,
+        }, new[]
+        {
+            $":root {{ db-error-passthrough: {number} }}",
+            $"dbo.entries {{ bulk-batch-threshold: {threshold} }}",
+        });
+
+        var reply = await host.PostAsync(
+            """mutation { entries_batch(actions: [{ insert: { id: 1 } }, { insert: { id: 2, note: "locked" } }, { insert: { id: 3 } }]) }""");
+
+        var error = PostgresGraphQlHost.FirstError(reply);
+        error.GetProperty("message").GetString().Should().Be("This week is locked.");
+        error.GetProperty("extensions").GetProperty("code").GetString().Should().Be(BifrostExecutionError.ValidationFailedCode);
+        error.GetProperty("extensions").GetProperty("actionIndex").GetInt32().Should().Be(1);
     }
 
     // ---- parity: a later row of a verb depends on another verb's row between them ----

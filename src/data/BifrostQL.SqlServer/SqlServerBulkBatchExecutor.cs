@@ -125,7 +125,8 @@ public sealed class SqlServerBulkBatchExecutor : IBulkBatchExecutor
         {
             return Convert.ToInt32(await dml.ExecuteScalarAsync(ct));
         }
-        catch (SqlException ex) when (ex.Number == int.Parse(SqlServerBulkBatchSql.ConflictErrorNumber))
+        catch (SqlException ex) when (ex.Number == int.Parse(SqlServerBulkBatchSql.ConflictErrorNumber)
+                                     && ex.Errors[0].Message == SqlServerBulkBatchSql.ConflictErrorMessage)
         {
             // Same condition, same signal as the per-row path: a concurrency-guarded row
             // matched nothing, so the whole batch rolled back.

@@ -171,6 +171,13 @@ public sealed class BeforeCommitMutationHooks
         return false;
     }
 
+    /// <summary>
+    /// True when a hook other than the change-history writer can act on <paramref name="table"/>.
+    /// That one does nothing before an insert; any other may read what the earlier rows wrote.
+    /// </summary>
+    internal bool AnyAppliesBesideHistory(IDbTable table)
+        => _hooks.Any(hook => hook is not History.HistoryMutationHook && hook.AppliesTo(table));
+
     // Runs, in order, every hook that applies to the context's table and aggregates
     // returned errors. Exceptions are NOT caught — a throwing hook aborts the mutation
     // just as returned errors do. Returns an empty list when all hooks pass (the write
@@ -248,6 +255,18 @@ public sealed class InTransactionMutationHooks
                 return true;
         return false;
     }
+
+    /// <summary>
+    /// <see cref="AnyPerRowApplies"/> for a run of inserts: the change-history writer takes one
+    /// whole, except where it calls a host's own writer.
+    /// </summary>
+    internal bool AnyPerRowAppliesToInsertRun(IDbModel model, IDbTable table)
+        => _hooks.Any(hook => hook is not IInTransactionSetMutationHook && hook.AppliesTo(table)
+                              && !(hook is History.HistoryMutationHook && History.HistoryMutationHook.TakesInsertRuns(model, table)));
+
+    /// <summary>Whether the change-history writer is registered and applies to <paramref name="table"/>.</summary>
+    internal bool RecordsHistory(IDbTable table)
+        => _hooks.Any(hook => hook is History.HistoryMutationHook && hook.AppliesTo(table));
 
     /// <summary>A single-row write: every applying hook, a set-aware one with a one-row set.</summary>
     public async ValueTask RunAsync(MutationObserverContext context)

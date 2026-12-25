@@ -282,11 +282,11 @@ public sealed class TenantForeignKeyWriteTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task BulkBatch_TableWithTenantScopedForeignKey_IsKeptOffTheFastPath()
+    public async Task BulkBatch_TableWithTenantScopedForeignKey_IsPlannedInsideTheWriteTransaction()
     {
-        // The bulk fast path transforms rows before any write transaction exists, so the
-        // FK check cannot run there; it must keep such a table on the per-row path, while
-        // a table without a tenant-scoped FK stays eligible (applicability, not registration).
+        // The FK check reads and locks the parent through the write's transaction, so the fast
+        // path may take such a table only with its plan built inside that transaction, while a
+        // table without a tenant-scoped FK is planned before it (applicability, not registration).
         var model = await LoadModelAsync();
         await using var provider = BuildProductionServices();
         var transformers = provider.GetRequiredService<IMutationTransformers>();
@@ -304,10 +304,12 @@ public sealed class TenantForeignKeyWriteTests : IAsyncLifetime
         };
         var actions = new[] { new BatchAction(MutationAction.Insert, new Dictionary<string, object?> { ["name"] = "x" }) };
 
-        BulkBatchPlanBuilder.IsEligible(contacts, actions, ctx, out var reason).Should().BeFalse();
-        reason.Should().Contain("write transaction");
+        BulkBatchPlanBuilder.IsEligible(contacts, actions, ctx, out var reason).Should().BeTrue(reason);
+        BulkBatchPlanBuilder.PlansInTransaction(contacts, ctx).Should().BeTrue(
+            "the parent check has no connection outside the write's transaction");
         BulkBatchPlanBuilder.IsEligible(countries, actions, ctx, out _).Should().BeTrue(
             "a table with no tenant-scoped foreign key keeps the fast path");
+        BulkBatchPlanBuilder.PlansInTransaction(countries, ctx).Should().BeFalse();
     }
 
     // ---- composite foreign key ----------------------------------------------

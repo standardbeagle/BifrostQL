@@ -19,6 +19,24 @@ namespace BifrostQL.Core.Modules.History
 
         public async ValueTask WriteAsync(HistoryRecord record, MutationObserverContext context)
         {
+            var historyRow = RowOf(record);
+            var historyTable = ResolveHistoryTable(context.Model!, record.Table);
+            var tableRef = context.Dialect!.TableReference(historyTable.TableSchema, historyTable.DbName);
+            var sql = MutationCommandExecutor.BuildInsertInto(
+                context.Dialect, historyTable, tableRef, historyRow.Keys) + ";";
+
+            await MutationCommandExecutor.ExecuteNonQuery(
+                context.Connection!, context.Transaction, sql, historyRow, cancellationToken: context.CancellationToken);
+        }
+
+        /// <summary>Stores the records of one table's insert run, in order, as <see cref="WriteAsync"/> stores each.</summary>
+        internal static ValueTask WriteRunAsync(IReadOnlyList<HistoryRecord> records, MutationSetContext context, int parameterLimit)
+            => MutationCommandExecutor.InsertOwnRows(
+                context.Connection, context.Transaction, context.Dialect!, ResolveHistoryTable(context.Model!, context.Table),
+                records.Select(RowOf).ToList(), parameterLimit, context.CancellationToken);
+
+        private static Dictionary<string, object?> RowOf(HistoryRecord record)
+        {
             var historyRow = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
                 [MetadataKeys.History.Column.Entity] = record.Entity,
@@ -37,14 +55,7 @@ namespace BifrostQL.Core.Modules.History
             // are authorized by plain column predicates against the trail itself.
             if (record.TenantScopeColumn is not null)
                 historyRow[record.TenantScopeColumn] = record.TenantScopeValue;
-
-            var historyTable = ResolveHistoryTable(context.Model!, record.Table);
-            var tableRef = context.Dialect!.TableReference(historyTable.TableSchema, historyTable.DbName);
-            var sql = MutationCommandExecutor.BuildInsertInto(
-                context.Dialect, historyTable, tableRef, historyRow.Keys) + ";";
-
-            await MutationCommandExecutor.ExecuteNonQuery(
-                context.Connection!, context.Transaction, sql, historyRow, cancellationToken: context.CancellationToken);
+            return historyRow;
         }
 
         /// <summary>

@@ -447,9 +447,10 @@ A refused write answers the declared code, and a `_batch`, `save` or `sync` roll
   "A referenced row is not available.", so the code never confirms that such a row exists. Where
   the parent table has no `tenant-filter`, a missing parent fails the condition.
 - A `NULL` foreign key references nothing and passes. The admin role does not bypass the rule.
-- **Known limit:** on PostgreSQL, inserts that follow each other in a `_batch`, or inserts into one
-  table at the same level of a nested `save`, are all judged before the first of them is written.
-  If a trigger on an earlier row closes the parent, the later rows of that run are still written.
+- **Known limit:** on PostgreSQL, inserts into one table at the same level of a nested `save` are all
+  judged before the first of them is written. If a trigger on an earlier row closes the parent, or
+  moves it to another tenant, the later rows of that level are still written. A `_batch` judges each
+  such row after the rows before it.
 - Model load refuses the key on a column that is not in exactly one database foreign key, a
   condition the parent table cannot answer, and a missing code.
 

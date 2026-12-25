@@ -52,7 +52,10 @@ transaction with SQL `BEGIN`/`COMMIT`, so `Transaction` is null there while
 set-based batch fast path transforms its rows before any transaction exists,
 so `Connection` is null there. A transformer that reads through the connection
 overrides `RequiresWriteTransaction(table)` with the same predicate its body
-uses, which keeps that table on the per-row batch path.
+uses, which keeps that table on the per-row batch path, unless it also returns
+true from `ChecksBatchBeforeWriting(table)` (its reads never depend on the
+batch's own rows); the fast path then transforms the rows inside the write's
+transaction.
 
 ### Query Observers (`IQueryObserver`)
 

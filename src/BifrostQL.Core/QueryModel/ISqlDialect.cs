@@ -353,6 +353,14 @@ public interface ISqlDialect
     int? OrderedInsertReturningParameterLimit => null;
 
     /// <summary>
+    /// An expression, valid in a <c>SELECT</c> from one table and in its <c>RETURNING</c>, whose value
+    /// changes whenever the row is written again in the same transaction, even back to the values it
+    /// held; null (the default) where the engine has none. A run of inserts on a table with change
+    /// history is recorded together only where it can tell that no trigger wrote a row twice.
+    /// </summary>
+    string? StoredRowVersionExpression => null;
+
+    /// <summary>
     /// Renders the bound-parameter placeholder for an assignment context (INSERT VALUES /
     /// UPDATE SET) targeting a column of the given SQL type. The default returns the bare
     /// <c>@column</c>. Dialects whose driver binds string values as an explicit text type —

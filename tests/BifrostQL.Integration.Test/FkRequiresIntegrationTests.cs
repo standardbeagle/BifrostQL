@@ -211,6 +211,35 @@ public sealed class FkRequiresIntegrationTests
     }
 
     /// <summary>
+    /// A trigger on the first action closes the parent the second one names. The batch reaches the
+    /// set-based threshold, and still judges the update after the insert was written.
+    /// </summary>
+    [SkippableFact]
+    public async Task Postgres_ALargeBatch_JudgesAnUpdateAfterTheRowsBeforeIt()
+    {
+        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        const string closing =
+            """
+            CREATE FUNCTION public.close_task() RETURNS trigger LANGUAGE plpgsql AS $fn$
+            BEGIN
+              UPDATE tasks SET archived = true WHERE id = NEW.task_id;
+              RETURN NULL;
+            END $fn$;
+            CREATE TRIGGER project_tasks_last AFTER INSERT ON project_tasks
+              FOR EACH ROW WHEN (NEW.note = 'last') EXECUTE FUNCTION public.close_task();
+            """;
+        await using var host = await Host.StartPostgresAsync(PgDdl + closing,
+            Metadata("public").Append("public.project_tasks { bulk-batch-threshold: 1 }").ToArray());
+
+        await RefusedAsync(host,
+            $"mutation {{ project_tasks_batch(actions: [{{ insert: {Row(20, "task_id: 1, note: \"last\"")} }}, {{ update: {{ id: 2, task_id: 1 }} }}]) }}",
+            "task_not_live");
+
+        (await TextAsync(host, "SELECT count(*) FROM project_tasks WHERE id = 20")).Should().Be("0", "the batch rolled back whole");
+        (await TextAsync(host, "SELECT task_id FROM project_tasks WHERE id = 2")).Should().Be("2");
+    }
+
+    /// <summary>
     /// The foreign key is part of the table's own primary key, so every update names it to find
     /// the row. The row references a closed rate, and stays editable and deletable.
     /// </summary>

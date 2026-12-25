@@ -202,7 +202,6 @@ namespace BifrostQL.Core.Modules.History
                 return;
 
             var writer = ResolveWriter(context.Model, context.Table);
-            var trackedColumns = TrackedColumns(context.Table, config);
 
             // The operation as RECORDED, which is not always the operation as declared: an
             // upsert is driven through the pipeline as an update, and when it inserts a new
@@ -264,33 +263,139 @@ namespace BifrostQL.Core.Modules.History
                         $"'{Qualify(context.Table)}'; refusing to record a change whose result cannot be read.");
             }
 
+            if (RecordOf(context.Model, context.Table, context.UserContext, config, operation, keyData, before, after) is { } record)
+                await writer.WriteAsync(record, context);
+        }
+
+        /// <summary>
+        /// Whether a run of inserts into <paramref name="table"/> can be recorded together
+        /// (<see cref="TryRecordInsertRunAsync"/>): the table's trail does not record inserts, or it
+        /// is stored by the built-in writer. A host's own writer is called per row, right after the
+        /// row's statement.
+        /// </summary>
+        internal static bool TakesInsertRuns(IDbModel model, IDbTable table)
+            => !HistoryConfig.FromTable(table).Records(MutationType.Insert) || HistoryConfig.UsesTableWriter(model, table);
+
+        /// <summary>
+        /// The columns an insert run's statement must return for <see cref="TryRecordInsertRunAsync"/>;
+        /// none when the table does not record inserts.
+        /// </summary>
+        internal static IReadOnlyCollection<string> InsertRunColumns(IDbTable table)
+        {
+            var config = HistoryConfig.FromTable(table);
+            return config.Records(MutationType.Insert)
+                ? table.KeyColumns.Select(k => k.ColumnName).Append(MutationCommandExecutor.StoredRowVersion).ToList()
+                : Array.Empty<string>();
+        }
+
+        /// <summary>
+        /// Records a run of inserts, written together, as the per-row calls would have: the same
+        /// images, one history row per insert, in row order. The rows are read back once, after the
+        /// whole run. A row whose stored version is no longer the one its INSERT returned
+        /// (<paramref name="inserted"/>, by row) was written again by a trigger, its own or a later
+        /// row's, perhaps back to the same values, and only the per-row order says which of those its image must show: false then, with
+        /// nothing recorded, and the caller undoes the run and writes it row by row.
+        /// </summary>
+        internal static async ValueTask<bool> TryRecordInsertRunAsync(
+            MutationSetContext context, IReadOnlyList<IReadOnlyDictionary<string, object?>> inserted, int parameterLimit)
+        {
+            var table = context.Table;
+            var config = HistoryConfig.FromTable(table);
+            if (!config.Records(MutationType.Insert) || context.Rows.Count == 0)
+                return true;
+
+            var keyColumns = table.KeyColumns.Select(k => k.ColumnName).ToList();
+            var stored = new Dictionary<object?[], IReadOnlyDictionary<string, object?>>(ImageValues.Comparer);
+            foreach (var row in await MutationCommandExecutor.LoadRowsByKeys(
+                context.Connection, context.Transaction, context.Dialect!, table, table.KeyColumns.ToList(),
+                ReadColumns(table, config).Append(MutationCommandExecutor.StoredRowVersion).ToList(),
+                inserted, parameterLimit, context.CancellationToken))
+                stored[keyColumns.Select(k => row[k]).ToArray()] = row;
+
+            var records = new List<HistoryRecord>(context.Rows.Count);
+            for (var i = 0; i < context.Rows.Count; i++)
+            {
+                var asInserted = inserted[i];
+                if (!stored.TryGetValue(keyColumns.Select(k => asInserted[k]).ToArray(), out var after)
+                    || !Equals(asInserted[MutationCommandExecutor.StoredRowVersion], after[MutationCommandExecutor.StoredRowVersion]))
+                    return false;
+
+                var keyData = ResolveKeyData(table, context.Rows[i].Data, context.Rows[i].Key, MutationType.Insert);
+                var record = RecordOf(
+                    context.Model!, table, context.UserContext, config, MutationType.Insert, keyData, before: null, after)!;
+                // A trigger can store a row under another key than the caller gave: the per-row
+                // read-back, by the caller's key, answers for that.
+                var storedKey = RecordedKey(context.Model!.TypeMapper, table, keyColumns.ToDictionary(k => k, k => asInserted[k], StringComparer.OrdinalIgnoreCase));
+                if (!keyColumns.All(k => ImageValues.Same(record.Key[k], storedKey[k])))
+                    return false;
+                records.Add(record);
+            }
+
+            await HistoryTableWriter.WriteRunAsync(records, context, parameterLimit);
+            return true;
+        }
+
+        /// <summary>
+        /// Whether two cells read from one column hold the same value, arrays element by element. A
+        /// type with no value equality counts as different, which costs a per-row run and never a
+        /// wrong image.
+        /// </summary>
+        private sealed class ImageValues : IEqualityComparer<object?[]>
+        {
+            public static readonly ImageValues Comparer = new();
+
+            public static bool Same(object? left, object? right)
+                => System.Collections.StructuralComparisons.StructuralEqualityComparer.Equals(left, right);
+
+            public bool Equals(object?[]? x, object?[]? y) => Same(x, y);
+
+            // Every value of a key counts: the structural hash of an array reads only its last items.
+            public int GetHashCode(object?[] key)
+            {
+                var hash = new HashCode();
+                foreach (var value in key)
+                    hash.Add(value is null ? 0 : System.Collections.StructuralComparisons.StructuralEqualityComparer.GetHashCode(value));
+                return hash.ToHashCode();
+            }
+        }
+
+        /// <summary>
+        /// The record of one change that <paramref name="config"/> records, or null for an update
+        /// that moved no tracked column.
+        /// </summary>
+        private static HistoryRecord? RecordOf(
+            IDbModel model, IDbTable table, IDictionary<string, object?> userContext, HistoryConfig config,
+            MutationType operation, Dictionary<string, object?> keyData,
+            IReadOnlyDictionary<string, object?>? before, IReadOnlyDictionary<string, object?>? after)
+        {
+            var trackedColumns = TrackedColumns(table, config);
             var changedColumns = ChangedColumns(operation, trackedColumns, before, after);
 
             // An update that moved no TRACKED column is not a change this table records — the
             // point of history-columns is to keep that noise out of the trail.
             if (operation == MutationType.Update && changedColumns.Count == 0)
-                return;
+                return null;
 
             // A tenant-filtered table carries its tenant scope value on the record: the
             // row's stored scope, the after-image on insert/update, the before-image on
             // delete — copied even when history-columns narrows the tenant column out of
             // the recorded images.
-            var scopeColumn = HistoryConfig.ResolveTenantScopeColumn(context.Table);
+            var scopeColumn = HistoryConfig.ResolveTenantScopeColumn(table);
             var scopeValue = scopeColumn is null
                 ? null
                 : Lookup((operation == MutationType.Delete ? before : after)!, scopeColumn);
 
-            await writer.WriteAsync(new HistoryRecord(
-                context.Table,
-                RecordedKey(context.Model!.TypeMapper, context.Table, keyData),
+            return new HistoryRecord(
+                table,
+                RecordedKey(model.TypeMapper, table, keyData),
                 operation,
-                AuditMutationTransformer.ResolveActor(context.Model, context.UserContext),
+                AuditMutationTransformer.ResolveActor(model, userContext),
                 DateTime.UtcNow,
                 before is null ? null : Project(before, trackedColumns),
                 after is null ? null : Project(after, trackedColumns),
                 changedColumns,
                 scopeColumn,
-                scopeValue), context);
+                scopeValue);
         }
 
         // The tenant scope value for an erasure tombstone: the purge synthesizes a per-tenant

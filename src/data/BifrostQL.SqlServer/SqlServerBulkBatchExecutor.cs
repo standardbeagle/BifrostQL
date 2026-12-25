@@ -103,8 +103,10 @@ public sealed class SqlServerBulkBatchExecutor : IBulkBatchExecutor
             SqlServerBulkBatchSql.BuildDmlBatch(dialect, tableRef, stagingName, outName, plan.Groups, ownTransaction: false),
             plan, cancellationToken);
         var affectedSeqs = await ReadAffectedSeqsAsync(sqlConnection, sqlTransaction, dialect, outName, cancellationToken);
-        // The caller's connection outlives this batch, so its #temp tables must not.
-        await ExecuteAsync(sqlConnection, sqlTransaction, drop, cancellationToken);
+        // The caller's connection outlives this batch, so its #temp tables must not, nor the DML
+        // batch's SET NOCOUNT ON: a batch without parameters runs at session level, so the setting
+        // stays, and the caller's next write would then report no affected rows.
+        await ExecuteAsync(sqlConnection, sqlTransaction, $"SET NOCOUNT OFF; {drop}", cancellationToken);
         return new BulkBatchResult(totalAffected, affectedSeqs, BulkStagingLoad.Stream);
     }
 

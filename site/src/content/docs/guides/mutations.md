@@ -191,7 +191,7 @@ An error raised while one action runs carries `extensions.actionIndex`: that act
 The index counts actions as sent, so it does not move when earlier duplicate keys collapse. It is a position only: no value from the row travels with it.
 
 - **Consecutive inserts** share one `INSERT … RETURNING` statement on PostgreSQL, and the database does not say which row it refused. The statement runs under a savepoint (one extra statement before it and one after), and a refusal rolls back to it and retries the rows one at a time, so the error names the first row the database refuses. The other databases insert row by row, so every insert names itself.
-- **The set-based fast path** (`bulk-batch-threshold`) cannot name a row either. When the database refuses one of its statements on a constraint, or with a code listed in `db-error-passthrough` (a trigger's refusal), nothing has been written, and BifrostQL runs the batch again on the per-row path, which names the action. Inside a server operation's `DeltaAsync` there is no rerun and no index.
+- **The set-based fast path** (`bulk-batch-threshold`) cannot name a row either. When the database refuses one of its statements on a constraint, a value, a stale concurrency token, or with a code listed in `db-error-passthrough` (a trigger's refusal), nothing has been written, and BifrostQL runs the batch again on the per-row path, which names the action. Inside a server operation's `DeltaAsync` there is no rerun and no index.
 - **No index** on a refusal of the batch as a whole: too many actions, a lost connection, a statement timeout outside one action.
 - **`save` and `sync`** carry no `actionIndex`. A tree has no flat position, and `sync` writes rows the document does not list (its deletes).
 - Non-GraphQL front doors (gRPC, OData, MCP, pgwire and the other adapters) don't send it. The index is on the server-side `BifrostExecutionError.ActionIndex` for a host that runs batches through `IMutationIntentExecutor`.
@@ -442,7 +442,7 @@ the batch commits with its record or rolls back with it, so a batch that fails l
 and the id stays free. The record's verb is `batch` or `save`. A batch's target key is `{}`; a
 save's is the root's key.
 
-- **Bulk fast path disabled**: a batch with an id always runs row by row, never on the set-based bulk path.
+- **Bulk fast path**: a batch with an id takes the set-based fast path under the [same rules](/BifrostQL/reference/bulk-batch-performance/#with-an-operation-id) as one without.
 - **Approval tables refused**: a `save` whose tree reaches a table that requires `approval` is refused with `OPERATION_ID_UNSUPPORTED` and writes nothing, because a pending change cannot outlive a write whose record must commit with it.
 - **Per-item replay policy**: a retry of a batch or save passes the policy for every action or node it recorded.
 

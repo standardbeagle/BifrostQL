@@ -570,8 +570,8 @@ namespace BifrostQL.Core.Modules.History
             => row.TryGetValue(column, out var value) ? value : null;
 
         // Both images are read from the same table through the same reader, so a column's
-        // values share a CLR type and Equals compares them faithfully. Byte arrays are the
-        // exception — reference equality would report every binary column as changed.
+        // values share a CLR type and Equals compares them faithfully. Arrays and other collections
+        // are the exception: reference equality would report every such column as changed.
         private static bool ValuesEqual(object? left, object? right)
         {
             if (left is null || right is null)
@@ -580,7 +580,21 @@ namespace BifrostQL.Core.Modules.History
             if (left is byte[] leftBytes && right is byte[] rightBytes)
                 return leftBytes.AsSpan().SequenceEqual(rightBytes);
 
+            if (left is System.Collections.ICollection leftItems && right is System.Collections.ICollection rightItems)
+                return leftItems.Count == rightItems.Count
+                       && SameShape(left, right)
+                       && leftItems.Cast<object?>().Zip(rightItems.Cast<object?>()).All(pair => ValuesEqual(pair.First, pair.Second));
+
             return Equals(left, right);
+        }
+
+        // {{1,2}} and {{1},{2}} hold the same items.
+        private static bool SameShape(object left, object right)
+        {
+            if (left is not Array leftArray || right is not Array rightArray)
+                return true;
+            return leftArray.Rank == rightArray.Rank
+                   && Enumerable.Range(0, leftArray.Rank).All(d => leftArray.GetLength(d) == rightArray.GetLength(d));
         }
 
         private static IReadOnlyDictionary<string, object?> Project(

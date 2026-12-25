@@ -37,6 +37,7 @@ On `main` after v0.4.56; not yet on NuGet.
 
 ### Fixed
 
+- **Change history no longer lists an unchanged array column as changed.** Arrays were compared by reference, so every update of a row with one named it in `changed_columns`, and an update that changed nothing was recorded. Applies to single writes and batches; rows already in a trail stay as they are.
 - **SQL Server: a write after a set-based batch in the same operation reports its rows again.** The bulk batch left `SET NOCOUNT ON` on the operation's connection when it held only inserts, so the operation's next write read as affecting no row.
 
 ## 0.4.56 — 2026-12-24 (authorization on writes, refusal codes, atomic workflows)

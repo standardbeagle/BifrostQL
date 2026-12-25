@@ -24,6 +24,7 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
         CREATE TRIGGER entries_stamp BEFORE UPDATE ON entries FOR EACH ROW EXECUTE FUNCTION stamp_entry();
         CREATE TABLE pairs (a INT, b UUID, note TEXT, PRIMARY KEY (a, b));
         CREATE TABLE narrow (id INT PRIMARY KEY, title TEXT, note TEXT);
+        CREATE TABLE lists (id INT PRIMARY KEY, tags TEXT[], bits VARBIT, note TEXT);
         CREATE TABLE inserts_only (id INT PRIMARY KEY, note TEXT);
         CREATE TABLE archived (id INT PRIMARY KEY, note TEXT, deleted_at TIMESTAMPTZ);
         CREATE TABLE versioned (id INT PRIMARY KEY, note TEXT, version INT NOT NULL DEFAULT 1);
@@ -60,10 +61,11 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
     /// <summary>The rows of every test, put back between the batch and the single writes it is compared with.</summary>
     private const string Seed =
         """
-        TRUNCATE entries, pairs, narrow, inserts_only, archived, versioned, after_next, before_next, unrecorded_next, spawning, named, cascading, detaching, change_history;
+        TRUNCATE entries, pairs, narrow, lists, inserts_only, archived, versioned, after_next, before_next, unrecorded_next, spawning, named, cascading, detaching, change_history;
         INSERT INTO entries (id, account_id, title) SELECT i, CASE WHEN i = 999 THEN 'acct-b' ELSE 'acct-a' END, 't' || i FROM generate_series(1, 999) i;
         INSERT INTO pairs SELECT i, ('00000000-0000-0000-0000-00000000000' || i)::uuid, 'n' FROM generate_series(1, 3) i;
         INSERT INTO narrow SELECT i, 't', 'n' FROM generate_series(1, 3) i;
+        INSERT INTO lists SELECT i, '{a,NULL,b}', B'101', 'n' FROM generate_series(1, 3) i;
         INSERT INTO inserts_only SELECT i, 'n' FROM generate_series(1, 3) i;
         INSERT INTO archived SELECT i, 'n' FROM generate_series(1, 3) i;
         INSERT INTO versioned SELECT i, 'n' FROM generate_series(1, 3) i;
@@ -84,6 +86,7 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
         "public.entries { tenant-filter: account_id; history: enabled; operation-id: optional; bulk-batch-threshold: 2; batch-max-size: 1000 }",
         "public.pairs { history: enabled; bulk-batch-threshold: 2 }",
         "public.narrow { history: enabled; history-columns: title; bulk-batch-threshold: 2 }",
+        "public.lists { history: enabled; bulk-batch-threshold: 2 }",
         "public.inserts_only { history: insert; bulk-batch-threshold: 2 }",
         "public.archived { history: enabled; soft-delete: deleted_at; bulk-batch-threshold: 2 }",
         "public.versioned { history: enabled; concurrency-token: version; bulk-batch-threshold: 2 }",
@@ -136,7 +139,7 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
             SELECT count(*) FROM change_history h JOIN entries e ON h.entity_id = jsonb_build_object('id', e.id)
             WHERE h.op = 'update' AND h.actor = 'mia' AND h.account_id = 'acct-a' AND h.before->>'title' = 't' || e.id
               AND h.after->>'title' = 'new' || e.id AND h.after->>'stamp' = 'stamped new' || e.id
-              AND h.changed_columns @> '["title", "stamp"]'
+              AND h.changed_columns @> '["title", "stamp"]' AND jsonb_array_length(h.changed_columns) = 2
             """)).Should().Be(300);
         (await _host.CountAsync("""
             SELECT count(*) FROM change_history WHERE op = 'delete' AND actor = 'mia' AND account_id = 'acct-a'
@@ -208,6 +211,19 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
         (await _host!.RowsAsync("SELECT entity_id->>'b' AS b, before->>'note' AS o, after->>'note' AS n FROM change_history ORDER BY id"))
             .Select(r => $"{r["b"]} {r["o"]} {r["n"]}").Should().Equal(
                 "00000000-0000-0000-0000-000000000001 n x", "00000000-0000-0000-0000-000000000002 n y");
+    }
+
+    [SkippableFact]
+    public async Task An_unchanged_array_is_not_a_changed_column()
+    {
+        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+
+        PostgresGraphQlHost.AssertNoErrors(await AsMia("mutation { lists(update: { id: 1, note: \"n\" }) }"));
+        PostgresGraphQlHost.AssertNoErrors(await AsMia("mutation { lists(update: { id: 1, note: \"x\" }) }"));
+        PostgresGraphQlHost.AssertNoErrors(await Batch("lists", "update: { id: 2, note: \"n\" }", "update: { id: 3, note: \"x\" }"));
+
+        (await _host!.RowsAsync("SELECT entity_id->>'id' AS id, changed_columns::text AS c FROM change_history ORDER BY change_history.id"))
+            .Select(r => $"{r["id"]} {r["c"]}").Should().Equal("1 [\"note\"]", "3 [\"note\"]");
     }
 
     [SkippableFact]

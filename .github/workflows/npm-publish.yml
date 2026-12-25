@@ -17,6 +17,11 @@ on:
         description: "Package version to publish (match the NuGet set, e.g. 0.4.583)"
         required: true
         type: string
+      source:
+        description: "Tag or commit to build the package from (default: the ref this run starts on)"
+        required: false
+        default: ""
+        type: string
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
@@ -34,7 +39,11 @@ jobs:
       VERSION: ${{ inputs.version }}
 
     steps:
+      # A release whose publish failed on this workflow itself is repeated from main with
+      # source=<its tag>: main's workflow, the tag's code.
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source || github.ref }}
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6

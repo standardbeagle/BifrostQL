@@ -3,9 +3,9 @@ title: "Declarative App-Metadata Workflows in BifrostQL"
 description: "Define multi-step database workflows in BifrostQL app-metadata JSON with manual, mutation, transition, and scheduled triggers and templates."
 ---
 
-BifrostQL workflows are declarative operation sequences stored in the app-metadata overlay JSON. A workflow is a named list of query, mutation, transition, audit, and control steps that the server runs in order. Use a declarative workflow when the sequence fits in JSON; use a [sidecar workflow endpoint](/BifrostQL/guides/workflow-mutations/) when you need procedural C# logic, or a [server operation](/BifrostQL/guides/server-operations/) when multiple writes must commit in one transaction.
+BifrostQL workflows are declarative operation sequences stored in the app-metadata overlay JSON. A workflow is a named list of query, mutation, transition, audit, and control steps that the server runs in order. Use a declarative workflow when the sequence fits in JSON; use a [sidecar workflow endpoint](/BifrostQL/guides/workflow-mutations/) when you need procedural C# logic, or a [server operation](/BifrostQL/guides/server-operations/) when clients should call it as a field on `/graphql`.
 
-Every data step (`query`, `mutation`, `transition`, and `audit`) runs through the same BifrostQL executor used by direct GraphQL requests, so tenant filters, authorization policy, state-machine validation, and audit behavior still apply. Each data step executes and commits separately: if a later step fails, earlier steps stay committed.
+Every data step (`query`, `mutation`, `transition`, and `audit`) runs through the same BifrostQL executor used by direct GraphQL requests, so tenant filters, authorization policy, state-machine validation, and audit behavior still apply. The steps of a run share one database transaction: when a step fails or the run is cancelled, nothing the run wrote is kept, including steps its trace reports as succeeded (from the next release; in v0.4.55 and earlier each step commits on its own). This holds for every trigger. Rows a run writes stay locked until it ends, and a write to an [approval-gated](/BifrostQL/guides/approval-workflows/) table fails the run, because it is queued for approval rather than applied; so does a write to a table with `operation-id: required`. A host that replaces the runner's `IWorkflowDataExecutor` with its own gets one transaction only if that executor implements `ITransactionalWorkflowExecutor`.
 
 ## Definition shape
 
@@ -214,7 +214,7 @@ If the selected branch (`then` or `else`) is omitted, the step succeeds and retu
 
 ### `parallel`
 
-Runs every inline step in `steps` concurrently with `Task.WhenAll`. Each branch receives a copy of the prior named outputs and its own trace buffer; once every branch finishes, branch traces merge into the run's trace in definition order. Named outputs written inside a parallel branch do not propagate to sibling branches or later steps.
+Starts every inline step in `steps` together. Their reads and writes share the run's transaction, so they reach the database one at a time. Each branch receives a copy of the prior named outputs and its own trace buffer; once every branch finishes, branch traces merge into the run's trace in definition order. Named outputs written inside a parallel branch do not propagate to sibling branches or later steps.
 
 If any branch fails, the runner waits for all branches to finish, merges their traces, and fails the `parallel` step with code `step_failed`.
 

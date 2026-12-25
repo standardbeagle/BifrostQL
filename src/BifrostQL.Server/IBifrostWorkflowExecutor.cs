@@ -1,4 +1,5 @@
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules.OperationId;
 using BifrostQL.Core.Schema;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Workflows;
@@ -7,6 +8,7 @@ using GraphQL;
 using GraphQL.Execution;
 using GraphQL.Types;
 using System.Globalization;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using BifrostQL.Core.Auth;
@@ -22,7 +24,7 @@ namespace BifrostQL.Server
     /// audit module all still apply. A workflow endpoint composes business logic
     /// on top of the pipeline; it never bypasses it.
     /// </summary>
-    public interface IBifrostWorkflowExecutor : IWorkflowDataExecutor;
+    public interface IBifrostWorkflowExecutor : ITransactionalWorkflowExecutor;
 
     /// <summary>
     /// Default <see cref="IBifrostWorkflowExecutor"/>. It builds a GraphQL
@@ -69,6 +71,10 @@ namespace BifrostQL.Server
 
         public Task InsertAsync(
             string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
+            => InsertReturningKeyAsync(table, values, userContext, cancellationToken);
+
+        private Task<object?> InsertReturningKeyAsync(
+            string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken)
             => MutateAsync(table, "insert", values, userContext, cancellationToken);
 
         public Task UpdateAsync(
@@ -109,17 +115,157 @@ namespace BifrostQL.Server
             }, guardedContext, cancellationToken);
         }
 
-        private async Task MutateAsync(
+        /// <summary>
+        /// Opens an <see cref="OperationWriteScope"/>, the transaction a server operation runs in, on
+        /// the request endpoint's database. Each call then executes its document with the scope in a
+        /// copy of the user context, where the generated fields join it.
+        /// </summary>
+        public async Task<T> RunInTransactionAsync<T>(
+            Func<IWorkflowTransaction, Task<T>> work, CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(work);
+            var connFactory = (IDbConnFactory)((await ResolveEndpointAsync())["connFactory"]
+                ?? throw new InvalidDataException("connection factory is not configured"));
+
+            ExceptionDispatchInfo? thrown = null;
+            try
+            {
+                return await OperationWriteScope.RunAsync(connFactory, async scope =>
+                {
+                    var transaction = new WorkflowTransaction(this, scope);
+                    try
+                    {
+                        return await work(transaction);
+                    }
+                    catch (Exception ex)
+                    {
+                        thrown = ExceptionDispatchInfo.Capture(ex);
+                        throw;
+                    }
+                    finally
+                    {
+                        await transaction.EndAsync();
+                    }
+                }, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                // What the work threw is the caller's own answer. What the scope threw by itself (a
+                // swallowed failure, a failed commit) takes the shape every executor error has.
+                thrown?.Throw();
+                if (ex is BifrostExecutionError)
+                    throw new InvalidOperationException(ex.Message, ex);
+                throw;
+            }
+        }
+
+        /// <summary>One transaction's calls: the executor's own, with the scope added to each user context.</summary>
+        private sealed class WorkflowTransaction : IWorkflowTransaction
+        {
+            private readonly BifrostWorkflowExecutor _executor;
+            private readonly OperationWriteScope _scope;
+            // One connection runs one command at a time.
+            private readonly SemaphoreSlim _turn = new(1, 1);
+            private bool _ended;
+
+            public WorkflowTransaction(BifrostWorkflowExecutor executor, OperationWriteScope scope)
+            {
+                _executor = executor;
+                _scope = scope;
+            }
+
+            public Task<IDictionary<string, object?>?> QuerySingleAsync(
+                string table, object id, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
+                => RunAsync(userContext, context => _executor.QuerySingleAsync(table, id, context, cancellationToken), cancellationToken);
+
+            public Task<object?> InsertAsync(
+                string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
+                => WriteAsync(userContext, context => _executor.InsertReturningKeyAsync(table, values, context, cancellationToken), cancellationToken);
+
+            Task IWorkflowDataExecutor.InsertAsync(
+                string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken)
+                => InsertAsync(table, values, userContext, cancellationToken);
+
+            public Task UpdateAsync(
+                string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
+                => WriteAsync(userContext, context => _executor.MutateAsync(table, "update", values, context, cancellationToken), cancellationToken);
+
+            public async Task<int> DeleteAsync(
+                string table, object key, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
+                => Convert.ToInt32(
+                    await WriteAsync(userContext, context => _executor.MutateAsync(table, "delete", key, context, cancellationToken), cancellationToken),
+                    CultureInfo.InvariantCulture);
+
+            public Task TransitionAsync(
+                WorkflowTransition transition, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
+                => WriteAsync(userContext, async context =>
+                {
+                    await _executor.TransitionAsync(transition, context, cancellationToken);
+                    return true;
+                }, cancellationToken);
+
+            /// <summary>Waits for a call in flight and refuses every later one, before the transaction commits.</summary>
+            public async Task EndAsync()
+            {
+                await _turn.WaitAsync();
+                _ended = true;
+                _turn.Release();
+            }
+
+            /// <summary>
+            /// Runs a write. Whatever stops it stops the transaction: a refusal raised before any
+            /// statement ran (an unknown column, an invalid document) is a failed step too, and a
+            /// caller who catches it must not commit the steps around it.
+            /// </summary>
+            private Task<T> WriteAsync<T>(
+                IDictionary<string, object?> userContext, Func<IDictionary<string, object?>, Task<T>> write, CancellationToken cancellationToken)
+                => RunAsync(userContext, async context =>
+                {
+                    try
+                    {
+                        return await write(context);
+                    }
+                    catch (Exception ex)
+                    {
+                        _scope.MarkFaulted(ex);
+                        throw;
+                    }
+                }, cancellationToken);
+
+            private async Task<T> RunAsync<T>(
+                IDictionary<string, object?> userContext, Func<IDictionary<string, object?>, Task<T>> call, CancellationToken cancellationToken)
+            {
+                ArgumentNullException.ThrowIfNull(userContext);
+                await _turn.WaitAsync(cancellationToken);
+                try
+                {
+                    if (_ended)
+                        throw new InvalidOperationException("The workflow transaction has ended; it accepts no more calls.");
+                    var context = UserContexts.Copy(userContext);
+                    context[OperationWriteScope.ContextKey] = _scope;
+                    // The request's operation id names one write of its own, not a step of this one.
+                    OperationIdConfig.Carry(context, null);
+                    return await call(context);
+                }
+                finally
+                {
+                    _turn.Release();
+                }
+            }
+        }
+
+        private async Task<object?> MutateAsync(
             string table, string action, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken)
         {
             if (string.IsNullOrWhiteSpace(table)) throw new ArgumentException("Table name is required.", nameof(table));
             if (values is null) throw new ArgumentNullException(nameof(values));
             if (userContext is null) throw new ArgumentNullException(nameof(userContext));
 
-            await MutateAsync(await ResolveTableAsync(table), action, values, userContext, cancellationToken);
+            return await MutateAsync(await ResolveTableAsync(table), action, values, userContext, cancellationToken);
         }
 
-        private async Task MutateAsync(
+        /// <summary>Runs the mutation and returns its field's value: a key, or a count for a delete.</summary>
+        private async Task<object?> MutateAsync(
             IDbTable dbTable, string action, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken)
         {
             var fields = ToFieldMap(values, dbTable);
@@ -131,6 +277,11 @@ namespace BifrostQL.Server
 
             var result = await ExecuteAsync(mutation, userContext, cancellationToken);
             ThrowOnErrors(result);
+            return result.Data is RootExecutionNode root
+                   && root.ToValue() is IDictionary<string, object?> data
+                   && data.TryGetValue(dbTable.GraphQlName, out var value)
+                ? value
+                : null;
         }
 
         private async Task<ExecutionResult> ExecuteAsync(
@@ -155,11 +306,15 @@ namespace BifrostQL.Server
         /// </summary>
         private async Task<IDbTable> ResolveTableAsync(string table)
         {
-            var httpContext = _services.GetRequiredService<Microsoft.AspNetCore.Http.IHttpContextAccessor>().HttpContext;
-            var extensions = await BifrostDocumentExecutor.ResolveExtensionsAsync(_extensionsLoader, httpContext);
-            var model = (IDbModel)(extensions["model"]
+            var model = (IDbModel)((await ResolveEndpointAsync())["model"]
                 ?? throw new InvalidDataException("model not configured"));
             return model.GetTableFromDbName(table);
+        }
+
+        private async Task<Inputs> ResolveEndpointAsync()
+        {
+            var httpContext = _services.GetRequiredService<Microsoft.AspNetCore.Http.IHttpContextAccessor>().HttpContext;
+            return await BifrostDocumentExecutor.ResolveExtensionsAsync(_extensionsLoader, httpContext);
         }
 
         private static Dictionary<string, object?> ToFieldMap(object values, IDbTable table)

@@ -222,7 +222,7 @@ namespace BifrostQL.Core.Resolvers
             var conFactory = bifrost.ConnFactory;
 
             var sw = Stopwatch.StartNew();
-            var (data, sql) = await LoadDataInScopeAsync(table, conFactory, scope: null, context.CancellationToken,
+            var (data, sql) = await LoadDataInScopeAsync(table, conFactory, OperationWriteScope.Ambient(userContext), context.CancellationToken,
                 beforeExecute: builtSql => NotifyAsync(QueryPhase.BeforeExecute, dbTable, context, graphqlName, userContext,
                     table.QueryType, filter: table.Filter, sql: builtSql));
             if (linkCheck is { } presented)

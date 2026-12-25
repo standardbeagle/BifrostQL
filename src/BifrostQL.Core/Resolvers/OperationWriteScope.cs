@@ -24,17 +24,37 @@ namespace BifrostQL.Core.Resolvers
     /// answer COMMIT with a silent rollback, the others would commit half an operation, and a
     /// half-applied operation is exactly what the scope exists to prevent. Two answers that are
     /// not failures leave it usable: no row to lock, and a read refused before it ran.</para>
+    ///
+    /// <para>A scope may also travel in a user context under <see cref="ContextKey"/>, which is how
+    /// a workflow transaction (<c>Workflows.IWorkflowTransaction</c>) puts each of its GraphQL
+    /// documents on one transaction: the generated insert, update and delete fields and the
+    /// generated reads join the scope <see cref="Ambient"/> finds. The type is internal and has no
+    /// public constructor, so no claim or wire value can stand in for one.</para>
     /// </summary>
     internal sealed class OperationWriteScope
     {
+        /// <summary>The user-context key an ambient scope travels under.</summary>
+        public const string ContextKey = "_bifrost_write_scope";
+
         private readonly List<Func<Task>> _afterCommit = new();
         private Exception? _firstFault;
+        private bool _ended;
 
         private OperationWriteScope(DbConnection connection, DbTransaction transaction)
         {
             Connection = connection;
             Transaction = transaction;
         }
+
+        /// <summary>
+        /// The scope <paramref name="userContext"/> carries, or null when it carries none or that
+        /// scope has ended. Post-commit observers run with the write's user context after the
+        /// commit, and what they write is a write of its own.
+        /// </summary>
+        public static OperationWriteScope? Ambient(IDictionary<string, object?> userContext)
+            => userContext.TryGetValue(ContextKey, out var value) && value is OperationWriteScope { _ended: false } scope
+                ? scope
+                : null;
 
         public DbConnection Connection { get; }
 
@@ -79,6 +99,10 @@ namespace BifrostQL.Core.Resolvers
                     {
                         ErrorCode = Operations.BifrostOperationContext.OperationFailedCode,
                     };
+                }
+                finally
+                {
+                    scope._ended = true;
                 }
                 if (scope._firstFault is not null)
                     throw scope.Refusal("A statement inside the operation failed, so the operation was rolled back.");

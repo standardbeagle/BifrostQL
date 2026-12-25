@@ -26,7 +26,7 @@ add server-secured logic, built on Bifrost's own extension points.
 | State machine | `state-column` / `transitions` metadata | legal transitions and role-gated transitions | rules about *who* beyond roles — *now `transition-not-by` (this branch)* |
 | Approval, deferred effects | metadata + built-in hooks | maker-checker queue; reversible change sets | host-defined operations; their `approve`/`undo` fields are hard-coded in `SchemaGenerator` and `BifrostDispatcher` |
 | Protocol adapters | `AddProtocolAdapter<T>` + `IQueryIntentExecutor` / `IMutationIntentExecutor` | a new wire protocol over the secured read/write seams | anything on `/graphql`; each intent is its own transaction |
-| Workflow sidecar | `IBifrostWorkflowExecutor` on an ASP.NET route | compose generated reads and writes under the caller's identity | atomicity (every call is its own transaction), `/graphql`, introspection |
+| Workflow sidecar | `IBifrostWorkflowExecutor` on an ASP.NET route | compose generated reads and writes under the caller's identity | `/graphql`, introspection. Its calls were each their own transaction when this was written; `RunInTransactionAsync` now runs them in one |
 | MCP tools | `AddBifrostMcpTools(json)` | declarative single-table query and write tools | C# handlers |
 | Stored procedures | `sp-include` / `sp-exclude` | nothing in a live host | — `DbModelLoader.BuildModel` passes an empty procedure list and no dialect reads procedures, so the SDL generator, resolver and filters for procedures never run |
 | Metadata keys | rule strings, `IMetadataSource` | every built-in key; host keys only with the `x-` prefix | host-validated keys |

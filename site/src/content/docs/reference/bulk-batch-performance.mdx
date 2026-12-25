@@ -144,6 +144,7 @@ The batch is rolled back to a savepoint and its rows are written and recorded on
 - a row of a run was not written, because it does not exist, is out of the caller's scope or is a second spelling of another row's key;
 - a trigger wrote one of the run's rows again (stamp rows in a `BEFORE` trigger to avoid this second pass);
 - a run deletes several rows of a table with a foreign key to itself;
+- a run of several updates sets a column that a foreign key follows (`ON UPDATE CASCADE`, `SET NULL` or `SET DEFAULT`), because the update then writes other rows too;
 - anything refuses the batch.
 
 One difference from single writes cannot be seen. A trigger runs after the whole run is written, so an `AFTER DELETE` trigger, or a cascade through another table, that would change or delete a later row of its run finds that row gone. The later row is then counted and recorded as deleted, and its `before` image does not show the change. `BEFORE` triggers that hand out numbers may do so in another order than the batch's.
@@ -172,6 +173,24 @@ The two checks cannot see a row that was out of scope only at its own turn. It i
 Set `bulk-batch-threshold: 0` on a table with such triggers: its rows are then written and judged one by one.
 
 The conditions listed under [change history](#with-change-history) apply here too.
+
+### Updates and deletes with a write scope
+
+On PostgreSQL, a batch of updates and deletes on a table with [`policy-write-scope`](/BifrostQL/guides/authorization/) takes the set-based fast path, under [its rules](#when-the-fast-path-runs), with or without change history. For each run, BifrostQL reads and locks the rows once and checks that every row is in scope as stored and, for an update, as the update leaves it. The run is then written by one statement that carries the same condition, and checked again: the scope must still admit what the rows held, and every updated row must be stored in scope with the scoped values it was given.
+
+The batch is rolled back to a savepoint and its rows are written and judged one by one when:
+
+- a row is out of scope, or an update would move it out; the refusal then names its action;
+- a row does not exist or is in another tenant, which is skipped and not refused;
+- an earlier row, or its trigger, took away the scope of a later one;
+- a run of several updates may change the memberships its own scope reads: the table is its own membership table, or its partition or inheritance relative, and the run sets a column the scope reads, or one of them is a generated column;
+- the scope reads its memberships from a view, and the run has several rows;
+- a run of several updates sets a column that a foreign key follows (`ON UPDATE CASCADE`, `SET NULL` or `SET DEFAULT`), or a run deletes several rows of a table with a foreign key to itself;
+- a key is found under another spelling than the batch gives it.
+
+What two checks cannot see is the same as for [inserts](#with-a-write-scope), and what a delete's trigger or cascade hides is the same as [with change history](#updates-and-deletes-with-change-history). Set `bulk-batch-threshold: 0` on a table with such triggers, and on one whose deletes give a membership back through `ON DELETE SET DEFAULT`.
+
+The rows go one by one from the start when the batch also has an insert or an upsert, when some of its rows set a column the scope reads and others do not (send those as two batches), when an action does not name the full primary key, when a row has nothing left to write once the server's own columns are taken out, or when the table has `policy-self-deny` or `policy-write-when`.
 
 ## Streaming staging loads
 
@@ -213,7 +232,7 @@ dbo.orders { batch-max-size: 5000; bulk-batch-threshold: 50; batch-duplicate-pol
 - On PostgreSQL, an insert-heavy table can raise `bulk-batch-threshold` instead: the per-row loop writes an insert run as one statement with no staging, and it measured faster than the fast path at 100 and 1,000 inserts. Updates and deletes still gain 24–30x from the fast path there, so leave the threshold alone on tables that take mixed batches.
 - For machine-driven ingest, prefer the intent API (or a protocol adapter) over GraphQL text to skip document parsing.
 - The RESP (Redis-protocol) adapter's multi-key `MSET` and `DEL` route as one batch per table, so a command with ≥ threshold keys rides the fast path automatically (see the [RESP guide's write-command table](/BifrostQL/guides/resp/#optional-writes) for their semantics).
-- Tables with approval or CDC hooks always take the per-row loop, as do tables with change history outside PostgreSQL. On PostgreSQL that loop still writes a run of inserts as one statement when every in-transaction hook on the table is set-aware, and for tables with [change history](#with-change-history) or a [write scope](#with-a-write-scope); the built-in CDC hook is per-row, so its tables write row by row. For bulk loads there, batch into a staging table of your own and promote via a hook-free table, or disable the feature for the load window deliberately.
+- Tables with approval or CDC hooks always take the per-row loop, as do tables with change history or a write scope outside PostgreSQL. On PostgreSQL that loop still writes a run of inserts as one statement when every in-transaction hook on the table is set-aware, and for tables with [change history](#with-change-history) or a [write scope](#with-a-write-scope); the built-in CDC hook is per-row, so its tables write row by row. For bulk loads there, batch into a staging table of your own and promote via a hook-free table, or disable the feature for the load window deliberately.
 
 ## Measured results
 

@@ -321,6 +321,8 @@ namespace BifrostQL.Core.Model
             // writable).
             MetadataKeys.Policy.WriteRequires,
             MetadataKeys.Policy.WriteRequiresMessage,
+            MetadataKeys.Policy.FkRequires,
+            MetadataKeys.Policy.FkRequiresCode,
             MetadataKeys.Policy.WritableValues,
             // Read-side column grants and per-column deny-mode override
             // (security — a miscased key must be flagged, not silently leave a

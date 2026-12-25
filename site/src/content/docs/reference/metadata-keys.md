@@ -28,7 +28,7 @@ connection string it only checks that each rule parses.
 `column` keys in a `schema.table.column` rule.
 
 <!-- generated:begin key-count -->
-Model load accepts **192** built-in keys: 52 at model scope, 113 at table scope and 46 at column scope (a key can be valid at more than one scope).
+Model load accepts **194** built-in keys: 52 at model scope, 113 at table scope and 48 at column scope (a key can be valid at more than one scope).
 <!-- generated:end key-count -->
 
 ## Keys by feature
@@ -278,6 +278,8 @@ Model load accepts **192** built-in keys: 52 at model scope, 113 at table scope 
 | Key | Applies to | Description |
 |---|---|---|
 | `deny-mode` | table, column | How a read-denied column is enforced: `null` (mask the value to null in selections) or `refuse` (reject the query). Valid on a column selector or on the table (the column value wins). Default: `null` for `read-requires`-gated columns, `refuse` for `policy-read-deny` columns (shipped behaviour). Masked columns are refused as filter/sort/aggregate inputs under either mode. |
+| `fk-requires` | column | Column-level condition the row a foreign key REFERENCES must meet for a write to make the reference, such as "time goes only on a live task". Terms as for `policy-write-when`, over the parent table's columns. Example: `public.project_tasks.task_id { fk-requires: archived = false; fk-requires-code: task_not_live }` |
+| `fk-requires-code` | column | The error code a write refused by `fk-requires` answers with, on the same column. Required with it; the same form as `policy-write-when-code`. |
 | `policy-actions` | table | Table-level comma-separated list of the actions callers may perform: `read`, `create`, `update`, `delete` (case-insensitive). An action may carry a bracketed grant list, as in `read,delete[projects.manage,invoices.manage]`; the caller must then hold one of the listed grants. An unknown action, an empty bracket (`delete[]`) or a malformed bracket refuses model load. |
 | `policy-admin-role` | model, table | Model-level (`:root`) name of the role that bypasses policy grants. Absent means no role does: a claim spelled `admin` is an ordinary grant unless the model names it here. Declare it on `:root` only: a table-level value that differs from the `:root` value refuses model load. |
 | `policy-default` | model, table | Makes a table with no other policy key deny every action: `deny` refuses read, create, update and delete to every caller except the holder of `policy-admin-role`; `allow` (the default when absent) leaves such a table unrestricted. |

@@ -5,7 +5,7 @@ namespace BifrostQL.Core.Auth;
 
 /// <summary>
 /// The one reading of an error code the model's metadata declares for a refusal
-/// (<c>policy-write-when-code</c>). It reaches the client as <c>extensions.code</c>.
+/// (<c>policy-write-when-code</c>, <c>fk-requires-code</c>). It reaches the client as <c>extensions.code</c>.
 /// </summary>
 internal static class DeclaredRefusalCode
 {

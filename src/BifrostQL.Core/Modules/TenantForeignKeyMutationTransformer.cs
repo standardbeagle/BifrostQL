@@ -1,10 +1,12 @@
+using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Resolvers;
 
 namespace BifrostQL.Core.Modules;
 
 /// <summary>
-/// Refuses an INSERT or UPDATE whose foreign key points at a row of another tenant.
+/// Refuses an INSERT or UPDATE whose foreign key points at a row of another tenant, or at a row
+/// that fails the foreign key's <c>fk-requires</c>.
 ///
 /// <para><see cref="TenantMutationTransformer"/> pins the written row's OWN tenant column
 /// and scopes its WHERE, but nothing checked the values a row REFERENCES: a tenant-1
@@ -33,7 +35,7 @@ namespace BifrostQL.Core.Modules;
 /// declares its foreign keys in, so no two writes can wait on each other in a cycle.</para>
 ///
 /// <para>A parent without <c>tenant-filter</c> (shared lookup data) is not
-/// checked. There is no admin bypass — <see cref="TenantMutationTransformer"/> has none
+/// checked for a tenant. There is no admin bypass — <see cref="TenantMutationTransformer"/> has none
 /// either, and a missing or null tenant claim fails closed through the same resolution
 /// it uses.</para>
 ///
@@ -55,6 +57,15 @@ namespace BifrostQL.Core.Modules;
 /// without the full key (a filtered update) cannot name one stored row and is still
 /// refused.</para>
 ///
+/// <para><c>fk-requires</c> on a child column (<see cref="FkRequires"/>) adds a condition the
+/// parent row must meet, and that a soft-deleting parent is not deleted. It is judged in the same
+/// locked read, after the tenant, so a foreign or missing parent of a tenant-scoped table still
+/// answers the constant message and never the declared code. It applies whether or not the parent
+/// declares <c>tenant-filter</c>, to every insert that makes the reference and to an update that
+/// names a column of the foreign key other than the written table's own tenant column (the server
+/// stamps that one) or a column of its primary key (an update cannot change it); an update that leaves the reference alone may keep a parent that has since
+/// closed. The parent is then locked against any change (<c>FOR SHARE</c> on PostgreSQL).</para>
+///
 /// <para>Priority 155: after <see cref="EnumValueMutationTransformer"/> (150), so a
 /// lookup-enum foreign key is checked by the stored key it maps to, not the enum name the
 /// client sent. Below the profile floor, so no profile can switch it off.</para>
@@ -71,9 +82,9 @@ public sealed class TenantForeignKeyMutationTransformer : IMutationTransformer, 
     public bool AppliesTo(IDbTable table, MutationType mutationType, MutationTransformContext context)
         => mutationType is MutationType.Insert or MutationType.Update && RequiresWriteTransaction(table);
 
-    /// <summary>The same predicate the body checks: the table has a tenant-scoped FK.</summary>
+    /// <summary>The same predicate the body checks: the table has a tenant-scoped FK, or one with <c>fk-requires</c>.</summary>
     public bool RequiresWriteTransaction(IDbTable table)
-        => table.SingleLinks.Values.Any(IsTenantScopedForeignKey);
+        => table.SingleLinks.Values.Any(link => IsTenantScopedForeignKey(link) || FkRequires.AppliesTo(link));
 
     public async ValueTask<MutationTransformResult> TransformAsync(
         IDbTable table,
@@ -87,25 +98,63 @@ public sealed class TenantForeignKeyMutationTransformer : IMutationTransformer, 
         var probes = new List<ParentProbe>();
         foreach (var link in table.SingleLinks.Values)
         {
-            if (!IsTenantScopedForeignKey(link))
+            var tenantScoped = IsTenantScopedForeignKey(link);
+            var rule = FkRequires.AppliesTo(link) && MakesReference(table, link, context.RequestedAction ?? mutationType, data)
+                ? FkRequires.For(context.Model, link)
+                : null;
+            if (!tenantScoped && rule is null)
                 continue;
             var (allowed, parentKey) = await ResolveReferenceAsync(table, link, mutationType, data, context);
             if (!allowed)
                 return Refused(mutationType, data);
             if (parentKey is not null)
-                probes.Add(new ParentProbe(link.ParentTable, parentKey));
+                probes.Add(new ParentProbe(link.ParentTable, parentKey, tenantScoped, rule));
         }
         probes.Sort(ParentProbe.Order);
         foreach (var probe in probes)
         {
-            if (!await ParentIsCallersAsync(probe, context))
+            var (callers, open) = await JudgeParentAsync(probe, context);
+            if (!callers)
                 return Refused(mutationType, data);
+            if (!open)
+                return new MutationTransformResult
+                {
+                    MutationType = mutationType,
+                    Data = data,
+                    Errors = new[] { FkRequires.RefusalMessage },
+                    ErrorCode = probe.Rule!.Code,
+                    DeclaredRefusal = true,
+                };
         }
         return new MutationTransformResult { MutationType = mutationType, Data = data };
     }
 
-    /// <summary>A parent row a write references, by its key (database column names).</summary>
-    private sealed record ParentProbe(IDbTable Parent, IReadOnlyDictionary<string, object?> Key)
+    /// <summary>
+    /// Whether the write says what <paramref name="link"/> references: every insert does, and an
+    /// update that names one of its columns. Two kinds of column do not count: the written table's
+    /// own tenant column, which the server stamps on writes that never mention the link, and a
+    /// column of its primary key, which an update names to find the row and cannot change. A
+    /// delete, soft or not, makes no reference.
+    /// </summary>
+    private static bool MakesReference(IDbTable table, TableLinkDto link, MutationType mutationType, Dictionary<string, object?> data)
+    {
+        if (mutationType == MutationType.Insert)
+            return true;
+        if (mutationType == MutationType.Delete)
+            return false;
+        var ownTenantColumn = table.GetMetadataValue(MetadataKeys.Security.TenantFilter);
+        return link.ChildIds.Any(column =>
+            !string.Equals(column.ColumnName, ownTenantColumn, StringComparison.OrdinalIgnoreCase)
+            && !table.KeyColumns.Contains(column)
+            && SelfDeny.TryGetValue(data, column.ColumnName, out _));
+    }
+
+    /// <summary>
+    /// A parent row a write references, by its key (database column names), whether its tenant is
+    /// checked, and the foreign key's <c>fk-requires</c>.
+    /// </summary>
+    private sealed record ParentProbe(
+        IDbTable Parent, IReadOnlyDictionary<string, object?> Key, bool TenantScoped, FkRequiresRule? Rule)
     {
         /// <summary>
         /// The one lock order: schema, then table, then each key column's value as invariant text,
@@ -132,6 +181,24 @@ public sealed class TenantForeignKeyMutationTransformer : IMutationTransformer, 
             => key.TryGetValue(column, out var value)
                 ? Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) ?? ""
                 : "";
+    }
+
+    /// <summary>
+    /// Whether the parent row is the caller's to reference, and whether it meets the foreign key's
+    /// <c>fk-requires</c>. One locked read answers both. A parent that does not exist fails the
+    /// tenant check where there is one, else the rule.
+    /// </summary>
+    private static async ValueTask<(bool Callers, bool Open)> JudgeParentAsync(ParentProbe probe, MutationTransformContext context)
+    {
+        if (probe.Rule is not { } rule)
+            return (await ParentIsCallersAsync(probe, context), true);
+
+        var tenantColumn = probe.TenantScoped ? probe.Parent.GetMetadataValue(MetadataKeys.Security.TenantFilter) : null;
+        var tenantId = probe.TenantScoped ? TenantMutationTransformer.ResolveTenantId(probe.Parent, context) : null;
+        var row = await ReferencedRowProbe.ReadAsync(probe.Parent, tenantColumn, probe.Key, rule.Render, context);
+        var callers = !probe.TenantScoped
+                      || row is not null && TenantMutationTransformer.TenantValueMatches(row.Value.Value, tenantId!);
+        return (callers, row is { Meets: true });
     }
 
     /// <summary>

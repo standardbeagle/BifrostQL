@@ -340,6 +340,13 @@ public sealed class MutationTransformContext
     public Operations.IBifrostOperation? Operation { get; internal init; }
 
     /// <summary>
+    /// The action the caller asked for, set by the wrap for each chain run. It stays
+    /// <see cref="MutationType.Delete"/> for a soft delete, which the transformers after
+    /// <see cref="SoftDeleteMutationTransformer"/> otherwise see as an update.
+    /// </summary>
+    internal MutationType? RequestedAction { get; set; }
+
+    /// <summary>
     /// This write's per-action bag: the same instance both of its hook phases receive as
     /// <see cref="MutationObserverContext.MutationState"/>, so a transformer that loaded and
     /// locked the row (<see cref="LoadRowForUpdateAsync"/>) hands it to the after-write hook
@@ -418,6 +425,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         // access-denial condition carries a code; a validation/enum/concurrency error leaves
         // it null → generic fault.
         string? errorCode = null;
+        var declaredRefusal = false;
         TableFilter? combinedFilter = null;
         StateTransitionInfo? stateTransition = null;
         var conflictOnNoRows = false;
@@ -431,6 +439,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
             && PolicyMutationTransformer.Refuse(table, context.Model.TypeMapper, currentType, currentData, context.UserContext) is { } linkRefusal)
             return linkRefusal;
 
+        context.RequestedAction = mutationType;
         foreach (var transformer in _transformers)
         {
             if (!transformer.AppliesTo(table, currentType, context))
@@ -445,6 +454,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
                 // row FOR UPDATE) to a request that is already failing.
                 errors = result.Errors;
                 errorCode = result.ErrorCode;
+                declaredRefusal = result.DeclaredRefusal;
                 break;
             }
 
@@ -525,7 +535,6 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         // policy-write-when: a rule of the stored row, not of the caller, so nobody bypasses it.
         // Judged after every scope is on the write, so a row the caller cannot reach stays the
         // zero-row no-op; by the action the caller asked for, so a soft delete is a delete.
-        var declaredRefusal = false;
         if (errors.Length == 0 && WriteWhen.For(context.Model, table) is { } writeWhen && writeWhen.Judges(mutationType))
         {
             var outcome = await WriteWhenGuard.EvaluateAsync(

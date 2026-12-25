@@ -144,6 +144,7 @@ namespace BifrostQL.Core.Model
                 ValidatePolicy(table, model.TypeMapper, errors);
                 ValidateWriteScope(model, table, errors);
                 ValidateWriteWhen(model, table, errors);
+                ValidateFkRequires(model, table, errors);
                 ValidateCdcTokens(table, errors);
                 ValidateHistoryTokens(table, errors);
                 ValidateFtsColumns(table, errors);
@@ -1230,6 +1231,50 @@ namespace BifrostQL.Core.Model
             foreach (var key in new[] { MetadataKeys.Policy.WriteWhenCode, MetadataKeys.Policy.WriteWhenActions })
                 if (table.GetMetadataValue(key) is { } value)
                     errors.Add(Problem(table, key, value, $"the table has no '{MetadataKeys.Policy.WriteWhen}'"));
+        }
+
+        /// <summary>
+        /// <c>fk-requires</c> on a column: it must be part of exactly one database foreign key,
+        /// which no other column's <c>fk-requires</c> also describes, and its condition and code
+        /// are read by the write path's own function (<see cref="Auth.FkRequires.For"/>). A code
+        /// with no condition is refused.
+        /// </summary>
+        private static void ValidateFkRequires(IDbModel model, IDbTable table, List<string> errors)
+        {
+            foreach (var column in table.Columns)
+            {
+                var raw = column.GetMetadataValue(MetadataKeys.Policy.FkRequires);
+                if (raw is null)
+                {
+                    if (column.GetMetadataValue(MetadataKeys.Policy.FkRequiresCode) is not null)
+                        errors.Add(Problem(table, MetadataKeys.Policy.FkRequiresCode, column.ColumnName,
+                            $"the column has no '{MetadataKeys.Policy.FkRequires}'"));
+                    continue;
+                }
+
+                var links = Auth.FkRequires.ForeignKeysOf(table, column);
+                if (links.Count != 1)
+                {
+                    errors.Add(Problem(table, MetadataKeys.Policy.FkRequires, column.ColumnName, links.Count == 0
+                        ? "the column is not part of a database foreign key to a table in the model"
+                        : "the column is part of more than one foreign key; declare it on a column only one of them uses"));
+                    continue;
+                }
+                if (Auth.FkRequires.DeclaringColumns(links[0]).Count() > 1)
+                {
+                    errors.Add(Problem(table, MetadataKeys.Policy.FkRequires, column.ColumnName,
+                        "another column of the same foreign key declares it too; declare it once"));
+                    continue;
+                }
+                try
+                {
+                    Auth.FkRequires.For(model, links[0]);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    errors.Add(Problem(table, MetadataKeys.Policy.FkRequires, column.ColumnName, ex.Message));
+                }
+            }
         }
 
         /// <summary>

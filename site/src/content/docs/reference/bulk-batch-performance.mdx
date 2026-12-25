@@ -118,7 +118,7 @@ The fast path merges only **adjacent** rows with the same verb, the same columns
 
 - A foreign key is checked when the statement ends. Deletes that satisfy it only together, such as `[delete parent, delete child]` on a self-referencing table, apply on the fast path and fail per row with `FOREIGN_KEY_VIOLATION`. Inserts that satisfy it only together, such as `[insert child, insert parent]`, apply on both paths on PostgreSQL, where the per-row loop writes the run as one statement too, and fail per row on the other dialects. The key holds afterwards either way. Nothing in the response tells a caller which path ran, so a document that relies on this works only above the threshold, or for inserts on PostgreSQL.
 - A non-deferrable unique index is checked per row, in the order the query plan visits them, which the statement does not fix to document order. Update chains that hand a value down (`[a -> z, b -> a]`, and the same in reverse) matched the per-row result in every case we measured, up to 5,000 rows on PostgreSQL, but no test can pin a planner's choice. A document that depends on the order inside one update run should set `bulk-batch-threshold: 0` on that table.
-- A trigger sees the whole statement. On SQL Server an `AFTER` trigger fires once per run with every row in `inserted` and `deleted`, so one written for a single row (`SELECT @id = id FROM inserted`) handles only one of them. On PostgreSQL an `AFTER … FOR EACH ROW` trigger runs once per row, but after the whole run is stored, so a running total it reads already includes the run's later rows, and a `BEFORE` trigger does not see what the `AFTER` trigger of an earlier row in the run wrote (a number taken from a counter that an `AFTER` trigger advances comes out the same for every row). Set `bulk-batch-threshold: 0` on a table whose triggers rely on one row at a time. On PostgreSQL that setting splits a run of inserts only on a table with change history or a write scope (below).
+- A trigger sees the whole statement. On SQL Server an `AFTER` trigger fires once per run with every row in `inserted` and `deleted`, so one written for a single row (`SELECT @id = id FROM inserted`) handles only one of them. On PostgreSQL an `AFTER … FOR EACH ROW` trigger runs once per row, but after the whole run is stored, so a running total it reads already includes the run's later rows, and a `BEFORE` trigger does not see what the `AFTER` trigger of an earlier row in the run wrote (a number taken from a counter that an `AFTER` trigger advances comes out the same for every row). Set `bulk-batch-threshold: 0` on a table whose triggers rely on one row at a time. On PostgreSQL that setting splits a run of inserts only on a table with change history, a write scope or a state machine (below).
 
 ## Insert runs on the per-row loop
 
@@ -210,9 +210,11 @@ The batch is rolled back to a savepoint and its rows are written and judged one 
 - a row does not exist, is out of the caller's reach, or is found under another spelling of its key;
 - a trigger changed the state, an author or an actor record of a row of the batch.
 
-The checks cannot see a row that was different only at its own turn: a trigger that changes one of these columns of a later row and changes it back within the same run, or one that changes a later row only while that row is still in its old state. Set `bulk-batch-threshold: 0` on a table with such triggers.
+The checks cannot see a row that was different only at its own turn: a trigger that changes one of these columns of a later row and changes it back within the same run, or one that changes a later row only while that row is still in its old state. What a delete's trigger or cascade hides is the same as [with change history](#updates-and-deletes-with-change-history). Set `bulk-batch-threshold: 0` on a table with such triggers.
 
 The rows go one by one from the start when an update does not name the full primary key, or when the table has `state-audit: in-transaction`.
+
+Inserts share their statements as on any other table, in document order: only adjacent rows with the same columns do. An insert is judged by its own values alone, so its run needs no second look. `bulk-batch-threshold: 0` keeps the inserts of such a table one by one too.
 
 ## Streaming staging loads
 

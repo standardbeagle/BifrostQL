@@ -236,8 +236,8 @@ namespace BifrostQL.Core.Resolvers
                 // A run is undone, and written row by row, when a trigger changed what its history,
                 // its write scope or its parent checks rest on. A before-commit hook runs once per row, so where one
                 // applies a run cannot be undone and these rows are written one by one.
-                var isWriteScoped = Auth.WriteScope.AppliesTo(table);
-                var runsAreUndoable = recordsHistory || isWriteScoped || checksParents;
+                var runsAreUndoable = recordsHistory || Auth.WriteScope.AppliesTo(table) || checksParents;
+                var appliesRunByRun = BulkBatch.BulkBatchPlanBuilder.AppliesRunByRun(ctx.Services, table);
                 var insertsShareAStatement = MutationCommandExecutor.CanInsertCheckedRun(dialect, table)
                     && !MutationNotifier.AnyPerRowInTransactionHookAppliesToInsertRun(ctx.Services, ctx.Model, table)
                     // One statement takes a child before its parent. Undo goes back row by row, last first,
@@ -246,14 +246,14 @@ namespace BifrostQL.Core.Resolvers
                     // A check that may read what an earlier row wrote runs right before its own row.
                     && !ctx.Transformers.Any(t => t.RequiresWriteTransaction(table) && !t.ChecksBatchBeforeWriting(table))
                     && (!runsAreUndoable || (checksRunFirst && transaction.SupportsSavepoints))
-                    // A recorded run needs row versions. A threshold of 0 keeps a table with history or
-                    // a write scope per row.
+                    // A recorded run needs row versions. A threshold of 0 keeps a table with history, a
+                    // write scope or a state machine per row.
                     && (!recordsHistory || dialect.StoredRowVersionExpression is not null)
-                    && (!(recordsHistory || isWriteScoped) || BulkBatch.BulkBatchPlanBuilder.GetBulkThreshold(table) > 0);
+                    && (!appliesRunByRun || BulkBatch.BulkBatchPlanBuilder.GetBulkThreshold(table) > 0);
                 // The per-row loop writes the inserts of these tables, so a batch with inserts takes the
                 // fast path one stretch of updates and deletes at a time, each planned in its turn. A batch
                 // of updates and deletes alone had its attempt above, and its rows go one by one here.
-                var stretchesShareStatements = planInTransaction && BulkBatch.BulkBatchPlanBuilder.AppliesRunByRun(table, ctx)
+                var stretchesShareStatements = planInTransaction && appliesRunByRun
                     && actions.Any(a => a.Action is not (MutationAction.Update or MutationAction.Delete));
                 var stretchesLeft = BulkBatch.BulkBatchPlanBuilder.MaxStretches;
                 for (var i = 0; i < actions.Count;)
@@ -320,6 +320,42 @@ namespace BifrostQL.Core.Resolvers
                 var writeScope = new WriteScopeGuard.WriteRunScope();
                 var checks = transformContext.With(write: (conn, transaction, ctx.ConnFactory.Dialect, ct))
                     .WithVerifiedReferences().WithWriteRunScope(writeScope);
+                // Such a table is undone and written per row for a caller its write scope exempts too, so a
+                // refusal inside a host operation still names its action. Its plan reads the rows, and a
+                // key the database refuses there is undone with the rest.
+                if (BulkBatch.BulkBatchPlanBuilder.AppliesRunByRun(ctx.Services, table)
+                    && BulkBatch.BulkBatchPlanBuilder.IsEligible(table, rows, ctx, out _))
+                {
+                    BulkBatch.BulkBatchPlanBuilder.BuiltBulkBatch? planned = null;
+                    var whole = await UndoableAsync(transaction, WriteRunSavepoint, transactionState, ct, async () =>
+                    {
+                        planned = await BulkBatch.BulkBatchPlanBuilder.TryBuildAsync(table, rows, ctx, checks);
+                        if (planned is null || checks.StoredRowRead)
+                            return null;
+                        var applied = await ApplyRunsAsync(
+                            ctx, executor, planned, MutationNotifier.RecordsHistory(ctx.Services, table), writeScope, new MutationSetContext
+                            {
+                                Table = table,
+                                Rows = Array.Empty<MutationSetRow>(),
+                                UserContext = ctx.UserContext,
+                                Connection = conn,
+                                Transaction = transaction,
+                                Model = ctx.Model,
+                                Dialect = ctx.ConnFactory.Dialect,
+                                ConnFactory = ctx.ConnFactory,
+                                TransactionState = transactionState,
+                                CancellationToken = ct,
+                            });
+                        return applied is not null && await TenantForeignKeyMutationTransformer.AcceptedReferencesHoldAsync(checks)
+                            ? applied
+                            : null;
+                    });
+                    if (whole is not null)
+                        return (whole.TotalAffected, OutcomesOf(planned!, whole));
+                    ctx.Services?.GetService<ILoggerFactory>()?.CreateLogger("BifrostQL.BulkBatch").LogDebug(
+                        "Bulk batch of {Rows} rows for {Table} left the fast path; its rows are written one by one", rows.Count, table.DbName);
+                    return null;
+                }
                 try
                 {
                     built = await BulkBatch.BulkBatchPlanBuilder.TryBuildAsync(table, rows, ctx, checks);
@@ -338,29 +374,6 @@ namespace BifrostQL.Core.Resolvers
                 // trigger, may write that row before this one applies.
                 if (built is null || checks.StoredRowRead)
                     return null;
-                var records = MutationNotifier.RecordsHistory(ctx.Services, table);
-                // Such a table is undone and written per row for a caller its write scope exempts too, so a
-                // refusal inside a host operation still names its action.
-                if (BulkBatch.BulkBatchPlanBuilder.AppliesRunByRun(table, ctx))
-                {
-                    var whole = await UndoableAsync(transaction, WriteRunSavepoint, transactionState, ct, async () =>
-                        await ApplyRunsAsync(ctx, executor, built, records, writeScope, new MutationSetContext
-                        {
-                            Table = table,
-                            Rows = Array.Empty<MutationSetRow>(),
-                            UserContext = ctx.UserContext,
-                            Connection = conn,
-                            Transaction = transaction,
-                            Model = ctx.Model,
-                            Dialect = ctx.ConnFactory.Dialect,
-                            ConnFactory = ctx.ConnFactory,
-                            TransactionState = transactionState,
-                            CancellationToken = ct,
-                        }) is { } applied && await TenantForeignKeyMutationTransformer.AcceptedReferencesHoldAsync(checks)
-                            ? applied
-                            : null);
-                    return whole is null ? null : (whole.TotalAffected, OutcomesOf(built, whole));
-                }
                 try
                 {
                     var result = await JoinBulkAsync(table, ctx, executor, built, conn, transaction);
@@ -771,9 +784,9 @@ namespace BifrostQL.Core.Resolvers
                 : Array.Empty<string>();
             var keys = new object?[written.Count];
             var images = new IReadOnlyDictionary<string, object?>[imageColumns.Count == 0 ? 0 : written.Count];
-            // A recorded or scoped run is written in document order, so a generated key and an insert trigger
+            // A run of such a table is written in document order, so a generated key and an insert trigger
             // answer as they do row by row: only neighbours share a statement there.
-            var keepsOrder = recordsHistory || Auth.WriteScope.AppliesTo(ctx.Table);
+            var keepsOrder = BulkBatch.BulkBatchPlanBuilder.AppliesRunByRun(ctx.TransformContext.Services, ctx.Table);
             var stretch = 0;
             var lastColumns = "";
             (string Columns, int Stretch) GroupOf(int i)

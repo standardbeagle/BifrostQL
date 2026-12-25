@@ -107,7 +107,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
             var seenKeys = new HashSet<string>(StringComparer.Ordinal);
             var seq = 0;
             // A recorded or write-scoped row, or one with a state machine, is read around its statement by its full primary key.
-            var readsRows = AppliesRunByRun(table, ctx);
+            var readsRows = AppliesRunByRun(ctx.Services, table);
             var requiredKey = readsRows
                 ? table.KeyColumns.Select(k => k.ColumnName).ToList()
                 : new List<string>();
@@ -161,11 +161,11 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                 }
                 if (staged is null)
                 {
-                    // The chain left nothing to write, but the row is still judged by its write scope,
-                    // which only the per-row path asks of a row outside the plan.
-                    if (transformContext.WriteRunScope?.Binds == true)
+                    // The chain left nothing to write, but the per-row path still answers for the row: it
+                    // judges a write scope, and refuses an update of a state-machine table.
+                    if (transformContext.WriteRunScope?.Binds == true || states is not null)
                     {
-                        logger?.LogDebug("Bulk batch fast path skipped for {Table}: a write-scoped row has nothing to write", table.DbName);
+                        logger?.LogDebug("Bulk batch fast path skipped for {Table}: a row that is judged by itself has nothing to write", table.DbName);
                         return null;
                     }
                     continue; // the per-row path skips these rows too (empty data, missing key)
@@ -276,8 +276,8 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
         /// Whether the batch's updates and deletes are applied one run at a time, with their rows read
         /// around each statement: the table has change history, a write scope or a state machine.
         /// </summary>
-        internal static bool AppliesRunByRun(IDbTable table, MutationPipelineContext ctx)
-            => MutationNotifier.RecordsHistory(ctx.Services, table)
+        internal static bool AppliesRunByRun(IServiceProvider? services, IDbTable table)
+            => MutationNotifier.RecordsHistory(services, table)
                || Auth.WriteScope.AppliesTo(table)
                || StateMachineConfigCollector.FromTable(table) is not null;
 
@@ -288,7 +288,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
         /// </summary>
         internal static bool PlansInTransaction(IDbTable table, MutationPipelineContext ctx)
             => ctx.Transformers.Any(t => t.RequiresWriteTransaction(table))
-               || AppliesRunByRun(table, ctx);
+               || AppliesRunByRun(ctx.Services, table);
 
         internal static bool IsEligible(
             IDbTable table,

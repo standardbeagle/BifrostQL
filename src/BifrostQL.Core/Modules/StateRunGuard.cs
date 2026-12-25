@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Globalization;
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
@@ -112,7 +113,11 @@ internal sealed class StateRunGuard
             return TransitionActors.ParseRecord(stored) is { } actors
                 ? TransitionActors.ParseRecord(written) is { } sent && actors.SequenceEqual(sent, StringComparer.Ordinal)
                 : stored is null && written is null;
-        return RowValues.Same(stored, written);
+        // An author column: the rule compares actors as text, so a uuid stored for the text written is the same one.
+        return RowValues.Same(stored, written)
+            || (Convert.ToString(stored, CultureInfo.InvariantCulture) is { Length: > 0 } author
+                && Convert.ToString(written, CultureInfo.InvariantCulture) is { Length: > 0 } actor
+                && StateMachineMutationTransformer.SameActor(author, actor));
     }
 
     private async Task<Dictionary<string, IReadOnlyDictionary<string, object?>>?> ReadAsync(

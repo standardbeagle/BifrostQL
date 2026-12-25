@@ -117,15 +117,17 @@ public sealed class BulkBatchPlanTests
     }
 
     [Fact]
-    public async Task StateMachineTable_FallsBack()
+    public async Task StateMachineTable_FallsBack_WithoutWriteRuns()
     {
         var ctx = BuildContext(BuildModel(t => t
             .WithMetadata(MetadataKeys.StateMachine.StateColumn, "Status")
             .WithMetadata(MetadataKeys.StateMachine.InitialState, "draft")
             .WithMetadata(MetadataKeys.StateMachine.States, "draft,done")
             .WithMetadata(MetadataKeys.StateMachine.Transitions, "draft->done")));
-        var built = await BuildAsync(ctx, Insert(("Status", "draft")));
-        built.Should().BeNull();
+
+        (await BuildAsync(ctx, Insert(("Status", "draft")))).Should().BeNull();
+        (await BuildAsync(ctx, Update(("OrderId", 1), ("LineNo", 1), ("Status", "done")))).Should().BeNull(
+            "this dialect cannot read and check a run around its statement");
     }
 
     private sealed class NoopBeforeCommitHook : IBeforeCommitMutationHook

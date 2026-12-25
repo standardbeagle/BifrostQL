@@ -174,8 +174,8 @@ public sealed class PostgresStateMachineWriteRunTests : IAsyncLifetime
             // Inserts share a statement with their neighbours of the same columns, in the batch's order.
             data.Add(table, 0, new[]
             {
-                "insert: { id: 2001, status: \"submitted\", note: \"a\" }", "insert: { id: 2002, status: \"submitted\", note: \"b\" }",
-                "insert: { id: 2003, note: \"c\" }", "insert: { id: 2004, status: \"submitted\", note: \"d\" }",
+                "insert: { id: 2001, status: \"open\", note: \"a\" }", "insert: { id: 2002, status: \"open\", note: \"b\" }",
+                "insert: { id: 2003, note: \"c\" }", "insert: { id: 2004, status: \"open\", note: \"d\" }",
             });
             // Refused: the state, the grant, the author, a recorded or unknown actor, a value the server records.
             data.Add(table, 0, new[] { Move(1, "approved"), Move(101, "approved") });
@@ -257,17 +257,18 @@ public sealed class PostgresStateMachineWriteRunTests : IAsyncLifetime
         (await _host!.CountAsync("SELECT count(*) FROM weeks WHERE status = 'approved'")).Should().Be(1, "only the seeded row is approved");
     }
 
-    /// <summary>The database refuses one key while the rows are read together: the operation still writes them one by one.</summary>
+    /// <summary>The database refuses one key while the rows are read together: the operation still answers as single writes do.</summary>
     [SkippableTheory]
     [InlineData("weeks")]
     [InlineData("scoped")]
-    public async Task An_operation_survives_a_key_the_shared_read_cannot_take(string table)
+    public async Task An_operation_names_a_key_the_shared_read_cannot_take(string table)
     {
         Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
 
-        PostgresGraphQlHost.AssertNoErrors(await AnnotateAsync(table, "99999999999"));
+        var answer = Answer(await AnnotateAsync(table, "99999999999"));
 
-        (await _host!.CountAsync($"SELECT count(*) FROM {table} WHERE id IN (1, 2) AND note = 'op'")).Should().Be(2);
+        answer.Should().Be(Answer(await AnnotateAsync(table + "_single", "99999999999")));
+        answer.Should().EndWith("| 2", "the refusal names the action");
     }
 
     [SkippableFact]
@@ -275,12 +276,14 @@ public sealed class PostgresStateMachineWriteRunTests : IAsyncLifetime
     {
         Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
 
-        PostgresGraphQlHost.AssertNoErrors(await AnnotateAsync("weeks", "3"));
-        Shared("weeks").Should().Be(1);
-
         PostgresGraphQlHost.FirstError(await AnnotateAsync("weeks", "101", "approved"))
             .GetProperty("extensions").GetProperty("actionIndex").GetInt32().Should().Be(2);
-        (await _host!.CountAsync("SELECT count(*) FROM weeks WHERE id IN (1, 2, 3) AND status = 'submitted'")).Should().Be(3);
+        (await _host!.CountAsync("SELECT count(*) FROM weeks WHERE id IN (1, 2, 3) AND status = 'submitted' AND version = 1")).Should().Be(3);
+        Shared("weeks").Should().Be(0);
+
+        PostgresGraphQlHost.AssertNoErrors(await AnnotateAsync("weeks", "3"));
+        Shared("weeks").Should().Be(1);
+        (await _host.CountAsync("SELECT count(*) FROM weeks WHERE note = 'op'")).Should().Be(3);
     }
 
     /// <summary>A threshold of 0 keeps the inserts of the table one by one as well.</summary>
@@ -288,14 +291,14 @@ public sealed class PostgresStateMachineWriteRunTests : IAsyncLifetime
     public async Task Inserts_share_a_statement_unless_the_threshold_is_zero()
     {
         Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
-        var actions = Enumerable.Range(2001, 5).Select(i => $"insert: {{ id: {i}, status: \"submitted\" }}").ToArray();
+        var actions = Enumerable.Range(2001, 5).Select(i => $"insert: {{ id: {i}, status: \"open\" }}").ToArray();
 
         PostgresGraphQlHost.AssertNoErrors(await BatchAsync("weeks", actions));
         PostgresGraphQlHost.AssertNoErrors(await BatchAsync("weeks_single", actions));
 
         _statements!.Count("INSERT INTO", "\"weeks\"").Should().Be(1);
         _statements.Count("INSERT INTO", "\"weeks_single\"").Should().Be(5);
-        (await _host!.CountAsync("SELECT count(*) FROM weeks WHERE id > 2000 AND submitted_by = '[\"mia\"]'")).Should().Be(5);
+        (await _host!.CountAsync("SELECT count(*) FROM weeks WHERE id > 2000 AND submitted_by = '[]'")).Should().Be(5);
     }
 
     /// <summary>Writes a note, and a state when one is given, on rows 1 and 2 and on a third.</summary>
@@ -312,7 +315,7 @@ public sealed class PostgresStateMachineWriteRunTests : IAsyncLifetime
             {
                 Updated = new[] { 1L, 2L, third }.Select(id =>
                 {
-                    var row = new Dictionary<string, object?> { ["id"] = id, ["note"] = "op" };
+                    var row = new Dictionary<string, object?> { ["id"] = id, ["note"] = "op", ["version"] = 1 };
                     if (context.GetArgument<string>("status") is { } status)
                         row["status"] = status;
                     return (IReadOnlyDictionary<string, object?>)row;

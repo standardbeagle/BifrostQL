@@ -178,7 +178,11 @@ public abstract class OperationIdBulkBatchTestBase : IAsyncLifetime
               { update: { id: 4, label: "d3", version: {{version}} } }]) }
             """);
 
-        PostgresGraphQlHost.FirstError(refused).GetProperty("extensions").GetProperty("actionIndex").GetInt32().Should().Be(1);
+        var extensions = PostgresGraphQlHost.FirstError(refused).GetProperty("extensions");
+        extensions.GetProperty("actionIndex").GetInt32().Should().Be(1);
+        // One above the highest int is refused as a value before any version is compared.
+        if (version != int.MaxValue)
+            extensions.GetProperty("code").GetString().Should().Be("CONFLICT", refused.RootElement.GetRawText());
         (await StateAsync()).Should().Be("1=a/1,2=b/1,3=c/1,4=d/2");
     }
 

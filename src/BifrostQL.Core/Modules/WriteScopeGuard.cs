@@ -293,7 +293,6 @@ internal static class WriteScopeGuard
         private IDbTable? _table;
         private IReadOnlyList<ResolvedWriteScopeTerm> _terms = Array.Empty<ResolvedWriteScopeTerm>();
         private IReadOnlyList<IReadOnlyList<object>> _values = Array.Empty<IReadOnlyList<object>>();
-        private TableFilter? _priorScope;
         private MutationTransformContext? _context;
 
         /// <summary>
@@ -305,20 +304,23 @@ internal static class WriteScopeGuard
         /// <summary>Whether the scope binds the caller: false when no row of the batch was put under it.</summary>
         public bool Binds => _context is not null;
 
+        /// <summary>The scope every earlier transformer put on the row accepted last.</summary>
+        public TableFilter? PriorScope { get; private set; }
+
         /// <summary>
         /// The condition the shared statement carries for one row. It reads a new scoped value from the
         /// staged row, so rows that set the same columns share one condition.
         /// </summary>
         /// <param name="priorScope">
-        /// The scope every earlier transformer put on the write. The rows of a plan share it: the planner
-        /// refuses rows whose filters differ.
+        /// The scope every earlier transformer put on the write. The rows of a run share it: the planner
+        /// starts a new run where the filter changes, and hands each run its own (<see cref="BeginAsync"/>).
         /// </param>
         internal TableFilter Accept(
             IDbTable table, IReadOnlyList<ResolvedWriteScopeTerm> terms, IReadOnlyList<IReadOnlyList<object>> values,
             MutationType mutationType, IReadOnlyDictionary<string, object?> data, TableFilter? priorScope,
             MutationTransformContext context)
         {
-            (_table, _terms, _values, _priorScope, _context) = (table, terms, values, priorScope, context);
+            (_table, _terms, _values, PriorScope, _context) = (table, terms, values, priorScope, context);
             var keys = table.KeyColumns.Select(k => k.ColumnName).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var set = mutationType == MutationType.Update
                 ? data.Keys.Where(c => !keys.Contains(c)).ToList()
@@ -342,8 +344,10 @@ internal static class WriteScopeGuard
         /// </summary>
         /// <param name="setColumns">The columns the run sets; empty for a delete.</param>
         /// <param name="rows">Each row's full primary key, and the values it sets.</param>
+        /// <param name="priorScope">The scope every earlier transformer put on the run's rows.</param>
         public async ValueTask<RunCheck?> BeginAsync(
-            bool isDelete, IReadOnlyList<string> setColumns, IReadOnlyList<IReadOnlyDictionary<string, object?>> rows)
+            bool isDelete, IReadOnlyList<string> setColumns, IReadOnlyList<IReadOnlyDictionary<string, object?>> rows,
+            TableFilter? priorScope)
         {
             var (table, context) = (_table!, _context!);
             if (rows.Count > 1 && MayWriteItsOwnMemberships(table, setColumns))
@@ -356,7 +360,7 @@ internal static class WriteScopeGuard
             var stored = await MutationCommandExecutor.LoadRowsByKeys(
                 context.Connection!, context.Transaction, dialect, table, keyColumns,
                 keyColumns.Select(k => k.ColumnName).Union(scoped, StringComparer.OrdinalIgnoreCase).ToList(),
-                rows, limit, context.CancellationToken, (dialect.UpdateLockTableHint, dialect.UpdateLockClause), _priorScope);
+                rows, limit, context.CancellationToken, (dialect.UpdateLockTableHint, dialect.UpdateLockClause), priorScope);
             // A row an earlier transformer hides from the caller is not read, nor waited for.
             if (stored.Count != rows.Count)
                 return null;

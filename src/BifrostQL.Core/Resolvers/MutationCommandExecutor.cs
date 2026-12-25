@@ -416,7 +416,7 @@ namespace BifrostQL.Core.Resolvers
         /// </summary>
         public static async Task<IReadOnlyDictionary<string, object?>?> LoadCurrentStateMachineRow(
             DbConnection conn,
-            DbTransaction transaction,
+            DbTransaction? transaction,
             ISqlDialect dialect,
             IDbTable table,
             Dictionary<string, object?> keyData,

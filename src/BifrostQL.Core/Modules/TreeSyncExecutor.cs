@@ -1,4 +1,5 @@
 using System.Data.Common;
+using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
@@ -94,7 +95,7 @@ public sealed class TreeSyncExecutor
         var run = await RunInTreeTransactionAsync(connFactory, conn => RunOperationsAsync(
             operations, conn, transaction: null, MutationObserverContext.NewMutationState(),
             connFactory, transformers, model, userContext, services, recordsOperationId: false, cancellationToken),
-            cancellationToken);
+            services, userContext, cancellationToken);
         return (run.RootId, run.RootWrite);
     }
 
@@ -146,11 +147,11 @@ public sealed class TreeSyncExecutor
             GuardNotHistoryTargets(operations, model);
             GuardTreeSize(operations, table);
             if (operations.Count == 0)
-                return new TreeRun(null, null, null);
+                return new TreeRun(null, null, null, Array.Empty<StateTransitionInfo>());
             return await RunOperationsAsync(
                 operations, conn, transaction: null, MutationObserverContext.NewMutationState(),
                 connFactory, transformers, model, userContext, services, recordsOperationId: false, cancellationToken);
-        }, cancellationToken), cancellationToken);
+        }, services, userContext, cancellationToken), cancellationToken);
         return (run.RootId, run.RootWrite);
     }
 
@@ -194,7 +195,8 @@ public sealed class TreeSyncExecutor
     // Opens a connection and runs body inside the tree's SQL-level transaction: commit on
     // success, rollback on any failure.
     private async Task<TreeRun> RunInTreeTransactionAsync(
-        IDbConnFactory connFactory, Func<DbConnection, Task<TreeRun>> body, CancellationToken cancellationToken)
+        IDbConnFactory connFactory, Func<DbConnection, Task<TreeRun>> body,
+        IServiceProvider? services, IDictionary<string, object?>? userContext, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -219,6 +221,11 @@ public sealed class TreeSyncExecutor
                 throw;
             throw BifrostExecutionError.FromDatabaseException(ex);
         }
+
+        // Before the approval answer: the transitions of an ungated node committed with the
+        // pending row, and their observers write the audit trail.
+        foreach (var transition in run.Transitions)
+            await MutationNotifier.NotifyStateTransitionAsync(services, transition, userContext ?? new Dictionary<string, object?>());
 
         // Thrown AFTER the commit (outside the try, so it is not wrapped as a database error)
         // so the enqueued pending row(s) survive; never reported as success-as-applied.
@@ -256,13 +263,17 @@ public sealed class TreeSyncExecutor
                 operations, conn, transaction, scope.TransactionState,
                 connFactory, transformers, model, userContext, services, recordsOperationId: true, cancellationToken);
         });
+        foreach (var transition in run.Transitions)
+            scope.AfterCommit(async () => await MutationNotifier.NotifyStateTransitionAsync(services, transition, userContext));
         return (run.RootId, run.RootWrite);
     }
 
     // RootWrite: the root (depth 0) node's verb and affected rows when it wrote any; null when
     // the tree left the root alone.
+    // Transitions: the state transitions its updates made, in write order.
     private readonly record struct TreeRun(
-        object? RootId, string? PendingApproval, (MutationType Type, int AffectedRows)? RootWrite);
+        object? RootId, string? PendingApproval, (MutationType Type, int AffectedRows)? RootWrite,
+        IReadOnlyList<StateTransitionInfo> Transitions);
 
     /// <summary>
     /// History targets take no client writes on ANY seam — a nested sync could otherwise smuggle
@@ -337,6 +348,7 @@ public sealed class TreeSyncExecutor
         object? rootId = null;
         string? pendingApproval = null;
         (MutationType Type, int AffectedRows)? rootWrite = null;
+        var transitions = new List<StateTransitionInfo>();
 
         // One level at a time: a run of operations with the same verb, depth and table. Inserts
         // are ordered by depth, so every parent of a level was written by an earlier level.
@@ -410,7 +422,7 @@ public sealed class TreeSyncExecutor
                 });
         }
 
-        return new TreeRun(rootId, pendingApproval, rootWrite);
+        return new TreeRun(rootId, pendingApproval, rootWrite, transitions);
 
         // Links the node to its parents, runs its transformer chain and its before-commit hooks,
         // and reports an approval divert; writes nothing.
@@ -458,6 +470,10 @@ public sealed class TreeSyncExecutor
                     MutationState = nodeState,
                     CancellationToken = cancellationToken,
                 };
+                // The state-machine check judges the stored state, read as a single-row update reads it.
+                if (mutationType == MutationType.Update && FullKeyOf(op.Table, op.Data) is { } key)
+                    ctx = ctx.With(currentRow: await MutationCommandExecutor.LoadCurrentStateMachineRow(
+                        conn, transaction, _dialect, op.Table, key, transformers, ctx, cancellationToken));
                 var result = await transformers.TransformAsync(op.Table, mutationType, data, ctx);
                 result.ThrowIfDenied();
                 transformResult = result;
@@ -609,6 +625,8 @@ public sealed class TreeSyncExecutor
                 return;
             if (node.Op.Depth == 0)
                 rootWrite = (MapMutationType(node.Op.OperationType), affectedRows);
+            if (node.TransformResult?.StateTransition is { } transition)
+                transitions.Add(transition);
             setRows.Add(new MutationSetRow(
                 node.MutationType, node.Data,
                 node.MutationType == MutationType.Insert ? opResult : MutationCommandExecutor.KeyOf(node.Op.Table, node.Data),
@@ -628,6 +646,20 @@ public sealed class TreeSyncExecutor
         MutationObserverContext? HookContext,
         string? DivertMessage,
         MutationTransformResult? TransformResult);
+
+    // The row's full primary key, database-named; null when the data does not hold all of it.
+    private static Dictionary<string, object?>? FullKeyOf(IDbTable table, IReadOnlyDictionary<string, object?> data)
+    {
+        var supplied = data.ToDictionary(d => ToDbColumnName(table, d.Key), d => d.Value, StringComparer.OrdinalIgnoreCase);
+        var key = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var column in table.KeyColumns)
+        {
+            if (!supplied.TryGetValue(column.ColumnName, out var value) || value is null)
+                return null;
+            key[column.ColumnName] = value;
+        }
+        return key.Count == 0 ? null : key;
+    }
 
     private static MutationType MapMutationType(TreeSyncOperationType type) => type switch
     {

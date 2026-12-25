@@ -249,6 +249,9 @@ public sealed class OperationDeltaTests : IAsyncLifetime
 
         public bool RequiresWriteTransaction(IDbTable table) => table.DbName == "items";
 
+        // It judges a row by the caller and the row alone, so the rows may share their INSERT.
+        public bool ChecksBatchBeforeWriting(IDbTable table) => true;
+
         public bool AppliesTo(IDbTable table, MutationType mutationType, MutationTransformContext context)
             => mutationType == MutationType.Insert && table.DbName == "items";
 

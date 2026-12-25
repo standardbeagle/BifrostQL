@@ -34,6 +34,7 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
         CREATE TABLE badges (person_id TEXT COLLATE any_case, n INT, note TEXT, PRIMARY KEY (person_id, n));
         CREATE TABLE boards (id UUID PRIMARY KEY, note TEXT);
         CREATE TABLE board_members (board_id UUID, person_id TEXT, PRIMARY KEY (board_id, person_id));
+        CREATE TABLE versioned (id INT PRIMARY KEY, project_id INT NOT NULL, note TEXT, version INT NOT NULL);
         CREATE TABLE crews (id INT PRIMARY KEY, region BYTEA NOT NULL, person_id TEXT NOT NULL, manages BOOLEAN NOT NULL);
         CREATE TABLE teams (id INT PRIMARY KEY, region_id INT NOT NULL, note TEXT, UNIQUE (id, region_id));
         CREATE TABLE team_members (
@@ -78,6 +79,7 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
         INSERT INTO badges VALUES ('mia', 1, 'n'), ('mia', 2, 'n');
         INSERT INTO boards SELECT ('00000000-0000-0000-0000-00000000000' || i)::uuid, 'n' FROM generate_series(1, 2) i;
         INSERT INTO board_members SELECT id, 'mia' FROM boards;
+        INSERT INTO versioned VALUES (1, 1, 'n', 1), (2, 1, 'n', 1), (3, 1, 'n', 2), (4, 1, 'n', 2);
         INSERT INTO crews VALUES (1, '\x0a', 'zoe', false), (2, '\x0b', 'mia', true), (3, '\x0b', 'zoe', false), (4, '\x0a', 'mia', true);
         INSERT INTO teams VALUES (1, 1, 'n'), (2, 2, 'n'), (3, 1, 'n');
         INSERT INTO team_members VALUES ('mia', 1, 1), ('mia', 2, 2);
@@ -103,6 +105,7 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
         $"public.stamped {{ bulk-batch-threshold: 2; policy-write-scope: {OnManagedProjects} }}",
         "public.stamped.created_at { populate: created-on }",
         "public.boards { bulk-batch-threshold: 2; policy-write-scope: id in public.board_members(board_id: person_id = {user_id}) }",
+        $"public.versioned {{ bulk-batch-threshold: 2; concurrency-token: version; policy-write-scope: {OnManagedProjects} }}",
         "public.crews { bulk-batch-threshold: 2; policy-write-scope: region in public.crews(region: person_id = {user_id}, manages) }",
         "public.teams { bulk-batch-threshold: 2; policy-write-scope: region_id in public.team_members(region_id: person_id = {user_id}) }",
         "public.nodes { bulk-batch-threshold: 2; policy-write-scope: parent_code in public.node_members(code: person_id = {user_id}) }",
@@ -252,6 +255,76 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
     [InlineData("plain", 0, "update: { id: 901, project_id: 1 }", "update: { id: 2, project_id: 1 }")]
     public async Task A_row_that_moves_is_judged_where_it_was_and_where_it_goes(string table, int index, params string[] actions)
         => await AssertRefusedAsync(index, table, actions);
+
+    /// <summary>Each stretch of updates and deletes takes the shared statements in its turn, between the inserts.</summary>
+    [SkippableTheory]
+    [InlineData("entries", ", account_id: \"acct-a\", person_id: \"zoe\"")]
+    [InlineData("plain", "")]
+    public async Task A_batch_with_inserts_shares_the_statements_of_each_stretch(string table, string owner)
+    {
+        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+
+        await AssertAffectedAsync(8, table,
+            "update: { id: 1, note: \"x\" }", "update: { id: 2, note: \"y\" }",
+            $"insert: {{ id: 2001, project_id: 1, note: \"new\"{owner} }}",
+            "update: { id: 2001, note: \"seen\" }", "update: { id: 3, note: \"z\" }", "delete: { id: 4 }", "delete: { id: 5 }",
+            $"insert: {{ id: 2002, project_id: 1, note: \"new\"{owner} }}");
+
+        AssertShared(table, updates: 2, deletes: 1);
+        (await _host!.CountAsync($"SELECT count(*) FROM {table} WHERE id = 2001 AND note = 'seen'")).Should().Be(1);
+    }
+
+    /// <summary>The refusal undoes the inserts and the stretches before it, and names the action by its place in the batch.</summary>
+    [SkippableTheory]
+    [InlineData("update: { id: 902, note: \"y\" }")]
+    [InlineData("update: { id: 5, project_id: 9 }")]
+    [InlineData("delete: { id: 902 }")]
+    public async Task A_refused_row_after_an_insert_is_named_and_nothing_is_kept(string refused)
+        => await AssertRefusedAsync(4, "entries",
+            "update: { id: 1, note: \"x\" }", "update: { id: 2, note: \"y\" }",
+            "insert: { id: 2001, project_id: 1, account_id: \"acct-a\", person_id: \"zoe\" }",
+            "update: { id: 3, note: \"z\" }", refused);
+
+    [SkippableFact]
+    public async Task Rows_that_move_and_rows_that_stay_each_share_a_statement()
+    {
+        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+
+        await AssertAffectedAsync(6, "plain",
+            "update: { id: 1, project_id: 1 }", "update: { id: 2, project_id: 2 }",
+            "update: { id: 3, note: \"x\" }", "update: { id: 4, note: \"y\" }", "delete: { id: 5 }", "delete: { id: 6 }");
+
+        AssertShared("plain", updates: 2, deletes: 1);
+    }
+
+    /// <summary>A row's version is part of its filter, so each version is a run with its own.</summary>
+    [SkippableFact]
+    public async Task Rows_of_different_versions_share_a_statement_per_version()
+    {
+        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+
+        await AssertAffectedAsync(4, "versioned",
+            "update: { id: 1, note: \"a\", version: 1 }", "update: { id: 2, note: \"b\", version: 1 }",
+            "update: { id: 3, note: \"c\", version: 2 }", "update: { id: 4, note: \"d\", version: 2 }");
+
+        AssertShared("versioned", updates: 2);
+        (await _host!.CountAsync("SELECT count(*) FROM versioned WHERE note <> 'n' AND version = CASE WHEN id < 3 THEN 2 ELSE 3 END")).Should().Be(4);
+    }
+
+    [SkippableFact]
+    public async Task A_stale_version_in_a_later_run_is_a_conflict_and_nothing_is_kept()
+    {
+        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        var before = await StateAsync("versioned");
+
+        var extensions = PostgresGraphQlHost.FirstError(await BatchAs(null, "versioned",
+            "update: { id: 1, note: \"a\", version: 1 }", "update: { id: 2, note: \"b\", version: 1 }",
+            "update: { id: 3, note: \"c\", version: 2 }", "update: { id: 4, note: \"d\", version: 1 }")).GetProperty("extensions");
+
+        extensions.GetProperty("code").GetString().Should().Be("CONFLICT");
+        extensions.GetProperty("actionIndex").GetInt32().Should().Be(3);
+        (await StateAsync("versioned")).Should().Equal(before);
+    }
 
     /// <summary>A key that matches nothing the caller can see is no refusal, on either path.</summary>
     [SkippableTheory]

@@ -218,7 +218,7 @@ namespace BifrostQL.Core.Resolvers
             {
                 var dialect = ctx.ConnFactory.Dialect;
                 if (planInTransaction
-                    && await TryRunSetBasedAsync(conn, transaction, bulkExecutor!, transactionState) is { } setBased)
+                    && await TryRunSetBasedAsync(conn, transaction, bulkExecutor!, transactionState, actions) is { } setBased)
                 {
                     bulkTotalInTransaction = setBased.Total;
                     outcomes.AddRange(setBased.Outcomes);
@@ -247,8 +247,35 @@ namespace BifrostQL.Core.Resolvers
                     // a write scope per row.
                     && (!recordsHistory || dialect.StoredRowVersionExpression is not null)
                     && (!(recordsHistory || isWriteScoped) || BulkBatch.BulkBatchPlanBuilder.GetBulkThreshold(table) > 0);
+                // The per-row loop writes the inserts of these tables, so a batch with inserts takes the
+                // fast path one stretch of updates and deletes at a time, each planned in its turn. A batch
+                // of updates and deletes alone had its attempt above, and its rows go one by one here.
+                var stretchesShareStatements = planInTransaction && (recordsHistory || isWriteScoped)
+                    && actions.Any(a => a.Action is not (MutationAction.Update or MutationAction.Delete));
+                var stretchesLeft = BulkBatch.BulkBatchPlanBuilder.MaxStretches;
                 for (var i = 0; i < actions.Count;)
                 {
+                    if (stretchesShareStatements)
+                    {
+                        var stretch = actions.Skip(i).TakeWhile(a => a.Action is MutationAction.Update or MutationAction.Delete).ToList();
+                        if (stretch.Count > 0)
+                        {
+                            var isLongEnough = stretch.Count >= BulkBatch.BulkBatchPlanBuilder.GetBulkThreshold(table);
+                            if (isLongEnough && stretchesLeft-- > 0
+                                && await TryRunSetBasedAsync(conn, transaction, bulkExecutor!, transactionState, stretch) is { } shared)
+                                outcomes.AddRange(shared.Outcomes);
+                            else
+                            {
+                                foreach (var action in stretch)
+                                {
+                                    if (await AtAction(action.Index, () => ExecuteAction(WithFreshMutationState(execContext), action)) is { } outcome)
+                                        outcomes.Add(outcome);
+                                }
+                            }
+                            i += stretch.Count;
+                            continue;
+                        }
+                    }
                     var run = 1;
                     while (insertsShareAStatement && actions[i].Action == MutationAction.Insert
                         && i + run < actions.Count && actions[i + run].Action == MutationAction.Insert)
@@ -275,8 +302,8 @@ namespace BifrostQL.Core.Resolvers
                 await MutationNotifier.RunSetAwareInTransactionHooksAsync(ctx.Services, SetContext(execContext, execContext.SetRows));
             }
 
-            // The fast path for a table whose transformers read through the write's transaction:
-            // every row's chain runs first, on the transaction and before anything is written, then
+            // The fast path for a table whose transformers read through the write's transaction, for the
+            // whole batch or for a stretch of it whose turn has come: every row's chain runs first, on the transaction and before anything is written, then
             // the rows are applied set-based on it. Null leaves the transaction clean for the
             // per-row loop: an ineligible batch, a staging failure (rolled back to its savepoint),
             // a row judged by what the table stores, or a row the chain refused, which the per-row
@@ -284,7 +311,7 @@ namespace BifrostQL.Core.Resolvers
             // and names.
             async Task<(int Total, List<BatchActionOutcome> Outcomes)?> TryRunSetBasedAsync(
                 DbConnection conn, DbTransaction transaction, BulkBatch.IBulkBatchExecutor executor,
-                IDictionary<string, object?> transactionState)
+                IDictionary<string, object?> transactionState, IReadOnlyList<BatchAction> rows)
             {
                 BulkBatch.BulkBatchPlanBuilder.BuiltBulkBatch? built;
                 var writeScope = new WriteScopeGuard.WriteRunScope();
@@ -292,7 +319,7 @@ namespace BifrostQL.Core.Resolvers
                     .WithVerifiedReferences().WithWriteRunScope(writeScope);
                 try
                 {
-                    built = await BulkBatch.BulkBatchPlanBuilder.TryBuildAsync(table, actions, ctx, checks);
+                    built = await BulkBatch.BulkBatchPlanBuilder.TryBuildAsync(table, rows, ctx, checks);
                 }
                 catch (BifrostExecutionError ex) when (!CausedByDatabase(ex))
                 {
@@ -504,7 +531,7 @@ namespace BifrostQL.Core.Resolvers
                 var operation = group.Op == BulkBatch.BulkOpCode.Delete ? MutationType.Delete : MutationType.Update;
                 var keys = rows.Select(r => r.Values).ToList();
                 var scoped = scope.Binds
-                    ? await scope.BeginAsync(operation == MutationType.Delete, group.SetColumns, keys)
+                    ? await scope.BeginAsync(operation == MutationType.Delete, group.SetColumns, keys, built.PriorScopes[group.Id])
                     : null;
                 if (scope.Binds && scoped is null)
                     return null;

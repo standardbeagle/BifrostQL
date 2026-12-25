@@ -67,7 +67,7 @@ The fast path engages when all of these hold; anything else falls back to the pe
 - no upsert actions (the upsert existence probe is per-row by design),
 - no empty-column inserts (a default-values insert `insert: {}` has no columns to stage),
 - the table has no state machine,
-- every row's transformer filter (tenant scope, policy row scope, soft-delete guard) renders identically — true for normal tenant/policy filters; per-row-varying filters (e.g. optimistic-concurrency tokens at *different* versions in one batch) fall back,
+- every row's transformer filter (tenant scope, policy row scope, soft-delete guard) renders identically — true for normal tenant/policy filters; per-row-varying filters (e.g. optimistic-concurrency tokens at *different* versions in one batch) fall back. On a table with change history or a write scope a new filter starts a new run instead,
 - the document has at most 8 runs (see [How the fast path keeps document order](#how-the-fast-path-keeps-document-order)).
 
 ### With an operation id
@@ -151,7 +151,7 @@ One difference from single writes cannot be seen. A trigger runs after the whole
 
 The rows go one by one from the start when:
 
-- the batch also has an insert or an upsert;
+- they stand in a stretch of updates and deletes, between inserts or upserts, of fewer than `bulk-batch-threshold` actions;
 - an action does not name the full primary key;
 - the table names its own `history-writer`;
 - the write is an erasure purge, which replaces a row's trail.
@@ -174,6 +174,10 @@ Set `bulk-batch-threshold: 0` on a table with such triggers: its rows are then w
 
 The conditions listed under [change history](#with-change-history) apply here too.
 
+### Batches that mix inserts with updates and deletes
+
+On PostgreSQL, a batch on a table with change history or a write scope is written in document order, one stretch at a time. A stretch of adjacent inserts shares its statements as described under [change history](#with-change-history) and [write scope](#with-a-write-scope). A stretch of adjacent updates and deletes counts as a batch of its own: from `bulk-batch-threshold` actions on, and with at most 8 runs, it takes the fast path when its turn comes, so it sees what the stretches before it wrote. At most 8 stretches of a batch take the fast path, because each run stages its rows in temporary tables whose locks PostgreSQL holds until the batch commits; later ones go row by row. Upserts are written one by one and end a stretch. If one stretch has to go row by row, the others keep their shared statements; if an action is refused, the whole batch is rolled back. Send the updates and deletes next to each other if the batch has a choice.
+
 ### Updates and deletes with a write scope
 
 On PostgreSQL, a batch of updates and deletes on a table with [`policy-write-scope`](/BifrostQL/guides/authorization/) takes the set-based fast path, under [its rules](#when-the-fast-path-runs), with or without change history. For each run, BifrostQL reads and locks the rows once and checks that every row is in scope as stored and, for an update, as the update leaves it. The run is then written by one statement that carries the same condition, and checked again: the scope must still admit what the rows held, and every updated row must be stored in scope with the scoped values it was given.
@@ -190,7 +194,7 @@ The batch is rolled back to a savepoint and its rows are written and judged one 
 
 What two checks cannot see is the same as for [inserts](#with-a-write-scope), and what a delete's trigger or cascade hides is the same as [with change history](#updates-and-deletes-with-change-history). Set `bulk-batch-threshold: 0` on a table with such triggers, and on one whose deletes give a membership back through `ON DELETE SET DEFAULT`.
 
-The rows go one by one from the start when the batch also has an insert or an upsert, when some of its rows set a column the scope reads and others do not (send those as two batches), when an action does not name the full primary key, when a row has nothing left to write once the server's own columns are taken out, or when the table has `policy-self-deny` or `policy-write-when`.
+The rows go one by one from the start when they stand in a stretch, between inserts or upserts, of fewer than `bulk-batch-threshold` actions, when an action does not name the full primary key, when a row has nothing left to write once the server's own columns are taken out, or when the table has `policy-self-deny` or `policy-write-when`.
 
 ## Streaming staging loads
 

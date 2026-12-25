@@ -19,7 +19,8 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
     /// table, so applicability is the question, never registration), upserts (per-row existence probe), state machines (per-row current-row
     /// load), a transformer whose reads must see the rows written before it in the batch
     /// (<see cref="IMutationTransformer.RequiresWriteTransaction"/> without
-    /// <see cref="IMutationTransformer.ChecksBatchBeforeWriting"/>), heterogeneous transformer filters — returns null so the caller keeps the
+    /// <see cref="IMutationTransformer.ChecksBatchBeforeWriting"/>), heterogeneous transformer filters
+    /// on a table whose runs share one plan — returns null so the caller keeps the
     /// per-row pipeline: falling back is normal operation, never an error.
     /// </summary>
     internal static class BulkBatchPlanBuilder
@@ -27,10 +28,21 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
         internal const int DefaultBulkThreshold = 50;
         internal const int MaxOpGroups = 8;
 
+        /// <summary>
+        /// The most stretches of updates and deletes a batch with inserts applies set-based. Each run stages
+        /// its rows in tables of its own, whose locks PostgreSQL holds until the transaction ends.
+        /// </summary>
+        internal const int MaxStretches = 8;
+
         /// <summary>The observer-facing shadow of one staged action, indexed by staging seq.</summary>
         internal sealed record PendingOutcome(int Seq, MutationType MutationType, IDictionary<string, object?> Data);
 
-        internal sealed record BuiltBulkBatch(BulkBatchPlan Plan, IReadOnlyList<PendingOutcome> Outcomes);
+        /// <param name="PriorScopes">
+        /// By group id, the scope every transformer before the write scope put on the group's rows; null
+        /// where there is none, or no write scope that reads them.
+        /// </param>
+        internal sealed record BuiltBulkBatch(
+            BulkBatchPlan Plan, IReadOnlyList<PendingOutcome> Outcomes, IReadOnlyList<TableFilter?> PriorScopes);
 
         /// <summary>
         /// The table's bulk fast-path threshold (<see cref="MetadataKeys.Batch.BulkThreshold"/>,
@@ -77,10 +89,12 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
             // apply in group order, so a row can only ever share a statement with its neighbours
             // and the batch applies in document order, as the per-row path does.
             var groups = new List<BulkOpGroup>();
+            var priorScopes = new List<TableFilter?>();
             string? runSignature = null;
             // Rendered transformer filters all carry the same @p0.. parameter names, so every
             // statement of the batch must share ONE rendered filter (or none): the first
-            // non-empty rendering is canonical and any later mismatch aborts the fast path.
+            // non-empty rendering is canonical and any later mismatch aborts the fast path. A recorded or
+            // write-scoped table's runs are applied one plan at a time, so there a new filter starts a new run.
             (string WhereSuffix, IReadOnlyList<SqlParameterInfo> Parameters)? canonicalFilter = null;
             // One target row addressed twice (a grid edit touching the same row again, an
             // update+delete pair) is ORDER-DEPENDENT: the per-row path applies actions in
@@ -158,7 +172,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                     }
                 }
 
-                if (filter.WhereSuffix.Length > 0)
+                if (filter.WhereSuffix.Length > 0 && !readsRows)
                 {
                     if (canonicalFilter is null)
                         canonicalFilter = filter;
@@ -170,7 +184,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                 }
 
                 var signature = $"{op}|{string.Join(",", setColumns)}|{string.Join(",", keyColumns)}|{filter.WhereSuffix}";
-                if (signature != runSignature)
+                if (signature != runSignature || !FiltersMatch((groups[^1].FilterSql, groups[^1].FilterParameters), filter))
                 {
                     if (groups.Count == MaxOpGroups)
                     {
@@ -178,6 +192,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                         return null;
                     }
                     groups.Add(new BulkOpGroup(op, groups.Count, setColumns, keyColumns, filter.WhereSuffix, filter.Parameters));
+                    priorScopes.Add(transformContext.WriteRunScope?.PriorScope);
                     runSignature = signature;
                 }
 
@@ -201,7 +216,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                     .Select(c => table.ColumnLookup.TryGetValue(c, out var column) ? column.ParameterDataType : null)
                     .ToList(),
             };
-            return new BuiltBulkBatch(plan, outcomes);
+            return new BuiltBulkBatch(plan, outcomes, priorScopes);
         }
 
         /// <summary>
@@ -255,7 +270,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
             var recorded = MutationNotifier.RecordsHistory(ctx.Services, table);
             if (recorded && actions.Any(a => a.Action == MutationAction.Insert))
             {
-                reason = "the change-history hooks record the batch's inserts in the per-row loop";
+                reason = "the change-history hooks record inserts in the per-row loop";
                 return false;
             }
             if (recorded && !Modules.History.HistoryMutationHook.TakesWriteRuns(ctx.Model, table, ctx.ConnFactory.Dialect, ctx.UserContext))

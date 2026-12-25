@@ -368,7 +368,7 @@ policy-bearing, and a policy with no listed actions denies every non-admin actio
 
 `policy-write-when` states what a stored row must look like for an update or a delete to
 touch it. Use it for rows that close: a protected type, a locked time entry, a billed line.
-Available from the next release; v0.4.55 and earlier do not know the key.
+Available from v0.4.56; v0.4.55 and earlier do not know the key.
 
 ```text
 public.invoice_item_types {
@@ -417,7 +417,7 @@ write with their own generic failure.
 ## Require a live parent row
 
 `fk-requires` on a foreign key's column states what the referenced row must look like before a
-write may point at it, such as "time goes only on a live task". Available from the next release;
+write may point at it, such as "time goes only on a live task". Available from v0.4.56;
 v0.4.55 and earlier do not know the key.
 
 ```text
@@ -447,6 +447,9 @@ A refused write answers the declared code, and a `_batch`, `save` or `sync` roll
   "A referenced row is not available.", so the code never confirms that such a row exists. Where
   the parent table has no `tenant-filter`, a missing parent fails the condition.
 - A `NULL` foreign key references nothing and passes. The admin role does not bypass the rule.
+- **Known limit:** on PostgreSQL, inserts that follow each other in a `_batch`, or inserts into one
+  table at the same level of a nested `save`, are all judged before the first of them is written.
+  If a trigger on an earlier row closes the parent, the later rows of that run are still written.
 - Model load refuses the key on a column that is not in exactly one database foreign key, a
   condition the parent table cannot answer, and a missing code.
 
@@ -889,7 +892,7 @@ main.orders { transitions: draft->submitted|submitted->approved[manager] }
 A transition with no bracket is open to any caller who passes the table's policy. The
 bracketed grant on `submitted->approved` restricts that edge to callers holding `manager`, as a
 role or as a permission your grant resolver adds, and to admins. (Permissions count here from
-the next release; v0.4.55 and earlier read the roles alone.)
+v0.4.56; v0.4.55 and earlier read the roles alone.)
 See [Metadata-Defined State Machines](/BifrostQL/guides/state-machines/) for the full
 transition syntax.
 

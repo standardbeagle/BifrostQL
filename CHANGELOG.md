@@ -14,6 +14,7 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
+| v0.4.56 | 2026-12-24 | pending |
 | v0.4.55 | 2026-12-16 | 0.4.1050 |
 | v0.4.54 | 2026-12-16 | 0.4.1042 |
 | v0.4.53 | 2026-12-16 | 0.4.1037 |
@@ -64,12 +65,16 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
-On `main` after v0.4.55; not yet on NuGet.
+On `main` after v0.4.56; not yet on NuGet.
+
+## 0.4.56 — 2026-12-24 (authorization on writes, refusal codes, atomic workflows)
+
+Tag `v0.4.56` · NuGet pending.
 
 ### Added
 
 - **`policy-write-when` closes a stored row to updates and deletes, with a code your app declares.** `invoice_item_types { policy-write-when: is_protected = false; policy-write-when-code: protected_item_type; policy-write-when-actions: update,delete }` refuses a write whose stored row fails the condition with `extensions.code` `protected_item_type`. The row is judged under the update lock in the write's transaction, on single-row writes, upserts, `_batch`, `save`, `sync`, server operations and the protocol adapters; one refused row rolls the whole batch or save back. Nobody bypasses it, the admin role included. A row the caller cannot reach answers as before, `_can` reports the rule, and `updateWhere` is refused on such a table. Tables without the key are unchanged. See [Close a row to further writes](/BifrostQL/guides/authorization/#close-a-row-to-further-writes).
-- **`fk-requires` refuses a write that references a closed or deleted row, with a code your app declares.** `project_tasks.task_id { fk-requires: archived = false; fk-requires-code: task_not_live }` judges the parent row under a lock in the write's transaction, on every insert that makes the reference and on updates that name the foreign key; a soft-deleted parent is always refused. It holds on single-row writes, `_batch`, `save` and `sync`, for admins too. Another tenant's parent still answers `ACCESS_DENIED` with the same message as a missing one. Foreign keys without the key are unchanged. See [Require a live parent row](/BifrostQL/guides/authorization/#require-a-live-parent-row).
+- **`fk-requires` refuses a write that references a closed or deleted row, with a code your app declares.** `project_tasks.task_id { fk-requires: archived = false; fk-requires-code: task_not_live }` judges the parent row under a lock in the write's transaction, on every insert that makes the reference and on updates that name the foreign key; a soft-deleted parent is always refused. It holds on single-row writes, `_batch`, `save` and `sync`, for admins too. Another tenant's parent still answers `ACCESS_DENIED` with the same message as a missing one. Foreign keys without the key are unchanged. Known limit: on PostgreSQL, inserts that follow each other in a `_batch`, or inserts into one table at the same level of a nested `save`, are all judged before the first of them is written. If a trigger on an earlier row closes the parent, the later rows of that run are still written. See [Require a live parent row](/BifrostQL/guides/authorization/#require-a-live-parent-row).
 - **`db-refusal` answers a trigger's refusal with a code your app declares.** `:root { db-refusal: 23514 prefix booking_refused: }` turns `RAISE EXCEPTION 'booking_refused: The studio is closed that day.' USING ERRCODE = '23514'` into `extensions.code: booking_refused` with the text after the prefix. It matches a SQLSTATE or dialect error number plus the start of the message; anything else keeps its sanitized answer. See [Answering a trigger's refusal with a code](/BifrostQL/guides/mutations/#answering-a-triggers-refusal-with-a-code).
 - **`db-refusal-constraint` gives a unique constraint its own code.** `bookings { db-refusal-constraint: bookings_slot_unique -> slot_taken }` answers `slot_taken` instead of `CONFLICT`, with the sentence from `constraint-messages`. Undeclared constraints keep `CONFLICT`. On SQLite both keys take the unique index's name, so `constraint-messages` now words a SQLite unique violation too.
 - **A workflow endpoint can run its steps in one transaction: `IBifrostWorkflowExecutor.RunInTransactionAsync`.** Every query, insert, update, delete and transition made on the `IWorkflowTransaction` it passes shares one connection and one transaction through the full pipeline, `InsertAsync` there returns the new row's key, and post-commit observers run only once it commits. Calls on the executor itself still commit one by one. Own implementations of `IBifrostWorkflowExecutor` must add the method. See [Sidecar workflow mutations](site/src/content/docs/guides/workflow-mutations.md).

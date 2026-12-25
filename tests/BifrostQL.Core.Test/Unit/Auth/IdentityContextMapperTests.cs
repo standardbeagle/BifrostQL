@@ -231,4 +231,20 @@ public class AppIdentityTests
         Assert.DoesNotContain(context.Keys, k => string.Equals(k, BifrostQL.Core.Modules.OperationId.OperationIdConfig.UserContextKey, StringComparison.OrdinalIgnoreCase));
         Assert.Equal("engineering", context["department"]);
     }
+
+    [Theory]
+    [InlineData("bifrost:transition-reason")]
+    [InlineData("BIFROST:Transition-Reason")]
+    public void ProviderClaim_UnderTransitionReason_IsStripped(string key)
+    {
+        // Host code alone puts a reason in the context: a claim of that name would be recorded
+        // as the reason of every state transition its holder makes.
+        var identity = new AppIdentity(id: "user-1", provider: "oidc:test",
+            claims: new Dictionary<string, object?> { [key] = "from a claim", ["department"] = "engineering" });
+
+        var context = new IdentityContextMapper().ToUserContext(identity);
+
+        Assert.DoesNotContain(context.Keys, k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("engineering", context["department"]);
+    }
 }

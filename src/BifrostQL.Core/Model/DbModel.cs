@@ -546,6 +546,13 @@ namespace BifrostQL.Core.Model
                     table.Metadata.TryAdd(MetadataKeys.Policy.AdminRole, adminRole);
             }
 
+            // state-audit on :root is the default for every state-machine table; the table's own
+            // value wins. Stamped like the admin role, because the write path reads the table.
+            foreach (var key in MetadataKeys.StateMachine.AuditKeys)
+                if (dbMetadata.TryGetValue(key, out var auditValue))
+                    foreach (var table in tables.Where(t => t.Metadata.ContainsKey(MetadataKeys.StateMachine.StateColumn)))
+                        table.Metadata.TryAdd(key, auditValue);
+
             // Blind-index shadow columns are server-derived search tokens: hide them
             // from every read schema surface (GraphQL types/sort/filter, LDAP, chat
             // connectors, aggregates — everything honoring Ui.Visibility). They stay

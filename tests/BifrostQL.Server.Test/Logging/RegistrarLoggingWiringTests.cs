@@ -141,6 +141,8 @@ public sealed class RegistrarLoggingWiringTests
         var table = Substitute.For<IDbTable>();
         table.TableSchema.Returns("main");
         table.DbName.Returns("orders");
+        // A table without the key answers null; the substitute would answer "".
+        table.GetMetadataValue(Arg.Any<string>()).Returns((string?)null);
         await provider.GetRequiredService<StateTransitionObservers>().NotifyAsync(
             new StateTransitionInfo(model, table, new Dictionary<string, object?> { ["id"] = 1 },
                 "draft", "sent", Actor: null, EventName: null),

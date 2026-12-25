@@ -134,6 +134,7 @@ namespace BifrostQL.Core.Model
                 }
             }
 
+            ValidateRootStateAudit(model, errors);
             var rootAdminRole = Auth.PolicyConfigCollector.NormalizeAdminRole(
                 model.GetMetadataValue(MetadataKeys.Policy.AdminRole));
             foreach (var table in model.Tables)
@@ -149,6 +150,7 @@ namespace BifrostQL.Core.Model
                 ValidateSoftDeleteActor(model, table, errors);
                 ValidateAutoFilter(table, errors);
                 ValidateStateMachine(model, table, errors);
+                ValidateStateAudit(model, table, errors);
                 ValidatePolicy(table, model.TypeMapper, errors);
                 ValidateWriteScope(model, table, errors);
                 ValidateWriteWhen(model, table, errors);
@@ -2769,6 +2771,111 @@ namespace BifrostQL.Core.Model
                 MetadataKeys.Ldap.Member,
             };
             return keys.FirstOrDefault(table.Metadata.ContainsKey) ?? MetadataKeys.Ldap.ObjectClass;
+        }
+
+        /// <summary>
+        /// <c>state-audit</c> on <c>:root</c>: its mode must be readable even when no table has a
+        /// state machine, and its table or columns need some table that writes in the transaction.
+        /// </summary>
+        private static void ValidateRootStateAudit(IDbModel model, List<string> errors)
+        {
+            var mode = model.GetMetadataValue(MetadataKeys.StateMachine.Audit);
+            bool inTransaction;
+            try
+            {
+                inTransaction = Modules.StateAudit.StateAuditConfig.ParseMode(mode);
+            }
+            catch (InvalidOperationException ex)
+            {
+                errors.Add($"  :root [{MetadataKeys.StateMachine.Audit}]: '{mode}' - {ex.Message}");
+                return;
+            }
+            if (inTransaction || model.Tables.Any(WritesStateAuditInTransaction))
+                return;
+            foreach (var key in new[] { MetadataKeys.StateMachine.AuditTable, MetadataKeys.StateMachine.AuditColumns })
+                if (model.GetMetadataValue(key) is { } value)
+                    errors.Add($"  :root [{key}]: '{value}' - {NoInTransactionAudit}");
+        }
+
+        private const string NoInTransactionAudit =
+            $"has no effect without '{MetadataKeys.StateMachine.Audit}: {MetadataKeys.StateMachine.AuditInTransaction}'";
+
+        private static bool WritesStateAuditInTransaction(IDbTable table)
+        {
+            try { return Modules.StateAudit.StateAuditConfig.For(table).InTransaction; }
+            catch (InvalidOperationException) { return true; } // Reported by ValidateStateAudit.
+        }
+
+        /// <summary>
+        /// <c>state-audit</c> on a table, read by the writer's own function
+        /// (<see cref="Modules.StateAudit.StateAuditConfig.For"/>). An in-transaction audit whose
+        /// row cannot be written refuses every transition, so what can be known at load is refused
+        /// there: the audit table, each listed column, and a required column nothing fills.
+        /// </summary>
+        private static void ValidateStateAudit(IDbModel model, IDbTable table, List<string> errors)
+        {
+            const string auditKey = MetadataKeys.StateMachine.Audit;
+            if (table.GetMetadataValue(MetadataKeys.StateMachine.StateColumn) is null)
+            {
+                foreach (var key in MetadataKeys.StateMachine.AuditKeys)
+                    if (table.GetMetadataValue(key) is { } value)
+                        errors.Add(Problem(table, key, value, "the table has no state machine"));
+                return;
+            }
+
+            Modules.StateAudit.StateAuditConfig audit;
+            try
+            {
+                audit = Modules.StateAudit.StateAuditConfig.For(table);
+            }
+            catch (Exception ex)
+            {
+                // A state machine that cannot be read is ValidateStateMachine's to report.
+                if (WritesStateMachine(table))
+                    errors.Add(Problem(table, auditKey, table.GetMetadataValue(auditKey), ex.Message));
+                return;
+            }
+
+            if (!audit.InTransaction)
+            {
+                // A value that equals :root's was stamped from it, and :root is checked on its own.
+                foreach (var key in new[] { MetadataKeys.StateMachine.AuditTable, MetadataKeys.StateMachine.AuditColumns })
+                    if (table.GetMetadataValue(key) is { } value && value != model.GetMetadataValue(key))
+                        errors.Add(Problem(table, key, value, NoInTransactionAudit));
+                return;
+            }
+
+            if (audit.FindTarget(model) is not { } target)
+            {
+                errors.Add(Problem(table, MetadataKeys.StateMachine.AuditTable, audit.TargetName, "the audit table does not exist"));
+                return;
+            }
+            if (ReferenceEquals(target, table))
+            {
+                errors.Add(Problem(table, MetadataKeys.StateMachine.AuditTable, audit.TargetName, "a table cannot be its own audit table"));
+                return;
+            }
+
+            foreach (var (field, name) in audit.Columns)
+            {
+                var problem = !target.ColumnLookup.TryGetValue(name, out var column) ? "does not exist"
+                    : column.IsIdentity || column.IsComputed ? "is filled by the database"
+                    : Modules.Crypto.EncryptOnWriteMutationTransformer.IsEncrypted(column) ? "is encrypted, and the audit row is written as plain text"
+                    : null;
+                if (problem is not null)
+                    errors.Add(Problem(table, MetadataKeys.StateMachine.AuditColumns, $"{field}={name}",
+                        $"the column {problem} on '{audit.TargetName}'"));
+            }
+            foreach (var column in target.Columns)
+                if (column.RequiresInsertValue && !audit.Columns.Values.Contains(column.ColumnName, StringComparer.OrdinalIgnoreCase))
+                    errors.Add(Problem(table, MetadataKeys.StateMachine.AuditColumns, column.ColumnName,
+                        $"'{audit.TargetName}' requires a value for the column and no audit field fills it"));
+        }
+
+        private static bool WritesStateMachine(IDbTable table)
+        {
+            try { return StateMachineConfigCollector.FromTable(table) is not null; }
+            catch (Exception) { return false; }
         }
 
         private static void ValidateStateMachine(IDbModel model, IDbTable table, List<string> errors)

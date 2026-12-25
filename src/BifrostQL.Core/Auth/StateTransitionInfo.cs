@@ -19,6 +19,21 @@ public sealed record StateTransitionInfo(
     string? Actor,
     string? EventName)
 {
+    /// <summary>
+    /// The key a write's transition is parked under in its <c>MutationState</c> bag, for the
+    /// in-transaction hook that writes its audit row (<c>state-audit: in-transaction</c>).
+    /// </summary>
+    internal const string MutationStateKey = "_bifrost_state_transition";
+
+    /// <summary>
+    /// The reason the caller gave, when the table's <c>state-audit-columns</c> store one; else
+    /// null. Caller text: do not put it in an error.
+    /// </summary>
+    public string? Reason { get; init; }
+
+    /// <summary>The audit row's action, <c>schema.name.from-&gt;to</c>.</summary>
+    internal string AuditAction => $"{Entity}.{From}->{To}";
+
     /// <summary>The schema-qualified table name, <c>schema.name</c>.</summary>
     public string Entity => $"{Table.TableSchema}.{Table.DbName}";
 }

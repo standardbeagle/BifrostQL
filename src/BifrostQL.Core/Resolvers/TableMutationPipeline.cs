@@ -3,6 +3,7 @@ using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
 using BifrostQL.Core.Modules.Approval;
+using BifrostQL.Core.Modules.StateAudit;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Model;
 using static BifrostQL.Core.Resolvers.DbParameterBinder;
@@ -452,7 +453,8 @@ namespace BifrostQL.Core.Resolvers
                     ctx.Transformers,
                     scopeContext,
                     ctx.CancellationToken);
-                var transformContext = TransformContext(ctx, conn, transaction, dialect, mutationState, currentRow);
+                var transformContext = TransformContext(ctx, conn, transaction, dialect, mutationState, currentRow,
+                    TransitionReason.ArgumentsOf(ctx.ModuleArguments));
                 var transformResult = await ctx.Transformers.TransformAsync(table, MutationType.Update, propertyInfo.data, transformContext);
                 transformResult.ThrowIfDenied();
 

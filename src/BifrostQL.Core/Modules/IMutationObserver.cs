@@ -234,6 +234,9 @@ public sealed class InTransactionMutationHooks
         return false;
     }
 
+    /// <summary>Whether a hook of type <typeparamref name="THook"/> is registered.</summary>
+    internal bool Has<THook>() where THook : IInTransactionMutationHook => _hooks.Any(h => h is THook);
+
     /// <summary>
     /// True when a hook that is not set-aware applies to <paramref name="table"/>: such a hook is
     /// called around each row's own statement, so the table's rows cannot share one statement.

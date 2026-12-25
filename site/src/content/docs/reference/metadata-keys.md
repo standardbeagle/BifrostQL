@@ -28,7 +28,7 @@ connection string it only checks that each rule parses.
 `column` keys in a `schema.table.column` rule.
 
 <!-- generated:begin key-count -->
-Model load accepts **196** built-in keys: 53 at model scope, 114 at table scope and 48 at column scope (a key can be valid at more than one scope).
+Model load accepts **199** built-in keys: 56 at model scope, 117 at table scope and 48 at column scope (a key can be valid at more than one scope).
 <!-- generated:end key-count -->
 
 ## Keys by feature
@@ -371,6 +371,9 @@ Model load accepts **196** built-in keys: 53 at model scope, 114 at table scope 
 | Key | Applies to | Description |
 |---|---|---|
 | `initial-state` | table | The state a new row must start in; it must be one of `states`. An insert that supplies the state column with any other value is refused. An insert that omits the state column is not checked and no state is assigned, so give the column a database default equal to this value. |
+| `state-audit` | model, table | When a transition's audit row is written, on a table or on `:root` as the default for every state-machine table (the table's value wins). `in-transaction` writes it with the transition, after the UPDATE changed the row and on the same connection and transaction: they commit together, and an audit row that cannot be written rolls the transition back. `after-commit`, the default, writes it once the transition has committed, where a failure loses the row. |
+| `state-audit-columns` | model, table | The audit row's columns for `state-audit: in-transaction`, a comma-separated `field=column` list on a table or on `:root`. It replaces the default list, `action=action, entity=entity_type, entity-id=entity_id, actor=actor_user_id, tenant=tenant_id, event=summary, at=created_at`. Fields: `action` (`schema.table.from->to`), `entity` (`schema.table`), `entity-id` (the primary key as a JSON object), `actor` (the caller's user id), `tenant` (the caller's tenant, null without one), `from`, `to`, `event` (the transition's `@event`, else `StateTransitioned`), `at` (UTC) and `reason`. |
+| `state-audit-table` | model, table | The table `state-audit: in-transaction` writes to, `schema.table` or a bare name; `audit_log` when absent. On a table or on `:root`. It may be a table with `visibility: hidden`. Model load refuses the key where the audit row is written after commit, which always writes to `audit_log`. |
 | `state-column` | table | Table-level column that stores the entity state. |
 | `states` | table | Comma-separated list of valid state names. |
 | `transition-actors` | table | Table-level comma-separated `state:column` entries: BifrostQL keeps in `column` a JSON array of the audit actors (`user-audit-key`) who moved the row into `state`, for `transition-not-by` to name. In the write's own transaction, an insert into the state records `[caller]` and an insert into any other state `[]`; an update into the state adds the caller to the list; every other write keeps it. A null record stays null (the earlier entrants are unknown), and a move into the state by a caller with no audit actor sets it null. A client value for the column is dropped on every write, the admin role's included. Example: `transition-actors: submitted:submitted_by`. |

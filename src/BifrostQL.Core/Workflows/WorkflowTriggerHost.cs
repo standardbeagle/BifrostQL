@@ -95,6 +95,8 @@ public sealed class WorkflowTriggerHost : IStateTransitionObserver, IMutationObs
         CancellationToken cancellationToken)
     {
         var scopedContext = UserContexts.Copy(userContext);
+        // The reason was given for the write that set the workflow off, not for what the workflow does.
+        scopedContext.Remove(Modules.StateAudit.TransitionReason.UserContextKey);
         scopedContext[SuppressTriggersKey] = WorkflowTriggerSuppression.Instance;
         await _runner.RunAsync(workflow, inputs, scopedContext, cancellationToken);
     }

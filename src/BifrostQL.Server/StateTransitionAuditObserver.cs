@@ -5,6 +5,11 @@ using System.Globalization;
 
 namespace BifrostQL.Server;
 
+/// <summary>
+/// Writes a transition's <c>audit_log</c> row after the transition committed. A table with
+/// <c>state-audit: in-transaction</c> already has its row, written with the transition
+/// (<see cref="Core.Modules.StateAudit.StateAuditMutationHook"/>), so this writes none for it.
+/// </summary>
 public sealed class StateTransitionAuditObserver : IStateTransitionObserver
 {
     private readonly IBifrostWorkflowExecutor _executor;
@@ -21,9 +26,12 @@ public sealed class StateTransitionAuditObserver : IStateTransitionObserver
         if (transition is null) throw new ArgumentNullException(nameof(transition));
         if (userContext is null) throw new ArgumentNullException(nameof(userContext));
 
+        if (Core.Modules.StateAudit.StateAuditConfig.For(transition.Table).InTransaction)
+            return;
+
         var audit = new Dictionary<string, object?>
         {
-            ["action"] = $"{transition.Entity}.{transition.From}->{transition.To}",
+            ["action"] = transition.AuditAction,
             ["entity_type"] = transition.Entity,
             // The full key as JSON, the same shape the history trail records as entity_id,
             // so a composite-key row is named by every key column.

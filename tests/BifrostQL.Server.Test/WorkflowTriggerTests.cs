@@ -1,6 +1,7 @@
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
+using BifrostQL.Core.Modules.StateAudit;
 using BifrostQL.Core.Workflows;
 using FluentAssertions;
 using Xunit;
@@ -21,9 +22,11 @@ public class WorkflowTriggerTests
 
         await observers.NotifyAsync(
             new StateTransitionInfo(Model(members), members, new Dictionary<string, object?> { ["member_id"] = 1 }, "pending", "active", "7", "member.activated"),
-            new Dictionary<string, object?> { ["tenant_id"] = 1 });
+            new Dictionary<string, object?> { ["tenant_id"] = 1, [TransitionReason.UserContextKey] = "month end" });
 
         runner.Runs.Should().ContainSingle();
+        runner.Runs[0].UserContext.Should().ContainKey("tenant_id")
+            .And.NotContainKey(TransitionReason.UserContextKey, "the reason was given for the write that set it off");
         runner.Runs[0].Workflow.Name.Should().Be("member-activated");
         runner.Runs[0].Inputs["entity"].Should().Be("main.members");
         runner.Runs[0].Inputs["entityKey"].Should().BeEquivalentTo(new Dictionary<string, object?> { ["member_id"] = 1 });

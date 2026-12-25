@@ -1,6 +1,7 @@
 using System.Globalization;
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules.StateAudit;
 
 namespace BifrostQL.Core.Modules;
 
@@ -154,20 +155,36 @@ public sealed class StateMachineMutationTransformer : IMutationTransformer, IMod
             }
         }
 
+        var audit = StateAuditConfig.For(table);
+        // A host that replaced the hook set without the audit writer would commit unrecorded.
+        if (audit.InTransaction
+            && (context.Services?.GetService(typeof(InTransactionMutationHooks)) as InTransactionMutationHooks)?.Has<StateAuditMutationHook>() != true)
+            return Denied(mutationType, data, StateAuditMutationHook.NotRecordedMessage);
+        string? reason = null;
+        if (audit.InTransaction && TransitionReason.Read(audit, context, out reason) is { } refusal)
+            return Denied(mutationType, data, refusal);
+
+        var info = new StateTransitionInfo(
+            context.Model,
+            table,
+            entityKey,
+            currentState.Trim(),
+            newState.Trim(),
+            identity.Id,
+            transition.OnEvent ?? "StateTransitioned")
+        {
+            Reason = reason,
+        };
+        if (audit.InTransaction)
+            context.MutationState[StateTransitionInfo.MutationStateKey] = info;
+
         return new MutationTransformResult
         {
             MutationType = mutationType,
             Data = data,
             AdditionalFilter = TableFilterFactory.Equals(table, definition.StateColumn, currentStateValue),
             ConflictOnNoRows = true,
-            StateTransition = new StateTransitionInfo(
-                context.Model,
-                table,
-                entityKey,
-                currentState.Trim(),
-                newState.Trim(),
-                identity.Id,
-                transition.OnEvent ?? "StateTransitioned"),
+            StateTransition = info,
         };
     }
 

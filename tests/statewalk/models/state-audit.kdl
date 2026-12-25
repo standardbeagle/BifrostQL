@@ -1,0 +1,48 @@
+// One state transition and its audit row, on a table with state-audit: in-transaction.
+// The UPDATE changes the row, the audit INSERT runs on the same connection and transaction, and
+// only then does the write commit. A refused INSERT, a cancelled request or a dead server ends the
+// transaction, so neither survives.
+//
+// The fault this guards against is state-audit: after-commit, which commits first and writes the
+// audit row next: state-audit.after-commit.kdl is that order, and it must fail this invariant.
+//   statewalk check state-audit.kdl
+model "state-audit"
+actor "caller" role="caller"
+actor "database" role="database"
+
+machine "Write" {
+    state "Idle" initial=#true terminal=#true observe="the row is in its old state; no transaction open"
+    state "Done" terminal=#true observe="the row is in its new state; no transaction open"
+    state "Updated" observe="the UPDATE changed the row; not committed"
+    state "Recorded" observe="the audit row is inserted too; not committed"
+
+    field "moved" type="int" initial="0" observe="committed transitions of the row"
+    field "audited" type="int" initial="0" observe="committed audit rows of the row"
+    instance "w1" initial="Idle"
+
+    action "update" description="the transition is allowed and the UPDATE affects the row" {
+        move from="Idle" to="Updated"
+        roles "caller"
+    }
+    action "insertAudit" description="the in-transaction hook writes the audit row" {
+        move from="Updated" to="Recorded"
+        roles "caller"
+    }
+    action "commit" {
+        move from="Recorded" to="Done"
+        roles "caller"
+        set "moved" "moved + 1"
+        set "audited" "audited + 1"
+    }
+    action "auditRefused" environment=#true description="the audit table refuses the row: the transaction rolls back" {
+        move from="Updated" to="Idle"
+        roles "database"
+    }
+    action "connectionLost" environment=#true description="cancelled, timed out, or the server died before the commit" {
+        move from="Updated" to="Idle"
+        move from="Recorded" to="Idle"
+        roles "database"
+    }
+
+    invariant "every-transition-has-its-audit-row" "moved == audited"
+}

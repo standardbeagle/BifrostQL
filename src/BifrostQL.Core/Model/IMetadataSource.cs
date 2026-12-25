@@ -124,6 +124,11 @@ namespace BifrostQL.Core.Model
             MetadataKeys.StateMachine.TransitionNotBy,
             MetadataKeys.StateMachine.TransitionNotByMessages,
             MetadataKeys.StateMachine.TransitionActors,
+            // Where a transition's audit row goes (a miscased key must be flagged, not silently
+            // leave the row written after commit).
+            MetadataKeys.StateMachine.Audit,
+            MetadataKeys.StateMachine.AuditTable,
+            MetadataKeys.StateMachine.AuditColumns,
             MetadataKeys.Computed.Sql,
             MetadataKeys.Computed.Provider,
             // Structured-expression computed columns (safe successor to computed-sql).
@@ -355,6 +360,9 @@ namespace BifrostQL.Core.Model
             MetadataKeys.Policy.Default,
             MetadataKeys.Policy.AdminRole,
             MetadataKeys.Policy.ExtraGrants,
+            MetadataKeys.StateMachine.Audit,
+            MetadataKeys.StateMachine.AuditTable,
+            MetadataKeys.StateMachine.AuditColumns,
             MetadataKeys.RawSql.Enabled,
             MetadataKeys.RawSql.Role,
             MetadataKeys.RawSql.Timeout,

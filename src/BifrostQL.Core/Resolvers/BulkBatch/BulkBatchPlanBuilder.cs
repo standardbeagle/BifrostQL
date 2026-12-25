@@ -28,6 +28,12 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
         internal const int DefaultBulkThreshold = 50;
         internal const int MaxOpGroups = 8;
 
+        /// <summary>
+        /// The most stretches of updates and deletes a batch with inserts applies set-based. Each run stages
+        /// its rows in tables of its own, whose locks PostgreSQL holds until the transaction ends.
+        /// </summary>
+        internal const int MaxStretches = 8;
+
         /// <summary>The observer-facing shadow of one staged action, indexed by staging seq.</summary>
         internal sealed record PendingOutcome(int Seq, MutationType MutationType, IDictionary<string, object?> Data);
 

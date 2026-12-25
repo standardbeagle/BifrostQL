@@ -274,10 +274,48 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
             .Select(r => $"{r["op"]} {r["id"]}").Should().Equal("delete 1", "insert 1", "update 2", "update 3");
     }
 
+    /// <summary>The shared statement is tried once for the batch, never again for what is left of it.</summary>
+    [SkippableFact]
+    public async Task A_run_that_is_undone_is_written_row_by_row_to_its_end()
+    {
+        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+
+        PostgresGraphQlHost.AssertNoErrors(await Batch("after_next",
+            "update: { id: 1, note: \"x\" }", "update: { id: 2, note: \"y\" }", "update: { id: 3, note: \"z\" }"));
+
+        _statements!.Count("WITH applied AS (UPDATE", "\"after_next\"").Should().Be(1);
+        _statements.Count("UPDATE", "\"after_next\"").Should().Be(3);
+    }
+
+    [SkippableFact]
+    public async Task Eight_stretches_of_a_batch_share_statements_and_a_retry_writes_nothing()
+    {
+        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        var actions = Enumerable.Range(1, 9).SelectMany(i => new[]
+        {
+            $"{{ update: {{ id: {2 * i}, title: \"new{2 * i}\" }} }}", $"{{ update: {{ id: {2 * i + 1}, title: \"new{2 * i + 1}\" }} }}",
+            $"{{ insert: {{ id: {2000 + i}, account_id: \"acct-a\", title: \"i{i}\" }} }}",
+        });
+        var batch = $$"""mutation { entries_batch(_operationId: "op-mixed", actions: [{{string.Join(",", actions)}}]) }""";
+
+        foreach (var _ in new[] { "write", "retry" })
+        {
+            var reply = await AsMia(batch);
+            PostgresGraphQlHost.AssertNoErrors(reply);
+            reply.RootElement.GetProperty("data").GetProperty("entries_batch").GetInt32().Should().Be(27);
+        }
+
+        _statements!.Count("WITH applied AS (UPDATE", "\"entries\"").Should().Be(8);
+        (await _host!.RowsAsync("SELECT op, entity_id->>'id' AS id FROM change_history ORDER BY change_history.id"))
+            .Select(r => $"{r["op"]} {r["id"]}").Should().Equal(Enumerable.Range(1, 9)
+                .SelectMany(i => new[] { $"update {2 * i}", $"update {2 * i + 1}", $"insert {2000 + i}" }));
+    }
+
     /// <summary>A refused row names its action, and neither the rows nor the trail keep anything.</summary>
     [SkippableTheory]
     [InlineData("entries", 2, "update: { id: 1, minutes: 5 }", "update: { id: 2, minutes: 6 }", "update: { id: 3, minutes: 5000 }")]
     [InlineData("entries", 2, "update: { id: 1, title: \"x\" }", "update: { id: 2, title: \"y\" }", "update: { id: 3, minutes: 5000 }")]
+    [InlineData("versioned", 4, "update: { id: 1, note: \"x\", version: 1 }", "update: { id: 2, note: \"y\", version: 1 }", "insert: { id: 9, note: \"i\" }", "update: { id: 3, note: \"z\", version: 1 }", "update: { id: 4, note: \"y\", version: 1 }")]
     [InlineData("versioned", 1, "update: { id: 1, note: \"x\", version: 1 }", "update: { id: 4, note: \"y\", version: 1 }")]
     public async Task A_refused_row_names_its_action_and_leaves_nothing(string table, int index, params string[] actions)
     {

@@ -248,16 +248,21 @@ namespace BifrostQL.Core.Resolvers
                     && (!recordsHistory || dialect.StoredRowVersionExpression is not null)
                     && (!(recordsHistory || isWriteScoped) || BulkBatch.BulkBatchPlanBuilder.GetBulkThreshold(table) > 0);
                 // The per-row loop writes the inserts of these tables, so a batch with inserts takes the
-                // fast path one stretch of updates and deletes at a time, each planned in its turn.
-                var stretchesShareStatements = planInTransaction && (recordsHistory || isWriteScoped);
+                // fast path one stretch of updates and deletes at a time, each planned in its turn. A batch
+                // of updates and deletes alone had its attempt above, and its rows go one by one here.
+                var stretchesShareStatements = planInTransaction && (recordsHistory || isWriteScoped)
+                    && actions.Any(a => a.Action is not (MutationAction.Update or MutationAction.Delete));
+                var stretchesLeft = BulkBatch.BulkBatchPlanBuilder.MaxStretches;
                 for (var i = 0; i < actions.Count;)
                 {
                     if (stretchesShareStatements)
                     {
                         var stretch = actions.Skip(i).TakeWhile(a => a.Action is MutationAction.Update or MutationAction.Delete).ToList();
-                        if (stretch.Count > 0 && stretch.Count < actions.Count)
+                        if (stretch.Count > 0)
                         {
-                            if (await TryRunSetBasedAsync(conn, transaction, bulkExecutor!, transactionState, stretch) is { } shared)
+                            var isLongEnough = stretch.Count >= BulkBatch.BulkBatchPlanBuilder.GetBulkThreshold(table);
+                            if (isLongEnough && stretchesLeft-- > 0
+                                && await TryRunSetBasedAsync(conn, transaction, bulkExecutor!, transactionState, stretch) is { } shared)
                                 outcomes.AddRange(shared.Outcomes);
                             else
                             {

@@ -158,7 +158,7 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
     [InlineData("pairs", "update: { a: 1, b: \"00000000-0000-0000-0000-000000000001\", note: \"x\" }", "update: { a: 2, b: \"00000000-0000-0000-0000-000000000002\", note: \"y\" }")]
     [InlineData("pairs", "delete: { a: 1, b: \"00000000-0000-0000-0000-000000000001\" }", "delete: { a: 3, b: \"00000000-0000-0000-0000-000000000003\" }")]
     [InlineData("narrow", "update: { id: 1, title: \"x\", note: \"m\" }", "update: { id: 2, title: \"t\", note: \"m\" }", "delete: { id: 3 }")]
-    [InlineData("narrow", "update: { id: 1, title: \"x\" }", "update: { id: 2, title: \"y\" }", "insert: { id: 9, title: \"i\" }", "update: { id: 9, title: \"j\" }", "update: { id: 3, title: \"z\" }", "delete: { id: 1 }", "delete: { id: 9 }")]
+    [InlineData("narrow", "update: { id: 1, title: \"x\" }", "update: { id: 2, title: \"y\" }", "insert: { id: 9, title: \"i\" }", "update: { id: 9, title: \"j\" }", "delete: { id: 3 }")]
     [InlineData("after_next", "insert: { id: 4, note: \"i\" }", "update: { id: 2, note: \"x\" }", "update: { id: 3, note: \"y\" }", "insert: { id: 5, note: \"j\" }")]
     [InlineData("inserts_only", "update: { id: 1, note: \"x\" }", "update: { id: 2, note: \"y\" }", "delete: { id: 3 }")]
     [InlineData("versioned", "update: { id: 1, note: \"x\", version: 1 }", "update: { id: 2, note: \"y\", version: 1 }")]

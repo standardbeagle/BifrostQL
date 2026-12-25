@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Globalization;
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
@@ -87,10 +88,16 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
             // Any repeated update/delete key tuple falls back to the per-row path.
             var seenKeys = new HashSet<string>(StringComparer.Ordinal);
             var seq = 0;
-            // A recorded row is read before and after its statement by its full primary key.
-            var requiredKey = MutationNotifier.RecordsHistory(ctx.Services, table)
+            // A recorded or write-scoped row is read around its statement by its full primary key.
+            var readsRows = MutationNotifier.RecordsHistory(ctx.Services, table) || Auth.WriteScope.AppliesTo(table);
+            var requiredKey = readsRows
                 ? table.KeyColumns.Select(k => k.ColumnName).ToList()
                 : new List<string>();
+            if (readsRows && requiredKey.Count == 0)
+            {
+                logger?.LogDebug("Bulk batch fast path skipped for {Table}: recorded or write-scoped rows have no primary key to read them by", table.DbName);
+                return null;
+            }
 
             foreach (var action in actions)
             {
@@ -111,15 +118,31 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                     ex.ActionIndex ??= action.Index;
                     throw;
                 }
+                catch (DbException ex) when (action.Index >= 0)
+                {
+                    // A check of this row that the database refused.
+                    var error = BifrostExecutionError.FromDatabaseException(ex);
+                    error.ActionIndex = action.Index;
+                    throw error;
+                }
                 if (staged is null)
+                {
+                    // The chain left nothing to write, but the row is still judged by its write scope,
+                    // which only the per-row path asks of a row outside the plan.
+                    if (transformContext.WriteRunScope?.Binds == true)
+                    {
+                        logger?.LogDebug("Bulk batch fast path skipped for {Table}: a write-scoped row has nothing to write", table.DbName);
+                        return null;
+                    }
                     continue; // the per-row path skips these rows too (empty data, missing key)
+                }
 
                 var (op, setColumns, keyColumns, values, filter, conflict, mutationType, observerData) = staged;
 
                 if (requiredKey.Any(k => !keyColumns.Contains(k, StringComparer.OrdinalIgnoreCase)
                                          || !values.TryGetValue(k, out var part) || part is null))
                 {
-                    logger?.LogDebug("Bulk batch fast path skipped for {Table}: a recorded row is not named by its full primary key", table.DbName);
+                    logger?.LogDebug("Bulk batch fast path skipped for {Table}: a recorded or write-scoped row is not named by its full primary key", table.DbName);
                     return null;
                 }
 
@@ -183,11 +206,13 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
 
         /// <summary>
         /// Whether the plan must be built inside the write's transaction, because a transformer
-        /// reads (and locks) through it on <paramref name="table"/>, or the table's change history does.
+        /// reads (and locks) through it on <paramref name="table"/>, or the table's change history or
+        /// write scope does.
         /// </summary>
         internal static bool PlansInTransaction(IDbTable table, MutationPipelineContext ctx)
             => ctx.Transformers.Any(t => t.RequiresWriteTransaction(table))
-               || MutationNotifier.RecordsHistory(ctx.Services, table);
+               || MutationNotifier.RecordsHistory(ctx.Services, table)
+               || Auth.WriteScope.AppliesTo(table);
 
         internal static bool IsEligible(
             IDbTable table,
@@ -255,11 +280,13 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
             // does not depend on the batch's earlier rows. Asked per TABLE, with the transformer's
             // own predicate — never "is such a transformer registered?", which the built-in
             // registration makes constant.
-            // policy-write-scope probes the stored row and the membership tables through the
-            // write's transaction (MutationTransformersWrap runs it after the chain).
-            if (Auth.WriteScope.AppliesTo(table))
+            // policy-write-scope checks a run of updates or deletes whole (WriteScopeGuard.WriteRunScope).
+            // A run of inserts is checked by the per-row loop, which shares its statements.
+            if (Auth.WriteScope.AppliesTo(table)
+                && (actions.Any(a => a.Action == MutationAction.Insert)
+                    || !WriteScopeGuard.WriteRunScope.TakesWriteRuns(ctx.ConnFactory.Dialect)))
             {
-                reason = "policy-write-scope reads through the write transaction on this table";
+                reason = "policy-write-scope is checked in the per-row loop for this batch";
                 return false;
             }
             // policy-write-when refuses a stored row that fails its condition through a locked read

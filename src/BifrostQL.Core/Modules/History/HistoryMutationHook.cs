@@ -305,7 +305,7 @@ namespace BifrostQL.Core.Modules.History
                 return true;
 
             var keyColumns = table.KeyColumns.Select(k => k.ColumnName).ToList();
-            var stored = new Dictionary<object?[], IReadOnlyDictionary<string, object?>>(ImageValues.Comparer);
+            var stored = new Dictionary<object?[], IReadOnlyDictionary<string, object?>>(RowValues.Comparer);
             foreach (var row in await MutationCommandExecutor.LoadRowsByKeys(
                 context.Connection, context.Transaction, context.Dialect!, table, table.KeyColumns.ToList(),
                 ReadColumns(table, config).Append(MutationCommandExecutor.StoredRowVersion).ToList(),
@@ -326,7 +326,7 @@ namespace BifrostQL.Core.Modules.History
                 // A trigger can store a row under another key than the caller gave: the per-row
                 // read-back, by the caller's key, answers for that.
                 var storedKey = RecordedKey(context.Model!.TypeMapper, table, keyColumns.ToDictionary(k => k, k => asInserted[k], StringComparer.OrdinalIgnoreCase));
-                if (!keyColumns.All(k => ImageValues.Same(record.Key[k], storedKey[k])))
+                if (!keyColumns.All(k => RowValues.Same(record.Key[k], storedKey[k])))
                     return false;
                 records.Add(record);
             }
@@ -379,7 +379,7 @@ namespace BifrostQL.Core.Modules.History
 
             var isDelete = operation == MutationType.Delete;
             var written = ByVersion(isDelete ? captured : await LoadVersionedAsync(context, config, keys, forUpdate: false));
-            var beforeByKey = new Dictionary<object?[], IReadOnlyDictionary<string, object?>>(ImageValues.Comparer);
+            var beforeByKey = new Dictionary<object?[], IReadOnlyDictionary<string, object?>>(RowValues.Comparer);
             foreach (var image in captured)
                 beforeByKey[KeyOf(image)] = image;
 
@@ -407,30 +407,6 @@ namespace BifrostQL.Core.Modules.History
                 ReadColumns(context.Table, config).Append(MutationCommandExecutor.StoredRowVersion).ToList(),
                 keys, context.Dialect!.OrderedInsertReturningParameterLimit!.Value, context.CancellationToken,
                 forUpdate ? (context.Dialect.UpdateLockTableHint, context.Dialect.UpdateLockClause) : default);
-
-        /// <summary>
-        /// Whether two cells read from one column hold the same value, arrays element by element. A
-        /// type with no value equality counts as different, which costs a per-row run and never a
-        /// wrong image.
-        /// </summary>
-        private sealed class ImageValues : IEqualityComparer<object?[]>
-        {
-            public static readonly ImageValues Comparer = new();
-
-            public static bool Same(object? left, object? right)
-                => System.Collections.StructuralComparisons.StructuralEqualityComparer.Equals(left, right);
-
-            public bool Equals(object?[]? x, object?[]? y) => Same(x, y);
-
-            // Every value of a key counts: the structural hash of an array reads only its last items.
-            public int GetHashCode(object?[] key)
-            {
-                var hash = new HashCode();
-                foreach (var value in key)
-                    hash.Add(value is null ? 0 : System.Collections.StructuralComparisons.StructuralEqualityComparer.GetHashCode(value));
-                return hash.ToHashCode();
-            }
-        }
 
         /// <summary>
         /// The record of one change that <paramref name="config"/> records, or null for an update

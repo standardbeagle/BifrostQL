@@ -46,6 +46,7 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
         CREATE TABLE named (code TEXT COLLATE any_case PRIMARY KEY, note TEXT);
         CREATE TABLE cascading (id INT PRIMARY KEY, parent_id INT REFERENCES cascading (id) ON DELETE CASCADE);
         CREATE TABLE detaching (id INT PRIMARY KEY, parent_id INT REFERENCES detaching (id) ON DELETE SET NULL);
+        CREATE TABLE followed (id INT PRIMARY KEY, code TEXT NOT NULL UNIQUE, parent_code TEXT REFERENCES followed (code) ON UPDATE CASCADE);
         CREATE TABLE change_history (
             id BIGSERIAL PRIMARY KEY, entity TEXT NOT NULL, entity_id JSONB NOT NULL, op TEXT NOT NULL,
             actor TEXT NULL, changed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -61,7 +62,7 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
     /// <summary>The rows of every test, put back between the batch and the single writes it is compared with.</summary>
     private const string Seed =
         """
-        TRUNCATE entries, pairs, narrow, lists, inserts_only, archived, versioned, after_next, before_next, unrecorded_next, spawning, named, cascading, detaching, change_history;
+        TRUNCATE entries, pairs, narrow, lists, inserts_only, archived, versioned, after_next, before_next, unrecorded_next, spawning, named, cascading, detaching, followed, change_history;
         INSERT INTO entries (id, account_id, title) SELECT i, CASE WHEN i = 999 THEN 'acct-b' ELSE 'acct-a' END, 't' || i FROM generate_series(1, 999) i;
         INSERT INTO pairs SELECT i, ('00000000-0000-0000-0000-00000000000' || i)::uuid, 'n' FROM generate_series(1, 3) i;
         INSERT INTO narrow SELECT i, 't', 'n' FROM generate_series(1, 3) i;
@@ -76,6 +77,7 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
         INSERT INTO named VALUES ('a', 'n'), ('b', 'n');
         INSERT INTO cascading VALUES (1, NULL), (2, 1), (3, NULL);
         INSERT INTO detaching VALUES (1, NULL), (2, 1), (3, NULL);
+        INSERT INTO followed VALUES (1, 'a', NULL), (2, 'b', 'a');
         """;
 
     private static readonly string[] Metadata =
@@ -97,6 +99,7 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
         "public.named { history: enabled; bulk-batch-threshold: 2 }",
         "public.cascading { history: enabled; bulk-batch-threshold: 2 }",
         "public.detaching { history: enabled; bulk-batch-threshold: 2 }",
+        "public.followed { history: enabled; bulk-batch-threshold: 2 }",
     };
 
     private PostgresGraphQlHost? _host;
@@ -196,6 +199,22 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
         PostgresGraphQlHost.AssertNoErrors(reply);
         reply.RootElement.GetProperty("data").GetProperty($"{table}_batch").GetInt32().Should().Be(affected);
         (await StateAsync(table)).Should().Equal(single);
+    }
+
+    /// <summary>The first row's new code reaches the second row before its own update does.</summary>
+    [SkippableFact]
+    public async Task Updates_a_foreign_key_follows_run_in_order()
+    {
+        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        string[] actions = { "update: { id: 1, code: \"z\", parent_code: \"b\" }", "update: { id: 2, code: \"b\", parent_code: \"b\" }" };
+        foreach (var action in actions)
+            PostgresGraphQlHost.AssertNoErrors(await AsMia($"mutation {{ followed({action}) }}"));
+        var single = await StateAsync("followed");
+        await ExecuteAsync(Seed);
+
+        PostgresGraphQlHost.AssertNoErrors(await Batch("followed", actions));
+
+        (await StateAsync("followed")).Should().Equal(single);
     }
 
     /// <summary>Only a canonical UUID can be staged, so this run is undone and written row by row.</summary>

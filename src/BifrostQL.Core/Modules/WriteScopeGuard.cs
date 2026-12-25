@@ -27,8 +27,9 @@ namespace BifrostQL.Core.Modules;
 /// concurrency token still answers CONFLICT.</para>
 ///
 /// <para>The SQL reads the write's own connection and transaction, so membership rows written
-/// earlier in the same save count. A context with no connection (a hand-built context; the bulk
-/// batch planner keeps write-scoped tables off its path) is refused, never waved through.</para>
+/// earlier in the same save count. A context with no connection (a hand-built context) is refused,
+/// never waved through. A batch that writes adjacent rows together asks for the run, not per row
+/// (<see cref="InsertRunCheck"/>, <see cref="WriteRunScope"/>).</para>
 /// </summary>
 internal static class WriteScopeGuard
 {
@@ -56,6 +57,9 @@ internal static class WriteScopeGuard
         // statement, by the insert path, against the row as written.
         if (mutationType == MutationType.Insert)
             return new Outcome(null, Denied: false, new InsertedRowCheck(table, terms, values, context));
+
+        if (context.WriteRunScope is { } run)
+            return new Outcome(run.Accept(table, terms, values, mutationType, data, priorScope, context), Denied: false);
 
         // The predicate the UPDATE/DELETE carries. Rendered at statement build time with the
         // statement's own parameter collection.
@@ -184,9 +188,8 @@ internal static class WriteScopeGuard
         private readonly IReadOnlyList<IReadOnlyList<object>> _values;
         private readonly MutationTransformContext _context;
         private readonly IReadOnlyList<ColumnDto> _columns;
-        // The rows by the scoped values they propose. Two values that only print alike share a
-        // group: its rows are then compared with the first one's, and the others fail.
-        private readonly List<IGrouping<string, (object?[] Scoped, int Row)>> _proposals;
+        // The rows by the scoped values they propose; only the first of a group is asked about.
+        private readonly List<IGrouping<object?[], (object?[] Scoped, int Row)>> _proposals;
         private readonly IReadOnlyList<IReadOnlyDictionary<string, object?>> _rows;
         private readonly int _parameterLimit;
         private readonly int _scopeParameters;
@@ -202,8 +205,10 @@ internal static class WriteScopeGuard
             _columns = terms.Select(t => t.Column).DistinctBy(c => c.DbName, StringComparer.OrdinalIgnoreCase).ToList();
             _proposals = rows
                 .Select((row, i) => (Scoped: _columns.Select(c => ValueOf(row, c)).ToArray(), Row: i))
-                .GroupBy(r => string.Join("\u0000", r.Scoped.Select(v =>
-                    $"{v?.GetType()}:{Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture)}")))
+                // By value and by text: values that print alike may differ (byte arrays, fractions of a
+                // second), and so may equal ones the database tells apart (one instant in two offsets).
+                .GroupBy(r => r.Scoped.Concat(r.Scoped.Select(v =>
+                    (object?)Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture))).ToArray(), RowValues.Comparer)
                 .ToList();
             _rows = rows;
             _parameterLimit = parameterLimit;
@@ -275,6 +280,149 @@ internal static class WriteScopeGuard
 
         private static object? ValueOf(IReadOnlyDictionary<string, object?> row, ColumnDto column)
             => row.FirstOrDefault(kv => string.Equals(kv.Key, column.DbName, StringComparison.OrdinalIgnoreCase)).Value;
+    }
+
+    /// <summary>
+    /// The write scope of updates and deletes written together. The planner's chain collects the terms
+    /// here (<see cref="Accept"/>) and puts the scope on the shared statement; the per-row question,
+    /// whether a row is out of scope or not there at all, becomes one for the run
+    /// (<see cref="BeginAsync"/>, <see cref="RunCheck.StillHoldsAsync"/>).
+    /// </summary>
+    internal sealed class WriteRunScope
+    {
+        private IDbTable? _table;
+        private IReadOnlyList<ResolvedWriteScopeTerm> _terms = Array.Empty<ResolvedWriteScopeTerm>();
+        private IReadOnlyList<IReadOnlyList<object>> _values = Array.Empty<IReadOnlyList<object>>();
+        private TableFilter? _priorScope;
+        private MutationTransformContext? _context;
+
+        /// <summary>
+        /// Whether <paramref name="dialect"/> can check a run: it reads rows by many keys at once, and
+        /// its staged statements name the staging table <c>s</c>.
+        /// </summary>
+        internal static bool TakesWriteRuns(ISqlDialect dialect) => dialect.OrderedInsertReturningParameterLimit is not null;
+
+        /// <summary>Whether the scope binds the caller: false when no row of the batch was put under it.</summary>
+        public bool Binds => _context is not null;
+
+        /// <summary>
+        /// The condition the shared statement carries for one row. It reads a new scoped value from the
+        /// staged row, so rows that set the same columns share one condition.
+        /// </summary>
+        /// <param name="priorScope">
+        /// The scope every earlier transformer put on the write. The rows of a plan share it: the planner
+        /// refuses rows whose filters differ.
+        /// </param>
+        internal TableFilter Accept(
+            IDbTable table, IReadOnlyList<ResolvedWriteScopeTerm> terms, IReadOnlyList<IReadOnlyList<object>> values,
+            MutationType mutationType, IReadOnlyDictionary<string, object?> data, TableFilter? priorScope,
+            MutationTransformContext context)
+        {
+            (_table, _terms, _values, _priorScope, _context) = (table, terms, values, priorScope, context);
+            var keys = table.KeyColumns.Select(k => k.ColumnName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var set = mutationType == MutationType.Update
+                ? data.Keys.Where(c => !keys.Contains(c)).ToList()
+                : new List<string>();
+            var moves = terms.Any(t => set.Contains(t.Column.DbName, StringComparer.OrdinalIgnoreCase));
+            return TableFilter.MutationPredicate((dialect, parameters) =>
+            {
+                var before = parameters.Parameters.Count;
+                var sql = WriteScope.Render(terms, values, WriteScope.StoredRow, dialect, parameters);
+                if (moves)
+                    sql = $"({sql}) AND ({WriteScope.Render(terms, values, WriteScope.StagedRow(set), dialect, parameters)})";
+                return new ParameterizedSql(sql, parameters.Parameters.Skip(before).ToList());
+            });
+        }
+
+        /// <summary>
+        /// Reads and locks the rows a run is about to write and asks whether each is in scope as stored
+        /// and, for an update, as the run leaves it. Null when a row is not there, is out of scope, or
+        /// may only be judged at its own turn: the rows are then written one by one, which tells a
+        /// refusal from a key that matches nothing.
+        /// </summary>
+        /// <param name="setColumns">The columns the run sets; empty for a delete.</param>
+        /// <param name="rows">Each row's full primary key, and the values it sets.</param>
+        public async ValueTask<RunCheck?> BeginAsync(
+            bool isDelete, IReadOnlyList<string> setColumns, IReadOnlyList<IReadOnlyDictionary<string, object?>> rows)
+        {
+            var (table, context) = (_table!, _context!);
+            if (rows.Count > 1 && MayWriteItsOwnMemberships(table, setColumns))
+                return null;
+
+            var dialect = context.Dialect!;
+            var limit = dialect.OrderedInsertReturningParameterLimit!.Value;
+            var keyColumns = table.KeyColumns.ToList();
+            var scoped = _terms.Select(t => t.Column.DbName).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var stored = await MutationCommandExecutor.LoadRowsByKeys(
+                context.Connection!, context.Transaction, dialect, table, keyColumns,
+                keyColumns.Select(k => k.ColumnName).Union(scoped, StringComparer.OrdinalIgnoreCase).ToList(),
+                rows, limit, context.CancellationToken, (dialect.UpdateLockTableHint, dialect.UpdateLockClause), _priorScope);
+            // A row an earlier transformer hides from the caller is not read, nor waited for.
+            if (stored.Count != rows.Count)
+                return null;
+            // A key found in another spelling, by the column's collation or by a cast (2.4 finds the
+            // integer 2): the row's own statement compares the key as the caller wrote it.
+            var storedByKey = new Dictionary<string, IReadOnlyDictionary<string, object?>>(StringComparer.Ordinal);
+            if (!stored.All(row => storedByKey.TryAdd(KeyOf(row), row)) || !rows.All(row => storedByKey.ContainsKey(KeyOf(row))))
+                return null;
+            var before = Check(stored);
+            if (!await before.ProposedInScopeAsync())
+                return null;
+            if (isDelete)
+                return new RunCheck(before, null, rows.Count);
+
+            var moved = scoped.Where(c => setColumns.Contains(c, StringComparer.OrdinalIgnoreCase)).ToList();
+            if (moved.Count == 0)
+                return new RunCheck(null, before, rows.Count);
+
+            var updated = new List<IReadOnlyDictionary<string, object?>>(rows.Count);
+            foreach (var row in rows)
+            {
+                var asUpdated = new Dictionary<string, object?>(storedByKey[KeyOf(row)], StringComparer.OrdinalIgnoreCase);
+                foreach (var column in moved)
+                    asUpdated[column] = row[column];
+                updated.Add(asUpdated);
+            }
+            var after = Check(updated);
+            return await after.ProposedInScopeAsync() ? new RunCheck(before, after, rows.Count) : null;
+
+            string KeyOf(IReadOnlyDictionary<string, object?> row) => string.Join("\u0000", keyColumns.Select(k =>
+                BatchDuplicateNormalizer.KeyIdentity(dialect, table, k.ColumnName, row[k.ColumnName])));
+
+            InsertRunCheck Check(IReadOnlyList<IReadOnlyDictionary<string, object?>> images)
+                => new(table, _terms, _values, context, images, limit);
+        }
+
+        /// <summary>
+        /// Whether the run may write what its own scope reads. One row could take the caller's
+        /// membership away and a later one give it back, which no question before or after the run
+        /// shows. That is a table that is its own membership table, or its partition or relative, when the
+        /// run sets a column the scope reads or the database computes one from the others, and any
+        /// membership view, which may read the table. Deletes only take a table's memberships away, so the question after them shows it.
+        /// </summary>
+        private bool MayWriteItsOwnMemberships(IDbTable table, IReadOnlyList<string> setColumns)
+            => _terms.Any(t => t.MemberTable is { } members
+                && (members is not DbTable { TableType: "BASE TABLE" }
+                    || (DbTable.MayHoldTheSameRows(members, table)
+                        && setColumns.Count > 0
+                        && new[] { t.MemberColumn, t.FilterColumn, t.FlagColumn }.Any(c =>
+                            c is not null && (c.IsComputed || setColumns.Contains(c.DbName, StringComparer.OrdinalIgnoreCase))))));
+
+        /// <summary>One run whose rows were in scope before it was written.</summary>
+        /// <param name="Before">The scoped values the rows held, where the written rows do not show them.</param>
+        /// <param name="After">The rows as an update leaves them; null for a delete.</param>
+        internal sealed record RunCheck(InsertRunCheck? Before, InsertRunCheck? After, int Rows)
+        {
+            /// <summary>
+            /// Whether, now that the run is written, the scope still admits what the rows held and every
+            /// updated row is stored in scope with the scoped values it was given: an earlier row, or its
+            /// trigger, took nothing away that a later row needed. The insert run's limit applies: what
+            /// was taken away and given back within the run is not seen.
+            /// </summary>
+            public async ValueTask<bool> StillHoldsAsync()
+                => (Before is null || await Before.ProposedInScopeAsync())
+                   && (After is null || await After.StoredInScopeAsync(new object?[Rows]));
+        }
     }
 
     private static async Task<object?> ScalarAsync(

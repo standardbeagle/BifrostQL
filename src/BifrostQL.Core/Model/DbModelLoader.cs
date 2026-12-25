@@ -202,6 +202,8 @@ namespace BifrostQL.Model
                 ColumnPrefixGroups = source.ColumnPrefixGroups,
                 Indexes = source.Indexes,
                 LoginGrants = source.LoginGrants,
+                FollowedOnUpdate = source.FollowedOnUpdate,
+                SharesRowsWithRelatives = source.SharesRowsWithRelatives,
             };
         }
     }

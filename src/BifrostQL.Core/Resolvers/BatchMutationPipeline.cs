@@ -240,6 +240,9 @@ namespace BifrostQL.Core.Resolvers
                 var runsAreUndoable = recordsHistory || isWriteScoped || checksParents;
                 var insertsShareAStatement = MutationCommandExecutor.CanInsertCheckedRun(dialect, table)
                     && !MutationNotifier.AnyPerRowInTransactionHookAppliesToInsertRun(ctx.Services, ctx.Model, table)
+                    // One statement takes a child before its parent. Undo goes back row by row, last first,
+                    // and could not remove that parent.
+                    && !(ReferencesItself(table) && MutationNotifier.RecordsUndoOfRuns(ctx.Services, table))
                     // A check that may read what an earlier row wrote runs right before its own row.
                     && !ctx.Transformers.Any(t => t.RequiresWriteTransaction(table) && !t.ChecksBatchBeforeWriting(table))
                     && (!runsAreUndoable || (checksRunFirst && transaction.SupportsSavepoints))
@@ -527,6 +530,11 @@ namespace BifrostQL.Core.Resolvers
                 // the run, or a membership its scope reads.
                 if (group.Op == BulkBatch.BulkOpCode.Update && rows.Count > 1 && IsFollowed(set.Table, group.SetColumns))
                     return null;
+                // A statement checks a foreign key of the table to itself when it ends, a row's undo at
+                // once: only an order that single writes can take can be undone.
+                if (group.Op == BulkBatch.BulkOpCode.Update && rows.Count > 1 && SetsAReferenceToItself(set.Table, group.SetColumns)
+                    && MutationNotifier.RecordsUndoOfRuns(ctx.Services, set.Table))
+                    return null;
                 // A soft delete is staged as the update it is, and recorded as one.
                 var operation = group.Op == BulkBatch.BulkOpCode.Delete ? MutationType.Delete : MutationType.Update;
                 var keys = rows.Select(r => r.Values).ToList();
@@ -580,6 +588,13 @@ namespace BifrostQL.Core.Resolvers
 
         private static bool ReferencesItself(IDbTable table)
             => table.SingleLinks.Values.Any(link => DbTable.MayHoldTheSameRows(link.ParentTable, table));
+
+        /// <summary>Whether the run sets a column at either end of a foreign key of the table to itself, or one computed there.</summary>
+        private static bool SetsAReferenceToItself(IDbTable table, IReadOnlyList<string> setColumns)
+            => table.SingleLinks.Values
+                .Where(link => DbTable.MayHoldTheSameRows(link.ParentTable, table))
+                .SelectMany(link => link.ChildIds.Concat(link.ParentIds))
+                .Any(c => c.IsComputed || setColumns.Contains(c.ColumnName, StringComparer.OrdinalIgnoreCase));
 
         /// <summary>Whether a foreign key follows a column the run sets, or one the database computes from others.</summary>
         private static bool IsFollowed(IDbTable table, IReadOnlyList<string> setColumns)

@@ -334,7 +334,8 @@ namespace BifrostQL.Core.Modules.History
                     records.Add(record);
             }
 
-            await HistoryTableWriter.WriteRunAsync(records, context, parameterLimit);
+            if (records.Count > 0)
+                await HistoryTableWriter.WriteRunAsync(records, context, parameterLimit);
             return images;
         }
 

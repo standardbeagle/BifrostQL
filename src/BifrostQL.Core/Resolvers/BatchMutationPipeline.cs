@@ -69,8 +69,8 @@ namespace BifrostQL.Core.Resolvers
         /// row count. Post-commit observers fire only after the commit, so audit and
         /// state-transition notifications never describe rolled-back work. With a
         /// <see cref="MutationPipelineContext.WriteScope"/> (a batch that records an operation
-        /// id) the actions run on the scope's transaction, per row, and the observers wait for
-        /// the scope's commit.
+        /// id, or an operation's delta) the actions run on the scope's transaction, and the
+        /// observers wait for the scope's commit.
         /// </summary>
         public static async Task<int> ExecuteBatchAsync(
             IDbTable table, IReadOnlyList<BatchAction> actions, MutationPipelineContext ctx)
@@ -113,12 +113,10 @@ namespace BifrostQL.Core.Resolvers
             // have written anything) falls through to the per-row loop below. The plan is
             // built before any write transaction exists, so its chain runs on the
             // connection-less context above; a table whose transformers need the
-            // transaction is ineligible (BulkBatchPlanBuilder.IsEligible). Inside a host
-            // operation's scope (DeltaAsync) the executor joins the scope's connection and
-            // transaction instead of committing its own. A GraphQL batch that records an
-            // operation id also runs in a scope, and stays on the per-row path.
-            if ((ctx.WriteScope is null || ctx.Operation is not null)
-                && ctx.ConnFactory.BulkBatchExecutor is { } bulkExecutor)
+            // transaction is ineligible (BulkBatchPlanBuilder.IsEligible). Inside a scope (a
+            // host operation's DeltaAsync, a batch that records an operation id) the executor
+            // joins the scope's connection and transaction instead of committing its own.
+            if (!ctx.PerRowOnly && ctx.ConnFactory.BulkBatchExecutor is { } bulkExecutor)
             {
                 var built = await BulkBatch.BulkBatchPlanBuilder.TryBuildAsync(table, actions, ctx, transformContext);
                 if (built is not null)
@@ -136,6 +134,13 @@ namespace BifrostQL.Core.Resolvers
                         // batch on the per-row path, which fails at the action that breaks it
                         // and names it (extensions.actionIndex).
                         bulkTotal = null;
+                    }
+                    catch (BifrostExecutionError ex) when (ctx.WriteScope is not null && ctx.Operation is null && IsRowRefusal(ex, ctx.Model))
+                    {
+                        // The same refusal inside a scope whose only write is this batch: the
+                        // scope's transaction is spent, so its owner rolls it back and runs the
+                        // batch again per row in a fresh one (ExecuteRecordedBatchAsync).
+                        throw new FastPathRefusal(ex);
                     }
                     if (bulkTotal is not null)
                         return bulkTotal.Value;
@@ -233,6 +238,30 @@ namespace BifrostQL.Core.Resolvers
                 });
             }
         }
+
+        /// <summary>
+        /// Runs <paramref name="attempt"/>, a whole operation scope around one batch, and runs it
+        /// once more with <see cref="MutationPipelineContext.PerRowOnly"/> when the database
+        /// refused a row of the set-based fast path. The first scope has rolled back whole, the
+        /// operation id's claim included, so nothing was written; the second claims the id again,
+        /// so a concurrent request that recorded it meanwhile is answered from its record. The
+        /// per-row run fails at, and names, the action that breaks the rule.
+        /// </summary>
+        /// <param name="attempt">Runs the scope; its argument is the per-row flag to pass on.</param>
+        public static async Task<object?> ExecuteRecordedBatchAsync(Func<bool, Task<object?>> attempt)
+        {
+            try
+            {
+                return await attempt(false);
+            }
+            catch (FastPathRefusal)
+            {
+                return await attempt(true);
+            }
+        }
+
+        /// <summary>A row refusal of the set-based fast path inside a scope that is to be run again per row.</summary>
+        private sealed class FastPathRefusal(BifrostExecutionError refusal) : BifrostExecutionError(refusal.Message, refusal);
 
         /// <summary>
         /// Runs the built plan through the provider's set-based executor and fans the result
@@ -454,15 +483,34 @@ namespace BifrostQL.Core.Resolvers
         /// <summary>
         /// True when a set-based statement's failure is a refusal of some row rather than of the
         /// batch: a classified constraint violation, a value the column cannot hold
-        /// (<c>INVALID_VALUE</c>, such as a label an enum lacks), or a trigger's own refusal: a
-        /// driver error the model declares in <c>db-refusal</c>, or whose code it lists in
-        /// <c>db-error-passthrough</c>, which the GraphQL answer words as <c>VALIDATION_FAILED</c>. The per-row replay names the refused action.
+        /// (<c>INVALID_VALUE</c>, such as a label an enum lacks), a stale concurrency token
+        /// (<c>CONFLICT</c>), or a trigger's own refusal: a driver error the model declares in
+        /// <c>db-refusal</c>, or whose code it lists in <c>db-error-passthrough</c>, which the
+        /// GraphQL answer words as <c>VALIDATION_FAILED</c>. The per-row replay names the refused action.
         /// </summary>
         private static bool IsRowRefusal(BifrostExecutionError error, IDbModel model)
             => error.ConstraintViolation is not null
-               || error.ErrorCode == BifrostExecutionError.InvalidValueCode
+               || error.ErrorCode is BifrostExecutionError.InvalidValueCode or BifrostExecutionError.ConflictCode
+               || IsRowErrorState(error)
                || DeclaredRefusals.FromPrefix(error, model) is not null
                || BifrostExecutionError.FromListedDatabaseError(error, DatabaseErrorMapping.PassthroughCodes(model)) is not null;
+
+        /// <summary>
+        /// A SQLSTATE that speaks of a value or a row whatever the model lists: a data exception
+        /// (class 22), an integrity violation (class 23, NOT NULL among them) or a routine's own
+        /// raise (PostgreSQL P0001, MySQL 45000). SQL Server reports no SQLSTATE.
+        /// </summary>
+        private static bool IsRowErrorState(Exception? error)
+        {
+            for (; error is not null; error = error.InnerException)
+            {
+                if (error is DbException { SqlState: { } state })
+                    return state is "P0001" or "45000"
+                        || state.StartsWith("22", StringComparison.Ordinal)
+                        || state.StartsWith("23", StringComparison.Ordinal);
+            }
+            return false;
+        }
 
         /// <summary>
         /// Runs one action's work and stamps any error it raises with the action's position

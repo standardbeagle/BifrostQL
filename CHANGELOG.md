@@ -67,6 +67,15 @@ apply each breaking or behaviour-change step on the way.
 
 On `main` after v0.4.56; not yet on NuGet.
 
+### Changed
+
+- **A batch that carries an operation id takes the set-based fast path.** `_operationId` or `Idempotency-Key` (which `@bifrostql/react` sends with every batch) used to pin a `<table>_batch` to one statement per row. It now runs set-based, under the same rules as a batch without an id, on the transaction that also writes its record. A refused row still carries `extensions.actionIndex`: the refused attempt rolls back whole, its claim included, and the batch runs once more per row.
+- **A stale concurrency token or a NOT NULL refusal on the fast path carries `extensions.actionIndex`.** Only constraint, invalid-value and listed trigger refusals were run again per row to name the action.
+
+### Fixed
+
+- **SQL Server: a write after a set-based batch in the same operation reports its rows again.** The bulk batch left `SET NOCOUNT ON` on the operation's connection when it held only inserts, so the operation's next write read as affecting no row.
+
 ## 0.4.56 — 2026-12-24 (authorization on writes, refusal codes, atomic workflows)
 
 Tag `v0.4.56` · NuGet pending.

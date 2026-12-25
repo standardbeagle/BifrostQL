@@ -46,6 +46,12 @@ namespace BifrostQL.Core.Resolvers
         public bool RecordsOperationId { get; init; }
 
         /// <summary>
+        /// True keeps a batch off the set-based fast path: the rerun that names the action the
+        /// database refused there (<see cref="BatchMutationPipeline.ExecuteRecordedBatchAsync"/>).
+        /// </summary>
+        public bool PerRowOnly { get; init; }
+
+        /// <summary>
         /// The server operation making this write, null for a generated write; copied to every
         /// transformer context (<see cref="MutationTransformContext.Operation"/>).
         /// </summary>

@@ -61,7 +61,6 @@ var result = await mutationIntentExecutor.ExecuteBatchAsync(new MutationBatchInt
 The fast path engages when all of these hold; anything else falls back to the per-row loop (the same semantics, apart from the [exception below](#how-the-fast-path-keeps-document-order), just slower — falling back is normal operation):
 
 - the provider has a bulk executor (SQL Server, PostgreSQL, MySQL — SQLite deliberately stays per-row: a single in-process writer has no round trips to save),
-- the batch does not carry an `_operationId` / `Idempotency-Key`: such a batch runs per row on the transaction that also writes its operation record,
 - the batch has at least `bulk-batch-threshold` actions (default 50; `0` or a negative value disables per table) and at most `batch-max-size` (`DeltaAsync` has no size cap),
 - no before-commit or in-transaction mutation hook applies to the table (approval workflows, change history, CDC outbox need per-row before-images and identities). Applicability, not registration: every host registers the built-in hooks unconditionally and each one no-ops for tables that did not opt in, so the gate asks whether a registered hook can act on *this* table. A hook that does not declare applicability counts as applying, so an unrecognised third-party hook still forces the per-row path,
 - no registered mutation transformer requires the write transaction for the table (`IMutationTransformer.RequiresWriteTransaction(table)` returns `true`, because the bulk plan transforms rows before opening a write transaction). Built-in example: a table with a database foreign key referencing a `tenant-filter` parent table requires the write transaction for its cross-tenant parent check,
@@ -70,6 +69,10 @@ The fast path engages when all of these hold; anything else falls back to the pe
 - the table has no state machine,
 - every row's transformer filter (tenant scope, policy row scope, soft-delete guard) renders identically — true for normal tenant/policy filters; per-row-varying filters (e.g. optimistic-concurrency tokens at *different* versions in one batch) fall back,
 - the document has at most 8 runs (see [How the fast path keeps document order](#how-the-fast-path-keeps-document-order)).
+
+### With an operation id
+
+A batch that carries an [`_operationId` or `Idempotency-Key`](/BifrostQL/guides/mutations/#operation-ids) takes the same fast path under the same rules, on the transaction that also writes its operation record, so the batch and its record commit together or not at all. When the database refuses a row, the transaction rolls back whole, the id's claim included, and the batch runs once more per row in a fresh transaction to name the refused action. A retry is answered from the record and writes nothing.
 
 ### Inside a server operation
 

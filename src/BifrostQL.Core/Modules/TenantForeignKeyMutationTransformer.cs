@@ -87,6 +87,19 @@ public sealed class TenantForeignKeyMutationTransformer : IMutationTransformer, 
     public bool RequiresWriteTransaction(IDbTable table)
         => table.SingleLinks.Values.Any(link => IsTenantScopedForeignKey(link) || FkRequires.AppliesTo(link));
 
+    /// <summary>
+    /// A batch's rows may all be checked before the first is written, unless an earlier row can
+    /// change a later row's answer: a checked foreign key points back at the written table, so an
+    /// earlier row may be the parent; or a foreign key has <c>fk-requires</c>, whose condition reads
+    /// the parent's state, which a trigger on the written table may change (the last unit sold
+    /// closes the product).
+    /// </summary>
+    public bool ChecksBatchBeforeWriting(IDbTable table)
+        => !table.SingleLinks.Values.Any(link => FkRequires.AppliesTo(link)
+            || IsTenantScopedForeignKey(link)
+            && string.Equals(link.ParentTable.TableSchema, table.TableSchema, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(link.ParentTable.DbName, table.DbName, StringComparison.OrdinalIgnoreCase));
+
     public async ValueTask<MutationTransformResult> TransformAsync(
         IDbTable table,
         MutationType mutationType,
@@ -116,6 +129,11 @@ public sealed class TenantForeignKeyMutationTransformer : IMutationTransformer, 
         probes.Sort(ParentProbe.Order);
         foreach (var probe in probes)
         {
+            // While a batch's rows are judged together, a parent accepted for one row stays
+            // accepted: it is locked, and nothing is written in between. The tenant answer only: a
+            // table with fk-requires never gets here with a remembering context.
+            if (probe.Rule is null && context.ReferenceVerified(probe.Parent, probe.Key))
+                continue;
             var (callers, open) = await JudgeParentAsync(probe, context);
             if (!callers)
                 return Refused(mutationType, data);
@@ -128,6 +146,8 @@ public sealed class TenantForeignKeyMutationTransformer : IMutationTransformer, 
                     ErrorCode = probe.Rule!.Code,
                     DeclaredRefusal = true,
                 };
+            if (probe.Rule is null)
+                context.RememberReference(probe.Parent, probe.Key);
         }
         return new MutationTransformResult
         {

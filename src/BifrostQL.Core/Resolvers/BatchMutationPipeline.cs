@@ -112,11 +112,14 @@ namespace BifrostQL.Core.Resolvers
             // inline SQL transaction. A null plan (or a staging-phase failure, which cannot
             // have written anything) falls through to the per-row loop below. The plan is
             // built before any write transaction exists, so its chain runs on the
-            // connection-less context above; a table whose transformers need the
-            // transaction is ineligible (BulkBatchPlanBuilder.IsEligible). Inside a scope (a
-            // host operation's DeltaAsync, a batch that records an operation id) the executor
-            // joins the scope's connection and transaction instead of committing its own.
-            if (!ctx.PerRowOnly && ctx.ConnFactory.BulkBatchExecutor is { } bulkExecutor)
+            // connection-less context above. A table whose transformers read through the
+            // write's transaction gets its plan built inside that transaction instead
+            // (RunActionsAsync). Inside a scope (a host operation's DeltaAsync, a batch that
+            // records an operation id) the executor joins the scope's connection and
+            // transaction instead of committing its own.
+            var bulkExecutor = ctx.PerRowOnly ? null : ctx.ConnFactory.BulkBatchExecutor;
+            var planInTransaction = bulkExecutor is not null && BulkBatch.BulkBatchPlanBuilder.PlansInTransaction(table, ctx);
+            if (bulkExecutor is not null && !planInTransaction)
             {
                 var built = await BulkBatch.BulkBatchPlanBuilder.TryBuildAsync(table, actions, ctx, transformContext);
                 if (built is not null)
@@ -148,6 +151,7 @@ namespace BifrostQL.Core.Resolvers
             }
 
             var outcomes = new List<BatchActionOutcome>();
+            int? bulkTotalInTransaction = null;
             if (ctx.WriteScope is { } scope)
             {
                 await scope.JoinAsync((conn, transaction) => RunActionsAsync(conn, transaction, scope.TransactionState));
@@ -159,7 +163,20 @@ namespace BifrostQL.Core.Resolvers
                 // the pool) and propagates as cancellation, not as a database fault. One
                 // per-transaction bag for the whole batch; each action gets its own per-action
                 // bag when its hook context is built.
-                await MutationCommandExecutor.RunInTransactionAsync(
+                try
+                {
+                    await RunInOwnTransactionAsync();
+                }
+                catch (FastPathRefusal)
+                {
+                    // The database refused a row of the set-based statements and the transaction
+                    // rolled back: the per-row run names the action.
+                    planInTransaction = false;
+                    outcomes.Clear();
+                    await RunInOwnTransactionAsync();
+                }
+
+                Task RunInOwnTransactionAsync() => MutationCommandExecutor.RunInTransactionAsync(
                     ctx.ConnFactory,
                     (conn, transaction) => RunActionsAsync(conn, transaction, MutationObserverContext.NewMutationState()),
                     ct);
@@ -184,6 +201,8 @@ namespace BifrostQL.Core.Resolvers
             else
                 await NotifyObserversAsync(ctx.Services, ctx.Model, table, outcomes, ctx.UserContext);
 
+            if (bulkTotalInTransaction is { } databaseTotal)
+                return databaseTotal;
             var totalAffected = 0;
             foreach (var outcome in outcomes) totalAffected += outcome.Affected;
             return totalAffected;
@@ -198,6 +217,13 @@ namespace BifrostQL.Core.Resolvers
             async Task RunActionsAsync(DbConnection conn, DbTransaction transaction, IDictionary<string, object?> transactionState)
             {
                 var dialect = ctx.ConnFactory.Dialect;
+                if (planInTransaction
+                    && await TryRunSetBasedAsync(conn, transaction, bulkExecutor!) is { } setBased)
+                {
+                    bulkTotalInTransaction = setBased.Total;
+                    outcomes.AddRange(setBased.Outcomes);
+                    return;
+                }
                 var execContext = new BatchExecutionContext(
                     table, ctx.Transformers, ctx.Model, dialect, conn, transaction,
                     ctx.UserContext, transformContext.With(write: (conn, transaction, dialect, ct)),
@@ -236,6 +262,41 @@ namespace BifrostQL.Core.Resolvers
                     TransactionState = transactionState,
                     CancellationToken = ct,
                 });
+            }
+
+            // The fast path for a table whose transformers read through the write's transaction:
+            // every row's chain runs first, on the transaction and before anything is written, then
+            // the rows are applied set-based on it. Null leaves the transaction clean for the
+            // per-row loop: an ineligible batch, a staging failure (rolled back to its savepoint),
+            // or a row the chain refused, which the per-row loop judges again in document order (an
+            // earlier row's trigger may have made it valid) and names.
+            async Task<(int Total, List<BatchActionOutcome> Outcomes)?> TryRunSetBasedAsync(
+                DbConnection conn, DbTransaction transaction, BulkBatch.IBulkBatchExecutor executor)
+            {
+                BulkBatch.BulkBatchPlanBuilder.BuiltBulkBatch? built;
+                try
+                {
+                    built = await BulkBatch.BulkBatchPlanBuilder.TryBuildAsync(table, actions, ctx,
+                        transformContext.With(write: (conn, transaction, ctx.ConnFactory.Dialect, ct)).WithVerifiedReferences());
+                }
+                catch (BifrostExecutionError ex) when (!CausedByDatabase(ex))
+                {
+                    return null;
+                }
+                if (built is null)
+                    return null;
+                try
+                {
+                    var result = await JoinBulkAsync(table, ctx, executor, built, conn, transaction);
+                    return result is null ? null : (result.TotalAffected, OutcomesOf(built, result));
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException && ctx.Operation is null)
+                {
+                    var error = ex as BifrostExecutionError ?? BifrostExecutionError.FromDatabaseException(ex);
+                    if (IsRowRefusal(error, ctx.Model))
+                        throw new FastPathRefusal(error);
+                    throw;
+                }
             }
         }
 
@@ -281,21 +342,9 @@ namespace BifrostQL.Core.Resolvers
             {
                 BulkBatch.BulkBatchResult? joined = null;
                 // JoinAsync marks the scope faulted on any failure that reaches it. A staging
-                // failure never does: the executor rolled back to its savepoint, so the
-                // transaction is clean and the per-row path runs the batch on it instead.
+                // failure never does (JoinBulkAsync).
                 await scope.JoinAsync(async (conn, transaction) =>
-                {
-                    try
-                    {
-                        joined = await executor.TryExecuteInTransactionAsync(built.Plan, conn, transaction, ct);
-                    }
-                    catch (BulkBatch.BulkBatchStagingException ex)
-                    {
-                        logger?.LogWarning(ex,
-                            "Bulk batch staging failed for {Table}; running the {Rows}-row batch on the per-row path instead",
-                            table.DbName, built.Plan.Rows.Count);
-                    }
-                });
+                    joined = await JoinBulkAsync(table, ctx, executor, built, conn, transaction));
                 if (joined is null)
                     return null;
                 result = joined;
@@ -331,13 +380,59 @@ namespace BifrostQL.Core.Resolvers
                 }
             }
 
+            // A joined run logged its load in JoinBulkAsync.
+            if (ctx.WriteScope is null)
+                LogStagingLoad(logger, table, built, result);
+
+            var outcomes = OutcomesOf(built, result);
+            if (ctx.WriteScope is { } committing)
+                committing.AfterCommit(async () => await NotifyObserversAsync(ctx.Services, ctx.Model, table, outcomes, ctx.UserContext));
+            else
+                await NotifyObserversAsync(ctx.Services, ctx.Model, table, outcomes, ctx.UserContext);
+            return result.TotalAffected;
+        }
+
+        /// <summary>
+        /// Runs the plan on an open transaction (a scope's, or the batch's own). Null when the
+        /// executor cannot join it or its staging failed: the executor rolled back to its
+        /// savepoint, so the transaction is clean and the per-row path runs the batch on it.
+        /// </summary>
+        private static async Task<BulkBatch.BulkBatchResult?> JoinBulkAsync(
+            IDbTable table, MutationPipelineContext ctx, BulkBatch.IBulkBatchExecutor executor,
+            BulkBatch.BulkBatchPlanBuilder.BuiltBulkBatch built, DbConnection conn, DbTransaction transaction)
+        {
+            var logger = ctx.Services?.GetService<ILoggerFactory>()?.CreateLogger("BifrostQL.BulkBatch");
+            try
+            {
+                var result = await executor.TryExecuteInTransactionAsync(built.Plan, conn, transaction, ctx.CancellationToken);
+                if (result is not null)
+                    LogStagingLoad(logger, table, built, result);
+                return result;
+            }
+            catch (BulkBatch.BulkBatchStagingException ex)
+            {
+                logger?.LogWarning(ex,
+                    "Bulk batch staging failed for {Table}; running the {Rows}-row batch on the per-row path instead",
+                    table.DbName, built.Plan.Rows.Count);
+                return null;
+            }
+        }
+
+        private static void LogStagingLoad(
+            ILogger? logger, IDbTable table, BulkBatch.BulkBatchPlanBuilder.BuiltBulkBatch built, BulkBatch.BulkBatchResult result)
+        {
             if (result.StagingLoad.Streamed)
                 logger?.LogDebug("Bulk batch for {Table} streamed {Rows} rows into staging", table.DbName, built.Plan.Rows.Count);
             else
                 logger?.LogWarning(
                     "Bulk batch for {Table} loaded {Rows} rows with the chunked INSERT, not the streaming load: {Reason}",
                     table.DbName, built.Plan.Rows.Count, result.StagingLoad.ChunkedReason);
+        }
 
+        /// <summary>What each staged action did, for the post-commit observers.</summary>
+        private static List<BatchActionOutcome> OutcomesOf(
+            BulkBatch.BulkBatchPlanBuilder.BuiltBulkBatch built, BulkBatch.BulkBatchResult result)
+        {
             // Inserts always land exactly one row (a failure aborted the transaction);
             // updates/deletes report per-row via the executor's affected seq entries — one per
             // affected target row — so a scoped-away row notifies observers with Affected 0
@@ -345,16 +440,11 @@ namespace BifrostQL.Core.Resolvers
             var affectedBySeq = result.AffectedSeqs
                 .GroupBy(s => s)
                 .ToDictionary(g => g.Key, g => g.Count());
-            var outcomes = built.Outcomes
+            return built.Outcomes
                 .Select(o => new BatchActionOutcome(
                     o.MutationType == MutationType.Insert ? 1 : affectedBySeq.GetValueOrDefault(o.Seq),
                     o.MutationType, o.Data, Transition: null))
                 .ToList();
-            if (ctx.WriteScope is { } committing)
-                committing.AfterCommit(async () => await NotifyObserversAsync(ctx.Services, ctx.Model, table, outcomes, ctx.UserContext));
-            else
-                await NotifyObserversAsync(ctx.Services, ctx.Model, table, outcomes, ctx.UserContext);
-            return result.TotalAffected;
         }
 
         private static async ValueTask NotifyObserversAsync(
@@ -494,6 +584,17 @@ namespace BifrostQL.Core.Resolvers
                || IsRowErrorState(error)
                || DeclaredRefusals.FromPrefix(error, model) is not null
                || BifrostExecutionError.FromListedDatabaseError(error, DatabaseErrorMapping.PassthroughCodes(model)) is not null;
+
+        /// <summary>True when a driver error lies behind <paramref name="error"/>, so a transaction it ran in may be aborted.</summary>
+        private static bool CausedByDatabase(Exception? error)
+        {
+            for (; error is not null; error = error.InnerException)
+            {
+                if (error is DbException)
+                    return true;
+            }
+            return false;
+        }
 
         /// <summary>
         /// A SQLSTATE that speaks of a value or a row whatever the model lists: a data exception

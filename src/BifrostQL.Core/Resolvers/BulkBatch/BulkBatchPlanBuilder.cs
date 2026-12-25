@@ -16,8 +16,9 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
     /// an in-transaction hook that APPLIES TO THE TABLE (approval/history/CDC need per-row
     /// before-images and identities; the built-ins are registered in every host and no-op per
     /// table, so applicability is the question, never registration), upserts (per-row existence probe), state machines (per-row current-row
-    /// load), a transformer that reads through the write transaction
-    /// (<see cref="IMutationTransformer.RequiresWriteTransaction"/>), heterogeneous transformer filters — returns null so the caller keeps the
+    /// load), a transformer whose reads must see the rows written before it in the batch
+    /// (<see cref="IMutationTransformer.RequiresWriteTransaction"/> without
+    /// <see cref="IMutationTransformer.ChecksBatchBeforeWriting"/>), heterogeneous transformer filters — returns null so the caller keeps the
     /// per-row pipeline: falling back is normal operation, never an error.
     /// </summary>
     internal static class BulkBatchPlanBuilder
@@ -169,6 +170,13 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
             return new BuiltBulkBatch(plan, outcomes);
         }
 
+        /// <summary>
+        /// Whether the plan must be built inside the write's transaction, because a transformer
+        /// reads (and locks) through it on <paramref name="table"/>.
+        /// </summary>
+        internal static bool PlansInTransaction(IDbTable table, MutationPipelineContext ctx)
+            => ctx.Transformers.Any(t => t.RequiresWriteTransaction(table));
+
         internal static bool IsEligible(
             IDbTable table,
             IReadOnlyList<BatchMutationPipeline.BatchAction> actions,
@@ -214,10 +222,11 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                 reason = "in-transaction mutation hooks apply to this table";
                 return false;
             }
-            // The plan's chain runs before any write transaction exists, so a transformer that
-            // reads through the write's connection (the tenant foreign-key check) cannot run
-            // here. Asked per TABLE, with the transformer's own predicate — never "is such a
-            // transformer registered?", which the built-in registration makes constant.
+            // The plan's chain runs before anything is written. A transformer that reads through
+            // the write's connection gets it (PlansInTransaction) only when it declares its answer
+            // does not depend on the batch's earlier rows. Asked per TABLE, with the transformer's
+            // own predicate — never "is such a transformer registered?", which the built-in
+            // registration makes constant.
             // policy-write-scope probes the stored row and the membership tables through the
             // write's transaction (MutationTransformersWrap runs it after the chain).
             if (Auth.WriteScope.AppliesTo(table))
@@ -247,9 +256,9 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                 reason = "an update carries a file column's value, which is checked against the stored row";
                 return false;
             }
-            if (ctx.Transformers.Any(t => t.RequiresWriteTransaction(table)))
+            if (ctx.Transformers.Any(t => t.RequiresWriteTransaction(table) && !t.ChecksBatchBeforeWriting(table)))
             {
-                reason = "a mutation transformer reads through the write transaction on this table";
+                reason = "a mutation transformer reads what the batch's earlier rows wrote on this table";
                 return false;
             }
             reason = "";

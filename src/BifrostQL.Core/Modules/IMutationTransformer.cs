@@ -176,14 +176,26 @@ public interface IMutationTransformer
     /// <summary>
     /// True when this transformer must read through the write's own connection and
     /// transaction (<see cref="MutationTransformContext.Connection"/>) on
-    /// <paramref name="table"/>. The bulk set-based batch fast path transforms its rows
-    /// before any write transaction exists, so a table for which any transformer answers
-    /// true is kept on the per-row batch path, where the context carries the transaction.
+    /// <paramref name="table"/>. The bulk set-based batch fast path transforms every row
+    /// before it writes any, so a table for which any transformer answers true is kept on the
+    /// per-row batch path, unless that transformer also answers
+    /// <see cref="ChecksBatchBeforeWriting"/>; the fast path then transforms the rows inside
+    /// the write's transaction, and the context carries it.
     /// Must use the same predicate the transformer's own body uses to decide whether it
     /// reads (the hook-applicability rule in AGENTS.md). Defaults to false: a transformer
     /// that never touches <see cref="MutationTransformContext.Connection"/> needs nothing.
     /// </summary>
     bool RequiresWriteTransaction(IDbTable table) => false;
+
+    /// <summary>
+    /// True when what this transformer reads through the write's transaction on
+    /// <paramref name="table"/> does not depend on the rows the same batch writes, so it may
+    /// judge every row of a batch before the first one is written. A true answer lets the bulk
+    /// set-based batch fast path run it inside the write's transaction. A row it refuses there is
+    /// judged again on the per-row path, in document order. Asked only where
+    /// <see cref="RequiresWriteTransaction"/> is true; defaults to false.
+    /// </summary>
+    bool ChecksBatchBeforeWriting(IDbTable table) => false;
 }
 
 /// <summary>
@@ -205,9 +217,9 @@ public sealed class MutationTransformContext
     /// opening a second connection that can neither see uncommitted rows of the same
     /// mutation nor hold a lock across it. Null only where no write transaction exists
     /// yet: the bulk set-based batch fast path builds its plan before its transaction
-    /// opens (a transformer that needs the connection declares
-    /// <see cref="IMutationTransformer.RequiresWriteTransaction"/> and the table stays
-    /// on the per-row path), and a context a caller constructs by hand.
+    /// opens, unless a transformer declares
+    /// <see cref="IMutationTransformer.RequiresWriteTransaction"/> for the table, and a
+    /// context a caller constructs by hand.
     /// </summary>
     public DbConnection? Connection { get; init; }
 
@@ -318,7 +330,62 @@ public sealed class MutationTransformContext
             Transaction = write is { } w ? w.Transaction : Transaction,
             Dialect = write?.Dialect ?? Dialect,
             CancellationToken = write?.CancellationToken ?? CancellationToken,
+            _verifiedReferences = _verifiedReferences,
         };
+
+    // The parent rows a check has read, locked and accepted while a batch's rows are judged
+    // together. Null on every other path.
+    private HashSet<string>? _verifiedReferences;
+
+    /// <summary>
+    /// This context, remembering accepted parent rows (<see cref="ReferenceVerified"/>). Only for
+    /// the phase of a batch that judges every row before it writes any: the locks taken in it keep
+    /// other transactions from changing an accepted parent, and this one writes nothing until the
+    /// phase ends. Never for a context that sees a write between two checks.
+    /// </summary>
+    internal MutationTransformContext WithVerifiedReferences()
+    {
+        var copy = With();
+        copy._verifiedReferences = new HashSet<string>(StringComparer.Ordinal);
+        return copy;
+    }
+
+    /// <summary>Whether <see cref="RememberReference"/> recorded this row in the current phase.</summary>
+    internal bool ReferenceVerified(IDbTable parent, IReadOnlyDictionary<string, object?> key)
+        => _verifiedReferences is { } verified && ReferenceIdentity(parent, key) is { } identity && verified.Contains(identity);
+
+    /// <summary>
+    /// Records a parent row the caller has read under the reference lock and accepted. A refusal
+    /// is never recorded.
+    /// </summary>
+    internal void RememberReference(IDbTable parent, IReadOnlyDictionary<string, object?> key)
+    {
+        if (_verifiedReferences is { } verified && ReferenceIdentity(parent, key) is { } identity)
+            verified.Add(identity);
+    }
+
+    /// <summary>
+    /// The row's identity as text that no two keys share: each value with its type and length, for
+    /// the types whose invariant text is exact. Null for any other type, which is then read every
+    /// time.
+    /// </summary>
+    private static string? ReferenceIdentity(IDbTable parent, IReadOnlyDictionary<string, object?> key)
+    {
+        var text = new System.Text.StringBuilder();
+        void Append(string part) => text.Append(part.Length).Append(':').Append(part);
+        Append(parent.TableSchema);
+        Append(parent.DbName);
+        foreach (var column in key.Keys.Order(StringComparer.OrdinalIgnoreCase))
+        {
+            if (key[column] is not (string or int or long or short or byte or decimal or Guid))
+                return null;
+            var value = key[column]!;
+            Append(column.ToUpperInvariant());
+            Append(value.GetType().Name);
+            Append(Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture)!);
+        }
+        return text.ToString();
+    }
 
     /// <summary>
     /// Module argument values captured from the GraphQL request (e.g.

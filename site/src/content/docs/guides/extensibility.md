@@ -168,7 +168,7 @@ if (evt is null) // answer a missing row exactly like an out-of-scope one
 
 The predicate is exactly the columns you pass; it is not narrowed by tenant or policy scope, so apply your own and answer "missing" and "not yours" with the same response.
 
-Two paths differ. Tree-sync manages its transaction with SQL `BEGIN`/`COMMIT`, so `Transaction` is null while `Connection` is set; commands run on the connection's ambient transaction. The bulk set-based batch fast path transforms rows before its transaction exists, so `Connection` is null there. A transformer that reads through the connection overrides `RequiresWriteTransaction(table)` — using the same predicate its body uses — and the batch then stays on the per-row path for that table. `LoadRowForUpdateAsync` refuses to run without a write transaction rather than reading outside it.
+Two paths differ. Tree-sync manages its transaction with SQL `BEGIN`/`COMMIT`, so `Transaction` is null while `Connection` is set; commands run on the connection's ambient transaction. The bulk set-based batch fast path transforms rows before its transaction exists, so `Connection` is null there. A transformer that reads through the connection overrides `RequiresWriteTransaction(table)`, using the same predicate its body uses, and the batch then stays on the per-row path for that table. If what it reads never depends on the rows the same batch writes, it can also return `true` from `ChecksBatchBeforeWriting(table)`: the fast path then runs it for every row inside the write's transaction, before the first row is written. `LoadRowForUpdateAsync` refuses to run without a write transaction rather than reading outside it.
 
 ## Before-commit veto hooks
 

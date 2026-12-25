@@ -91,6 +91,28 @@ namespace BifrostQL.Core.Model
         /// </summary>
         public TableWriteGrants? LoginGrants { get; set; }
 
+        /// <summary>
+        /// The columns a foreign key of another row, in any table, follows when they are updated
+        /// (<c>ON UPDATE CASCADE</c>, <c>SET NULL</c> or <c>SET DEFAULT</c>). Read on PostgreSQL only,
+        /// from every key the catalog holds, also one no link was made for.
+        /// </summary>
+        public IReadOnlyCollection<string> FollowedOnUpdate { get; set; } = Array.Empty<string>();
+
+        /// <summary>
+        /// Whether the table is a partition, has partitions, or inherits from or is inherited by another
+        /// table, so its rows can also be read and written through that table. Read on PostgreSQL only.
+        /// </summary>
+        public bool SharesRowsWithRelatives { get; set; }
+
+        /// <summary>
+        /// Whether a row written to <paramref name="left"/> may be read from <paramref name="right"/>:
+        /// the same table, or two that each share rows with relatives, whose relation is not asked.
+        /// </summary>
+        internal static bool MayHoldTheSameRows(IDbTable left, IDbTable right)
+            => (string.Equals(left.DbName, right.DbName, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(left.TableSchema, right.TableSchema, StringComparison.OrdinalIgnoreCase))
+                || (left is DbTable { SharesRowsWithRelatives: true } && right is DbTable { SharesRowsWithRelatives: true });
+
         public string DbTableRef => string.IsNullOrWhiteSpace(TableSchema) ? $"[{DbName}]" : $"[{TableSchema}].[{DbName}]";
 
         /// <summary>
@@ -182,6 +204,8 @@ namespace BifrostQL.Core.Model
                 ColumnPrefixGroups = ColumnPrefixGroups,
                 Indexes = Indexes,
                 LoginGrants = LoginGrants,
+                FollowedOnUpdate = FollowedOnUpdate,
+                SharesRowsWithRelatives = SharesRowsWithRelatives,
             };
         }
 
@@ -207,6 +231,8 @@ namespace BifrostQL.Core.Model
                 ColumnPrefixGroups = ColumnPrefixGroups,
                 Indexes = Indexes,
                 LoginGrants = LoginGrants,
+                FollowedOnUpdate = FollowedOnUpdate,
+                SharesRowsWithRelatives = SharesRowsWithRelatives,
             };
         }
 
@@ -231,6 +257,8 @@ namespace BifrostQL.Core.Model
                 ColumnPrefixGroups = prefixGroups,
                 Indexes = Indexes,
                 LoginGrants = LoginGrants,
+                FollowedOnUpdate = FollowedOnUpdate,
+                SharesRowsWithRelatives = SharesRowsWithRelatives,
             };
         }
     }

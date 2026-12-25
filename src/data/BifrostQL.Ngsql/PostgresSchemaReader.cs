@@ -198,12 +198,25 @@ WHERE cl.relkind = 'm'
 ORDER BY n.nspname, cl.relname, a.attnum;
 
 -- Tables, with the materialized views information_schema.tables leaves out (under the same
--- privilege rule it applies to a table).
-SELECT table_catalog::text AS table_catalog, table_schema::text AS table_schema, table_name::text AS table_name, table_type::text AS table_type
-FROM information_schema.tables
-WHERE table_schema NOT IN ('pg_catalog', 'information_schema', 'ag_catalog')
+-- privilege rule it applies to a table). Whether a table shares its rows with a partition or an
+-- inheritance relative, and which of its columns a foreign key follows on update, are read here
+-- and not with the foreign keys below, which leave out some keys.
+SELECT it.table_catalog::text AS table_catalog, it.table_schema::text AS table_schema, it.table_name::text AS table_name, it.table_type::text AS table_type,
+    (EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = rel.oid)
+        OR EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhparent = rel.oid)) AS shares_rows,
+    followed.columns AS followed_on_update
+FROM information_schema.tables it
+LEFT JOIN pg_namespace ns ON ns.nspname = it.table_schema
+LEFT JOIN pg_class rel ON rel.relnamespace = ns.oid AND rel.relname = it.table_name
+LEFT JOIN (
+    SELECT c.confrelid, array_agg(DISTINCT a.attname::text) AS columns
+    FROM pg_constraint c
+    JOIN pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = ANY (c.confkey)
+    WHERE c.contype = 'f' AND c.confupdtype IN ('c', 'n', 'd')
+    GROUP BY c.confrelid) followed ON followed.confrelid = rel.oid
+WHERE it.table_schema NOT IN ('pg_catalog', 'information_schema', 'ag_catalog')
 UNION ALL
-SELECT current_database()::text, n.nspname::text, cl.relname::text, 'MATERIALIZED VIEW'
+SELECT current_database()::text, n.nspname::text, cl.relname::text, 'MATERIALIZED VIEW', false, NULL::text[]
 FROM pg_class cl
 JOIN pg_namespace n ON n.oid = cl.relnamespace
 WHERE cl.relkind = 'm'
@@ -356,10 +369,15 @@ WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
 
         await reader.NextResultAsync();
 
-        var tables = (await ReadDtosAsync(reader, r => DbTable.FromReader(
+        var tables = await ReadDtosAsync(reader, r =>
+        {
+            var table = DbTable.FromReader(
                 r,
-                columns[new TableRef((string)reader["table_catalog"], (string)reader["table_schema"], (string)reader["table_name"])])))
-            .ToList();
+                columns[new TableRef((string)reader["table_catalog"], (string)reader["table_schema"], (string)reader["table_name"])]);
+            table.SharesRowsWithRelatives = (bool)r["shares_rows"];
+            table.FollowedOnUpdate = r["followed_on_update"] as string[] ?? Array.Empty<string>();
+            return table;
+        });
 
         await reader.NextResultAsync();
 

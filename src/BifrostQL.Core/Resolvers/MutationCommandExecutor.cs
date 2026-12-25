@@ -432,27 +432,32 @@ namespace BifrostQL.Core.Resolvers
         /// The <paramref name="columns"/> of every row whose <paramref name="keyColumns"/> hold one of
         /// <paramref name="keys"/> (each column → value), read in as few statements as
         /// <paramref name="parameterLimit"/> allows, in no particular order, under
-        /// <paramref name="locking"/> or without a lock.
+        /// <paramref name="locking"/> or without a lock. A row outside <paramref name="scope"/> is
+        /// neither returned nor locked.
         /// </summary>
         internal static async Task<List<IReadOnlyDictionary<string, object?>>> LoadRowsByKeys(
             DbConnection conn, DbTransaction? transaction, ISqlDialect dialect, IDbTable table,
             IReadOnlyList<ColumnDto> keyColumns, IReadOnlyCollection<string> columns,
             IReadOnlyList<IReadOnlyDictionary<string, object?>> keys, int parameterLimit, CancellationToken cancellationToken,
-            (string TableHint, string Clause) locking = default)
+            (string TableHint, string Clause) locking = default, TableFilter? scope = null)
         {
+            var scopeParameters = new SqlParameterCollection();
+            var scopeSql = scope is null ? "" : $" AND ({scope.RenderForMutation(dialect, scopeParameters).Sql})";
+            var scopeValues = scopeParameters.Parameters;
             var select = $"SELECT {string.Join(",", columns.Select(c => ImageColumn(dialect, c)))} " +
                          $"FROM {dialect.TableReference(table.TableSchema, table.DbName)}{locking.TableHint} WHERE ";
             // Rows are locked in key order, so two batches that share rows do not deadlock on them here.
             var order = locking == default
                 ? ""
                 : $" ORDER BY {string.Join(",", keyColumns.Select(c => dialect.EscapeIdentifier(c.ColumnName)))}";
-            var keysPerStatement = Math.Max(1, parameterLimit / keyColumns.Count);
+            var keysPerStatement = Math.Max(1, (parameterLimit - scopeValues.Count) / keyColumns.Count);
             var loaded = new List<IReadOnlyDictionary<string, object?>>(keys.Count);
             for (var start = 0; start < keys.Count; start += keysPerStatement)
             {
                 await using var cmd = conn.CreateCommand();
                 cmd.Transaction = transaction;
-                var index = 0;
+                // The scope's parameters hold the first generated names.
+                var index = scopeValues.Count;
                 string Bind(IReadOnlyDictionary<string, object?> key, ColumnDto column)
                 {
                     AddPositionalParameter(cmd, index, key[column.ColumnName]);
@@ -460,11 +465,12 @@ namespace BifrostQL.Core.Resolvers
                         $"{dialect.ParameterPrefix}{SqlParameterNames.Generated(index++)}", column.ParameterDataType);
                 }
                 var page = keys.Skip(start).Take(keysPerStatement);
-                cmd.CommandText = select + (keyColumns.Count == 1
+                cmd.CommandText = select + "(" + (keyColumns.Count == 1
                     ? $"{dialect.EscapeIdentifier(keyColumns[0].ColumnName)} IN ({string.Join(",", page.Select(k => Bind(k, keyColumns[0])))})"
                     : string.Join(" OR ", page.Select(k =>
                         $"({string.Join(" AND ", keyColumns.Select(c => $"{dialect.EscapeIdentifier(c.ColumnName)} = {Bind(k, c)}"))})")))
-                    + $"{order}{locking.Clause};";
+                    + $"){scopeSql}{order}{locking.Clause};";
+                AddExtraParameters(cmd, scopeValues);
                 await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
                 while (await reader.ReadAsync(cancellationToken))
                     loaded.Add(ReadImage(reader, columns, 0));

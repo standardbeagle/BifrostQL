@@ -333,7 +333,24 @@ public sealed class MutationTransformContext
             _verifiedReferences = _verifiedReferences,
             _acceptedReferences = _acceptedReferences,
             _storedRowRead = _storedRowRead,
+            WriteRunScope = WriteRunScope,
         };
+
+    /// <summary>
+    /// Set while a batch's updates and deletes are planned to be written together: the write scope
+    /// then puts its condition on the shared statement and leaves its question about the stored rows
+    /// to <see cref="WriteScopeGuard.WriteRunScope"/>, which asks it for the whole run. Null on every
+    /// other path, where <see cref="WriteScopeGuard.EvaluateAsync"/> reads the row itself.
+    /// </summary>
+    internal WriteScopeGuard.WriteRunScope? WriteRunScope { get; private set; }
+
+    /// <summary>This context, leaving the write scope's row reads to <paramref name="scope"/>.</summary>
+    internal MutationTransformContext WithWriteRunScope(WriteScopeGuard.WriteRunScope scope)
+    {
+        var copy = With();
+        copy.WriteRunScope = scope;
+        return copy;
+    }
 
     // The parent rows a check has read, locked and accepted while a batch's rows are judged
     // together. Null on every other path.

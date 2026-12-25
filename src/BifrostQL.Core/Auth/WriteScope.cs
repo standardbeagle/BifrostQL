@@ -312,6 +312,16 @@ internal static class WriteScope
             return DbParameterBinder.ComparisonPlaceholder(dialect, param.Name, column.ParameterDataType, value);
         };
 
+    /// <summary>
+    /// The row as an update applied from a staging table leaves it: a column in
+    /// <paramref name="setColumns"/> reads the staged value, so every row of the run shares one
+    /// condition; any other column reads the stored row.
+    /// </summary>
+    public static ColumnReader StagedRow(IReadOnlyCollection<string> setColumns)
+        => (column, dialect, _) => setColumns.Contains(column.DbName, StringComparer.OrdinalIgnoreCase)
+            ? $"s.{dialect.EscapeIdentifier(Resolvers.BulkBatch.StagedBulkBatchExecutorBase.StagedColumn(column.DbName))}"
+            : dialect.EscapeIdentifier(column.DbName);
+
     private static bool TryGetValue(IReadOnlyDictionary<string, object?> data, string column, out object? value)
     {
         foreach (var (key, v) in data)

@@ -123,8 +123,18 @@ public sealed class MutationTransformResult
     {
         if (Errors.Length == 0)
             return;
-        throw new Resolvers.BifrostExecutionError(string.Join("; ", Errors)) { ErrorCode = ErrorCode };
+        throw new Resolvers.BifrostExecutionError(string.Join("; ", Errors))
+        {
+            ErrorCode = ErrorCode,
+            IsDeclaredRefusal = DeclaredRefusal,
+        };
     }
+
+    /// <summary>
+    /// True when <see cref="ErrorCode"/> is one the model declares for the refusal
+    /// (<see cref="Resolvers.BifrostExecutionError.IsDeclaredRefusal"/>). Only the engine sets it.
+    /// </summary>
+    internal bool DeclaredRefusal { get; init; }
 }
 
 /// <summary>
@@ -512,6 +522,26 @@ public sealed class MutationTransformersWrap : IMutationTransformers
             }
         }
 
+        // policy-write-when: a rule of the stored row, not of the caller, so nobody bypasses it.
+        // Judged after every scope is on the write, so a row the caller cannot reach stays the
+        // zero-row no-op; by the action the caller asked for, so a soft delete is a delete.
+        var declaredRefusal = false;
+        if (errors.Length == 0 && WriteWhen.For(context.Model, table) is { } writeWhen && writeWhen.Judges(mutationType))
+        {
+            var outcome = await WriteWhenGuard.EvaluateAsync(
+                table, writeWhen, currentData, mutationType == MutationType.Delete && data.Count > 0, combinedFilter, context);
+            if (outcome.Refusal is { } refused)
+            {
+                errors = new[] { refused.Message };
+                errorCode = refused.Code;
+                declaredRefusal = refused.Declared;
+            }
+            else if (outcome.Filter is not null)
+            {
+                combinedFilter = combinedFilter == null ? outcome.Filter : CombineFilters(combinedFilter, outcome.Filter);
+            }
+        }
+
         // A file column takes no reference the caller chose. Judged last, so a write the caller may
         // not make at all answers its own denial, and under every scope put on it; here rather than
         // as a registered transformer so no host list drops it.
@@ -534,6 +564,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
             ConflictOnNoRows = conflictOnNoRows,
             InsertedRowCheck = insertedRowCheck,
             SelfDenyInsertCheck = selfDenyInsertCheck,
+            DeclaredRefusal = declaredRefusal,
         };
     }
 

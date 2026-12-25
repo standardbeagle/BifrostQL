@@ -8,18 +8,19 @@ namespace BifrostQL.Core.Modules;
 
 /// <summary>
 /// Computes per-row update and delete capability for tables carrying a row scope
-/// (<c>policy-row-scope</c>), a self deny (<c>policy-self-deny</c>) and/or a write scope
-/// (<c>policy-write-scope</c>). The answer composes the same rules the mutation path
+/// (<c>policy-row-scope</c>), a self deny (<c>policy-self-deny</c>), a write scope
+/// (<c>policy-write-scope</c>) and/or a stored-row rule (<c>policy-write-when</c>). The answer composes the same rules the mutation path
 /// enforces: the table's action allow-list, the row-scope match (or its admin /
 /// exempt-grant / role bypass), the self-deny refusal of the caller's own row when the
 /// listed columns are every column the caller could otherwise write (no bypass lifts it),
 /// and the write scope over the stored row (or its admin / exempt-grant
-/// bypass, <see cref="WriteScope.Binds"/>).
+/// bypass, <see cref="WriteScope.Binds"/>), and the stored-row rule for the actions it judges
+/// (no bypass lifts it).
 ///
-/// <para>The write scope and the self-deny rule are SQL, so they are not evaluated here: the
+/// <para>The write scope, the self-deny rule and the stored-row rule are SQL, so they are not evaluated here: the
 /// read projects each into the row's own statement as one <c>CASE WHEN</c> per row
 /// (<see cref="ProjectPredicates"/>), rendered by the builder the write path uses
-/// (<see cref="WriteScope.Render"/> over the stored row, <see cref="SelfDeny.RenderNotOwnRow"/>),
+/// (<see cref="WriteScope.Render"/> over the stored row, <see cref="SelfDeny.RenderNotOwnRow"/>, <see cref="WriteWhenRule.Render"/>),
 /// so the answer and the write cannot drift. The provider reads those values. A row without
 /// one (a key or user id missing from the caller's context, a read path that did not project
 /// it) answers false.</para>
@@ -39,6 +40,9 @@ public sealed class RowCapabilityProvider : IComputedColumnProvider
 
     /// <summary>The projected self-deny value's column name ("not the caller's own row").</summary>
     internal const string NotOwnRowColumn = "__bifrost_can_not_own_row";
+
+    /// <summary>The projected <c>policy-write-when</c> value's column name (the stored row meets the condition).</summary>
+    internal const string WriteWhenColumn = "__bifrost_can_write_when";
 
     private static readonly RowCapabilities Denied = new(false, false);
 
@@ -78,7 +82,8 @@ public sealed class RowCapabilityProvider : IComputedColumnProvider
         var scoped = RowScopeCompiler.TryParse(policy.RowScopeExpression, out var scope);
         var selfDeny = policy.SelfDenyColumns.Count > 0;
         var writeScoped = WriteScope.AppliesTo(context.Table);
-        if (!scoped && !selfDeny && !writeScoped)
+        var writeWhen = WriteWhenRuleOf(context.Model, context.Table, out var unreadable);
+        if (unreadable || (!scoped && !selfDeny && !writeScoped && writeWhen is null))
             return new ValueTask<object?>(Denied);
 
         var identity = PolicyIdentity.FromUserContext(context.UserContext);
@@ -89,11 +94,13 @@ public sealed class RowCapabilityProvider : IComputedColumnProvider
             && context.Table.LoginGrants.Allows(PolicyAction.Update)
             && !(selfDeny && SelfDenied(context, policy, identity))
             && (!scoped || WithinScope(context, policy, scope, identity))
-            && inWriteScope;
+            && inWriteScope
+            && MeetsWriteWhen(context, writeWhen, MutationType.Update);
         var delete = _evaluator.CanAct(policy, PolicyAction.Delete, identity).Allowed
             && context.Table.LoginGrants.Allows(PolicyAction.Delete)
             && (!scoped || WithinScope(context, policy, scope, identity))
-            && inWriteScope;
+            && inWriteScope
+            && MeetsWriteWhen(context, writeWhen, MutationType.Delete);
         return new ValueTask<object?>(new RowCapabilities(update, delete));
     }
 
@@ -107,12 +114,14 @@ public sealed class RowCapabilityProvider : IComputedColumnProvider
     /// </summary>
     internal static void ProjectPredicates(GqlObjectQuery query, IDbModel model, IDictionary<string, object?> userContext)
     {
-        query.ProjectedPredicates.RemoveAll(c => c.GraphQlDbName is WriteScopeColumn or NotOwnRowColumn);
+        query.ProjectedPredicates.RemoveAll(c => c.GraphQlDbName is WriteScopeColumn or NotOwnRowColumn or WriteWhenColumn);
         var table = query.DbTable;
         if (!query.ScalarColumns.Any(c => c.ComputedColumn is { Kind: ComputedColumnKind.Provider, ExpressionOrProvider: ProviderName }))
             return;
 
         ProjectNotOwnRow(query, model, userContext);
+        if (WriteWhenRuleOf(model, table, out _) is { } writeWhen)
+            query.ProjectedPredicates.Add(GqlObjectColumn.ProjectedPredicate(WriteWhenColumn, writeWhen.Render));
         if (!WriteScope.Binds(table, userContext))
             return;
 
@@ -148,6 +157,28 @@ public sealed class RowCapabilityProvider : IComputedColumnProvider
         query.ProjectedPredicates.Add(GqlObjectColumn.ProjectedPredicate(NotOwnRowColumn,
             (dialect, parameters, alias) => SelfDeny.RenderNotOwnRow(rule.Column, rule.UserId, dialect, parameters, alias)));
     }
+
+    /// <summary>
+    /// The table's <c>policy-write-when</c>, or null when it has none. <paramref name="unreadable"/>
+    /// when it cannot be read (model load refuses such a table): the answer is then "no", never a
+    /// throw from a row.
+    /// </summary>
+    private static WriteWhenRule? WriteWhenRuleOf(IDbModel model, IDbTable table, out bool unreadable)
+    {
+        unreadable = false;
+        try
+        {
+            return WriteWhen.For(model, table);
+        }
+        catch (InvalidOperationException)
+        {
+            unreadable = true;
+            return null;
+        }
+    }
+
+    private static bool MeetsWriteWhen(ComputedColumnContext context, WriteWhenRule? rule, MutationType mutationType)
+        => rule is null || !rule.Judges(mutationType) || ProjectedTrue(context, WriteWhenColumn);
 
     private static bool ProjectedTrue(ComputedColumnContext context, string column)
         => context.Row.TryGetValue(column, out var value) && value is not null and not DBNull

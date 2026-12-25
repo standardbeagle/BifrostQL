@@ -93,6 +93,9 @@ generated allow-list.
 | `policy-row-scope-exempt` | table | Comma list of grants | None; no non-admin grant bypasses `policy-row-scope`. |
 | `policy-write-scope` | table | `\|`-joined terms: `column = {key}` or `column in schema.table(member_col: filter_col = {key}[, flag_col])` | None; writes are not scoped by row. |
 | `policy-write-scope-exempt` | table | Comma list of grants | None; no non-admin grant bypasses `policy-write-scope`. |
+| `policy-write-when` | table | `and`-joined terms: `column = literal`, `column <> literal`, `column is null`, `column is not null` | None; a stored row's own values never refuse an update or delete |
+| `policy-write-when-code` | table | Error code (letters, digits, `_`) | Required with `policy-write-when` |
+| `policy-write-when-actions` | table | `update`, `delete` or both | Both |
 | `policy-self-deny` | table | Comma list of column names | None; callers may update listed columns on their own row if otherwise allowed. |
 | `policy-self-column` | table | Single column name | `user_id` (used only when `policy-self-deny` is set on the table). |
 
@@ -359,6 +362,56 @@ public.users {
 List the table's actions alongside the rule: any policy key makes the table
 policy-bearing, and a policy with no listed actions denies every non-admin action.
 
+## Close a row to further writes
+
+`policy-write-when` states what a stored row must look like for an update or a delete to
+touch it. Use it for rows that close: a protected type, a locked time entry, a billed line.
+Available from the next release; v0.4.55 and earlier do not know the key.
+
+```text
+public.invoice_item_types {
+  policy-write-when: is_protected = false;
+  policy-write-when-code: protected_item_type;
+  policy-write-when-actions: update, delete;
+}
+public.time_entries { policy-write-when: locked_at is null and status <> 'billed'; policy-write-when-code: entry_locked }
+```
+
+Terms are joined by `and`. Each is `column = literal`, `column <> literal`, `column is null` or
+`column is not null`; a literal is a number, `true`, `false` or text in single quotes (`''` is
+one quote). A comparison with a `NULL` column is not true, so the row is refused.
+`policy-write-when-actions` defaults to both actions, and a soft delete is a delete.
+
+A write to a row that fails the condition is refused, and nothing is written:
+
+```json
+{ "errors": [{ "message": "This record can no longer be changed this way.", "extensions": { "code": "protected_item_type" } }] }
+```
+
+- The rule holds on single-row writes, upserts that find the row, `_batch`, `save` and `sync`,
+  server operations and the protocol adapters. One refused row rolls the whole batch or save back.
+- The row is read under the update lock in the write's own transaction. A write that waited for a
+  concurrent change is judged on what that change left.
+- The stored row is judged, not the row the write would leave. An update may set the column that
+  closes the row, and cannot reopen a closed one.
+- It is a rule about the row, so the admin role does not bypass it. Reopen a row in SQL, or through
+  a [server operation](/BifrostQL/guides/server-operations/) that runs its own statement.
+- A row the caller cannot reach (another tenant's, one outside a row or write scope) answers as it
+  would without the rule, so the code never confirms that such a row exists.
+- A delete must name the full primary key. One by other columns is refused with
+  `PARTIAL_PRIMARY_KEY`, since it would leave the closed rows behind.
+- Undoing a deferred change set reports a row that has closed since as a conflict with your code,
+  and goes on with the rest.
+- Reads and inserts are unaffected. `_can { update delete }` is `false` for the actions the rule
+  refuses.
+- `updateWhere` is refused on the table, because it would skip closed rows without saying so.
+- Unlike other `policy-*` keys, this one does not make the table policy-governed: with no
+  `policy-actions`, everyone who could write the table still can.
+- Rows the database itself removes through `ON DELETE CASCADE` are not judged.
+
+GraphQL clients get the declared code. gRPC, OData, pgwire and the other front doors refuse the
+write with their own generic failure.
+
 ## Deny columns
 
 Column gating has two directions and two flavours. A denied column is enforced
@@ -602,6 +655,8 @@ on the stored row exactly as an update or delete of it would be, with the same a
 `policy-write-scope-exempt` bypass. The write scope is evaluated in the read's own SQL,
 one expression per row and no extra query. A key missing from the caller's context, or an
 empty array that matches nothing, answers `false` rather than failing the read. Tables with
+`policy-write-when` expose it as well: `update` and `delete` are `false` on a stored row the
+rule closes to that action, for admins too. Tables with
 both row scope and `history` are rejected at model load, so `_can` never shares
 an audit trail.
 

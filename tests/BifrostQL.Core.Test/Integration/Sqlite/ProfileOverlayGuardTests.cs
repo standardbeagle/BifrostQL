@@ -86,6 +86,7 @@ public sealed class ProfileOverlayGuardTests : IAsyncLifetime
         "*.ledger { policy-actions: read }",
         "*.orders { policy-row-scope: id = {user_id} }",
         "*.ledger { policy-default: deny }",
+        "*.ledger { policy-write-when: amount is null; policy-write-when-code: closed; policy-write-when-actions: delete }",
         "*.orders { tenant-filter: tenant_id }",
     };
 
@@ -106,6 +107,18 @@ public sealed class ProfileOverlayGuardTests : IAsyncLifetime
             new[] { "*.ledger { policy-actions: read }" });
 
         widened.Should().ContainSingle().Which.Should().Contain("'policy-actions' changes from unset to 'read'");
+    }
+
+    [Theory]
+    [InlineData("policy-write-when: amount is not null", "'policy-write-when' changes from 'amount is null'")]
+    [InlineData("policy-write-when-actions: delete", "'policy-write-when-actions' changes from unset to 'delete'")]
+    public async Task Changing_the_bases_write_when_is_widening(string overlay, string expected)
+    {
+        var widened = await WideningAsync(
+            new[] { "*.ledger { policy-write-when: amount is null; policy-write-when-code: closed }" },
+            new[] { $"*.ledger {{ {overlay} }}" });
+
+        widened.Should().ContainSingle().Which.Should().Contain(expected);
     }
 
     [Fact]

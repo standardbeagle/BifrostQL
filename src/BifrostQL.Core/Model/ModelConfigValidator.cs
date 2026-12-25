@@ -143,6 +143,7 @@ namespace BifrostQL.Core.Model
                 ValidateStateMachine(model, table, errors);
                 ValidatePolicy(table, model.TypeMapper, errors);
                 ValidateWriteScope(model, table, errors);
+                ValidateWriteWhen(model, table, errors);
                 ValidateCdcTokens(table, errors);
                 ValidateHistoryTokens(table, errors);
                 ValidateFtsColumns(table, errors);
@@ -1200,6 +1201,35 @@ namespace BifrostQL.Core.Model
                     errors.Add(Problem(table, MetadataKeys.Policy.WriteScopeMessage, message,
                         $"the table has no '{MetadataKeys.Security.AutoFilter}' or '{MetadataKeys.Policy.WriteScope}' for the sentence to answer"));
             }
+        }
+
+        /// <summary>
+        /// <c>policy-write-when</c> read by the write path's own function
+        /// (<see cref="Auth.WriteWhen.For"/>): a malformed term, an unknown column, a value the
+        /// column cannot hold, a missing or built-in code, or an unknown action refuses load. A
+        /// code or an action list with no condition is refused too: it reads as protection and
+        /// protects nothing.
+        /// </summary>
+        private static void ValidateWriteWhen(IDbModel model, IDbTable table, List<string> errors)
+        {
+            var raw = table.GetMetadataValue(MetadataKeys.Policy.WriteWhen);
+            if (!string.IsNullOrWhiteSpace(raw))
+            {
+                try
+                {
+                    Auth.WriteWhen.For(model, table);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    errors.Add(Problem(table, MetadataKeys.Policy.WriteWhen, raw, ex.Message));
+                }
+                return;
+            }
+            if (raw is not null)
+                errors.Add(Problem(table, MetadataKeys.Policy.WriteWhen, raw, "the condition is empty"));
+            foreach (var key in new[] { MetadataKeys.Policy.WriteWhenCode, MetadataKeys.Policy.WriteWhenActions })
+                if (table.GetMetadataValue(key) is { } value)
+                    errors.Add(Problem(table, key, value, $"the table has no '{MetadataKeys.Policy.WriteWhen}'"));
         }
 
         /// <summary>

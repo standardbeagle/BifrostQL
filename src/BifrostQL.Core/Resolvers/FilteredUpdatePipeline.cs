@@ -67,6 +67,11 @@ namespace BifrostQL.Core.Resolvers
                 throw new BifrostExecutionError(
                     $"Filtered update of '{table.TableSchema}.{table.DbName}' is not available on a table with '{MetadataKeys.Policy.WriteScope}'. Use the batch mutation instead.");
 
+            // Likewise policy-write-when: a row that fails it is refused by key, never skipped.
+            if (Auth.WriteWhen.AppliesTo(table))
+                throw new BifrostExecutionError(
+                    $"Filtered update of '{table.TableSchema}.{table.DbName}' is not available on a table with '{MetadataKeys.Policy.WriteWhen}'. Use the batch mutation instead.");
+
             if (setData.Count == 0)
                 throw new BifrostExecutionError("Filtered update requires at least one column in 'set'.");
             foreach (var name in setData.Keys)

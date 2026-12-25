@@ -66,6 +66,10 @@ apply each breaking or behaviour-change step on the way.
 
 On `main` after v0.4.55; not yet on NuGet.
 
+### Added
+
+- **`policy-write-when` closes a stored row to updates and deletes, with a code your app declares.** `invoice_item_types { policy-write-when: is_protected = false; policy-write-when-code: protected_item_type; policy-write-when-actions: update,delete }` refuses a write whose stored row fails the condition with `extensions.code` `protected_item_type`. The row is judged under the update lock in the write's transaction, on single-row writes, upserts, `_batch`, `save`, `sync`, server operations and the protocol adapters; one refused row rolls the whole batch or save back. Nobody bypasses it, the admin role included. A row the caller cannot reach answers as before, `_can` reports the rule, and `updateWhere` is refused on such a table. Tables without the key are unchanged. See [Close a row to further writes](/BifrostQL/guides/authorization/#close-a-row-to-further-writes).
+
 ### Changed
 
 - **A bracketed transition qualifier accepts a permission as well as a role (behaviour change).** `transitions: submitted->approved[orders.approve]` read the caller's `roles` alone, so a permission from the token or from the host's `IGrantResolver` could never unlock the edge although it satisfied the same name in `policy-actions`. The gate and `_availableTransitions` now use the one bracket rule. A model whose qualifier has the same name as a permission now admits that permission's holders, and a caller holding the `policy-admin-role` name as a permission passes too; every other caller is refused with the same message as before.

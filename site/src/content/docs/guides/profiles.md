@@ -245,8 +245,8 @@ overlay that relaxes any of these rules, and the endpoint does not load:
   `deny-mode` must keep its base value, with these tightenings allowed: `policy-read-deny`,
   `policy-write-deny` and `policy-self-deny` may name more columns; `policy-actions` may keep a
   subset of the base's actions, or be added to a table the base leaves without any policy;
-  `policy-row-scope`, `policy-write-scope`, `read-requires`, `write-requires` and
-  `writable-values` may be added where the base sets none; `policy-default: deny` may be added.
+  `policy-row-scope`, `policy-write-scope`, `policy-write-when`, `read-requires`, `write-requires`
+  and `writable-values` may be added where the base sets none; `policy-default: deny` may be added.
 
 The error names the profile and each relaxed rule, for example
 `Profile 'partner' metadata widens the base rules: dbo.orders.cost_price is hidden in the base and published by the profile`.

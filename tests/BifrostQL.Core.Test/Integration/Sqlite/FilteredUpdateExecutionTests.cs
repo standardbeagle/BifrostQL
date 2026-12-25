@@ -127,6 +127,21 @@ public sealed class FilteredUpdateExecutionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task UpdateWhere_OnAWriteWhenTable_IsRefused_BecauseItWouldSkipClosedRowsSilently()
+    {
+        var model = await LoadModelAsync(t =>
+        {
+            t.Metadata[MetadataKeys.Policy.WriteWhen] = "status <> 'old'";
+            t.Metadata[MetadataKeys.Policy.WriteWhenCode] = "order_closed";
+        });
+        var result = await ExecuteAsync(model,
+            "mutation { orders(updateWhere: { set: { status: \"paid\" }, where: { tenant_id: { _eq: 1 } } }) }");
+
+        result.Errors.Should().ContainSingle();
+        (await CountAsync("status = 'paid'")).Should().Be(0);
+    }
+
+    [Fact]
     public async Task UpdateWhere_SoftDeleteGuard_AndsIntoTheCallerFilter()
     {
         var model = await LoadModelAsync(t => t.Metadata[MetadataKeys.SoftDelete.Column] = "deleted_at");

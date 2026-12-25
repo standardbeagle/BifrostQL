@@ -772,7 +772,7 @@ unique index on those columns (`CREATE UNIQUE INDEX clients_email_unique ON clie
 ### Giving a unique constraint its own code
 
 Every unique violation answers `CONFLICT`. To let a client act on one of them ("this slot is
-taken, pick another"), declare a code for the constraint on its table (from the next release;
+taken, pick another"), declare a code for the constraint on its table (from v0.4.56;
 v0.4.55 and earlier do not know the key):
 
 ```
@@ -857,7 +857,7 @@ sanitized answer, because they never forward a database message.
 
 `db-error-passthrough` answers `VALIDATION_FAILED` for everything its codes cover, and passes on
 every message raised with them. To give a trigger's refusal its own code, start the message with
-a prefix and declare the prefix at the root of the model (from the next release; v0.4.55 and
+a prefix and declare the prefix at the root of the model (from v0.4.56; v0.4.55 and
 earlier do not know the key):
 
 ```

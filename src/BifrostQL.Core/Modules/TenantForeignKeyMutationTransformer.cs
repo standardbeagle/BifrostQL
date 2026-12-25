@@ -1,5 +1,6 @@
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
 
 namespace BifrostQL.Core.Modules;
@@ -96,6 +97,7 @@ public sealed class TenantForeignKeyMutationTransformer : IMutationTransformer, 
         // locked in one order (ParentProbe.Order), so two writes never take them in opposite
         // orders.
         var probes = new List<ParentProbe>();
+        var noStoredRow = false;
         foreach (var link in table.SingleLinks.Values)
         {
             var tenantScoped = IsTenantScopedForeignKey(link);
@@ -104,9 +106,10 @@ public sealed class TenantForeignKeyMutationTransformer : IMutationTransformer, 
                 : null;
             if (!tenantScoped && rule is null)
                 continue;
-            var (allowed, parentKey) = await ResolveReferenceAsync(table, link, mutationType, data, context);
+            var (allowed, unread, parentKey) = await ResolveReferenceAsync(table, link, mutationType, data, context);
             if (!allowed)
                 return Refused(mutationType, data);
+            noStoredRow |= unread;
             if (parentKey is not null)
                 probes.Add(new ParentProbe(link.ParentTable, parentKey, tenantScoped, rule));
         }
@@ -126,8 +129,21 @@ public sealed class TenantForeignKeyMutationTransformer : IMutationTransformer, 
                     DeclaredRefusal = true,
                 };
         }
-        return new MutationTransformResult { MutationType = mutationType, Data = data };
+        return new MutationTransformResult
+        {
+            MutationType = mutationType,
+            Data = data,
+            AdditionalFilter = noStoredRow ? NoRow(table) : null,
+        };
     }
+
+    /// <summary>
+    /// A filter no row meets. A read that finds nothing locks nothing, so a row could come into
+    /// reach before the update runs, and its reference would be stored unchecked. The update
+    /// answers as it does for a key that does not exist.
+    /// </summary>
+    private static TableFilter NoRow(IDbTable table)
+        => TableFilterFactory.In(table, table.KeyColumns.First().ColumnName, Array.Empty<object?>());
 
     /// <summary>
     /// Whether the write says what <paramref name="link"/> references: every insert does, and an
@@ -226,8 +242,10 @@ public sealed class TenantForeignKeyMutationTransformer : IMutationTransformer, 
     /// The parent key <paramref name="link"/> makes the write reference. <c>Allowed = false</c>
     /// refuses the write outright; a null key with <c>Allowed = true</c> means the write
     /// references nothing through this link (a NULL member, or the link is not touched).
+    /// <c>NoStoredRow</c> says the reference could not be completed because the update reaches no
+    /// row; that update must not write (<see cref="NoRow"/>).
     /// </summary>
-    private static async ValueTask<(bool Allowed, Dictionary<string, object?>? ParentKey)> ResolveReferenceAsync(
+    private static async ValueTask<(bool Allowed, bool NoStoredRow, Dictionary<string, object?>? ParentKey)> ResolveReferenceAsync(
         IDbTable table, TableLinkDto link, MutationType mutationType, Dictionary<string, object?> data, MutationTransformContext context)
     {
         var childColumns = link.ChildIds;
@@ -235,7 +253,7 @@ public sealed class TenantForeignKeyMutationTransformer : IMutationTransformer, 
         // A link whose column lists do not pair up cannot be checked; refusing beats
         // guessing which parent column a child column means.
         if (childColumns.Count == 0 || childColumns.Count != parentColumns.Count)
-            return (false, null);
+            return (false, false, null);
 
         var parentKey = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
         var supplied = 0;
@@ -264,23 +282,23 @@ public sealed class TenantForeignKeyMutationTransformer : IMutationTransformer, 
 
         // The row sets a NULL into this link, so it references nothing (MATCH SIMPLE).
         if (anyNull)
-            return (true, null);
+            return (true, false, null);
         // Insert: a reference made of database defaults names a parent the client never
         // chose and this check cannot read; refuse it rather than trust the default.
         if (anyDatabaseSupplied)
-            return (false, null);
+            return (false, false, null);
         // The write does not touch this link.
         if (supplied == 0)
-            return (true, null);
+            return (true, false, null);
         if (supplied < childColumns.Count)
         {
             // Update: the unsupplied columns keep their stored values. Read them and check
             // the reference the write actually produces.
             var stored = await LoadStoredLinkAsync(table, link, data, context);
             if (stored is null)
-                return (false, null);
+                return (false, false, null);
             if (!stored.Value.Found)
-                return (true, null);
+                return (true, true, null);
             for (var i = 0; i < childColumns.Count; i++)
             {
                 if (data.ContainsKey(childColumns[i].ColumnName))
@@ -288,11 +306,11 @@ public sealed class TenantForeignKeyMutationTransformer : IMutationTransformer, 
                 var value = stored.Value.Row!.TryGetValue(childColumns[i].ColumnName, out var v) ? v : null;
                 // A stored NULL member: the merged row references nothing (MATCH SIMPLE).
                 if (value is null || value == DBNull.Value)
-                    return (true, null);
+                    return (true, false, null);
                 parentKey[parentColumns[i].ColumnName] = value;
             }
         }
-        return (true, parentKey);
+        return (true, false, parentKey);
     }
 
     /// <summary>
@@ -320,7 +338,9 @@ public sealed class TenantForeignKeyMutationTransformer : IMutationTransformer, 
         var scoped = !string.IsNullOrWhiteSpace(ownTenantColumn);
         if (scoped)
             columns.Add(ownTenantColumn!);
-        var row = await context.LoadRowForUpdateAsync(table, columns, key);
+        // A row outside the scope already on the write is one the update will not match, so its
+        // stored values do not decide the answer.
+        var row = await context.LoadScopedRowForUpdateAsync(table, columns, key, context.PriorScope);
         if (row is null)
             return (false, null);
         // Another tenant's row answers exactly like a missing one: the tenant-scoped update

@@ -167,7 +167,7 @@ record RenewMembershipRequest(int MembershipId, decimal Amount);
 - A write to an [approval-gated](/BifrostQL/guides/approval-workflows/) table is refused, because it is queued for approval rather than applied.
 - The request's [operation id](/BifrostQL/guides/mutations/#operation-ids) is not used: an id names one write that commits on its own. A table with `operation-id: required` therefore refuses every write in a transaction.
 
-`RunInTransactionAsync` is available from the next release; v0.4.55 and earlier commit each call on its own.
+`RunInTransactionAsync` is available from v0.4.56; v0.4.55 and earlier commit each call on its own.
 
 Rows a transaction writes stay locked until it ends, so make slow calls, such as an HTTP request to a payment provider, before it or after it.
 

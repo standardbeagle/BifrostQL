@@ -243,6 +243,17 @@ public sealed class MutationTransformContext
         IDbTable table,
         IReadOnlyCollection<string> columns,
         IReadOnlyDictionary<string, object?> keyColumns)
+        => LoadScopedRowForUpdateAsync(table, columns, keyColumns, rowScope: null);
+
+    /// <summary>
+    /// <see cref="LoadRowForUpdateAsync"/>
+    /// narrowed to <paramref name="rowScope"/>: null for a row outside it, as for a missing one.
+    /// </summary>
+    internal Task<IReadOnlyDictionary<string, object?>?> LoadScopedRowForUpdateAsync(
+        IDbTable table,
+        IReadOnlyCollection<string> columns,
+        IReadOnlyDictionary<string, object?> keyColumns,
+        TableFilter? rowScope)
     {
         if (Connection is null || Dialect is null)
             throw new Resolvers.BifrostExecutionError(
@@ -250,7 +261,7 @@ public sealed class MutationTransformContext
         return Resolvers.MutationCommandExecutor.LoadRowByKey(
             Connection, Transaction, Dialect, table, columns,
             new Dictionary<string, object?>(keyColumns, StringComparer.OrdinalIgnoreCase),
-            forUpdate: true, CancellationToken);
+            forUpdate: true, CancellationToken, rowScope);
     }
 
     /// <summary>
@@ -345,6 +356,13 @@ public sealed class MutationTransformContext
     /// <see cref="SoftDeleteMutationTransformer"/> otherwise see as an update.
     /// </summary>
     internal MutationType? RequestedAction { get; set; }
+
+    /// <summary>
+    /// The filter the earlier transformers of this chain run put on the write (row scope, soft
+    /// delete, concurrency token), set by the wrap before each. A transformer whose answer depends
+    /// on the stored row reads it under this, so it judges the row the way the caller sees it.
+    /// </summary>
+    internal TableFilter? PriorScope { get; set; }
 
     /// <summary>
     /// This write's per-action bag: the same instance both of its hook phases receive as
@@ -445,6 +463,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
             if (!transformer.AppliesTo(table, currentType, context))
                 continue;
 
+            context.PriorScope = combinedFilter;
             var result = await transformer.TransformAsync(table, currentType, currentData, context);
 
             if (result.Errors.Length > 0)

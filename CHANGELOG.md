@@ -14,6 +14,7 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
+| v0.4.56 | 2026-12-24 | pending |
 | v0.4.55 | 2026-12-16 | 0.4.1050 |
 | v0.4.54 | 2026-12-16 | 0.4.1042 |
 | v0.4.53 | 2026-12-16 | 0.4.1037 |
@@ -64,12 +65,25 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
-On `main` after v0.4.55; not yet on NuGet.
+On `main` after v0.4.56; not yet on NuGet.
+
+### Changed
+
+- **A batch that carries an operation id takes the set-based fast path.** `_operationId` or `Idempotency-Key` (which `@bifrostql/react` sends with every batch) used to pin a `<table>_batch` to one statement per row. It now runs set-based, under the same rules as a batch without an id, on the transaction that also writes its record. A refused row still carries `extensions.actionIndex`: the refused attempt rolls back whole, its claim included, and the batch runs once more per row.
+- **A stale concurrency token or a NOT NULL refusal on the fast path carries `extensions.actionIndex`.** Only constraint, invalid-value and listed trigger refusals were run again per row to name the action.
+
+### Fixed
+
+- **SQL Server: a write after a set-based batch in the same operation reports its rows again.** The bulk batch left `SET NOCOUNT ON` on the operation's connection when it held only inserts, so the operation's next write read as affecting no row.
+
+## 0.4.56 — 2026-12-24 (authorization on writes, refusal codes, atomic workflows)
+
+Tag `v0.4.56` · NuGet pending.
 
 ### Added
 
 - **`policy-write-when` closes a stored row to updates and deletes, with a code your app declares.** `invoice_item_types { policy-write-when: is_protected = false; policy-write-when-code: protected_item_type; policy-write-when-actions: update,delete }` refuses a write whose stored row fails the condition with `extensions.code` `protected_item_type`. The row is judged under the update lock in the write's transaction, on single-row writes, upserts, `_batch`, `save`, `sync`, server operations and the protocol adapters; one refused row rolls the whole batch or save back. Nobody bypasses it, the admin role included. A row the caller cannot reach answers as before, `_can` reports the rule, and `updateWhere` is refused on such a table. Tables without the key are unchanged. See [Close a row to further writes](/BifrostQL/guides/authorization/#close-a-row-to-further-writes).
-- **`fk-requires` refuses a write that references a closed or deleted row, with a code your app declares.** `project_tasks.task_id { fk-requires: archived = false; fk-requires-code: task_not_live }` judges the parent row under a lock in the write's transaction, on every insert that makes the reference and on updates that name the foreign key; a soft-deleted parent is always refused. It holds on single-row writes, `_batch`, `save` and `sync`, for admins too. Another tenant's parent still answers `ACCESS_DENIED` with the same message as a missing one. Foreign keys without the key are unchanged. See [Require a live parent row](/BifrostQL/guides/authorization/#require-a-live-parent-row).
+- **`fk-requires` refuses a write that references a closed or deleted row, with a code your app declares.** `project_tasks.task_id { fk-requires: archived = false; fk-requires-code: task_not_live }` judges the parent row under a lock in the write's transaction, on every insert that makes the reference and on updates that name the foreign key; a soft-deleted parent is always refused. It holds on single-row writes, `_batch`, `save` and `sync`, for admins too. Another tenant's parent still answers `ACCESS_DENIED` with the same message as a missing one. Foreign keys without the key are unchanged. Known limit: on PostgreSQL, inserts that follow each other in a `_batch`, or inserts into one table at the same level of a nested `save`, are all judged before the first of them is written. If a trigger on an earlier row closes the parent, the later rows of that run are still written. See [Require a live parent row](/BifrostQL/guides/authorization/#require-a-live-parent-row).
 - **`db-refusal` answers a trigger's refusal with a code your app declares.** `:root { db-refusal: 23514 prefix booking_refused: }` turns `RAISE EXCEPTION 'booking_refused: The studio is closed that day.' USING ERRCODE = '23514'` into `extensions.code: booking_refused` with the text after the prefix. It matches a SQLSTATE or dialect error number plus the start of the message; anything else keeps its sanitized answer. See [Answering a trigger's refusal with a code](/BifrostQL/guides/mutations/#answering-a-triggers-refusal-with-a-code).
 - **`db-refusal-constraint` gives a unique constraint its own code.** `bookings { db-refusal-constraint: bookings_slot_unique -> slot_taken }` answers `slot_taken` instead of `CONFLICT`, with the sentence from `constraint-messages`. Undeclared constraints keep `CONFLICT`. On SQLite both keys take the unique index's name, so `constraint-messages` now words a SQLite unique violation too.
 - **A workflow endpoint can run its steps in one transaction: `IBifrostWorkflowExecutor.RunInTransactionAsync`.** Every query, insert, update, delete and transition made on the `IWorkflowTransaction` it passes shares one connection and one transaction through the full pipeline, `InsertAsync` there returns the new row's key, and post-commit observers run only once it commits. Calls on the executor itself still commit one by one. Own implementations of `IBifrostWorkflowExecutor` must add the method. See [Sidecar workflow mutations](site/src/content/docs/guides/workflow-mutations.md).
@@ -78,15 +92,12 @@ On `main` after v0.4.55; not yet on NuGet.
 ### Changed
 
 - **A declared workflow commits all its steps or none (behaviour change).** Each step used to commit on its own, so a run that failed at step 3 kept steps 1 and 2. All steps of a run, for every trigger, now share one transaction, and a failed or cancelled run leaves nothing written. A workflow that relied on keeping the steps before a failure (an audit row written ahead of a step that may fail, for example) must be split in two. Rows a run writes stay locked until it ends, `parallel` branches reach the database one at a time, and a run that writes an approval-gated table fails instead of queueing the change, as does one that writes a table with `operation-id: required`. A host's own `IWorkflowDataExecutor` keeps the old behaviour unless it implements `ITransactionalWorkflowExecutor`.
-- **A batch that carries an operation id takes the set-based fast path.** `_operationId` or `Idempotency-Key` (which `@bifrostql/react` sends with every batch) used to pin a `<table>_batch` to one statement per row. It now runs set-based, under the same rules as a batch without an id, on the transaction that also writes its record. A refused row still carries `extensions.actionIndex`: the refused attempt rolls back whole, its claim included, and the batch runs once more per row.
-- **A stale concurrency token or a NOT NULL refusal on the fast path carries `extensions.actionIndex`.** Only constraint, invalid-value and listed trigger refusals were run again per row to name the action.
 - **A bracketed transition qualifier accepts a permission as well as a role (behaviour change).** `transitions: submitted->approved[orders.approve]` read the caller's `roles` alone, so a permission from the token or from the host's `IGrantResolver` could never unlock the edge although it satisfied the same name in `policy-actions`. The gate and `_availableTransitions` now use the one bracket rule. A model whose qualifier has the same name as a permission now admits that permission's holders, and a caller holding the `policy-admin-role` name as a permission passes too; every other caller is refused with the same message as before.
 
 ### Fixed
 
 - **On SQL Server, a trigger's `THROW 51000` in a large `_batch` answers as the trigger's refusal.** The set-based path (50 actions or more by default) uses the same number for its own concurrency check, so it answered `CONFLICT` "The concurrency token no longer matches" instead of what `db-error-passthrough` or `DATABASE_ERROR` says. A single write and a small batch were right already.
 - **A nested `save` or `sync` can make a state transition (behaviour change).** Every one was refused with "State transition is not permitted.", because the tree never read the row's stored state. It is now judged as a single-row update is: against the stored state under its lock, with the transition's grants and the caller's tenant and row scope. A refused transition rolls the whole tree back, and transition observers (the `audit_log` row among them) hear of each one after the commit.
-- **SQL Server: a write after a set-based batch in the same operation reports its rows again.** The bulk batch left `SET NOCOUNT ON` on the operation's connection when it held only inserts, so the operation's next write read as affecting no row.
 
 Found by lifecycle models of the React hooks (statewalk, `packages/@bifrostql/*/models`), each pinned by a test that failed first:
 

@@ -70,6 +70,7 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
         INSERT INTO inserts_only SELECT i, 'n' FROM generate_series(1, 3) i;
         INSERT INTO archived SELECT i, 'n' FROM generate_series(1, 3) i;
         INSERT INTO versioned SELECT i, 'n' FROM generate_series(1, 3) i;
+        INSERT INTO versioned SELECT i, 'n', i FROM generate_series(11, 30) i;
         INSERT INTO after_next SELECT i, 'n' FROM generate_series(1, 3) i;
         INSERT INTO before_next SELECT i, 'n' FROM generate_series(1, 3) i;
         INSERT INTO unrecorded_next SELECT i, 'n' FROM generate_series(1, 3) i;
@@ -203,6 +204,24 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
         (await StateAsync(table)).Should().Equal(single);
     }
 
+    /// <summary>More versions than a batch may have runs, each checked against its own row.</summary>
+    [SkippableFact]
+    public async Task Rows_at_twenty_versions_share_one_statement_and_one_history_insert()
+    {
+        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+
+        PostgresGraphQlHost.AssertNoErrors(await Batch("versioned",
+            Enumerable.Range(11, 20).Select(i => $"update: {{ id: {i}, note: \"x\", version: {i} }}").ToArray()));
+
+        _statements!.Count("WITH applied AS (UPDATE", "\"versioned\"").Should().Be(1);
+        _statements.Count("INSERT INTO", "\"change_history\"").Should().Be(1);
+        (await _host!.CountAsync("SELECT count(*) FROM versioned WHERE note = 'x' AND version = id + 1")).Should().Be(20);
+        (await _host.CountAsync("""
+            SELECT count(*) FROM change_history WHERE (before->>'version')::int = (entity_id->>'id')::int
+              AND (after->>'version')::int = (entity_id->>'id')::int + 1
+            """)).Should().Be(20);
+    }
+
     /// <summary>The first row's new code reaches the second row before its own update does.</summary>
     [SkippableFact]
     public async Task Updates_a_foreign_key_follows_run_in_order()
@@ -317,6 +336,7 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
     [InlineData("entries", 2, "update: { id: 1, title: \"x\" }", "update: { id: 2, title: \"y\" }", "update: { id: 3, minutes: 5000 }")]
     [InlineData("versioned", 4, "update: { id: 1, note: \"x\", version: 1 }", "update: { id: 2, note: \"y\", version: 1 }", "insert: { id: 9, note: \"i\" }", "update: { id: 3, note: \"z\", version: 1 }", "update: { id: 4, note: \"y\", version: 1 }")]
     [InlineData("versioned", 1, "update: { id: 1, note: \"x\", version: 1 }", "update: { id: 4, note: \"y\", version: 1 }")]
+    [InlineData("versioned", 1, "update: { id: 11, note: \"x\", version: 11 }", "update: { id: 12, note: \"y\", version: 11 }", "update: { id: 13, note: \"z\", version: 13 }")]
     public async Task A_refused_row_names_its_action_and_leaves_nothing(string table, int index, params string[] actions)
     {
         Skip.If(_host is null, PostgresGraphQlHost.SkipReason);

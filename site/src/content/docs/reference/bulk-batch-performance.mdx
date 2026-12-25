@@ -67,7 +67,7 @@ The fast path engages when all of these hold; anything else falls back to the pe
 - no upsert actions (the upsert existence probe is per-row by design),
 - no empty-column inserts (a default-values insert `insert: {}` has no columns to stage),
 - the table has no state machine,
-- every row's transformer filter (tenant scope, policy row scope, soft-delete guard) renders identically — true for normal tenant/policy filters; per-row-varying filters (e.g. optimistic-concurrency tokens at *different* versions in one batch) fall back. On a table with change history or a write scope a new filter starts a new run instead,
+- every row's transformer filter (tenant scope, policy row scope, soft-delete guard) renders identically — true for normal tenant/policy filters, and for a `concurrency-token` of type `smallint`, `int` or `bigint`, which the shared statement checks against each row's own staged version. Filters that vary per row, such as a decimal, date or `rowversion` token at *different* versions in one batch, fall back. On a table with change history or a write scope a new filter starts a new run instead,
 - the document has at most 8 runs (see [How the fast path keeps document order](#how-the-fast-path-keeps-document-order)).
 
 ### With an operation id

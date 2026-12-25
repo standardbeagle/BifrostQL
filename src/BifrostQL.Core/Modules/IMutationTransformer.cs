@@ -334,6 +334,7 @@ public sealed class MutationTransformContext
             _acceptedReferences = _acceptedReferences,
             _storedRowRead = _storedRowRead,
             WriteRunScope = WriteRunScope,
+            StagedVersion = StagedVersion,
         };
 
     /// <summary>
@@ -349,6 +350,21 @@ public sealed class MutationTransformContext
     {
         var copy = With();
         copy.WriteRunScope = scope;
+        return copy;
+    }
+
+    /// <summary>
+    /// Set while one update of a batch is planned for a statement other rows share: takes the row's
+    /// concurrency check over from <see cref="ConcurrencyMutationTransformer"/>. Null on every other path,
+    /// where that check is part of the write's filter.
+    /// </summary>
+    internal StagedVersionGuard? StagedVersion { get; private set; }
+
+    /// <summary>This context for one planned row, whose concurrency check <paramref name="guard"/> may take.</summary>
+    internal MutationTransformContext WithStagedVersion(StagedVersionGuard guard)
+    {
+        var copy = With();
+        copy.StagedVersion = guard;
         return copy;
     }
 

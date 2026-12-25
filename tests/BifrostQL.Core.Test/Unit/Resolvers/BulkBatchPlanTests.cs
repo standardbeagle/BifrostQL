@@ -446,6 +446,69 @@ public sealed class BulkBatchPlanTests
         built.Should().BeNull();
     }
 
+    // ---- concurrency tokens ----
+
+    private static IDbModel VersionedModel(string dataType)
+        => BuildModel(t => t.WithColumn("Version", dataType).WithMetadata("concurrency-token", "Version"));
+
+    private static BatchAction[] AtVersions(params object[] versions)
+        => versions.Select((v, i) => Update(("OrderId", i + 1), ("LineNo", 1), ("Status", "a"), ("Version", v))).ToArray();
+
+    [Fact]
+    public async Task RowsAtDifferentVersions_ShareOneGroup_AndEachIsCheckedAgainstItsOwn()
+    {
+        var ctx = BuildContext(VersionedModel("int"), new IMutationTransformer[] { new ConcurrencyMutationTransformer() });
+
+        var built = await BuildAsync(ctx, AtVersions(3, 7L));
+
+        var group = built!.Plan.Groups.Should().ContainSingle().Subject;
+        group.FilterSql.Should().Be(" AND (t.[Version] = s.[__c_Version] - 1)");
+        group.FilterParameters.Should().BeEmpty();
+        built.Plan.Rows.Select(r => r.Values["Version"]).Should().Equal(4L, 8L);
+        built.Plan.Rows.Should().OnlyContain(r => r.ConflictOnNoRows);
+    }
+
+    /// <summary>
+    /// A version the staged value cannot stand for stays in the row's filter, which this table's rows
+    /// cannot share.
+    /// </summary>
+    [Theory]
+    [InlineData("int", 3, -1)]
+    [InlineData("int", 3, int.MaxValue)]
+    [InlineData("smallint", 3, 32767)]
+    [InlineData("bigint", 3, "7")]
+    [InlineData("tinyint", 3, 7)]
+    [InlineData("decimal", 3, 7)]
+    public async Task AVersionTheStagedValueCannotCheck_StaysInTheFilter(string dataType, object first, object second)
+    {
+        var ctx = BuildContext(VersionedModel(dataType), new IMutationTransformer[] { new ConcurrencyMutationTransformer() });
+
+        (await BuildAsync(ctx, AtVersions(first, second))).Should().BeNull();
+    }
+
+    /// <summary>The shared check reads the staged token, so a token rewritten after it was taken is not shared.</summary>
+    [Fact]
+    public async Task ATokenALaterTransformerRewrites_FallsBack()
+    {
+        var ctx = BuildContext(VersionedModel("int"),
+            new IMutationTransformer[] { new ConcurrencyMutationTransformer(), new TokenRewriter() });
+
+        (await BuildAsync(ctx, AtVersions(3, 3))).Should().BeNull();
+    }
+
+    private sealed class TokenRewriter : IMutationTransformer
+    {
+        public int Priority => 200;
+        public bool AppliesTo(IDbTable table, MutationType mutationType, MutationTransformContext context) => true;
+
+        public ValueTask<MutationTransformResult> TransformAsync(
+            IDbTable table, MutationType mutationType, Dictionary<string, object?> data, MutationTransformContext context)
+        {
+            data["Version"] = 100L;
+            return ValueTask.FromResult(new MutationTransformResult { MutationType = mutationType, Data = data });
+        }
+    }
+
     // ---- partial composite keys (M3) ----
     //
     // The set-based fast path re-derives the key split itself, so it needs the same

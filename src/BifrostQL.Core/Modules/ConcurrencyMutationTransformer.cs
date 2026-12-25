@@ -79,13 +79,16 @@ public sealed class ConcurrencyMutationTransformer : MetadataMutationTransformer
                 $"Unbumpable concurrency token '{columnName}' on table '{table.TableSchema}.{table.DbName}': {reason}.",
                 mutationType, data);
 
-        // SET the bumped token; WHERE guards on the client's value (bound as a param).
+        // SET the bumped token; WHERE guards on the client's value: bound as a param, or read from the
+        // staged row when a batch's rows share the statement (StagedVersionGuard).
         var next = new Dictionary<string, object?>(data) { [tokenKey] = bumped };
         return new MutationTransformResult
         {
             MutationType = MutationType.Update,
             Data = next,
-            AdditionalFilter = TableFilterFactory.Equals(table, columnName, clientVersion),
+            AdditionalFilter = context.StagedVersion?.TryTake(column, clientVersion) == true
+                ? null
+                : TableFilterFactory.Equals(table, columnName, clientVersion),
             ConflictOnNoRows = true,
         };
     }

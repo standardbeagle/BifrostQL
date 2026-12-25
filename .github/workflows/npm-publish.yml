@@ -39,6 +39,11 @@ jobs:
       VERSION: ${{ inputs.version }}
 
     steps:
+      - name: Only on GitHub's machines
+        if: runner.environment != 'github-hosted'
+        run: |
+          echo "::error::A job that can publish runs on GitHub's machines only."
+          exit 1
       # A release whose publish failed on this workflow itself is repeated from main with
       # source=<its tag>: main's workflow, the tag's code.
       - uses: actions/checkout@v7

@@ -374,6 +374,54 @@ namespace BifrostQL.Core.Resolvers
             return keys;
         }
 
+        /// <summary>
+        /// The <paramref name="columns"/> of every row whose <paramref name="keyColumns"/> hold one of
+        /// <paramref name="keys"/> (each column → value), read in as few statements as
+        /// <paramref name="parameterLimit"/> allows, in no particular order, under
+        /// <paramref name="locking"/> or without a lock.
+        /// </summary>
+        internal static async Task<List<IReadOnlyDictionary<string, object?>>> LoadRowsByKeys(
+            DbConnection conn, DbTransaction? transaction, ISqlDialect dialect, IDbTable table,
+            IReadOnlyList<ColumnDto> keyColumns, IReadOnlyCollection<string> columns,
+            IReadOnlyList<IReadOnlyDictionary<string, object?>> keys, int parameterLimit, CancellationToken cancellationToken,
+            (string TableHint, string Clause) locking = default)
+        {
+            var select = $"SELECT {string.Join(",", columns.Select(dialect.EscapeIdentifier))} " +
+                         $"FROM {dialect.TableReference(table.TableSchema, table.DbName)}{locking.TableHint} WHERE ";
+            var keysPerStatement = Math.Max(1, parameterLimit / keyColumns.Count);
+            var loaded = new List<IReadOnlyDictionary<string, object?>>(keys.Count);
+            for (var start = 0; start < keys.Count; start += keysPerStatement)
+            {
+                await using var cmd = conn.CreateCommand();
+                cmd.Transaction = transaction;
+                var index = 0;
+                string Bind(IReadOnlyDictionary<string, object?> key, ColumnDto column)
+                {
+                    AddPositionalParameter(cmd, index, key[column.ColumnName]);
+                    return dialect.CastParameterReference(
+                        $"{dialect.ParameterPrefix}{SqlParameterNames.Generated(index++)}", column.ParameterDataType);
+                }
+                var page = keys.Skip(start).Take(keysPerStatement);
+                cmd.CommandText = select + (keyColumns.Count == 1
+                    ? $"{dialect.EscapeIdentifier(keyColumns[0].ColumnName)} IN ({string.Join(",", page.Select(k => Bind(k, keyColumns[0])))})"
+                    : string.Join(" OR ", page.Select(k =>
+                        $"({string.Join(" AND ", keyColumns.Select(c => $"{dialect.EscapeIdentifier(c.ColumnName)} = {Bind(k, c)}"))})")))
+                    + $"{locking.Clause};";
+                await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken))
+                    loaded.Add(ReadImage(reader, columns, 0));
+            }
+            return loaded;
+        }
+
+        private static Dictionary<string, object?> ReadImage(DbDataReader reader, IReadOnlyCollection<string> columns, int offset)
+        {
+            var image = new Dictionary<string, object?>(columns.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var column in columns)
+                image[column] = DbCell.ReadOrNull(reader, offset++);
+            return image;
+        }
+
         // transaction may be null when the caller manages the transaction at the SQL
         // level (dialect BEGIN/COMMIT keywords) rather than through the ADO.NET
         // DbTransaction API — the TreeSync path. A null cmd.Transaction then runs the

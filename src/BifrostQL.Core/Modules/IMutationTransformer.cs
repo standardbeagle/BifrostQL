@@ -331,12 +331,23 @@ public sealed class MutationTransformContext
             Dialect = write?.Dialect ?? Dialect,
             CancellationToken = write?.CancellationToken ?? CancellationToken,
             _verifiedReferences = _verifiedReferences,
+            _acceptedReferences = _acceptedReferences,
             _storedRowRead = _storedRowRead,
         };
 
     // The parent rows a check has read, locked and accepted while a batch's rows are judged
     // together. Null on every other path.
     private HashSet<string>? _verifiedReferences;
+    // The same rows, once each where they can be told apart, for the question after the write.
+    private List<(IDbTable Parent, IReadOnlyDictionary<string, object?> Key)>? _acceptedReferences;
+
+    /// <summary>
+    /// The parent rows accepted in this phase. The write that follows must ask about them once more
+    /// (<see cref="TenantForeignKeyMutationTransformer.AcceptedReferencesHoldAsync"/>): a lock keeps
+    /// other transactions out, not a trigger of the written table that moves a parent.
+    /// </summary>
+    internal IReadOnlyList<(IDbTable Parent, IReadOnlyDictionary<string, object?> Key)> AcceptedReferences
+        => _acceptedReferences ?? (IReadOnlyList<(IDbTable, IReadOnlyDictionary<string, object?>)>)Array.Empty<(IDbTable, IReadOnlyDictionary<string, object?>)>();
 
     /// <summary>
     /// This context, remembering accepted parent rows (<see cref="ReferenceVerified"/>). Only for
@@ -348,6 +359,7 @@ public sealed class MutationTransformContext
     {
         var copy = With();
         copy._verifiedReferences = new HashSet<string>(StringComparer.Ordinal);
+        copy._acceptedReferences = new();
         copy._storedRowRead = new System.Runtime.CompilerServices.StrongBox<bool>();
         return copy;
     }
@@ -381,8 +393,10 @@ public sealed class MutationTransformContext
     /// </summary>
     internal void RememberReference(IDbTable parent, IReadOnlyDictionary<string, object?> key)
     {
-        if (_verifiedReferences is { } verified && ReferenceIdentity(parent, key) is { } identity)
-            verified.Add(identity);
+        if (_verifiedReferences is not { } verified)
+            return;
+        if (ReferenceIdentity(parent, key) is not { } identity || verified.Add(identity))
+            _acceptedReferences!.Add((parent, key));
     }
 
     /// <summary>

@@ -284,6 +284,12 @@ namespace BifrostQL.Core.Resolvers
                 {
                     return null;
                 }
+                catch (Exception ex) when (ex is not OperationCanceledException && ctx.Operation is null
+                                           && IsRowRefusal(AsBifrostError(ex), ctx.Model))
+                {
+                    // The database refused a value a check read by: the per-row run names its action.
+                    throw new FastPathRefusal(AsBifrostError(ex));
+                }
                 // A row judged by a stored row of this table: an earlier row of the batch, or its
                 // trigger, may write that row before this one applies.
                 if (built is null || checks.StoredRowRead)
@@ -291,11 +297,26 @@ namespace BifrostQL.Core.Resolvers
                 try
                 {
                     var result = await JoinBulkAsync(table, ctx, executor, built, conn, transaction);
-                    return result is null ? null : (result.TotalAffected, OutcomesOf(built, result));
+                    if (result is null)
+                        return null;
+                    // A trigger of this table moved a parent to another tenant: a row after it may
+                    // name a parent that is no longer the caller's, which the per-row run decides.
+                    // A host operation has no second run, so there the batch is refused.
+                    if (!await TenantForeignKeyMutationTransformer.AcceptedReferencesHoldAsync(checks))
+                    {
+                        var moved = new BifrostExecutionError(TenantForeignKeyMutationTransformer.RefusalMessage)
+                        {
+                            ErrorCode = BifrostExecutionError.AccessDeniedCode,
+                        };
+                        if (ctx.Operation is null)
+                            throw new FastPathRefusal(moved);
+                        throw moved;
+                    }
+                    return (result.TotalAffected, OutcomesOf(built, result));
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException && ctx.Operation is null)
+                catch (Exception ex) when (ex is not OperationCanceledException and not FastPathRefusal && ctx.Operation is null)
                 {
-                    var error = ex as BifrostExecutionError ?? BifrostExecutionError.FromDatabaseException(ex);
+                    var error = AsBifrostError(ex);
                     if (IsRowRefusal(error, ctx.Model))
                         throw new FastPathRefusal(error);
                     throw;
@@ -587,6 +608,9 @@ namespace BifrostQL.Core.Resolvers
                || IsRowErrorState(error)
                || DeclaredRefusals.FromPrefix(error, model) is not null
                || BifrostExecutionError.FromListedDatabaseError(error, DatabaseErrorMapping.PassthroughCodes(model)) is not null;
+
+        private static BifrostExecutionError AsBifrostError(Exception ex)
+            => ex as BifrostExecutionError ?? BifrostExecutionError.FromDatabaseException(ex);
 
         /// <summary>True when a driver error lies behind <paramref name="error"/>, so a transaction it ran in may be aborted.</summary>
         private static bool CausedByDatabase(Exception? error)

@@ -130,7 +130,8 @@ public sealed class TenantForeignKeyMutationTransformer : IMutationTransformer, 
         foreach (var probe in probes)
         {
             // While a batch's rows are judged together, a parent accepted for one row stays
-            // accepted: it is locked, and nothing is written in between. The tenant answer only: a
+            // accepted: it is locked, and nothing is written in between. Whoever writes the rows
+            // asks once more afterwards (AcceptedReferencesHoldAsync). The tenant answer only: a
             // table with fk-requires never gets here with a remembering context.
             if (probe.Rule is null && context.ReferenceVerified(probe.Parent, probe.Key))
                 continue;
@@ -246,13 +247,52 @@ public sealed class TenantForeignKeyMutationTransformer : IMutationTransformer, 
         var parent = probe.Parent;
         var tenantColumn = parent.GetMetadataValue(MetadataKeys.Security.TenantFilter)!;
         var tenantId = TenantMutationTransformer.ResolveTenantId(parent, context);
-        var tenantIsKey = parent.KeyColumns.Any(column =>
-            string.Equals(column.ColumnName, tenantColumn, StringComparison.OrdinalIgnoreCase));
-        var row = await context.LoadReferencedRowAsync(parent, new[] { tenantColumn }, probe.Key, keyColumnsOnly: tenantIsKey);
+        var row = await context.LoadReferencedRowAsync(
+            parent, new[] { tenantColumn }, probe.Key, keyColumnsOnly: TenantIsKey(parent, tenantColumn));
         return row is not null
                && row.TryGetValue(tenantColumn, out var storedTenant)
                && TenantMutationTransformer.TenantValueMatches(storedTenant, tenantId);
     }
+
+    // Under every engine's bound on parameters per statement (SQL Server's 2,100 is the lowest).
+    private const int RecheckParameterLimit = 1000;
+
+    /// <summary>
+    /// Whether every parent accepted while the rows of a batch were judged together
+    /// (<see cref="MutationTransformContext.AcceptedReferences"/>) is still the caller's now that
+    /// they are written. A trigger of the written table may have moved one to another tenant, and
+    /// a later row of the batch would then have been refused: the caller undoes the batch and
+    /// writes it row by row. One read per parent table, under the lock already held.
+    /// </summary>
+    internal static async ValueTask<bool> AcceptedReferencesHoldAsync(MutationTransformContext context)
+    {
+        foreach (var group in context.AcceptedReferences.GroupBy(r =>
+                     (r.Parent, Columns: string.Join("\u0000", r.Key.Keys.Order(StringComparer.OrdinalIgnoreCase)))))
+        {
+            var parent = group.Key.Parent;
+            var tenantColumn = parent.GetMetadataValue(MetadataKeys.Security.TenantFilter)!;
+            var tenantId = TenantMutationTransformer.ResolveTenantId(parent, context);
+            var keys = group.Select(r => r.Key).ToList();
+            var rows = await MutationCommandExecutor.LoadRowsByKeys(
+                context.Connection!, context.Transaction, context.Dialect!, parent,
+                keys[0].Keys.Select(name => parent.ColumnLookup[name]).ToList(), new[] { tenantColumn }, keys,
+                RecheckParameterLimit, context.CancellationToken,
+                (context.Dialect!.ReferenceLockTableHint, context.Dialect.ReferenceLockClause(TenantIsKey(parent, tenantColumn))));
+            if (rows.Count == keys.Count
+                && rows.All(row => TenantMutationTransformer.TenantValueMatches(row[tenantColumn], tenantId)))
+                continue;
+            // Two spellings of one key read one row, so only the single reads can refuse.
+            foreach (var key in keys)
+            {
+                if (!await ParentIsCallersAsync(new ParentProbe(parent, key, TenantScoped: true, Rule: null), context))
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool TenantIsKey(IDbTable parent, string tenantColumn)
+        => parent.KeyColumns.Any(column => string.Equals(column.ColumnName, tenantColumn, StringComparison.OrdinalIgnoreCase));
 
     private static bool IsTenantScopedForeignKey(TableLinkDto link)
         => link.RelationshipKind == TableLinkRelationshipKind.ForeignKey

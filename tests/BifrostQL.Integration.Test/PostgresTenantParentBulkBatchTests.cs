@@ -40,6 +40,16 @@ public sealed class PostgresTenantParentBulkBatchTests : IAsyncLifetime
         CREATE FUNCTION move_shift() RETURNS trigger LANGUAGE plpgsql AS
             $$ BEGIN UPDATE shifts SET zone = 2 WHERE id = NEW.moves; RETURN NULL; END $$;
         CREATE TRIGGER shifts_move AFTER INSERT ON shifts FOR EACH ROW WHEN (NEW.moves IS NOT NULL) EXECUTE FUNCTION move_shift();
+        CREATE TABLE lockers (id UUID PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts (id));
+        CREATE TABLE handovers (
+            id INT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts (id),
+            locker_id UUID NOT NULL REFERENCES lockers (id), to_account TEXT);
+        CREATE FUNCTION hand_over() RETURNS trigger LANGUAGE plpgsql AS
+            $$ BEGIN UPDATE lockers SET account_id = NEW.to_account WHERE id = NEW.locker_id; RETURN NULL; END $$;
+        CREATE TRIGGER handovers_move AFTER INSERT ON handovers FOR EACH ROW WHEN (NEW.to_account IS NOT NULL) EXECUTE FUNCTION hand_over();
+        INSERT INTO accounts VALUES ('acct-c');
+        INSERT INTO lockers VALUES ('11111111-1111-1111-1111-111111111111', 'acct-c'), ('22222222-2222-2222-2222-222222222222', 'acct-c');
+        INSERT INTO handovers VALUES (1, 'acct-c', '11111111-1111-1111-1111-111111111111', NULL);
         CREATE TABLE operation_ids (
             tenant TEXT NOT NULL, caller TEXT NOT NULL, operation_id TEXT NOT NULL, field_name TEXT NOT NULL,
             table_name TEXT NOT NULL, action TEXT NOT NULL, target_key TEXT NOT NULL, input_hash TEXT NOT NULL,
@@ -61,6 +71,8 @@ public sealed class PostgresTenantParentBulkBatchTests : IAsyncLifetime
         "public.entries { tenant-filter: account_id; bulk-batch-threshold: 2; operation-id: optional }",
         "public.folders { tenant-filter: account_id; bulk-batch-threshold: 2 }",
         "public.bays { tenant-filter: account_id }",
+        "public.lockers { tenant-filter: account_id }",
+        "public.handovers { tenant-filter: account_id; bulk-batch-threshold: 2 }",
         "public.shifts { tenant-filter: account_id; bulk-batch-threshold: 2 }",
     };
 
@@ -222,9 +234,64 @@ public sealed class PostgresTenantParentBulkBatchTests : IAsyncLifetime
         (await _host!.CountAsync("SELECT count(*) FROM shifts WHERE id = 1 AND bay = 2")).Should().Be(1);
     }
 
+    /// <summary>
+    /// A trigger gives the first row's locker to another tenant, so the second row names a locker
+    /// that is no longer the caller's, although it was when the batch was judged.
+    /// </summary>
+    [SkippableFact]
+    public async Task A_parent_an_earlier_row_moved_to_another_tenant_refuses_the_next()
+    {
+        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+
+        var reply = await As("acct-c", $$"""
+            mutation { handovers_batch(actions: [
+              { insert: { id: 10, locker_id: "{{Second}}", to_account: "acct-b" } },
+              { update: { id: 1, locker_id: "{{Second}}" } }]) }
+            """);
+
+        var extensions = PostgresGraphQlHost.FirstError(reply).GetProperty("extensions");
+        extensions.GetProperty("code").GetString().Should().Be("ACCESS_DENIED");
+        extensions.GetProperty("actionIndex").GetInt32().Should().Be(1);
+        (await _host!.CountAsync("SELECT count(*) FROM handovers")).Should().Be(1);
+        (await _host.CountAsync("SELECT count(*) FROM lockers WHERE account_id = 'acct-c'")).Should().Be(2);
+    }
+
+    /// <summary>Per row, the last row may move its own parent: the second run decides, not the check after the first.</summary>
+    [SkippableFact]
+    public async Task A_parent_moved_by_the_last_row_is_accepted()
+    {
+        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+
+        PostgresGraphQlHost.AssertNoErrors(await As("acct-c", $$"""
+            mutation { handovers_batch(actions: [
+              { update: { id: 1, locker_id: "{{Second}}" } },
+              { insert: { id: 10, locker_id: "{{Second}}", to_account: "acct-b" } }]) }
+            """));
+
+        (await _host!.CountAsync("SELECT count(*) FROM handovers")).Should().Be(2);
+    }
+
+    [SkippableFact]
+    public async Task A_key_the_parent_check_cannot_read_by_names_its_row()
+    {
+        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+
+        var reply = await As("acct-c", $$"""
+            mutation { handovers_batch(actions: [
+              { update: { id: 1, locker_id: "{{Second}}" } }, { insert: { id: 10, locker_id: "nope" } }]) }
+            """);
+
+        PostgresGraphQlHost.FirstError(reply).GetProperty("extensions").GetProperty("actionIndex").GetInt32().Should().Be(1);
+        (await _host!.CountAsync("SELECT count(*) FROM handovers")).Should().Be(1);
+    }
+
+    private const string Second = "22222222-2222-2222-2222-222222222222";
+
     private int StagedBatches()
         => _logs.Lines.Count(l => l.Category == "BifrostQL.BulkBatch" && l.Message.Contains(" streamed ", StringComparison.Ordinal));
 
-    private async Task<JsonDocument> AsMia(string query)
-        => (await _host!.SendAsync(query, ("X-Test-User", "mia"), ("X-Test-Tenant", "acct-a"))).Body;
+    private Task<JsonDocument> AsMia(string query) => As("acct-a", query);
+
+    private async Task<JsonDocument> As(string tenant, string query)
+        => (await _host!.SendAsync(query, ("X-Test-User", "mia"), ("X-Test-Tenant", tenant))).Body;
 }

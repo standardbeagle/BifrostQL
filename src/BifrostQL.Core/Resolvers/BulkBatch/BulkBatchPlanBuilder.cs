@@ -290,7 +290,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                 return false;
             }
             var after = ctx.Services?.GetService<InTransactionMutationHooks>();
-            if ((recorded ? after?.AnyAppliesBesideHistory(table) : after?.AnyApplies(table)) == true)
+            if ((recorded ? after?.AnyAppliesBesideRunRecorders(table) : after?.AnyApplies(table)) == true)
             {
                 reason = "in-transaction mutation hooks apply to this table";
                 return false;

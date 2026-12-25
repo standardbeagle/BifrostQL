@@ -278,12 +278,12 @@ namespace BifrostQL.Core.Modules.History
 
         /// <summary>
         /// The columns an insert run's statement must return for <see cref="TryRecordInsertRunAsync"/>;
-        /// none when the table does not record inserts.
+        /// none when the table neither records inserts nor keeps undo records of them.
         /// </summary>
-        internal static IReadOnlyCollection<string> InsertRunColumns(IDbTable table)
+        internal static IReadOnlyCollection<string> InsertRunColumns(IDbTable table, bool keepsUndoRecords)
         {
             var config = HistoryConfig.FromTable(table);
-            return config.Records(MutationType.Insert)
+            return keepsUndoRecords || config.Records(MutationType.Insert)
                 ? table.KeyColumns.Select(k => k.ColumnName).Append(MutationCommandExecutor.StoredRowVersion).ToList()
                 : Array.Empty<string>();
         }
@@ -293,16 +293,16 @@ namespace BifrostQL.Core.Modules.History
         /// images, one history row per insert, in row order. The rows are read back once, after the
         /// whole run. A row whose stored version is no longer the one its INSERT returned
         /// (<paramref name="inserted"/>, by row) was written again by a trigger, its own or a later
-        /// row's, perhaps back to the same values, and only the per-row order says which of those its image must show: false then, with
-        /// nothing recorded, and the caller undoes the run and writes it row by row.
+        /// row's, perhaps back to the same values, and only the per-row order says which of those its image must show: null then, with
+        /// nothing recorded, and the caller undoes the run and writes it row by row. Otherwise the rows' images, by row.
         /// </summary>
-        internal static async ValueTask<bool> TryRecordInsertRunAsync(
+        internal static async ValueTask<IReadOnlyList<RowImages>?> TryRecordInsertRunAsync(
             MutationSetContext context, IReadOnlyList<IReadOnlyDictionary<string, object?>> inserted, int parameterLimit)
         {
             var table = context.Table;
             var config = HistoryConfig.FromTable(table);
-            if (!config.Records(MutationType.Insert) || context.Rows.Count == 0)
-                return true;
+            if (context.Rows.Count == 0)
+                return Array.Empty<RowImages>();
 
             var keyColumns = table.KeyColumns.Select(k => k.ColumnName).ToList();
             var stored = new Dictionary<object?[], IReadOnlyDictionary<string, object?>>(RowValues.Comparer);
@@ -312,13 +312,14 @@ namespace BifrostQL.Core.Modules.History
                 inserted, parameterLimit, context.CancellationToken))
                 stored[keyColumns.Select(k => row[k]).ToArray()] = row;
 
+            var images = new List<RowImages>(context.Rows.Count);
             var records = new List<HistoryRecord>(context.Rows.Count);
             for (var i = 0; i < context.Rows.Count; i++)
             {
                 var asInserted = inserted[i];
                 if (!stored.TryGetValue(keyColumns.Select(k => asInserted[k]).ToArray(), out var after)
                     || !Equals(asInserted[MutationCommandExecutor.StoredRowVersion], after[MutationCommandExecutor.StoredRowVersion]))
-                    return false;
+                    return null;
 
                 var keyData = ResolveKeyData(table, context.Rows[i].Data, context.Rows[i].Key, MutationType.Insert);
                 var record = RecordOf(
@@ -327,12 +328,15 @@ namespace BifrostQL.Core.Modules.History
                 // read-back, by the caller's key, answers for that.
                 var storedKey = RecordedKey(context.Model!.TypeMapper, table, keyColumns.ToDictionary(k => k, k => asInserted[k], StringComparer.OrdinalIgnoreCase));
                 if (!keyColumns.All(k => RowValues.Same(record.Key[k], storedKey[k])))
-                    return false;
-                records.Add(record);
+                    return null;
+                images.Add(new RowImages(null, WithoutVersion(after)));
+                if (config.Records(MutationType.Insert))
+                    records.Add(record);
             }
 
-            await HistoryTableWriter.WriteRunAsync(records, context, parameterLimit);
-            return true;
+            if (records.Count > 0)
+                await HistoryTableWriter.WriteRunAsync(records, context, parameterLimit);
+            return images;
         }
 
         /// <summary>
@@ -361,10 +365,11 @@ namespace BifrostQL.Core.Modules.History
         /// <paramref name="versions"/> holds, by row of <see cref="MutationSetContext.Rows"/>, the version
         /// the statement left (an update) or found (a delete). A row that is stored under another
         /// version was written again by a trigger, and only the per-row order says what its image must
-        /// show: false then, with nothing recorded, and the caller undoes the run and writes it row by row.
+        /// show: null then, with nothing recorded, and the caller undoes the run and writes it row by row.
         /// That holds for an operation the table does not record too, whose rows must still end the same.
+        /// Otherwise the rows' images, by row.
         /// </summary>
-        internal static async ValueTask<bool> TryRecordWriteRunAsync(
+        internal static async ValueTask<IReadOnlyList<RowImages>?> TryRecordWriteRunAsync(
             MutationSetContext context, MutationType operation, IReadOnlyList<IReadOnlyDictionary<string, object?>> captured,
             IReadOnlyList<IReadOnlyDictionary<string, object?>> keys, IReadOnlyList<string> versions)
         {
@@ -383,11 +388,13 @@ namespace BifrostQL.Core.Modules.History
             foreach (var image in captured)
                 beforeByKey[KeyOf(image)] = image;
 
+            var images = new List<RowImages>(context.Rows.Count);
             var records = new List<HistoryRecord>(context.Rows.Count);
             for (var i = 0; i < context.Rows.Count; i++)
             {
                 if (!written.Remove(versions[i], out var image) || !beforeByKey.TryGetValue(KeyOf(image), out var before))
-                    return false;
+                    return null;
+                images.Add(new RowImages(WithoutVersion(before), isDelete ? null : WithoutVersion(image)));
                 if (!config.Records(operation))
                     continue;
                 var keyData = ResolveKeyData(table, context.Rows[i].Data, result: null, operation);
@@ -397,8 +404,15 @@ namespace BifrostQL.Core.Modules.History
 
             if (records.Count > 0)
                 await HistoryTableWriter.WriteRunAsync(records, context, context.Dialect!.OrderedInsertReturningParameterLimit!.Value);
-            return true;
+            return images;
         }
+
+        /// <summary>One row of a run as it was stored before and after its write; null where there was no row.</summary>
+        internal sealed record RowImages(IReadOnlyDictionary<string, object?>? Before, IReadOnlyDictionary<string, object?>? After);
+
+        private static IReadOnlyDictionary<string, object?> WithoutVersion(IReadOnlyDictionary<string, object?> image)
+            => image.Where(c => c.Key != MutationCommandExecutor.StoredRowVersion)
+                .ToDictionary(c => c.Key, c => c.Value, StringComparer.OrdinalIgnoreCase);
 
         private static Task<List<IReadOnlyDictionary<string, object?>>> LoadVersionedAsync(
             MutationSetContext context, HistoryConfig config, IReadOnlyList<IReadOnlyDictionary<string, object?>> keys, bool forUpdate)

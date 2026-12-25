@@ -117,6 +117,10 @@ namespace BifrostQL.Core.Resolvers
         public static bool RecordsHistory(IServiceProvider? services, IDbTable table)
             => services?.GetService<InTransactionMutationHooks>()?.RecordsHistory(table) == true;
 
+        /// <summary>Whether a run of writes to <paramref name="table"/> leaves undo records, built from its history images.</summary>
+        public static bool RecordsUndoOfRuns(IServiceProvider? services, IDbTable table)
+            => services?.GetService<InTransactionMutationHooks>()?.RecordsUndoOfRuns(table) == true;
+
         /// <summary>Whether a before-commit hook other than the change-history writer applies to <paramref name="table"/>.</summary>
         public static bool AnyBeforeCommitHookAppliesBesideHistory(IServiceProvider? services, IDbTable table)
             => services?.GetService<BeforeCommitMutationHooks>()?.AnyAppliesBesideHistory(table) == true;

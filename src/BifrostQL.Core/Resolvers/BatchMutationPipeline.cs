@@ -240,6 +240,9 @@ namespace BifrostQL.Core.Resolvers
                 var runsAreUndoable = recordsHistory || isWriteScoped || checksParents;
                 var insertsShareAStatement = MutationCommandExecutor.CanInsertCheckedRun(dialect, table)
                     && !MutationNotifier.AnyPerRowInTransactionHookAppliesToInsertRun(ctx.Services, ctx.Model, table)
+                    // One statement takes a child before its parent. Undo goes back row by row, last first,
+                    // and could not remove that parent.
+                    && !(ReferencesItself(table) && MutationNotifier.RecordsUndoOfRuns(ctx.Services, table))
                     // A check that may read what an earlier row wrote runs right before its own row.
                     && !ctx.Transformers.Any(t => t.RequiresWriteTransaction(table) && !t.ChecksBatchBeforeWriting(table))
                     && (!runsAreUndoable || (checksRunFirst && transaction.SupportsSavepoints))
@@ -340,7 +343,7 @@ namespace BifrostQL.Core.Resolvers
                 // refusal inside a host operation still names its action.
                 if (records || Auth.WriteScope.AppliesTo(table))
                 {
-                    var whole = await UndoableAsync(transaction, WriteRunSavepoint, ct, async () =>
+                    var whole = await UndoableAsync(transaction, WriteRunSavepoint, transactionState, ct, async () =>
                         await ApplyRunsAsync(ctx, executor, built, records, writeScope, new MutationSetContext
                         {
                             Table = table,
@@ -527,6 +530,11 @@ namespace BifrostQL.Core.Resolvers
                 // the run, or a membership its scope reads.
                 if (group.Op == BulkBatch.BulkOpCode.Update && rows.Count > 1 && IsFollowed(set.Table, group.SetColumns))
                     return null;
+                // A statement checks a foreign key of the table to itself when it ends, a row's undo at
+                // once: only an order that single writes can take can be undone.
+                if (group.Op == BulkBatch.BulkOpCode.Update && rows.Count > 1 && SetsAReferenceToItself(set.Table, group.SetColumns)
+                    && MutationNotifier.RecordsUndoOfRuns(ctx.Services, set.Table))
+                    return null;
                 // A soft delete is staged as the update it is, and recorded as one.
                 var operation = group.Op == BulkBatch.BulkOpCode.Delete ? MutationType.Delete : MutationType.Update;
                 var keys = rows.Select(r => r.Values).ToList();
@@ -557,15 +565,18 @@ namespace BifrostQL.Core.Resolvers
                         return null;
                     var changed = result.AffectedSeqs.Zip(versions, (seq, version) => (Seq: seq, Version: version)).OrderBy(r => r.Seq).ToList();
                     var values = rows.ToDictionary(r => r.Seq, r => r.Values);
-                    var recorded = await Modules.History.HistoryMutationHook.TryRecordWriteRunAsync(
-                        set with
-                        {
-                            Rows = changed.Select(r => new MutationSetRow(
-                                operation, built.Outcomes[r.Seq].Data, Key: null, MutationObserverContext.NewMutationState())).ToList(),
-                        },
-                        operation, captured, changed.Select(r => values[r.Seq]).ToList(), changed.Select(r => r.Version).ToList());
-                    if (!recorded)
+                    var written = set with
+                    {
+                        Rows = changed.Select(r => new MutationSetRow(
+                            operation, built.Outcomes[r.Seq].Data, Key: null, MutationObserverContext.NewMutationState())).ToList(),
+                    };
+                    var images = await Modules.History.HistoryMutationHook.TryRecordWriteRunAsync(
+                        written, operation, captured, changed.Select(r => values[r.Seq]).ToList(), changed.Select(r => r.Version).ToList());
+                    if (images is null)
                         return null;
+                    if (MutationNotifier.RecordsUndoOfRuns(ctx.Services, set.Table))
+                        await Modules.Deferred.DeferredDeltaMutationHook.RecordRunAsync(
+                            written, images, set.Dialect!.OrderedInsertReturningParameterLimit!.Value);
                 }
 
                 total += result.TotalAffected;
@@ -577,6 +588,13 @@ namespace BifrostQL.Core.Resolvers
 
         private static bool ReferencesItself(IDbTable table)
             => table.SingleLinks.Values.Any(link => DbTable.MayHoldTheSameRows(link.ParentTable, table));
+
+        /// <summary>Whether the run sets a column at either end of a foreign key of the table to itself, or one computed there.</summary>
+        private static bool SetsAReferenceToItself(IDbTable table, IReadOnlyList<string> setColumns)
+            => table.SingleLinks.Values
+                .Where(link => DbTable.MayHoldTheSameRows(link.ParentTable, table))
+                .SelectMany(link => link.ChildIds.Concat(link.ParentIds))
+                .Any(c => c.IsComputed || setColumns.Contains(c.ColumnName, StringComparer.OrdinalIgnoreCase));
 
         /// <summary>Whether a foreign key follows a column the run sets, or one the database computes from others.</summary>
         private static bool IsFollowed(IDbTable table, IReadOnlyList<string> setColumns)
@@ -736,8 +754,9 @@ namespace BifrostQL.Core.Resolvers
             if (scope is not null && !await scope.ProposedInScopeAsync())
                 return null;
 
+            var keepsUndoRecords = recordsHistory && MutationNotifier.RecordsUndoOfRuns(ctx.TransformContext.Services, ctx.Table);
             var imageColumns = recordsHistory
-                ? Modules.History.HistoryMutationHook.InsertRunColumns(ctx.Table)
+                ? Modules.History.HistoryMutationHook.InsertRunColumns(ctx.Table, keepsUndoRecords)
                 : Array.Empty<string>();
             var keys = new object?[written.Count];
             var images = new IReadOnlyDictionary<string, object?>[imageColumns.Count == 0 ? 0 : written.Count];
@@ -774,10 +793,15 @@ namespace BifrostQL.Core.Resolvers
             var setRows = written
                 .Select((w, i) => new MutationSetRow(MutationType.Insert, w.Data, keys[i], w.State))
                 .ToList();
-            if (images.Length > 0
-                && !await Modules.History.HistoryMutationHook.TryRecordInsertRunAsync(
-                    SetContext(ctx, setRows), images, ctx.Dialect.OrderedInsertReturningParameterLimit!.Value))
-                return null;
+            if (images.Length > 0)
+            {
+                var set = SetContext(ctx, setRows);
+                var parameterLimit = ctx.Dialect.OrderedInsertReturningParameterLimit!.Value;
+                if (await Modules.History.HistoryMutationHook.TryRecordInsertRunAsync(set, images, parameterLimit) is not { } stored)
+                    return null;
+                if (keepsUndoRecords)
+                    await Modules.Deferred.DeferredDeltaMutationHook.RecordRunAsync(set, stored, parameterLimit);
+            }
             ctx.SetRows.AddRange(setRows);
             for (var i = 0; i < written.Count; i++)
             {
@@ -798,7 +822,7 @@ namespace BifrostQL.Core.Resolvers
         private static async Task<List<BatchActionOutcome>> ExecuteUndoableInsertRun(
             BatchExecutionContext ctx, BatchExecutionContext runContext, IReadOnlyList<BatchAction> rows, bool recordsHistory)
         {
-            if (await UndoableAsync(ctx.Transaction, InsertRunSavepoint, ctx.Ct,
+            if (await UndoableAsync(ctx.Transaction, InsertRunSavepoint, ctx.TransactionState, ctx.Ct,
                     () => ExecuteInsertRun(runContext, rows, recordsHistory)) is { } recorded)
                 return recorded;
 
@@ -817,11 +841,15 @@ namespace BifrostQL.Core.Resolvers
         /// Runs <paramref name="run"/> under a savepoint and keeps what it wrote when it answers. When
         /// it answers null or anything refuses it, all it wrote is undone and the answer is null: the
         /// caller writes the rows one by one, which names a refused one. A deadlock or a timeout is
-        /// the batch's error, as is a cancelled request.
+        /// the batch's error, as is a cancelled request. What the run put into
+        /// <paramref name="transactionState"/> speaks of undone rows (a change set it opened), so the bag
+        /// goes back with them.
         /// </summary>
         private static async Task<T?> UndoableAsync<T>(
-            DbTransaction transaction, string savepoint, CancellationToken ct, Func<Task<T?>> run) where T : class
+            DbTransaction transaction, string savepoint, IDictionary<string, object?> transactionState,
+            CancellationToken ct, Func<Task<T?>> run) where T : class
         {
+            var stateBefore = transactionState.ToList();
             await transaction.SaveAsync(savepoint, ct);
             Exception? refusal = null;
             try
@@ -846,6 +874,9 @@ namespace BifrostQL.Core.Resolvers
                 // The connection is gone, and the first error says why.
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(refusal);
             }
+            transactionState.Clear();
+            foreach (var (key, value) in stateBefore)
+                transactionState[key] = value;
             return null;
         }
 

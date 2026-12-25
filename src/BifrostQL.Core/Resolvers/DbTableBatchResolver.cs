@@ -54,8 +54,9 @@ namespace BifrostQL.Core.Resolvers
             var transformers = BifrostProfileRegistry.FilterBy(
                 context.RequestServices!.GetRequiredService<IMutationTransformers>(), context.UserContext);
 
-            MutationPipelineContext PipelineContext(OperationWriteScope? writeScope) => new()
+            MutationPipelineContext PipelineContext(OperationWriteScope? writeScope, bool perRowOnly = false) => new()
             {
+                PerRowOnly = perRowOnly,
                 WriteScope = writeScope,
                 // This resolver opens a write scope only for a batch carrying an operation id,
                 // so the scope is the id's evidence.
@@ -72,7 +73,7 @@ namespace BifrostQL.Core.Resolvers
             if (operationId is null)
                 return await BatchMutationPipeline.ExecuteBatchAsync(_table, parsed, PipelineContext(writeScope: null));
 
-            return await OperationIdExecution.ExecuteAsync(
+            return await BatchMutationPipeline.ExecuteRecordedBatchAsync(perRowOnly => OperationIdExecution.ExecuteAsync(
                 bifrost.Model, bifrost.ConnFactory, context.UserContext, operationId, OperationIdExecution.FieldOf(context),
                 Fingerprint(actions, moduleArguments),
                 () =>
@@ -80,8 +81,8 @@ namespace BifrostQL.Core.Resolvers
                     foreach (var action in parsed)
                         OperationIdExecution.AuthorizeReplay(_table, bifrost.Model.TypeMapper, action.Action, action.Data, null, context.UserContext);
                 },
-                async scope => await BatchMutationPipeline.ExecuteBatchAsync(_table, parsed, PipelineContext(scope)),
-                context.CancellationToken);
+                async scope => await BatchMutationPipeline.ExecuteBatchAsync(_table, parsed, PipelineContext(scope, perRowOnly)),
+                context.CancellationToken));
         }
 
         /// <summary>

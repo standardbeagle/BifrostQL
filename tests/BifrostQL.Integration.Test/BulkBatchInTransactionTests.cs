@@ -125,6 +125,8 @@ public abstract class BulkBatchInTransactionTestBase : IAsyncLifetime
             Convert.ToInt32(await ExecAsync(conn, tx, countStaging, scalar: true), CultureInfo.InvariantCulture)
                 .Should().Be(0, "the staging tables are dropped, since the caller's connection outlives the batch");
         (await StateAsync(conn, tx)).Should().Be("1=u,2=u,3=u,5=e,10=new");
+        (await ExecAsync(conn, tx, "UPDATE items SET label = 'u' WHERE id IN (1, 2)"))
+            .Should().Be(2, "the caller's next write on the connection still reports its rows");
 
         await tx.CommitAsync();
         (await StateAsync()).Should().Be("1=u,2=u,3=u,5=e,10=new");

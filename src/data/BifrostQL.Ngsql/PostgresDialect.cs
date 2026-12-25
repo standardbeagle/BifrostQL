@@ -190,6 +190,9 @@ public sealed class PostgresDialect : StandardConcatDialectBase
     /// </remarks>
     public override string? StoredRowVersionExpression => "tableoid::text || ctid::text";
 
+    /// <summary><see cref="StoredRowVersionExpression"/> of the table under <paramref name="alias"/>.</summary>
+    internal static string StoredRowVersionOf(string alias) => $"{alias}.tableoid::text || {alias}.ctid::text";
+
     /// <inheritdoc />
     public override bool ComparesAsUuid(string? dataType) => StringNormalizer.NormalizeType(dataType) is "uuid";
 

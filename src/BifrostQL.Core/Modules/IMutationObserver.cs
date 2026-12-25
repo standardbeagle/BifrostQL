@@ -241,6 +241,10 @@ public sealed class InTransactionMutationHooks
         return false;
     }
 
+    /// <summary>True when a hook other than the change-history writer applies to <paramref name="table"/>.</summary>
+    internal bool AnyAppliesBesideHistory(IDbTable table)
+        => _hooks.Any(hook => hook is not History.HistoryMutationHook && hook.AppliesTo(table));
+
     /// <summary>Whether a hook of type <typeparamref name="THook"/> is registered.</summary>
     internal bool Has<THook>() where THook : IInTransactionMutationHook => _hooks.Any(h => h is THook);
 

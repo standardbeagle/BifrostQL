@@ -13,7 +13,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
     /// Decides whether a batch may take the dialect's set-based fast path and, when it may,
     /// runs the FULL per-row mutation transformer chain and flattens the results into a
     /// <see cref="BulkBatchPlan"/>. Every condition the set-based statements cannot honor —
-    /// an in-transaction hook that APPLIES TO THE TABLE (approval/history/CDC need per-row
+    /// an in-transaction hook that APPLIES TO THE TABLE (approval/CDC need per-row
     /// before-images and identities; the built-ins are registered in every host and no-op per
     /// table, so applicability is the question, never registration), upserts (per-row existence probe), state machines (per-row current-row
     /// load), a transformer whose reads must see the rows written before it in the batch
@@ -87,6 +87,10 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
             // Any repeated update/delete key tuple falls back to the per-row path.
             var seenKeys = new HashSet<string>(StringComparer.Ordinal);
             var seq = 0;
+            // A recorded row is read before and after its statement by its full primary key.
+            var requiredKey = MutationNotifier.RecordsHistory(ctx.Services, table)
+                ? table.KeyColumns.Select(k => k.ColumnName).ToList()
+                : new List<string>();
 
             foreach (var action in actions)
             {
@@ -111,6 +115,13 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                     continue; // the per-row path skips these rows too (empty data, missing key)
 
                 var (op, setColumns, keyColumns, values, filter, conflict, mutationType, observerData) = staged;
+
+                if (requiredKey.Any(k => !keyColumns.Contains(k, StringComparer.OrdinalIgnoreCase)
+                                         || !values.TryGetValue(k, out var part) || part is null))
+                {
+                    logger?.LogDebug("Bulk batch fast path skipped for {Table}: a recorded row is not named by its full primary key", table.DbName);
+                    return null;
+                }
 
                 if (keyColumns.Count > 0)
                 {
@@ -172,10 +183,11 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
 
         /// <summary>
         /// Whether the plan must be built inside the write's transaction, because a transformer
-        /// reads (and locks) through it on <paramref name="table"/>.
+        /// reads (and locks) through it on <paramref name="table"/>, or the table's change history does.
         /// </summary>
         internal static bool PlansInTransaction(IDbTable table, MutationPipelineContext ctx)
-            => ctx.Transformers.Any(t => t.RequiresWriteTransaction(table));
+            => ctx.Transformers.Any(t => t.RequiresWriteTransaction(table))
+               || MutationNotifier.RecordsHistory(ctx.Services, table);
 
         internal static bool IsEligible(
             IDbTable table,
@@ -212,12 +224,28 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
             // Per-TABLE applicability, never mere registration: every host registers the
             // history, approval, deferred and CDC hooks unconditionally, so asking "is any
             // hook registered?" disabled this path in every host that ever shipped (H5).
-            if (ctx.Services?.GetService<BeforeCommitMutationHooks>()?.AnyApplies(table) == true)
+            // The change-history writer takes a run of updates or deletes whole where the dialect can
+            // tell that no trigger wrote a row twice (HistoryMutationHook.TakesWriteRuns). A run of
+            // inserts is recorded by the per-row loop, which shares its statements.
+            var recorded = MutationNotifier.RecordsHistory(ctx.Services, table);
+            if (recorded && actions.Any(a => a.Action == MutationAction.Insert))
+            {
+                reason = "the change-history hooks record the batch's inserts in the per-row loop";
+                return false;
+            }
+            if (recorded && !Modules.History.HistoryMutationHook.TakesWriteRuns(ctx.Model, table, ctx.ConnFactory.Dialect, ctx.UserContext))
+            {
+                reason = "the change-history hooks record this table row by row";
+                return false;
+            }
+            var before = ctx.Services?.GetService<BeforeCommitMutationHooks>();
+            if ((recorded ? before?.AnyAppliesBesideHistory(table) : before?.AnyApplies(table)) == true)
             {
                 reason = "before-commit mutation hooks apply to this table";
                 return false;
             }
-            if (ctx.Services?.GetService<InTransactionMutationHooks>()?.AnyApplies(table) == true)
+            var after = ctx.Services?.GetService<InTransactionMutationHooks>();
+            if ((recorded ? after?.AnyAppliesBesideHistory(table) : after?.AnyApplies(table)) == true)
             {
                 reason = "in-transaction mutation hooks apply to this table";
                 return false;

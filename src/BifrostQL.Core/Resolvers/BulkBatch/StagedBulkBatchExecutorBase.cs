@@ -41,6 +41,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
         public const string OpColumn = "__op";
         public const string GroupColumn = "__grp";
         public const string ConflictColumn = "__conflict";
+        public const string VersionColumn = "__version";
         public const string StagedColumnPrefix = "__c_";
 
         /// <summary>Cap on bound parameters per staging INSERT chunk (well under every engine's limit).</summary>
@@ -121,8 +122,8 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                 throw;
             }
 
-            var affectedSeqs = await ReadAffectedSeqsAsync(connection, null, outName, cancellationToken);
-            return new BulkBatchResult(totalAffected, affectedSeqs, stagingLoad);
+            var (affectedSeqs, versions) = await ReadAffectedSeqsAsync(connection, null, outName, plan, cancellationToken);
+            return new BulkBatchResult(totalAffected, affectedSeqs, stagingLoad) { RowVersions = versions };
         }
 
         /// <inheritdoc/>
@@ -147,10 +148,10 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
             // No BEGIN/COMMIT: the caller owns the transaction, and rolls it back on any throw,
             // the conflict probe's CONFLICT included.
             var totalAffected = await ApplyAsync(connection, transaction, tableRef, stagingName, outName, plan, cancellationToken);
-            var affectedSeqs = await ReadAffectedSeqsAsync(connection, transaction, outName, cancellationToken);
+            var (affectedSeqs, versions) = await ReadAffectedSeqsAsync(connection, transaction, outName, plan, cancellationToken);
             // The scope's connection outlives this batch, so its temp tables must not.
             await DropStagingAsync(connection, transaction, stagingName, outName, cancellationToken);
-            return new BulkBatchResult(totalAffected, affectedSeqs, stagingLoad);
+            return new BulkBatchResult(totalAffected, affectedSeqs, stagingLoad) { RowVersions = versions };
         }
 
         private async Task<BulkStagingLoad> StageAsync(
@@ -205,17 +206,22 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
             return totalAffected;
         }
 
-        private async Task<List<int>> ReadAffectedSeqsAsync(
-            DbConnection connection, DbTransaction? transaction, string outName, CancellationToken ct)
+        private async Task<(List<int> Seqs, List<string>? Versions)> ReadAffectedSeqsAsync(
+            DbConnection connection, DbTransaction? transaction, string outName, BulkBatchPlan plan, CancellationToken ct)
         {
             var affectedSeqs = new List<int>();
+            var versions = plan.Groups.Any(g => g.ReturnsRowVersion) ? new List<string>() : null;
+            var version = versions is null ? "" : $", {Dialect.EscapeIdentifier(VersionColumn)}";
             await using var readBack = connection.CreateCommand();
             readBack.Transaction = transaction;
-            readBack.CommandText = $"SELECT {Dialect.EscapeIdentifier(SeqColumn)} FROM {Dialect.EscapeIdentifier(outName)};";
+            readBack.CommandText = $"SELECT {Dialect.EscapeIdentifier(SeqColumn)}{version} FROM {Dialect.EscapeIdentifier(outName)};";
             await using var reader = await readBack.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
+            {
                 affectedSeqs.Add(Convert.ToInt32(reader.GetValue(0), CultureInfo.InvariantCulture));
-            return affectedSeqs;
+                versions?.Add(reader.IsDBNull(1) ? "" : reader.GetString(1));
+            }
+            return (affectedSeqs, versions);
         }
 
         private async Task DropStagingAsync(

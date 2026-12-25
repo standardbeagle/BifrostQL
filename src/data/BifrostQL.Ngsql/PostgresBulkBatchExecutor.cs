@@ -81,7 +81,7 @@ internal static class PostgresBulkBatchSql
         {
             sb.ToString(),
             $"CREATE INDEX ON {d.EscapeIdentifier(stagingName)} ({d.EscapeIdentifier(SeqColumn)});",
-            $"CREATE TEMP TABLE {d.EscapeIdentifier(outName)} ({d.EscapeIdentifier(SeqColumn)} INT NOT NULL);",
+            $"CREATE TEMP TABLE {d.EscapeIdentifier(outName)} ({d.EscapeIdentifier(SeqColumn)} INT NOT NULL, {d.EscapeIdentifier(VersionColumn)} TEXT);",
         };
     }
 
@@ -93,6 +93,9 @@ internal static class PostgresBulkBatchSql
         var seq = d.EscapeIdentifier(SeqColumn);
         var opPredicate =
             $"s.{d.EscapeIdentifier(OpColumn)} = '{OpLetter(group.Op)}' AND s.{d.EscapeIdentifier(GroupColumn)} = {group.Id}";
+        var (returnedVersion, appliedColumns, outColumns) = group.ReturnsRowVersion
+            ? ($", {PostgresDialect.StoredRowVersionOf("t")} AS applied_version", "applied_seq, applied_version", $"{seq}, {d.EscapeIdentifier(VersionColumn)}")
+            : ("", "applied_seq", seq);
 
         switch (group.Op)
         {
@@ -114,8 +117,8 @@ internal static class PostgresBulkBatchSql
                     new StagedStatement(
                         $"WITH applied AS (UPDATE {tableRef} t SET {setClause} FROM {stage} s " +
                         $"WHERE {JoinPredicate(d, group.KeyColumns)} AND {opPredicate}{group.FilterSql} " +
-                        $"RETURNING s.{seq} AS applied_seq) " +
-                        $"INSERT INTO {outTable} SELECT applied_seq FROM applied;",
+                        $"RETURNING s.{seq} AS applied_seq{returnedVersion}) " +
+                        $"INSERT INTO {outTable}({outColumns}) SELECT {appliedColumns} FROM applied;",
                         CountsTowardTotal: true, BindFilter: true),
                 };
 
@@ -125,8 +128,8 @@ internal static class PostgresBulkBatchSql
                     new StagedStatement(
                         $"WITH applied AS (DELETE FROM {tableRef} t USING {stage} s " +
                         $"WHERE {JoinPredicate(d, group.KeyColumns)} AND {opPredicate}{group.FilterSql} " +
-                        $"RETURNING s.{seq} AS applied_seq) " +
-                        $"INSERT INTO {outTable} SELECT applied_seq FROM applied;",
+                        $"RETURNING s.{seq} AS applied_seq{returnedVersion}) " +
+                        $"INSERT INTO {outTable}({outColumns}) SELECT {appliedColumns} FROM applied;",
                         CountsTowardTotal: true, BindFilter: true),
                 };
 

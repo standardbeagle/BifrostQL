@@ -218,7 +218,7 @@ namespace BifrostQL.Core.Resolvers
             {
                 var dialect = ctx.ConnFactory.Dialect;
                 if (planInTransaction
-                    && await TryRunSetBasedAsync(conn, transaction, bulkExecutor!) is { } setBased)
+                    && await TryRunSetBasedAsync(conn, transaction, bulkExecutor!, transactionState) is { } setBased)
                 {
                     bulkTotalInTransaction = setBased.Total;
                     outcomes.AddRange(setBased.Outcomes);
@@ -283,7 +283,8 @@ namespace BifrostQL.Core.Resolvers
             // loop judges again in document order (an earlier row's trigger may have made it valid)
             // and names.
             async Task<(int Total, List<BatchActionOutcome> Outcomes)?> TryRunSetBasedAsync(
-                DbConnection conn, DbTransaction transaction, BulkBatch.IBulkBatchExecutor executor)
+                DbConnection conn, DbTransaction transaction, BulkBatch.IBulkBatchExecutor executor,
+                IDictionary<string, object?> transactionState)
             {
                 BulkBatch.BulkBatchPlanBuilder.BuiltBulkBatch? built;
                 var checks = transformContext.With(write: (conn, transaction, ctx.ConnFactory.Dialect, ct)).WithVerifiedReferences();
@@ -305,6 +306,26 @@ namespace BifrostQL.Core.Resolvers
                 // trigger, may write that row before this one applies.
                 if (built is null || checks.StoredRowRead)
                     return null;
+                if (MutationNotifier.RecordsHistory(ctx.Services, table))
+                {
+                    var recorded = await UndoableAsync(transaction, RecordedRunSavepoint, ct, async () =>
+                        await ApplyRecordedAsync(ctx, executor, built, new MutationSetContext
+                        {
+                            Table = table,
+                            Rows = Array.Empty<MutationSetRow>(),
+                            UserContext = ctx.UserContext,
+                            Connection = conn,
+                            Transaction = transaction,
+                            Model = ctx.Model,
+                            Dialect = ctx.ConnFactory.Dialect,
+                            ConnFactory = ctx.ConnFactory,
+                            TransactionState = transactionState,
+                            CancellationToken = ct,
+                        }) is { } applied && await TenantForeignKeyMutationTransformer.AcceptedReferencesHoldAsync(checks)
+                            ? applied
+                            : null);
+                    return recorded is null ? null : (recorded.TotalAffected, OutcomesOf(built, recorded));
+                }
                 try
                 {
                     var result = await JoinBulkAsync(table, ctx, executor, built, conn, transaction);
@@ -448,6 +469,63 @@ namespace BifrostQL.Core.Resolvers
                 return null;
             }
         }
+
+        /// <summary>
+        /// Applies the plan of a table with change history, one run at a time: the run's rows are read
+        /// and locked, written by one statement, read back and recorded together, before the next run
+        /// starts, so a run's images show what the runs before it did. Null when only the per-row order
+        /// can give the trail; the caller then undoes everything this wrote.
+        /// </summary>
+        private static async Task<BulkBatch.BulkBatchResult?> ApplyRecordedAsync(
+            MutationPipelineContext ctx, BulkBatch.IBulkBatchExecutor executor,
+            BulkBatch.BulkBatchPlanBuilder.BuiltBulkBatch built, MutationSetContext set)
+        {
+            var total = 0;
+            var affected = new List<int>();
+            var load = BulkBatch.BulkStagingLoad.Stream;
+            foreach (var group in built.Plan.Groups)
+            {
+                var rows = built.Plan.Rows.Where(r => r.Group == group.Id).ToList();
+                // One row's delete can cascade to, or be refused for, a later row of the run. The
+                // statement deletes them together and shows neither.
+                if (group.Op == BulkBatch.BulkOpCode.Delete && rows.Count > 1 && ReferencesItself(set.Table))
+                    return null;
+                // A soft delete is staged as the update it is, and recorded as one.
+                var operation = group.Op == BulkBatch.BulkOpCode.Delete ? MutationType.Delete : MutationType.Update;
+                var captured = await Modules.History.HistoryMutationHook.CaptureWriteRunAsync(
+                    set, rows.Select(r => r.Values).ToList());
+                var run = built with { Plan = built.Plan with { Rows = rows, Groups = new[] { group with { ReturnsRowVersion = true } } } };
+                if (await JoinBulkAsync(set.Table, ctx, executor, run, set.Connection, set.Transaction!) is not { RowVersions: { } versions } result)
+                    return null;
+
+                var changed = result.AffectedSeqs.Zip(versions, (seq, version) => (Seq: seq, Version: version)).OrderBy(r => r.Seq).ToList();
+                // Every row of the run is written exactly once, or the order matters: two spellings of
+                // one stored key reach one row, which the statement writes once, and a trigger may
+                // have made a row match after the statement passed it by.
+                if (changed.Count != rows.Count || changed.DistinctBy(r => r.Seq).Count() != rows.Count)
+                    return null;
+                var values = rows.ToDictionary(r => r.Seq, r => r.Values);
+                var recorded = await Modules.History.HistoryMutationHook.TryRecordWriteRunAsync(
+                    set with
+                    {
+                        Rows = changed.Select(r => new MutationSetRow(
+                            operation, built.Outcomes[r.Seq].Data, Key: null, MutationObserverContext.NewMutationState())).ToList(),
+                    },
+                    operation, captured, changed.Select(r => values[r.Seq]).ToList(), changed.Select(r => r.Version).ToList());
+                if (!recorded)
+                    return null;
+
+                total += result.TotalAffected;
+                affected.AddRange(result.AffectedSeqs);
+                load = result.StagingLoad;
+            }
+            return new BulkBatch.BulkBatchResult(total, affected, load);
+        }
+
+        private static bool ReferencesItself(IDbTable table)
+            => table.SingleLinks.Values.Any(link =>
+                string.Equals(link.ParentTable.DbName, table.DbName, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(link.ParentTable.TableSchema, table.TableSchema, StringComparison.OrdinalIgnoreCase));
 
         private static void LogStagingLoad(
             ILogger? logger, IDbTable table, BulkBatch.BulkBatchPlanBuilder.BuiltBulkBatch built, BulkBatch.BulkBatchResult result)
@@ -663,14 +741,38 @@ namespace BifrostQL.Core.Resolvers
         private static async Task<List<BatchActionOutcome>> ExecuteUndoableInsertRun(
             BatchExecutionContext ctx, BatchExecutionContext runContext, IReadOnlyList<BatchAction> rows, bool recordsHistory)
         {
-            await ctx.Transaction.SaveAsync(InsertRunSavepoint, ctx.Ct);
+            if (await UndoableAsync(ctx.Transaction, InsertRunSavepoint, ctx.Ct,
+                    () => ExecuteInsertRun(runContext, rows, recordsHistory)) is { } recorded)
+                return recorded;
+
+            var outcomes = new List<BatchActionOutcome>(rows.Count);
+            foreach (var row in rows)
+            {
+                if (await AtAction(row.Index, () => ExecuteAction(WithFreshMutationState(ctx), row)) is { } outcome)
+                    outcomes.Add(outcome);
+            }
+            return outcomes;
+        }
+
+        private const string RecordedRunSavepoint = "bifrost_recorded_run";
+
+        /// <summary>
+        /// Runs <paramref name="run"/> under a savepoint and keeps what it wrote when it answers. When
+        /// it answers null or anything refuses it, all it wrote is undone and the answer is null: the
+        /// caller writes the rows one by one, which names a refused one. A deadlock or a timeout is
+        /// the batch's error, as is a cancelled request.
+        /// </summary>
+        private static async Task<T?> UndoableAsync<T>(
+            DbTransaction transaction, string savepoint, CancellationToken ct, Func<Task<T?>> run) where T : class
+        {
+            await transaction.SaveAsync(savepoint, ct);
             Exception? refusal = null;
             try
             {
-                if (await ExecuteInsertRun(runContext, rows, recordsHistory) is { } recorded)
+                if (await run() is { } answer)
                 {
-                    await ctx.Transaction.ReleaseAsync(InsertRunSavepoint, ctx.Ct);
-                    return recorded;
+                    await transaction.ReleaseAsync(savepoint, ct);
+                    return answer;
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException && !IsOfTheMoment(ex))
@@ -680,21 +782,14 @@ namespace BifrostQL.Core.Resolvers
 
             try
             {
-                await ctx.Transaction.RollbackAsync(InsertRunSavepoint, ctx.Ct);
+                await transaction.RollbackAsync(savepoint, ct);
             }
             catch (Exception ex) when (refusal is not null && ex is not OperationCanceledException)
             {
                 // The connection is gone, and the first error says why.
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(refusal);
             }
-
-            var outcomes = new List<BatchActionOutcome>(rows.Count);
-            foreach (var row in rows)
-            {
-                if (await AtAction(row.Index, () => ExecuteAction(WithFreshMutationState(ctx), row)) is { } outcome)
-                    outcomes.Add(outcome);
-            }
-            return outcomes;
+            return null;
         }
 
         /// <summary>A deadlock, a statement timeout or a lock-wait timeout: about the moment, not about any row.</summary>

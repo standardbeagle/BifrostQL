@@ -68,7 +68,7 @@ Swap the last `using` and the registration line per engine:
 
 Register more than one provider when a single host serves several databases
 through `AddBifrostEndpoints` and `UseBifrostEndpoints` (see
-[Host Options Reference](/BifrostQL/reference/host-options/#registration-methods)).
+[Host Options Reference](/BifrostQL/reference/host-options/#registration-methods-add-use-map)).
 
 ## 3. Supply the connection string
 

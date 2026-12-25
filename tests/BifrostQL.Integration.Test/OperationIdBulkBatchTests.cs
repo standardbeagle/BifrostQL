@@ -142,6 +142,50 @@ public abstract class OperationIdBulkBatchTestBase : IAsyncLifetime
         (await RecordsAsync()).Should().Be(1);
     }
 
+    /// <summary>Each row is checked against the version it was read at, inside the shared statement.</summary>
+    [SkippableFact]
+    public async Task Rows_read_at_different_versions_share_the_fast_path()
+    {
+        Skip.If(_host is null, "database not configured");
+
+        PostgresGraphQlHost.AssertNoErrors(await PostAsync(
+            """
+            mutation { items_batch(actions: [
+              { update: { id: 1, label: "a2", version: 1 } },
+              { update: { id: 4, label: "d2", version: 2 } },
+              { update: { id: 2, label: "b2", version: 1 } }]) }
+            """));
+
+        StagedBatches().Should().Be(1);
+        (await StateAsync()).Should().Be("1=a2/2,2=b2/2,3=c/1,4=d2/3");
+    }
+
+    /// <summary>A version one above, one below or far from the stored one is stale, whatever its neighbours hold.</summary>
+    [SkippableTheory]
+    [InlineData(1)]
+    [InlineData(3)]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(int.MaxValue)]
+    public async Task A_stale_version_among_others_names_the_action(int version)
+    {
+        Skip.If(_host is null, "database not configured");
+
+        var refused = await PostAsync(
+            $$"""
+            mutation { items_batch(actions: [
+              { update: { id: 1, label: "a3", version: 1 } },
+              { update: { id: 4, label: "d3", version: {{version}} } }]) }
+            """);
+
+        var extensions = PostgresGraphQlHost.FirstError(refused).GetProperty("extensions");
+        extensions.GetProperty("actionIndex").GetInt32().Should().Be(1);
+        // One above the highest int is refused as a value before any version is compared.
+        if (version != int.MaxValue)
+            extensions.GetProperty("code").GetString().Should().Be("CONFLICT", refused.RootElement.GetRawText());
+        (await StateAsync()).Should().Be("1=a/1,2=b/1,3=c/1,4=d/2");
+    }
+
     [SkippableFact]
     public async Task A_constraint_refusal_names_the_action_and_leaves_the_id_free()
     {

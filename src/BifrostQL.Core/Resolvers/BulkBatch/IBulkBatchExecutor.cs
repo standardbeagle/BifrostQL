@@ -33,7 +33,11 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
     /// transformer chain's rendered additional filter (empty, or a leading <c>" AND (…)"</c>
     /// suffix exactly as <c>MutationCommandExecutor.RenderAdditionalFilter</c> produces it) —
     /// identical for every row in the group, verified by the plan builder; its parameters bind on
-    /// the command, never into staging columns.
+    /// the command, never into staging columns. An update of a table with a whole-number
+    /// <c>concurrency-token</c> also compares the stored token with the row's staged one
+    /// (<c>" AND (t.[version] = s.[__c_version] - 1)"</c>), so a statement must call its target
+    /// <c>t</c>, its staging table <c>s</c>, and stage each column under
+    /// <see cref="StagedBulkBatchExecutorBase.StagedColumn"/>.
     /// </summary>
     public sealed record BulkOpGroup(
         BulkOpCode Op,

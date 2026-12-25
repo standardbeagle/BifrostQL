@@ -11,7 +11,8 @@ namespace BifrostQL.Core.Modules;
 /// value the client last read. This transformer:
 /// <list type="bullet">
 /// <item>ANDs <c>token = @clientVersion</c> into the UPDATE WHERE (via AdditionalFilter),
-/// so a row whose token has moved matches nothing;</item>
+/// so a row whose token has moved matches nothing; in a statement that a batch's rows share, a
+/// whole-number token is compared with the row's staged one instead (<see cref="StagedVersionGuard"/>);</item>
 /// <item>bumps the token in the SET (increment for a numeric token, a fresh timestamp
 /// for a datetime token) so every write advances it;</item>
 /// <item>sets <see cref="MutationTransformResult.ConflictOnNoRows"/> so the executor
@@ -79,13 +80,16 @@ public sealed class ConcurrencyMutationTransformer : MetadataMutationTransformer
                 $"Unbumpable concurrency token '{columnName}' on table '{table.TableSchema}.{table.DbName}': {reason}.",
                 mutationType, data);
 
-        // SET the bumped token; WHERE guards on the client's value (bound as a param).
+        // SET the bumped token; WHERE guards on the client's value: bound as a param, or read from the
+        // staged row when a batch's rows share the statement (StagedVersionGuard).
         var next = new Dictionary<string, object?>(data) { [tokenKey] = bumped };
         return new MutationTransformResult
         {
             MutationType = MutationType.Update,
             Data = next,
-            AdditionalFilter = TableFilterFactory.Equals(table, columnName, clientVersion),
+            AdditionalFilter = context.StagedVersion?.TryTake(column, clientVersion) == true
+                ? null
+                : TableFilterFactory.Equals(table, columnName, clientVersion),
             ConflictOnNoRows = true,
         };
     }

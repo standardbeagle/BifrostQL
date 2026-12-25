@@ -35,6 +35,7 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
         CREATE TABLE boards (id UUID PRIMARY KEY, note TEXT);
         CREATE TABLE board_members (board_id UUID, person_id TEXT, PRIMARY KEY (board_id, person_id));
         CREATE TABLE versioned (id INT PRIMARY KEY, project_id INT NOT NULL, note TEXT, version INT NOT NULL);
+        CREATE TABLE decimal_versioned (id INT PRIMARY KEY, project_id INT NOT NULL, note TEXT, version NUMERIC(9, 1) NOT NULL);
         CREATE TABLE crews (id INT PRIMARY KEY, region BYTEA NOT NULL, person_id TEXT NOT NULL, manages BOOLEAN NOT NULL);
         CREATE TABLE teams (id INT PRIMARY KEY, region_id INT NOT NULL, note TEXT, UNIQUE (id, region_id));
         CREATE TABLE team_members (
@@ -80,6 +81,7 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
         INSERT INTO boards SELECT ('00000000-0000-0000-0000-00000000000' || i)::uuid, 'n' FROM generate_series(1, 2) i;
         INSERT INTO board_members SELECT id, 'mia' FROM boards;
         INSERT INTO versioned VALUES (1, 1, 'n', 1), (2, 1, 'n', 1), (3, 1, 'n', 2), (4, 1, 'n', 2);
+        INSERT INTO decimal_versioned SELECT * FROM versioned;
         INSERT INTO crews VALUES (1, '\x0a', 'zoe', false), (2, '\x0b', 'mia', true), (3, '\x0b', 'zoe', false), (4, '\x0a', 'mia', true);
         INSERT INTO teams VALUES (1, 1, 'n'), (2, 2, 'n'), (3, 1, 'n');
         INSERT INTO team_members VALUES ('mia', 1, 1), ('mia', 2, 2);
@@ -106,6 +108,7 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
         "public.stamped.created_at { populate: created-on }",
         "public.boards { bulk-batch-threshold: 2; policy-write-scope: id in public.board_members(board_id: person_id = {user_id}) }",
         $"public.versioned {{ bulk-batch-threshold: 2; concurrency-token: version; policy-write-scope: {OnManagedProjects} }}",
+        $"public.decimal_versioned {{ bulk-batch-threshold: 2; concurrency-token: version; policy-write-scope: {OnManagedProjects} }}",
         "public.crews { bulk-batch-threshold: 2; policy-write-scope: region in public.crews(region: person_id = {user_id}, manages) }",
         "public.teams { bulk-batch-threshold: 2; policy-write-scope: region_id in public.team_members(region_id: person_id = {user_id}) }",
         "public.nodes { bulk-batch-threshold: 2; policy-write-scope: parent_code in public.node_members(code: person_id = {user_id}) }",
@@ -297,33 +300,37 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
         AssertShared("plain", updates: 2, deletes: 1);
     }
 
-    /// <summary>A row's version is part of its filter, so each version is a run with its own.</summary>
-    [SkippableFact]
-    public async Task Rows_of_different_versions_share_a_statement_per_version()
+    /// <summary>A decimal version stays part of the row's filter, so each one is a run with its own.</summary>
+    [SkippableTheory]
+    [InlineData("versioned", 1)]
+    [InlineData("decimal_versioned", 2)]
+    public async Task Rows_of_different_versions_share_statements(string table, int statements)
     {
         Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
 
-        await AssertAffectedAsync(4, "versioned",
+        await AssertAffectedAsync(4, table,
             "update: { id: 1, note: \"a\", version: 1 }", "update: { id: 2, note: \"b\", version: 1 }",
             "update: { id: 3, note: \"c\", version: 2 }", "update: { id: 4, note: \"d\", version: 2 }");
 
-        AssertShared("versioned", updates: 2);
-        (await _host!.CountAsync("SELECT count(*) FROM versioned WHERE note <> 'n' AND version = CASE WHEN id < 3 THEN 2 ELSE 3 END")).Should().Be(4);
+        AssertShared(table, updates: statements);
+        (await _host!.CountAsync($"SELECT count(*) FROM {table} WHERE note <> 'n' AND version = CASE WHEN id < 3 THEN 2 ELSE 3 END")).Should().Be(4);
     }
 
-    [SkippableFact]
-    public async Task A_stale_version_in_a_later_run_is_a_conflict_and_nothing_is_kept()
+    [SkippableTheory]
+    [InlineData("versioned")]
+    [InlineData("decimal_versioned")]
+    public async Task A_stale_version_in_a_later_run_is_a_conflict_and_nothing_is_kept(string table)
     {
         Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
-        var before = await StateAsync("versioned");
+        var before = await StateAsync(table);
 
-        var extensions = PostgresGraphQlHost.FirstError(await BatchAs(null, "versioned",
+        var extensions = PostgresGraphQlHost.FirstError(await BatchAs(null, table,
             "update: { id: 1, note: \"a\", version: 1 }", "update: { id: 2, note: \"b\", version: 1 }",
             "update: { id: 3, note: \"c\", version: 2 }", "update: { id: 4, note: \"d\", version: 1 }")).GetProperty("extensions");
 
         extensions.GetProperty("code").GetString().Should().Be("CONFLICT");
         extensions.GetProperty("actionIndex").GetInt32().Should().Be(3);
-        (await StateAsync("versioned")).Should().Equal(before);
+        (await StateAsync(table)).Should().Equal(before);
     }
 
     /// <summary>A key that matches nothing the caller can see is no refusal, on either path.</summary>

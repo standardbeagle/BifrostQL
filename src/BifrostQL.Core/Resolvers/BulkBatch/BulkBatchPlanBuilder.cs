@@ -139,6 +139,11 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                     error.ActionIndex = action.Index;
                     throw error;
                 }
+                if (ReferenceEquals(staged, StagedRowParts.Unshareable))
+                {
+                    logger?.LogDebug("Bulk batch fast path skipped for {Table}: a transformer rewrote a row's concurrency token", table.DbName);
+                    return null;
+                }
                 if (staged is null)
                 {
                     // The chain left nothing to write, but the row is still judged by its write scope,
@@ -359,7 +364,13 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
             (string WhereSuffix, IReadOnlyList<SqlParameterInfo> Parameters) Filter,
             bool ConflictOnNoRows,
             MutationType MutationType,
-            IDictionary<string, object?> ObserverData);
+            IDictionary<string, object?> ObserverData)
+        {
+            /// <summary>The row can only be written by its own statement, so the batch goes per row.</summary>
+            public static readonly StagedRowParts Unshareable = new(
+                BulkOpCode.Update, Array.Empty<string>(), Array.Empty<string>(), new Dictionary<string, object?>(),
+                ("", Array.Empty<SqlParameterInfo>()), false, MutationType.Update, new Dictionary<string, object?>());
+        }
 
         private static async Task<StagedRowParts?> StageInsert(
             IDbTable table, Dictionary<string, object?> data,
@@ -395,11 +406,16 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
             }
 
             // No CurrentRow: state-machine tables were gated off, and only they read it.
-            var transformResult = await ctx.Transformers.TransformAsync(table, MutationType.Update, caseData, transformContext);
+            var version = new StagedVersionGuard();
+            var transformResult = await ctx.Transformers.TransformAsync(
+                table, MutationType.Update, caseData, transformContext.WithStagedVersion(version));
             transformResult.ThrowIfDenied();
             var filter = MutationCommandExecutor.RenderAdditionalFilter(transformResult.AdditionalFilter, dialect);
 
             var updatedData = transformResult.Data;
+            if (!version.TryRender(dialect, updatedData, out var versionCheck))
+                return StagedRowParts.Unshareable;
+            filter.WhereSuffix += versionCheck;
             var setColumns = updatedData.Keys.Where(k => !keyData.ContainsKey(k)).ToList();
             if (setColumns.Count == 0) return null;
 

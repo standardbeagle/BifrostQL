@@ -118,7 +118,7 @@ The fast path merges only **adjacent** rows with the same verb, the same columns
 
 - A foreign key is checked when the statement ends. Deletes that satisfy it only together, such as `[delete parent, delete child]` on a self-referencing table, apply on the fast path and fail per row with `FOREIGN_KEY_VIOLATION`. Inserts that satisfy it only together, such as `[insert child, insert parent]`, apply on both paths on PostgreSQL, where the per-row loop writes the run as one statement too, and fail per row on the other dialects. The key holds afterwards either way. Nothing in the response tells a caller which path ran, so a document that relies on this works only above the threshold, or for inserts on PostgreSQL.
 - A non-deferrable unique index is checked per row, in the order the query plan visits them, which the statement does not fix to document order. Update chains that hand a value down (`[a -> z, b -> a]`, and the same in reverse) matched the per-row result in every case we measured, up to 5,000 rows on PostgreSQL, but no test can pin a planner's choice. A document that depends on the order inside one update run should set `bulk-batch-threshold: 0` on that table.
-- A trigger sees the whole statement. On SQL Server an `AFTER` trigger fires once per run with every row in `inserted` and `deleted`, so one written for a single row (`SELECT @id = id FROM inserted`) handles only one of them. On PostgreSQL an `AFTER … FOR EACH ROW` trigger runs once per row, but after the whole run is stored, so a running total it reads already includes the run's later rows, and a `BEFORE` trigger does not see what the `AFTER` trigger of an earlier row in the run wrote (a number taken from a counter that an `AFTER` trigger advances comes out the same for every row). Set `bulk-batch-threshold: 0` on a table whose triggers rely on one row at a time. On PostgreSQL that setting splits a run of inserts only on a table with change history (below).
+- A trigger sees the whole statement. On SQL Server an `AFTER` trigger fires once per run with every row in `inserted` and `deleted`, so one written for a single row (`SELECT @id = id FROM inserted`) handles only one of them. On PostgreSQL an `AFTER … FOR EACH ROW` trigger runs once per row, but after the whole run is stored, so a running total it reads already includes the run's later rows, and a `BEFORE` trigger does not see what the `AFTER` trigger of an earlier row in the run wrote (a number taken from a counter that an `AFTER` trigger advances comes out the same for every row). Set `bulk-batch-threshold: 0` on a table whose triggers rely on one row at a time. On PostgreSQL that setting splits a run of inserts only on a table with change history or a write scope (below).
 
 ## Insert runs on the per-row loop
 
@@ -133,7 +133,25 @@ The rows go one by one from the start when the table:
 - sets `bulk-batch-threshold: 0`, the choice for a table with such triggers;
 - names its own `history-writer`, which is called after each row;
 - has a before-commit hook, or an in-transaction hook that is not set-aware, besides change history;
-- has `policy-write-scope` or `policy-self-deny`, which check each stored row before the next is written.
+- has `policy-self-deny`, which checks each stored row before the next is written.
+
+### With a write scope
+
+A run on a table with [`policy-write-scope`](/BifrostQL/guides/authorization/) is written the same way, with or without history, and its scope is checked as a run: once before the `INSERT`, over each distinct set of scoped values the rows propose, and once after it, over the rows as stored. A row must be in scope both times, with the values it proposed. Otherwise the run is rolled back to a savepoint and its rows are written and judged one by one, so the answer, and the action a refusal names, are those of single inserts. That second pass is what a run costs when:
+
+- a default or a trigger fills or changes a scoped column;
+- a row is only in scope through a membership that the run itself writes, such as a project whose trigger makes its creator a manager;
+- a row is out of scope.
+
+The two checks cannot see a row that was out of scope only at its own turn. It is accepted when triggers of the same run:
+
+- take the caller's membership away and give it, or another one that admits the row, back;
+- move a scoped value out of scope and back;
+- decide a membership by what they count in the table, because an `AFTER` trigger already sees the run's later rows ([the exception](#how-the-fast-path-keeps-document-order)).
+
+Set `bulk-batch-threshold: 0` on a table with such triggers: its rows are then written and judged one by one.
+
+The conditions listed under [change history](#with-change-history) apply here too.
 
 ## Streaming staging loads
 
@@ -175,7 +193,7 @@ dbo.orders { batch-max-size: 5000; bulk-batch-threshold: 50; batch-duplicate-pol
 - On PostgreSQL, an insert-heavy table can raise `bulk-batch-threshold` instead: the per-row loop writes an insert run as one statement with no staging, and it measured faster than the fast path at 100 and 1,000 inserts. Updates and deletes still gain 24–30x from the fast path there, so leave the threshold alone on tables that take mixed batches.
 - For machine-driven ingest, prefer the intent API (or a protocol adapter) over GraphQL text to skip document parsing.
 - The RESP (Redis-protocol) adapter's multi-key `MSET` and `DEL` route as one batch per table, so a command with ≥ threshold keys rides the fast path automatically (see the [RESP guide's write-command table](/BifrostQL/guides/resp/#optional-writes) for their semantics).
-- Tables with approval/history/CDC hooks always take the per-row loop. On PostgreSQL that loop still writes a run of inserts as one statement when every in-transaction hook on the table is set-aware, and for tables with [change history](#with-change-history); the built-in CDC hook is per-row, so its tables write row by row. For bulk loads there, batch into a staging table of your own and promote via a hook-free table, or disable the feature for the load window deliberately.
+- Tables with approval/history/CDC hooks always take the per-row loop. On PostgreSQL that loop still writes a run of inserts as one statement when every in-transaction hook on the table is set-aware, and for tables with [change history](#with-change-history) or a [write scope](#with-a-write-scope); the built-in CDC hook is per-row, so its tables write row by row. For bulk loads there, batch into a staging table of your own and promote via a hook-free table, or disable the feature for the load window deliberately.
 
 ## Measured results
 

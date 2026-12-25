@@ -134,6 +134,22 @@ public class FromDatabaseExceptionTests
         }
     }
 
+    /// <summary>MySQL's 1205 is a lock wait; SQL Server's 1205 is a deadlock.</summary>
+    [Theory]
+    [InlineData("55P03", null, null, true)]
+    [InlineData("HY000", "Server Error Code", 1205, true)]
+    [InlineData(null, "HelpLink.EvtID", "1222", true)]
+    [InlineData(null, "HelpLink.EvtID", "1205", false)]
+    [InlineData("40001", "Server Error Code", 1213, false)]
+    [InlineData("23505", null, null, false)]
+    public void IsLockWaitTimeout_ReadsTheDriversCode(string? sqlState, string? key, object? code, bool expected)
+    {
+        var error = new FakeDbException("driver text", sqlState);
+        if (key is not null) error.Data[key] = code;
+
+        BatchMutationPipeline.IsLockWaitTimeout(new InvalidOperationException("wrapper", error)).Should().Be(expected);
+    }
+
     public static TheoryData<Exception> StatementTimeouts => new()
     {
         // PostgreSQL statement_timeout: query_canceled, wrapped as the driver's caller sees it.

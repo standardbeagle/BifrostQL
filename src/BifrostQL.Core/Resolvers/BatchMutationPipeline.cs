@@ -233,18 +233,20 @@ namespace BifrostQL.Core.Resolvers
                 // accepted for one row is accepted for the next, and asked about once more after it.
                 var checksRunFirst = !MutationNotifier.AnyBeforeCommitHookAppliesBesideHistory(ctx.Services, table);
                 var checksParents = ctx.Transformers.Any(t => t.RequiresWriteTransaction(table));
-                // A run is undone, and written row by row, when a trigger changed what its history or
-                // its parent checks rest on. A before-commit hook runs once per row, so where one
+                // A run is undone, and written row by row, when a trigger changed what its history,
+                // its write scope or its parent checks rest on. A before-commit hook runs once per row, so where one
                 // applies a run cannot be undone and these rows are written one by one.
-                var runsAreUndoable = recordsHistory || checksParents;
-                var insertsShareAStatement = MutationCommandExecutor.CanInsertMany(dialect, table)
+                var isWriteScoped = Auth.WriteScope.AppliesTo(table);
+                var runsAreUndoable = recordsHistory || isWriteScoped || checksParents;
+                var insertsShareAStatement = MutationCommandExecutor.CanInsertCheckedRun(dialect, table)
                     && !MutationNotifier.AnyPerRowInTransactionHookAppliesToInsertRun(ctx.Services, ctx.Model, table)
                     // A check that may read what an earlier row wrote runs right before its own row.
                     && !ctx.Transformers.Any(t => t.RequiresWriteTransaction(table) && !t.ChecksBatchBeforeWriting(table))
                     && (!runsAreUndoable || (checksRunFirst && transaction.SupportsSavepoints))
-                    // A recorded run needs row versions, and a threshold of 0 keeps its table per row.
-                    && (!recordsHistory
-                        || (dialect.StoredRowVersionExpression is not null && BulkBatch.BulkBatchPlanBuilder.GetBulkThreshold(table) > 0));
+                    // A recorded run needs row versions. A threshold of 0 keeps a table with history or
+                    // a write scope per row.
+                    && (!recordsHistory || dialect.StoredRowVersionExpression is not null)
+                    && (!(recordsHistory || isWriteScoped) || BulkBatch.BulkBatchPlanBuilder.GetBulkThreshold(table) > 0);
                 for (var i = 0; i < actions.Count;)
                 {
                     var run = 1;
@@ -561,14 +563,16 @@ namespace BifrostQL.Core.Resolvers
         /// hook applies (each would need its call before the next row's statement), the
         /// change-history writer aside: with <paramref name="recordsHistory"/> it records the whole
         /// run after it is written, and only adjacent rows of one column set share a statement.
-        /// Null when it cannot (a trigger changed a row), or when a trigger moved a parent a row was
-        /// accepted for: the run is then the caller's to undo.
+        /// A table with a write scope is checked as a run (<see cref="WriteScopeGuard.InsertRunCheck"/>).
+        /// Null when it cannot be recorded (a trigger changed a row), when its scope is not plain, or
+        /// when a trigger moved a parent a row was accepted for: the run is then the caller's to undo.
         /// </summary>
         private static async Task<List<BatchActionOutcome>?> ExecuteInsertRun(
             BatchExecutionContext ctx, IReadOnlyList<BatchAction> rows, bool recordsHistory)
         {
             var outcomes = new List<BatchActionOutcome>(rows.Count);
             var written = new List<(Dictionary<string, object?> Data, IDictionary<string, object?> State, StateTransitionInfo? Transition, int Index)>();
+            var scopeChecks = new List<(IReadOnlyDictionary<string, object?> Data, WriteScopeGuard.InsertedRowCheck? Check)>();
             foreach (var row in rows)
             {
                 await AtAction(row.Index, async () =>
@@ -582,24 +586,35 @@ namespace BifrostQL.Core.Resolvers
                     if (ApprovalInterceptMutationHook.TryGetDivertMessage(hookContext, out var divertMessage))
                         outcomes.Add(new BatchActionOutcome(0, MutationType.Insert, transformResult.Data, null, divertMessage));
                     else
+                    {
                         written.Add((transformResult.Data, rowContext.TransformContext.MutationState, transformResult.StateTransition, row.Index));
+                        scopeChecks.Add((transformResult.Data, transformResult.InsertedRowCheck));
+                    }
                     return true;
                 });
             }
+
+            // One check stands for the run only when every row carries it.
+            if (scopeChecks.Any(c => c.Check is null) && scopeChecks.Any(c => c.Check is not null))
+                return null;
+            var scope = WriteScopeGuard.InsertedRowCheck.ForRun(scopeChecks, ctx.Dialect.OrderedInsertReturningParameterLimit!.Value);
+            if (scope is not null && !await scope.ProposedInScopeAsync())
+                return null;
 
             var imageColumns = recordsHistory
                 ? Modules.History.HistoryMutationHook.InsertRunColumns(ctx.Table)
                 : Array.Empty<string>();
             var keys = new object?[written.Count];
             var images = new IReadOnlyDictionary<string, object?>[imageColumns.Count == 0 ? 0 : written.Count];
-            // A recorded run is written in document order, so a generated key and an insert trigger
+            // A recorded or scoped run is written in document order, so a generated key and an insert trigger
             // answer as they do row by row: only neighbours share a statement there.
+            var keepsOrder = recordsHistory || Auth.WriteScope.AppliesTo(ctx.Table);
             var stretch = 0;
             var lastColumns = "";
             (string Columns, int Stretch) GroupOf(int i)
             {
                 var columns = MutationCommandExecutor.ColumnSetKey(written[i].Data);
-                if (recordsHistory && columns != lastColumns)
+                if (keepsOrder && columns != lastColumns)
                     stretch++;
                 lastColumns = columns;
                 return (columns, stretch);
@@ -616,6 +631,9 @@ namespace BifrostQL.Core.Resolvers
                         images[indices[g]] = groupImages[g];
                 }
             }
+            // The write scope judges the rows as written, before anything records them.
+            if (scope is not null && !await scope.StoredInScopeAsync(keys))
+                return null;
             if (!await TenantForeignKeyMutationTransformer.AcceptedReferencesHoldAsync(ctx.TransformContext))
                 return null;
             var setRows = written
@@ -636,8 +654,8 @@ namespace BifrostQL.Core.Resolvers
         private const string InsertRunSavepoint = "bifrost_insert_run";
 
         /// <summary>
-        /// <see cref="ExecuteInsertRun"/> under a savepoint, for a table that records change history or
-        /// whose rows' parents are checked. When the run does not stand whole, or anything refuses it,
+        /// <see cref="ExecuteInsertRun"/> under a savepoint, for a table that records change history,
+        /// has a write scope, or whose rows' parents are checked. When the run does not stand whole, or anything refuses it,
         /// it is undone and its rows are written, judged and recorded one by one: the images, the outcome and the action a
         /// refusal names are then those of the per-row order. A cancellation, a deadlock or a
         /// timeout is no row's refusal and propagates.
@@ -679,10 +697,26 @@ namespace BifrostQL.Core.Resolvers
             return outcomes;
         }
 
-        /// <summary>A deadlock or a statement timeout: about the moment, not about any row.</summary>
+        /// <summary>A deadlock, a statement timeout or a lock-wait timeout: about the moment, not about any row.</summary>
         private static bool IsOfTheMoment(Exception ex)
-            => (ex as BifrostExecutionError ?? BifrostExecutionError.FromDatabaseException(ex)).ErrorCode
+            => IsLockWaitTimeout(ex) || (ex as BifrostExecutionError ?? BifrostExecutionError.FromDatabaseException(ex)).ErrorCode
                 is BifrostExecutionError.SaveConflictCode or BifrostExecutionError.StatementTimeoutCode;
+
+        /// <summary>
+        /// True when the database gave up waiting for a lock, so asking again would wait again:
+        /// PostgreSQL SQLSTATE 55P03, MySQL error 1205, SQL Server error 1222. Read where
+        /// <see cref="BifrostExecutionError.IsDeadlockVictim"/> reads the driver's code.
+        /// </summary>
+        internal static bool IsLockWaitTimeout(Exception? ex)
+        {
+            for (; ex is not null; ex = ex.InnerException)
+            {
+                if (ex is DbException db
+                    && (db.SqlState == "55P03" || db.Data["Server Error Code"] is 1205 || db.Data["HelpLink.EvtID"] is "1222"))
+                    return true;
+            }
+            return false;
+        }
 
         /// <summary>
         /// True when a set-based statement's failure is a refusal of some row rather than of the
@@ -785,7 +819,8 @@ namespace BifrostQL.Core.Resolvers
                 IReadOnlyList<(Dictionary<string, object?> Data, int Index)> group)
                 => await MutationCommandExecutor.ExecuteInsertManyReturning(
                     ctx.Conn, ctx.Transaction, ctx.Dialect, ctx.Table, group[0].Data.Keys.ToList(),
-                    group.Select(r => (IReadOnlyDictionary<string, object?>)r.Data).ToList(), imageColumns, ctx.Ct);
+                    group.Select(r => (IReadOnlyDictionary<string, object?>)r.Data).ToList(), imageColumns, ctx.Ct,
+                    scopeIsChecked: true);
 
             if (rows.Count == 1)
                 return await AtAction(rows[0].Index, () => Insert(rows));

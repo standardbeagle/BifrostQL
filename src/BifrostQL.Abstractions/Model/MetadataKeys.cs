@@ -1349,7 +1349,7 @@ namespace BifrostQL.Core.Model
             /// fast path (staging-table load + set-based DML) instead of the per-row
             /// loop, on dialects that provide a bulk executor. Default 50; zero or a
             /// negative value disables the fast path for the table, and on a table with change
-            /// history also keeps PostgreSQL insert runs at one <c>INSERT</c> per row. It applies to an operation's
+            /// history or a write scope also keeps PostgreSQL insert runs at one <c>INSERT</c> per row. It applies to an operation's
             /// <c>DeltaAsync</c> too, which takes the fast path inside the operation's transaction.
             /// </summary>
             public const string BulkThreshold = "bulk-batch-threshold";

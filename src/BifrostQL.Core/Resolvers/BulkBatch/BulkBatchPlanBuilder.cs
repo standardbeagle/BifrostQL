@@ -17,7 +17,8 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
     /// <see cref="BulkBatchPlan"/>. Every condition the set-based statements cannot honor —
     /// an in-transaction hook that APPLIES TO THE TABLE (approval/CDC need per-row
     /// before-images and identities; the built-ins are registered in every host and no-op per
-    /// table, so applicability is the question, never registration), upserts (per-row existence probe), a transformer whose reads must see the rows written before it in the batch
+    /// table, so applicability is the question, never registration), upserts (per-row existence probe), a
+    /// transformer whose reads must see the rows written before it in the batch
     /// (<see cref="IMutationTransformer.RequiresWriteTransaction"/> without
     /// <see cref="IMutationTransformer.ChecksBatchBeforeWriting"/>), heterogeneous transformer filters
     /// on a table whose runs share one plan — returns null so the caller keeps the

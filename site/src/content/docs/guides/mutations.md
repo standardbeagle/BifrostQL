@@ -657,12 +657,21 @@ meanwhile (a restart, a failover, a killed session). Before a write's own work s
 waits for the server's answer on the connection it drew. If the connection proves dead, the
 transaction starts on a new one, and the caller sees nothing of it. This covers every mutation form
 (`insert`, `update`, `delete`, `upsert`, `updateWhere`, `_batch`, `delta`, `save`, `sync`), server
-operations and workflow transactions, with or without an operation id. A large batch on the
-set-based path falls back to writing row by row for that one request.
+operations and workflow transactions, with or without an operation id. The approval mutations
+(`approve`, `reject`) and the undo of [deferred effects](/BifrostQL/guides/deferred-effects/) are not covered:
+they answer an error, and the caller sends them again.
 
-Only the start is repeated. Your hooks, transformers and operation code, and every statement of the
-write, run at most once, so nothing they do outside the database happens twice. The write is not
-started again, and answers `DATABASE_ERROR` or the error's own code, when:
+Only the start is repeated. A dead connection never makes your hooks, transformers or operation code
+run twice. Two other rules can run a transformer again for the same row, so one that acts outside the
+database must allow for it:
+
+- **A large batch that leaves the set-based path** (`bulk-batch-threshold`) runs its transformers once
+  to plan and again for each row it then writes one by one. This happens when the rows can't be
+  staged, when two keys are spellings of one row, or when the database refuses a row.
+- **A `sync` chosen as a [deadlock victim](#a-save-chosen-as-a-deadlock-victim)** runs its transformers
+  and hooks again on each of its up to three runs.
+
+The write is not started again, and answers `DATABASE_ERROR` or the error's own code, when:
 
 - **The connection breaks later:** while the write runs, or during its commit. After a broken commit
   the write may or may not be stored; an [operation id](/BifrostQL/guides/mutations/#operation-ids) makes it

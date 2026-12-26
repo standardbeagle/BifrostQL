@@ -361,6 +361,12 @@ logs and never reaches the client. Throw a `BifrostExecutionError` to give the c
 - Writes to an [approval-gated](/BifrostQL/guides/approval-workflows/) table are refused inside an
   operation. A gated write queues a pending change and reports it as an error, which cannot be
   one step of an all-or-nothing operation.
+- The transaction is open before `ExecuteAsync` starts. On PostgreSQL that is new: `BEGIN` used to
+  reach the server with your first statement. Work you do before it, such as a call to another
+  system, now holds the session idle in transaction. That occupies a server connection in a pooler
+  that shares them per transaction, counts against `idle_in_transaction_session_timeout`, and sets
+  `now()` to the moment the operation started. Keep slow calls out of the operation, or make them
+  before the mutation is sent. A before-commit hook and a workflow transaction behave the same way.
 
 When a failure marks the transaction faulted, later statements are refused, the transaction rolls
 back, the client gets the first failure's code, and no observer runs. This holds on every database,

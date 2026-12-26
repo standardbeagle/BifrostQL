@@ -158,6 +158,9 @@ connection is dead before its work starts:
 | MySQL | The driver's own begin | The driver closed the connection. MySqlConnector also resets a pooled connection when it opens it (`ConnectionReset`, on by default), and then replaces a dead one itself. |
 | SQLite | None: there is no server | Never |
 
+Before the second attempt BifrostQL clears the driver's pool (`IDbConnFactory.ClearPool`), because
+the pool's other idle connections are usually dead too. Connections in use are not cut off.
+
 A driver that reports an error without one of these signs is not trusted to mean a dead connection,
 and the write fails with that error.
 
@@ -261,7 +264,9 @@ A subclass of `SqlDialectBase` must implement the abstract members that have no 
 
 If your driver's `BeginTransaction` returns before the server has answered, as Npgsql's does, override
 `TransactionStartProbe` with a cheap statement that takes no snapshot and no lock. Without it, a
-write that draws a [dead pooled connection](#dead-pooled-connections) fails.
+write that draws a [dead pooled connection](#dead-pooled-connections) fails. Implement
+`IDbConnFactory.ClearPool` as well if your driver pools connections. The default does nothing, and the
+one retry may then draw another dead connection.
 
 `ISqlDialect` has no upsert-generation member (upserts are dispatched at the resolver layer).
 

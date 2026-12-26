@@ -20,8 +20,12 @@ namespace BifrostQL.Dba.Test.CatalogTests;
 /// nothing, the space map totals what the tree shows, and a low-privilege principal gets
 /// partial or unavailable sections instead of exceptions.
 /// </summary>
-public sealed class CatalogIntegrationTests
+public sealed class CatalogIntegrationTests : IClassFixture<StandardDbaTestDbs>
 {
+    private readonly StandardDbaTestDbs _databases;
+
+    public CatalogIntegrationTests(StandardDbaTestDbs databases) => _databases = databases;
+
     private static readonly CancellationToken Ct = CancellationToken.None;
 
     private static void SkipUnlessConfigured(BifrostDbProvider engine) =>
@@ -59,8 +63,7 @@ public sealed class CatalogIntegrationTests
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task The_tree_reaches_orders_with_rows_and_size_and_its_indexes(BifrostDbProvider engine)
     {
-        SkipUnlessConfigured(engine);
-        await using var db = await DbaTestDb.CreateAsync(engine, "dba-catalog-tree");
+        var db = await _databases.GetAsync(engine);
         var session = await db.SessionAsync();
 
         var (_, parent) = await TablesLevelAsync(session);
@@ -98,8 +101,7 @@ public sealed class CatalogIntegrationTests
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task The_tree_and_the_advisor_issue_the_same_refs_for_a_table_and_its_indexes(BifrostDbProvider engine)
     {
-        SkipUnlessConfigured(engine);
-        await using var db = await DbaTestDb.CreateAsync(engine, "dba-catalog-refs");
+        var db = await _databases.GetAsync(engine);
         var session = await db.SessionAsync();
         var (_, parent) = await TablesLevelAsync(session);
         var orders = Named(await ChildrenAsync(session, parent.Ref), "orders");
@@ -130,8 +132,7 @@ public sealed class CatalogIntegrationTests
     [MemberData(nameof(PartitioningEngines))]
     public async Task The_partitioned_events_table_shows_three_partitions(BifrostDbProvider engine)
     {
-        SkipUnlessConfigured(engine);
-        await using var db = await DbaTestDb.CreateAsync(engine, "dba-catalog-parts");
+        var db = await _databases.GetAsync(engine);
         var session = await db.SessionAsync();
 
         var (_, parent) = await TablesLevelAsync(session);
@@ -156,8 +157,7 @@ public sealed class CatalogIntegrationTests
         // The detail of a Postgres partitioned table read the parent's own size and tuples: 0 B and
         // 0 rows beside the tree's sums.
         const BifrostDbProvider engine = BifrostDbProvider.PostgreSql;
-        SkipUnlessConfigured(engine);
-        await using var db = await DbaTestDb.CreateAsync(engine, "dba-catalog-partdetail");
+        var db = await _databases.GetAsync(engine);
         var session = await db.SessionAsync();
         var (_, parent) = await TablesLevelAsync(session);
         var events = Named(await ChildrenAsync(session, parent.Ref), "events");
@@ -177,8 +177,7 @@ public sealed class CatalogIntegrationTests
     public async Task A_tables_definition_comes_from_the_catalog_with_its_key_foreign_key_and_indexes(BifrostDbProvider engine)
     {
         // H-04: the definition held only columns, NULL/NOT NULL and an unnamed key.
-        SkipUnlessConfigured(engine);
-        await using var db = await DbaTestDb.CreateAsync(engine, "dba-catalog-ddl");
+        var db = await _databases.GetAsync(engine);
         var session = await db.SessionAsync();
         var (_, parent) = await TablesLevelAsync(session);
         var orders = Named(await ChildrenAsync(session, parent.Ref), "orders");
@@ -224,8 +223,7 @@ public sealed class CatalogIntegrationTests
     [InlineData(BifrostDbProvider.PostgreSql)]
     public async Task A_tables_definition_keeps_defaults_and_the_partition_key(BifrostDbProvider engine)
     {
-        SkipUnlessConfigured(engine);
-        await using var db = await DbaTestDb.CreateAsync(engine, "dba-catalog-ddl2");
+        var db = await _databases.GetAsync(engine);
         var session = await db.SessionAsync();
         var (_, parent) = await TablesLevelAsync(session);
         var tables = await ChildrenAsync(session, parent.Ref);
@@ -248,8 +246,7 @@ public sealed class CatalogIntegrationTests
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Paging_a_level_carries_the_sentinel_and_the_next_offset(BifrostDbProvider engine)
     {
-        SkipUnlessConfigured(engine);
-        await using var db = await DbaTestDb.CreateAsync(engine, "dba-catalog-paging");
+        var db = await _databases.GetAsync(engine);
         var session = await db.SessionAsync();
         var (_, parent) = await TablesLevelAsync(session);
 
@@ -268,8 +265,7 @@ public sealed class CatalogIntegrationTests
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task A_dropped_tables_ref_is_a_lookup_miss_that_names_nothing(BifrostDbProvider engine)
     {
-        SkipUnlessConfigured(engine);
-        await using var db = await DbaTestDb.CreateAsync(engine, "dba-catalog-gone");
+        var db = await _databases.GetAsync(engine);
         await db.ExecuteAsync("CREATE TABLE secret_gone_table (id int PRIMARY KEY)");
         var session = await db.SessionAsync();
         var (_, parent) = await TablesLevelAsync(session);
@@ -293,8 +289,7 @@ public sealed class CatalogIntegrationTests
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task The_space_map_totals_the_database_and_drills_to_indexes(BifrostDbProvider engine)
     {
-        SkipUnlessConfigured(engine);
-        await using var db = await DbaTestDb.CreateAsync(engine, "dba-catalog-space");
+        var db = await _databases.GetAsync(engine);
         var session = await db.SessionAsync();
 
         var space = await session.Provider.Catalog.SpaceAsync(session, new DbaSpaceRequest(null, 4), Ct);

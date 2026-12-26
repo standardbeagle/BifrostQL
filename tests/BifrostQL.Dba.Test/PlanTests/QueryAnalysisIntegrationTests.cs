@@ -20,7 +20,7 @@ namespace BifrostQL.Dba.Test.PlanTests;
 /// statement statistics (plan cache and Query Store, pg_stat_statements, the digest summary)
 /// from a marker statement run five times to its detail and its plan.
 /// </summary>
-public sealed class QueryAnalysisIntegrationTests(ITestOutputHelper output)
+public sealed class QueryAnalysisIntegrationTests(StandardDbaTestDbs databases, ITestOutputHelper output) : IClassFixture<StandardDbaTestDbs>
 {
     private const string OverflowCountSql =
         "SELECT COALESCE(SUM(COUNT_STAR), 0) FROM performance_schema.events_statements_summary_by_digest WHERE DIGEST IS NULL";
@@ -41,8 +41,7 @@ public sealed class QueryAnalysisIntegrationTests(ITestOutputHelper output)
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Estimated_plan_of_a_customer_lookup_reads_a_customer_index(BifrostDbProvider engine)
     {
-        SkipUnlessConfigured(engine);
-        await using var db = await DbaTestDb.CreateAsync(engine, "dba-plan-estimated");
+        var db = await databases.GetAsync(engine);
         await using var bridge = await BridgeHost.StartAsync(db.ConnectionString, engine);
 
         var (status, body) = await bridge.PostAsync("dba-plan", new { statement = CustomerLookup });
@@ -68,8 +67,7 @@ public sealed class QueryAnalysisIntegrationTests(ITestOutputHelper output)
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Explaining_two_statements_is_refused_and_runs_neither(BifrostDbProvider engine)
     {
-        SkipUnlessConfigured(engine);
-        await using var db = await DbaTestDb.CreateAsync(engine, "dba-plan-guard");
+        var db = await databases.GetAsync(engine);
         await using var bridge = await BridgeHost.StartAsync(db.ConnectionString, engine);
 
         foreach (var mode in new[] { "estimated", "actual" })
@@ -86,8 +84,7 @@ public sealed class QueryAnalysisIntegrationTests(ITestOutputHelper output)
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Actual_plan_of_an_update_needs_the_confirmation_and_rolls_back(BifrostDbProvider engine)
     {
-        SkipUnlessConfigured(engine);
-        await using var db = await DbaTestDb.CreateAsync(engine, "dba-plan-actual-write");
+        var db = await databases.GetAsync(engine);
         await using var bridge = await BridgeHost.StartAsync(db.ConnectionString, engine);
         var before = Convert.ToDecimal(await db.ScalarAsync("SELECT total FROM orders WHERE id = 1"), CultureInfo.InvariantCulture);
         const string update = "UPDATE orders SET total = total + 1000 WHERE id = 1";
@@ -130,8 +127,7 @@ public sealed class QueryAnalysisIntegrationTests(ITestOutputHelper output)
     [InlineData(BifrostDbProvider.MySql)]
     public async Task Actual_plan_of_a_read_needs_no_confirmation_and_counts_rows(BifrostDbProvider engine)
     {
-        SkipUnlessConfigured(engine);
-        await using var db = await DbaTestDb.CreateAsync(engine, "dba-plan-actual-read");
+        var db = await databases.GetAsync(engine);
         await using var bridge = await BridgeHost.StartAsync(db.ConnectionString, engine);
 
         var (status, body) = await bridge.PostAsync("dba-plan", new { statement = CustomerLookup, mode = "actual" });

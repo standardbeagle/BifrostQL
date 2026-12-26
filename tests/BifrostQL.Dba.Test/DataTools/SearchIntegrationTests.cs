@@ -13,7 +13,7 @@ namespace BifrostQL.Dba.Test.DataTools;
 /// definition and comment reads, the content search with its keys, hidden columns, the per-table
 /// row cap, the size gate and its <c>in:</c> bypass, and the time budget.
 /// </summary>
-public sealed class SearchIntegrationTests
+public sealed class SearchIntegrationTests : IClassFixture<SearchIntegrationTests.Databases>
 {
     /// <summary>One of each object kind, test-authored text only. MySQL has no sequences or user types.</summary>
     public static IReadOnlyList<string> ObjectsSql(BifrostDbProvider engine) => engine switch
@@ -72,20 +72,23 @@ public sealed class SearchIntegrationTests
         _ => ["schema", "table", "view", "column", "index", "constraint", "procedure", "function", "trigger", "sequence", "type"],
     };
 
-    private sealed record Fixture(DbaTestDb Db, IDbModel Model, DbaSession Session) : IAsyncDisposable
+    public sealed record Fixture(DbaTestDb Db, IDbModel Model, DbaSession Session);
+
+    /// <summary>The searches only read, so each engine's database is seeded once.</summary>
+    public sealed class Databases : SharedDbaTestDbs<Fixture>
     {
-        public ValueTask DisposeAsync() => Db.DisposeAsync();
+        protected override string Purpose => "search";
+
+        protected override async Task<Fixture> SeedAsync(DbaTestDb db)
+        {
+            await db.ExecuteAllAsync(DataToolsSeed.Statements(db.Engine).Concat(ObjectsSql(db.Engine)));
+            return new Fixture(db, await DataToolsSeed.ModelAsync(db), await db.SessionAsync());
+        }
     }
 
-    private static async Task<Fixture> SeededAsync(BifrostDbProvider engine, string purpose)
-    {
-        Skip.IfNot(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? null : DbaTestDb.NotConfiguredReason(engine));
-        var db = await DbaTestDb.CreateAsync(engine, purpose);
-        await DataToolsSeed.SeedAsync(db);
-        foreach (var sql in ObjectsSql(engine))
-            await db.ExecuteAsync(sql);
-        return new Fixture(db, await DataToolsSeed.ModelAsync(db), await db.SessionAsync());
-    }
+    private readonly Databases _databases;
+
+    public SearchIntegrationTests(Databases databases) => _databases = databases;
 
     private static DbaSearchRequest Request(params DbaSearchClause[] clauses) => new(
         clauses, new HashSet<string>(), new HashSet<string>(), [], [], [], [], [], [], true, true, DbaSearchRequest.MaxLimit);
@@ -100,7 +103,7 @@ public sealed class SearchIntegrationTests
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Every_object_kind_is_listed_and_found_by_its_operator(BifrostDbProvider engine)
     {
-        await using var f = await SeededAsync(engine, "search-kinds");
+        var f = await _databases.GetAsync(engine);
         var schema = DataToolsSeed.Schema(f.Db);
 
         foreach (var kind in KindsOn(engine))
@@ -144,7 +147,7 @@ public sealed class SearchIntegrationTests
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task A_word_finds_definitions_and_comments_and_says_where(BifrostDbProvider engine)
     {
-        await using var f = await SeededAsync(engine, "search-text");
+        var f = await _databases.GetAsync(engine);
         var hits = (await RunAsync(f, Request(Term("deleted_at")) with { Content = false })).Data!.Hits;
         hits.Should().Contain(h => h.Kind == "view" && h.Name == "kept_notes" && h.MatchedIn == "definition" && h.Snippet!.Contains("deleted_at"));
         hits.Should().Contain(h => h.Kind == "column" && h.Table == "notes" && h.MatchedIn == "name");
@@ -164,7 +167,7 @@ public sealed class SearchIntegrationTests
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Content_hits_carry_the_row_key_the_column_and_facets_count_them(BifrostDbProvider engine)
     {
-        await using var f = await SeededAsync(engine, "search-content");
+        var f = await _databases.GetAsync(engine);
         var result = (await RunAsync(f, Request(Term(DataToolsSeed.DuplicateEmail)))).Data!;
         result.Content.State.Should().Be("searched");
         result.Content.DatabaseBytes.Should().BePositive("the gate measured the database through the Space read");
@@ -200,7 +203,7 @@ public sealed class SearchIntegrationTests
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Content_leaves_hidden_columns_out_unless_asked_and_caps_rows_per_table(BifrostDbProvider engine)
     {
-        await using var f = await SeededAsync(engine, "search-hidden");
+        var f = await _databases.GetAsync(engine);
         // notes.secret is hidden by the fixture's rules; "s1" is only in it.
         (await RunAsync(f, Request(Term("s1", "content")) with { IncludeHidden = false })).Data!.Content.Hits.Should().BeEmpty();
         (await RunAsync(f, Request(Term("s1", "content")))).Data!.Content.Hits
@@ -219,7 +222,7 @@ public sealed class SearchIntegrationTests
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Content_is_off_over_the_size_limit_unless_in_names_the_tables(BifrostDbProvider engine)
     {
-        await using var f = await SeededAsync(engine, "search-gate");
+        var f = await _databases.GetAsync(engine);
         var small = new DbaSearchGate(new DbaSearchOptions { ContentSizeLimitBytes = 1 });
 
         var off = (await RunAsync(f, Request(Term(DataToolsSeed.DuplicateEmail)), small)).Data!;
@@ -242,7 +245,7 @@ public sealed class SearchIntegrationTests
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task A_spent_time_budget_stops_the_content_search_and_says_so(BifrostDbProvider engine)
     {
-        await using var f = await SeededAsync(engine, "search-budget");
+        var f = await _databases.GetAsync(engine);
         var spent = new DbaSearchGate(new DbaSearchOptions { ContentBudget = TimeSpan.Zero });
         var content = (await RunAsync(f, Request(Term(DataToolsSeed.DuplicateEmail)), spent)).Data!.Content;
         content.TimedOut.Should().BeTrue();
@@ -274,7 +277,7 @@ public sealed class SearchIntegrationTests
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task A_budget_spent_partway_keeps_the_rows_read_and_reads_no_further_table(BifrostDbProvider engine)
     {
-        await using var f = await SeededAsync(engine, "search-budget-partway");
+        var f = await _databases.GetAsync(engine);
         // Four tables hold an "o" in a text column, read in name order: contacts, notes, products,
         // tenant_docs (sales has no text column). The clock reads 0 at the start and one second
         // more before each table: 1 and 2 are inside 2.5 s, 3 is past it.

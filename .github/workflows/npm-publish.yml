@@ -1,6 +1,6 @@
 name: Publish edit-db to npm
 
-# Publishes @standardbeagle/edit-db. The NuGet side stamps 0.4.<run_number> from
+# Publishes @standardbeagle/edit-db. The NuGet side stamps 0.5.<run_number> from
 # dotnet.yml's pack-publish; this workflow takes that number as input so the npm
 # package version always matches the NuGet set it shipped with.
 #
@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Package version to publish (match the NuGet set, e.g. 0.4.583)"
+        description: "Package version to publish (match the NuGet set, e.g. 0.5.1200)"
         required: true
         type: string
       source:

@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>bifrostui</AssemblyName>
     <RootNamespace>BifrostQL.UI</RootNamespace>
-    <Version>0.4.11</Version>
+    <Version>0.5.0</Version>
     <!-- Win32 icon resource for the exe; regenerate from icon.svg (see file header). -->
     <ApplicationIcon>bifrostui.ico</ApplicationIcon>
   </PropertyGroup>

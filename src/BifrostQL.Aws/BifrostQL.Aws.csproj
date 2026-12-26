@@ -1,18 +1,35 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
+		<!-- Ship XML docs in the package (IntelliSense). Missing summaries are allowed; malformed docs and dead crefs fail the build. -->
+		<GenerateDocumentationFile>true</GenerateDocumentationFile>
+		<NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
 		<TargetFrameworks>net10.0;net11.0</TargetFrameworks>
 		<ImplicitUsings>enable</ImplicitUsings>
 		<Nullable>enable</Nullable>
 		<IsPublishable>False</IsPublishable>
 		<IsPackable>true</IsPackable>
-		<PackageVersion>0.4.11</PackageVersion>
+		<PackageVersion>0.5.0</PackageVersion>
+		<Version>0.5.0</Version>
 		<PackageId>BifrostQL.Aws</PackageId>
 		<Authors>Andy Brummer</Authors>
-		<Company>StandardBeagle</Company>
+		<Company>Standard Beagle Studio</Company>
 		<Description>AWS S3 storage provider for BifrostQL.</Description>
+		<PackageProjectUrl>https://github.com/standardbeagle/BifrostQL</PackageProjectUrl>
+		<RepositoryUrl>https://github.com/standardbeagle/BifrostQL</RepositoryUrl>
+		<RepositoryType>git</RepositoryType>
+		<PackageTags>GraphQL AWS S3 file storage</PackageTags>
 		<PackageLicenseExpression>MIT</PackageLicenseExpression>
+		<Copyright>Copyright © Standard Beagle Studio LLC.</Copyright>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<IncludeSymbols>True</IncludeSymbols>
+		<SymbolPackageFormat>snupkg</SymbolPackageFormat>
+		<DebugType>embedded</DebugType>
 	</PropertyGroup>
+
+	<ItemGroup>
+		<None Include="README.md" Pack="true" PackagePath="/" />
+	</ItemGroup>
 
 	<ItemGroup>
 		<PackageReference Include="AWSSDK.S3" Version="4.0.104.12" />

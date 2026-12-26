@@ -311,6 +311,26 @@ jobs:
       id-token: write
       actions: write
 
+    env:
+      PACKAGE_VERSION: 0.5.${{ github.run_number }}
+      # Every package, those another one needs first. PackageBoundaryTests compares the list
+      # with the packable projects under src/.
+      PACKAGES: >-
+        src/BifrostQL.Abstractions
+        src/BifrostQL.Core
+        src/BifrostQL.Anthropic
+        src/BifrostQL.Nats
+        src/BifrostQL.Aws
+        src/BifrostQL.Server
+        src/BifrostQL.Grpc
+        src/BifrostQL.Oidc
+        src/BifrostQL.Mcp
+        src/data/BifrostQL.Ngsql
+        src/data/BifrostQL.SqlServer
+        src/data/BifrostQL.Sqlite
+        src/data/BifrostQL.MySql
+        src/BifrostQL.Tool
+
     steps:
       - name: Only on GitHub's machines
         if: runner.environment != 'github-hosted'
@@ -349,14 +369,9 @@ jobs:
         run: dotnet build --no-restore --configuration Release
       - name: Pack
         run: |
-          dotnet pack "src/BifrostQL.Abstractions/BifrostQL.Abstractions.csproj"  --configuration Release --no-build -p:PackageVersion=0.4.${{ github.run_number }}
-          dotnet pack "src/BifrostQL.Core/BifrostQL.Core.csproj"  --configuration Release --no-build -p:PackageVersion=0.4.${{ github.run_number }}
-          dotnet pack "src/BifrostQL.Server/BifrostQL.Server.csproj"  --configuration Release --no-build -p:PackageVersion=0.4.${{ github.run_number }}
-          dotnet pack "src/data/BifrostQL.Ngsql/BifrostQL.Ngsql.csproj"  --configuration Release --no-build -p:PackageVersion=0.4.${{ github.run_number }}
-          dotnet pack "src/data/BifrostQL.SqlServer/BifrostQL.SqlServer.csproj"  --configuration Release --no-build -p:PackageVersion=0.4.${{ github.run_number }}
-          dotnet pack "src/data/BifrostQL.Sqlite/BifrostQL.Sqlite.csproj"  --configuration Release --no-build -p:PackageVersion=0.4.${{ github.run_number }}
-          dotnet pack "src/data/BifrostQL.MySql/BifrostQL.MySql.csproj"  --configuration Release --no-build -p:PackageVersion=0.4.${{ github.run_number }}
-          dotnet pack "src/BifrostQL.Tool/BifrostQL.Tool.csproj"  --configuration Release --no-build -p:PackageVersion=0.4.${{ github.run_number }}
+          for project in $PACKAGES; do
+            dotnet pack "$project" --configuration Release --no-build -p:PackageVersion=$PACKAGE_VERSION
+          done
       - name: add source
         env:
           REPO_NUGET: ${{ secrets.REPO_NUGET }}
@@ -366,66 +381,16 @@ jobs:
           else
             echo "REPO_NUGET not set, skipping GitHub Packages source setup"
           fi
-      - name: publish Abstractions to repo
+      - name: publish to GitHub Packages
         env:
           REPO_NUGET: ${{ secrets.REPO_NUGET }}
         run: |
           if [ -n "$REPO_NUGET" ]; then
-            dotnet nuget push "src/BifrostQL.Abstractions/bin/Release/*.nupkg" --source "github" -k "$REPO_NUGET" --skip-duplicate --no-symbols
-          else
-            echo "REPO_NUGET not set, skipping GitHub Packages publish"
-          fi
-      - name: publish Core to repo
-        env:
-          REPO_NUGET: ${{ secrets.REPO_NUGET }}
-        run: |
-          if [ -n "$REPO_NUGET" ]; then
-            dotnet nuget push "src/BifrostQL.Core/bin/Release/*.nupkg" --source "github" -k "$REPO_NUGET" --skip-duplicate --no-symbols
-          else
-            echo "REPO_NUGET not set, skipping GitHub Packages publish"
-          fi
-      - name: publish Server to repo
-        env:
-          REPO_NUGET: ${{ secrets.REPO_NUGET }}
-        run: |
-          if [ -n "$REPO_NUGET" ]; then
-            dotnet nuget push "src/BifrostQL.Server/bin/Release/*.nupkg" --source "github" -k "$REPO_NUGET" --skip-duplicate --no-symbols
-          else
-            echo "REPO_NUGET not set, skipping GitHub Packages publish"
-          fi
-      - name: publish Ngsql to repo
-        env:
-          REPO_NUGET: ${{ secrets.REPO_NUGET }}
-        run: |
-          if [ -n "$REPO_NUGET" ]; then
-            dotnet nuget push "src/data/BifrostQL.Ngsql/bin/Release/*.nupkg" --source "github" -k "$REPO_NUGET" --skip-duplicate --no-symbols
-          else
-            echo "REPO_NUGET not set, skipping GitHub Packages publish"
-          fi
-      - name: publish SqlServer to repo
-        env:
-          REPO_NUGET: ${{ secrets.REPO_NUGET }}
-        run: |
-          if [ -n "$REPO_NUGET" ]; then
-            dotnet nuget push "src/data/BifrostQL.SqlServer/bin/Release/*.nupkg" --source "github" -k "$REPO_NUGET" --skip-duplicate --no-symbols
-          else
-            echo "REPO_NUGET not set, skipping GitHub Packages publish"
-          fi
-      - name: publish Sqlite to repo
-        env:
-          REPO_NUGET: ${{ secrets.REPO_NUGET }}
-        run: |
-          if [ -n "$REPO_NUGET" ]; then
-            dotnet nuget push "src/data/BifrostQL.Sqlite/bin/Release/*.nupkg" --source "github" -k "$REPO_NUGET" --skip-duplicate --no-symbols
-          else
-            echo "REPO_NUGET not set, skipping GitHub Packages publish"
-          fi
-      - name: publish MySql to repo
-        env:
-          REPO_NUGET: ${{ secrets.REPO_NUGET }}
-        run: |
-          if [ -n "$REPO_NUGET" ]; then
-            dotnet nuget push "src/data/BifrostQL.MySql/bin/Release/*.nupkg" --source "github" -k "$REPO_NUGET" --skip-duplicate --no-symbols
+            for project in $PACKAGES; do
+              # The command-line tool is published on nuget.org only.
+              [ "$project" = src/BifrostQL.Tool ] && continue
+              dotnet nuget push "$project/bin/Release/*.nupkg" --source "github" -k "$REPO_NUGET" --skip-duplicate --no-symbols
+            done
           else
             echo "REPO_NUGET not set, skipping GitHub Packages publish"
           fi
@@ -443,24 +408,16 @@ jobs:
         env:
           NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
         run: |
-          for project in \
-            src/BifrostQL.Abstractions \
-            src/BifrostQL.Core \
-            src/BifrostQL.Server \
-            src/data/BifrostQL.Ngsql \
-            src/data/BifrostQL.SqlServer \
-            src/data/BifrostQL.Sqlite \
-            src/data/BifrostQL.MySql \
-            src/BifrostQL.Tool; do
+          for project in $PACKAGES; do
             dotnet nuget push "$project/bin/Release/*.nupkg" --source "nuget.org" -k "$NUGET_API_KEY" --skip-duplicate --no-symbols
           done
       - name: publish npm packages
         # npm trusted publishing for @bifrostql/types and @bifrostql/react names
         # bifrostql-npm-publish.yml, so the tag hands it the same version as NuGet
-        # (0.4.<run>). @standardbeagle/edit-db depends on @bifrostql/react, so it is not
+        # (0.5.<run>). @standardbeagle/edit-db depends on @bifrostql/react, so it is not
         # dispatched from here: bifrostql-npm-publish.yml's last step dispatches
         # npm-publish.yml (edit-db's trusted publisher) with the same version once react
         # is published, keeping every package of one release in lockstep.
-        run: gh workflow run bifrostql-npm-publish.yml --ref "${{ github.ref_name }}" -f version=0.4.${{ github.run_number }}
+        run: gh workflow run bifrostql-npm-publish.yml --ref "${{ github.ref_name }}" -f version="$PACKAGE_VERSION"
         env:
           GH_TOKEN: ${{ github.token }}

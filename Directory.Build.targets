@@ -18,4 +18,20 @@
     </PropertyGroup>
   </Target>
 
+  <!--
+    The packages use each other's internals (Server and the databases those of Core; Grpc, Oidc and
+    Mcp those of Server), so each works with the others of its own release only. `[x]` makes NuGet
+    report a mixed set: error NU1107, or warning NU1608 where the app itself references both.
+  -->
+  <Target Name="_BifrostPackExactProjectVersions"
+          AfterTargets="_GetProjectReferenceVersions">
+    <ItemGroup>
+      <_BifrostExactProjectReference Include="@(_ProjectReferencesWithVersions)">
+        <ProjectVersion>[%(_ProjectReferencesWithVersions.ProjectVersion)]</ProjectVersion>
+      </_BifrostExactProjectReference>
+      <_ProjectReferencesWithVersions Remove="@(_ProjectReferencesWithVersions)" />
+      <_ProjectReferencesWithVersions Include="@(_BifrostExactProjectReference)" />
+    </ItemGroup>
+  </Target>
+
 </Project>

@@ -25,6 +25,16 @@ their fixes are in the full changelog.
 
 - **Fixed: `docker build` works again.** The image was still built with the .NET 10 SDK, which cannot
   build the .NET 11 target. It is built with SDK 11 now and still runs on .NET 10.
+- **Files can go straight between the browser and the store.** Set `upload:direct` in a column's `file` value and name a
+  store table with `:root { file-upload-store: … }`. `_fileUploadTarget` answers where to `PUT` the bytes (a presigned address
+  for S3, MinIO and R2; a streaming route for the local provider), and `insertWithFiles` or `_fileUpload` then takes the
+  single-use `uploadToken` in place of the content. `_fileDownload(disposition:)` answers an address a browser can open: `ATTACHMENT` saves
+  the file under its name, and `INLINE` shows PNG, JPEG, GIF, WebP and PDF; HTML and SVG are always saved, never shown. In React,
+  `uploadDirect` reports progress. A column without `upload:direct` works as before. See
+  [Direct transfers](/BifrostQL/guides/file-storage/#direct-transfers). (#172)
+- **Every host now registers ASP.NET Core Data Protection** (`AddDataProtection`), which seals the local provider's download
+  addresses. Hosts behind one address must share its keys for those to work on each other.
+- **A custom storage provider** takes direct transfers by implementing `IPresignedTransferProvider` or `IHostedTransferProvider`.
 
 ## 0.4.60 — 2026-12-26 (column rules, writes on dead connections, fewer packages)
 

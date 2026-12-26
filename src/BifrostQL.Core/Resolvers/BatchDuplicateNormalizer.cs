@@ -167,7 +167,8 @@ namespace BifrostQL.Core.Resolvers
         /// a uuid compares by value, so every spelling it reads as one uuid is one identity here.
         /// Text it would refuse keeps its own identity, so the refusal comes from the database as it
         /// does for any bad key. An engine that stores the column as text compares the text, so each
-        /// spelling is its own row and keeps its own identity.
+        /// spelling is its own row and keeps its own identity. A date, a time and bytes are rendered in
+        /// full: their plain text drops what tells two keys apart (the fraction of a second, the content).
         /// </summary>
         internal static string? KeyIdentity(ISqlDialect dialect, IDbTable table, string dbColumn, object? value)
             => value is string text
@@ -175,15 +176,36 @@ namespace BifrostQL.Core.Resolvers
                 && dialect.ComparesAsUuid(column.DataType)
                 && UuidSpelling.IsMatch(text)
                     ? Guid.ParseExact(text.Trim('{', '}').Replace("-", ""), "N").ToString("D")
-                    : Convert.ToString(value, CultureInfo.InvariantCulture);
+                    : value switch
+                    {
+                        // Without the kind: it is not part of what the database stores.
+                        DateTime moment => moment.ToString("yyyy-MM-ddTHH:mm:ss.fffffff", CultureInfo.InvariantCulture),
+                        DateTimeOffset or TimeOnly => ((IFormattable)value).ToString("O", CultureInfo.InvariantCulture),
+                        byte[] bytes => Convert.ToHexString(bytes),
+                        _ => Convert.ToString(value, CultureInfo.InvariantCulture),
+                    };
 
+        /// <summary>
+        /// The columns and values as one text. Each part carries its length, so a value that holds a
+        /// separator can't read like another set of values, and a null is not an empty text.
+        /// </summary>
         private static string Render(ISqlDialect dialect, IDbTable table, IReadOnlyDictionary<string, object?> values)
         {
             var sb = new StringBuilder();
             foreach (var column in values.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase))
-                sb.Append(column.ToLowerInvariant()).Append('=')
-                  .Append(KeyIdentity(dialect, table, column, values[column])).Append('|');
+            {
+                AppendPart(column.ToLowerInvariant());
+                AppendPart(values[column] is null or DBNull ? null : KeyIdentity(dialect, table, column, values[column]));
+            }
             return sb.ToString();
+
+            void AppendPart(string? part)
+            {
+                if (part is null)
+                    sb.Append("null|");
+                else
+                    sb.Append(part.Length).Append(':').Append(part).Append('|');
+            }
         }
 
         /// <summary>The table's <c>batch-duplicate-policy</c>; model load calls it too, so a bad value fails load.</summary>

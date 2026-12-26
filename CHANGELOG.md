@@ -66,6 +66,11 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **Fixed: a batch could leave out a write.** Two updates or deletes in one batch were taken for the same row, and
+  only one of them ran (or `batch-duplicate-policy: reject` refused the batch), when their keys differed only in the
+  fraction of a second of a date-time, in the seconds of a `TimeOnly`, in the content of a `byte[]`, or were composite
+  text keys holding `|` and `=` in a certain way. Deletes by a null and by an empty text were mixed up the same way.
+
 ## 0.4.57 — 2026-12-25 (large batches share statements)
 
 Tag `v0.4.57` · NuGet pending.

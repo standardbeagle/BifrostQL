@@ -657,7 +657,7 @@ namespace BifrostQL.Core.Resolvers
             IDbTable table, IEnumerable<string> clientColumns, IDbModel model,
             IDictionary<string, object?> userContext, IServiceProvider? services, CancellationToken cancellationToken)
         {
-            var columns = clientColumns.Where(c => !IsPrimaryKeyColumn(table, c)).ToArray();
+            var columns = MutationCommandExecutor.NonKeyColumns(table, clientColumns);
             if (columns.Length == 0 || services?.GetService<IFilterTransformers>() is null)
                 return;
 

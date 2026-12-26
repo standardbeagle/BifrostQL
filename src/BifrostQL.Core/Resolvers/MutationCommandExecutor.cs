@@ -274,6 +274,10 @@ namespace BifrostQL.Core.Resolvers
             return key;
         }
 
+        /// <summary>The columns of <paramref name="dbColumns"/> (DB names) outside the table's primary key.</summary>
+        internal static string[] NonKeyColumns(IDbTable table, IEnumerable<string> dbColumns)
+            => dbColumns.Where(name => !(table.ColumnLookup.TryGetValue(name, out var column) && column.IsPrimaryKey)).ToArray();
+
         /// <summary>The written column set of one row, the grouping key of a multi-row insert.</summary>
         internal static string ColumnSetKey(IReadOnlyDictionary<string, object?> row)
             => string.Join("\u0000", row.Keys.Order(StringComparer.OrdinalIgnoreCase));

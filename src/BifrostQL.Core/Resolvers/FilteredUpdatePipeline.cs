@@ -25,7 +25,7 @@ namespace BifrostQL.Core.Resolvers
     /// <item>a WHERE referencing a column the caller may not read or filter on — the affected
     /// count is a MORE precise oracle than a result set, so the caller's filter columns clear
     /// the same <see cref="IColumnReadGuard"/>/<see cref="IColumnFilterGuard"/> set the read
-    /// path enforces, and a denied column is an error, never silently stripped;</item>
+    /// path enforces, and a denied or masked column is an error, never silently stripped;</item>
     /// <item>an empty WHERE (a full-table update must be impossible to express by accident)
     /// or a relationship-traversing WHERE (v1 scope);</item>
     /// <item>more matching rows than <c>filtered-update-max-affected</c> — a COUNT precheck
@@ -83,7 +83,7 @@ namespace BifrostQL.Core.Resolvers
                 throw new BifrostExecutionError(
                     "Filtered update requires a non-empty 'where'. A whole-table update must be written as an explicit filter.");
 
-            AssertFilterColumnsAllowed(table, userFilter, ctx);
+            await AssertFilterColumnsAllowedAsync(table, userFilter, ctx);
 
             var dialect = ctx.ConnFactory.Dialect;
             var maxAffected = FilteredUpdateConfig.MaxAffected(table);
@@ -162,16 +162,12 @@ namespace BifrostQL.Core.Resolvers
         /// <summary>
         /// The caller's WHERE columns clear the SAME column read/filter guards the read path
         /// enforces — collected with the same walker (<see cref="QueryTransformerService.CollectFilterColumns"/>),
-        /// asserted per table, denial is an error, never a silent strip.
+        /// asserted per table through <see cref="TableReadChain.AssertPredicateColumns"/>: a refused
+        /// or masked column is an error, never a silent strip.
         /// </summary>
-        private static void AssertFilterColumnsAllowed(IDbTable table, TableFilter userFilter, MutationPipelineContext ctx)
+        private static async ValueTask AssertFilterColumnsAllowedAsync(IDbTable table, TableFilter userFilter, MutationPipelineContext ctx)
         {
-            var filterTransformers = ctx.Services?.GetService<IFilterTransformers>();
-            if (filterTransformers is null)
-                return;
-            var readGuards = filterTransformers.OfType<IColumnReadGuard>().ToArray();
-            var filterGuards = filterTransformers.OfType<IColumnFilterGuard>().ToArray();
-            if (readGuards.Length == 0 && filterGuards.Length == 0)
+            if (ctx.Services?.GetService<IFilterTransformers>() is null)
                 return;
 
             var columnsByTable = new Dictionary<IDbTable, HashSet<string>>();
@@ -184,21 +180,12 @@ namespace BifrostQL.Core.Resolvers
                 set.Add(name);
             });
 
-            var guardContext = new QueryTransformContext
-            {
-                Model = ctx.Model,
-                UserContext = ctx.UserContext,
-                QueryType = QueryType.Standard,
-            };
             foreach (var (guardTable, columns) in columnsByTable)
             {
-                if (columns.Count == 0)
-                    continue;
-                var names = columns.ToArray();
-                foreach (var guard in readGuards)
-                    guard.AssertColumnsReadable(guardTable, names, guardContext);
-                foreach (var guard in filterGuards)
-                    guard.AssertColumnsFilterable(guardTable, names, guardContext);
+                var chain = await TableReadChain.ForAsync(
+                    ctx.Services, ctx.Model, guardTable, ctx.UserContext, ReadProjection.RulesOnly,
+                    cancellationToken: ctx.CancellationToken);
+                chain.AssertPredicateColumns(columns);
             }
         }
     }

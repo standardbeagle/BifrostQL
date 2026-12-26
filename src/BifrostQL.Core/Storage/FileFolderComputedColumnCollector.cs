@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules.ComputedColumns;
 using BifrostQL.Core.Utils;
@@ -8,6 +9,18 @@ public static class FileFolderComputedColumnCollector
 {
     public const string LocalProviderName = "file-folder-local";
     public const string S3ProviderName = "file-folder-s3";
+
+    internal static readonly Regex PlaceholderPattern = new(@"\{(?<name>[A-Za-z_][A-Za-z0-9_]*)\}", RegexOptions.Compiled);
+
+    /// <summary>The folder template of a <c>file-folder</c> column: its <c>folder</c> option, or the column's own name.</summary>
+    internal static string FolderTemplate(string fieldName, IReadOnlyDictionary<string, string>? options)
+        => options != null && options.TryGetValue("folder", out var folder) ? folder : fieldName;
+
+    /// <summary>The DB name of the table column a template placeholder names, by GraphQL or DB name; null when it names none.</summary>
+    internal static string? PlaceholderColumn(IDbTable table, string placeholder)
+        => table.GraphQlLookup.TryGetValue(placeholder, out var byGraphQl) ? byGraphQl.DbName
+            : table.ColumnLookup.TryGetValue(placeholder, out var byDb) ? byDb.DbName
+            : null;
 
     public static IReadOnlyList<ComputedColumnDefinition> FromTable(IDbTable table)
     {
@@ -34,6 +47,14 @@ public static class FileFolderComputedColumnCollector
             var dependencies = options.TryGetValue("depends", out var depends)
                 ? depends.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 : Array.Empty<string>();
+            // The template reads the columns it names whether or not `depends` lists them, so they
+            // are dependencies too: loaded for it, and judged by the column rules.
+            dependencies = dependencies
+                .Concat(PlaceholderPattern.Matches(FolderTemplate(fieldName, options))
+                    .Select(m => m.Groups["name"].Value)
+                    .Where(name => PlaceholderColumn(table, name) is not null))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
 
             result.Add(new ComputedColumnDefinition(
                 fieldName,

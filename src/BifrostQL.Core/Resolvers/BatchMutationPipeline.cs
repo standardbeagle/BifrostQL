@@ -1334,6 +1334,9 @@ namespace BifrostQL.Core.Resolvers
             // An empty delete deletes nothing, answered only after the chain (single-row rule).
             if (data.Count == 0) return null;
 
+            await TableMutationPipeline.AssertDeletePredicateAllowedAsync(
+                table, clientColumns, ctx.Model, ctx.UserContext, ctx.TransformContext.Services, ctx.Ct);
+
             // The transformer's AdditionalFilter (e.g. policy row-scope, soft-delete
             // IS NULL) is ANDed onto the WHERE clause so it narrows — never
             // replaces — the primary-key predicate.

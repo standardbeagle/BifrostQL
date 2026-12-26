@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules.ComputedColumns;
 
@@ -6,7 +5,6 @@ namespace BifrostQL.Core.Storage;
 
 public abstract class FileFolderComputedColumnProviderBase : IComputedColumnProvider
 {
-    private static readonly Regex PlaceholderPattern = new(@"\{(?<name>[A-Za-z_][A-Za-z0-9_]*)\}", RegexOptions.Compiled);
     private readonly StorageProviderFactory _providerFactory;
 
     protected FileFolderComputedColumnProviderBase(StorageProviderFactory? providerFactory = null)
@@ -64,15 +62,14 @@ public abstract class FileFolderComputedColumnProviderBase : IComputedColumnProv
 
     private static string RenderFolderTemplate(ComputedColumnContext context)
     {
-        var options = context.Column.Options;
-        var template = options != null && options.TryGetValue("folder", out var folder)
-            ? folder
-            : context.Column.Name;
+        var template = FileFolderComputedColumnCollector.FolderTemplate(context.Column.Name, context.Column.Options);
 
-        return PlaceholderPattern.Replace(template, match =>
+        return FileFolderComputedColumnCollector.PlaceholderPattern.Replace(template, match =>
         {
-            var key = match.Groups["name"].Value;
-            return context.Row.TryGetValue(key, out var value)
+            // Only a column of the table fills the template, by the name its dependency is loaded
+            // under; a row also holds the caller's aliases.
+            var column = FileFolderComputedColumnCollector.PlaceholderColumn(context.Table, match.Groups["name"].Value);
+            return column is not null && context.Row.TryGetValue(column, out var value)
                 ? Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) ?? ""
                 : "";
         });

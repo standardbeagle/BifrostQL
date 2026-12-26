@@ -6,6 +6,7 @@ using BifrostQL.Core.Modules.Approval;
 using BifrostQL.Core.Modules.StateAudit;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Model;
+using Microsoft.Extensions.DependencyInjection;
 using static BifrostQL.Core.Resolvers.DbParameterBinder;
 
 namespace BifrostQL.Core.Resolvers
@@ -76,6 +77,13 @@ namespace BifrostQL.Core.Resolvers
 
         /// <summary>Marks re-insertion of a hard-deleted deferred row.</summary>
         public bool RestoreHardDeleted { get; init; }
+
+        /// <summary>
+        /// True when an engine writer (retention purge, deferred undo) chose this write's
+        /// predicate columns, so they are not the caller's to be judged by the caller's column
+        /// rules (<see cref="TableMutationPipeline.AssertDeletePredicateAllowedAsync"/>).
+        /// </summary>
+        public bool EnginePredicate { get; init; }
 
         public CancellationToken CancellationToken { get; init; }
     }
@@ -574,6 +582,10 @@ namespace BifrostQL.Core.Resolvers
                 if (data.Count == 0)
                     return;
 
+                if (!ctx.EnginePredicate)
+                    await AssertDeletePredicateAllowedAsync(
+                        table, clientColumns, ctx.Model, ctx.UserContext, ctx.Services, ctx.CancellationToken);
+
                 // The transformer's AdditionalFilter (e.g. policy row-scope, soft-delete
                 // IS NULL) is ANDed onto the WHERE clause so it narrows — never
                 // replaces — the primary-key predicate.
@@ -632,6 +644,26 @@ namespace BifrostQL.Core.Resolvers
             MutationArgumentBinder.RequireCompleteKey(table, predicateData.Keys, "Delete");
 
             return predicateData;
+        }
+
+        /// <summary>
+        /// The columns a caller names beside the key to narrow a delete clear the same column
+        /// read and filter rules an ordinary query's filter does
+        /// (<see cref="TableReadChain.AssertPredicateColumns"/>): the affected count answers
+        /// whether the row holds the value. The key addresses the row and is not checked, so a
+        /// delete by key alone needs no read. Shared by the single-row, batch and set-based deletes.
+        /// </summary>
+        internal static async ValueTask AssertDeletePredicateAllowedAsync(
+            IDbTable table, IEnumerable<string> clientColumns, IDbModel model,
+            IDictionary<string, object?> userContext, IServiceProvider? services, CancellationToken cancellationToken)
+        {
+            var columns = clientColumns.Where(c => !IsPrimaryKeyColumn(table, c)).ToArray();
+            if (columns.Length == 0 || services?.GetService<IFilterTransformers>() is null)
+                return;
+
+            var chain = await TableReadChain.ForAsync(
+                services, model, table, userContext, ReadProjection.RulesOnly, cancellationToken: cancellationToken);
+            chain.AssertPredicateColumns(columns);
         }
 
         // Soft-delete: the delete was transformed to UPDATE. The SET list carries ONLY

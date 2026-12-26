@@ -661,7 +661,9 @@ backticks.
   storage provider registered (see [S3 as the backing store](#s3-as-the-backing-store)).
 - `folder` is the path template rendered from the row using `{ColumnName}` placeholders
   (defaults to `fieldName` when omitted).
-- `depends` lists the columns projected from the row so placeholders can read them.
+- `depends` lists further columns the folder depends on. The columns the `folder` template names are
+  always loaded, listed or not. The folder column follows the column rules of all of them: it is
+  null for a caller who gets null for one of them.
 - `recursive` (boolean switch, default `false`) walks subfolders when enabled.
 - Inline bucket overrides (`storage`, `bucket`, `prefix`, `region`, `endpoint`,
   `pathstyle`) override the table or `:root` `storage` bucket when present.

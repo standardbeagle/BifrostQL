@@ -130,6 +130,119 @@ public sealed class BatchDuplicateNormalizerTests
         BatchDuplicateNormalizer.Normalize(EngineStoring(dataType), BuildKeyedByType(dataType), actions).Should().HaveCount(2);
     }
 
+    [Fact]
+    public void CompositeTextKeysThatHoldSeparators_AreTwoRows()
+    {
+        var table = DbModelTestFixture.Create()
+            .WithTable("Parts", t => t.WithSchema("dbo").WithColumn("a", "nvarchar", isPrimaryKey: true)
+                .WithColumn("b", "nvarchar", isPrimaryKey: true).WithColumn("Status", "nvarchar"))
+            .Build()
+            .GetTableFromDbName("Parts");
+
+        BatchDuplicateNormalizer.Normalize(SqlServerDialect.Instance, table, new[]
+        {
+            Action(MutationAction.Update, ("a", "x|b=y"), ("b", "z"), ("Status", "first")),
+            Action(MutationAction.Update, ("a", "x"), ("b", "y|b=z"), ("Status", "second")),
+        }).Should().HaveCount(2);
+    }
+
+    public static TheoryData<string, object, object> KeysWhosePlainTextIsTheSame => new()
+    {
+        { "datetime2", new DateTime(2026, 1, 2, 3, 4, 5, 100), new DateTime(2026, 1, 2, 3, 4, 5, 200) },
+        { "datetimeoffset", new DateTimeOffset(2026, 1, 2, 3, 4, 5, 100, TimeSpan.Zero), new DateTimeOffset(2026, 1, 2, 3, 4, 5, 200, TimeSpan.Zero) },
+        { "time", new TimeOnly(3, 4, 5), new TimeOnly(3, 4, 6) },
+        { "varbinary", new byte[] { 1 }, new byte[] { 2 } },
+    };
+
+    [Fact]
+    public void EqualBytesInTwoArrays_AreOneRow()
+    {
+        BatchDuplicateNormalizer.Normalize(SqlServerDialect.Instance, BuildKeyedByType("varbinary"), new[]
+        {
+            Action(MutationAction.Update, ("Id", new byte[] { 1, 2 }), ("Status", "first")),
+            Action(MutationAction.Update, ("Id", new byte[] { 1, 2 }), ("Status", "second")),
+        }).Should().ContainSingle();
+    }
+
+    [Fact]
+    public void ArrayKeys_AreNeverCollapsed()
+    {
+        BatchDuplicateNormalizer.Normalize(SqlServerDialect.Instance, BuildKeyedByType("integer[]"), new[]
+        {
+            Action(MutationAction.Delete, ("Id", new[] { 1 })),
+            Action(MutationAction.Delete, ("Id", new[] { 2 })),
+        }).Should().HaveCount(2);
+    }
+
+    [Fact]
+    public void DateTimesOfDifferentKind_AreNotCollapsed()
+    {
+        var utc = new DateTime(2026, 1, 2, 3, 0, 0, DateTimeKind.Utc);
+        BatchDuplicateNormalizer.Normalize(SqlServerDialect.Instance, BuildKeyedByType("timestamptz"), new[]
+        {
+            Action(MutationAction.Update, ("Id", utc), ("Status", "first")),
+            Action(MutationAction.Update, ("Id", DateTime.SpecifyKind(utc, DateTimeKind.Unspecified)), ("Status", "second")),
+        }).Should().HaveCount(2);
+    }
+
+    // The column compares both values as the same key, so the order of the three must hold.
+    public static TheoryData<string, object, object, bool> KeysTheColumnMayTakeForOne
+    {
+        get
+        {
+            var data = new TheoryData<string, object, object, bool>();
+            foreach (var insertBetween in new[] { true, false })
+            {
+                var moment = new DateTime(2026, 1, 2, 3, 4, 5);
+                data.Add("datetime", moment, moment.AddMilliseconds(1), insertBetween);
+                data.Add("binary", new byte[] { 1, 0 }, new byte[] { 1 }, insertBetween);
+            }
+            return data;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(KeysTheColumnMayTakeForOne))]
+    public void AnActionOnAKeyTheColumnMayTakeForTheSame_IsNotOvertaken(string dataType, object stored, object rounded, bool insertBetween)
+    {
+        var actions = new[]
+        {
+            insertBetween
+                ? Action(MutationAction.Delete, ("Id", rounded))
+                : Action(MutationAction.Update, ("Id", rounded), ("Status", "first")),
+            Action(insertBetween ? MutationAction.Insert : MutationAction.Update, ("Id", stored), ("Status", "second")),
+            Action(MutationAction.Update, ("Id", rounded), ("Status", "third")),
+        };
+
+        BatchDuplicateNormalizer.Normalize(SqlServerDialect.Instance, BuildKeyedByType(dataType), actions)
+            .Should().Equal(actions);
+    }
+
+    [Theory]
+    [MemberData(nameof(KeysWhosePlainTextIsTheSame))]
+    public void KeysThatDifferOnlyInDetail_AreTwoRows(string dataType, object first, object second)
+    {
+        BatchAction[] Updates(object other) => new[]
+        {
+            Action(MutationAction.Update, ("Id", first), ("Status", "first")),
+            Action(MutationAction.Update, ("Id", other), ("Status", "second")),
+        };
+
+        var table = BuildKeyedByType(dataType);
+        BatchDuplicateNormalizer.Normalize(SqlServerDialect.Instance, table, Updates(second)).Should().HaveCount(2);
+        BatchDuplicateNormalizer.Normalize(SqlServerDialect.Instance, table, Updates(first)).Should().ContainSingle();
+    }
+
+    [Fact]
+    public void DeletesByNullAndByEmptyText_AreTwoDeletes()
+    {
+        BatchDuplicateNormalizer.Normalize(SqlServerDialect.Instance, BuildTable(), new[]
+        {
+            Action(MutationAction.Delete, ("Status", null)),
+            Action(MutationAction.Delete, ("Status", "")),
+        }).Should().HaveCount(2);
+    }
+
     public static TheoryData<ISqlDialect, string> ColumnsTheEngineKeepsAsText => new()
     {
         { SqliteDialect.Instance, "UUID" },

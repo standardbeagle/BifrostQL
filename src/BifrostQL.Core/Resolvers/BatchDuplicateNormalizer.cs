@@ -49,9 +49,12 @@ namespace BifrostQL.Core.Resolvers
         {
             var policy = ResolvePolicy(table);
 
-            // (order, action) survivors; bySignature points at the survivor slot for a key.
+            // (order, action) survivors; chains points at the survivor slot for a key. Under last-wins
+            // it is looked up by the rough identity, so an action whose key may be the same row, but is
+            // not certainly so, ends the chain instead of being overtaken by a later collapse. 'reject'
+            // moves nothing, so there only certain duplicates count.
             var survivors = new List<(int Order, BatchMutationPipeline.BatchAction Action)>(actions.Count);
-            var bySignature = new Dictionary<string, int>(StringComparer.Ordinal);
+            var chains = new Dictionary<string, (string? Exact, int Slot)>(StringComparer.Ordinal);
             var anyCollapsed = false;
 
             for (var i = 0; i < actions.Count; i++)
@@ -66,20 +69,23 @@ namespace BifrostQL.Core.Resolvers
                     // the key's chain here; later actions on it start their own.
                     // Under 'reject' the chain stays, so the later action is still refused as a duplicate.
                     if (policy == LastWins && InsertedKeySignature(dialect, table, action) is { } inserted)
-                        bySignature.Remove(inserted);
+                        chains.Remove(inserted.Rough);
                     survivors.Add((i, action));
                     continue;
                 }
 
                 var signature = Signature(dialect, table, action);
-                if (signature is null || !bySignature.TryGetValue(signature, out var slot))
+                var chainKey = policy == LastWins ? signature?.Rough : signature?.Exact;
+                if (chainKey is null || !chains.TryGetValue(chainKey, out var chain)
+                    || chain.Exact is null || chain.Exact != signature!.Value.Exact)
                 {
-                    if (signature is not null)
-                        bySignature[signature] = survivors.Count;
+                    if (chainKey is not null)
+                        chains[chainKey] = (signature!.Value.Exact, survivors.Count);
                     survivors.Add((i, action));
                     continue;
                 }
 
+                var slot = chain.Slot;
                 var existing = survivors[slot].Action;
                 if (existing.Action == MutationAction.Upsert || action.Action == MutationAction.Upsert)
                     throw new BifrostExecutionError(
@@ -130,7 +136,7 @@ namespace BifrostQL.Core.Resolvers
         /// part of the key, which the executors skip downstream anyway). PK identities and
         /// non-PK delete predicates use disjoint prefixes so they can never collide.
         /// </summary>
-        private static string? Signature(ISqlDialect dialect, IDbTable table, BatchMutationPipeline.BatchAction action)
+        private static RowIdentity? Signature(ISqlDialect dialect, IDbTable table, BatchMutationPipeline.BatchAction action)
         {
             if (action.Action == MutationAction.Insert)
                 return null;
@@ -144,22 +150,22 @@ namespace BifrostQL.Core.Resolvers
             if (action.Action == MutationAction.Delete && !(pkValues.Count == keyColumns.Count && action.Data.Count == keyColumns.Count))
             {
                 // Predicate delete: identity is the exact predicate, nothing else.
-                return "pred|" + Render(dialect, table, action.Data.ToDictionary(kv => ToDbColumnName(table, kv.Key), kv => kv.Value, StringComparer.OrdinalIgnoreCase));
+                return Identify("pred|", dialect, table, action.Data.ToDictionary(kv => ToDbColumnName(table, kv.Key), kv => kv.Value, StringComparer.OrdinalIgnoreCase));
             }
 
             if (pkValues.Count != keyColumns.Count)
                 return null;
-            return "pk|" + Render(dialect, table, pkValues);
+            return Identify("pk|", dialect, table, pkValues);
         }
 
         /// <summary>The PK identity an insert supplies, or null when it leaves any key column to the database.</summary>
-        private static string? InsertedKeySignature(ISqlDialect dialect, IDbTable table, BatchMutationPipeline.BatchAction action)
+        private static RowIdentity? InsertedKeySignature(ISqlDialect dialect, IDbTable table, BatchMutationPipeline.BatchAction action)
         {
             var pkValues = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
             foreach (var (name, value) in action.Data)
                 if (IsPrimaryKeyColumn(table, name))
                     pkValues[ToDbColumnName(table, name)] = value;
-            return pkValues.Count == table.KeyColumns.Count() ? "pk|" + Render(dialect, table, pkValues) : null;
+            return pkValues.Count == table.KeyColumns.Count() ? Identify("pk|", dialect, table, pkValues) : null;
         }
 
         /// <summary>
@@ -168,6 +174,8 @@ namespace BifrostQL.Core.Resolvers
         /// Text it would refuse keeps its own identity, so the refusal comes from the database as it
         /// does for any bad key. An engine that stores the column as text compares the text, so each
         /// spelling is its own row and keeps its own identity.
+        /// Not for collapsing: a date-time loses its fraction here and an array its content, so two
+        /// keys may read alike. The callers take that for a possible duplicate and go row by row.
         /// </summary>
         internal static string? KeyIdentity(ISqlDialect dialect, IDbTable table, string dbColumn, object? value)
             => value is string text
@@ -177,14 +185,60 @@ namespace BifrostQL.Core.Resolvers
                     ? Guid.ParseExact(text.Trim('{', '}').Replace("-", ""), "N").ToString("D")
                     : Convert.ToString(value, CultureInfo.InvariantCulture);
 
-        private static string Render(ISqlDialect dialect, IDbTable table, IReadOnlyDictionary<string, object?> values)
+        /// <summary>
+        /// What an action's key or predicate says about its row. Equal <c>Exact</c> texts are certainly
+        /// the same row; null means that can't be told. Different <c>Rough</c> texts are different
+        /// rows as far as the values show; equal ones may be the same row.
+        /// </summary>
+        private readonly record struct RowIdentity(string Rough, string? Exact);
+
+        /// <summary>
+        /// Each part carries its length, so a value that holds a separator can't read like another set
+        /// of values, and a null is not an empty text.
+        /// </summary>
+        private static RowIdentity Identify(string prefix, ISqlDialect dialect, IDbTable table, IReadOnlyDictionary<string, object?> values)
         {
-            var sb = new StringBuilder();
+            var rough = new StringBuilder(prefix);
+            var exact = new StringBuilder(prefix);
+            var isExact = true;
             foreach (var column in values.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase))
-                sb.Append(column.ToLowerInvariant()).Append('=')
-                  .Append(KeyIdentity(dialect, table, column, values[column])).Append('|');
-            return sb.ToString();
+            {
+                var name = column.ToLowerInvariant();
+                AppendPart(rough, name);
+                AppendPart(exact, name);
+
+                var value = values[column];
+                if (value is null or DBNull)
+                {
+                    rough.Append("null|");
+                    exact.Append("null|");
+                    continue;
+                }
+
+                var text = ExactText(dialect, table, column, value);
+                isExact &= text is not null;
+                AppendPart(exact, text ?? "");
+                // The column may round a date-time, the kind or offset may shift it, and SQL Server ignores
+                // the zero bytes at the end of a binary value, so any two of these may be one row.
+                if (text is null || value is DateTime or DateTimeOffset or TimeOnly or byte[])
+                    rough.Append("any|");
+                else
+                    AppendPart(rough, text);
+            }
+            return new RowIdentity(rough.ToString(), isExact ? exact.ToString() : null);
+
+            static void AppendPart(StringBuilder sb, string part)
+                => sb.Append(part.Length).Append(':').Append(part).Append('|');
         }
+
+        /// <summary>The value as a text no other value has, or null for a type whose text may leave something out (an array).</summary>
+        private static string? ExactText(ISqlDialect dialect, IDbTable table, string dbColumn, object value) => value switch
+        {
+            DateTime or DateTimeOffset or TimeOnly => ((IFormattable)value).ToString("O", CultureInfo.InvariantCulture),
+            byte[] bytes => Convert.ToHexString(bytes),
+            IConvertible or IFormattable => KeyIdentity(dialect, table, dbColumn, value),
+            _ => null,
+        };
 
         /// <summary>The table's <c>batch-duplicate-policy</c>; model load calls it too, so a bad value fails load.</summary>
         internal static string ResolvePolicy(IDbTable table)

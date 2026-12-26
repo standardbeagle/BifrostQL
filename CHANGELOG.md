@@ -68,6 +68,14 @@ apply each breaking or behaviour-change step on the way.
 
 - **Fixed: plain Node can import `@bifrostql/types`.** Without a bundler, `import` and `require` failed with
   `ERR_UNSUPPORTED_DIR_IMPORT`. Apps built with a bundler were not affected.
+- **Fixed: a batch could leave out a write.** Two updates or deletes in one batch were taken for the same row, and
+  only one of them ran (or `batch-duplicate-policy: reject` refused the batch), when their keys were composite text
+  keys holding `|` and `=` in a certain way, or typed values (host API, RESP) that differed only in the fraction of a
+  second or the kind of a date-time, in the seconds of a `TimeOnly`, or in the content of an array. Deletes by a null
+  and by an empty text were mixed up the same way.
+- **Changed: fewer batch actions on typed keys are merged.** Two actions on one date-time or `byte[]` key are merged
+  only when no action on another such key stands between them; otherwise, and always for keys of other array types, they
+  run in order. An update that repeats a concurrency token the batch has already used then ends in `CONFLICT`.
 
 ## 0.4.57 — 2026-12-25 (large batches share statements)
 

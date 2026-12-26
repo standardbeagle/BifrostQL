@@ -78,7 +78,32 @@ public sealed class BatchTriggerFallbackTests
     }
 
     [SkippableFact]
-    public async Task SqlServer_a_trigger_that_takes_one_row_is_run_again_per_row()
+    public async Task Updates_and_soft_deletes_of_a_state_machine_table_are_written_once()
+    {
+        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        // A sequence keeps what an undone attempt took from it, so it counts the attempts.
+        await using var host = await PostgresGraphQlHost.StartAsync("soft delete states",
+            """
+            CREATE TABLE tickets (id INT PRIMARY KEY, status TEXT NOT NULL, title TEXT NOT NULL, deleted_at TIMESTAMPTZ NULL);
+            INSERT INTO tickets SELECT i, 'open', 'a' FROM generate_series(1, 4) i;
+            CREATE SEQUENCE fired;
+            CREATE FUNCTION count_fired() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN PERFORM nextval('fired'); RETURN NULL; END $$;
+            CREATE TRIGGER count_fired AFTER UPDATE ON tickets FOR EACH ROW EXECUTE FUNCTION count_fired();
+            """,
+            new[] { "public.tickets { state-column: status; initial-state: open; states: open,closed; transitions: open->closed; soft-delete: deleted_at; bulk-batch-threshold: 2 }" });
+
+        PostgresGraphQlHost.AssertNoErrors(await host.PostAsync(
+            """mutation { tickets_batch(actions: [{ update: { id: 1, title: "x" } }, { update: { id: 2, title: "y" } }, { delete: { id: 3 } }, { delete: { id: 4 } }]) }"""));
+
+        (await host.CountAsync("SELECT count(*) FROM tickets WHERE deleted_at IS NOT NULL")).Should().Be(2);
+        (await host.CountAsync("SELECT last_value FROM fired")).Should().Be(4);
+    }
+
+    [SkippableTheory]
+    [InlineData("SET @id = (SELECT id FROM inserted);")]
+    [InlineData("IF (SELECT COUNT(*) FROM inserted) > 1 THROW 50001, 'One row at a time.', 1;")]
+    public async Task SqlServer_a_trigger_that_takes_one_row_is_run_again_per_row(string body)
     {
         Skip.IfNot(SqlServerGraphQlHost.IsConfigured, SqlServerGraphQlHost.SkipReason);
         await using var host = await SqlServerGraphQlHost.StartAsync("single row trigger", new[]
@@ -87,12 +112,12 @@ public sealed class BatchTriggerFallbackTests
             CREATE TABLE contacts (id INT PRIMARY KEY, name NVARCHAR(20) NOT NULL, version INT NOT NULL);
             INSERT INTO contacts VALUES (1, N'a', 1), (2, N'b', 2);
             """,
-            """
+            $"""
             CREATE TRIGGER one_row ON contacts AFTER UPDATE AS
             BEGIN
                 SET NOCOUNT ON;
                 DECLARE @id INT;
-                SET @id = (SELECT id FROM inserted);
+                {body}
             END
             """,
         }, new[] { "dbo.contacts { concurrency-token: version; bulk-batch-threshold: 2 }" });

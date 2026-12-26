@@ -70,6 +70,9 @@ internal sealed class StateRunGuard
     /// <summary>Every column of the locked row that a transition may be judged by.</summary>
     public IReadOnlyDictionary<string, object?> RowOf(IReadOnlyDictionary<string, object?> key) => _rows[KeyOf(key)];
 
+    /// <summary>Whether <paramref name="row"/> names a row that was read here to be judged.</summary>
+    public bool Judged(IReadOnlyDictionary<string, object?> row) => _rows.ContainsKey(KeyOf(row));
+
     /// <summary>
     /// Whether the rows a run is about to write are still as they were judged. A trigger of an earlier
     /// run may have changed them.

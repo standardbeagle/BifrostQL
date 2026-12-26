@@ -5,9 +5,8 @@ using FluentAssertions;
 namespace BifrostQL.Core.Test.Resolvers;
 
 /// <summary>
-/// A masked column passes <c>AssertReadable</c>; only the projection makes its value null. A
-/// surface that asserts and then hands out the value it read itself leaks it, as
-/// <c>_fileDownload</c> did. These scans fail a new surface that repeats either half.
+/// Column rules have one home, <c>TableReadChain</c>: <c>AssertReadable</c> applies the refuse
+/// half and the projection applies the mask. These scans keep every read surface on both.
 /// </summary>
 public sealed class ColumnMaskSourceScanTests
 {
@@ -42,7 +41,7 @@ public sealed class ColumnMaskSourceScanTests
         {
             "BifrostQL.Core/Modules/QueryTransformerService.cs",
             "BifrostQL.Core/Modules/TableReadChain.cs",
-        }, "a hand-written guard loop forgets the masked columns; use TableReadChain");
+        }, "the column rules are applied in one place; use TableReadChain");
 
     private static Dictionary<string, string> Sources()
     {

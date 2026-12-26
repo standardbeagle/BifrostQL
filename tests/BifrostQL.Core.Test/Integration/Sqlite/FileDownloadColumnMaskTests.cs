@@ -90,7 +90,7 @@ public sealed class FileDownloadColumnMaskTests : IAsyncLifetime
     [Theory]
     [InlineData(ReadRequires, StoredRow)]
     [InlineData(ReadRequires, EmptyRow)]
-    [InlineData(ReadRequires, CorruptRow)] // the corrupt-pointer error would tell a masked caller the column is not empty
+    [InlineData(ReadRequires, CorruptRow)]
     [InlineData(ReadRequires, AbsentRow)]
     [InlineData(DenyModeNull, StoredRow)]
     [InlineData(DenyModeNull, EmptyRow)]

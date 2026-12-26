@@ -10,7 +10,7 @@ namespace BifrostQL.Server.Transfers
     /// Makes and reads the addresses of BifrostQL's own transfer routes. A download address carries
     /// everything it serves sealed with the host's Data Protection key: a changed byte fails its
     /// authentication (compared in constant time) and the expiry is inside the seal. Hosts behind one
-    /// address must share those keys.
+    /// address must share those keys and one application name.
     /// </summary>
     internal sealed class DirectTransferRoutes : IDirectTransferRoutes
     {
@@ -40,9 +40,9 @@ namespace BifrostQL.Server.Transfers
 
         public string UploadAddress(string routeSecret) => $"{PathBase}{UploadPath}/{routeSecret}";
 
-        public string DownloadAddress(SharedFile file, TimeSpan lifetime)
+        public string DownloadAddress(SharedFile file, DateTimeOffset expiresAt)
         {
-            var payload = JsonSerializer.Serialize(new Sealed(file, (_time.GetUtcNow() + lifetime).ToUnixTimeMilliseconds()));
+            var payload = JsonSerializer.Serialize(new Sealed(file, expiresAt.ToUnixTimeMilliseconds()));
             return $"{PathBase}{DownloadPath}?{SealParameter}={_protection.CreateProtector(Purpose).Protect(payload)}";
         }
 

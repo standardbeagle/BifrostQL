@@ -32,15 +32,32 @@ namespace BifrostQL.Core.Storage
             string contentType, CancellationToken cancellationToken = default);
     }
 
+    /// <summary>A request a client may make: a <c>PUT</c> to <paramref name="Url"/> with every one of <paramref name="Headers"/>.</summary>
+    public sealed record PresignedUpload(string Url, IReadOnlyDictionary<string, string> Headers);
+
+    /// <summary>What <see cref="IHostedTransferProvider.ReceiveAsync"/> did with a file.</summary>
+    public enum ReceiveOutcome
+    {
+        /// <summary>The whole file is stored.</summary>
+        Stored,
+
+        /// <summary>The content was shorter or longer than declared; nothing was stored.</summary>
+        WrongSize,
+
+        /// <summary>A whole file was already stored under the key; it is untouched.</summary>
+        AlreadyStored,
+    }
+
     /// <summary>A provider whose store accepts signed requests straight from a client.</summary>
     public interface IPresignedTransferProvider : IDirectTransferProvider
     {
         /// <summary>
-        /// A URL that accepts one <c>PUT</c> of exactly <paramref name="size"/> bytes of
-        /// <paramref name="contentType"/> to <paramref name="fileKey"/>: both headers are signed, so
-        /// the store refuses a request that differs in either.
+        /// A signed <c>PUT</c> of exactly <paramref name="size"/> bytes of <paramref name="contentType"/> to
+        /// <paramref name="fileKey"/>. The signature covers the length and the headers to send, so the
+        /// store refuses a request that differs in any. Where the store has conditional writes they
+        /// include one that refuses to replace an object already there.
         /// </summary>
-        Task<string> CreateUploadUrlAsync(
+        Task<PresignedUpload> CreateUploadUrlAsync(
             StorageBucketConfig bucketConfig, string fileKey, string contentType, long size, TimeSpan lifetime,
             CancellationToken cancellationToken = default);
 
@@ -58,11 +75,11 @@ namespace BifrostQL.Core.Storage
     {
         /// <summary>
         /// Stores exactly <paramref name="size"/> bytes of <paramref name="content"/> under
-        /// <paramref name="fileKey"/>, replacing what an earlier attempt left there. Stops reading at the
-        /// first buffer past <paramref name="size"/>. Returns false, and stores nothing, when the content
-        /// is shorter or longer. The object appears whole or not at all.
+        /// <paramref name="fileKey"/>, unless a file is there already: what a write measured must be what
+        /// it copies, so a stored file never changes. Of two calls at once one stores its file. Stops
+        /// reading at the first buffer past <paramref name="size"/>. The object appears whole or not at all.
         /// </summary>
-        Task<bool> ReceiveAsync(
+        Task<ReceiveOutcome> ReceiveAsync(
             StorageBucketConfig bucketConfig, string fileKey, Stream content, long size, CancellationToken cancellationToken = default);
 
         /// <summary>Removes what an interrupted <see cref="ReceiveAsync"/> to <paramref name="fileKey"/> left.</summary>

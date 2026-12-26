@@ -1,3 +1,4 @@
+using System.IO.Enumeration;
 namespace BifrostQL.Core.Storage
 {
     /// <summary>
@@ -125,10 +126,9 @@ namespace BifrostQL.Core.Storage
             if (!Directory.Exists(fullPath))
                 return Task.FromResult<IReadOnlyList<FileFolderEntry>>(Array.Empty<FileFolderEntry>());
 
-            var search = recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
             var entries = new List<FileFolderEntry>();
 
-            foreach (var directory in Directory.EnumerateDirectories(fullPath, "*", search))
+            foreach (var directory in Enumerate(fullPath, folders: true, recursive))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var info = new DirectoryInfo(directory);
@@ -147,7 +147,7 @@ namespace BifrostQL.Core.Storage
                 });
             }
 
-            foreach (var file in Directory.EnumerateFiles(fullPath, "*", search))
+            foreach (var file in Enumerate(fullPath, folders: false, recursive))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var info = new FileInfo(file);
@@ -169,9 +169,20 @@ namespace BifrostQL.Core.Storage
                 entries.OrderBy(e => e.IsFolder ? 0 : 1).ThenBy(e => e.Key, StringComparer.OrdinalIgnoreCase).ToArray());
         }
 
+        // Lists a link but never enters one: BifrostQL makes none, and one an operator made may lead out
+        // of the bucket or back into it.
+        private static IEnumerable<string> Enumerate(string directory, bool folders, bool recursive)
+            => new FileSystemEnumerable<string>(
+                directory, (ref FileSystemEntry entry) => entry.ToFullPath(),
+                new EnumerationOptions { RecurseSubdirectories = recursive, AttributesToSkip = 0, IgnoreInaccessible = false })
+            {
+                ShouldIncludePredicate = (ref FileSystemEntry entry) => entry.IsDirectory == folders,
+                ShouldRecursePredicate = (ref FileSystemEntry entry) => (entry.Attributes & FileAttributes.ReparsePoint) == 0,
+            };
+
         /// <summary>
-        /// The object's length. It has no entity tag: an upload replaces a file by rename, so a copy
-        /// reads the whole of one version whichever it opens.
+        /// The object's length. It has no entity tag and needs none: <see cref="ReceiveAsync"/> never
+        /// replaces a file, so what is measured is what a copy reads.
         /// </summary>
         public Task<StoredObject?> StatAsync(
             StorageBucketConfig bucketConfig, string fileKey, CancellationToken cancellationToken = default)
@@ -206,6 +217,9 @@ namespace BifrostQL.Core.Storage
                         await to.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
                         written += read;
                     }
+                    // On the disk before the row that names it is committed.
+                    await to.FlushAsync(cancellationToken);
+                    to.Flush(flushToDisk: true);
                 }
                 if (written != source.Size)
                     throw new IOException("The file changed while it was being copied.");
@@ -218,12 +232,14 @@ namespace BifrostQL.Core.Storage
             }
         }
 
-        public async Task<bool> ReceiveAsync(
+        public async Task<ReceiveOutcome> ReceiveAsync(
             StorageBucketConfig bucketConfig, string fileKey, Stream content, long size, CancellationToken cancellationToken = default)
         {
             var fullPath = GetFullFilePath(bucketConfig, fileKey);
+            if (File.Exists(fullPath))
+                return ReceiveOutcome.AlreadyStored;
             // A name of its own, so two uploads to one key never write one file; the rename makes
-            // whichever finishes last the object, whole.
+            // whichever finishes first the object, whole.
             var partialPath = $"{fullPath}.{Guid.NewGuid():N}{PartialSuffix}";
             Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
             var moved = false;
@@ -233,11 +249,18 @@ namespace BifrostQL.Core.Storage
                     partialPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 64 * 1024, useAsync: true))
                 {
                     if (!await CopyExactlyAsync(content, partial, size, cancellationToken))
-                        return false;
+                        return ReceiveOutcome.WrongSize;
                 }
-                File.Move(partialPath, fullPath, overwrite: true);
+                try
+                {
+                    File.Move(partialPath, fullPath, overwrite: false);
+                }
+                catch (IOException) when (File.Exists(fullPath))
+                {
+                    return ReceiveOutcome.AlreadyStored;
+                }
                 moved = true;
-                return true;
+                return ReceiveOutcome.Stored;
             }
             finally
             {
@@ -352,17 +375,22 @@ namespace BifrostQL.Core.Storage
                 ? basePath
                 : basePath + Path.DirectorySeparatorChar;
 
-            if (!string.Equals(fullPath, basePath, StringComparison.OrdinalIgnoreCase)
-                && !fullPath.StartsWith(normalizedBase, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(fullPath, basePath, PathComparison)
+                && !fullPath.StartsWith(normalizedBase, PathComparison))
                 throw FileStorageErrors.InvalidStorageKey("Storage key resolves outside the storage bucket.");
         }
+
+        // Two folders whose names differ only in case are two folders on Linux.
+        private static StringComparison PathComparison { get; } = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
 
         private static string ToStorageKey(StorageBucketConfig bucketConfig, string fullPath)
         {
             var basePath = Path.GetFullPath(bucketConfig.BucketName);
             var relative = Path.GetRelativePath(basePath, fullPath).Replace(Path.DirectorySeparatorChar, '/');
             var prefix = bucketConfig.PathPrefix?.Trim('/').Replace('\\', '/');
-            return !string.IsNullOrWhiteSpace(prefix) && relative.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase)
+            return !string.IsNullOrWhiteSpace(prefix) && relative.StartsWith(prefix + "/", PathComparison)
                 ? relative[(prefix.Length + 1)..]
                 : relative;
         }

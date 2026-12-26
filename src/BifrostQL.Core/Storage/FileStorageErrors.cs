@@ -69,7 +69,7 @@ namespace BifrostQL.Core.Storage
             => new("Sending a file straight to storage needs a caller with a user id.") { ErrorCode = UploadAnonymousCode };
 
         internal static BifrostExecutionError UploadLimit(int limit)
-            => new($"You have {limit} uploads that no save has used. Save or wait for them to expire, then try again.") { ErrorCode = UploadLimitCode };
+            => new($"You have {limit} uploads that no save has used. Save them, or try again in two hours, when the unused ones are gone.") { ErrorCode = UploadLimitCode };
 
         internal static BifrostExecutionError DirectTransferUnavailable(string message)
             => new(message) { ErrorCode = DirectTransferUnavailableCode };

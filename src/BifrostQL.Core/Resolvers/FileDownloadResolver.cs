@@ -124,14 +124,17 @@ namespace BifrostQL.Core.Resolvers
             // Generate presigned URL for access. The storage target always
             // comes from the column's configuration, never from the
             // row-persisted metadata (see FileStorageService).
-            var expiresAt = DateTime.UtcNow.AddMinutes(effectiveExpiration);
+            var time = context.RequestServices?.GetService<TimeProvider>() ?? TimeProvider.System;
+            var lifetime = TimeSpan.FromMinutes(effectiveExpiration);
+            var expiresAt = time.GetUtcNow() + lifetime;
             var accessUrl = disposition is null
                 ? await _storageService.GetFileUrlAsync(
                     table, column, model, fileMetadata, effectiveExpiration, context.CancellationToken)
                 : await new Storage.DirectTransfer.DirectDownloads(_storageService).AddressAsync(
                     context.RequestServices?.GetService<Storage.DirectTransfer.IDirectTransferRoutes>(), endpoint,
                     table, column, model, fileMetadata, inline: disposition == "INLINE",
-                    TimeSpan.FromMinutes(effectiveExpiration), context.CancellationToken);
+                    context.UserContext.TryGetValue(MetadataKeys.Auth.DefaultUserIdContextKey, out var caller) ? caller?.ToString() : null,
+                    expiresAt, lifetime, context.CancellationToken);
 
             // Return file info
             return new FileDownloadResult
@@ -142,7 +145,7 @@ namespace BifrostQL.Core.Resolvers
                 Size = fileMetadata.Size,
                 AccessUrl = accessUrl,
                 UploadedAt = fileMetadata.UploadedAt,
-                ExpiresAt = expiresAt
+                ExpiresAt = expiresAt.UtcDateTime
             };
         }
 

@@ -218,12 +218,14 @@ public class S3StorageProviderTests
     // A presigned upload is only as tight as what it signs: a length or type left out of the
     // signature is one the holder of the address may choose.
     [Fact]
-    public async Task CreateUploadUrlAsync_signs_the_length_and_the_type()
+    public async Task CreateUploadUrlAsync_signs_the_length_the_type_and_that_nothing_is_replaced()
     {
-        var query = QueryOf(await SigningProvider().CreateUploadUrlAsync(
-            Config("base"), "staged/docs/file/x", "application/pdf", 12345, TimeSpan.FromMinutes(15)));
+        var upload = await SigningProvider().CreateUploadUrlAsync(
+            Config("base"), "staged/docs/file/x", "application/pdf", 12345, TimeSpan.FromMinutes(15));
+        var query = QueryOf(upload.Url);
 
-        Assert.Equal("content-length;content-type;host", query["X-Amz-SignedHeaders"]);
+        Assert.Equal("content-length;content-type;host;if-none-match", query["X-Amz-SignedHeaders"]);
+        Assert.Equal(new Dictionary<string, string> { ["Content-Type"] = "application/pdf", ["If-None-Match"] = "*" }, upload.Headers);
         Assert.Equal("900", query["X-Amz-Expires"]);
         // A checksum parameter would be of the empty body the SDK signed, and refuse the real one.
         Assert.DoesNotContain(query.Keys, k => k.Contains("checksum", StringComparison.OrdinalIgnoreCase));
@@ -239,6 +241,17 @@ public class S3StorageProviderTests
         Assert.Equal("application/octet-stream", query["response-content-type"]);
     }
 
+    [Fact]
+    public async Task CopyAsync_of_an_object_without_an_entity_tag_is_refused()
+    {
+        var s3 = new FakeS3();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ((IDirectTransferProvider)new S3StorageProvider(_ => s3.Client))
+            .CopyAsync(Config(), "staged/x", new StoredObject(3, null), "docs/x", "image/png"));
+
+        await s3.Client.DidNotReceiveWithAnyArgs().CopyObjectAsync(default(Amazon.S3.Model.CopyObjectRequest)!, default);
+    }
+
     [Theory]
     [InlineData("../outside")]
     [InlineData(@"..\outside")]
@@ -251,7 +264,7 @@ public class S3StorageProviderTests
             () => provider.CreateDownloadUrlAsync(Config(), key, "inline", "image/png", TimeSpan.FromMinutes(1)));
         await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(() => provider.StatAsync(Config(), key));
         await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(
-            () => provider.CopyAsync(Config(), "docs/x", new StoredObject(1, null), key, "image/png"));
+            () => provider.CopyAsync(Config(), "docs/x", new StoredObject(1, "tag"), key, "image/png"));
     }
 
     private static S3StorageProvider SigningProvider() => new(_ => new AmazonS3Client(

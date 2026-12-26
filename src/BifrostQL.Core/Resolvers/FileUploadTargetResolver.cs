@@ -1,5 +1,6 @@
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules;
 using BifrostQL.Core.Modules.OperationId;
 using BifrostQL.Core.Schema;
 using BifrostQL.Core.Storage;
@@ -12,8 +13,10 @@ namespace BifrostQL.Core.Resolvers
     /// Resolves <c>_fileUploadTarget</c>: where a client sends one file's bytes for an
     /// <c>upload:direct</c> column. It writes no row, so it checks what it can before one exists: the
     /// table's create action (or the named row's visibility and update action), the write rules of the
-    /// column, and the file's size and type. The write that uses the token runs every check of a
-    /// normal write; this one only keeps a refused caller from sending a file first.
+    /// column, and the file's size and type. Whether the caller may write the table at all is judged
+    /// first, with one answer, so a caller who may not learns nothing about its columns or rows. The
+    /// write that uses the token runs every check of a normal write; this one only keeps a refused
+    /// caller from sending a file first.
     /// </summary>
     public sealed class FileUploadTargetResolver : BifrostResolverBase
     {
@@ -46,16 +49,16 @@ namespace BifrostQL.Core.Resolvers
                     "The requested table was not found.",
                     $"Upload target table miss: '{tableName}'.",
                     nameof(FileUploadTargetResolver));
+            await AuthorizeTableAsync(context, bifrost, table, creating: recordId is null);
             if (!table.ColumnLookup.TryGetValue(columnName, out var column))
                 throw BifrostErrorSink.LookupMiss(
                     "The column was not found on the requested table.",
                     $"Upload target column miss on {table.TableSchema}.{table.DbName}: '{columnName}'.",
                     nameof(FileUploadTargetResolver));
 
-            await AuthorizeAsync(context, bifrost, table, column, recordId);
-
             if (!UploadStoreConfig.IsDirect(column))
                 throw FileStorageErrors.DirectTransferUnavailable("This column takes its file in the write itself, not through an upload target.");
+            await AuthorizeColumnAsync(context, bifrost, table, column, recordId);
 
             var target = await DirectUploads.For(_storageService, context.RequestServices).IssueAsync(
                 model, bifrost.ConnFactory, context.UserContext, context.RequestServices?.GetService<IDirectTransferRoutes>(),
@@ -64,20 +67,48 @@ namespace BifrostQL.Core.Resolvers
             {
                 UploadUrl = target.Url,
                 Method = "PUT",
-                Headers = new Dictionary<string, object?> { ["Content-Type"] = target.ContentType },
+                Headers = target.Headers.ToDictionary(h => h.Key, h => (object?)h.Value),
                 UploadToken = target.Token,
                 ExpiresAt = target.ExpiresAt.UtcDateTime,
             };
         }
 
-        private static async Task AuthorizeAsync(
+        /// <summary>
+        /// What the write path refuses whatever the row and the column: a history table, a missing
+        /// grant, the policy's table action, a caller without the tenant the table is scoped by.
+        /// </summary>
+        private static async Task AuthorizeTableAsync(
+            IBifrostFieldContext context, BifrostContextAdapter bifrost, IDbTable table, bool creating)
+        {
+            try
+            {
+                TableMutationPipeline.GuardNotHistoryTarget(table, bifrost.Model);
+                if (!table.LoginGrants.Allows(creating ? PolicyAction.Create : PolicyAction.Update))
+                    throw Refused();
+                PolicyMutationTransformer.Refuse(
+                    table, bifrost.Model.TypeMapper, creating ? MutationType.Insert : MutationType.Update, new(),
+                    bifrost.UserContext)?.ThrowIfDenied();
+                await TenantMutationTransformer.CallerScopeAsync(table, new MutationTransformContext
+                {
+                    Model = bifrost.Model,
+                    UserContext = bifrost.UserContext,
+                    Services = context.RequestServices,
+                    CancellationToken = context.CancellationToken,
+                });
+            }
+            catch (BifrostExecutionError ex) when (ex.ErrorCode == BifrostExecutionError.AccessDeniedCode)
+            {
+                throw Refused();
+            }
+
+            static BifrostExecutionError Refused()
+                => new("You may not write this file.") { ErrorCode = BifrostExecutionError.AccessDeniedCode };
+        }
+
+        private static async Task AuthorizeColumnAsync(
             IBifrostFieldContext context, BifrostContextAdapter bifrost, IDbTable table, ColumnDto column, string? recordId)
         {
-            TableMutationPipeline.GuardNotHistoryTarget(table, bifrost.Model);
             var creating = recordId is null;
-            if (!table.LoginGrants.Allows(creating ? PolicyAction.Create : PolicyAction.Update))
-                throw new BifrostExecutionError("You may not write this file.") { ErrorCode = BifrostExecutionError.AccessDeniedCode };
-
             var input = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
             if (!creating)
             {

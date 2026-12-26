@@ -20,8 +20,10 @@ namespace BifrostQL.Core.Storage.DirectTransfer
     /// claimed record, which the next one finishes, and two that finish it together delete the same
     /// things.</para>
     ///
-    /// <para>A record is left alone until an hour after it expired: a request to a signed address
-    /// that began in time may still be running, and nothing it stores later would be found.</para>
+    /// <para>A record is left alone until an hour after it expired: a request to a signed address, or a
+    /// write, that began in time may still be running, and hosts' clocks differ. An object a store
+    /// finishes later than that is not found again: the guide asks for a lifecycle rule on the
+    /// staging folder of a bucket.</para>
     /// </summary>
     internal sealed class UploadSweep
     {
@@ -42,16 +44,21 @@ namespace BifrostQL.Core.Storage.DirectTransfer
             _logger = logger;
         }
 
-        /// <summary>Sweeps every endpoint now and every <see cref="Interval"/> until cancelled; one that fails is tried again at the next.</summary>
+        /// <summary>
+        /// Sweeps now and every <see cref="Interval"/> until cancelled. Only endpoints this host has
+        /// already loaded: one nobody used here has no upload of this host's, and loading a schema for
+        /// it would cost a host without the feature a database read it never asked for.
+        /// </summary>
         public async Task RunAsync(CancellationToken cancellationToken)
         {
             while (true)
             {
                 foreach (var path in _endpoints.Paths)
                 {
+                    if (!_endpoints.TryGetLoaded(path, out var inputs))
+                        continue;
                     try
                     {
-                        var inputs = await _endpoints.GetValueAsync(path);
                         await SweepAsync(
                             IntentEndpointResolver.GetRequired<IDbModel>(inputs, "model", path),
                             IntentEndpointResolver.GetRequired<IDbConnFactory>(inputs, "connFactory", path), cancellationToken);
@@ -59,10 +66,6 @@ namespace BifrostQL.Core.Storage.DirectTransfer
                     catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                     {
                         return;
-                    }
-                    catch (ConnectionNotConfiguredException)
-                    {
-                        _logger?.LogDebug("Upload sweep idle: no database connection configured yet.");
                     }
                     catch (Exception ex)
                     {
@@ -108,8 +111,8 @@ namespace BifrostQL.Core.Storage.DirectTransfer
 
         private async Task<bool> FinishAsync(IDbModel model, UploadStore store, UploadRecord record, CancellationToken cancellationToken)
         {
-            if (!DirectUploads.TryLocate(record.FileKey, out var stagingKey, out var folder)
-                || DirectUploads.FindColumn(model, record.Table, record.Column) is not var (table, column)
+            if (DirectUploads.FindColumn(model, record.Table, record.Column) is not var (table, column)
+                || DirectUploads.Locate(table, column, record.FileKey) is not { } upload
                 || _storage.GetBucketConfig(table, column, model) is not { } bucket
                 || _storage.ProviderFor(bucket) is not IDirectTransferProvider provider)
             {
@@ -120,13 +123,13 @@ namespace BifrostQL.Core.Storage.DirectTransfer
             }
 
             // From here on the record is used: by a write that committed, or by a sweep.
-            if (!record.Used && !await store.RetireAsync(record.TokenHash, _time.GetUtcNow(), cancellationToken))
+            if (!record.Used && !await store.RetireAsync(record.TokenHash, record.FileKey, _time.GetUtcNow(), cancellationToken))
                 return false;
 
             if (provider is IHostedTransferProvider hosted)
-                await hosted.DiscardPartialAsync(bucket, stagingKey, cancellationToken);
-            await provider.DeleteAsync(bucket, stagingKey, cancellationToken);
-            foreach (var copy in await provider.ListFolderAsync(bucket, folder, recursive: true, cancellationToken))
+                await hosted.DiscardPartialAsync(bucket, upload.StagingKey, cancellationToken);
+            await provider.DeleteAsync(bucket, upload.StagingKey, cancellationToken);
+            foreach (var copy in await provider.ListFolderAsync(bucket, upload.Folder, recursive: true, cancellationToken))
             {
                 if (!copy.IsFolder && !string.Equals(copy.Key, record.FileKey, StringComparison.Ordinal))
                     await provider.DeleteAsync(bucket, copy.Key, cancellationToken);

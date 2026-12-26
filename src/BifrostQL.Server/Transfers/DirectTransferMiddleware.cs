@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
@@ -17,27 +18,68 @@ namespace BifrostQL.Server.Transfers
     /// <summary>The most either transfer route does at once and for how long.</summary>
     /// <param name="MaxUploads">Uploads at once, over all callers.</param>
     /// <param name="MaxDownloads">Downloads at once, over all callers.</param>
+    /// <param name="MaxUploadsPerCaller">Uploads at once to the targets one caller asked for.</param>
+    /// <param name="MaxDownloadsPerCaller">Downloads at once from the addresses one caller with a user id asked for.</param>
     /// <param name="Deadline">How long one request may take from its first byte to its last.</param>
-    internal sealed record DirectTransferLimits(int MaxUploads, int MaxDownloads, TimeSpan Deadline)
+    internal sealed record DirectTransferLimits(
+        int MaxUploads, int MaxDownloads, int MaxUploadsPerCaller, int MaxDownloadsPerCaller, TimeSpan Deadline)
     {
-        public static readonly DirectTransferLimits Default = new(MaxUploads: 32, MaxDownloads: 64, TimeSpan.FromMinutes(10));
+        public static readonly DirectTransferLimits Default = new(
+            MaxUploads: 32, MaxDownloads: 64, MaxUploadsPerCaller: 8, MaxDownloadsPerCaller: 32, TimeSpan.FromMinutes(10));
+    }
+
+    /// <summary>How many of something each key may hold at once; keys that hold nothing take no room.</summary>
+    internal sealed class Shares<TKey>(int max) where TKey : notnull
+    {
+        private readonly ConcurrentDictionary<TKey, int> _held = new();
+
+        /// <summary>One more for <paramref name="key"/> until it is disposed, or null when it holds all it may.</summary>
+        public IDisposable? TryTake(TKey key)
+        {
+            while (true)
+            {
+                var held = _held.GetOrAdd(key, 0);
+                if (held >= max)
+                    return null;
+                if (_held.TryUpdate(key, held + 1, held))
+                    return new Share(this, key);
+            }
+        }
+
+        private void Return(TKey key)
+        {
+            while (true)
+            {
+                var held = _held[key];
+                if (held == 1 ? _held.TryRemove(new KeyValuePair<TKey, int>(key, 1)) : _held.TryUpdate(key, held - 1, held))
+                    return;
+            }
+        }
+
+        private sealed class Share(Shares<TKey> shares, TKey key) : IDisposable
+        {
+            public void Dispose() => shares.Return(key);
+        }
     }
 
     /// <summary>
     /// The two routes direct transfers use when the store has no address of its own (the local
     /// provider): <c>PUT /_upload/&lt;secret&gt;</c> takes one file, <c>GET /_blob?s=&lt;seal&gt;</c>
     /// serves one. Neither takes a session: the address is the permission, given to a caller whose
-    /// own was checked. They sit ahead of the login gate for that reason, and answer everything they
-    /// refuse with one 404, so an address tells nothing about others.
+    /// own was checked. They sit ahead of the login gate for that reason, and answer an address that
+    /// opens nothing with one 404, whatever the reason. Only a good address is told more: that a body
+    /// is the wrong size or type, or its file here already.
     ///
-    /// <para>A request takes a slot before any lookup and is cut off at a deadline. An upload may
-    /// send exactly the bytes that were declared for it, counted as they arrive.</para>
+    /// <para>A request takes a slot before any lookup and is cut off at a deadline. Once the address is
+    /// known, the caller it was made for has a share of the slots below the whole, and one upload runs
+    /// at most once at a time, so slow requests with one caller's addresses leave room for the rest.
+    /// An upload may send exactly the bytes that were declared for it, counted as they arrive.</para>
     /// </summary>
     internal sealed class DirectTransferMiddleware
     {
         private sealed class Slots(int max) : ProtocolConnectionLimiter(max);
 
-        private static readonly FileStorageService Storage = new();
+        private readonly FileStorageService _storage = new();
 
         private readonly RequestDelegate _next;
         private readonly PathCache<Inputs> _endpoints;
@@ -47,6 +89,9 @@ namespace BifrostQL.Server.Transfers
         private readonly ILogger<DirectTransferMiddleware> _logger;
         private readonly Slots _uploads;
         private readonly Slots _downloads;
+        private readonly Shares<string> _running = new(1);
+        private readonly Shares<UploadOwner> _uploaders;
+        private readonly Shares<string> _downloaders;
 
         public DirectTransferMiddleware(
             RequestDelegate next, PathCache<Inputs> endpoints, DirectTransferRoutes routes,
@@ -60,6 +105,8 @@ namespace BifrostQL.Server.Transfers
             _logger = logger;
             _uploads = new Slots(limits.MaxUploads);
             _downloads = new Slots(limits.MaxDownloads);
+            _uploaders = new Shares<UploadOwner>(limits.MaxUploadsPerCaller);
+            _downloaders = new Shares<string>(limits.MaxDownloadsPerCaller);
         }
 
         /// <summary>Mounts both routes when the host registered them (<c>AddBifrostQL</c>, <c>AddBifrostEndpoints</c>).</summary>
@@ -74,33 +121,39 @@ namespace BifrostQL.Server.Transfers
         {
             var path = context.Request.Path;
             if (path.StartsWithSegments(DirectTransferRoutes.UploadPath, StringComparison.Ordinal, out var secret))
-                return RunAsync(context, _uploads, HttpMethods.IsPut(context.Request.Method), token => ReceiveAsync(context, secret.Value, token));
+                return RunAsync(context, _uploads, "PUT", token => ReceiveAsync(context, secret.Value, token));
             // A blob address with no seal is a row's (BifrostBlobMiddleware), which has a session.
             if (path.Equals(DirectTransferRoutes.DownloadPath, StringComparison.Ordinal)
                 && context.Request.Query.ContainsKey(DirectTransferRoutes.SealParameter))
-                return RunAsync(context, _downloads, HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method),
-                    token => ServeAsync(context, token));
+                return RunAsync(context, _downloads, "GET, HEAD", token => ServeAsync(context, token));
             // The GraphQL endpoint is a branch, whose path base holds its own path too; an address made
             // in it starts with the base these routes are mounted under.
             context.Items[DirectTransferRoutes.PathBaseItemKey] = context.Request.PathBase.Value;
             return _next(context);
         }
 
-        private async Task RunAsync(HttpContext context, Slots slots, bool methodFits, Func<CancellationToken, Task> run)
+        private async Task RunAsync(HttpContext context, Slots slots, string methods, Func<CancellationToken, Task> run)
         {
             var response = context.Response;
             response.Headers.CacheControl = "private, no-store";
             response.Headers["Referrer-Policy"] = "no-referrer";
             response.Headers["X-Content-Type-Options"] = "nosniff";
-            if (!methodFits)
+            if (HttpMethods.IsOptions(context.Request.Method))
+            {
+                // The same for every address. The headers that let another origin in are the host's own
+                // UseCors, which answers a preflight before this when it is mounted first.
+                response.Headers.Allow = $"{methods}, OPTIONS";
+                response.StatusCode = StatusCodes.Status204NoContent;
+                return;
+            }
+            if (!methods.Split(", ").Contains(context.Request.Method, StringComparer.OrdinalIgnoreCase))
             {
                 await AnswerAsync(context, HttpStatusCode.NotFound, NotFound);
                 return;
             }
             if (!slots.TryAcquire())
             {
-                response.Headers.RetryAfter = "5";
-                await AnswerAsync(context, HttpStatusCode.ServiceUnavailable, "Too many transfers are running. Try again in a moment.");
+                await RefuseBusyAsync(context);
                 return;
             }
             try
@@ -139,6 +192,12 @@ namespace BifrostQL.Server.Transfers
 
         private const string NotFound = "Not found.";
 
+        private static Task RefuseBusyAsync(HttpContext context)
+        {
+            context.Response.Headers.RetryAfter = "5";
+            return AnswerAsync(context, HttpStatusCode.ServiceUnavailable, "Too many transfers are running. Try again in a moment.");
+        }
+
         private async Task ReceiveAsync(HttpContext context, string? path, CancellationToken cancellationToken)
         {
             var secret = path is { Length: > 1 } ? path[1..] : null;
@@ -157,21 +216,43 @@ namespace BifrostQL.Server.Transfers
             // A body with no declared length is held to the same size as it arrives.
             if (request.ContentLength is { } declared && declared != upload.Size)
             {
-                await RefuseSizeAsync(context, upload);
+                await RefuseSizeAsync(context);
+                return;
+            }
+            using var running = _running.TryTake(upload.Id);
+            if (running is null)
+            {
+                await AnswerAsync(context, HttpStatusCode.Conflict, "This file is being sent already.");
+                return;
+            }
+            using var share = _uploaders.TryTake(upload.Owner);
+            if (share is null)
+            {
+                await RefuseBusyAsync(context);
                 return;
             }
             if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
                 limit.MaxRequestBodySize = upload.Size + 1;
-            if (!await upload.ReceiveAsync(request.Body, cancellationToken))
+            switch (await upload.ReceiveAsync(request.Body, cancellationToken))
             {
-                await RefuseSizeAsync(context, upload);
-                return;
+                case ReceiveOutcome.Stored:
+                    context.Response.StatusCode = StatusCodes.Status204NoContent;
+                    return;
+                case ReceiveOutcome.AlreadyStored:
+                    // What S3 answers a signed If-None-Match. Not a success: whoever sent the first file,
+                    // it need not be the one this request holds.
+                    await AnswerAsync(context, HttpStatusCode.PreconditionFailed,
+                        "A file was received at this address already. Ask for a new upload target to send another.");
+                    return;
+                default:
+                    await RefuseSizeAsync(context);
+                    return;
             }
-            context.Response.StatusCode = StatusCodes.Status204NoContent;
         }
 
-        private static Task RefuseSizeAsync(HttpContext context, HostedUpload upload)
-            => AnswerAsync(context, HttpStatusCode.BadRequest, $"The body must be exactly the {upload.Size} bytes the upload target was asked for.");
+        // Does not say which size: the address alone would then be enough to make a file that fits.
+        private static Task RefuseSizeAsync(HttpContext context)
+            => AnswerAsync(context, HttpStatusCode.BadRequest, "The body is not the size the upload target was asked for.");
 
         // The secret names its record in whichever database issued it; hosts have few endpoints, and
         // one without a store costs nothing.
@@ -183,7 +264,7 @@ namespace BifrostQL.Server.Transfers
                 try
                 {
                     var (model, connFactory) = await LoadAsync(path);
-                    if (await HostedUpload.FindAsync(model, connFactory, Storage, secret, _time.GetUtcNow(), cancellationToken) is { } upload)
+                    if (await HostedUpload.FindAsync(model, connFactory, _storage, secret, _time.GetUtcNow(), cancellationToken) is { } upload)
                         return upload;
                 }
                 catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
@@ -212,10 +293,18 @@ namespace BifrostQL.Server.Transfers
                 await AnswerAsync(context, HttpStatusCode.NotFound, NotFound);
                 return;
             }
+            using var share = file.Caller is null ? null : _downloaders.TryTake(file.Caller);
+            if (file.Caller is not null && share is null)
+            {
+                await RefuseBusyAsync(context);
+                return;
+            }
             var (model, _) = await LoadAsync(endpoint);
             if (DirectUploads.FindColumn(model, file.Table, file.Column) is not var (table, column)
-                || Storage.GetBucketConfig(table, column, model) is not { } bucket
-                || Storage.ProviderFor(bucket) is not IHostedTransferProvider provider
+                || model.HiddenTables.Contains(table)
+                || !_storage.IsFileStorageColumn(table, column, model)
+                || _storage.GetBucketConfig(table, column, model) is not { } bucket
+                || _storage.ProviderFor(bucket) is not IHostedTransferProvider provider
                 || await provider.StatAsync(bucket, file.FileKey, cancellationToken) is not { } stored)
             {
                 await AnswerAsync(context, HttpStatusCode.NotFound, NotFound);
@@ -223,13 +312,26 @@ namespace BifrostQL.Server.Transfers
             }
 
             var response = context.Response;
+            var pointer = new FileMetadata { FileKey = file.FileKey };
             var (disposition, contentType, inline) = FilePresentation.For(file.ContentType, file.Name, file.Inline);
+            if (inline)
+            {
+                // The type is the uploader's word. As on the row's own route, only bytes that are what
+                // they claim are shown in place.
+                using var head = new MemoryStream();
+                await _storage.CopyRangeToAsync(table, column, model, pointer, head, 0, Math.Min(stored.Size, SniffedBytes), cancellationToken);
+                if (BifrostBlobMiddleware.Sniff(head.ToArray()).Mime != contentType)
+                    (disposition, contentType, inline) = FilePresentation.For(null, file.Name, false);
+            }
             response.ContentType = contentType;
             response.Headers.ContentDisposition = disposition;
             response.Headers.AcceptRanges = "bytes";
-            // A PDF viewer needs its own scripts and styles; nothing else shown here needs any.
-            if (!(inline && contentType == "application/pdf"))
-                response.Headers.ContentSecurityPolicy = "default-src 'none'; sandbox";
+            // Browsers refuse to open their PDF viewer in a sandboxed document, so an inline PDF goes
+            // without one. It is no document of this origin: the bytes start as a PDF, the type is
+            // application/pdf and sniffing is off, and the viewer runs a PDF's scripts in its own origin.
+            response.Headers.ContentSecurityPolicy = inline && contentType == "application/pdf"
+                ? "base-uri 'none'; form-action 'none'"
+                : "default-src 'none'; sandbox";
 
             var (start, length, satisfiable, partial) =
                 BifrostBlobMiddleware.ResolveRange(context.Request.Headers.Range.ToString(), stored.Size);
@@ -247,9 +349,11 @@ namespace BifrostQL.Server.Transfers
             response.ContentLength = length;
             if (HttpMethods.IsHead(context.Request.Method))
                 return;
-            await Storage.CopyRangeToAsync(
-                table, column, model, new FileMetadata { FileKey = file.FileKey }, response.Body, start, length, cancellationToken);
+            await _storage.CopyRangeToAsync(
+                table, column, model, pointer, response.Body, start, length, cancellationToken);
         }
+
+        private const int SniffedBytes = 16;
 
         private static async Task AnswerAsync(HttpContext context, HttpStatusCode status, string message)
         {

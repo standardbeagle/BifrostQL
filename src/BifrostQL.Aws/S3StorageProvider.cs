@@ -202,12 +202,15 @@ public sealed class S3StorageProvider : IPresignedTransferProvider
     /// <summary>
     /// A server-side copy: S3 refuses it when the source's entity tag is no longer the measured one,
     /// so the copy is the object whose size was checked, whatever a still valid upload URL sends
-    /// meanwhile. The metadata is replaced, so no header the uploader set follows it.
+    /// meanwhile. The metadata is replaced, so no header the uploader set follows it. A store that
+    /// reports no entity tag is refused: nothing would hold the copy to the measured object.
     /// </summary>
     public async Task<StoredObject> CopyAsync(
         StorageBucketConfig bucketConfig, string sourceKey, StoredObject source, string destinationKey,
         string contentType, CancellationToken cancellationToken = default)
     {
+        if (string.IsNullOrEmpty(source.ETag))
+            throw new InvalidOperationException("The store reported no entity tag for the upload, so a copy cannot be held to it.");
         using var client = _clientFactory(bucketConfig);
         var response = await client.CopyObjectAsync(new CopyObjectRequest
         {
@@ -215,14 +218,19 @@ public sealed class S3StorageProvider : IPresignedTransferProvider
             SourceKey = NormalizeKey(bucketConfig.GetFullPath(sourceKey)),
             DestinationBucket = bucketConfig.BucketName,
             DestinationKey = NormalizeKey(bucketConfig.GetFullPath(destinationKey)),
-            ETagToMatch = source.ETag is null ? null : $"\"{source.ETag}\"",
+            ETagToMatch = $"\"{source.ETag}\"",
             MetadataDirective = S3MetadataDirective.REPLACE,
             ContentType = contentType,
         }, cancellationToken);
         return new StoredObject(source.Size, response.ETag?.Trim('"') ?? source.ETag);
     }
 
-    public Task<string> CreateUploadUrlAsync(
+    /// <summary>
+    /// The signature covers <c>If-None-Match: *</c>, which has S3, R2 and MinIO refuse (412) to replace
+    /// an object already there. Once the staged object is gone the address works again until it
+    /// expires; what it stores then is a file no row can name.
+    /// </summary>
+    public Task<PresignedUpload> CreateUploadUrlAsync(
         StorageBucketConfig bucketConfig, string fileKey, string contentType, long size, TimeSpan lifetime,
         CancellationToken cancellationToken = default)
     {
@@ -237,7 +245,10 @@ public sealed class S3StorageProvider : IPresignedTransferProvider
             ContentType = contentType,
         };
         request.Headers.ContentLength = size;
-        return Task.FromResult(client.GetPreSignedURL(request));
+        request.Headers["If-None-Match"] = "*";
+        return Task.FromResult(new PresignedUpload(
+            client.GetPreSignedURL(request),
+            new Dictionary<string, string> { ["Content-Type"] = contentType, ["If-None-Match"] = "*" }));
     }
 
     public Task<string> CreateDownloadUrlAsync(

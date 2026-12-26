@@ -17,7 +17,15 @@ namespace BifrostQL.Core.Storage.DirectTransfer
             _fileKey = record.FileKey;
             Size = record.Size;
             ContentType = record.ContentType;
+            Id = record.TokenHash;
+            Owner = record.Owner;
         }
+
+        /// <summary>One value per upload; not a secret.</summary>
+        public string Id { get; }
+
+        /// <summary>Who asked for the upload, which is not proof of who sends it.</summary>
+        public UploadOwner Owner { get; }
 
         public long Size { get; }
         public string ContentType { get; }
@@ -32,8 +40,8 @@ namespace BifrostQL.Core.Storage.DirectTransfer
         {
             if (UploadStore.Of(model, connFactory) is not { } store
                 || await store.FindOpenAsync(UploadToken.HashOfRouteSecret(routeSecret), now, cancellationToken) is not { } record
-                || !DirectUploads.TryLocate(record.FileKey, out var stagingKey, out _) || stagingKey != record.FileKey
                 || DirectUploads.FindColumn(model, record.Table, record.Column) is not var (table, column)
+                || DirectUploads.Locate(table, column, record.FileKey) is not { IsStaged: true }
                 || !UploadStoreConfig.IsDirect(column)
                 || storage.GetBucketConfig(table, column, model) is not { } bucket
                 || storage.ProviderFor(bucket) is not IHostedTransferProvider provider)
@@ -41,8 +49,8 @@ namespace BifrostQL.Core.Storage.DirectTransfer
             return new HostedUpload(provider, bucket, record);
         }
 
-        /// <summary>Stores the bytes; false when they are not exactly <see cref="Size"/> many.</summary>
-        public Task<bool> ReceiveAsync(Stream content, CancellationToken cancellationToken)
+        /// <summary>Stores the bytes when they are exactly <see cref="Size"/> many and none were stored before.</summary>
+        public Task<ReceiveOutcome> ReceiveAsync(Stream content, CancellationToken cancellationToken)
             => _provider.ReceiveAsync(_bucket, _fileKey, content, Size, cancellationToken);
     }
 }

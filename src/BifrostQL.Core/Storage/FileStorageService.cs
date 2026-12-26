@@ -440,7 +440,10 @@ namespace BifrostQL.Core.Storage
             if (expirationMinutes <= 0)
                 throw new Resolvers.BifrostExecutionError(
                     $"expirationMinutes must be a positive number of minutes; got {expirationMinutes}.");
-            return Math.Min(expirationMinutes, bucketConfig.MaxPresignedUrlExpirationMinutes);
+            return Math.Min(Math.Min(expirationMinutes, bucketConfig.MaxPresignedUrlExpirationMinutes), LongestUrlMinutes);
         }
+
+        // Seven days, the most an S3 signature allows; BifrostQL's own addresses keep to it too.
+        private const int LongestUrlMinutes = 7 * 24 * 60;
     }
 }

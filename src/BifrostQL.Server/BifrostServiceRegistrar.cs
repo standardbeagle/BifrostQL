@@ -613,8 +613,8 @@ namespace BifrostQL.Server
         /// <summary>
         /// Registers what a file column's direct transfers need of the host: the addresses of the
         /// routes <see cref="BifrostQL.Server.Transfers.DirectTransferMiddleware"/> serves (sealed
-        /// with Data Protection) and the sweep of uploads nothing used. Both idle, without touching
-        /// the database, on a host whose metadata names no upload store.
+        /// with Data Protection) and the sweep of uploads nothing used. The sweep looks only at
+        /// endpoints this host has loaded and reads nothing for a model that names no upload store.
         /// </summary>
         private static void RegisterDirectTransferServices(IServiceCollection services)
         {

@@ -19,7 +19,11 @@ namespace BifrostQL.Core.Storage.DirectTransfer
     /// token is claimed (with the copy's key) inside that transaction. A crash before the commit
     /// leaves an unused token and a copy no row names; one after it leaves the staged object. Neither
     /// is a row without its file, and <see cref="UploadSweep"/> removes both, found through the
-    /// token's row: every copy sits under the folder <see cref="FinalFolder"/> derives from it.</para>
+    /// token's row: every copy sits in a folder named after the staged object.</para>
+    ///
+    /// <para><b>Expiry</b> is judged when a write begins: one that began in time may finish. Its copy is
+    /// given <see cref="FileStorageService.InsertUploadTimeout"/>, and the sweep, which starts well
+    /// after that, ends the token for good.</para>
     /// </summary>
     internal sealed class DirectUploads
     {
@@ -27,12 +31,13 @@ namespace BifrostQL.Core.Storage.DirectTransfer
         public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(15);
 
         /// <summary>
-        /// The most unused, unexpired uploads one caller may hold. A form's files and a few retries
-        /// fit; a caller that only ever asks is stopped before it fills the store.
+        /// The most unused uploads one caller may hold, expired ones included until the sweep has
+        /// removed their files. A form's files and a few retries fit; a caller that only ever asks is
+        /// stopped before it fills the store.
         /// </summary>
         public const int MaxOpenPerCaller = 100;
 
-        private const string StagingPrefix = "staged/";
+        private const string StagingPrefix = FileMetadata.StagingSegment + "/";
 
         private readonly FileStorageService _storage;
         private readonly TimeProvider _time;
@@ -47,8 +52,8 @@ namespace BifrostQL.Core.Storage.DirectTransfer
         public static DirectUploads For(FileStorageService storage, IServiceProvider? services)
             => new(storage, services?.GetService(typeof(TimeProvider)) as TimeProvider);
 
-        /// <summary>An upload a client may now make.</summary>
-        internal sealed record Target(string Url, string Token, string ContentType, DateTimeOffset ExpiresAt);
+        /// <summary>An upload a client may now make: a <c>PUT</c> of the file with exactly these headers.</summary>
+        internal sealed record Target(string Url, string Token, IReadOnlyDictionary<string, string> Headers, DateTimeOffset ExpiresAt);
 
         /// <summary>
         /// Records a token for one file and answers where its bytes go. The caller has passed the
@@ -64,24 +69,32 @@ namespace BifrostQL.Core.Storage.DirectTransfer
             var now = _time.GetUtcNow();
             var expiresAt = now + Min(Lifetime, TimeSpan.FromMinutes(bucket.MaxPresignedUrlExpirationMinutes));
 
-            if (await store.CountOpenAsync(owner, now, cancellationToken) >= MaxOpenPerCaller)
-                throw FileStorageErrors.UploadLimit(MaxOpenPerCaller);
-
             var token = UploadToken.New();
             var fileKey = StagingPrefix + FinalKeyBase(table, column) + UploadToken.NewObjectName();
-            var url = ProviderOf(bucket) switch
+            var upload = ProviderOf(bucket) switch
             {
                 IPresignedTransferProvider presigned => await presigned.CreateUploadUrlAsync(
                     bucket, fileKey, contentType, size, expiresAt - now, cancellationToken),
-                IHostedTransferProvider when routes is not null => routes.UploadAddress(UploadToken.RouteSecretOf(token)),
+                IHostedTransferProvider when routes is not null => new PresignedUpload(
+                    routes.UploadAddress(UploadToken.RouteSecretOf(token)),
+                    new Dictionary<string, string> { ["Content-Type"] = contentType }),
                 IHostedTransferProvider => throw FileStorageErrors.DirectTransferUnavailable(
                     "This server has no address to send the file to."),
                 _ => throw Unsupported(),
             };
+            var hash = UploadToken.HashOf(token);
             await store.InsertAsync(
-                new UploadRecord(UploadToken.HashOf(token), owner, NameOf(table), column.DbName, fileKey, size, contentType, fileName, Used: false),
+                new UploadRecord(hash, owner, NameOf(table), column.DbName, fileKey, size, contentType, fileName, Used: false),
                 now, expiresAt, cancellationToken);
-            return new Target(url, token, contentType, expiresAt);
+            // Counted after the insert: of any number of requests on any number of hosts, the last one
+            // recorded counts all the others, so no more than the limit are ever answered. Requests that
+            // meet at the limit may all be refused.
+            if (await store.CountUnusedAsync(owner, cancellationToken) > MaxOpenPerCaller)
+            {
+                await store.DeleteAsync(hash, CancellationToken.None);
+                throw FileStorageErrors.UploadLimit(MaxOpenPerCaller);
+            }
+            return new Target(upload.Url, token, upload.Headers, expiresAt);
         }
 
         /// <summary>
@@ -101,7 +114,8 @@ namespace BifrostQL.Core.Storage.DirectTransfer
             if (record is null
                 || record.Owner != owner
                 || !string.Equals(record.Table, NameOf(table), StringComparison.Ordinal)
-                || !string.Equals(record.Column, column.DbName, StringComparison.Ordinal))
+                || !string.Equals(record.Column, column.DbName, StringComparison.Ordinal)
+                || Locate(table, column, record.FileKey) is not { IsStaged: true } located)
                 throw FileStorageErrors.UploadTokenInvalid();
 
             var bucket = _storage.CheckLimits(table, column, model, record.Size, record.ContentType);
@@ -119,35 +133,37 @@ namespace BifrostQL.Core.Storage.DirectTransfer
                 throw FileStorageErrors.UploadIncomplete();
 
             var pointer = _storage.NewTransferPointer(
-                table, column, model, $"{FinalFolder(record.FileKey)}/{UploadToken.NewObjectName()}", stored, record.OriginalName, record.ContentType);
-            return new StagedUpload(store, provider, bucket, record, stored, pointer, Describe(table, column), _time);
+                table, column, model, $"{located.Folder}/{UploadToken.NewObjectName()}", stored, record.OriginalName, record.ContentType);
+            return new StagedUpload(
+                store, provider, bucket, record, stored, pointer, Describe(table, column), _time, _storage.InsertUploadTimeout);
         }
 
-        /// <summary>The folder every copy of the upload staged under <paramref name="stagingKey"/> is made in.</summary>
-        private static string FinalFolder(string stagingKey) => stagingKey[StagingPrefix.Length..];
+        /// <summary>Where the objects of one upload are: the staged one, and the folder of the copies writes made of it.</summary>
+        internal sealed record Location(string StagingKey, string Folder, bool IsStaged);
 
         /// <summary>
-        /// The staging key and the copies' folder of the upload a store row's <c>file_key</c> belongs
-        /// to: the staging key itself while the token is unused, one of the copies after. False for a
-        /// key this class did not make, so nothing is ever deleted by a key that is only near one.
+        /// The objects of the upload whose record for this column holds <paramref name="fileKey"/>: the
+        /// staging key while no write used the token, a copy's after. Null for a key this class did not
+        /// make for the column, so nothing is ever deleted by a key that is only near one. The two forms
+        /// cannot be confused: <see cref="FileMetadata.TableSegment"/> never yields the staging folder.
         /// </summary>
-        internal static bool TryLocate(string fileKey, out string stagingKey, out string folder)
+        internal static Location? Locate(IDbTable table, ColumnDto column, string fileKey)
         {
-            var segments = fileKey.Split('/');
-            var isStaged = segments.Length == 4 && segments[0] + "/" == StagingPrefix && UploadToken.IsObjectName(segments[3]);
-            var isCopy = segments.Length == 4 && !isStaged
-                && UploadToken.IsObjectName(segments[2]) && UploadToken.IsObjectName(segments[3]);
-            var parts = isStaged ? segments[1..] : segments[..Math.Min(3, segments.Length)];
-            folder = string.Join('/', parts);
-            stagingKey = StagingPrefix + folder;
-            return (isStaged || isCopy) && parts.All(p => p.Length > 0 && p != "." && p != "..");
+            var folder = FinalKeyBase(table, column);
+            var isStaged = fileKey.StartsWith(StagingPrefix + folder, StringComparison.Ordinal);
+            if (!isStaged && !fileKey.StartsWith(folder, StringComparison.Ordinal))
+                return null;
+            var names = fileKey[(folder.Length + (isStaged ? StagingPrefix.Length : 0))..].Split('/');
+            return names.Length == (isStaged ? 1 : 2) && names.All(UploadToken.IsObjectName)
+                ? new Location(StagingPrefix + folder + names[0], folder + names[0], isStaged)
+                : null;
         }
 
         /// <summary>
         /// The caller an upload belongs to: the tenant the read and write paths scope by and the user
         /// id. Null without a user id: two such callers could use each other's uploads.
         /// </summary>
-        private static UploadOwner? OwnerOf(IDbModel model, IDictionary<string, object?> userContext)
+        internal static UploadOwner? OwnerOf(IDbModel model, IDictionary<string, object?> userContext)
         {
             var tenant = TenantFilterTransformer.ReadTenantValue(model, userContext) ?? string.Empty;
             var caller = OperationIdExecution.CallerOf(userContext);
@@ -168,7 +184,7 @@ namespace BifrostQL.Core.Storage.DirectTransfer
         private static string Describe(IDbTable table, ColumnDto column) => $"{NameOf(table)}.{column.ColumnName}";
 
         private static string FinalKeyBase(IDbTable table, ColumnDto column)
-            => $"{FileMetadata.SanitizeForPath(table.DbName)}/{FileMetadata.SanitizeForPath(column.ColumnName)}/";
+            => $"{FileMetadata.TableSegment(table.DbName)}/{FileMetadata.SanitizeForPath(column.ColumnName)}/";
 
         private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;
 
@@ -197,11 +213,12 @@ namespace BifrostQL.Core.Storage.DirectTransfer
         private readonly StoredObject _stored;
         private readonly string _description;
         private readonly TimeProvider _time;
+        private readonly TimeSpan _copyTimeout;
         private bool _copyStarted;
 
         internal StagedUpload(
             UploadStore store, IDirectTransferProvider provider, StorageBucketConfig bucket, UploadRecord record,
-            StoredObject stored, FileMetadata pointer, string description, TimeProvider time)
+            StoredObject stored, FileMetadata pointer, string description, TimeProvider time, TimeSpan copyTimeout)
         {
             _store = store;
             _provider = provider;
@@ -211,17 +228,22 @@ namespace BifrostQL.Core.Storage.DirectTransfer
             Pointer = pointer;
             _description = description;
             _time = time;
+            _copyTimeout = copyTimeout;
         }
 
         /// <summary>The value the row is written with: the server's, naming the copy.</summary>
         public FileMetadata Pointer { get; }
 
-        /// <summary>Copies the measured object to <see cref="Pointer"/>'s key. No transaction is open here.</summary>
+        /// <summary>
+        /// Copies the measured object to <see cref="Pointer"/>'s key. No transaction is open here. The
+        /// store is told only a type a browser may be shown: a plain address of the object answers with
+        /// it, and HTML or SVG would run there. The row keeps the type the caller named.
+        /// </summary>
         public async Task CopyAsync(CancellationToken cancellationToken)
         {
             _copyStarted = true;
             var copy = await _provider.CopyAsync(
-                _bucket, _record.FileKey, _stored, Pointer.FileKey, _record.ContentType, cancellationToken);
+                _bucket, _record.FileKey, _stored, Pointer.FileKey, FilePresentation.StoredType(_record.ContentType), cancellationToken);
             if (copy.Size != _record.Size)
                 throw FileStorageErrors.UploadIncomplete();
             Pointer.ETag = copy.ETag;
@@ -229,7 +251,8 @@ namespace BifrostQL.Core.Storage.DirectTransfer
 
         /// <summary>
         /// Uses the token on the write's transaction, so the row and the use commit together or not at
-        /// all. A token another write used first refuses this one before it writes anything.
+        /// all. A token another write used first, or the sweep retired, refuses this one before it writes
+        /// anything. The expiry is not judged again: the write began in time (<see cref="DirectUploads"/>).
         /// </summary>
         public async Task ClaimAsync(DbConnection connection, DbTransaction transaction, CancellationToken cancellationToken)
         {
@@ -256,22 +279,32 @@ namespace BifrostQL.Core.Storage.DirectTransfer
 
         /// <summary>
         /// Runs a write that is only this file's: copies the upload, runs <paramref name="write"/>
-        /// with it as the write's stored content, and leaves the store as the outcome says.
+        /// with it as the write's stored content, and leaves the store as the outcome says. A write
+        /// that answers without committing (another request's recorded result) keeps no copy.
         /// </summary>
         public async Task<T> WriteAsync<T>(Func<IStoredContent, Task<T>> write, CancellationToken cancellationToken)
         {
             var content = new SingleWrite(this);
             try
             {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeout.CancelAfter(_copyTimeout);
                 try
                 {
-                    await CopyAsync(cancellationToken);
+                    await CopyAsync(timeout.Token);
+                }
+                catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+                {
+                    throw FileStorageErrors.StorageFailed($"Copying the upload of a {_description} took longer than {_copyTimeout}", ex);
                 }
                 catch (Exception ex) when (ex is not BifrostExecutionError and not OperationCanceledException)
                 {
                     throw FileStorageErrors.StorageFailed($"Copying the upload of a {_description} to '{Pointer.FileKey}' failed", ex);
                 }
-                return await write(content);
+                var result = await write(content);
+                if (!content.IsCommitted)
+                    await DropCopyAsync();
+                return result;
             }
             catch (Exception ex) when (!content.IsCommitted)
             {

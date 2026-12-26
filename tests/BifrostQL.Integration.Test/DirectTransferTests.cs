@@ -91,7 +91,7 @@ public sealed class DirectTransferTests
 
         var target = await host.TargetAsync(Ann, For(size: bytes.Length));
         target.Method.Should().Be("PUT");
-        target.Headers.Should().Equal(new Dictionary<string, string> { ["Content-Type"] = "application/pdf" });
+        target.Headers.Should().Contain("Content-Type", "application/pdf");
         target.ExpiresAt.Should().Be(host.Clock.GetUtcNow().UtcDateTime.AddMinutes(15));
         (await host.PutAsync(target, bytes)).IsSuccessStatusCode.Should().BeTrue();
         Ok(await host.PostAsync(InsertQuery, Ann, Row(target.Token)));
@@ -278,8 +278,11 @@ public sealed class DirectTransferTests
 
         (await host.PutAsync(target, Content(Declared + difference))).IsSuccessStatusCode.Should().BeFalse();
         if (store == Local)
-            (await host.PutAsync(target, Content(Declared + difference), chunked: true)).StatusCode.Should().Be(
-                HttpStatusCode.BadRequest, "what arrives is counted, not what is declared");
+        {
+            var counted = await host.PutAsync(target, Content(Declared + difference), chunked: true);
+            counted.StatusCode.Should().Be(HttpStatusCode.BadRequest, "what arrives is counted, not what is declared");
+            (await counted.Content.ReadAsStringAsync()).Should().NotContain($"{Declared}", "a stranger with the address could then make a file that fits");
+        }
 
         (await host.Bucket.FilesAsync()).Should().BeEmpty();
         Error(await host.PostAsync(InsertQuery, Ann, Row(target.Token))).Code.Should().Be("FILE_UPLOAD_INCOMPLETE");
@@ -327,6 +330,21 @@ public sealed class DirectTransferTests
         (await host.Bucket.FilesAsync())[key].Should().Equal(Pdf);
     }
 
+    [SkippableTheory]
+    [InlineData(Local)]
+    [InlineData(S3)]
+    public async Task ASentFile_IsNotReplaced_BySendingToItsAddressAgain(string store)
+    {
+        await using var host = await Host.StartAsync(store);
+        var target = await host.SendAsync(Ann, Pdf);
+
+        var second = await host.PutAsync(target, Pdf.Reverse().ToArray());
+
+        second.StatusCode.Should().Be(HttpStatusCode.PreconditionFailed, "whoever finds the address in a log holds all it takes to send there");
+        Ok(await host.PostAsync(InsertQuery, Ann, Row(target.Token)));
+        (await host.Bucket.FilesAsync()).Should().ContainSingle().Which.Value.Should().Equal(Pdf);
+    }
+
     // ---- asking for a target -------------------------------------------------------------------
 
     [SkippableFact]
@@ -358,6 +376,27 @@ public sealed class DirectTransferTests
     }
 
     [SkippableFact]
+    public async Task ACallerWhoMayNotWrite_LearnsNothingFromAsking()
+    {
+        await using var host = await Host.StartAsync(Local);
+        await host.AddDocAsync(Ann, Pdf);
+
+        foreach (var caller in new[] { Reader, new Caller("tess", "clerk", "") })
+        {
+            var answers = new HashSet<(string?, string)>();
+            foreach (var variables in new[]
+                     {
+                         For(), For(id: "1"), For(id: "99"), For(id: "not-a-key"), For(column: "title"), For(column: "nope"),
+                         For(type: "text/html"), For(size: 40 * 1024 * 1024),
+                     })
+                answers.Add(Error(await host.PostAsync(TargetQuery, caller, variables)));
+
+            answers.Should().ContainSingle(caller.User).Which.Item1.Should().Be("ACCESS_DENIED");
+        }
+        (await host.CountAsync("uploads")).Should().Be(1);
+    }
+
+    [SkippableFact]
     public async Task ACaller_HoldsAtMostAHundredUnusedTargets()
     {
         await using var host = await Host.StartAsync(Local);
@@ -367,6 +406,38 @@ public sealed class DirectTransferTests
         Error(await host.PostAsync(TargetQuery, Ann, For())).Code.Should().Be("FILE_UPLOAD_LIMIT");
         await host.TargetAsync(Bob, For());
         host.Clock.Advance(TimeSpan.FromMinutes(15));
+        Error(await host.PostAsync(TargetQuery, Ann, For())).Code.Should().Be(
+            "FILE_UPLOAD_LIMIT", "an expired upload may still hold a file until the sweep removes it");
+        await host.SweepUntilEmptyAsync();
+        await host.TargetAsync(Ann, For());
+    }
+
+    [SkippableTheory]
+    [InlineData("sqlite")]
+    [InlineData("postgres")]
+    [InlineData("sqlserver")]
+    [InlineData("mysql")]
+    public async Task ACallerAskingManyTimesAtOnce_OnTwoHosts_StillHoldsAtMostAHundred(string engine)
+    {
+        await using var host = await Host.StartAsync(Local, engine);
+        await using var second = await host.SecondAsync();
+        for (var i = 0; i < 99; i++)
+            await host.TargetAsync(Ann, For());
+
+        for (var round = 0; round < 5; round++)
+        {
+            var replies = await Task.WhenAll(Enumerable.Range(0, 16).Select(i =>
+                Task.Run(() => (i % 2 == 0 ? host : second).PostAsync(TargetQuery, Ann, For()))));
+
+            foreach (var refused in replies.Where(r => r.RootElement.TryGetProperty("errors", out _)))
+                Error(refused).Code.Should().Be("FILE_UPLOAD_LIMIT");
+            var made = replies.Count(r => !r.RootElement.TryGetProperty("errors", out _));
+            made.Should().BeLessThanOrEqualTo(1);
+            (await host.CountAsync("uploads")).Should().Be(99 + made, "a refused request leaves no record");
+            if (made == 1)
+                return;
+        }
+        // Requests that meet at the limit may all be refused; one alone is not.
         await host.TargetAsync(Ann, For());
     }
 
@@ -415,6 +486,7 @@ public sealed class DirectTransferTests
         }
         (await host.GetAsync(open.Url)).StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await host.PutAsync(open, Pdf)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await host.PutAsync(open, Pdf)).StatusCode.Should().Be(HttpStatusCode.PreconditionFailed);
     }
 
     // ---- the sweep -----------------------------------------------------------------------------
@@ -448,6 +520,68 @@ public sealed class DirectTransferTests
 
         (await host.Bucket.FilesAsync()).Keys.Should().BeEquivalentTo([kept, "docs/file/other"]);
         (await host.CountAsync("docs")).Should().Be(1);
+    }
+
+    [SkippableTheory]
+    [InlineData(Local)]
+    [InlineData(S3)]
+    public async Task ATableNamedLikeTheStagingFolder_KeepsItsFiles(string store)
+    {
+        await using var host = await Host.StartAsync(store);
+        var target = await host.SendAsync(Ann, Pdf, column: "document", table: "staged");
+        Ok(await host.PostAsync("mutation($row: staged_insert_with_files!) { staged(insertWithFiles: $row) }", Ann,
+            new { row = new { document = new { uploadToken = target.Token } } }));
+        async Task<string> NamedAsync() => FileMetadata.FromJson((await host.RowsAsync("SELECT * FROM staged")).Single()["document"]!)!.FileKey;
+
+        await host.SweepUntilEmptyAsync();
+        var inserted = await NamedAsync();
+        (await host.Bucket.FilesAsync()).Keys.Should().Equal(inserted);
+        inserted.Should().NotStartWith("staged/", "a bucket rule may expire everything under it");
+
+        var next = Content(500);
+        target = await host.SendAsync(Ann, next, column: "document", id: "1", table: "staged");
+        Ok(await host.PostAsync(
+            "mutation($token: String!) { _fileUpload(table: \"staged\", column: \"document\", recordId: \"1\", uploadToken: $token) { size } }",
+            Ann, new { token = target.Token }));
+        await host.SweepUntilEmptyAsync();
+        var replaced = await NamedAsync();
+        (await host.Bucket.FilesAsync())[replaced].Should().Equal(next);
+        // The file a replacement leaves behind is not the sweep's to remove.
+        (await host.Bucket.FilesAsync()).Keys.Should().BeEquivalentTo([inserted, replaced]);
+    }
+
+    [SkippableFact]
+    public async Task AStoreWhoseColumnsAreSpelledInAnotherCase_Works()
+    {
+        string[] columns = ["token_hash", "tenant", "caller", "table_name", "column_name", "file_key", "size", "content_type",
+            "original_name", "created_at", "expires_at", "used_at"];
+        await using var host = await Host.StartAsync(Local, "postgres", string.Join("\n", columns.Select(c =>
+            $"ALTER TABLE uploads RENAME COLUMN {c} TO \"{c.ToUpperInvariant()}\";")));
+
+        await host.AddDocAsync(Ann, Pdf);
+        await host.SendAsync(Ann, Pdf);
+        await host.SweepUntilEmptyAsync();
+
+        (await host.Bucket.FilesAsync()).Should().ContainSingle();
+    }
+
+    [SkippableFact]
+    public async Task ATriggerOnTheStore_NeitherLetsATokenBeUsedTwice_NorRefusesItsFirstUse()
+    {
+        // SQL Server adds a trigger's rows to the count a statement reports, and fires the trigger for
+        // an update that matched nothing: that count says 2 for the claim that won and 1 for one that lost.
+        await using var host = await Host.StartAsync(Local, "sqlserver", "CREATE TABLE upload_log (id int IDENTITY PRIMARY KEY, n int);");
+        await host.ExecAsync("CREATE TRIGGER trg_upload_log ON uploads AFTER UPDATE AS INSERT INTO upload_log (n) VALUES (1)");
+        var target = await host.SendAsync(Ann, Pdf);
+        await host.SendAsync(Ann, Pdf);
+
+        var replies = await Task.WhenAll(Enumerable.Range(0, 8).Select(i =>
+            Task.Run(() => host.PostAsync(InsertQuery, Ann, Row(target.Token, $"title {i}")))));
+
+        replies.Count(r => !r.RootElement.TryGetProperty("errors", out _)).Should().Be(1);
+        (await host.CountAsync("docs")).Should().Be(1);
+        await host.SweepUntilEmptyAsync();
+        (await host.Bucket.FilesAsync()).Should().ContainSingle();
     }
 
     [SkippableFact]
@@ -529,6 +663,50 @@ public sealed class DirectTransferTests
     }
 
     [SkippableTheory]
+    [InlineData("text/html", "application/octet-stream")]
+    [InlineData("image/svg+xml", "application/octet-stream")]
+    [InlineData("application/pdf", "application/pdf")]
+    public async Task AStoresPlainAddress_ServesOnlyTypesThatRunNothing_AsThemselves(string type, string served)
+    {
+        await using var host = await Host.StartAsync(S3);
+        var target = await host.SendAsync(Ann, Pdf, column: "any", type: type);
+        await host.AddDocAsync(Ann, Pdf, any: target.Token);
+
+        using var reply = await host.GetAsync(await host.AddressAsync(Ann, "1", null, "any"));
+
+        reply.Content.Headers.ContentType!.ToString().Should().Be(served);
+        FileMetadata.FromJson((await host.RowsAsync("SELECT * FROM docs")).Single()["any"]!)!.ContentType.Should().Be(type);
+    }
+
+    [SkippableFact]
+    public async Task AFileThatIsNotTheTypeItClaims_IsNotShownInPlace()
+    {
+        await using var host = await Host.StartAsync(Local);
+        await host.AddDocAsync(Ann, "<script>alert(1)</script>"u8.ToArray());
+
+        var reply = await host.DownloadAsync(Ann, "1", "INLINE");
+
+        reply.Disposition.Should().StartWith("attachment");
+        reply.ContentType.Should().Be("application/octet-stream");
+    }
+
+    [SkippableTheory]
+    [InlineData("null")]
+    [InlineData("ATTACHMENT")]
+    public async Task ADownloadsExpiry_IsReadFromTheHostsClock(string disposition)
+    {
+        await using var host = await Host.StartAsync(Local);
+        await host.AddDocAsync(Ann, Pdf);
+        host.Clock.Advance(TimeSpan.FromHours(3));
+
+        var file = Ok(await host.PostAsync(
+            $"{{ _fileDownload(table: \"docs\", column: \"file\", recordId: \"1\", expirationMinutes: 7, disposition: {disposition}) {{ expiresAt }} }}", Ann))
+            .GetProperty("_fileDownload");
+
+        file.GetProperty("expiresAt").GetDateTime().ToUniversalTime().Should().Be(host.Clock.GetUtcNow().UtcDateTime.AddMinutes(7));
+    }
+
+    [SkippableTheory]
     [InlineData(Local)]
     [InlineData(S3)]
     public async Task ACallerWhoCannotReadTheRow_GetsNull(string store)
@@ -574,8 +752,8 @@ public sealed class DirectTransferTests
 
     // ---- helpers -------------------------------------------------------------------------------
 
-    private static string DownloadQuery(string id, string disposition, string column)
-        => $"{{ _fileDownload(table: \"docs\", column: \"{column}\", recordId: \"{id}\", disposition: {disposition}) {{ accessUrl }} }}";
+    private static string DownloadQuery(string id, string? disposition, string column)
+        => $"{{ _fileDownload(table: \"docs\", column: \"{column}\", recordId: \"{id}\", disposition: {disposition ?? "null"}) {{ accessUrl }} }}";
 
     private static JsonElement Ok(JsonDocument reply)
     {
@@ -602,12 +780,12 @@ public sealed class DirectTransferTests
         Task PutAsync(string key, byte[] bytes);
     }
 
-    private sealed class LocalBucket : IBucket
+    private sealed class LocalBucket(string provider) : IBucket
     {
         private readonly string _root = Directory.CreateTempSubdirectory("bifrost-direct-").FullName;
         private string Under => Path.Combine(_root, Prefix);
 
-        public string Metadata => $"bucket:{_root};prefix:{Prefix};provider:local";
+        public string Metadata => $"bucket:{_root};prefix:{Prefix};provider:{provider}";
 
         public Task<SortedDictionary<string, byte[]>> FilesAsync()
             => Task.FromResult(new SortedDictionary<string, byte[]>((Directory.Exists(Under) ? Directory.EnumerateFiles(Under, "*", SearchOption.AllDirectories) : [])
@@ -625,6 +803,59 @@ public sealed class DirectTransferTests
             Directory.Delete(_root, recursive: true);
             return ValueTask.CompletedTask;
         }
+    }
+
+    /// <summary>
+    /// The local provider with one measurement held up: what another request does between a write's
+    /// measuring of its upload and its copy happens there, every time.
+    /// </summary>
+    private sealed class HeldProvider : IHostedTransferProvider
+    {
+        private readonly LocalStorageProvider _inner = new();
+        private readonly bool _afterMeasuring;
+        private int _held;
+        private int _copies;
+
+        public int Copies => _copies;
+
+        public string Name { get; } = $"held-{Guid.NewGuid():N}";
+        public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public HeldProvider(bool afterMeasuring)
+        {
+            _afterMeasuring = afterMeasuring;
+            StorageProviderRegistry.Register(Name, () => this);
+        }
+
+        public string ProviderType => Name;
+
+        private async Task<StoredObject?> HoldAsync(Func<Task<StoredObject?>> measure)
+        {
+            if (Interlocked.Exchange(ref _held, 1) != 0)
+                return await measure();
+            var measured = _afterMeasuring ? await measure() : null;
+            Reached.SetResult();
+            await Release.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            return _afterMeasuring ? measured : await measure();
+        }
+
+        public Task<StoredObject?> StatAsync(StorageBucketConfig b, string key, CancellationToken ct = default) => HoldAsync(() => _inner.StatAsync(b, key, ct));
+        public Task<StoredObject> CopyAsync(StorageBucketConfig b, string from, StoredObject source, string to, string type, CancellationToken ct = default)
+        {
+            Interlocked.Increment(ref _copies);
+            return _inner.CopyAsync(b, from, source, to, type, ct);
+        }
+
+        public Task<ReceiveOutcome> ReceiveAsync(StorageBucketConfig b, string key, Stream content, long size, CancellationToken ct = default) => _inner.ReceiveAsync(b, key, content, size, ct);
+        public Task DiscardPartialAsync(StorageBucketConfig b, string key, CancellationToken ct = default) => _inner.DiscardPartialAsync(b, key, ct);
+        public Task<string> UploadAsync(StorageBucketConfig b, string key, byte[] content, string? type = null, CancellationToken ct = default) => _inner.UploadAsync(b, key, content, type, ct);
+        public Task<byte[]> DownloadAsync(StorageBucketConfig b, string key, CancellationToken ct = default) => _inner.DownloadAsync(b, key, ct);
+        public Task<Stream> OpenReadAsync(StorageBucketConfig b, string key, CancellationToken ct = default) => _inner.OpenReadAsync(b, key, ct);
+        public Task DeleteAsync(StorageBucketConfig b, string key, CancellationToken ct = default) => _inner.DeleteAsync(b, key, ct);
+        public Task<bool> ExistsAsync(StorageBucketConfig b, string key, CancellationToken ct = default) => _inner.ExistsAsync(b, key, ct);
+        public Task<string> GetPresignedUrlAsync(StorageBucketConfig b, string key, int minutes = 15, bool forUpload = false) => _inner.GetPresignedUrlAsync(b, key, minutes, forUpload);
+        public Task<IReadOnlyList<FileFolderEntry>> ListFolderAsync(StorageBucketConfig b, string key, bool recursive = false, CancellationToken ct = default) => _inner.ListFolderAsync(b, key, recursive, ct);
     }
 
     private sealed class MinioBucket : IBucket
@@ -719,7 +950,8 @@ public sealed class DirectTransferTests
             Bucket = bucket;
         }
 
-        public static async Task<Host> StartAsync(string store, string engine = "sqlite")
+        /// <summary><paramref name="alter"/> changes the tables before the server reads them.</summary>
+        public static async Task<Host> StartAsync(string store, string engine = "sqlite", string? alter = null)
         {
             DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
             DbConnFactoryResolver.Register(BifrostDbProvider.PostgreSql, cs => new PostgresDbConnFactory(cs));
@@ -735,11 +967,13 @@ public sealed class DirectTransferTests
             }
             else
                 path = Path.Combine(Path.GetTempPath(), $"bifrost-direct-{Guid.NewGuid():N}.db");
-            IBucket bucket = store == S3 ? await MinioBucket.CreateAsync() : new LocalBucket();
+            IBucket bucket = store == S3 ? await MinioBucket.CreateAsync() : new LocalBucket(store);
             var host = new Host(engine, database?.ConnectionString ?? $"Data Source={path}", database, path, bucket);
             if (engine == "sqlite")
                 await host.ExecAsync("PRAGMA journal_mode = WAL;");
             await host.ExecAsync(Ddl(engine));
+            if (alter is not null)
+                await host.ExecAsync(alter);
             await host.StartServerAsync();
             return host;
         }
@@ -775,6 +1009,13 @@ public sealed class DirectTransferTests
                 CREATE TABLE other_docs (id {key}, {file} {text} NULL);
                 CREATE TABLE inline_docs (id {key}, {file} {text} NULL);
                 CREATE TABLE locked_docs (id {key}, {file} {text} NULL);
+                CREATE TABLE recorded_docs (id {key}, title varchar(40) NULL, {file} {text} NULL);
+                CREATE TABLE staged (id {key}, document {text} NULL);
+                CREATE TABLE operation_ids (
+                    tenant varchar(100) NOT NULL, caller varchar(100) NOT NULL, operation_id varchar(200) NOT NULL,
+                    field_name varchar(128) NOT NULL, table_name varchar(200) NOT NULL, action varchar(40) NOT NULL,
+                    target_key varchar(400) NOT NULL, input_hash varchar(64) NOT NULL, result {text} NULL, created_at {time} NOT NULL,
+                    PRIMARY KEY (tenant, caller, operation_id, field_name));
                 CREATE TABLE uploads (
                     token_hash char(64) PRIMARY KEY, tenant varchar(100) NOT NULL, caller varchar(100) NOT NULL,
                     table_name varchar(200) NOT NULL, column_name varchar(200) NOT NULL, file_key varchar(400) NOT NULL,
@@ -797,9 +1038,13 @@ public sealed class DirectTransferTests
             const string direct = "type:document;maxSize:31457280;upload:direct";
             string[] metadata =
             [
-                $":root {{ storage: `{Bucket.Metadata};maxsize:31457280`; file-upload-store: {schema}.uploads }}",
+                $":root {{ storage: `{Bucket.Metadata};maxsize:31457280`; file-upload-store: {schema}.uploads; operation-id-store: {schema}.operation_ids }}",
                 $"{schema}.uploads {{ visibility: hidden }}",
-                $"{schema}.docs {{ tenant-filter: account_id; policy-actions: read, create[clerk], update[clerk] }}",
+                $"{schema}.operation_ids {{ visibility: hidden }}",
+                $"{schema}.docs {{ tenant-filter: account_id; policy-actions: read, create[clerk], update[clerk]; operation-id: optional }}",
+                $"{schema}.recorded_docs {{ operation-id: required }}",
+                $"{schema}.recorded_docs.file {{ file: `{direct}` }}",
+                $"{schema}.staged.document {{ file: `{direct}` }}",
                 $"{schema}.docs.file {{ file: `{direct};accept:application/pdf` }}",
                 $"{schema}.docs.cover {{ file: `{direct};accept:application/pdf` }}",
                 $"{schema}.docs.any {{ file: `{direct}` }}",
@@ -830,12 +1075,16 @@ public sealed class DirectTransferTests
                     app.Use((context, next) =>
                     {
                         if (context.Request.Headers.TryGetValue("X-Test-User", out var user))
-                            context.User = new ClaimsPrincipal(new ClaimsIdentity(
-                            [
-                                new Claim(ClaimTypes.NameIdentifier, user.ToString()),
-                                new Claim(ClaimTypes.Role, context.Request.Headers["X-Test-Role"].ToString()),
-                                new Claim(LocalAuthClaims.Tenant, context.Request.Headers["X-Test-Tenant"].ToString()),
-                            ], "test"));
+                        {
+                            var claims = new List<Claim>
+                            {
+                                new(ClaimTypes.NameIdentifier, user.ToString()),
+                                new(ClaimTypes.Role, context.Request.Headers["X-Test-Role"].ToString()),
+                            };
+                            if (context.Request.Headers.TryGetValue("X-Test-Tenant", out var tenant))
+                                claims.Add(new Claim(LocalAuthClaims.Tenant, tenant.ToString()));
+                            context.User = new ClaimsPrincipal(new ClaimsIdentity(claims, "test"));
+                        }
                         return next(context);
                     });
                     app.UseBifrostQL();
@@ -846,7 +1095,7 @@ public sealed class DirectTransferTests
                 string.Join(Environment.NewLine, Logs.Lines));
         }
 
-        public async Task<JsonDocument> PostAsync(string query, Caller? caller, object? variables = null)
+        public async Task<JsonDocument> PostAsync(string query, Caller? caller, object? variables = null, string? operationId = null)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, "/graphql")
             {
@@ -856,8 +1105,11 @@ public sealed class DirectTransferTests
             {
                 request.Headers.Add("X-Test-User", caller.User);
                 request.Headers.Add("X-Test-Role", caller.Role);
-                request.Headers.Add("X-Test-Tenant", caller.Tenant);
+                if (caller.Tenant.Length > 0)
+                    request.Headers.Add("X-Test-Tenant", caller.Tenant);
             }
+            if (operationId is not null)
+                request.Headers.Add("Idempotency-Key", operationId);
             using var response = await Client.SendAsync(request);
             return JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         }
@@ -878,14 +1130,17 @@ public sealed class DirectTransferTests
                 Content = chunked ? new StreamContent(new Unsized(bytes)) : new ByteArrayContent(bytes),
             };
             request.Content.Headers.ContentType = new MediaTypeHeaderValue(contentType ?? target.Headers["Content-Type"]);
+            foreach (var (header, value) in target.Headers.Where(h => h.Key != "Content-Type"))
+                request.Headers.TryAddWithoutValidation(header, value).Should().BeTrue();
             return await (target.Url.StartsWith("http", StringComparison.Ordinal) ? Direct : Client).SendAsync(request);
         }
 
         /// <summary>Asks for a target and sends it the bytes.</summary>
         public async Task<Target> SendAsync(
-            Caller caller, byte[] bytes, string? name = "brief.pdf", string column = "file", string type = "application/pdf", string? id = null)
+            Caller caller, byte[] bytes, string? name = "brief.pdf", string column = "file", string type = "application/pdf", string? id = null,
+            string table = "docs")
         {
-            var target = await TargetAsync(caller, For(column: column, name: name, type: type, size: bytes.Length, id: id));
+            var target = await TargetAsync(caller, For(table: table, column: column, name: name, type: type, size: bytes.Length, id: id));
             var reply = await PutAsync(target, bytes);
             reply.IsSuccessStatusCode.Should().BeTrue($"{reply.StatusCode}: {await reply.Content.ReadAsStringAsync()}");
             return target;
@@ -903,7 +1158,7 @@ public sealed class DirectTransferTests
         public Task<HttpResponseMessage> GetAsync(string url)
             => (url.StartsWith("http", StringComparison.Ordinal) ? Direct : Client).GetAsync(url);
 
-        public async Task<string> AddressAsync(Caller caller, string id, string disposition, string column = "file")
+        public async Task<string> AddressAsync(Caller caller, string id, string? disposition, string column = "file")
             => Ok(await PostAsync(DownloadQuery(id, disposition, column), caller)).GetProperty("_fileDownload").GetProperty("accessUrl").GetString()!;
 
         /// <summary>Opens the row's download address as a browser with no session does.</summary>

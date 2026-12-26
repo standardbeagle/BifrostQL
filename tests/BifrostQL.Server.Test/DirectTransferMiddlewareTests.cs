@@ -37,7 +37,7 @@ namespace BifrostQL.Server.Test
                 "main.docs.file { file: `type:document;upload:direct` }",
             }, new[]
             {
-                "CREATE TABLE docs (id INTEGER PRIMARY KEY, file TEXT)",
+                "CREATE TABLE docs (id INTEGER PRIMARY KEY, file TEXT, title TEXT)",
                 """
                 CREATE TABLE uploads (
                     token_hash TEXT PRIMARY KEY, tenant TEXT NOT NULL, caller TEXT NOT NULL, table_name TEXT NOT NULL,
@@ -60,13 +60,13 @@ namespace BifrostQL.Server.Test
 
         private PathCache<Inputs> Endpoints => _harness.Services.GetRequiredService<PathCache<Inputs>>();
 
-        private async Task<string> OpenUploadAsync()
+        private async Task<string> OpenUploadAsync(string caller = "ann")
         {
             var inputs = await Endpoints.GetValueAsync("/graphql");
             var store = UploadStore.Of((IDbModel)inputs["model"]!, (IDbConnFactory)inputs["connFactory"]!)!;
             var secret = UploadToken.RouteSecretOf(UploadToken.New());
             await store.InsertAsync(new UploadRecord(
-                UploadToken.HashOfRouteSecret(secret), new UploadOwner("", "ann"), "main.docs", "file",
+                UploadToken.HashOfRouteSecret(secret), new UploadOwner("", caller), "main.docs", "file",
                 $"staged/docs/file/{UploadToken.NewObjectName()}", Size, "image/png", null, Used: false),
                 _clock.GetUtcNow(), _clock.GetUtcNow().AddMinutes(15), default);
             return "/_upload/" + secret;
@@ -96,6 +96,8 @@ namespace BifrostQL.Server.Test
             return context.Response;
         }
 
+        private DateTimeOffset In5Minutes => _clock.GetUtcNow().AddMinutes(5);
+
         private string[] Files() => Directory.GetFiles(_bucket, "*", SearchOption.AllDirectories);
 
         [Fact]
@@ -121,6 +123,8 @@ namespace BifrostQL.Server.Test
             await Middleware().InvokeAsync(context);
 
             context.Response.StatusCode.Should().Be(400);
+            context.Response.Body.Position = 0;
+            new StreamReader(context.Response.Body).ReadToEnd().Should().NotContain($"{Size}");
             body.BytesRead.Should().BeLessThanOrEqualTo(Size + 64 * 1024);
             Files().Should().BeEmpty();
         }
@@ -160,6 +164,116 @@ namespace BifrostQL.Server.Test
         }
 
         [Fact]
+        public async Task One_address_takes_one_request_at_a_time_and_one_file()
+        {
+            var middleware = Middleware();
+            var address = await OpenUploadAsync();
+            var slow = new Gate(new byte[Size]);
+            var first = Put(address, slow);
+            var running = middleware.InvokeAsync(first);
+            await slow.Reading;
+
+            var second = Put(address, new CountingStream(new Endless()));
+            await middleware.InvokeAsync(second);
+            second.Response.StatusCode.Should().Be(409);
+            ((CountingStream)second.Request.Body).BytesRead.Should().Be(0);
+
+            slow.Open();
+            await running;
+            first.Response.StatusCode.Should().Be(204);
+            var third = Put(address, new MemoryStream(Enumerable.Repeat((byte)7, Size).ToArray()));
+            await middleware.InvokeAsync(third);
+            third.Response.StatusCode.Should().Be(412);
+            File.ReadAllBytes(Files().Should().ContainSingle().Subject).Should().Equal(new byte[Size]);
+        }
+
+        [Fact]
+        public async Task Slow_uploads_of_one_caller_leave_room_for_another()
+        {
+            var middleware = Middleware(DirectTransferLimits.Default with { MaxUploads = 3, MaxUploadsPerCaller = 1 });
+            var slow = new Gate(new byte[Size]);
+            var running = middleware.InvokeAsync(Put(await OpenUploadAsync(), slow));
+            await slow.Reading;
+
+            var anns = Put(await OpenUploadAsync(), new MemoryStream(new byte[Size]));
+            await middleware.InvokeAsync(anns);
+            anns.Response.StatusCode.Should().Be(503);
+            anns.Response.Headers.RetryAfter.ToString().Should().Be("5");
+            var bobs = Put(await OpenUploadAsync("bob"), new MemoryStream(new byte[Size]));
+            await middleware.InvokeAsync(bobs);
+            bobs.Response.StatusCode.Should().Be(204);
+
+            slow.Open();
+            await running;
+            var retried = Put(await OpenUploadAsync(), new MemoryStream(new byte[Size]));
+            await middleware.InvokeAsync(retried);
+            retried.Response.StatusCode.Should().Be(204);
+        }
+
+        [Fact]
+        public async Task Slow_downloads_of_one_caller_leave_room_for_another()
+        {
+            var middleware = Middleware(DirectTransferLimits.Default with { MaxDownloadsPerCaller = 1 });
+            var file = await StoreAsync("image/png");
+            var slow = new GatedWriter();
+            var running = middleware.InvokeAsync(Get(file with { Caller = "ann" }, slow));
+            await slow.Writing;
+
+            var anns = Get(file with { Caller = "ann" }, new MemoryStream());
+            await middleware.InvokeAsync(anns);
+            anns.Response.StatusCode.Should().Be(503);
+            foreach (var caller in new[] { "bob", null })
+            {
+                var other = Get(file with { Caller = caller }, new MemoryStream());
+                await middleware.InvokeAsync(other);
+                other.Response.StatusCode.Should().Be(200);
+            }
+
+            slow.Open();
+            await running;
+            var again = Get(file with { Caller = "ann" }, new MemoryStream());
+            await middleware.InvokeAsync(again);
+            again.Response.StatusCode.Should().Be(200);
+
+            HttpContext Get(SharedFile what, Stream answer)
+            {
+                var context = new DefaultHttpContext();
+                var address = Routes().DownloadAddress(what, In5Minutes);
+                context.Request.Method = "GET";
+                context.Request.Path = "/_blob";
+                context.Request.QueryString = new QueryString(address[address.IndexOf('?')..]);
+                context.Response.Body = answer;
+                return context;
+            }
+        }
+
+        [Fact]
+        public async Task Options_names_the_methods_and_says_nothing_of_the_address()
+        {
+            foreach (var path in new[] { await OpenUploadAsync(), "/_upload/unknown" })
+            {
+                var context = Put(path, new MemoryStream());
+                context.Request.Method = "OPTIONS";
+
+                await Middleware().InvokeAsync(context);
+
+                context.Response.StatusCode.Should().Be(204);
+                context.Response.Headers.Allow.ToString().Should().Be("PUT, OPTIONS");
+            }
+        }
+
+        [Theory]
+        [InlineData("main.docs", "title")]
+        [InlineData("main.uploads", "file_key")]
+        [InlineData("main.gone", "file")]
+        public async Task A_sealed_address_serves_only_a_file_column_of_a_visible_table(string table, string column)
+        {
+            var file = await StoreAsync("image/png") with { Table = table, Column = column };
+
+            (await GetAsync(Routes().DownloadAddress(file, In5Minutes))).StatusCode.Should().Be(404);
+        }
+
+        [Fact]
         public async Task An_upload_that_never_ends_is_ended_at_the_deadline_and_leaves_nothing()
         {
             var middleware = Middleware(DirectTransferLimits.Default with { MaxUploads = 1 });
@@ -184,24 +298,28 @@ namespace BifrostQL.Server.Test
         {
             var file = await StoreAsync("image/png");
 
-            (await GetAsync(Routes(new EphemeralDataProtectionProvider()).DownloadAddress(file, TimeSpan.FromMinutes(5))))
+            (await GetAsync(Routes(new EphemeralDataProtectionProvider()).DownloadAddress(file, In5Minutes)))
                 .StatusCode.Should().Be(404);
-            (await GetAsync(Routes().DownloadAddress(file, TimeSpan.FromMinutes(5)))).StatusCode.Should().Be(200);
+            (await GetAsync(Routes().DownloadAddress(file, In5Minutes))).StatusCode.Should().Be(200);
         }
 
         [Theory]
-        [InlineData("text/html", true, "application/octet-stream", "attachment", true)]
-        [InlineData("image/svg+xml", true, "application/octet-stream", "attachment", true)]
-        [InlineData("application/xhtml+xml", false, "application/octet-stream", "attachment", true)]
-        [InlineData("image/png", true, "image/png", "inline", true)]
-        [InlineData("image/png", false, "image/png", "attachment", true)]
-        // A PDF viewer needs its own scripts; the browser runs them in the viewer, not in this origin.
-        [InlineData("application/pdf", true, "application/pdf", "inline", false)]
-        public async Task What_is_served_can_run_nothing_here(string stored, bool inline, string type, string disposition, bool sandboxed)
+        [InlineData("text/html", true, "application/octet-stream", "attachment", Sandboxed)]
+        [InlineData("image/svg+xml", true, "application/octet-stream", "attachment", Sandboxed)]
+        [InlineData("application/xhtml+xml", false, "application/octet-stream", "attachment", Sandboxed)]
+        [InlineData("image/png", true, "image/png", "inline", Sandboxed)]
+        [InlineData("image/png", false, "image/png", "attachment", Sandboxed)]
+        // A browser opens no PDF viewer in a sandbox; the viewer runs a PDF's scripts outside this origin.
+        [InlineData("application/pdf", true, "application/pdf", "inline", "base-uri 'none'; form-action 'none'")]
+        // Bytes that are not the type they claim.
+        [InlineData("image/png", true, "application/octet-stream", "attachment", Sandboxed, "<script>")]
+        [InlineData("application/pdf", true, "application/octet-stream", "attachment", Sandboxed, "<script>")]
+        public async Task What_is_served_can_run_nothing_here(
+            string stored, bool inline, string type, string disposition, string policy, string? starts = null)
         {
-            var file = await StoreAsync(stored) with { Inline = inline };
+            var file = await StoreAsync(stored, starts) with { Inline = inline };
 
-            var response = await GetAsync(Routes().DownloadAddress(file, TimeSpan.FromMinutes(5)));
+            var response = await GetAsync(Routes().DownloadAddress(file, In5Minutes));
 
             response.StatusCode.Should().Be(200);
             response.ContentType.Should().Be(type);
@@ -209,22 +327,26 @@ namespace BifrostQL.Server.Test
             response.Headers.XContentTypeOptions.ToString().Should().Be("nosniff");
             response.Headers.CacheControl.ToString().Should().Be("private, no-store");
             response.Headers["Referrer-Policy"].ToString().Should().Be("no-referrer");
-            response.Headers.ContentSecurityPolicy.ToString().Should().Be(sandboxed ? "default-src 'none'; sandbox" : "");
+            response.Headers.ContentSecurityPolicy.ToString().Should().Be(policy);
         }
 
         [Fact]
         public async Task A_range_past_the_end_is_refused_with_the_size()
         {
-            var response = await GetAsync(Routes().DownloadAddress(await StoreAsync("image/png"), TimeSpan.FromMinutes(5)), $"bytes={Size}-");
+            var response = await GetAsync(Routes().DownloadAddress(await StoreAsync("image/png"), In5Minutes), $"bytes={Size}-");
 
             response.StatusCode.Should().Be(416);
             response.Headers.ContentRange.ToString().Should().Be($"bytes */{Size}");
         }
 
-        private async Task<SharedFile> StoreAsync(string type)
+        private const string Sandboxed = "default-src 'none'; sandbox";
+
+        private async Task<SharedFile> StoreAsync(string type, string? starts = null)
         {
             Directory.CreateDirectory(Path.Combine(_bucket, "docs"));
-            await File.WriteAllBytesAsync(Path.Combine(_bucket, "docs", "1"), new byte[Size]);
+            var bytes = new byte[Size];
+            System.Text.Encoding.Latin1.GetBytes(starts ?? (type == "application/pdf" ? "%PDF-1.7" : "\u0089PNG")).CopyTo(bytes, 0);
+            await File.WriteAllBytesAsync(Path.Combine(_bucket, "docs", "1"), bytes);
             return new SharedFile("/graphql", "main.docs", "file", "docs/1", "name", type, Inline: true);
         }
 
@@ -234,6 +356,23 @@ namespace BifrostQL.Server.Test
             {
                 buffer.Span.Clear();
                 return ValueTask.FromResult(buffer.Length);
+            }
+        }
+
+        /// <summary>An answer whose reader takes nothing until <see cref="Open"/> is called.</summary>
+        private sealed class GatedWriter : MemoryStream
+        {
+            private readonly TaskCompletionSource _writing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            private readonly TaskCompletionSource _open = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public Task Writing => _writing.Task;
+            public void Open() => _open.SetResult();
+
+            public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                _writing.TrySetResult();
+                await _open.Task.WaitAsync(cancellationToken);
+                Write(buffer.Span);
             }
         }
 

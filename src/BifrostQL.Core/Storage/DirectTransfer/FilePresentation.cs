@@ -13,6 +13,10 @@ namespace BifrostQL.Core.Storage.DirectTransfer
             "image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf",
         };
 
+        /// <summary>The type to store a file under: its own when a browser may show it, opaque bytes otherwise.</summary>
+        public static string StoredType(string contentType)
+            => InlineTypes.Contains(contentType) ? contentType.ToLowerInvariant() : Opaque;
+
         /// <summary>
         /// The <c>Content-Disposition</c> and <c>Content-Type</c> to serve a file with.
         /// <paramref name="inline"/> is honoured only for a type in the safe list; a type outside it is

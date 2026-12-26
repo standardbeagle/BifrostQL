@@ -387,21 +387,64 @@ public class LocalStorageProviderTests : IDisposable
     [InlineData(0)]
     public async Task ReceiveAsync_StoresNothing_WhenTheContentIsAnotherSize(int length)
     {
-        Assert.False(await _provider.ReceiveAsync(TransferConfig, "staged/x", new MemoryStream(new byte[length]), 10));
+        Assert.Equal(ReceiveOutcome.WrongSize, await _provider.ReceiveAsync(TransferConfig, "staged/x", new MemoryStream(new byte[length]), 10));
 
         Assert.Empty(Directory.GetFiles(_tempDir, "*", SearchOption.AllDirectories));
     }
 
     [Fact]
-    public async Task ReceiveAsync_ThatFails_LeavesTheEarlierObjectWhole()
+    public async Task ReceiveAsync_NeverReplacesAFinishedFile()
     {
         var config = TransferConfig;
-        Assert.True(await _provider.ReceiveAsync(config, "staged/x", new MemoryStream(new byte[] { 1, 2, 3 }), 3));
+        // The second starts while the key is still free and finishes after the first.
+        var slow = new SlowStream(new byte[] { 9, 9, 9 });
+        var second = _provider.ReceiveAsync(config, "staged/x", slow, 3);
+        await slow.Reading;
+        Assert.Equal(ReceiveOutcome.Stored, await _provider.ReceiveAsync(config, "staged/x", new MemoryStream(new byte[] { 1, 2, 3 }), 3));
+        slow.Open();
 
-        Assert.False(await _provider.ReceiveAsync(config, "staged/x", new MemoryStream(new byte[] { 9, 9, 9, 9 }), 3));
+        Assert.Equal(ReceiveOutcome.AlreadyStored, await second);
+        Assert.Equal(ReceiveOutcome.AlreadyStored, await _provider.ReceiveAsync(config, "staged/x", new MemoryStream(new byte[] { 8, 8, 8 }), 3));
 
         Assert.Equal(new byte[] { 1, 2, 3 }, await _provider.DownloadAsync(config, "staged/x"));
         Assert.Single(Directory.GetFiles(_tempDir, "*", SearchOption.AllDirectories));
+    }
+
+    private sealed class SlowStream(byte[] bytes) : MemoryStream(bytes)
+    {
+        private readonly TaskCompletionSource _reading = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _open = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Reading => _reading.Task;
+        public void Open() => _open.SetResult();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            _reading.TrySetResult();
+            await _open.Task;
+            return Read(buffer.Span);
+        }
+    }
+
+    [Fact]
+    public async Task ListFolderAsync_ListsALinkedFolder_ButNeverEntersIt()
+    {
+        var outside = Directory.CreateTempSubdirectory("bifrost-outside-").FullName;
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(outside, "secret"), "");
+            var folder = Directory.CreateDirectory(Path.Combine(_tempDir, "docs", "deep")).FullName;
+            await File.WriteAllTextAsync(Path.Combine(folder, "x"), "");
+            Directory.CreateSymbolicLink(Path.Combine(_tempDir, "docs", "link"), outside);
+
+            var keys = (await _provider.ListFolderAsync(TransferConfig, "docs", recursive: true)).Select(e => e.Key);
+
+            Assert.Equal(new[] { "docs/deep", "docs/link", "docs/deep/x" }, keys);
+        }
+        finally
+        {
+            Directory.Delete(outside, recursive: true);
+        }
     }
 
     [Fact]

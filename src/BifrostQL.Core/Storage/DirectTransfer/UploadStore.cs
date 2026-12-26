@@ -37,22 +37,27 @@ namespace BifrostQL.Core.Storage.DirectTransfer
         private ISqlDialect Dialect => _connFactory.Dialect;
         private string TableRef => Dialect.TableReference(_table.TableSchema, _table.DbName);
 
+        // The contract names a column without regard to case; a case-sensitive database wants its own spelling.
+        private string NameOf(string column) => _table.ColumnLookup[column].DbName;
+        private string Quoted(string column) => Dialect.EscapeIdentifier(NameOf(column));
+
+        private Dictionary<string, object?> Row(params (string Column, object? Value)[] values)
+            => values.ToDictionary(v => NameOf(v.Column), v => v.Value, StringComparer.OrdinalIgnoreCase);
+
         public Task InsertAsync(UploadRecord record, DateTimeOffset now, DateTimeOffset expiresAt, CancellationToken cancellationToken)
         {
-            var row = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
-            {
-                [Col.TokenHash] = record.TokenHash,
-                [Col.Tenant] = record.Owner.Tenant,
-                [Col.Caller] = record.Owner.Caller,
-                [Col.Table] = record.Table,
-                [Col.Column] = record.Column,
-                [Col.FileKey] = record.FileKey,
-                [Col.Size] = record.Size,
-                [Col.ContentType] = record.ContentType,
-                [Col.OriginalName] = record.OriginalName,
-                [Col.CreatedAt] = now.UtcDateTime,
-                [Col.ExpiresAt] = expiresAt.UtcDateTime,
-            };
+            var row = Row(
+                (Col.TokenHash, record.TokenHash),
+                (Col.Tenant, record.Owner.Tenant),
+                (Col.Caller, record.Owner.Caller),
+                (Col.Table, record.Table),
+                (Col.Column, record.Column),
+                (Col.FileKey, record.FileKey),
+                (Col.Size, record.Size),
+                (Col.ContentType, record.ContentType),
+                (Col.OriginalName, record.OriginalName),
+                (Col.CreatedAt, now.UtcDateTime),
+                (Col.ExpiresAt, expiresAt.UtcDateTime));
             return ExecuteAsync(MutationCommandExecutor.BuildInsertInto(Dialect, _table, TableRef, row.Keys) + ";", row, cancellationToken);
         }
 
@@ -68,11 +73,10 @@ namespace BifrostQL.Core.Storage.DirectTransfer
             return rows.Count == 1 ? rows[0] : null;
         }
 
-        /// <summary>How many unused, unexpired uploads <paramref name="owner"/> holds.</summary>
-        public async Task<long> CountOpenAsync(UploadOwner owner, DateTimeOffset now, CancellationToken cancellationToken)
+        /// <summary>How many unused uploads <paramref name="owner"/> holds, expired ones the sweep has not reached included.</summary>
+        public async Task<long> CountUnusedAsync(UploadOwner owner, CancellationToken cancellationToken)
         {
-            var open = new Predicate(this).Where(Col.Tenant, "=", owner.Tenant).Where(Col.Caller, "=", owner.Caller)
-                .Unused().Where(Col.ExpiresAt, ">", now.UtcDateTime);
+            var open = new Predicate(this).Where(Col.Tenant, "=", owner.Tenant).Where(Col.Caller, "=", owner.Caller).Unused();
             await using var connection = _connFactory.GetConnection();
             await connection.OpenAsync(cancellationToken);
             await using var command = connection.CreateCommand();
@@ -84,32 +88,42 @@ namespace BifrostQL.Core.Storage.DirectTransfer
         /// <summary>
         /// Marks the token used, on the write's own transaction, and records the object the write's
         /// row names. True for exactly one transaction that commits: the second one's update waits on
-        /// the first's row lock, then finds <c>used_at</c> set and changes nothing.
+        /// the first's row lock, then finds <c>used_at</c> set and changes nothing. Read back rather than
+        /// counted: SQL Server reports no count under <c>NOCOUNT</c> and a trigger's own on top of the
+        /// update's, while only this write knows <paramref name="finalKey"/>.
         /// </summary>
         public async Task<bool> ClaimAsync(
             DbConnection connection, DbTransaction transaction, string tokenHash, string finalKey, DateTimeOffset now,
             CancellationToken cancellationToken)
         {
-            var data = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
-            {
-                [Col.TokenHash] = tokenHash,
-                [Col.UsedAt] = now.UtcDateTime,
-                [Col.FileKey] = finalKey,
-            };
-            return await MutationCommandExecutor.ExecuteNonQuery(
-                connection, transaction, ClaimSql(Col.UsedAt, Col.FileKey), data, cancellationToken: cancellationToken) == 1;
+            var data = Row((Col.TokenHash, tokenHash), (Col.UsedAt, now.UtcDateTime), (Col.FileKey, finalKey));
+            await MutationCommandExecutor.ExecuteNonQuery(
+                connection, transaction, ClaimSql(Col.UsedAt, Col.FileKey), data, cancellationToken: cancellationToken);
+            return await FindAsync(connection, transaction, tokenHash, cancellationToken) is { } claimed && claimed.FileKey == finalKey;
         }
 
         /// <summary>
         /// Marks an unused token used so no write can: the sweep's claim. The row keeps its staging key,
-        /// which is how a sweep that finds it later (this one died) knows no row names its file.
+        /// which is how a sweep that finds it later (this one died) knows no row names its file. False when
+        /// a write used the token first. True for two sweeps at once, which then remove the same files.
         /// </summary>
-        public async Task<bool> RetireAsync(string tokenHash, DateTimeOffset now, CancellationToken cancellationToken)
-            => await ExecuteAsync(ClaimSql(Col.UsedAt), new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
-            {
-                [Col.TokenHash] = tokenHash,
-                [Col.UsedAt] = now.UtcDateTime,
-            }, cancellationToken) == 1;
+        public async Task<bool> RetireAsync(string tokenHash, string stagingKey, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            await using var connection = _connFactory.GetConnection();
+            await connection.OpenAsync(cancellationToken);
+            await MutationCommandExecutor.ExecuteNonQuery(
+                connection, null, ClaimSql(Col.UsedAt), Row((Col.TokenHash, tokenHash), (Col.UsedAt, now.UtcDateTime)),
+                cancellationToken: cancellationToken);
+            return await FindAsync(connection, null, tokenHash, cancellationToken) is { Used: true } retired && retired.FileKey == stagingKey;
+        }
+
+        private async Task<UploadRecord?> FindAsync(
+            DbConnection connection, DbTransaction? transaction, string tokenHash, CancellationToken cancellationToken)
+        {
+            var rows = await ReadAsync(
+                connection, transaction, new Predicate(this).Where(Col.TokenHash, "=", tokenHash), limit: 1, cancellationToken);
+            return rows.Count == 1 ? rows[0] : null;
+        }
 
         /// <summary>
         /// The records that expired before <paramref name="cutoff"/>, used or not, in token-hash order
@@ -125,15 +139,17 @@ namespace BifrostQL.Core.Storage.DirectTransfer
         /// <summary>Deletes a record that is used (or retired); an unused one is left alone.</summary>
         public Task DeleteUsedAsync(string tokenHash, CancellationToken cancellationToken)
             => ExecuteAsync(
-                $"DELETE FROM {TableRef} WHERE {KeyPredicate} AND {Dialect.EscapeIdentifier(Col.UsedAt)} IS NOT NULL;",
-                new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase) { [Col.TokenHash] = tokenHash }, cancellationToken);
+                $"DELETE FROM {TableRef} WHERE {KeyPredicate} AND {Quoted(Col.UsedAt)} IS NOT NULL;",
+                Row((Col.TokenHash, tokenHash)), cancellationToken);
 
-        private string KeyPredicate => MutationCommandExecutor.BuildKeyPredicate(
-            Dialect, _table, new Dictionary<string, object?> { [Col.TokenHash] = "" });
+        /// <summary>Deletes a record nobody was given the token of.</summary>
+        public Task DeleteAsync(string tokenHash, CancellationToken cancellationToken)
+            => ExecuteAsync($"DELETE FROM {TableRef} WHERE {KeyPredicate};", Row((Col.TokenHash, tokenHash)), cancellationToken);
+
+        private string KeyPredicate => MutationCommandExecutor.BuildKeyPredicate(Dialect, _table, Row((Col.TokenHash, "")));
 
         private string ClaimSql(params string[] set) => MutationCommandExecutor.BuildUpdateSql(
-            Dialect, _table, TableRef, set, new Dictionary<string, object?> { [Col.TokenHash] = "" },
-            $" AND {Dialect.EscapeIdentifier(Col.UsedAt)} IS NULL");
+            Dialect, _table, TableRef, set.Select(NameOf).ToArray(), Row((Col.TokenHash, "")), $" AND {Quoted(Col.UsedAt)} IS NULL");
 
         private async Task<int> ExecuteAsync(string sql, Dictionary<string, object?> data, CancellationToken cancellationToken)
         {
@@ -152,10 +168,17 @@ namespace BifrostQL.Core.Storage.DirectTransfer
         {
             await using var connection = _connFactory.GetConnection();
             await connection.OpenAsync(cancellationToken);
+            return await ReadAsync(connection, null, which, limit, cancellationToken);
+        }
+
+        private async Task<IReadOnlyList<UploadRecord>> ReadAsync(
+            DbConnection connection, DbTransaction? transaction, Predicate which, int limit, CancellationToken cancellationToken)
+        {
             await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
             command.CommandText =
-                $"SELECT {string.Join(", ", ReadColumns.Select(Dialect.EscapeIdentifier))} FROM {TableRef} WHERE {which.Sql} " +
-                Dialect.Pagination([$"{Dialect.EscapeIdentifier(Col.TokenHash)} ASC"], null, limit);
+                $"SELECT {string.Join(", ", ReadColumns.Select(Quoted))} FROM {TableRef} WHERE {which.Sql} " +
+                Dialect.Pagination([$"{Quoted(Col.TokenHash)} ASC"], null, limit);
             DbParameterBinder.AddExtraParameters(command, which.Parameters);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             var records = new List<UploadRecord>();
@@ -182,14 +205,14 @@ namespace BifrostQL.Core.Storage.DirectTransfer
             {
                 var (dialect, type) = (store.Dialect, store._table.ColumnLookup[column].ParameterDataType);
                 var parameter = _parameters.AddParameter(value);
-                _terms.Add(DbParameterBinder.ComparisonColumn(dialect, dialect.EscapeIdentifier(column), type, value) +
+                _terms.Add(DbParameterBinder.ComparisonColumn(dialect, store.Quoted(column), type, value) +
                     $" {op} " + DbParameterBinder.ComparisonPlaceholder(dialect, parameter.Name, type, value));
                 return this;
             }
 
             public Predicate Unused()
             {
-                _terms.Add($"{store.Dialect.EscapeIdentifier(Col.UsedAt)} IS NULL");
+                _terms.Add($"{store.Quoted(Col.UsedAt)} IS NULL");
                 return this;
             }
         }

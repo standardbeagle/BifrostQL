@@ -7,7 +7,7 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
 ## Versions
 
 Each section is headed by the git tag that shipped it and names its NuGet build. NuGet
-packages are versioned `0.4.<CI run number>`, so a NuGet number does not match its tag: tag
+packages are versioned `0.5.<CI run number>` (`0.4.<CI run number>` before 0.5), so a NuGet number does not match its tag: tag
 `v0.4.28` is NuGet `0.4.740`. Every `BifrostQL.*` package is published at the same version on
 each release, so keep them on one version in a host. When a tag's publish failed, its changes
 first reached NuGet with the next tag, and the section is headed by that tag.
@@ -69,6 +69,14 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **Breaking: Claude, NATS, gRPC and OIDC sign-in have their own packages.** An app that uses one adds
+  `BifrostQL.Anthropic`, `BifrostQL.Nats`, `BifrostQL.Grpc` or `BifrostQL.Oidc`. An app whose settings
+  ask for Claude chat, NATS, provider login or bearer tokens without the package does not start; the
+  error names the package. Each step is in [Upgrading to 0.5](site/src/content/docs/guides/upgrade-to-0-5.md).
+- **Breaking: .NET 9 is no longer supported.** Target .NET 10 or 11.
+- **Changed: new major versions of the database drivers.** Npgsql 11 and Microsoft.Data.SqlClient 8 change
+  connection string keywords and defaults. See [Database drivers](site/src/content/docs/guides/upgrade-to-0-5.md#database-drivers).
+- **New on NuGet:** `BifrostQL.Mcp` (MCP server) and `BifrostQL.Aws` (S3 file storage).
 - **Fixed: `docker build` works again.** The image was still built with the .NET 10 SDK, which cannot
   build the .NET 11 target. It is built with SDK 11 now and still runs on .NET 10.
 

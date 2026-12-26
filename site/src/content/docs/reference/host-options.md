@@ -93,7 +93,9 @@ builder.Services.AddBifrostPrometheus(o =>
 ## Registration methods (Add*, Use*, Map*)
 
 All methods below ship in the `BifrostQL.Server` NuGet package except `AddBifrostMcpHttp`,
-`AddBifrostMcpTools`, and `MapBifrostMcp`, which ship in `BifrostQL.Mcp`. The companion method for
+`AddBifrostMcpTools`, and `MapBifrostMcp`, which ship in `BifrostQL.Mcp`, `AddBifrostAnthropic`
+(`BifrostQL.Anthropic`), `AddBifrostNats` (`BifrostQL.Nats`), `AddBifrostGrpc` and
+`MapBifrostGrpcAsync` (`BifrostQL.Grpc`), and `AddOidc` (`BifrostQL.Oidc`). The companion method for
 `UseBifrostAppMetadata` — `AddBifrostAppMetadata(IAppMetadataSource)` and
 `AddBifrostAppMetadata(IReadOnlyList<IAppMetadataSource>)` — ships in `BifrostQL.Core` (namespace
 `BifrostQL.Core.AppMetadata`) and therefore does not appear in the generated server/MCP table.

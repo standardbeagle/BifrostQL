@@ -104,11 +104,17 @@ Dialect packages do not register themselves. Call `DbConnFactoryResolver.Registe
 | `BifrostQL.Ngsql` | [![nuget](https://img.shields.io/nuget/v/BifrostQL.Ngsql)](https://www.nuget.org/packages/BifrostQL.Ngsql) | PostgreSQL dialect |
 | `BifrostQL.MySql` | [![nuget](https://img.shields.io/nuget/v/BifrostQL.MySql)](https://www.nuget.org/packages/BifrostQL.MySql) | MySQL / MariaDB dialect |
 | `BifrostQL.Sqlite` | [![nuget](https://img.shields.io/nuget/v/BifrostQL.Sqlite)](https://www.nuget.org/packages/BifrostQL.Sqlite) | SQLite dialect |
+| `BifrostQL.Oidc` | [![nuget](https://img.shields.io/nuget/v/BifrostQL.Oidc)](https://www.nuget.org/packages/BifrostQL.Oidc) | Provider login and bearer tokens from `JwtSettings` |
+| `BifrostQL.Anthropic` | [![nuget](https://img.shields.io/nuget/v/BifrostQL.Anthropic)](https://www.nuget.org/packages/BifrostQL.Anthropic) | Claude for the chat endpoints |
+| `BifrostQL.Nats` | [![nuget](https://img.shields.io/nuget/v/BifrostQL.Nats)](https://www.nuget.org/packages/BifrostQL.Nats) | Change events on NATS JetStream |
+| `BifrostQL.Grpc` | [![nuget](https://img.shields.io/nuget/v/BifrostQL.Grpc)](https://www.nuget.org/packages/BifrostQL.Grpc) | The gRPC front door |
+| `BifrostQL.Mcp` | [![nuget](https://img.shields.io/nuget/v/BifrostQL.Mcp)](https://www.nuget.org/packages/BifrostQL.Mcp) | MCP server for AI agents |
+| `BifrostQL.Aws` | [![nuget](https://img.shields.io/nuget/v/BifrostQL.Aws)](https://www.nuget.org/packages/BifrostQL.Aws) | S3 storage for file columns |
 | `BifrostQL.Tool` | [![nuget](https://img.shields.io/nuget/v/BifrostQL.Tool)](https://www.nuget.org/packages/BifrostQL.Tool) | `bifrost` CLI (`dotnet tool`) |
 
 The libraries target net10.0 and net11.0.
 
-`BifrostQL.Mcp` (MCP server) and `BifrostQL.Aws` (S3 storage provider) are packable but **not published to NuGet yet**. Reference them from source (`src/BifrostQL.Mcp`, `src/BifrostQL.Aws`) until they are.
+An app that uses Claude chat, NATS, gRPC, provider login or bearer tokens adds that feature's package. If its settings ask for one that is missing, it does not start and the error names the package. Coming from 0.4, see [Upgrading to 0.5](https://dev.standardbeagle.com/BifrostQL/guides/upgrade-to-0-5/).
 
 ### npm
 
@@ -122,7 +128,7 @@ The libraries target net10.0 and net11.0.
 
 ### Versioning
 
-- **NuGet versions are `0.4.<CI run number>`**, so they don't match git tag numbers: tag `v0.4.28` published `0.4.740`. `@standardbeagle/edit-db` follows the same number. `@bifrostql/react` and `@bifrostql/types` have their own semver.
+- **NuGet versions are `0.5.<CI run number>`** (`0.4.<CI run number>` before 0.5), so they don't match git tag numbers: tag `v0.4.28` published `0.4.740`. `@standardbeagle/edit-db` follows the same number. `@bifrostql/react` and `@bifrostql/types` have their own semver.
 - **Keep every `BifrostQL.*` package on the same version.** They are built, tested and released together from one commit, so mixing versions is untested.
 - [CHANGELOG.md](CHANGELOG.md) maps each tag to its NuGet version and lists breaking changes with their migration steps. The React package keeps its own [changelog](packages/@bifrostql/react/CHANGELOG.md).
 
@@ -328,7 +334,7 @@ This holds regardless of nesting depth. A four-level deep join across orders →
 
 ## Authentication
 
-Auth is **on by default**. With `DisableAuth` unset or `false`, `BindStandardConfig` refuses to start unless a `JwtSettings` section is present. BifrostQL supports OAuth2/OIDC via JWT bearer tokens, cookie-based local auth, and OIDC login. User context drives tenant isolation, policies, and audit column population.
+Auth is **on by default**. With `DisableAuth` unset or `false`, `BindStandardConfig` refuses to start unless a `JwtSettings` section is present. BifrostQL supports OAuth2/OIDC via JWT bearer tokens, cookie-based local auth, and OIDC login (package `BifrostQL.Oidc`). User context drives tenant isolation, policies, and audit column population.
 
 ```json
 {
@@ -422,8 +428,12 @@ BifrostQL.sln
     BifrostQL.Abstractions/  # Module/dialect contracts (NuGet)
     BifrostQL.Core/          # GraphQL engine (NuGet; net10.0, net11.0)
     BifrostQL.Server/        # ASP.NET Core hosting + protocol adapters (NuGet)
-    BifrostQL.Mcp/           # MCP server adapter (not yet on NuGet)
-    BifrostQL.Aws/           # AWS S3 storage provider (not yet on NuGet)
+    BifrostQL.Anthropic/     # Claude for the chat endpoints
+    BifrostQL.Nats/          # NATS JetStream event sink
+    BifrostQL.Grpc/          # gRPC front door
+    BifrostQL.Oidc/          # provider login and bearer tokens
+    BifrostQL.Mcp/           # MCP server adapter
+    BifrostQL.Aws/           # AWS S3 storage provider
     BifrostQL.Host/          # Reference server host
     BifrostQL.Tool/          # `bifrost` CLI (dotnet tool)
     BifrostQL.UI/            # Desktop app (Photino) and workbench

@@ -10,10 +10,11 @@ published tables you own, the rest of BifrostQL composes with them unchanged:
 `tenant-filter` scopes conversations per tenant, `encrypt` protects message content at
 rest, and `history` records a change trail of the chat itself.
 
-The built-in completion provider is the Anthropic API (`AnthropicChatCompletionService`),
+The built-in completion provider is the Anthropic API (`AnthropicChatCompletionService`), from
+the `BifrostQL.Anthropic` package and its `AddBifrostAnthropic()` call,
 configured under `BifrostQL:Chat` with `ANTHROPIC_API_KEY` as a fallback and an optional
 `BaseUrl` for Anthropic-Messages-compatible gateways. To use another LLM provider,
-register your own `IChatCompletionService` before `AddBifrostEndpoints` or `AddBifrostQL`.
+register your own `IChatCompletionService` and leave out `AddBifrostAnthropic()`.
 
 :::note
 This page covers the **chat pair metadata, fail-fast validation, and connector

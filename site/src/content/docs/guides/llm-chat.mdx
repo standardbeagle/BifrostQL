@@ -57,7 +57,7 @@ CREATE TABLE messages (
 
 ## Enable the endpoints
 
-`UseBifrostChat` ships in the `BifrostQL.Server` NuGet package. Register authentication and your BifrostQL endpoints before calling `UseAuthentication`, `UseBifrostChat`, and `UseBifrostEndpoints`:
+`UseBifrostChat` ships in the `BifrostQL.Server` NuGet package, and the Claude provider in `BifrostQL.Anthropic`. The example also signs users in through an OpenID provider, which is `BifrostQL.Oidc`. Register authentication and your BifrostQL endpoints before calling `UseAuthentication`, `UseBifrostChat`, and `UseBifrostEndpoints`:
 
 ```csharp
 using BifrostQL.Server;
@@ -65,8 +65,10 @@ using BifrostQL.Server;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddAuthentication();
+builder.Services.AddBifrostAnthropic();   // the Claude provider
 builder.Services.AddBifrostEndpoints(options =>
 {
+    options.AddOidc();                    // provider login and bearer tokens
     options.BindJwtSettings(builder.Configuration.GetSection("JwtSettings"));
     options.AddEndpoint(endpoint =>
     {
@@ -138,7 +140,7 @@ The app's **Assistant** pane is a client of these endpoints. It renders each `vi
 
 ### Completion service configuration
 
-The built-in provider is the Anthropic API, bound from the `BifrostQL:Chat` configuration section with `ANTHROPIC_API_KEY` as the api-key fallback:
+The built-in provider is the Anthropic API, registered by `AddBifrostAnthropic()` and bound from the `BifrostQL:Chat` configuration section with `ANTHROPIC_API_KEY` as the api-key fallback:
 
 | Setting | Type | Default | Notes |
 |---|---|---|---|
@@ -147,7 +149,7 @@ The built-in provider is the Anthropic API, bound from the `BifrostQL:Chat` conf
 | `BifrostQL:Chat:MaxTokens` | `int` | `64000` | Max output tokens per completion. Must be a positive integer; non-positive or non-integer values throw at startup. |
 | `BifrostQL:Chat:BaseUrl` | `string?` | — | Optional absolute `https` URL for Anthropic-Messages-compatible gateways (the SDK appends `v1/messages`, e.g. `https://openrouter.ai/api`). Relative or non-`https` URLs throw at startup. Keys are sent as `Authorization: Bearer`. |
 
-Substitute your own provider by registering an `IChatCompletionService` before `AddBifrostEndpoints`/`AddBifrostQL`; the built-in registration uses `TryAddSingleton`. Implement `BifrostQL.Core.Modules.Chat.IChatCompletionService` and yield zero or more `ChatCompletionDelta` (and optional tool/media/confirmation) events followed by one terminal `ChatCompletionResult`:
+Substitute your own provider by registering an `IChatCompletionService` and leaving out `AddBifrostAnthropic()`. If an app has both, the one registered first is used. Implement `BifrostQL.Core.Modules.Chat.IChatCompletionService` and yield zero or more `ChatCompletionDelta` (and optional tool/media/confirmation) events followed by one terminal `ChatCompletionResult`:
 
 ```csharp
 using System.Runtime.CompilerServices;

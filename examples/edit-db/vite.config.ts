@@ -52,7 +52,6 @@ export default defineConfig(({ mode }) => ({
         '@tanstack/react-form',
         'lucide-react',
         'radix-ui',
-        '@radix-ui/react-slot',
         // pdf.js (~1 MB) loads only when a PDF is opened (a dynamic import in PdfView); kept
         // external so the consumer's bundler splits it out instead of the UMD build inlining it.
         'pdfjs-dist',
@@ -68,7 +67,6 @@ export default defineConfig(({ mode }) => ({
           '@tanstack/react-form': 'ReactForm',
           'lucide-react': 'LucideReact',
           'radix-ui': 'RadixUI',
-          '@radix-ui/react-slot': 'RadixReactSlot',
           'pdfjs-dist': 'pdfjsLib',
         },
       },

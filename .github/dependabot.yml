@@ -65,6 +65,11 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 10
+    # The fleet that runs the browser suites owns the Playwright version (it
+    # installs the browsers), so `fleet-playwright fix` moves it, not a bump.
+    ignore:
+      - dependency-name: "playwright"
+      - dependency-name: "@playwright/test"
     groups:
       npm-dependencies:
         patterns:

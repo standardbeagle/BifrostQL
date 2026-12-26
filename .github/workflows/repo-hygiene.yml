@@ -75,6 +75,10 @@ jobs:
         run: scripts/check-copied-files.sh
       - name: Check no Playwright suite is in the pnpm -r test fan-out
         run: node scripts/check-e2e-out-of-fanout.mjs
+      - name: Check every npm dependency is used
+        run: |
+          node scripts/check-unused-npm-deps.mjs --self-test
+          node scripts/check-unused-npm-deps.mjs
 
   js-drift:
     name: Format, lint and committed build output

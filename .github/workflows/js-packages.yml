@@ -60,6 +60,11 @@ jobs:
       - name: Build workspace packages
         run: pnpm -r --if-present --sort build
 
+      # The suites resolve like a bundler does; Node itself needs full file names in the built output.
+      - name: Import the built types package in plain Node
+        working-directory: packages/@bifrostql/types
+        run: node -e "import('@bifrostql/types').then(t => { if (t.Status.PENDING !== 0) throw new Error('Status is missing') })"
+
       # The React hook lifecycle models (testwalk.kdl, models/*.kdl). The desktop UI's and edit-db's run
       # inside test:js; the react and app-shell packages' run through testwalk.
       - uses: actions/setup-dotnet@v5

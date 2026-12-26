@@ -46,4 +46,4 @@ export type {
  * available as the `@bifrostql/types/generated` subpath export for consumers
  * that want only the generated namespace.
  */
-export * from './generated';
+export * from './generated/index.js';

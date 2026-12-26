@@ -67,18 +67,39 @@ input FileUploadInput {
     table: String!
     column: String!
     recordId: String!
-    file: Upload!
+    file: Upload
+    uploadToken: String
     filename: String
     contentType: String
     concurrencyToken: String
 }
 
-# A file column's value in <table>(insertWithFiles:): the bytes and what they are called. The
-# server makes the storage key; there is no field for one.
+# A file column's value in <table>(insertWithFiles:): the bytes and what they are called, or the
+# uploadToken of a file already sent to the address _fileUploadTarget answered, which carries its
+# own name and type. The server makes the storage key; there is no field for one.
 input FileContentInput {
-    content: Upload!
+    content: Upload
+    uploadToken: String
     filename: String
     contentType: String
+}
+
+# Where to send one file's bytes. Send them as the body of a request with this method and these
+# headers, then name uploadToken in the write; the token works once, for this caller and column.
+type FileUploadTarget {
+    uploadUrl: String!
+    method: String!
+    headers: JSON!
+    uploadToken: String!
+    expiresAt: DateTime!
+}
+
+# How a browser gets a downloaded file. INLINE shows it in place, for the types that cannot run
+# script (PNG, JPEG, GIF, WebP and PDF); any other type is answered as ATTACHMENT, saved under its
+# original name.
+enum FileDisposition {
+    INLINE
+    ATTACHMENT
 }
 
 # Input for file download query
@@ -99,7 +120,8 @@ input FileDownloadInput {
             return @"
     # Get file download URL and metadata. recordId names the row by primary key; on a link-read
     # object, link (the link value) names it instead, with id when the value alone names several rows.
-    _fileDownload(table: String!, column: String!, recordId: String, link: String, id: String, expirationMinutes: Int): FileDownloadResult
+    # With disposition, accessUrl opens in a browser with no session and says how the file is shown.
+    _fileDownload(table: String!, column: String!, recordId: String, link: String, id: String, expirationMinutes: Int, disposition: FileDisposition): FileDownloadResult
 ";
         }
 
@@ -114,7 +136,13 @@ input FileDownloadInput {
     # required on (and only accepted by) a table declaring `concurrency-token`. A table
     # mutation carries it as the token column inside its fieldset; these fields have no
     # fieldset, so it is a named argument instead.
-    _fileUpload(table: String!, column: String!, recordId: String!, file: Upload!, filename: String, contentType: String, concurrencyToken: String): FileUploadResult
+    # Send file, or the uploadToken of a file already sent to an upload target.
+    _fileUpload(table: String!, column: String!, recordId: String!, file: Upload, uploadToken: String, filename: String, contentType: String, concurrencyToken: String): FileUploadResult
+
+    # Ask where to send a file for an `upload:direct` column: straight to its store. With recordId
+    # it is for that row, without for a row to be created. The size (bytes) and content type are
+    # checked here and again on what arrived.
+    _fileUploadTarget(table: String!, column: String!, filename: String, contentType: String, size: Int!, recordId: String): FileUploadTarget!
 
     # Delete a file from storage and clear the database record
     _fileDelete(table: String!, column: String!, recordId: String!, concurrencyToken: String): Boolean

@@ -141,7 +141,7 @@ namespace BifrostQL.Core.Storage
         {
             var metadata = NewPointer(table, column, model,
                 FileMetadata.GenerateFileKey(table.DbName, column.ColumnName, recordId, originalFileName),
-                content, originalFileName, contentType, customMetadata);
+                content.Length, ContentTag(content), originalFileName, contentType, customMetadata);
             await StoreAsync(table, column, model, metadata, content, cancellationToken);
             return metadata;
         }
@@ -156,7 +156,20 @@ namespace BifrostQL.Core.Storage
             IDbTable table, ColumnDto column, IDbModel model, byte[] content, string? originalFileName, string? contentType)
             => NewPointer(table, column, model,
                 FileMetadata.GenerateFileKey(table.DbName, column.ColumnName, Guid.NewGuid().ToString("N")),
-                content, originalFileName, contentType, customMetadata: null);
+                content.Length, ContentTag(content), originalFileName, contentType, customMetadata: null);
+
+        /// <summary>
+        /// The pointer for a file already in the column's bucket, measured there
+        /// (<see cref="DirectTransfer.DirectUploads"/>): its size and entity tag are the store's.
+        /// </summary>
+        internal FileMetadata NewTransferPointer(
+            IDbTable table, ColumnDto column, IDbModel model, string fileKey, StoredObject stored, string? originalFileName, string contentType)
+            => NewPointer(table, column, model, fileKey, stored.Size, stored.ETag, originalFileName, contentType, customMetadata: null);
+
+        // Computed once at upload, so every upload path (GraphQL resolver and protocol adapters
+        // alike) persists the same ETag definition.
+        private static string ContentTag(byte[] content)
+            => System.Convert.ToHexString(System.Security.Cryptography.MD5.HashData(content)).ToLowerInvariant();
 
         // BucketName/ProviderType are recorded for informational/audit purposes only — they are
         // never read back as the storage target (see DownloadFileAsync/DeleteFileAsync/
@@ -165,7 +178,7 @@ namespace BifrostQL.Core.Storage
         // that expires, and storing it in the column JSON would copy it into history/CDC/audit as a
         // dead-or-leaked credential (finding M25). Access URLs are computed on read by GetFileUrlAsync.
         private FileMetadata NewPointer(
-            IDbTable table, ColumnDto column, IDbModel model, string fileKey, byte[] content,
+            IDbTable table, ColumnDto column, IDbModel model, string fileKey, long size, string? etag,
             string? originalFileName, string? contentType, IReadOnlyDictionary<string, string>? customMetadata)
         {
             var bucketConfig = GetBucketConfig(table, column, model)
@@ -175,14 +188,11 @@ namespace BifrostQL.Core.Storage
                 FileKey = fileKey,
                 OriginalName = originalFileName,
                 ContentType = contentType,
-                Size = content.Length,
+                Size = size,
                 BucketName = bucketConfig.BucketName,
                 ProviderType = bucketConfig.ProviderType,
                 UploadedAt = DateTime.UtcNow,
-                // Computed here, once, so every upload path (GraphQL resolver and
-                // protocol adapters alike) persists the same ETag definition.
-                ETag = System.Convert.ToHexString(
-                    System.Security.Cryptography.MD5.HashData(content)).ToLowerInvariant(),
+                ETag = etag,
                 CustomMetadata = customMetadata is { Count: > 0 }
                     ? new Dictionary<string, string>(customMetadata)
                     : null,
@@ -197,12 +207,24 @@ namespace BifrostQL.Core.Storage
         internal async Task StoreAsync(
             IDbTable table, ColumnDto column, IDbModel model, FileMetadata pointer, byte[] content, CancellationToken cancellationToken)
         {
+            // The one door bytes sent to the server pass on every surface, so a direct column takes none here.
+            RefuseInlineContent(column);
             var bucketConfig = CheckLimits(table, column, model, content.Length, pointer.ContentType);
 
             // The provider's return value (an opaque storage reference) is not persisted: see NewPointer.
             await _providerFactory.GetProvider(bucketConfig)
                 .UploadAsync(bucketConfig, pointer.FileKey, content, pointer.ContentType, cancellationToken);
         }
+
+        /// <summary>Refuses bytes sent to the server for a column declared <c>upload:direct</c>.</summary>
+        internal static void RefuseInlineContent(ColumnDto column)
+        {
+            if (DirectTransfer.UploadStoreConfig.IsDirect(column))
+                throw FileStorageErrors.UploadDirectRequired();
+        }
+
+        /// <summary>The provider that holds <paramref name="bucketConfig"/>'s files.</summary>
+        internal IStorageProvider ProviderFor(StorageBucketConfig bucketConfig) => _providerFactory.GetProvider(bucketConfig);
 
         /// <summary>
         /// Holds a file to the column's size and content-type limits, without storing it, and

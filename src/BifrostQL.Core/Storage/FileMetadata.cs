@@ -103,7 +103,7 @@ namespace BifrostQL.Core.Storage
             return $"{safeTable}/{safeColumn}/{safeRecordId}_{timestamp}_{random}{extension}";
         }
 
-        private static string SanitizeForPath(string input)
+        internal static string SanitizeForPath(string input)
         {
             if (string.IsNullOrEmpty(input))
                 return "_";

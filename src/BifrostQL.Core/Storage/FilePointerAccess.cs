@@ -79,7 +79,8 @@ internal static class FilePointerAccess
         ColumnDto column,
         Dictionary<string, object?> keyData,
         FileMetadata? pointer,
-        string? concurrencyToken = null)
+        string? concurrencyToken = null,
+        IStoredContent? storedContent = null)
     {
         // Clearing or repointing a file column is an ordinary UPDATE of that column
         // — never a row Delete, which would destroy the row and every other column
@@ -103,6 +104,7 @@ internal static class FilePointerAccess
             UserContext = context.UserContext,
             Services = context.RequestServices,
             CancellationToken = context.CancellationToken,
+            StoredContent = storedContent,
         };
 
         var (_, affectedRows) = await TableMutationPipeline.UpdateWithAffectedRowsAsync(

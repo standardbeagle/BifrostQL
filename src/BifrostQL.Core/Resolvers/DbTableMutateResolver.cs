@@ -228,11 +228,11 @@ namespace BifrostQL.Core.Resolvers
             IBifrostFieldContext context, IDbModel model, IDbConnFactory conFactory,
             IMutationTransformers mutationTransformers,
             IReadOnlyDictionary<string, object?>? moduleArguments = null,
-            OperationWriteScope? writeScope = null, IInsertContent? insertContent = null, bool recordsOperationId = false)
+            OperationWriteScope? writeScope = null, IStoredContent? storedContent = null, bool recordsOperationId = false)
             => new()
             {
                 WriteScope = writeScope,
-                InsertContent = insertContent,
+                StoredContent = storedContent,
                 // This resolver opens a write scope only for a write carrying an operation id
                 // (OperationIdExecution.ExecuteAsync), so the scope is the id's evidence, unless it is
                 // the ambient one of a workflow transaction, which records no id. A check run ahead
@@ -510,7 +510,7 @@ namespace BifrostQL.Core.Resolvers
                     model, conFactory, context.UserContext, operationId, field, context.CancellationToken);
                 if (!recorded)
                 {
-                    insert.MakePointers();
+                    await insert.MakePointersAsync(new BifrostContextAdapter(context), context.CancellationToken);
                     await TableMutationPipeline.ThrowIfInsertRefusedAsync(
                         table, insert.Data, PipelineContext(recordsOperationId: operationId is not null));
                     // No transaction is open here: a slow store holds no connection and no lock.
@@ -538,7 +538,7 @@ namespace BifrostQL.Core.Resolvers
 
             MutationPipelineContext PipelineContext(OperationWriteScope? writeScope = null, bool recordsOperationId = false)
                 => BuildPipelineContext(context, model, conFactory, mutationTransformers, writeScope: writeScope,
-                    insertContent: insert, recordsOperationId: recordsOperationId);
+                    storedContent: insert, recordsOperationId: recordsOperationId);
 
             async Task<object?> WriteAsync(OperationWriteScope? writeScope)
                 => InsertedValue(conFactory.Dialect, table, insert.Data, await TableMutationPipeline.InsertAsync(

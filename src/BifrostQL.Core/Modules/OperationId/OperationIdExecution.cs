@@ -312,7 +312,7 @@ namespace BifrostQL.Core.Modules.OperationId
         internal static OperationOwner OwnerOf(IDbModel model, IDictionary<string, object?> userContext)
         {
             var tenant = TenantFilterTransformer.ReadTenantValue(model, userContext) ?? string.Empty;
-            var caller = ScalarClaim(userContext, MetadataKeys.Auth.DefaultUserIdContextKey, "user id");
+            var caller = CallerOf(userContext);
             if (string.IsNullOrWhiteSpace(caller))
                 throw new BifrostExecutionError("An operation id needs a caller with a user id.")
                 {
@@ -321,16 +321,17 @@ namespace BifrostQL.Core.Modules.OperationId
             return new(tenant, caller);
         }
 
-        private static string ScalarClaim(IDictionary<string, object?> userContext, string key, string claimName)
+        /// <summary>The caller's user id as text, empty when there is none; refused when the claim is not a single value.</summary>
+        internal static string CallerOf(IDictionary<string, object?> userContext)
         {
-            if (!userContext.TryGetValue(key, out var value) || value is null)
+            if (!userContext.TryGetValue(MetadataKeys.Auth.DefaultUserIdContextKey, out var value) || value is null)
                 return string.Empty;
             return value switch
             {
                 string s => s,
                 Guid g => g.ToString("D"),
                 IConvertible c when value is not System.Collections.IEnumerable => c.ToString(CultureInfo.InvariantCulture),
-                _ => throw new BifrostExecutionError($"The caller's {claimName} is not a single value, so the operation id cannot be recorded.")
+                _ => throw new BifrostExecutionError("The caller's user id is not a single value, so the write cannot be recorded under it.")
                 {
                     ErrorCode = BifrostExecutionError.AccessDeniedCode,
                 },

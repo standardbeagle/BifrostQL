@@ -29,6 +29,7 @@ namespace BifrostQL.Core.Resolvers
             var columnName = context.GetArgument<string>("column");
             var recordId = context.GetArgument<string>("recordId");
             var fileContent = context.GetArgument<byte[]>("file");
+            var uploadToken = context.GetArgument<string?>("uploadToken");
             var fileName = context.GetArgument<string>("filename");
             var contentType = context.GetArgument<string>("contentType");
             // The optimistic-concurrency token the row was read at, for a table that
@@ -41,7 +42,11 @@ namespace BifrostQL.Core.Resolvers
                 throw new BifrostExecutionError("Column name is required");
             if (string.IsNullOrWhiteSpace(recordId))
                 throw new BifrostExecutionError("Record ID is required");
-            if (fileContent == null || fileContent.Length == 0)
+            if (uploadToken is not null && fileContent is not null)
+                throw new BifrostExecutionError("Send the file or its uploadToken, not both.");
+            if (uploadToken is not null && (fileName is not null || contentType is not null))
+                throw new BifrostExecutionError(FileInsert.NamedAtTarget);
+            if (uploadToken is null && (fileContent == null || fileContent.Length == 0))
                 throw new BifrostExecutionError("File content is required");
 
             // Resolve table and column. Client-name rule (M11-w): schema-qualified
@@ -76,6 +81,18 @@ namespace BifrostQL.Core.Resolvers
             if (!rowVisible)
                 throw new BifrostExecutionError("Record not found or not accessible on the requested table.");
 
+            if (uploadToken is not null)
+            {
+                // The bytes are in the store already. The token is checked for this caller and column,
+                // the file measured and copied to a key of its own, and the token used in the
+                // transaction that writes the row.
+                var upload = await Storage.DirectTransfer.DirectUploads.For(_storageService, context.RequestServices).ResolveAsync(
+                    model, bifrost.ConnFactory, context.UserContext, table, column, uploadToken, context.CancellationToken);
+                await upload.WriteAsync(content => FilePointerAccess.WritePointerAsync(
+                    context, bifrost, table, column, keyData, upload.Pointer, concurrencyToken, content), context.CancellationToken);
+                return Result(upload.Pointer);
+            }
+
             // The content goes to a FRESH random storage key, never to an address
             // derived from the caller's input: UploadFileAsync takes no storage-key
             // parameter, so the compensating delete below can only ever remove the
@@ -83,7 +100,7 @@ namespace BifrostQL.Core.Resolvers
             // veto cannot have overwritten the row's existing content in place
             // (protocol-adapter-security invariant 8a).
             var fileMetadata = await _storageService.UploadFileAsync(
-                table, column, model, recordId, fileContent, fileName, contentType,
+                table, column, model, recordId, fileContent!, fileName, contentType,
                 cancellationToken: context.CancellationToken);
 
             int affectedRows;
@@ -126,17 +143,18 @@ namespace BifrostQL.Core.Resolvers
             // committed the new reference). See docs: orphaned objects from superseded
             // uploads are reclaimed by storage GC, not by this request path.
 
-            // Return file metadata
-            return new FileUploadResult
-            {
-                Success = true,
-                FileKey = fileMetadata.FileKey,
-                OriginalName = fileMetadata.OriginalName,
-                ContentType = fileMetadata.ContentType,
-                Size = fileMetadata.Size,
-                UploadedAt = fileMetadata.UploadedAt
-            };
+            return Result(fileMetadata);
         }
+
+        private static FileUploadResult Result(FileMetadata fileMetadata) => new()
+        {
+            Success = true,
+            FileKey = fileMetadata.FileKey,
+            OriginalName = fileMetadata.OriginalName,
+            ContentType = fileMetadata.ContentType,
+            Size = fileMetadata.Size,
+            UploadedAt = fileMetadata.UploadedAt,
+        };
 
         /// <summary>
         /// Best-effort cleanup of an object that was just uploaded but whose

@@ -14,7 +14,7 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
-| v0.4.60 | 2026-12-26 | pending |
+| v0.4.60 | 2026-12-26 | 0.4.1192 |
 | v0.4.59 | 2026-12-26 | 0.4.1163 |
 | v0.4.58 | 2026-12-26 | 0.4.1153 |
 | v0.4.57 | 2026-12-25 | 0.4.1142 |
@@ -71,7 +71,18 @@ apply each breaking or behaviour-change step on the way.
 
 ## 0.4.60 — 2026-12-26 (column rules, writes on dead connections, fewer packages)
 
-Tag `v0.4.60` · NuGet pending.
+Tag `v0.4.60` · NuGet `0.4.1192`.
+
+**This is a security fix. If your app restricts who may read a column, upgrade.** Some paths did not apply those rules.
+You are affected if a caller must not read:
+
+- a file column, and it is masked for them (`read-requires`, or `deny-mode: null`): v0.4.19 to v0.4.59;
+- any masked column of a table with `filtered-update: enabled`: v0.4.19 to v0.4.59;
+- any column of a table they may delete from: every version up to v0.4.59;
+- a column that a `file-folder` template names: v0.4.2 to v0.4.59.
+
+Upgrading is enough: no setting and no data changes. An app that restricts no column is not affected by this.
+NuGet version ranges: [security advisory GHSA-333q-fqq5-42fm](https://github.com/standardbeagle/BifrostQL/security/advisories/GHSA-333q-fqq5-42fm).
 
 - **Fixed: column rules apply to file downloads and filtered updates.** `_fileDownload` answers
   null for a file column that the read policy masks for the caller, as an ordinary query does, and
@@ -80,6 +91,9 @@ Tag `v0.4.60` · NuGet pending.
   or in a batch, are checked as a query's filter is. A `file-folder` column follows the rules of every column its
   `folder` template names and loads them itself, listed in `depends` or not. Only a column of the table fills a
   placeholder.
+- **Changed: what the new checks refuse or leave empty.** A `delete` that names an encrypted or blind-index column
+  besides the key is refused. `BifrostOperationContext.DeleteAsync` with columns besides the key follows the caller's
+  column rules. A `file-folder` placeholder that names a computed column renders empty.
 - **Fixed: a write failed when its pooled connection was already dead.** After a database restart, a
   failover or a killed session, the pool still holds the ended connections, and the next write that drew one answered
   `DATABASE_ERROR` although nothing had reached the database. BifrostQL now makes sure the server answers before it

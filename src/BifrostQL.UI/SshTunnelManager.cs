@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Collections.ObjectModel;
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using System.Text.Json;
 
 namespace BifrostQL.UI;
@@ -39,6 +40,12 @@ public sealed class SshTunnelManager : ISshTunnel, IAsyncDisposable
 {
     private Process? _process;
     private readonly SemaphoreSlim _lock = new(1, 1);
+    private readonly Func<int> _findFreePort;
+
+    public SshTunnelManager() : this(FindFreePort) { }
+
+    /// <summary>Lets a test choose the local port, for example one that is already taken.</summary>
+    internal SshTunnelManager(Func<int> findFreePort) => _findFreePort = findFreePort;
 
     public bool IsActive => _process is { HasExited: false };
     public int? LocalPort { get; private set; }
@@ -47,7 +54,7 @@ public sealed class SshTunnelManager : ISshTunnel, IAsyncDisposable
 
     /// <summary>
     /// Starts an SSH tunnel. Finds a free local port, spawns ssh -L, and waits
-    /// for the tunnel to become ready by probing the local port.
+    /// until that ssh reports that its forward is up.
     /// </summary>
     public async Task<int> StartAsync(SshTunnelConfig config, CancellationToken ct = default)
     {
@@ -65,7 +72,7 @@ public sealed class SshTunnelManager : ISshTunnel, IAsyncDisposable
             const int maxAttempts = 2;
             for (var attempt = 1; ; attempt++)
             {
-                var localPort = FindFreePort();
+                var localPort = _findFreePort();
                 var psi = new ProcessStartInfo("ssh")
                 {
                     RedirectStandardError = true,
@@ -78,8 +85,7 @@ public sealed class SshTunnelManager : ISshTunnel, IAsyncDisposable
                 _process = Process.Start(psi)
                     ?? throw new InvalidOperationException("Failed to start ssh process");
 
-                // Wait for tunnel to become ready by probing the local port
-                var ready = await WaitForTunnelAsync(localPort, ct);
+                var (ready, stderr) = await WaitForTunnelAsync(_process, ct);
                 if (ready)
                 {
                     LocalPort = localPort;
@@ -88,11 +94,6 @@ public sealed class SshTunnelManager : ISshTunnel, IAsyncDisposable
                     return localPort;
                 }
 
-                var stderr = "";
-                if (_process.HasExited)
-                {
-                    stderr = await _process.StandardError.ReadToEndAsync(ct);
-                }
                 await StopInternalAsync();
 
                 if (IsLocalPortConflict(stderr) && attempt < maxAttempts)
@@ -266,6 +267,8 @@ public sealed class SshTunnelManager : ISshTunnel, IAsyncDisposable
         args.Add("-o");
         args.Add("ExitOnForwardFailure=yes");
         args.Add("-o");
+        args.Add("LogLevel=DEBUG1"); // the level of the lines IsForwardUp reads
+        args.Add("-o");
         args.Add("ServerAliveInterval=30");
         args.Add("-o");
         args.Add("ServerAliveCountMax=3");
@@ -306,24 +309,53 @@ public sealed class SshTunnelManager : ISshTunnel, IAsyncDisposable
             || stderr.Contains("bind: ", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static async Task<bool> WaitForTunnelAsync(int localPort, CancellationToken ct)
+    /// <summary>
+    /// Waits up to 6 seconds for this ssh to report its forward, and returns what ssh said
+    /// besides debug lines. A connection to the local port would prove nothing: another
+    /// program that took the port answers it too. ssh's stderr is read until ssh ends, so
+    /// its debug output can't fill the pipe.
+    /// </summary>
+    private static async Task<(bool Ready, string Stderr)> WaitForTunnelAsync(Process ssh, CancellationToken ct)
     {
-        // Probe the local port up to 30 times with 200ms delay (6 seconds total)
-        for (var i = 0; i < 30; i++)
+        var up = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stderr = new StringBuilder();
+        ssh.ErrorDataReceived += (_, e) =>
         {
-            try
-            {
-                using var client = new TcpClient();
-                await client.ConnectAsync(IPAddress.Loopback, localPort, ct);
-                return true;
-            }
-            catch (SocketException)
-            {
-                await Task.Delay(200, ct);
-            }
+            if (e.Data is null || up.Task.IsCompleted) return;
+            if (IsForwardUp(e.Data))
+                up.TrySetResult();
+            else if (!e.Data.StartsWith("debug", StringComparison.Ordinal))
+                lock (stderr) stderr.AppendLine(e.Data);
+        };
+        ssh.BeginErrorReadLine();
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(6));
+        try
+        {
+            // The exit wait ends after the last stderr line has been handled.
+            await Task.WhenAny(up.Task, ssh.WaitForExitAsync(deadline.Token));
         }
-        return false;
+        finally
+        {
+            await deadline.CancelAsync();
+        }
+        ct.ThrowIfCancellationRequested();
+
+        lock (stderr)
+            return (up.Task.IsCompleted && !ssh.HasExited, stderr.ToString());
     }
+
+    /// <summary>
+    /// True for the ssh debug line that follows a successful local forward: with
+    /// ExitOnForwardFailure=yes, ssh ends before it when the bind fails. The second line is
+    /// the one of an ssh that hands its forward to a running ControlMaster connection.
+    /// "Local forwarding listening on" is no proof: ssh writes it before it binds.
+    /// </summary>
+    internal static bool IsForwardUp(string line) =>
+        line.StartsWith("debug1:", StringComparison.Ordinal)
+        && (line.Contains("Entering interactive session", StringComparison.Ordinal)
+            || line.Contains("master session id:", StringComparison.Ordinal));
 
     private async Task StopInternalAsync()
     {

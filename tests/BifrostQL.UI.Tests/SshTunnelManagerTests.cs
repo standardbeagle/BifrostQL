@@ -1,6 +1,8 @@
 using BifrostQL.UI;
 using FluentAssertions;
 using System.Collections.ObjectModel;
+using System.Net;
+using System.Net.Sockets;
 using Xunit;
 
 namespace BifrostQL.UI.Tests;
@@ -49,6 +51,38 @@ public sealed class SshTunnelManagerTests : IAsyncLifetime
 
         await act.Should().ThrowAsync<InvalidOperationException>()
             .Where(e => e.Message.Contains("SSH tunnel failed"));
+    }
+
+    // Another program can take the local port before ssh binds it. It answers a connection
+    // to that port, so an ssh that never got anywhere was reported as a running tunnel.
+    [Fact]
+    public async Task StartAsync_WhenAnotherProgramListensOnThePort_DoesNotReportATunnel()
+    {
+        using var stranger = new TcpListener(IPAddress.Loopback, 0);
+        stranger.Start();
+        var port = ((IPEndPoint)stranger.LocalEndpoint).Port;
+        await using var manager = new SshTunnelManager(() => port);
+        var config = new SshTunnelConfig(
+            "nonexistent.invalid.host.example", 22, "user", null, "localhost", 5432);
+
+        var act = () => manager.StartAsync(config);
+
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .Where(e => e.Message.Contains("SSH tunnel failed") && !e.Message.Contains("debug1"));
+        manager.IsActive.Should().BeFalse();
+        manager.LocalPort.Should().BeNull();
+    }
+
+    // The lines are what OpenSSH 10.2 writes; only the first two come after the bind.
+    [Theory]
+    [InlineData("debug1: Entering interactive session.", true)]
+    [InlineData("debug1: mux_client_request_session: master session id: 3", true)]
+    [InlineData("debug1: Local forwarding listening on 127.0.0.1 port 22922.", false)]
+    [InlineData("bind [127.0.0.1]:22922: Address already in use", false)]
+    [InlineData("Authenticated to 127.0.0.1 ([127.0.0.1]:22922) using \"publickey\".", false)]
+    public void IsForwardUp_OnlyAfterSshHasBoundThePort(string line, bool up)
+    {
+        SshTunnelManager.IsForwardUp(line).Should().Be(up);
     }
 
     [Fact]

@@ -25,7 +25,7 @@ their fixes are in the full changelog.
 
 ## 0.4.57 — 2026-12-25 (large batches share statements)
 
-Tag `v0.4.57` · NuGet pending.
+Tag `v0.4.57` · NuGet `0.4.1142`.
 
 **Check your triggers.** If your app sends large batches (`<table>_batch`, 50 actions or more by default) or
 runs of adjacent inserts, more tables now write many rows with one statement instead of one per row. A trigger

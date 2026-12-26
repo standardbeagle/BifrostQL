@@ -14,7 +14,7 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
-| v0.4.57 | 2026-12-25 | pending |
+| v0.4.57 | 2026-12-25 | 0.4.1142 |
 | v0.4.56 | 2026-12-24 | 0.4.1094 (0.4.1101 is the same commit again) |
 | v0.4.55 | 2026-12-16 | 0.4.1050 |
 | v0.4.54 | 2026-12-16 | 0.4.1042 |
@@ -77,7 +77,7 @@ apply each breaking or behaviour-change step on the way.
 
 ## 0.4.57 — 2026-12-25 (large batches share statements)
 
-Tag `v0.4.57` · NuGet pending.
+Tag `v0.4.57` · NuGet `0.4.1142`.
 
 **Check your triggers.** If your app sends large batches (`<table>_batch`, 50 actions or more by default) or
 runs of adjacent inserts, more tables now write many rows with one statement instead of one per row. A trigger

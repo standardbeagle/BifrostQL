@@ -202,7 +202,7 @@ The rows go one by one from the start when they stand in a stretch, between inse
 
 On PostgreSQL, a batch of updates and deletes on a table with a [state machine](/BifrostQL/guides/state-machines/) takes the set-based fast path, under [its rules](#when-the-fast-path-runs), with or without change history and a write scope. BifrostQL reads and locks the rows of all updates once. Each update is then judged as it is alone, against its own row: the transition, its grants, its `transition-not-by` rules and its `transition-actors` record. The statement checks the state again, so rows that leave different states are a run each.
 
-A trigger can change what a later row was judged by. A run that sets the state is therefore asked about again: before it is written, unless it is the first, and after it, when it has several rows. The state, the author columns and the actor records must be what the rows were judged by, and afterwards what the run wrote.
+A trigger can change what a later row was judged by. Every run of updates is therefore asked about again: before it is written, unless it is the first, and after it, when it has several rows. The state, the author columns and the actor records must be what the rows were judged by, and afterwards what the run wrote. This holds for a run that leaves the state alone too, because a custom transformer may judge it by `MutationTransformContext.CurrentRow`.
 
 The batch is rolled back to a savepoint and its rows are written and judged one by one when:
 

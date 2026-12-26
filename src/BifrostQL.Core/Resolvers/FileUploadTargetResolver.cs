@@ -67,7 +67,7 @@ namespace BifrostQL.Core.Resolvers
             {
                 UploadUrl = target.Url,
                 Method = "PUT",
-                Headers = target.Headers.ToDictionary(h => h.Key, h => (object?)h.Value),
+                Headers = target.Headers.ToDictionary(h => h.Key, h => (object?)h.Value, StringComparer.OrdinalIgnoreCase),
                 UploadToken = target.Token,
                 ExpiresAt = target.ExpiresAt.UtcDateTime,
             };

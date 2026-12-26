@@ -20,11 +20,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="FluentAssertions" Version="8.12.1" />
+    <PackageReference Include="FluentAssertions" Version="7.2.2" />
     <PackageReference Include="StackExchange.Redis" Version="3.6.0" />
-    <PackageReference Include="System.IO.Hashing" Version="10.0.16" />
-    <PackageReference Include="GraphQL" Version="8.8.5" />
-    <PackageReference Include="GraphQL.SystemTextJson" Version="8.8.3" />
     <!-- Mvc.Testing must track the ASP.NET Core shared framework of each TFM. -->
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="9.0.23" Condition="'$(TargetFramework)'=='net9.0'" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.16" Condition="'$(TargetFramework)'=='net10.0'" />

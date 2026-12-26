@@ -27,7 +27,7 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "Microsoft.Extensions.Logging*"
         update-types: ["version-update:semver-major"]
-      - dependency-name: "Microsoft.Data.Sqlite"
+      - dependency-name: "Microsoft.Data.Sqlite*"
         update-types: ["version-update:semver-major"]
       - dependency-name: "System.IO.Hashing"
         update-types: ["version-update:semver-major"]
@@ -47,6 +47,14 @@ updates:
       # which is what BifrostQL.SqlServer's net9.0 target resolves.
       # 132 of 161 SQL Server integration tests failed on each (#75).
       - dependency-name: "Microsoft.Data.SqlClient"
+        update-types: ["version-update:semver-major"]
+      # ModelContextProtocol 2.5 dropped its net9.0 build (AspNetCore ships
+      # net10.0/net11.0 only), and BifrostQL.Mcp targets net9.0.
+      - dependency-name: "ModelContextProtocol*"
+        versions: [">= 2.5.0"]
+      # FluentAssertions 8+ is under Xceed's non-commercial licence; 7.x is the
+      # last Apache-2.0 line.
+      - dependency-name: "FluentAssertions"
         update-types: ["version-update:semver-major"]
 
   # GitHub Actions used by the workflows below.

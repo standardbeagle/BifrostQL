@@ -82,6 +82,12 @@ apply each breaking or behaviour-change step on the way.
   [One transaction per mutation operation](site/src/content/docs/guides/server-operations.md#one-transaction-per-mutation-operation).
 - **Fixed: `save` and `sync` answer `DATABASE_ERROR` when their transaction cannot start**, as the other writes do.
   They answered "Error trying to resolve field" with the driver's name as the code.
+- **Changed: the packages bring fewer others with them.** `BifrostQL.Server` references the parts of GraphQL.NET and
+  gRPC it uses instead of the `GraphQL.Server.All` and `Grpc.AspNetCore` bundles: a host no longer gets the Altair,
+  Playground and Voyager UIs, GraphQL.NET's own HTTP transport, its data loader and memory cache, the gRPC client or
+  the `.proto` compiler. `BifrostQL.Core` references `NATS.Client.JetStream` instead of all of `NATS.Net`, and
+  `BifrostQL.Sqlite` leaves out a native SQLite bundle it already replaced. If your own code uses one of these
+  packages through BifrostQL, add a reference to it. BifrostQL itself works as before.
 
 ## 0.4.59 — 2026-12-26 (batches with two spellings of one key)
 

@@ -290,7 +290,7 @@ public sealed class ReloadChaosStormTests
             verdicts.Should().NotBeEmpty();
             verdicts.Where(v => v.Failure is not null).Take(10).Should().BeEmpty(
                 $"every answer is right under a live model or a documented refusal (seed {seed})");
-            poolSamples.Should().OnlyContain(n => n <= ChaosDatabase.PoolCap + 4,
+            poolSamples.Should().NotContain(n => n > ChaosDatabase.PoolCap + 4,
                 "BifrostQL's pool stays under its cap (plus the listener and the probe)");
         }
         finally

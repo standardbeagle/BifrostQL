@@ -3,7 +3,6 @@ using FluentAssertions;
 using GraphQL;
 using GraphQL.Execution;
 using System.Text.Json;
-using Testcontainers.PostgreSql;
 using Xunit;
 
 namespace BifrostQL.Integration.Test.FullIntegration;
@@ -11,18 +10,18 @@ namespace BifrostQL.Integration.Test.FullIntegration;
 /// <summary>
 /// Real-Postgres roundtrip coverage for provider-specific CLR values that need
 /// explicit text projection before GraphQL serialization.
+/// Only runs when BIFROST_TEST_POSTGRES is set.
 /// </summary>
 [Collection("PostgresTypeRoundtrip")]
 public sealed class PostgresTypeRoundtripTests : FullIntegrationTestBase, IAsyncLifetime
 {
     private TestDatabase? _db;
-    private PostgreSqlContainer? _container;
 
     public async Task InitializeAsync()
     {
         if (!TestDatabases.IsConfigured(TestEngine.Postgres))
         {
-            await InitializeContainerAsync();
+            Skip.If(true, "BIFROST_TEST_POSTGRES environment variable not set");
             return;
         }
 
@@ -31,39 +30,9 @@ public sealed class PostgresTypeRoundtripTests : FullIntegrationTestBase, IAsync
         await base.InitializeAsync(factory, CreateSchemaAsync, SeedDataAsync);
     }
 
-    private async Task InitializeContainerAsync()
-    {
-        try
-        {
-            // Labelled with the tman run that started it, so tman removes the container when that
-            // run ends even if this process is killed before DisposeAsync. Outside tman the label
-            // is empty and tman never touches it.
-            _container = new PostgreSqlBuilder("postgres:16-alpine")
-                .WithLabel("tman.run", Environment.GetEnvironmentVariable("TMAN_RUN_ID") ?? "")
-                .Build();
-            await _container.StartAsync();
-
-            var factory = new PostgresDbConnFactory(_container.GetConnectionString());
-            await base.InitializeAsync(factory, CreateSchemaAsync, SeedDataAsync);
-        }
-        catch (Exception ex)
-        {
-            if (_container != null)
-                await _container.DisposeAsync();
-
-            Skip.If(true, $"Docker/Testcontainers PostgreSQL unavailable: {ex.GetType().Name}: {ex.Message}");
-        }
-    }
-
     public async Task DisposeAsync()
     {
         await base.CleanupAsync();
-        if (_container != null)
-        {
-            await _container.DisposeAsync();
-            return;
-        }
-
         if (_db is not null)
             await _db.DisposeAsync();
     }

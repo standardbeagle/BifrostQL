@@ -24,7 +24,7 @@ namespace BifrostQL.Core.Modules.Cdc
     ///
     /// <para>Ownership split mirrors <c>IProtocolAdapter</c>: this engine lives in Core
     /// (no hosting dependency); the host wraps <see cref="RunAsync"/> in an
-    /// <see cref="Microsoft.Extensions.Hosting.IHostedService"/> (see
+    /// <c>IHostedService</c> (see
     /// <c>BifrostServiceRegistrar</c>). The sink owns the wire; the dispatcher owns
     /// drain order, <c>dispatched_at</c> stamping, attempt counting, and backoff — a
     /// sink never touches the outbox table.</para>

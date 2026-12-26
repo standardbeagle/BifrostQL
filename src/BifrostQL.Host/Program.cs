@@ -56,6 +56,10 @@ builder.Services.AddBifrostQL(options =>
         .BindStandardConfig(builder.Configuration);
 });
 
+// Claude behind the chat endpoints (BifrostQL:Chat:Enabled). It reads its API key only when the
+// chat is mounted, so an image without a key runs.
+builder.Services.AddBifrostAnthropic();
+
 // Bearer/API clients must authenticate against the JWT scheme (and get a 401 on failure),
 // while the interactive UI keeps cookie + OIDC login. AddBifrostQL already registered the
 // cookie and OIDC handlers and set the default scheme to cookie; this runs afterwards so its

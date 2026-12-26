@@ -59,8 +59,6 @@
 	</ItemGroup>
 	<ItemGroup>
 		<InternalsVisibleTo Include="BifrostQL.Core.Test" />
-		<!-- ChatErrorSanitizationTests drive the real Anthropic tool loop through the chat
-		     middleware, faking only the SDK's IMessageService (the internal test seam). -->
 		<InternalsVisibleTo Include="BifrostQL.Server.Test" />
 		<!-- The desktop's profile-apply race facts park a request in ProfileModelCache's
 		     OnResolved test hook while the real Apply runs. -->
@@ -83,10 +81,6 @@
 		     ASP.NET Core server transports or GraphiQL UI (those are presentation
 		     concerns and live in BifrostQL.Server). -->
 		<PackageReference Include="GraphQL" Version="8.8.5" />
-		<!-- Official Anthropic C# SDK — the chat completion service's only LLM
-		     dependency; wrapped behind IChatCompletionService so nothing else in
-		     Core touches the wire types. -->
-		<PackageReference Include="Anthropic" Version="13.25.0" />
 		<!-- Logging / configuration / DI abstractions Core uses directly. These
 		     were previously supplied transitively through the ASP.NET Core
 		     framework reference that GraphQL.Server.All dragged in; referenced

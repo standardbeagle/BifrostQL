@@ -21,6 +21,7 @@ public sealed class PublicApiBaselineTests
     private static readonly string[] Packages =
     [
         "BifrostQL.Abstractions",
+        "BifrostQL.Anthropic",
         "BifrostQL.Aws",
         "BifrostQL.Core",
         "BifrostQL.Mcp",

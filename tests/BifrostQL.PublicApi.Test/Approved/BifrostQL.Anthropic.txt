@@ -1,0 +1,29 @@
+namespace BifrostQL.Core.Modules.Chat
+{
+    public sealed class AnthropicChatCompletionService : BifrostQL.Core.Modules.Chat.IChatCompletionService, System.IDisposable
+    {
+        public AnthropicChatCompletionService(BifrostQL.Core.Modules.Chat.ChatCompletionOptions options, Microsoft.Extensions.Logging.ILogger<BifrostQL.Core.Modules.Chat.AnthropicChatCompletionService>? logger = null) { }
+        public void Dispose() { }
+        public System.Collections.Generic.IAsyncEnumerable<BifrostQL.Core.Modules.Chat.ChatCompletionEvent> StreamAsync(System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Modules.Chat.ChatCompletionMessage> history, BifrostQL.Core.Modules.Chat.ChatCompletionRequestOptions? options = null, System.Threading.CancellationToken cancellationToken = default) { }
+    }
+    public sealed class ChatCompletionOptions
+    {
+        public const string ApiKeyEnvironmentVariable = "ANTHROPIC_API_KEY";
+        public const int DefaultMaxTokens = 64000;
+        public const string DefaultModel = "claude-opus-4-8";
+        public const string SectionName = "BifrostQL:Chat";
+        public ChatCompletionOptions() { }
+        public string ApiKey { get; init; }
+        public string? BaseUrl { get; init; }
+        public int MaxTokens { get; init; }
+        public string Model { get; init; }
+        public static BifrostQL.Core.Modules.Chat.ChatCompletionOptions FromConfiguration(Microsoft.Extensions.Configuration.IConfiguration configuration) { }
+    }
+}
+namespace BifrostQL.Server
+{
+    public static class BifrostAnthropicExtensions
+    {
+        public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddBifrostAnthropic(this Microsoft.Extensions.DependencyInjection.IServiceCollection services) { }
+    }
+}

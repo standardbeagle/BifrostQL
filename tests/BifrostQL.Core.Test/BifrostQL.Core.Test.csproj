@@ -45,6 +45,7 @@
 	<ProjectReference Include="..\..\src\data\BifrostQL.MySql\BifrostQL.MySql.csproj" />
 	<ProjectReference Include="..\..\src\data\BifrostQL.SqlServer\BifrostQL.SqlServer.csproj" />
 	<ProjectReference Include="..\..\src\BifrostQL.Aws\BifrostQL.Aws.csproj" />
+	<ProjectReference Include="..\..\src\BifrostQL.Anthropic\BifrostQL.Anthropic.csproj" />
 	</ItemGroup>
 
 	<!-- SqlServer / S3 provider types now live in their own assemblies. Import

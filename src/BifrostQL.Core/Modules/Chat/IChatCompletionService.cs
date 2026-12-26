@@ -35,7 +35,7 @@ namespace BifrostQL.Core.Modules.Chat
     /// <param name="Content">The turn's text; blank content is rejected fail-fast.</param>
     public sealed record ChatCompletionMessage(string Role, string Content);
 
-    /// <summary>Per-request overrides; unset values fall back to <see cref="ChatCompletionOptions"/>.</summary>
+    /// <summary>Per-request overrides; unset values fall back to the service's own settings.</summary>
     public sealed record ChatCompletionRequestOptions
     {
         /// <summary>Model id override (exact string, no date suffix).</summary>

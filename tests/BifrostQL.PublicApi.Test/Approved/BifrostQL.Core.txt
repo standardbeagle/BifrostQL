@@ -2499,12 +2499,6 @@ namespace BifrostQL.Core.Modules.Chat
         public System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Modules.Chat.ChatToolDefinition> GetToolDefinitions(BifrostQL.Core.Model.IDbModel model, BifrostQL.Core.Modules.Chat.ChatConnectorBinding binding) { }
         public static string ToolName(BifrostQL.Core.Model.IDbTable table) { }
     }
-    public sealed class AnthropicChatCompletionService : BifrostQL.Core.Modules.Chat.IChatCompletionService, System.IDisposable
-    {
-        public AnthropicChatCompletionService(BifrostQL.Core.Modules.Chat.ChatCompletionOptions options, Microsoft.Extensions.Logging.ILogger<BifrostQL.Core.Modules.Chat.AnthropicChatCompletionService>? logger = null) { }
-        public void Dispose() { }
-        public System.Collections.Generic.IAsyncEnumerable<BifrostQL.Core.Modules.Chat.ChatCompletionEvent> StreamAsync(System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Modules.Chat.ChatCompletionMessage> history, BifrostQL.Core.Modules.Chat.ChatCompletionRequestOptions? options = null, System.Threading.CancellationToken cancellationToken = default) { }
-    }
     public sealed class ChatCompletionDelta : BifrostQL.Core.Modules.Chat.ChatCompletionEvent, System.IEquatable<BifrostQL.Core.Modules.Chat.ChatCompletionDelta>
     {
         public ChatCompletionDelta(string Text) { }
@@ -2524,19 +2518,6 @@ namespace BifrostQL.Core.Modules.Chat
         public ChatCompletionMessage(string Role, string Content) { }
         public string Content { get; init; }
         public string Role { get; init; }
-    }
-    public sealed class ChatCompletionOptions
-    {
-        public const string ApiKeyEnvironmentVariable = "ANTHROPIC_API_KEY";
-        public const int DefaultMaxTokens = 64000;
-        public const string DefaultModel = "claude-opus-4-8";
-        public const string SectionName = "BifrostQL:Chat";
-        public ChatCompletionOptions() { }
-        public string ApiKey { get; init; }
-        public string? BaseUrl { get; init; }
-        public int MaxTokens { get; init; }
-        public string Model { get; init; }
-        public static BifrostQL.Core.Modules.Chat.ChatCompletionOptions FromConfiguration(Microsoft.Extensions.Configuration.IConfiguration configuration) { }
     }
     public sealed class ChatCompletionRequestOptions : System.IEquatable<BifrostQL.Core.Modules.Chat.ChatCompletionRequestOptions>
     {

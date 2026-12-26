@@ -38,8 +38,9 @@
 	<ProjectReference Include="..\..\src\BifrostQL.Core\BifrostQL.Core.csproj" />
 	<ProjectReference Include="..\BifrostQL.Testing\BifrostQL.Testing.csproj" />
 	<ProjectReference Include="..\..\src\BifrostQL.Server\BifrostQL.Server.csproj" />
-	<!-- Host-options reference page (ReferenceDocs/HostOptionsReferenceTests) reflects over the MCP options too. -->
+	<!-- Host-options reference page (ReferenceDocs/HostOptionsReferenceTests) reflects over every host package. -->
 	<ProjectReference Include="..\..\src\BifrostQL.Mcp\BifrostQL.Mcp.csproj" />
+	<ProjectReference Include="..\..\src\BifrostQL.Grpc\BifrostQL.Grpc.csproj" />
 	<ProjectReference Include="..\..\src\data\BifrostQL.Ngsql\BifrostQL.Ngsql.csproj" />
 	<ProjectReference Include="..\..\src\data\BifrostQL.Sqlite\BifrostQL.Sqlite.csproj" />
 	<ProjectReference Include="..\..\src\data\BifrostQL.MySql\BifrostQL.MySql.csproj" />

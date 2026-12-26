@@ -74,14 +74,6 @@
     <PackageReference Include="GraphQL.SystemTextJson" Version="8.8.5" />
     <PackageReference Include="GraphQL.Server.Ui.GraphiQL" Version="8.3.3" />
     <PackageReference Include="Google.Protobuf" Version="3.37.1" />
-    <!-- gRPC HTTP/2 hosting for the opt-in gRPC protocol adapter (slice 3). The
-         service/method set is generated from DbModel at runtime and dispatched
-         dynamically (byte[] marshallers + a contract-driven protobuf codec), so no
-         compiled .proto stubs are needed. Grpc.Reflection
-         carries the message types the identity-filtered reflection service reuses. Not the
-         Grpc.AspNetCore bundle: it adds the gRPC client and the .proto compiler. -->
-    <PackageReference Include="Grpc.AspNetCore.Server" Version="2.85.0" />
-    <PackageReference Include="Grpc.Reflection" Version="2.85.0" />
     <PackageReference Include="System.IO.Hashing" Version="10.0.16" />
   </ItemGroup>
 
@@ -96,6 +88,9 @@
          shared auth factory's UnmappedOidcIssuerException to fail closed and
          sanitize it on the MCP wire (protocol-adapter-security invariants 1, 3). -->
     <InternalsVisibleTo Include="BifrostQL.Mcp" />
+    <!-- The gRPC front door was part of this assembly and shares its identity gate, adapter
+         lifecycle, admission counter and refusal texts instead of keeping copies. -->
+    <InternalsVisibleTo Include="BifrostQL.Grpc" />
     <!-- The CLI's schema, export and config-generate build the model through serve's own
          ProfileCacheBootstrapper, so they print what `bifrost serve` serves. -->
     <InternalsVisibleTo Include="BifrostQL.Tool" />

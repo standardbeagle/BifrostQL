@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using FluentAssertions;
 using Xunit;
@@ -48,10 +47,7 @@ public class ProtocolPreAuthDeadlineUnificationTests
     [Fact]
     public void ServerSources_ReadThePreAuthTimeoutOnlyInTheSharedSessionHost()
     {
-        var serverRoot = LocateServerSourceRoot();
-        serverRoot.Should().NotBeNull("the BifrostQL.Server source directory must be locatable");
-
-        var files = Directory.GetFiles(serverRoot!, "*.cs", SearchOption.AllDirectories)
+        var files = ServerSources.Files()
             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}")
                      && !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}"))
             .ToList();
@@ -143,15 +139,5 @@ public class ProtocolPreAuthDeadlineUnificationTests
             }
         }
         return output.ToString();
-    }
-
-    private static string? LocateServerSourceRoot([CallerFilePath] string callerFilePath = "")
-    {
-        if (string.IsNullOrEmpty(callerFilePath)) return null;
-        var testProjectDir = Path.GetDirectoryName(callerFilePath);
-        if (testProjectDir == null) return null;
-        var repoRoot = Path.GetFullPath(Path.Combine(testProjectDir, "..", ".."));
-        var serverDir = Path.Combine(repoRoot, "src", "BifrostQL.Server");
-        return Directory.Exists(serverDir) ? serverDir : null;
     }
 }

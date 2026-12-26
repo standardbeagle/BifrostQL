@@ -22,6 +22,9 @@ public sealed class HostOptionsReferenceTests
     {
         typeof(BifrostSetupOptions).Assembly,
         typeof(BifrostQL.Mcp.McpAuthOptions).Assembly,
+        typeof(BifrostAnthropicExtensions).Assembly,
+        typeof(BifrostNatsExtensions).Assembly,
+        typeof(BifrostQL.Server.Grpc.BifrostGrpcExtensions).Assembly,
     };
 
     [Fact]

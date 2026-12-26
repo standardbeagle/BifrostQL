@@ -25,7 +25,7 @@ public class ProtocolAuthAttemptLimiterSourceScanTests
         serverRoot.Should().NotBeNull(
             "the BifrostQL.Server source directory must be locatable from the test assembly");
 
-        var files = Directory.GetFiles(serverRoot!, "*.cs", SearchOption.AllDirectories)
+        var files = ServerSources.Files()
             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}")
                      && !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}"))
             .ToList();

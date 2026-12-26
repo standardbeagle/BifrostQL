@@ -24,6 +24,7 @@ public sealed class PublicApiBaselineTests
         "BifrostQL.Anthropic",
         "BifrostQL.Aws",
         "BifrostQL.Core",
+        "BifrostQL.Grpc",
         "BifrostQL.Mcp",
         "BifrostQL.MySql",
         "BifrostQL.Nats",

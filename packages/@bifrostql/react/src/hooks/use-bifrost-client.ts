@@ -30,6 +30,11 @@ export interface BifrostClientMutateOptions {
  */
 export interface BifrostClient {
   /**
+   * The provider's endpoint. `uploadDirect` resolves an address the server
+   * gave as a path against it; without one, against the page.
+   */
+  readonly endpoint?: string;
+  /**
    * Send a document and resolve with its `data`. Not cached: wrap it in
    * `useQuery` for caching.
    */
@@ -94,6 +99,7 @@ export function useBifrostClient(): BifrostClient {
 
   return useMemo<BifrostClient>(
     () => ({
+      endpoint: config.endpoint,
       query: <T>(
         text: string,
         variables?: Record<string, unknown>,

@@ -46,6 +46,12 @@ describe('public export helpers', () => {
     });
   });
 
+  it('exports the direct upload: uploadDirect, fileContentFromToken and its error', () => {
+    expect(typeof publicApi.uploadDirect).toBe('function');
+    expect(publicApi.fileContentFromToken('t')).toEqual({ uploadToken: 't' });
+    expect(new publicApi.BifrostUploadError(403).status).toBe(403);
+  });
+
   it('exports the cache-key producer and the invalidation rule', () => {
     expect(publicApi.bifrostCacheScope({ endpoint: '/g' })).toBe('/g');
     expect(

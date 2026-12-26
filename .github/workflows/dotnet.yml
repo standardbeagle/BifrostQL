@@ -9,8 +9,9 @@ on:
     tags: [ "v*" ]
   pull_request:
     branches: [ "main" ]
-  release:
-    types: [ published ]
+  # No `release:` trigger: the tag's push already publishes. A GitHub release for that tag
+  # started a second run, which published the same commit again under its own run number
+  # (v0.4.56 is NuGet 0.4.1094 and 0.4.1101).
 
 # Opt every JavaScript-based action into the Node.js 24 runtime ahead of
 # the 2026-09-16 Node.js 20 sunset, suppressing the runner deprecation
@@ -22,7 +23,7 @@ jobs:
   # Epic tier: the fast merge gate. Test projects build their single current
   # TFM (net10.0) and the Fuzz category is excluded. The full net9/10/11
   # matrix and the fuzzers run in release-tests below, which gates
-  # pack-publish on version tags and releases.
+  # pack-publish on version tags.
   build-test:
 
     runs-on: ubuntu-latest
@@ -190,12 +191,12 @@ jobs:
           BIFROST_TEST_MYSQL: "Server=localhost;Port=3306;Database=bifrost_ci;User Id=root;Password=bifrost_ci_test;AllowPublicKeyRetrieval=True;SslMode=Preferred;AllowLoadLocalInfile=true"
         run: dotnet test tests/BifrostQL.Dba.Test/BifrostQL.Dba.Test.csproj --no-build --verbosity normal --configuration Release
 
-  # Release tier: the pre-release gate. Runs only on version tags and
-  # releases, restores the full net9/net10/net11 target matrix
+  # Release tier: the pre-release gate. Runs only on version tags,
+  # restores the full net9/net10/net11 target matrix
   # (-p:ReleaseTests=true), and runs the Fuzz category (pinned seeds —
   # deterministic). pack-publish will not run until this passes.
   release-tests:
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release'
+    if: startsWith(github.ref, 'refs/tags/v')
 
     runs-on: ubuntu-latest
     # A hang fails the job instead of running to the 6 h default (usual: ~18 min).
@@ -305,9 +306,9 @@ jobs:
 
   pack-publish:
     needs: [build-test, release-tests]
-    # Only cut/publish packages on a version tag push or a GitHub release —
-    # not on every push to main, which build-test already gates.
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release'
+    # Only cut/publish packages on a version tag push, not on every push to
+    # main, which build-test already gates.
+    if: startsWith(github.ref, 'refs/tags/v')
 
     runs-on: ubuntu-latest
 

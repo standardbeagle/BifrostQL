@@ -23,7 +23,22 @@ their fixes are in the full changelog.
 
 ## Unreleased
 
-On `main` after v0.4.56; not yet on NuGet.
+## 0.4.57 — 2026-12-25 (large batches share statements)
+
+Tag `v0.4.57` · NuGet pending.
+
+**Check your triggers.** If your app sends large batches (`<table>_batch`, 50 actions or more by default) or
+runs of adjacent inserts, more tables now write many rows with one statement instead of one per row. A trigger
+that relies on seeing one row at a time can then act differently. Most of this applies to PostgreSQL; the changes
+for tenant-scoped parents, whole-number concurrency tokens and operation ids also apply to SQL Server and MySQL.
+To keep updates and deletes of a table row by row, set `bulk-batch-threshold: 0` on it before you upgrade; each
+entry below says what the setting does for inserts. Triggers see single writes, and every write on SQLite, as before.
+
+Three more things to know:
+
+- **A batch may run twice.** When a shared attempt does not stand, it is undone and its rows are written one by one, so triggers fire again and numbers taken from sequences or identity columns are skipped. Anything a trigger does outside the transaction happens twice, and a mutation transformer can be called more than once for a row. A trigger that refuses several rows, or cannot take them, makes such a batch run again row by row; inside a server operation (`DeltaAsync`), which has no second run, it can fail the operation.
+- **If you wrote a mutation transformer that reads through `context.Connection`:** it must answer `RequiresWriteTransaction(table)` with `true`. Without that, a rule that counts or looks up rows of the same batch, such as "at most three open orders", is now asked before those rows are written on more tables, and lets them all pass without an error.
+- **If you wrote an `IBulkBatchExecutor`:** a filter can now name the target table `t`, the staging table `s` and its staged columns, on a table with a whole-number `concurrency-token` (see `BulkOpGroup`). An executor that uses other names gets SQL errors on such tables.
 
 ### Changed
 
@@ -48,7 +63,7 @@ On `main` after v0.4.56; not yet on NuGet.
 
 ## 0.4.56 — 2026-12-24 (authorization on writes, refusal codes, atomic workflows)
 
-Tag `v0.4.56` · NuGet `0.4.1094`.
+Tag `v0.4.56` · NuGet `0.4.1094`. `0.4.1101` on NuGet, `@bifrostql/types` and `@bifrostql/react` is the same commit, published a second time.
 
 ### Security
 

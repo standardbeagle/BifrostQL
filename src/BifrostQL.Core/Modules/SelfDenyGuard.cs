@@ -35,9 +35,34 @@ internal static class SelfDenyGuard
             var sql = SelfDeny.RenderUpdatePredicate(rule, data, dialect, parameters);
             return new ParameterizedSql(sql, parameters.Parameters.Skip(before).ToList());
         });
+        // A row of a run is not probed: the shared statement passes the caller's own row by, which sends
+        // the batch back to single writes, and those refuse it here.
+        if (context.WriteRunScope is not null)
+            return new Outcome(filter, Denied: false);
         var notOwnRow = await KeyedRowProbe.EvaluateAsync(table, data, priorScope, context,
             (dialect, parameters) => SelfDeny.RenderUpdatePredicate(rule, data, dialect, parameters));
         return new Outcome(filter, Denied: notOwnRow == false);
+    }
+
+    /// <summary>
+    /// Whether none of the rows a run of updates just wrote is the caller's own. Triggers run after the
+    /// statement has written every row, so one that bound a later row to the caller, which that row's
+    /// own update would have been refused for, shows here.
+    /// </summary>
+    public static async Task<bool> RunIsNotOwnAsync(
+        MutationSetContext set, SelfDenyRule rule, IReadOnlyList<IReadOnlyDictionary<string, object?>> rows)
+    {
+        var notOwn = TableFilter.MutationPredicate((dialect, parameters) =>
+        {
+            var before = parameters.Parameters.Count;
+            var sql = SelfDeny.RenderNotOwnRow(rule.Column, rule.UserId, dialect, parameters);
+            return new ParameterizedSql(sql, parameters.Parameters.Skip(before).ToList());
+        });
+        var keyColumns = set.Table.KeyColumns.ToList();
+        var stored = await MutationCommandExecutor.LoadRowsByKeys(
+            set.Connection, set.Transaction, set.Dialect!, set.Table, keyColumns, keyColumns.Select(k => k.ColumnName).ToList(),
+            rows, set.Dialect!.OrderedInsertReturningParameterLimit!.Value, set.CancellationToken, scope: notOwn);
+        return stored.Count == rows.Count;
     }
 
     /// <summary>

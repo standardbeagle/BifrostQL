@@ -43,10 +43,11 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
         /// By group id, the scope every transformer before the write scope put on the group's rows; null
         /// where there is none, or no write scope that reads them.
         /// </param>
+        /// <param name="SelfDenyRules">By group id, the <c>policy-self-deny</c> rule its rows were judged by; null where none was.</param>
         /// <param name="States">The stored rows the updates of a state-machine table were judged by; null where there are none.</param>
         internal sealed record BuiltBulkBatch(
             BulkBatchPlan Plan, IReadOnlyList<PendingOutcome> Outcomes, IReadOnlyList<TableFilter?> PriorScopes,
-            StateRunGuard? States);
+            IReadOnlyList<SelfDenyRule?> SelfDenyRules, StateRunGuard? States);
 
         /// <summary>
         /// The table's bulk fast-path threshold (<see cref="MetadataKeys.Batch.BulkThreshold"/>,
@@ -94,6 +95,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
             // and the batch applies in document order, as the per-row path does.
             var groups = new List<BulkOpGroup>();
             var priorScopes = new List<TableFilter?>();
+            var selfDenyRules = new List<SelfDenyRule?>();
             string? runSignature = null;
             // Rendered transformer filters all carry the same @p0.. parameter names, so every
             // statement of the batch must share ONE rendered filter (or none): the first
@@ -106,7 +108,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
             // Any repeated update/delete key tuple falls back to the per-row path.
             var seenKeys = new HashSet<string>(StringComparer.Ordinal);
             var seq = 0;
-            // A recorded or write-scoped row, or one with a state machine, is read around its statement by its full primary key.
+            // A row of such a table is read around its statement by its full primary key.
             var readsRows = AppliesRunByRun(ctx.Services, table);
             var requiredKey = readsRows
                 ? table.KeyColumns.Select(k => k.ColumnName).ToList()
@@ -162,8 +164,9 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                 if (staged is null)
                 {
                     // The chain left nothing to write, but the per-row path still answers for the row: it
-                    // judges a write scope, and refuses an update of a state-machine table.
-                    if (transformContext.WriteRunScope?.Binds == true || states is not null)
+                    // judges a write scope and the caller's own row, and refuses an update of a state-machine table.
+                    if (transformContext.WriteRunScope?.Binds == true || states is not null
+                        || PolicyConfigCollector.FromTable(table).SelfDenyColumns.Count > 0)
                     {
                         logger?.LogDebug("Bulk batch fast path skipped for {Table}: a row that is judged by itself has nothing to write", table.DbName);
                         return null;
@@ -171,7 +174,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                     continue; // the per-row path skips these rows too (empty data, missing key)
                 }
 
-                var (op, setColumns, keyColumns, values, filter, conflict, mutationType, observerData, transition) = staged;
+                var (op, setColumns, keyColumns, values, filter, conflict, mutationType, observerData, transition, selfDeny) = staged;
 
                 if (requiredKey.Any(k => !keyColumns.Contains(k, StringComparer.OrdinalIgnoreCase)
                                          || !values.TryGetValue(k, out var part) || part is null))
@@ -213,6 +216,8 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                     }
                     groups.Add(new BulkOpGroup(op, groups.Count, setColumns, keyColumns, filter.WhereSuffix, filter.Parameters));
                     priorScopes.Add(transformContext.WriteRunScope?.PriorScope);
+                    // The rule is part of the filter, so the rows of a run share it.
+                    selfDenyRules.Add(selfDeny);
                     runSignature = signature;
                 }
 
@@ -236,7 +241,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                     .Select(c => table.ColumnLookup.TryGetValue(c, out var column) ? column.ParameterDataType : null)
                     .ToList(),
             };
-            return new BuiltBulkBatch(plan, outcomes, priorScopes, states);
+            return new BuiltBulkBatch(plan, outcomes, priorScopes, selfDenyRules, states);
         }
 
         /// <summary>
@@ -274,17 +279,19 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
 
         /// <summary>
         /// Whether the batch's updates and deletes are applied one run at a time, with their rows read
-        /// around each statement: the table has change history, a write scope or a state machine.
+        /// around each statement: the table has change history, a write scope, a state machine or
+        /// <c>policy-self-deny</c>.
         /// </summary>
         internal static bool AppliesRunByRun(IServiceProvider? services, IDbTable table)
             => MutationNotifier.RecordsHistory(services, table)
                || Auth.WriteScope.AppliesTo(table)
-               || StateMachineConfigCollector.FromTable(table) is not null;
+               || StateMachineConfigCollector.FromTable(table) is not null
+               || PolicyConfigCollector.FromTable(table).SelfDenyColumns.Count > 0;
 
         /// <summary>
         /// Whether the plan must be built inside the write's transaction, because a transformer
         /// reads (and locks) through it on <paramref name="table"/>, or the table's change history,
-        /// write scope or state machine does.
+        /// write scope, state machine or <c>policy-self-deny</c> does.
         /// </summary>
         internal static bool PlansInTransaction(IDbTable table, MutationPipelineContext ctx)
             => ctx.Transformers.Any(t => t.RequiresWriteTransaction(table))
@@ -376,11 +383,13 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                 reason = "policy-write-when reads the stored row through the write transaction on this table";
                 return false;
             }
-            // policy-self-deny refuses the caller's own row through a locked read of it in the
-            // write's transaction (SelfDenyGuard), which the plan's chain cannot make.
-            if (Auth.PolicyConfigCollector.FromTable(table).SelfDenyColumns.Count > 0)
+            // policy-self-deny refuses the caller's own row. A run is checked around its statement
+            // (SelfDenyGuard.RunIsNotOwnAsync); an insert is judged as stored, in the per-row loop.
+            if (Auth.PolicyConfigCollector.FromTable(table).SelfDenyColumns.Count > 0
+                && (actions.Any(a => a.Action == MutationAction.Insert)
+                    || !WriteScopeGuard.WriteRunScope.TakesWriteRuns(ctx.ConnFactory.Dialect)))
             {
-                reason = "policy-self-deny reads the caller's own row through the write transaction on this table";
+                reason = "policy-self-deny is checked in the per-row loop for this batch";
                 return false;
             }
             // An update that sends a file column back unchanged is checked against the stored row
@@ -425,7 +434,8 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
             bool ConflictOnNoRows,
             MutationType MutationType,
             IDictionary<string, object?> ObserverData,
-            StateTransitionInfo? Transition = null)
+            StateTransitionInfo? Transition = null,
+            SelfDenyRule? SelfDeny = null)
         {
             /// <summary>The row can only be written by its own statement, so the batch goes per row.</summary>
             public static readonly StagedRowParts Unshareable = new(
@@ -486,7 +496,8 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
 
             return new StagedRowParts(
                 BulkOpCode.Update, setColumns, keyData.Keys.ToList(), updatedData,
-                filter, transformResult.ConflictOnNoRows, MutationType.Update, updatedData, transformResult.StateTransition);
+                filter, transformResult.ConflictOnNoRows, MutationType.Update, updatedData, transformResult.StateTransition,
+                transformResult.SelfDeny);
         }
 
         private static async Task<StagedRowParts?> StageDelete(

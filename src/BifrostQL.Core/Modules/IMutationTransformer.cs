@@ -78,7 +78,8 @@ public sealed class MutationTransformResult
     /// <summary>
     /// Set by <see cref="PolicyMutationTransformer"/> on an update that writes a
     /// <c>policy-self-deny</c> column: the rule the wrap enforces after the chain
-    /// (<see cref="SelfDenyGuard"/>). Only the engine sets it.
+    /// (<see cref="SelfDenyGuard"/>). The chain's own result carries it on, so a run of updates knows
+    /// that its rows were judged. Only the engine sets it.
     /// </summary>
     internal SelfDenyRule? SelfDeny { get; init; }
 
@@ -742,6 +743,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
             StateTransition = stateTransition,
             ConflictOnNoRows = conflictOnNoRows,
             InsertedRowCheck = insertedRowCheck,
+            SelfDeny = selfDeny,
             SelfDenyInsertCheck = selfDenyInsertCheck,
             DeclaredRefusal = declaredRefusal,
         };

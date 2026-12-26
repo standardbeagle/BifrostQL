@@ -4,7 +4,7 @@ namespace BifrostQL.Core.Storage
     /// Local filesystem storage provider for file storage.
     /// Stores files in a directory structure on the local filesystem.
     /// </summary>
-    public sealed class LocalStorageProvider : IStorageProvider, IStorageFolderProvider
+    public sealed class LocalStorageProvider : IHostedTransferProvider
     {
         public string ProviderType => "local";
 
@@ -167,6 +167,116 @@ namespace BifrostQL.Core.Storage
 
             return Task.FromResult<IReadOnlyList<FileFolderEntry>>(
                 entries.OrderBy(e => e.IsFolder ? 0 : 1).ThenBy(e => e.Key, StringComparer.OrdinalIgnoreCase).ToArray());
+        }
+
+        /// <summary>
+        /// The object's length. It has no entity tag: an upload replaces a file by rename, so a copy
+        /// reads the whole of one version whichever it opens.
+        /// </summary>
+        public Task<StoredObject?> StatAsync(
+            StorageBucketConfig bucketConfig, string fileKey, CancellationToken cancellationToken = default)
+        {
+            var file = new FileInfo(GetFullFilePath(bucketConfig, fileKey));
+            return Task.FromResult(file.Exists ? new StoredObject(file.Length, ETag: null) : null);
+        }
+
+        /// <summary>Copies through a hash, so the copy's entity tag is the MD5 every other stored file records.</summary>
+        public async Task<StoredObject> CopyAsync(
+            StorageBucketConfig bucketConfig, string sourceKey, StoredObject source, string destinationKey,
+            string contentType, CancellationToken cancellationToken = default)
+        {
+            var destinationPath = GetFullFilePath(bucketConfig, destinationKey);
+            await using var from = await OpenReadAsync(bucketConfig, sourceKey, cancellationToken);
+            if (from.Length != source.Size)
+                throw new IOException("The file changed while it was being copied.");
+            Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
+            using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(
+                System.Security.Cryptography.HashAlgorithmName.MD5);
+            try
+            {
+                long written = 0;
+                await using (var to = new FileStream(
+                    destinationPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 64 * 1024, useAsync: true))
+                {
+                    var buffer = new byte[64 * 1024];
+                    int read;
+                    while ((read = await from.ReadAsync(buffer, cancellationToken)) > 0)
+                    {
+                        hash.AppendData(buffer, 0, read);
+                        await to.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+                        written += read;
+                    }
+                }
+                if (written != source.Size)
+                    throw new IOException("The file changed while it was being copied.");
+                return new StoredObject(written, Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant());
+            }
+            catch
+            {
+                File.Delete(destinationPath);
+                throw;
+            }
+        }
+
+        public async Task<bool> ReceiveAsync(
+            StorageBucketConfig bucketConfig, string fileKey, Stream content, long size, CancellationToken cancellationToken = default)
+        {
+            var fullPath = GetFullFilePath(bucketConfig, fileKey);
+            // A name of its own, so two uploads to one key never write one file; the rename makes
+            // whichever finishes last the object, whole.
+            var partialPath = $"{fullPath}.{Guid.NewGuid():N}{PartialSuffix}";
+            Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+            var moved = false;
+            try
+            {
+                await using (var partial = new FileStream(
+                    partialPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 64 * 1024, useAsync: true))
+                {
+                    if (!await CopyExactlyAsync(content, partial, size, cancellationToken))
+                        return false;
+                }
+                File.Move(partialPath, fullPath, overwrite: true);
+                moved = true;
+                return true;
+            }
+            finally
+            {
+                if (!moved)
+                    File.Delete(partialPath);
+            }
+        }
+
+        public Task DiscardPartialAsync(
+            StorageBucketConfig bucketConfig, string fileKey, CancellationToken cancellationToken = default)
+        {
+            var fullPath = GetFullFilePath(bucketConfig, fileKey);
+            var directory = Path.GetDirectoryName(fullPath)!;
+            if (Directory.Exists(directory))
+            {
+                foreach (var partial in Directory.EnumerateFiles(directory, $"{Path.GetFileName(fullPath)}.*{PartialSuffix}"))
+                    File.Delete(partial);
+            }
+            return Task.CompletedTask;
+        }
+
+        private const string PartialSuffix = ".partial";
+
+        // True when the content is exactly 'size' bytes. Counts what arrives, never what a header
+        // declared, and stops at the first byte too many without writing it.
+        private static async Task<bool> CopyExactlyAsync(Stream content, Stream destination, long size, CancellationToken cancellationToken)
+        {
+            var buffer = new byte[64 * 1024];
+            var remaining = size;
+            while (true)
+            {
+                var read = await content.ReadAsync(buffer, cancellationToken);
+                if (read == 0)
+                    return remaining == 0;
+                if (read > remaining)
+                    return false;
+                await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+                remaining -= read;
+            }
         }
 
         private static string GetFullFolderPath(StorageBucketConfig bucketConfig, string folderKey)

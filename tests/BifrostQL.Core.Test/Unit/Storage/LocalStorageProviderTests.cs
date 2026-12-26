@@ -376,4 +376,71 @@ public class LocalStorageProviderTests : IDisposable
     }
 
     #endregion
+
+    #region Direct transfers
+
+    private StorageBucketConfig TransferConfig => new() { BucketName = _tempDir, ProviderType = "local" };
+
+    [Theory]
+    [InlineData(9)]
+    [InlineData(11)]
+    [InlineData(0)]
+    public async Task ReceiveAsync_StoresNothing_WhenTheContentIsAnotherSize(int length)
+    {
+        Assert.False(await _provider.ReceiveAsync(TransferConfig, "staged/x", new MemoryStream(new byte[length]), 10));
+
+        Assert.Empty(Directory.GetFiles(_tempDir, "*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task ReceiveAsync_ThatFails_LeavesTheEarlierObjectWhole()
+    {
+        var config = TransferConfig;
+        Assert.True(await _provider.ReceiveAsync(config, "staged/x", new MemoryStream(new byte[] { 1, 2, 3 }), 3));
+
+        Assert.False(await _provider.ReceiveAsync(config, "staged/x", new MemoryStream(new byte[] { 9, 9, 9, 9 }), 3));
+
+        Assert.Equal(new byte[] { 1, 2, 3 }, await _provider.DownloadAsync(config, "staged/x"));
+        Assert.Single(Directory.GetFiles(_tempDir, "*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task DiscardPartialAsync_RemovesOnlyWhatInterruptedUploadsToThatKeyLeft()
+    {
+        Directory.CreateDirectory(Path.Combine(_tempDir, "staged"));
+        foreach (var name in new[] { "x", "x.1.partial", "x.2.partial", "xy.1.partial" })
+            await File.WriteAllTextAsync(Path.Combine(_tempDir, "staged", name), "");
+
+        await _provider.DiscardPartialAsync(TransferConfig, "staged/x");
+
+        Assert.Equal(new[] { "x", "xy.1.partial" }, Directory.GetFiles(Path.Combine(_tempDir, "staged")).Select(Path.GetFileName).Order());
+    }
+
+    [Fact]
+    public async Task CopyAsync_OfAFileThatIsNoLongerTheOneMeasured_LeavesNoCopy()
+    {
+        var config = TransferConfig;
+        await _provider.UploadAsync(config, "staged/x", new byte[] { 1, 2, 3 });
+
+        await Assert.ThrowsAsync<IOException>(
+            () => _provider.CopyAsync(config, "staged/x", new StoredObject(2, null), "docs/x", "image/png"));
+
+        Assert.Null(await _provider.StatAsync(config, "docs/x"));
+    }
+
+    [Theory]
+    [InlineData("../outside")]
+    [InlineData("nested/../../outside")]
+    public async Task DirectTransfers_KeepTheTraversalGuard(string key)
+    {
+        var config = TransferConfig;
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(
+            () => _provider.ReceiveAsync(config, key, new MemoryStream(new byte[1]), 1));
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(
+            () => _provider.CopyAsync(config, "x", new StoredObject(1, null), key, "image/png"));
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(async () => await _provider.StatAsync(config, key));
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(() => _provider.DiscardPartialAsync(config, key));
+    }
+
+    #endregion
 }

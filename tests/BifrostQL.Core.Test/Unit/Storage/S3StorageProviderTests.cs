@@ -214,4 +214,51 @@ public class S3StorageProviderTests
         IStorageProvider provider = new S3StorageProvider(_ => new FakeS3().Client);
         await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(() => provider.OpenReadRangeAsync(Config(), fileKey, 0, 1));
     }
+
+    // A presigned upload is only as tight as what it signs: a length or type left out of the
+    // signature is one the holder of the address may choose.
+    [Fact]
+    public async Task CreateUploadUrlAsync_signs_the_length_and_the_type()
+    {
+        var query = QueryOf(await SigningProvider().CreateUploadUrlAsync(
+            Config("base"), "staged/docs/file/x", "application/pdf", 12345, TimeSpan.FromMinutes(15)));
+
+        Assert.Equal("content-length;content-type;host", query["X-Amz-SignedHeaders"]);
+        Assert.Equal("900", query["X-Amz-Expires"]);
+        // A checksum parameter would be of the empty body the SDK signed, and refuse the real one.
+        Assert.DoesNotContain(query.Keys, k => k.Contains("checksum", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task CreateDownloadUrlAsync_fixes_how_the_store_presents_the_file()
+    {
+        var query = QueryOf(await SigningProvider().CreateDownloadUrlAsync(
+            Config(), "docs/file/x", "attachment; filename*=UTF-8''a%20b.pdf", "application/octet-stream", TimeSpan.FromMinutes(5)));
+
+        Assert.Equal("attachment; filename*=UTF-8''a%20b.pdf", query["response-content-disposition"]);
+        Assert.Equal("application/octet-stream", query["response-content-type"]);
+    }
+
+    [Theory]
+    [InlineData("../outside")]
+    [InlineData(@"..\outside")]
+    public async Task Direct_transfers_keep_the_traversal_guard(string key)
+    {
+        var provider = SigningProvider();
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(
+            () => provider.CreateUploadUrlAsync(Config(), key, "image/png", 1, TimeSpan.FromMinutes(1)));
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(
+            () => provider.CreateDownloadUrlAsync(Config(), key, "inline", "image/png", TimeSpan.FromMinutes(1)));
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(() => provider.StatAsync(Config(), key));
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(
+            () => provider.CopyAsync(Config(), "docs/x", new StoredObject(1, null), key, "image/png"));
+    }
+
+    private static S3StorageProvider SigningProvider() => new(_ => new AmazonS3Client(
+        new Amazon.Runtime.BasicAWSCredentials("id", "secret"),
+        new AmazonS3Config { ServiceURL = "https://store.example", ForcePathStyle = true, AuthenticationRegion = "us-east-1" }));
+
+    private static Dictionary<string, string> QueryOf(string url)
+        => new Uri(url).Query[1..].Split('&').Select(p => p.Split('=', 2))
+            .ToDictionary(p => Uri.UnescapeDataString(p[0]), p => Uri.UnescapeDataString(p[1]));
 }

@@ -33,10 +33,6 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "Microsoft.Bcl.Cryptography"
         update-types: ["version-update:semver-major"]
-      # Npgsql's major follows .NET too: 11.0.0 ships a net10.0 build only,
-      # and BifrostQL.Ngsql targets net9.0/net10.0 (#70).
-      - dependency-name: "Npgsql"
-        update-types: ["version-update:semver-major"]
       # AWSSDK.Core 4.1 depends on System.IO.Hashing 11.0.0 for every TFM,
       # which does not support net9.0 (the reason it is ignored
       # above) and collides with the 10.x pin in BifrostQL.Server. Hold the

@@ -218,8 +218,9 @@ namespace BifrostQL.Core.Resolvers
                 var text = ExactText(dialect, table, column, value);
                 isExact &= text is not null;
                 AppendPart(exact, text ?? "");
-                // The column may round a date-time, and the kind or offset may shift it, so any two may be one row.
-                if (text is null || value is DateTime or DateTimeOffset or TimeOnly)
+                // The column may round a date-time, the kind or offset may shift it, and SQL Server ignores
+                // the zero bytes at the end of a binary value, so any two of these may be one row.
+                if (text is null || value is DateTime or DateTimeOffset or TimeOnly or byte[])
                     rough.Append("any|");
                 else
                     AppendPart(rough, text);

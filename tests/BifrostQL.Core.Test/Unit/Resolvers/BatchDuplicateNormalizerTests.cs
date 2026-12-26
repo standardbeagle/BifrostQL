@@ -185,24 +185,36 @@ public sealed class BatchDuplicateNormalizerTests
         }).Should().HaveCount(2);
     }
 
-    // A datetime column stores both values as the same moment, so the order of the three must hold.
-    [Theory]
-    [InlineData(MutationAction.Insert)]
-    [InlineData(MutationAction.Update)]
-    public void AnActionOnAKeyTheColumnMayRoundToTheSame_IsNotOvertaken(MutationAction between)
+    // The column compares both values as the same key, so the order of the three must hold.
+    public static TheoryData<string, object, object, bool> KeysTheColumnMayTakeForOne
     {
-        var stored = new DateTime(2026, 1, 2, 3, 4, 5);
-        var rounded = stored.AddMilliseconds(1);
+        get
+        {
+            var data = new TheoryData<string, object, object, bool>();
+            foreach (var insertBetween in new[] { true, false })
+            {
+                var moment = new DateTime(2026, 1, 2, 3, 4, 5);
+                data.Add("datetime", moment, moment.AddMilliseconds(1), insertBetween);
+                data.Add("binary", new byte[] { 1, 0 }, new byte[] { 1 }, insertBetween);
+            }
+            return data;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(KeysTheColumnMayTakeForOne))]
+    public void AnActionOnAKeyTheColumnMayTakeForTheSame_IsNotOvertaken(string dataType, object stored, object rounded, bool insertBetween)
+    {
         var actions = new[]
         {
-            between == MutationAction.Insert
+            insertBetween
                 ? Action(MutationAction.Delete, ("Id", rounded))
                 : Action(MutationAction.Update, ("Id", rounded), ("Status", "first")),
-            Action(between, ("Id", stored), ("Status", "second")),
+            Action(insertBetween ? MutationAction.Insert : MutationAction.Update, ("Id", stored), ("Status", "second")),
             Action(MutationAction.Update, ("Id", rounded), ("Status", "third")),
         };
 
-        BatchDuplicateNormalizer.Normalize(SqlServerDialect.Instance, BuildKeyedByType("datetime"), actions)
+        BatchDuplicateNormalizer.Normalize(SqlServerDialect.Instance, BuildKeyedByType(dataType), actions)
             .Should().Equal(actions);
     }
 

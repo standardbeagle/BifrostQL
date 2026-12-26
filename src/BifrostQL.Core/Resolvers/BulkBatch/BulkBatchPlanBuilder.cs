@@ -517,6 +517,8 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
             transformResult.ThrowIfDenied();
             // An empty delete deletes nothing, answered only after the chain (per-row rule).
             if (data.Count == 0) return null;
+            await TableMutationPipeline.AssertDeletePredicateAllowedAsync(
+                table, clientColumns, ctx.Model, ctx.UserContext, ctx.Services, ctx.CancellationToken);
             var filter = MutationCommandExecutor.RenderAdditionalFilter(transformResult.AdditionalFilter, dialect);
             var dbData = transformResult.Data;
             if (transformResult.MutationType == MutationType.Update)

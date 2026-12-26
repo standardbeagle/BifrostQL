@@ -347,6 +347,8 @@ public sealed class MutationIntentExecutor : IMutationIntentExecutor
             Services = _services,
             RestoreSoftDeleted = restore is { IsSoftDeleted: true },
             RestoreHardDeleted = restore is { IsSoftDeleted: false },
+            // Only BifrostQL's own engines hold these capabilities (see the refusal above).
+            EnginePredicate = intent.HiddenColumnWrite is not null || intent.HiddenTableAccess is not null,
             WriteScope = writeScope,
             RecordsOperationId = writeScope is not null,
             CancellationToken = cancellationToken,

@@ -121,6 +121,8 @@ On every dialect (SQL Server, PostgreSQL, MySQL, and SQLite), upsert probes row 
 
 Delete uses the table's `delete` argument. The delete input makes primary-key fields required and non-key fields optional, so primary-key deletes are the normal path. It returns the count of deleted rows.
 
+A non-key field narrows the delete: the row goes only if it holds that value. Such a field follows the same column rules as a field in a query's `filter`, in a single delete and in a batch. One you may not read is refused with `ACCESS_DENIED`.
+
 ```graphql
 mutation {
   products(delete: { productId: 42 })

@@ -86,6 +86,7 @@
     <!-- Scratch SQL Server / Postgres databases (TestDatabases.CreateAsync) for adapter facts
          whose bug only shows on a typed engine; brings the SqlServer/Ngsql/MySql providers. -->
     <ProjectReference Include="..\BifrostQL.TestDb\BifrostQL.TestDb.csproj" />
+    <ProjectReference Include="..\BifrostQL.Testing\BifrostQL.Testing.csproj" />
   </ItemGroup>
 
 </Project>

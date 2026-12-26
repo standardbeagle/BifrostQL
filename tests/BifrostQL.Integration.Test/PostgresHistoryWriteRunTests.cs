@@ -205,7 +205,11 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
         PostgresGraphQlHost.AssertNoErrors(await Batch(table, actions));
 
         (await StateAsync(table)).Should().Equal(single);
-        _statements!.Count("WITH applied AS (", $"\"{table}\"").Should().BeGreaterThan(0, "the batch tried the shared statement");
+        // "named" ignores case, so its two spellings of one key are found in the staged rows, before the shared statement.
+        var tried = table == "named"
+            ? _statements!.Count("HAVING COUNT(*) > 1", "\"__c_code\"")
+            : _statements!.Count("WITH applied AS (", $"\"{table}\"");
+        tried.Should().BeGreaterThan(0, "the batch tried the shared statement");
     }
 
     /// <summary>The undo records are those single writes leave, on one change set, also when a run is undone.</summary>

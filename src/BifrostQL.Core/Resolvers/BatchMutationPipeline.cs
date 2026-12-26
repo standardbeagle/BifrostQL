@@ -454,30 +454,28 @@ namespace BifrostQL.Core.Resolvers
             }
             else
             {
-                await using (var conn = ctx.ConnFactory.GetConnection())
+                try
                 {
-                    try
-                    {
-                        await conn.OpenAsync(ct);
-                        result = await executor.ExecuteAsync(built.Plan, conn, ct);
-                    }
-                    catch (BulkBatch.BulkBatchStagingException ex)
-                    {
-                        LogStagingFallback(logger, table, built, ex);
-                        return null;
-                    }
-                    catch (BifrostExecutionError)
-                    {
-                        throw;
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        throw;
-                    }
-                    catch (Exception ex)
-                    {
-                        throw BifrostExecutionError.FromDatabaseException(ex);
-                    }
+                    // Proved alive first: a staging failure runs the whole chain again per row.
+                    await using var conn = await WriteConnection.OpenAsync(ctx.ConnFactory, ct);
+                    result = await executor.ExecuteAsync(built.Plan, conn, ct);
+                }
+                catch (BulkBatch.BulkBatchStagingException ex)
+                {
+                    LogStagingFallback(logger, table, built, ex);
+                    return null;
+                }
+                catch (BifrostExecutionError)
+                {
+                    throw;
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    throw BifrostExecutionError.FromDatabaseException(ex);
                 }
             }
 

@@ -70,7 +70,8 @@ public interface ISqlDialect
     string? TransactionSettingStatement => null;
 
     /// <summary>
-    /// A statement run first in every write transaction, so that a dead pooled connection shows
+    /// A statement run first in every write transaction (and first on the connection of a set-based
+    /// batch, outside a transaction), so that a dead pooled connection shows
     /// before the write's own work starts and the transaction can begin on a new one. Null when the
     /// driver's <c>BeginTransaction</c> already waits for the server's answer (SQL Server, MySQL) or
     /// there is no server (SQLite). PostgreSQL returns one, because Npgsql sends <c>BEGIN</c> only

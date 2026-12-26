@@ -30,6 +30,17 @@ internal static class WriteConnection
             return transaction;
         }, cancellationToken);
 
+    /// <summary>
+    /// Opens a connection for work that begins its own transaction later (a set-based batch stages
+    /// its rows first). Where the dialect has no probe, a dead connection shows in that work.
+    /// </summary>
+    public static async Task<DbConnection> OpenAsync(IDbConnFactory factory, CancellationToken cancellationToken)
+        => (await OpenAsync(factory, async conn =>
+        {
+            await ProbeAsync(factory, conn, null, cancellationToken);
+            return true;
+        }, cancellationToken)).Connection;
+
     private static async Task ProbeAsync(
         IDbConnFactory factory, DbConnection conn, DbTransaction? transaction, CancellationToken cancellationToken)
     {

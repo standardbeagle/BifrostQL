@@ -196,6 +196,10 @@ public sealed class BatchDuplicateNormalizerTests
                 var moment = new DateTime(2026, 1, 2, 3, 4, 5);
                 data.Add("datetime", moment, moment.AddMilliseconds(1), insertBetween);
                 data.Add("binary", new byte[] { 1, 0 }, new byte[] { 1 }, insertBetween);
+                data.Add("varchar", "ABC", "abc", insertBetween);
+                data.Add("varchar", "abc ", "abc", insertBetween);
+                data.Add("varchar", "caf\u00e9", "cafe", insertBetween);
+                data.Add("varchar", "stra\u00dfe", "strasse", insertBetween);
             }
             return data;
         }

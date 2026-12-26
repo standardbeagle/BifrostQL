@@ -43,3 +43,8 @@ overrides:
   sharp: ^0.35.6
   source-map-js: ^1.2.2
   svgo: ^4.1.0
+  # domutils <4.1.0 and css-what <8.1.0 advisories. svgo (from Astro, docs
+  # site only) has no release past css-what 7 / css-select 6. css-select 7
+  # brings domutils 4; svgo imports css-what itself, so it needs its own pin.
+  'svgo>css-select': ^7.0.0
+  'svgo>css-what': ^8.1.0

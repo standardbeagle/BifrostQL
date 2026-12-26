@@ -67,6 +67,16 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **Fixed: a large batch could lose an update when two keys were spellings of one row.** On the set-based path
+  (`bulk-batch-threshold`), two updates whose keys the column compares as equal, such as `abc` and `ABC` in a MySQL
+  or SQL Server column that ignores case, a `citext` key, or `1.0` and `1.00`, reached the database as one joined
+  statement. The row was written once, with either update's values, and the batch reported success. MySQL's default
+  collations ignore case. BifrostQL now asks the database whether two staged keys are equal before it writes, and runs
+  such a batch row by row, so the later update wins. This costs one short query per batch.
+- **Changed: fewer batch actions on text keys are merged.** Two updates of `abc` with one of `ABC` between them were
+  merged across it, on both paths, so the middle one could win. They now run in order. An update that repeats a
+  concurrency token the batch has already used then ends in `CONFLICT`.
+
 ## 0.4.58 — 2026-12-26 (batches keep every write)
 
 Tag `v0.4.58` · NuGet `0.4.1153`.

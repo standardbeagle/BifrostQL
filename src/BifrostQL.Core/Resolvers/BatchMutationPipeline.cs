@@ -463,9 +463,7 @@ namespace BifrostQL.Core.Resolvers
                     }
                     catch (BulkBatch.BulkBatchStagingException ex)
                     {
-                        logger?.LogWarning(ex,
-                            "Bulk batch staging failed for {Table}; running the {Rows}-row batch on the per-row path instead",
-                            table.DbName, built.Plan.Rows.Count);
+                        LogStagingFallback(logger, table, built, ex);
                         return null;
                     }
                     catch (BifrostExecutionError)
@@ -495,6 +493,18 @@ namespace BifrostQL.Core.Resolvers
             return result.TotalAffected;
         }
 
+        /// <summary>A staging failure is a warning; two spellings of one key are the caller's data, and expected.</summary>
+        private static void LogStagingFallback(
+            ILogger? logger, IDbTable table, BulkBatch.BulkBatchPlanBuilder.BuiltBulkBatch built, BulkBatch.BulkBatchStagingException ex)
+        {
+            if (ex is BulkBatch.BulkBatchKeyCollisionException)
+                logger?.LogDebug("Bulk batch fast path skipped for {Table}: two actions have keys the database compares as equal", table.DbName);
+            else
+                logger?.LogWarning(ex,
+                    "Bulk batch staging failed for {Table}; running the {Rows}-row batch on the per-row path instead",
+                    table.DbName, built.Plan.Rows.Count);
+        }
+
         /// <summary>
         /// Runs the plan on an open transaction (a scope's, or the batch's own). Null when the
         /// executor cannot join it or its staging failed: the executor rolled back to its
@@ -514,9 +524,7 @@ namespace BifrostQL.Core.Resolvers
             }
             catch (BulkBatch.BulkBatchStagingException ex)
             {
-                logger?.LogWarning(ex,
-                    "Bulk batch staging failed for {Table}; running the {Rows}-row batch on the per-row path instead",
-                    table.DbName, built.Plan.Rows.Count);
+                LogStagingFallback(logger, table, built, ex);
                 return null;
             }
         }

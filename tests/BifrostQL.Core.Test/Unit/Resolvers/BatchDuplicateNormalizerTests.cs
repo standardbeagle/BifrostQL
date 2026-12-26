@@ -198,6 +198,7 @@ public sealed class BatchDuplicateNormalizerTests
                 data.Add("binary", new byte[] { 1, 0 }, new byte[] { 1 }, insertBetween);
                 data.Add("varchar", "ABC", "abc", insertBetween);
                 data.Add("varchar", "abc ", "abc", insertBetween);
+                data.Add("int", "1.0", 1, insertBetween);
                 data.Add("varchar", "caf\u00e9", "cafe", insertBetween);
                 data.Add("varchar", "stra\u00dfe", "strasse", insertBetween);
             }
@@ -220,6 +221,23 @@ public sealed class BatchDuplicateNormalizerTests
 
         BatchDuplicateNormalizer.Normalize(SqlServerDialect.Instance, BuildKeyedByType(dataType), actions)
             .Should().Equal(actions);
+    }
+
+    [Theory]
+    [InlineData("varchar", "item-1", "item-10")]
+    [InlineData("varchar", "abc", "abd")]
+    [InlineData("int", 1, "2")]
+    [InlineData("int", "1", "10")]
+    public void AnActionOnAKeyThatIsCertainlyAnother_IsOvertaken(string dataType, object key, object other)
+    {
+        var merged = BatchDuplicateNormalizer.Normalize(SqlServerDialect.Instance, BuildKeyedByType(dataType), new[]
+        {
+            Action(MutationAction.Update, ("Id", key), ("Status", "first")),
+            Action(MutationAction.Update, ("Id", other), ("Status", "second")),
+            Action(MutationAction.Update, ("Id", key), ("Status", "third")),
+        });
+
+        merged.Select(a => a.Data["Status"]).Should().Equal("second", "third");
     }
 
     [Theory]

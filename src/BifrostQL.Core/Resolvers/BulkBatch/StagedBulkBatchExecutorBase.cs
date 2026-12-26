@@ -24,7 +24,9 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
     ///    failure here has written nothing and throws <see cref="BulkBatchStagingException"/>,
     ///    the pipeline's safe-fallback signal): staging DDL, then chunked multi-row
     ///    parameterized INSERTs — values bind exactly as the per-row path binds them, so the
-    ///    engine's parameter coercion rules stay identical.
+    ///    engine's parameter coercion rules stay identical. Last, the staged keys are compared as
+    ///    the database compares them (<see cref="StagedKeyCollision"/>): two rows for one target row
+    ///    also fall back, since a joined write would apply only one of them.
     /// 2. APPLY: BEGIN; per-group statements (each statement its own command on the open
     ///    session transaction, its DB-reported affected count summed when the statement is
     ///    the group's data write); then the conflict probe — any __conflict row absent from
@@ -94,7 +96,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
             {
                 stagingLoad = await StageAsync(connection, null, tableRef, stagingName, outName, plan, cancellationToken);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException and not BulkBatchStagingException)
             {
                 // Nothing has touched the target table; the temp tables die with the connection.
                 throw new BulkBatchStagingException($"Bulk batch staging failed for '{tableRef}'.", ex);
@@ -165,6 +167,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                 : await LoadStagingInTransactionAsync(connection, transaction, Dialect, stagingName, plan, ct);
             if (BuildPostLoadSql(stagingName) is { } postLoad)
                 await ExecuteTextAsync(connection, transaction, postLoad, ct);
+            await StagedKeyCollision.RefuseAsync(connection, transaction, Dialect, stagingName, plan, ct);
             return load;
         }
 

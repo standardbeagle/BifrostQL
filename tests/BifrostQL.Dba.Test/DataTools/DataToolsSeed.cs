@@ -44,11 +44,7 @@ public static class DataToolsSeed
         "*.tenant_docs { tenant-filter: tenant_id }",
     ];
 
-    public static async Task SeedAsync(DbaTestDb db)
-    {
-        foreach (var sql in Statements(db.Engine))
-            await db.ExecuteAsync(sql);
-    }
+    public static Task SeedAsync(DbaTestDb db) => db.ExecuteAllAsync(Statements(db.Engine));
 
     /// <summary>The schema the engine puts the fixture's tables in.</summary>
     public static string Schema(DbaTestDb db) => db.Engine switch

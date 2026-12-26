@@ -154,6 +154,58 @@ public sealed class BatchDuplicateNormalizerTests
         { "varbinary", new byte[] { 1 }, new byte[] { 2 } },
     };
 
+    [Fact]
+    public void EqualBytesInTwoArrays_AreOneRow()
+    {
+        BatchDuplicateNormalizer.Normalize(SqlServerDialect.Instance, BuildKeyedByType("varbinary"), new[]
+        {
+            Action(MutationAction.Update, ("Id", new byte[] { 1, 2 }), ("Status", "first")),
+            Action(MutationAction.Update, ("Id", new byte[] { 1, 2 }), ("Status", "second")),
+        }).Should().ContainSingle();
+    }
+
+    [Fact]
+    public void ArrayKeys_AreNeverCollapsed()
+    {
+        BatchDuplicateNormalizer.Normalize(SqlServerDialect.Instance, BuildKeyedByType("integer[]"), new[]
+        {
+            Action(MutationAction.Delete, ("Id", new[] { 1 })),
+            Action(MutationAction.Delete, ("Id", new[] { 2 })),
+        }).Should().HaveCount(2);
+    }
+
+    [Fact]
+    public void DateTimesOfDifferentKind_AreNotCollapsed()
+    {
+        var utc = new DateTime(2026, 1, 2, 3, 0, 0, DateTimeKind.Utc);
+        BatchDuplicateNormalizer.Normalize(SqlServerDialect.Instance, BuildKeyedByType("timestamptz"), new[]
+        {
+            Action(MutationAction.Update, ("Id", utc), ("Status", "first")),
+            Action(MutationAction.Update, ("Id", DateTime.SpecifyKind(utc, DateTimeKind.Unspecified)), ("Status", "second")),
+        }).Should().HaveCount(2);
+    }
+
+    // A datetime column stores both values as the same moment, so the order of the three must hold.
+    [Theory]
+    [InlineData(MutationAction.Insert)]
+    [InlineData(MutationAction.Update)]
+    public void AnActionOnAKeyTheColumnMayRoundToTheSame_IsNotOvertaken(MutationAction between)
+    {
+        var stored = new DateTime(2026, 1, 2, 3, 4, 5);
+        var rounded = stored.AddMilliseconds(1);
+        var actions = new[]
+        {
+            between == MutationAction.Insert
+                ? Action(MutationAction.Delete, ("Id", rounded))
+                : Action(MutationAction.Update, ("Id", rounded), ("Status", "first")),
+            Action(between, ("Id", stored), ("Status", "second")),
+            Action(MutationAction.Update, ("Id", rounded), ("Status", "third")),
+        };
+
+        BatchDuplicateNormalizer.Normalize(SqlServerDialect.Instance, BuildKeyedByType("datetime"), actions)
+            .Should().Equal(actions);
+    }
+
     [Theory]
     [MemberData(nameof(KeysWhosePlainTextIsTheSame))]
     public void KeysThatDifferOnlyInDetail_AreTwoRows(string dataType, object first, object second)

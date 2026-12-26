@@ -282,12 +282,14 @@ namespace BifrostQL.Core.Resolvers
 
             try
             {
-                await using var conn = connFactory.GetConnection();
-                await conn.OpenAsync(cancellationToken);
-                await using var cmd = conn.CreateCommand();
-                cmd.CommandText = sql;
-                AddParameters(cmd, keyData);
-                var result = await cmd.ExecuteScalarAsync(cancellationToken);
+                var (conn, result) = await WriteConnection.OpenAsync(connFactory, async c =>
+                {
+                    await using var cmd = c.CreateCommand();
+                    cmd.CommandText = sql;
+                    AddParameters(cmd, keyData);
+                    return await cmd.ExecuteScalarAsync(cancellationToken);
+                }, cancellationToken);
+                await conn.DisposeAsync();
                 return result != null && result != DBNull.Value;
             }
             catch (DbException ex)

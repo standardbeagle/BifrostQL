@@ -20,7 +20,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
         /// <summary>One query per distinct key-column set, over the update and delete groups that hold more than one row.</summary>
         public static IReadOnlyList<string> BuildSql(ISqlDialect dialect, string stagingName, BulkBatchPlan plan)
         {
-            var rows = plan.Rows.CountBy(r => r.Group).ToDictionary();
+            var rows = new Dictionary<int, int>(plan.Rows.CountBy(r => r.Group));
             return plan.Groups
                 .Where(g => g.Op != BulkOpCode.Insert && g.KeyColumns.Count > 0 && rows.GetValueOrDefault(g.Id) > 1)
                 .GroupBy(g => string.Join("\u0000", g.KeyColumns), StringComparer.OrdinalIgnoreCase)

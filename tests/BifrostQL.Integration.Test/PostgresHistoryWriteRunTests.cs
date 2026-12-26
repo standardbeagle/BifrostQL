@@ -207,7 +207,7 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
         (await StateAsync(table)).Should().Equal(single);
         // "named" ignores case, so its two spellings of one key are found in the staged rows, before the shared statement.
         var tried = table == "named"
-            ? _statements!.Count("HAVING COUNT(*) > 1", "\"__c_code\"")
+            ? _statements!.Count("SELECT CASE WHEN EXISTS (SELECT 1", "\"bifrost_batch_")
             : _statements!.Count("WITH applied AS (", $"\"{table}\"");
         tried.Should().BeGreaterThan(0, "the batch tried the shared statement");
     }

@@ -68,6 +68,14 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **Fixed: a write failed when its pooled connection was already dead.** After a database restart, a
+  failover or a killed session, the pool still holds the ended connections, and the next write that drew one answered
+  `DATABASE_ERROR` although nothing had reached the database. BifrostQL now makes sure the server answers before it
+  starts a write's work, and starts on a new connection, once, when it does not. A write's hooks, operation code and
+  statements still run once: a connection that breaks after that answers `DATABASE_ERROR` as before. On PostgreSQL
+  this costs one short extra round trip for each write transaction; the other drivers already made it. See
+  [A dead pooled connection](site/src/content/docs/guides/mutations.md#a-dead-pooled-connection).
+
 ## 0.4.59 — 2026-12-26 (batches with two spellings of one key)
 
 Tag `v0.4.59` · NuGet pending.

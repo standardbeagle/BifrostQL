@@ -76,6 +76,8 @@ apply each breaking or behaviour-change step on the way.
 - **Changed: fewer batch actions on typed keys are merged.** Two actions on one date-time or `byte[]` key are merged
   only when no action on another such key stands between them; otherwise, and always for keys of other array types, they
   run in order. An update that repeats a concurrency token the batch has already used then ends in `CONFLICT`.
+- **`bifrost --help` and `-h` print the usage and exit 0**, also behind a command. They were taken for a file name and
+  ended with an error. `bifrost serve` now names an option it doesn't know as an option, not as a file or a database.
 
 ## 0.4.57 — 2026-12-25 (large batches share statements)
 

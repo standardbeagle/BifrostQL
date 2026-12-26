@@ -125,6 +125,15 @@ public sealed class ServeCommand : ICommand
             return await CommandConnection.WithConnectionStringAsync(config.ConnectionString, config.ConfigPath, output);
         }
 
+        // The parser leaves an option it doesn't know, or one without its value, among the
+        // positional args. It must not be taken for a server, database or file name.
+        var option = config.CommandArgs.FirstOrDefault(arg => arg.StartsWith('-'));
+        if (option != null)
+        {
+            WriteConnectionError(output, $"'{option}' is not a known option, or its value is missing. See 'bifrost --help'.");
+            return null;
+        }
+
         // Priority 2: Positional args (server + database)
         if (config.CommandArgs.Length == 2)
         {

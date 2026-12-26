@@ -119,6 +119,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **An export capped at the row limit asks in an in-app dialog** ("Export the first rows only?") instead of the browser's `confirm`.
 
 ### Changed
+- **One dependency fewer**: buttons take `Slot` from `radix-ui`, already a dependency, so `@radix-ui/react-slot` is no longer installed on its own or external in the bundle. A page that loads the UMD build no longer needs the `RadixReactSlot` global.
 - Boolean cells (grid, FK previews, many-to-many panels) render a check or a cross with the value as hover and screen-reader text, instead of the words `true`/`false`. A non-boolean value in a Boolean column still shows raw
 
 ### Added

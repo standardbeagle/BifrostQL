@@ -46,8 +46,9 @@ public sealed class SqlServerBulkBatchExecutor : IBulkBatchExecutor
             for (var i = 0; i < reader.FieldCount; i++)
                 bulkCopy.ColumnMappings.Add(reader.GetName(i), reader.GetName(i));
             await bulkCopy.WriteToServerAsync(reader, cancellationToken);
+            await StagedKeyCollision.RefuseAsync(sqlConnection, null, dialect, stagingName, plan, cancellationToken);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException and not BulkBatchStagingException)
         {
             // Nothing has touched the target table yet; the #temp dies with the connection.
             throw new BulkBatchStagingException($"Bulk batch staging failed for '{tableRef}'.", ex);
@@ -95,6 +96,7 @@ public sealed class SqlServerBulkBatchExecutor : IBulkBatchExecutor
             for (var i = 0; i < reader.FieldCount; i++)
                 bulkCopy.ColumnMappings.Add(reader.GetName(i), reader.GetName(i));
             await bulkCopy.WriteToServerAsync(reader, cancellationToken);
+            await StagedKeyCollision.RefuseAsync(sqlConnection, sqlTransaction, dialect, stagingName, plan, cancellationToken);
             return true;
         }, () => ExecuteAsync(sqlConnection, sqlTransaction, drop, CancellationToken.None));
 

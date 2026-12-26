@@ -50,6 +50,11 @@ public sealed class SqlServerBulkBatchIntegrationTests : IAsyncLifetime
                 status NVARCHAR(50) NOT NULL,
                 version INT NOT NULL
             );
+            CREATE TABLE coded (
+                id NVARCHAR(50) COLLATE Latin1_General_CI_AS NOT NULL PRIMARY KEY,
+                status NVARCHAR(50) NOT NULL,
+                total INT NOT NULL
+            );
             """);
     }
 
@@ -89,7 +94,7 @@ public sealed class SqlServerBulkBatchIntegrationTests : IAsyncLifetime
     {
         var loader = new DbModelLoader(_connFactory, new MetadataLoader(metadataRules ?? Array.Empty<string>()));
         var model = await loader.LoadAsync();
-        foreach (var table in new[] { "orders", "versioned" })
+        foreach (var table in new[] { "orders", "versioned", "coded" })
             model.GetTableFromDbName(table).Metadata[MetadataKeys.Batch.BulkThreshold] = bulkThreshold;
         return model;
     }
@@ -345,5 +350,35 @@ public sealed class SqlServerBulkBatchIntegrationTests : IAsyncLifetime
         // Atomicity: row 1's otherwise-valid update rolled back with the batch.
         fast.State.Should().Equal(slow.State);
         fast.State.Should().Contain("1|new|1").And.Contain("2|new|5");
+    }
+
+    /// <summary>
+    /// Both actions name the one stored row, under a collation that ignores case. A joined UPDATE
+    /// writes that row once, with whichever staged row the engine picks. In document order the
+    /// second one wins. The MySQL and PostgreSQL twin is in <see cref="StagedBulkBatchIntegrationTestBase"/>.
+    /// </summary>
+    [SkippableTheory]
+    [InlineData("update: { id: \"abc\", status: \"first\", total: 1 }", "update: { id: \"ABC\", status: \"second\", total: 2 }")]
+    [InlineData("update: { id: \"ABC\", status: \"first\", total: 1 }", "update: { id: \"abc\", status: \"second\", total: 2 }")]
+    [InlineData("delete: { id: \"abc\" }", "delete: { id: \"ABC\" }")]
+    public async Task TwoSpellingsOfOneKey_ApplyInOrder_OnBothPaths(string first, string second)
+    {
+        Skip.If(_masterConnString is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        var mutation = $"mutation {{ coded_batch(actions: [{{ {first} }}, {{ {second} }}, {{ update: {{ id: \"other\", status: \"kept\", total: 3 }} }}]) }}";
+
+        async Task<(int Total, List<string> State)> RunAsync(string threshold)
+        {
+            await ExecuteSqlAsync("DELETE FROM coded; INSERT INTO coded (id, status, total) VALUES ('abc', 'new', 0), ('other', 'new', 0);");
+            return (BatchTotal(await ExecuteAsync(await LoadModelAsync(threshold), mutation), "coded_batch"), await DumpAsync("coded"));
+        }
+
+        var fast = await RunAsync("1");
+        var slow = await RunAsync("0");
+
+        slow.State.Should().Equal(first.StartsWith("delete", StringComparison.Ordinal)
+            ? new[] { "other|kept|3" }
+            : new[] { "abc|second|2", "other|kept|3" });
+        fast.State.Should().Equal(slow.State);
+        fast.Total.Should().Be(slow.Total);
     }
 }

@@ -182,7 +182,7 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                 catch { /* best effort: the temp tables die with the connection */ }
                 // The database ended a deadlock victim's transaction (MySQL and SQL Server roll all of
                 // it back), so the per-row path must not carry on over it.
-                if (BifrostExecutionError.IsDeadlockVictim(ex))
+                if (BifrostExecutionError.IsDeadlockVictim(ex) || ex is BulkBatchStagingException)
                     throw;
                 throw new BulkBatchStagingException($"Bulk batch staging failed for '{tableRef}'.", ex);
             }
@@ -195,8 +195,8 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
     /// (the staging table dies with the connection), so the pipeline may safely retry the batch
     /// on the per-row path. A failure after the target DML begins must never use this type.
     /// </summary>
-    public sealed class BulkBatchStagingException : Exception
+    public class BulkBatchStagingException : Exception
     {
-        public BulkBatchStagingException(string message, Exception inner) : base(message, inner) { }
+        public BulkBatchStagingException(string message, Exception? inner) : base(message, inner) { }
     }
 }

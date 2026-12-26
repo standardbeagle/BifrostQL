@@ -196,6 +196,11 @@ public sealed class BatchDuplicateNormalizerTests
                 var moment = new DateTime(2026, 1, 2, 3, 4, 5);
                 data.Add("datetime", moment, moment.AddMilliseconds(1), insertBetween);
                 data.Add("binary", new byte[] { 1, 0 }, new byte[] { 1 }, insertBetween);
+                data.Add("varchar", "ABC", "abc", insertBetween);
+                data.Add("varchar", "abc ", "abc", insertBetween);
+                data.Add("int", "1.0", 1, insertBetween);
+                data.Add("varchar", "caf\u00e9", "cafe", insertBetween);
+                data.Add("varchar", "stra\u00dfe", "strasse", insertBetween);
             }
             return data;
         }
@@ -216,6 +221,24 @@ public sealed class BatchDuplicateNormalizerTests
 
         BatchDuplicateNormalizer.Normalize(SqlServerDialect.Instance, BuildKeyedByType(dataType), actions)
             .Should().Equal(actions);
+    }
+
+    [Theory]
+    [InlineData("varchar", "item-1", "item-10")]
+    [InlineData("varchar", "abc", "abd")]
+    [InlineData("int", 1, "2")]
+    [InlineData("int", "1", "10")]
+    [InlineData("\"public\".\"citext\"", "abc", "abd")]
+    public void AnActionOnAKeyThatIsCertainlyAnother_IsOvertaken(string dataType, object key, object other)
+    {
+        var merged = BatchDuplicateNormalizer.Normalize(SqlServerDialect.Instance, BuildKeyedByType(dataType), new[]
+        {
+            Action(MutationAction.Update, ("Id", key), ("Status", "first")),
+            Action(MutationAction.Update, ("Id", other), ("Status", "second")),
+            Action(MutationAction.Update, ("Id", key), ("Status", "third")),
+        });
+
+        merged.Select(a => a.Data["Status"]).Should().Equal("second", "third");
     }
 
     [Theory]
@@ -431,10 +454,42 @@ public sealed class BatchDuplicateNormalizerTests
             Action(MutationAction.Delete, ("Status", "old")),
         });
 
-        normalized.Should().HaveCount(2);
-        normalized.Count(a => a.Action == MutationAction.Delete).Should().Be(1, "identical predicate deletes collapse");
-        normalized.Count(a => a.Action == MutationAction.Update).Should().Be(1);
+        normalized.Select(a => a.Action).Should().Equal(
+            new[] { MutationAction.Delete, MutationAction.Update, MutationAction.Delete }, "the update may move its row out of the condition");
     }
+
+    [Fact]
+    public void PredicateDeletes_CollapseWhenNoWriteStandsBetweenThem()
+        => BatchDuplicateNormalizer.Normalize(SqlServerDialect.Instance, BuildTable(), new[]
+        {
+            Action(MutationAction.Delete, ("Status", "old")),
+            Action(MutationAction.Delete, ("OrderId", 1), ("LineNo", 1)),
+            Action(MutationAction.Delete, ("Status", "old")),
+        }).Should().HaveCount(2);
+
+    /// <summary>In order the delete takes the row the first update left; merged past it, the row survived.</summary>
+    [Fact]
+    public void AnUpdateDoesNotCollapsePastAPredicateDelete()
+    {
+        var actions = new[]
+        {
+            Action(MutationAction.Update, ("OrderId", 1), ("LineNo", 1), ("Status", "x")),
+            Action(MutationAction.Delete, ("Status", "x")),
+            Action(MutationAction.Update, ("OrderId", 1), ("LineNo", 1), ("Total", 5)),
+        };
+
+        BatchDuplicateNormalizer.Normalize(SqlServerDialect.Instance, BuildTable(), actions).Should().Equal(actions);
+    }
+
+    /// <summary>A decimal can't be an attribute argument.</summary>
+    [Fact]
+    public void WholeDecimalKeys_AreToldApart()
+        => BatchDuplicateNormalizer.Normalize(SqlServerDialect.Instance, BuildKeyedByType("decimal(18,0)"), new[]
+        {
+            Action(MutationAction.Update, ("Id", 1m), ("Status", "first")),
+            Action(MutationAction.Update, ("Id", 2m), ("Status", "second")),
+            Action(MutationAction.Update, ("Id", 1m), ("Status", "third")),
+        }).Should().HaveCount(2);
 
     [Fact]
     public void UnknownPolicyValue_FailsFast()

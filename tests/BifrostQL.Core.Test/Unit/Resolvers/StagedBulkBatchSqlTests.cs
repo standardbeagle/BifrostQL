@@ -26,6 +26,30 @@ public sealed class StagedBulkBatchSqlTests
         new BulkOpGroup(BulkOpCode.Delete, 2, Array.Empty<string>(), new[] { "order_id", "line_no" }, filterSql, filterParams),
     };
 
+    // ---- two staged rows for one target row ----
+
+    private static BulkBatchPlan PlanKeyedBy(params object[][] keysByGroup) => new(
+        "public", "orders", new[] { "code" },
+        keysByGroup.SelectMany((keys, g) => keys.Select(k => new BulkStagedAction(
+            0, BulkOpCode.Update, g, false, new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase) { ["code"] = k }))).ToList(),
+        keysByGroup.Select((_, g) => new BulkOpGroup(
+            BulkOpCode.Update, g, new[] { "status" }, new[] { "code" }, "", Array.Empty<SqlParameterInfo>())).ToList());
+
+    [Fact]
+    public void KeyCollision_ComparesTheStagedKeysOfEachGroupInOneQuery()
+    {
+        var plan = PlanKeyedBy(new object[] { "a", "b" }, new object[] { "c" }, new object[] { 1.0m, 1.5m });
+
+        StagedKeyCollision.BuildSql(My, Stage, plan).Should().Equal(
+            "SELECT CASE WHEN EXISTS (SELECT 1 FROM `bifrost_batch_abc` s WHERE s.`__grp` IN (0, 2) " +
+            "GROUP BY s.`__grp`, s.`__c_code` HAVING COUNT(*) > 1) THEN 1 ELSE 0 END;");
+        SqlSyntax.AssertValid(StagedKeyCollision.BuildSql(Pg, Stage, plan).Single(), SqlFlavor.Postgres, "PG key collision");
+    }
+
+    [Fact]
+    public void KeyCollision_AsksNothingWhenNoGroupHoldsTwoRows()
+        => StagedKeyCollision.BuildSql(Pg, Stage, PlanKeyedBy(new object[] { "a" }, new object[] { "A" })).Should().BeEmpty();
+
     // ---- PostgreSQL ----
 
     private static ISqlDialect Pg => PostgresDialect.Instance;

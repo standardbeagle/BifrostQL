@@ -52,7 +52,8 @@ public sealed class CommandRouter
             return 2;
         }
 
-        if (string.Equals(config.CommandName, "help", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(config.CommandName, "help", StringComparison.OrdinalIgnoreCase)
+            || IsHelpFlag(config.CommandName) || config.CommandArgs.Any(IsHelpFlag))
         {
             WriteHelp(output);
             return 0;
@@ -75,6 +76,8 @@ public sealed class CommandRouter
         WriteHelp(output);
         return 2;
     }
+
+    private static bool IsHelpFlag(string arg) => arg is "--help" or "-h";
 
     private void WriteHelp(OutputFormatter output)
     {
@@ -105,6 +108,8 @@ public sealed class CommandRouter
         output.WriteInfo("  --user               Database username (prompts for password securely)");
         output.WriteInfo("  --json               Output in JSON format for scripting");
         output.WriteInfo("  --port               Port for serve command (default: 5000)");
+        output.WriteInfo("  --host               Interface serve binds (default: 127.0.0.1); it has no authentication");
+        output.WriteInfo("  --help, -h           Show this help");
         output.WriteInfo("  --trust-server-certificate");
         output.WriteInfo("                       Accept the SQL Server TLS certificate without validating it.");
         output.WriteInfo("                       Encrypted but the server's identity is unverified, so anyone");

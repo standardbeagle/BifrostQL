@@ -95,6 +95,8 @@ Duplicate update or delete keys never reach either execution path raw: `batch-du
 | `last-wins` (default) | Collapses duplicates to their sequential net effect: `update` + `update` merges per column with the later action winning; `update` + `delete` and `delete` + `update` both net to the delete; `delete` + `delete` is one delete. Collapsed intermediates never execute, so the transformer chain, hooks and history never see them. An `update` + `update` merge keeps only the later action's concurrency token. An `insert` that names the full key ends that key's chain: `[delete k, insert k, update k]` runs all three in order and the new row survives. |
 | `reject` | Refuses the batch with a `BifrostExecutionError` and writes nothing. An insert between the two actions does not change this. |
 
+Two actions count as duplicates only when their keys are certainly the same row. A typed date-time, `TimeOnly` or `byte[]` key (host API, RESP) may be rounded or trimmed by the column, so two actions on one such key are merged only when no action on another such key stands between them. Keys of other array types are never merged. Actions that are not merged run in order.
+
 A collision involving an `upsert` is always refused under both policies because its net effect depends on whether the row already exists.
 
 The refusal messages:

@@ -4,7 +4,7 @@
 		<!-- Ship XML docs in the package (IntelliSense). Missing summaries are allowed; malformed docs and dead crefs fail the build. -->
 		<GenerateDocumentationFile>true</GenerateDocumentationFile>
 		<NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
-		<TargetFrameworks>net9.0;net10.0;net11.0</TargetFrameworks>
+		<TargetFrameworks>net10.0;net11.0</TargetFrameworks>
 		<ImplicitUsings>enable</ImplicitUsings>
 		<Nullable>enable</Nullable>
 		<RootNamespace>BifrostQL.Server</RootNamespace>
@@ -30,10 +30,8 @@
 
 	<ItemGroup>
 		<FrameworkReference Include="Microsoft.AspNetCore.App" />
-		<PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="9.0.23" Condition="'$(TargetFramework)'=='net9.0'" />
 		<PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" Condition="'$(TargetFramework)'=='net10.0'" />
 		<PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.1" Condition="'$(TargetFramework)'=='net11.0'" />
-		<PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="9.0.23" Condition="'$(TargetFramework)'=='net9.0'" />
 		<PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.16" Condition="'$(TargetFramework)'=='net10.0'" />
 		<PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="11.0.1" Condition="'$(TargetFramework)'=='net11.0'" />
 		<!-- Explicit transitive pin, every TFM.

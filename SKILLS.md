@@ -76,7 +76,7 @@ into parameterized SQL server-side by `VisualQueryBuilder` using the active
 ```
 BifrostQL.sln
 ├── src/
-│   ├── BifrostQL.Core/          # Core library (net9.0, net10.0, net11.0)
+│   ├── BifrostQL.Core/          # Core library (net10.0, net11.0)
 │   │   ├── Forms/               # Form builder and validation
 │   │   ├── Model/               # Database model classes
 │   │   │   └── Relationships/   # Strategy classes for relationship detection
@@ -264,7 +264,7 @@ public sealed class MyDbResolver : DatabaseResolverBase
 ### C# Style
 
 - **Language version**: C# 12+ with nullable reference types enabled
-- **Target frameworks**: .NET 9.0, 10.0, 11.0 (Core); .NET 10.0 for the UI, Tool, and Host apps
+- **Target frameworks**: .NET 10.0, 11.0 (Core); .NET 10.0 for the UI, Tool, and Host apps
 - **File-scoped namespaces**: Always use `namespace X.Y.Z;` (no braces)
 - **Implicit usings**: Enabled; don't duplicate common usings
 

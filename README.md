@@ -106,7 +106,7 @@ Dialect packages do not register themselves. Call `DbConnFactoryResolver.Registe
 | `BifrostQL.Sqlite` | [![nuget](https://img.shields.io/nuget/v/BifrostQL.Sqlite)](https://www.nuget.org/packages/BifrostQL.Sqlite) | SQLite dialect |
 | `BifrostQL.Tool` | [![nuget](https://img.shields.io/nuget/v/BifrostQL.Tool)](https://www.nuget.org/packages/BifrostQL.Tool) | `bifrost` CLI (`dotnet tool`) |
 
-The libraries target net9.0, net10.0 and net11.0.
+The libraries target net10.0 and net11.0.
 
 `BifrostQL.Mcp` (MCP server) and `BifrostQL.Aws` (S3 storage provider) are packable but **not published to NuGet yet**. Reference them from source (`src/BifrostQL.Mcp`, `src/BifrostQL.Aws`) until they are.
 
@@ -420,7 +420,7 @@ Policies, history, retention, encryption, state machines, events, chat, feeds an
 BifrostQL.sln
   src/
     BifrostQL.Abstractions/  # Module/dialect contracts (NuGet)
-    BifrostQL.Core/          # GraphQL engine (NuGet; net9.0, net10.0, net11.0)
+    BifrostQL.Core/          # GraphQL engine (NuGet; net10.0, net11.0)
     BifrostQL.Server/        # ASP.NET Core hosting + protocol adapters (NuGet)
     BifrostQL.Mcp/           # MCP server adapter (not yet on NuGet)
     BifrostQL.Aws/           # AWS S3 storage provider (not yet on NuGet)

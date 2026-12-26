@@ -21,7 +21,7 @@ env:
 
 jobs:
   # Epic tier: the fast merge gate. Test projects build their single current
-  # TFM (net10.0) and the Fuzz category is excluded. The full net9/10/11
+  # TFM (net10.0) and the Fuzz category is excluded. The full net10/11
   # matrix and the fuzzers run in release-tests below, which gates
   # pack-publish on version tags.
   build-test:
@@ -99,10 +99,6 @@ jobs:
         # wwwroot/** into bin. The script installs the workspace, builds the
         # packages the SPA imports, then the SPA (the same script local test runs use).
         run: ./scripts/build-ui-spa.sh
-      - name: Setup .NET 9.0
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: 9.0.x
       - name: Setup .NET 10.0
         # Projects multi-target net10.0; pin the SDK instead of relying on
         # whatever the runner image happens to preinstall.
@@ -192,7 +188,7 @@ jobs:
         run: dotnet test tests/BifrostQL.Dba.Test/BifrostQL.Dba.Test.csproj --no-build --verbosity normal --configuration Release
 
   # Release tier: the pre-release gate. Runs only on version tags,
-  # restores the full net9/net10/net11 target matrix
+  # restores the full net10/net11 target matrix
   # (-p:ReleaseTests=true), and runs the Fuzz category (pinned seeds —
   # deterministic). pack-publish will not run until this passes.
   release-tests:
@@ -266,10 +262,6 @@ jobs:
         # wwwroot/** into bin. The script installs the workspace, builds the
         # packages the SPA imports, then the SPA (the same script local test runs use).
         run: ./scripts/build-ui-spa.sh
-      - name: Setup .NET 9.0
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: 9.0.x
       - name: Setup .NET 10.0
         uses: actions/setup-dotnet@v6
         with:
@@ -336,10 +328,6 @@ jobs:
           node-version: 26
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
-      - name: Setup .NET 9.0
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: 9.0.x
       - name: Setup .NET 10.0
         uses: actions/setup-dotnet@v6
         with:

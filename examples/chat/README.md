@@ -78,7 +78,7 @@ ASPNETCORE_ENVIRONMENT=ChatDemo dotnet run --project src/BifrostQL.Host \
 `--no-launch-profile` matters: the host's launch profile sets
 `ASPNETCORE_ENVIRONMENT=Development`, which would replace `ChatDemo` and load
 none of the chat configuration. `--framework` is needed because the host
-targets `net9.0`, `net10.0` and `net11.0`. The host listens on
+targets `net10.0` and `net11.0`. The host listens on
 `http://localhost:5077`, the address the Vite dev server proxies to.
 Model and token ceiling come from the profile's `BifrostQL:Chat` section
 (`Model`, `MaxTokens`); the api key can also be set as

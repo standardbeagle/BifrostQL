@@ -9,7 +9,7 @@ If you have not installed BifrostQL yet, start with [Installation & Setup](/Bifr
 
 ## Prerequisites
 
-All three walkthroughs target ASP.NET Core on .NET 9, 10, or 11 (`BifrostQL.Server`) and a React front end using [`@standardbeagle/edit-db`](/BifrostQL/guides/embedded-editor/).
+All three walkthroughs target ASP.NET Core on .NET 10 or 11 (`BifrostQL.Server`) and a React front end using [`@standardbeagle/edit-db`](/BifrostQL/guides/embedded-editor/).
 
 ## Compare the case studies
 

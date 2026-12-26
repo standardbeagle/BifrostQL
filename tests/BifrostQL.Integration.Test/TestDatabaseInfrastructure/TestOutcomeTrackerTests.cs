@@ -167,6 +167,39 @@ public sealed class TestOutcomeTrackerTests
         }
     }
 
+    /// <summary>The runner prints only the type of a cleanup failure, so the log has to say which drop failed and why.</summary>
+    [SkippableFact]
+    public async Task A_drop_that_fails_is_an_error_and_its_cause_is_logged()
+    {
+        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        var tracker = new TestOutcomeTracker(keepAll: () => false);
+        var test = Fake.Test("Passes");
+        Fake.Start(tracker, test);
+        var db = await TestDatabases.CreateAsync(tracker, TestEngine.Postgres, "tracker drop", null);
+        await db.ExecuteAsync($"ALTER DATABASE \"{db.Name}\" IS_TEMPLATE true"); // PostgreSQL refuses to drop a template
+        try
+        {
+            await db.DisposeAsync();
+            Fake.Finish(tracker, test, failed: false);
+
+            (await tracker.FinishAsync()).Should().ContainSingle().Which.Message.Should().Contain(db.Name);
+
+            using var log = new StreamReader(new FileStream(TestDatabaseLog.FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+            (await log.ReadToEndAsync()).Should().MatchRegex($"FAILED to drop Postgres database {db.Name} .*template");
+        }
+        finally
+        {
+            await using (var conn = new Npgsql.NpgsqlConnection(db.MasterConnectionString))
+            {
+                await conn.OpenAsync();
+                await using var cmd = conn.CreateCommand();
+                cmd.CommandText = $"ALTER DATABASE \"{db.Name}\" IS_TEMPLATE false";
+                await cmd.ExecuteNonQueryAsync();
+            }
+            await TestDatabaseDrop.DropAsync(TestEngine.Postgres, db.MasterConnectionString, db.Name);
+        }
+    }
+
     private static async Task<bool> ExistsAsync(TestDatabase db)
         => (await StaleDatabaseSweep.ListAsync(db.Engine, db.MasterConnectionString)).Any(d => d.Name == db.Name);
 

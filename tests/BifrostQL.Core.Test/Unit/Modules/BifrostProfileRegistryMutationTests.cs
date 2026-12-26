@@ -57,6 +57,7 @@ public class BifrostProfileRegistryMutationTests
 
         var observed = new ConcurrentBag<int>();
         using var cts = new CancellationTokenSource();
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         var reader = Task.Run(() =>
         {
@@ -65,8 +66,13 @@ public class BifrostProfileRegistryMutationTests
                 // Snapshot count: a torn write would surface a count != 2.
                 var names = registry.All.Select(p => p.Name).ToArray();
                 observed.Add(names.Length);
+                reading.TrySetResult();
             }
         });
+
+        // On a busy machine the writes could finish before the reader's first turn,
+        // and the test would then have observed nothing.
+        await reading.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
         // Act: hammer ReplaceAll with same-size generations.
         for (var gen = 1; gen <= 2000; gen++)

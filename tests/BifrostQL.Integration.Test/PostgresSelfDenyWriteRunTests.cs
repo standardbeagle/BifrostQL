@@ -61,13 +61,13 @@ public sealed class PostgresSelfDenyWriteRunTests : IAsyncLifetime
         var metadata = new List<string> { ":root { history-table: public.change_history; user-audit-key: user_id }" };
         foreach (var (table, rules) in Tables)
         {
-            metadata.Add($"public.{table} {{ tenant-filter: account_id; policy-self-deny: rate, status{rules}; bulk-batch-threshold: 2 }}");
-            metadata.Add($"public.{table}_single {{ tenant-filter: account_id; policy-self-deny: rate, status{rules}; bulk-batch-threshold: 0 }}");
+            metadata.Add($"public.{table} {{ tenant-filter: account_id; policy-actions: read,create,update,delete; policy-self-deny: rate, status{rules}; bulk-batch-threshold: 2 }}");
+            metadata.Add($"public.{table}_single {{ tenant-filter: account_id; policy-actions: read,create,update,delete; policy-self-deny: rate, status{rules}; bulk-batch-threshold: 0 }}");
         }
         // The rule names the key, so it covers every update, and a column the server takes out of updates.
         foreach (var (table, threshold) in new[] { ("keyed", 2), ("keyed_single", 0) })
         {
-            metadata.Add($"public.{table} {{ tenant-filter: account_id; policy-self-deny: id, created_by; bulk-batch-threshold: {threshold} }}");
+            metadata.Add($"public.{table} {{ tenant-filter: account_id; policy-actions: read,create,update,delete; policy-self-deny: id, created_by; bulk-batch-threshold: {threshold} }}");
             metadata.Add($"public.{table}.created_by {{ populate: created-by }}");
         }
         _host = await PostgresGraphQlHost.StartAsync("self_writes", ddl, metadata);

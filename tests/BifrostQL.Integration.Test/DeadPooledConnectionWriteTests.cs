@@ -36,6 +36,8 @@ public abstract class DeadPooledConnectionWriteTestBase : IAsyncLifetime
     private IHost? _host;
     private HttpClient _client = null!;
 
+    private readonly CountingTransformer _transformer = new();
+
     protected CountingHook Hook { get; } = new();
     protected string ConnectionString => _db!.ConnectionString;
 
@@ -91,7 +93,8 @@ public abstract class DeadPooledConnectionWriteTestBase : IAsyncLifetime
                     .BindConfiguration(config.GetSection("Bifrost"))
                     .BindConnectionString(ConnectionString)
                     .BindProvider(Provider.ToString())
-                    .AddOperation<AddNote>());
+                    .AddOperation<AddNote>()
+                    .AddMutationTransformers(new IMutationTransformer[] { _transformer }));
             });
             web.Configure(app =>
             {
@@ -107,6 +110,7 @@ public abstract class DeadPooledConnectionWriteTestBase : IAsyncLifetime
         // The model loads on the first request, on connections of its own.
         AssertNoErrors(await PostAsync("{ notes { data { id } } }"));
         Hook.Reset();
+        _transformer.CallsPerRow.Clear();
     }
 
     public async Task DisposeAsync()
@@ -147,6 +151,7 @@ public abstract class DeadPooledConnectionWriteTestBase : IAsyncLifetime
         AssertNoErrors(await PostAsync($"mutation {{ {mutation} }}"));
 
         Convert.ToInt32(await ScalarAsync(storedSql), CultureInfo.InvariantCulture).Should().Be(1);
+        _transformer.CallsPerRow.Values.Should().OnlyContain(calls => calls == 1, "a transformer may act outside the database");
         Hook.CallsPerRow.Values.Should().OnlyContain(calls => calls == 1, "a hook may act outside the database");
         if (mutation == "addNote")
             (AddNote.Runs - operationsBefore).Should().Be(1, "an operation's own code may act outside the database");
@@ -237,6 +242,23 @@ public abstract class DeadPooledConnectionWriteTestBase : IAsyncLifetime
                 await cmd.ExecuteNonQueryAsync();
             }
             return Array.Empty<string>();
+        }
+    }
+
+    /// <summary>Counts how often the chain runs for each row of <c>notes</c>, and changes nothing.</summary>
+    private sealed class CountingTransformer : IMutationTransformer
+    {
+        public System.Collections.Concurrent.ConcurrentDictionary<string, int> CallsPerRow { get; } = new();
+
+        public int Priority => 200;
+
+        public bool AppliesTo(IDbTable table, MutationType mutationType, MutationTransformContext context) => table.DbName == "notes";
+
+        public ValueTask<MutationTransformResult> TransformAsync(
+            IDbTable table, MutationType mutationType, Dictionary<string, object?> data, MutationTransformContext context)
+        {
+            CallsPerRow.AddOrUpdate(data.TryGetValue("id", out var id) ? $"{id}" : "set", 1, (_, n) => n + 1);
+            return ValueTask.FromResult(new MutationTransformResult { MutationType = mutationType, Data = data });
         }
     }
 

@@ -112,11 +112,18 @@ public sealed class WriteOnADeadPooledConnectionTests
         _workRuns.Should().Be(0);
     }
 
-    [Fact]
-    public async Task A_timeout_is_not_retried_even_when_the_driver_closed_the_connection()
+    public static readonly TheoryData<Exception> Timeouts = new()
+    {
+        new TimeoutException(),                              // Npgsql, MySqlConnector
+        new System.ComponentModel.Win32Exception(258),       // SqlClient: WAIT_TIMEOUT
+    };
+
+    [Theory]
+    [MemberData(nameof(Timeouts))]
+    public async Task A_timeout_is_not_retried_even_when_the_driver_closed_the_connection(Exception timeout)
     {
         var act = () => WriteAsync(MySqlDialect.Instance,
-            new FakeConnection { OnBegin = c => c.Die(new FakeDbException(null, new TimeoutException())) }, new FakeConnection());
+            new FakeConnection { OnBegin = c => c.Die(new FakeDbException(null, timeout)) }, new FakeConnection());
 
         await act.Should().ThrowAsync<BifrostExecutionError>();
         _drawn.Should().ContainSingle("the server is slow, not gone: a second wait helps nobody");

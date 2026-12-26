@@ -3,6 +3,7 @@ using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
 using BifrostQL.Model;
 using BifrostQL.Sqlite;
+using BifrostQL.Core.Resolvers;
 using FluentAssertions;
 using Microsoft.Data.Sqlite;
 using Xunit;
@@ -133,6 +134,35 @@ public sealed class TreeSyncDeadlockRetryTests : IAsyncLifetime
         await act.Should().ThrowAsync<Exception>();
         loads.Should().Be(runs);
     }
+
+    /// <summary>The start of the tree's transaction answers like any other write's.</summary>
+    [Fact]
+    public async Task A_transaction_that_cannot_begin_is_a_database_error()
+    {
+        var injected = new List<DbException>();
+
+        var act = () => SyncRenameAsync(sql =>
+        {
+            if (IsBegin(sql)) Throw(injected, SqlServerError(LockRequestTimeout));
+        });
+
+        var thrown = (await act.Should().ThrowAsync<BifrostExecutionError>()).Which;
+        thrown.ErrorCode.Should().Be(BifrostExecutionError.DatabaseErrorCode);
+        thrown.InnerException.Should().BeSameAs(injected[0]);
+    }
+
+    [Fact]
+    public async Task A_cancelled_begin_stays_a_cancellation()
+    {
+        var act = () => SyncRenameAsync(sql =>
+        {
+            if (IsBegin(sql)) throw new OperationCanceledException();
+        });
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    private static bool IsBegin(string sql) => sql.StartsWith("BEGIN", StringComparison.OrdinalIgnoreCase);
 
     private const string DeadlockVictim = "1205";
     private const string LockRequestTimeout = "1222";

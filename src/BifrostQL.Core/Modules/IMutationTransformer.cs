@@ -335,6 +335,7 @@ public sealed class MutationTransformContext
             _storedRowRead = _storedRowRead,
             WriteRunScope = WriteRunScope,
             StagedVersion = StagedVersion,
+            LockedRow = LockedRow,
         };
 
     /// <summary>
@@ -365,6 +366,21 @@ public sealed class MutationTransformContext
     {
         var copy = With();
         copy.StagedVersion = guard;
+        return copy;
+    }
+
+    /// <summary>
+    /// Set while one update of a batch is judged before any is written: the stored row, already locked,
+    /// with every column its state machine reads (<see cref="StateRunGuard"/>). Null on every other path,
+    /// where <see cref="StateMachineMutationTransformer"/> reads the row itself.
+    /// </summary>
+    internal IReadOnlyDictionary<string, object?>? LockedRow { get; private set; }
+
+    /// <summary>This context for one planned row that is already read and locked.</summary>
+    internal MutationTransformContext WithLockedRow(IReadOnlyDictionary<string, object?> row)
+    {
+        var copy = With();
+        copy.LockedRow = row;
         return copy;
     }
 

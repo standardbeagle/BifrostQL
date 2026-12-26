@@ -66,8 +66,8 @@ The fast path engages when all of these hold; anything else falls back to the pe
 - no registered mutation transformer needs to see the batch's earlier rows on the table: `IMutationTransformer.RequiresWriteTransaction(table)` returns `true` and `ChecksBatchBeforeWriting(table)` returns `false`. The cross-tenant parent check (a database foreign key that references a `tenant-filter` table) judges every row before the first is written, inside the write's transaction, and reads each distinct parent once. After the write it asks about all of them once more, normally with one read per parent table: if a trigger on the written table moved a parent to another tenant, the batch is rolled back and run per row (inside a [server operation](#inside-a-server-operation) it is refused with `ACCESS_DENIED`). A parent that triggers move away and back within the same batch is not noticed, because it is the caller's before and after. It keeps a table per row when the foreign key references the table itself, because an earlier row of the batch may be the parent, when an update in the batch names only some columns of a multi-column foreign key, because the others come from a stored row that an earlier row may write, and when a foreign key has `fk-requires`, because a trigger may close the parent between two rows,
 - no upsert actions (the upsert existence probe is per-row by design),
 - no empty-column inserts (a default-values insert `insert: {}` has no columns to stage),
-- the table has no state machine,
-- every row's transformer filter (tenant scope, policy row scope, soft-delete guard) renders identically — true for normal tenant/policy filters, and for a `concurrency-token` of type `smallint`, `int` or `bigint`, which the shared statement checks against each row's own staged version. Filters that vary per row, such as a decimal, date or `rowversion` token at *different* versions in one batch, fall back. On a table with change history or a write scope a new filter starts a new run instead,
+- the table has no state machine, or the provider is PostgreSQL ([updates and deletes with a state machine](#updates-and-deletes-with-a-state-machine)) and the table does not set `state-audit: in-transaction`,
+- every row's transformer filter (tenant scope, policy row scope, soft-delete guard) renders identically — true for normal tenant/policy filters, and for a `concurrency-token` of type `smallint`, `int` or `bigint`, which the shared statement checks against each row's own staged version. Filters that vary per row, such as a decimal, date or `rowversion` token at *different* versions in one batch, fall back. On a table with change history, a write scope or a state machine a new filter starts a new run instead,
 - the document has at most 8 runs (see [How the fast path keeps document order](#how-the-fast-path-keeps-document-order)).
 
 ### With an operation id
@@ -118,7 +118,7 @@ The fast path merges only **adjacent** rows with the same verb, the same columns
 
 - A foreign key is checked when the statement ends. Deletes that satisfy it only together, such as `[delete parent, delete child]` on a self-referencing table, apply on the fast path and fail per row with `FOREIGN_KEY_VIOLATION`. Inserts that satisfy it only together, such as `[insert child, insert parent]`, apply on both paths on PostgreSQL, where the per-row loop writes the run as one statement too, and fail per row on the other dialects. The key holds afterwards either way. Nothing in the response tells a caller which path ran, so a document that relies on this works only above the threshold, or for inserts on PostgreSQL.
 - A non-deferrable unique index is checked per row, in the order the query plan visits them, which the statement does not fix to document order. Update chains that hand a value down (`[a -> z, b -> a]`, and the same in reverse) matched the per-row result in every case we measured, up to 5,000 rows on PostgreSQL, but no test can pin a planner's choice. A document that depends on the order inside one update run should set `bulk-batch-threshold: 0` on that table.
-- A trigger sees the whole statement. On SQL Server an `AFTER` trigger fires once per run with every row in `inserted` and `deleted`, so one written for a single row (`SELECT @id = id FROM inserted`) handles only one of them. On PostgreSQL an `AFTER … FOR EACH ROW` trigger runs once per row, but after the whole run is stored, so a running total it reads already includes the run's later rows, and a `BEFORE` trigger does not see what the `AFTER` trigger of an earlier row in the run wrote (a number taken from a counter that an `AFTER` trigger advances comes out the same for every row). Set `bulk-batch-threshold: 0` on a table whose triggers rely on one row at a time. On PostgreSQL that setting splits a run of inserts only on a table with change history or a write scope (below).
+- A trigger sees the whole statement. On SQL Server an `AFTER` trigger fires once per run with every row in `inserted` and `deleted`, so one written for a single row (`SELECT @id = id FROM inserted`) handles only one of them. On PostgreSQL an `AFTER … FOR EACH ROW` trigger runs once per row, but after the whole run is stored, so a running total it reads already includes the run's later rows, and a `BEFORE` trigger does not see what the `AFTER` trigger of an earlier row in the run wrote (a number taken from a counter that an `AFTER` trigger advances comes out the same for every row). Set `bulk-batch-threshold: 0` on a table whose triggers rely on one row at a time. On PostgreSQL that setting splits a run of inserts only on a table with change history, a write scope or a state machine (below).
 
 ## Insert runs on the per-row loop
 
@@ -178,7 +178,7 @@ The conditions listed under [change history](#with-change-history) apply here to
 
 ### Batches that mix inserts with updates and deletes
 
-On PostgreSQL, a batch on a table with change history or a write scope is written in document order, one stretch at a time. A stretch of adjacent inserts shares its statements as described under [change history](#with-change-history) and [write scope](#with-a-write-scope). A stretch of adjacent updates and deletes counts as a batch of its own: from `bulk-batch-threshold` actions on, and with at most 8 runs, it takes the fast path when its turn comes, so it sees what the stretches before it wrote. At most 8 stretches of a batch take the fast path, because each run stages its rows in temporary tables whose locks PostgreSQL holds until the batch commits; later ones go row by row. Upserts are written one by one and end a stretch. If one stretch has to go row by row, the others keep their shared statements; if an action is refused, the whole batch is rolled back. Send the updates and deletes next to each other if the batch has a choice.
+On PostgreSQL, a batch on a table with change history, a write scope or a state machine is written in document order, one stretch at a time. A stretch of adjacent inserts shares its statements as described under [change history](#with-change-history) and [write scope](#with-a-write-scope). A stretch of adjacent updates and deletes counts as a batch of its own: from `bulk-batch-threshold` actions on, and with at most 8 runs, it takes the fast path when its turn comes, so it sees what the stretches before it wrote. At most 8 stretches of a batch take the fast path, because each run stages its rows in temporary tables whose locks PostgreSQL holds until the batch commits; later ones go row by row. Upserts are written one by one and end a stretch. If one stretch has to go row by row, the others keep their shared statements; if an action is refused, the whole batch is rolled back. Send the updates and deletes next to each other if the batch has a choice.
 
 ### Updates and deletes with a write scope
 
@@ -197,6 +197,24 @@ The batch is rolled back to a savepoint and its rows are written and judged one 
 What two checks cannot see is the same as for [inserts](#with-a-write-scope), and what a delete's trigger or cascade hides is the same as [with change history](#updates-and-deletes-with-change-history). Set `bulk-batch-threshold: 0` on a table with such triggers, and on one whose deletes give a membership back through `ON DELETE SET DEFAULT`.
 
 The rows go one by one from the start when they stand in a stretch, between inserts or upserts, of fewer than `bulk-batch-threshold` actions, when an action does not name the full primary key, when a row has nothing left to write once the server's own columns are taken out, or when the table has `policy-self-deny` or `policy-write-when`.
+
+### Updates and deletes with a state machine
+
+On PostgreSQL, a batch of updates and deletes on a table with a [state machine](/BifrostQL/guides/state-machines/) takes the set-based fast path, under [its rules](#when-the-fast-path-runs), with or without change history and a write scope. BifrostQL reads and locks the rows of all updates once. Each update is then judged as it is alone, against its own row: the transition, its grants, its `transition-not-by` rules and its `transition-actors` record. The statement checks the state again, so rows that leave different states are a run each.
+
+A trigger can change what a later row was judged by. A run that sets the state is therefore asked about again: before it is written, unless it is the first, and after it, when it has several rows. The state, the author columns and the actor records must be what the rows were judged by, and afterwards what the run wrote.
+
+The batch is rolled back to a savepoint and its rows are written and judged one by one when:
+
+- a transition is refused, so the refusal names its action;
+- a row does not exist, is out of the caller's reach, or is found under another spelling of its key;
+- a trigger changed the state, an author or an actor record of a row of the batch.
+
+The checks cannot see a row that was different only at its own turn: a trigger that changes one of these columns of a later row and changes it back within the same run, or one that changes a later row only while that row is still in its old state. What a delete's trigger or cascade hides is the same as [with change history](#updates-and-deletes-with-change-history). Set `bulk-batch-threshold: 0` on a table with such triggers.
+
+The rows go one by one from the start when an update does not name the full primary key, or when the table has `state-audit: in-transaction`.
+
+Inserts share their statements as on any other table, in document order: only adjacent rows with the same columns do. An insert is judged by its own values alone, so its run needs no second look. `bulk-batch-threshold: 0` keeps the inserts of such a table one by one too.
 
 ## Streaming staging loads
 

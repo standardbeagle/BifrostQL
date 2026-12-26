@@ -54,12 +54,13 @@ public sealed class PostgresGraphQlHost : IAsyncDisposable
     /// <paramref name="beforeBifrost"/> adds middleware ahead of BifrostQL (a host's own error
     /// handling), and <paramref name="serverConnection"/> edits only the server's connection
     /// string (session settings such as <c>statement_timeout</c>); <see cref="ConnectionString"/>
-    /// stays the plain one the test's own reads use.
+    /// stays the plain one the test's own reads use. <paramref name="replaced"/> runs after BifrostQL has
+    /// registered its services, to replace one of them.
     /// </summary>
     public static async Task<PostgresGraphQlHost> StartAsync(
         string purpose, string ddl, IReadOnlyList<string> metadata, Action<IServiceCollection>? services = null,
         Action<BifrostSetupOptions>? bifrost = null, Action<IApplicationBuilder>? beforeBifrost = null,
-        Action<NpgsqlConnectionStringBuilder>? serverConnection = null)
+        Action<NpgsqlConnectionStringBuilder>? serverConnection = null, Action<IServiceCollection>? replaced = null)
     {
         var database = await TestDatabases.CreateAsync(TestEngine.Postgres, purpose);
         await database.ExecuteAsync(ddl);
@@ -92,6 +93,7 @@ public sealed class PostgresGraphQlHost : IAsyncDisposable
                         .BindProvider("postgres");
                     bifrost?.Invoke(options);
                 });
+                replaced?.Invoke(collection);
             });
             web.Configure(app =>
             {

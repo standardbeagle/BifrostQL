@@ -39,6 +39,13 @@ public sealed class SqlServerDbConnFactory : IDbConnFactory
     }
 
     /// <inheritdoc />
+    public void ClearPool(DbConnection connection)
+    {
+        if (connection is SqlConnection pooled)
+            SqlConnection.ClearPool(pooled);
+    }
+
+    /// <inheritdoc />
     public Core.Resolvers.BulkBatch.IBulkBatchExecutor? BulkBatchExecutor => SqlServerBulkBatchExecutor.Instance;
 
     /// <inheritdoc />

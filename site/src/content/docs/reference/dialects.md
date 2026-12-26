@@ -146,6 +146,24 @@ Upsert is dialect-agnostic and does not emit native single-statement upsert SQL 
 | MySQL | `FOR UPDATE` |
 | SQLite | None. Refused with `ROW_LOCK_UNSUPPORTED`, as is a custom dialect that declares neither `UpdateLockClause` nor `UpdateLockTableHint`. |
 
+### Dead pooled connections
+
+How a [write finds out](/BifrostQL/guides/mutations/#a-dead-pooled-connection) that its pooled
+connection is dead before its work starts:
+
+| Database | First round trip | Taken as dead |
+|----------|------------------|---------------|
+| SQL Server | The driver's own begin | The driver closed the connection. SqlClient also checks a pooled connection when it opens it, and usually replaces a dead one itself. |
+| PostgreSQL | `SHOW transaction_isolation`, because Npgsql sends `BEGIN` only with the first command | SQLSTATE class `08`, `57P01` to `57P03`, a socket error, or the driver closed the connection |
+| MySQL | The driver's own begin | The driver closed the connection. MySqlConnector also resets a pooled connection when it opens it (`ConnectionReset`, on by default), and then replaces a dead one itself. |
+| SQLite | None: there is no server | Never |
+
+Before the second attempt BifrostQL clears the driver's pool (`IDbConnFactory.ClearPool`), because
+the pool's other idle connections are usually dead too. Connections in use are not cut off.
+
+A driver that reports an error without one of these signs is not trusted to mean a dead connection,
+and the write fails with that error.
+
 ### Reading keys on PostgreSQL
 
 Primary keys, foreign keys and unique constraints come from `pg_constraint`, not `information_schema`, whose
@@ -243,6 +261,12 @@ A subclass of `SqlDialectBase` must implement the abstract members that have no 
 - `SearchPredicate` (native `_search` full-text predicate)
 - `LowerDateAdd`, `LowerDateDiff`, `LowerDatePart`, and `LowerJsonGet` (`SqlExpr` lowering)
 - S3 object-key helpers (`RenderKeySegment`, `PercentEncodeUtf8`, `BinaryOrder`, and the `Key*` string/int formatting helpers)
+
+If your driver's `BeginTransaction` returns before the server has answered, as Npgsql's does, override
+`TransactionStartProbe` with a cheap statement that takes no snapshot and no lock. Without it, a
+write that draws a [dead pooled connection](#dead-pooled-connections) fails. Implement
+`IDbConnFactory.ClearPool` as well if your driver pools connections. The default does nothing, and the
+one retry may then draw another dead connection.
 
 `ISqlDialect` has no upsert-generation member (upserts are dispatched at the resolver layer).
 

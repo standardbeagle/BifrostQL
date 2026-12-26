@@ -30,6 +30,11 @@ public sealed class PostgresDialect : StandardConcatDialectBase
     public override string? TransactionSettingStatement => "SELECT set_config(@setting_name, @setting_value, true)";
 
     /// <inheritdoc />
+    /// <remarks>A utility statement, not a <c>SELECT</c>: a query takes the snapshot after which
+    /// PostgreSQL refuses <c>SET TRANSACTION ISOLATION LEVEL</c>.</remarks>
+    public override string? TransactionStartProbe => "SHOW transaction_isolation";
+
+    /// <inheritdoc />
     public override string? ListenStatement(string channel) => $"LISTEN {EscapeIdentifier(channel)}";
 
     /// <inheritdoc />

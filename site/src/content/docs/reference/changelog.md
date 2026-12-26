@@ -23,6 +23,21 @@ their fixes are in the full changelog.
 
 ## Unreleased
 
+- **Fixed: a write failed when its pooled connection was already dead.** After a database restart, a
+  failover or a killed session, the pool still holds the ended connections, and the next write that drew one answered
+  `DATABASE_ERROR` although nothing had reached the database. BifrostQL now makes sure the server answers before it
+  starts a write's work, and starts on a new connection, once, when it does not. A write's hooks, operation code and
+  statements still run once: a connection that breaks after that answers `DATABASE_ERROR` as before. On PostgreSQL
+  this costs one short extra round trip for each write transaction; the other drivers already made it. See
+  [A dead pooled connection](/BifrostQL/guides/mutations/#a-dead-pooled-connection).
+- **Changed: on PostgreSQL a write's transaction is open before its own work starts.** `BEGIN` used to reach the server
+  with the first statement. If your operation, hook or workflow calls another system before its first query, the
+  session now waits idle in transaction during that call: it holds a server connection in a transaction pooler,
+  counts against `idle_in_transaction_session_timeout`, and `now()` is the moment the write started. See
+  [One transaction per mutation operation](/BifrostQL/guides/server-operations/#one-transaction-per-mutation-operation).
+- **Fixed: `save` and `sync` answer `DATABASE_ERROR` when their transaction cannot start**, as the other writes do.
+  They answered "Error trying to resolve field" with the driver's name as the code.
+
 ## 0.4.59 — 2026-12-26 (batches with two spellings of one key)
 
 Tag `v0.4.59` · NuGet pending.

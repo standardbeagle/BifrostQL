@@ -39,6 +39,13 @@ public sealed class MySqlDbConnFactory : IDbConnFactory
     }
 
     /// <inheritdoc />
+    public void ClearPool(DbConnection connection)
+    {
+        if (connection is MySqlConnection pooled)
+            MySqlConnection.ClearPool(pooled);
+    }
+
+    /// <inheritdoc />
     public Core.Resolvers.BulkBatch.IBulkBatchExecutor? BulkBatchExecutor => MySqlBulkBatchExecutor.Instance;
 
     /// <inheritdoc />

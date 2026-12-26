@@ -32,6 +32,15 @@ namespace BifrostQL.Core.Model
         DbConnection GetConnection();
 
         /// <summary>
+        /// Drops the pool <paramref name="connection"/> came from, so that the next
+        /// <see cref="GetConnection"/> opens a new session. Called when that connection proved dead
+        /// before a write started: whatever ended it has usually ended the pool's idle connections
+        /// too. Connections in use stay usable and are closed when they are returned. The default
+        /// does nothing, and the write's one retry may then draw another dead connection.
+        /// </summary>
+        void ClearPool(DbConnection connection) { }
+
+        /// <summary>
         /// The SQL dialect for generating database-specific SQL syntax
         /// (identifier escaping, pagination, LIKE patterns).
         /// </summary>

@@ -203,12 +203,22 @@ public sealed class TreeSyncExecutor
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        await using var conn = connFactory.GetConnection();
-        await conn.OpenAsync(cancellationToken);
-
         // Transaction control as SQL on the open connection (dialect keywords),
         // not the ADO.NET DbTransaction API — the boundary shows up in the SQL.
-        await ExecuteRawAsync(conn, _dialect.BeginTransactionSql, cancellationToken);
+        DbConnection opened;
+        try
+        {
+            (opened, _) = await WriteConnection.OpenAsync(connFactory, async c =>
+            {
+                await ExecuteRawAsync(c, _dialect.BeginTransactionSql, cancellationToken);
+                return true;
+            }, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw BifrostExecutionError.FromDatabaseException(ex);
+        }
+        await using var conn = opened;
 
         TreeRun run;
         try

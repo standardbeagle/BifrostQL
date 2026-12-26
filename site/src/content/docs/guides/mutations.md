@@ -650,6 +650,39 @@ BifrostQL does not order the locks a save takes: parent-first locking (locking a
 its lines, so that two saves of one document queue instead of deadlocking) is not in this release.
 Two saves of one document can still deadlock, and one of them is then refused as above.
 
+## A dead pooled connection
+
+A connection pool hands out an idle connection without knowing whether the database ended it
+meanwhile (a restart, a failover, a killed session). Before a write's own work starts, BifrostQL
+waits for the server's answer on the connection it drew. If the connection proves dead, the
+transaction starts on a new one, and the caller sees nothing of it. This covers every mutation form
+(`insert`, `update`, `delete`, `upsert`, `updateWhere`, `_batch`, `delta`, `save`, `sync`), server
+operations and workflow transactions, with or without an operation id. The approval mutations
+(`approve`, `reject`) and the undo of [deferred effects](/BifrostQL/guides/deferred-effects/) are not covered:
+they answer an error, and the caller sends them again.
+
+Only the start is repeated. A dead connection never makes your hooks, transformers or operation code
+run twice. Two other rules can run a transformer again for the same row, so one that acts outside the
+database must allow for it:
+
+- **A large batch that leaves the set-based path** (`bulk-batch-threshold`) runs its transformers once
+  to plan and again for each row it then writes one by one. This happens when the rows can't be
+  staged, when two keys are spellings of one row, or when the database refuses a row.
+- **A `sync` chosen as a [deadlock victim](#a-save-chosen-as-a-deadlock-victim)** runs its transformers
+  and hooks again on each of its up to three runs.
+
+The write is not started again, and answers `DATABASE_ERROR` or the error's own code, when:
+
+- **The connection breaks later:** while the write runs, or during its commit. After a broken commit
+  the write may or may not be stored; an [operation id](/BifrostQL/guides/mutations/#operation-ids) makes it
+  safe to send again.
+- **The server answers with an error**, such as a constraint violation or a serialization failure.
+- **The start times out**, or the caller cancels.
+- **No connection can be opened**, because the database is down now.
+- **The new connection is dead too.**
+- **The driver does not say that the connection is dead.** See
+  [how each database's driver shows it](/BifrostQL/reference/dialects/#dead-pooled-connections).
+
 ## Constraint violations
 
 A write the database refuses for a constraint answers with a code per kind of constraint and the

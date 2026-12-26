@@ -29,12 +29,12 @@ namespace BifrostQL.Core.Resolvers
             // observe the token themselves (rollback deliberately does not — it must
             // run to completion even when the request is being torn down).
             cancellationToken.ThrowIfCancellationRequested();
-            await using var conn = connFactory.GetConnection();
+            DbConnection? conn = null;
             DbTransaction? transaction = null;
             try
             {
-                await conn.OpenAsync(cancellationToken);
-                transaction = await conn.BeginTransactionAsync(cancellationToken);
+                (conn, transaction) = await WriteConnection.BeginAsync(connFactory, cancellationToken);
+                // Runs at most once: see WriteConnection.
                 await work(conn, transaction);
                 await transaction.CommitAsync(cancellationToken);
             }
@@ -57,8 +57,16 @@ namespace BifrostQL.Core.Resolvers
             }
             finally
             {
-                if (transaction != null)
-                    await transaction.DisposeAsync();
+                try
+                {
+                    if (transaction != null)
+                        await transaction.DisposeAsync();
+                }
+                finally
+                {
+                    if (conn != null)
+                        await conn.DisposeAsync();
+                }
             }
         }
 

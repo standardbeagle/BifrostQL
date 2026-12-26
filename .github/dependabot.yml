@@ -11,13 +11,9 @@ updates:
       dotnet-dependencies:
         patterns:
           - "*"
-    # These packages' major version is the .NET release they ship with, so
-    # it moves with the TargetFrameworks, not with a weekly bump. #53 tried
-    # to put the .NET 11 line on libraries that target net9.0/net10.0
-    # (Data.Sqlite.Core 11 ships no net9.0 build). It also rewrote the
-    # net9.0-conditioned ASP.NET test hosts to 10.x, because Dependabot
-    # can't follow per-framework conditions. Patch and minor updates still
-    # arrive as usual.
+    # These packages' major version is the .NET release they ship with, so it moves with the
+    # TargetFrameworks, not with a weekly bump, and Dependabot cannot follow per-framework
+    # conditions. Patch and minor updates still arrive as usual.
     ignore:
       - dependency-name: "Microsoft.AspNetCore.*"
         update-types: ["version-update:semver-major"]
@@ -33,10 +29,6 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "Microsoft.Bcl.Cryptography"
         update-types: ["version-update:semver-major"]
-      # ModelContextProtocol 2.5 dropped its net9.0 build (AspNetCore ships
-      # net10.0/net11.0 only), and BifrostQL.Mcp targets net9.0.
-      - dependency-name: "ModelContextProtocol*"
-        versions: [">= 2.5.0"]
       # FluentAssertions 8+ is under Xceed's non-commercial licence; 7.x is the
       # last Apache-2.0 line.
       - dependency-name: "FluentAssertions"

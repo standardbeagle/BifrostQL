@@ -688,6 +688,7 @@ CREATE TABLE file_uploads (
     expires_at    timestamptz  NOT NULL,
     used_at       timestamptz  NULL
 );
+CREATE INDEX ix_file_uploads_caller ON file_uploads (tenant, caller);
 ```
 
 ```text
@@ -697,13 +698,15 @@ public.documents.file { file: `type:document;maxSize:26214400;accept:application
 ```
 
 Use `datetime2` on SQL Server, `datetime(6)` on MySQL and `TEXT` on SQLite for the three times,
-and a Unicode type (`nvarchar`) for `original_name` on SQL Server. Model load fails when a column is direct and the store is missing, visible to callers, short of
+and a Unicode type (`nvarchar`) for `original_name` on SQL Server. On MySQL the table must be InnoDB (the
+default), since a token is used up in the transaction that writes the row. The index serves the count of a caller's targets. Model load fails when a column is direct and the store is missing, visible to callers, short of
 a column, or keyed by anything but `token_hash`.
 
 ### Send a file
 
 1. **Ask for a target.** The caller must be allowed to create on the table, or with `recordId` to
-   update that row, and to write the column. The size and type are checked before anything is signed.
+   update that row, and to write the column. A caller who may not write the table gets `ACCESS_DENIED` and
+   nothing else: not whether the column takes files, nor whether the row exists. The size and type are checked before anything is signed.
 
    ```graphql
    mutation {
@@ -714,8 +717,8 @@ a column, or keyed by anything but `token_hash`.
    }
    ```
 
-2. **Send the bytes** to `uploadUrl` with that `method` and those `headers`: a `PUT` with the
-   `Content-Type`. The body must be exactly `size` bytes. No session or token goes with it.
+2. **Send the bytes** to `uploadUrl` with that `method` and all of those `headers`: a `PUT` with the
+   `Content-Type`, and for a store `If-None-Match: *`. The body must be exactly `size` bytes. No session or token goes with it.
    `uploadUrl` is a whole address for a store, and a path on the GraphQL endpoint's origin
    (`/_upload/…`) for the local provider.
 
@@ -730,9 +733,23 @@ a column, or keyed by anything but `token_hash`.
    or `_fileUpload(table: "documents", column: "file", recordId: "42", uploadToken: "…")` for a row
    that exists.
 
-A target lives 15 minutes; a bucket's `maxurlexpiry` can shorten that. A write that is refused
+An address takes one file. Sending to it again answers `412` and changes nothing, so a leaked address
+cannot swap a file that was sent. If the answer to your `PUT` was lost, ask for a new target and send again;
+do not read a `412` as success, because the first file need not have been yours. While one request is sending to
+BifrostQL's own route, a second gets `409`.
+
+A target lives 15 minutes; a bucket's `maxurlexpiry` can shorten that. A request that starts in time may
+finish: the address is checked when the `PUT` begins, the token when the write begins. A write that is refused
 (a validation message, say) leaves the token usable until then, so the person can correct the form
-without sending the file again. A caller needs a user id, and may hold 100 unused targets at once.
+without sending the file again.
+
+A caller needs a user id, and may hold 100 unused targets at once, over all hosts. A target counts until its write uses
+it or the clean-up removes it, about an hour after it expired. Past that the answer is `FILE_UPLOAD_LIMIT`. Requests
+sent at the same moment by a caller close to the limit can all be refused; it is never exceeded.
+
+Both writes take an operation id, in the `Idempotency-Key` header: a retry that lost its answer gets the first
+one's result and not `FILE_UPLOAD_TOKEN_INVALID`. A table with `operation-id: required` needs one, see
+[Operation ids](/BifrostQL/guides/mutations/#operation-ids).
 
 From React:
 
@@ -763,20 +780,32 @@ session, for `expirationMinutes`:
 
 For S3 this is a presigned URL that fixes both headers. For the local provider it is `/_blob?s=…`, a
 sealed address: any change to it, or its expiry, gives a 404. It works for any file column, direct or not. A caller who
-cannot read the row gets `null`, as without `disposition`. The address itself is the permission: whoever holds it
+cannot read the row gets `null`, as without `disposition`. An address lasts seven days at most, whatever `maxurlexpiry` says. The address itself is the permission: whoever holds it
 can open that one file until it expires, so keep `expirationMinutes` short.
 
 ### Set up the store
 
 - **CORS.** The browser talks to the bucket, so the bucket must allow your site's origin to `PUT` with the
-  `Content-Type` header (and to `GET`, if scripts read the files).
+  `Content-Type` and `If-None-Match` headers (and to `GET`, if scripts read the files). For the local provider on another
+  origin than the site, call `app.UseCors(…)` before BifrostQL is mounted: its routes answer `OPTIONS` themselves, without CORS headers.
+- **One file per address** rests on the store honouring `If-None-Match: *` on a `PUT`. AWS S3 and MinIO do. A store that ignores it
+  lets whoever holds an address replace the file until the write; the size and the type stay fixed, and a file a row names never changes.
+- **A lifecycle rule** that expires objects under `staged/` after a day (below the bucket's prefix, if you set one). The
+  clean-up cannot find an upload that ends after it ran, nor a copy that the store finishes after the server gave up on it.
+  The rule covers the uploads. A late copy is outside `staged/` and stays: a stray object of the declared size, which no row
+  names. If a table of yours is itself called `staged` and its files were stored by an earlier version, they
+  are under that prefix too: leave the rule out.
 - **Address.** `endpoint` must be one the browser can reach, not a name only your servers resolve.
 - **Permissions.** The server's credentials need `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject` and,
   for the clean-up, `s3:ListBucket`.
 - **`nosniff`.** S3 cannot add `X-Content-Type-Options` to a presigned answer. Unsafe types are served as opaque attachments for
   that reason; keep the bucket on an origin of its own all the same.
 - **Several hosts.** For the local provider, all hosts behind one address must share the folder and
-  their ASP.NET Core Data Protection keys, or one host's download address fails on another.
+  their ASP.NET Core Data Protection keys, or one host's download address fails on another. That takes a common key store and the
+  same `SetApplicationName` on each: without a name, the keys are bound to the folder the app runs from.
+- **Clocks.** Expiry is judged by each host's own clock, and the clean-up waits an hour past it. Keep the hosts synchronised.
+- **Links.** The local provider never follows a symbolic link while listing a folder, and no upload can make one. A link that
+  you put in the storage folder yourself is followed when a key leads through it.
 - **Before you point a column at another bucket,** wait until its pending uploads are gone (an hour and a half). The clean-up
   looks for them in the bucket the column names now.
 
@@ -785,22 +814,33 @@ can open that one file until it expires, so keep `expirationMinutes` short.
 - **The token** is 256 random bits. The store table holds only a hash, and the address a file is sent to
   carries a different secret, so neither the table nor a proxy's log can be used to claim an upload.
 - **It is used once.** The write marks the row used inside its own transaction, on the condition that it was
-  not; of two writes at once, one is refused.
+  not; of two writes at once, one is refused. The row is read back to see which, so `SET NOCOUNT ON` or an audit trigger on the table
+  does no harm.
 - **It fits one place**: the caller, tenant, table and column it was made for. Every other use gets one answer,
   `FILE_UPLOAD_TOKEN_INVALID`, whatever the reason.
-- **Everything is checked again** when the token is used: policy, write scope, validation, the column's
+- **Everything is checked again** when the token is used, before the file is copied: policy, write scope, validation, the column's
   current limits, and the size of the object the store holds.
 - **A row never names what a browser can write.** The file is sent to `staged/<table>/<column>/<random>` and copied
-  inside the store to `<table>/<column>/<random>/<random>` for the write. The upload address keeps
-  working until it expires, but it cannot change a row's file.
-- **A crash loses nothing.** The copy is made before the transaction, and the token's row records which copy the write
-  used, so the worst a crash leaves is a spare object. No committed row is without its file.
+  inside the store to `<table>/<column>/<random>/<random>` for the write, in at most five minutes. No table's files
+  go under `staged/`: those of a table with that name go under `_staged/`. The copy is of the very object that was measured, and
+  carries the declared type only when it is one of the `INLINE` types above, else `application/octet-stream`, so the
+  store's own plain address runs nothing either.
+- **A crash of the server loses nothing.** The copy is made before the transaction, and the token's row records which copy the write
+  used, so the worst a crash leaves is a spare object. No committed row is without its file. For the local provider the copy is
+  flushed to disk before the row is written, but the folder entry is the file system's to keep: after a power loss, one that does not journal
+  can miss a file.
 - **The clean-up** runs in the host every 10 minutes. One hour after a target expires it removes the staged object, every copy no row
   uses and the target's row. It first marks an unused token used, by the same conditional update a write makes, so any number of
-  hosts can run it and it cannot remove a file a write is using.
+  hosts can run it and it cannot remove a file a write is using. A host looks only at endpoints it has loaded, so after a
+  restart an endpoint's old uploads wait for its first request.
 - **The local provider's routes** (`/_upload/…`, `/_blob?s=…`) take no session. They run at most 32 uploads and
-  64 downloads at once per host (503 past that), each for at most 10 minutes, and an upload is cut off at its declared
-  size. Whatever they refuse is a plain 404.
+  64 downloads at once per host, and of those at most 8 and 32 for one caller's addresses; past that the answer is `503` with
+  `Retry-After`. (A download address asked for without a user id has only the host's limit.) Each may take 10 minutes (`408`), and an upload is cut off at its declared
+  size. An address that is unknown, changed, used or expired is a plain `404`. A good one can also be told `400` (the body has another size; it
+  does not say which was declared), `409`, `412` and `415` (another type than declared).
+- **What `/_blob` shows in place** starts with the bytes of the type it claims; anything else is an attachment. Pictures come with
+  `Content-Security-Policy: default-src 'none'; sandbox`. A PDF cannot: browsers do not open their viewer in a sandbox. Use `ATTACHMENT` if you do not
+  want people's PDFs opened from your site's address.
 
 ## Virtual folder columns
 

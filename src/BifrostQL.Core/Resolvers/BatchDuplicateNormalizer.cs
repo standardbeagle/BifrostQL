@@ -44,6 +44,9 @@ namespace BifrostQL.Core.Resolvers
             @"^(\{)?(?:[0-9a-fA-F]{4}-?){7}[0-9a-fA-F]{4}(?(1)\})\z",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
+        private const string KeyPrefix = "pk|";
+        private const string PredicatePrefix = "pred|";
+
         private static readonly Regex LeadingZeros = new("(?<![0-9])0+(?=[0-9])", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         public static IReadOnlyList<BatchMutationPipeline.BatchAction> Normalize(
@@ -58,7 +61,7 @@ namespace BifrostQL.Core.Resolvers
             var survivors = new List<(int Order, BatchMutationPipeline.BatchAction Action)>(actions.Count);
             var chains = new Dictionary<string, (string? Exact, int Slot)>(StringComparer.Ordinal);
             var anyCollapsed = false;
-            var opaque = OpaqueColumns(dialect, table, actions);
+            var opaque = policy == LastWins ? OpaqueColumns(dialect, table, actions) : new HashSet<string>();
 
             for (var i = 0; i < actions.Count; i++)
             {
@@ -73,12 +76,23 @@ namespace BifrostQL.Core.Resolvers
                     // Under 'reject' the chain stays, so the later action is still refused as a duplicate.
                     if (policy == LastWins && InsertedKeySignature(dialect, table, opaque, action) is { } inserted)
                         chains.Remove(inserted.Rough);
+                    if (policy == LastWins)
+                        EndChains(PredicatePrefix);
                     survivors.Add((i, action));
                     continue;
                 }
 
                 var signature = Signature(dialect, table, opaque, action);
                 var chainKey = policy == LastWins ? signature?.Rough : signature?.Exact;
+                if (policy == LastWins && signature is not null)
+                {
+                    // A delete by a condition may take any row, as an earlier update left it, and an update may
+                    // move its row in or out of the condition: neither may be passed over by a collapse.
+                    if (chainKey!.StartsWith(PredicatePrefix, StringComparison.Ordinal))
+                        EndChains(KeyPrefix);
+                    else if (action.Action != MutationAction.Delete)
+                        EndChains(PredicatePrefix);
+                }
                 if (chainKey is null || !chains.TryGetValue(chainKey, out var chain)
                     || chain.Exact is null || chain.Exact != signature!.Value.Exact)
                 {
@@ -113,6 +127,12 @@ namespace BifrostQL.Core.Resolvers
             if (!anyCollapsed)
                 return actions;
             return survivors.OrderBy(s => s.Order).Select(s => s.Action).ToList();
+
+            void EndChains(string prefix)
+            {
+                foreach (var key in chains.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToList())
+                    chains.Remove(key);
+            }
         }
 
         /// <summary>The sequential net effect of <paramref name="later"/> applied after <paramref name="earlier"/> on one row.</summary>
@@ -153,12 +173,12 @@ namespace BifrostQL.Core.Resolvers
             if (action.Action == MutationAction.Delete && !(pkValues.Count == keyColumns.Count && action.Data.Count == keyColumns.Count))
             {
                 // Predicate delete: identity is the exact predicate, nothing else.
-                return Identify("pred|", dialect, table, opaque, action.Data.ToDictionary(kv => ToDbColumnName(table, kv.Key), kv => kv.Value, StringComparer.OrdinalIgnoreCase));
+                return Identify(PredicatePrefix, dialect, table, opaque, action.Data.ToDictionary(kv => ToDbColumnName(table, kv.Key), kv => kv.Value, StringComparer.OrdinalIgnoreCase));
             }
 
             if (pkValues.Count != keyColumns.Count)
                 return null;
-            return Identify("pk|", dialect, table, opaque, pkValues);
+            return Identify(KeyPrefix, dialect, table, opaque, pkValues);
         }
 
         /// <summary>The PK identity an insert supplies, or null when it leaves any key column to the database.</summary>
@@ -168,7 +188,7 @@ namespace BifrostQL.Core.Resolvers
             foreach (var (name, value) in action.Data)
                 if (IsPrimaryKeyColumn(table, name))
                     pkValues[ToDbColumnName(table, name)] = value;
-            return pkValues.Count == table.KeyColumns.Count() ? Identify("pk|", dialect, table, opaque, pkValues) : null;
+            return pkValues.Count == table.KeyColumns.Count() ? Identify(KeyPrefix, dialect, table, opaque, pkValues) : null;
         }
 
         /// <summary>
@@ -233,7 +253,7 @@ namespace BifrostQL.Core.Resolvers
         }
 
         /// <summary>
-        /// The columns in which some action holds a value <see cref="RoughText"/> can't place, so that no two
+        /// The key and delete-condition columns in which some action holds a value <see cref="RoughText"/> can't place, so that no two
         /// values of the column can be told apart here.
         /// </summary>
         private static HashSet<string> OpaqueColumns(ISqlDialect dialect, IDbTable table, IReadOnlyList<BatchMutationPipeline.BatchAction> actions)
@@ -242,6 +262,8 @@ namespace BifrostQL.Core.Resolvers
             foreach (var action in actions)
                 foreach (var (name, value) in action.Data)
                 {
+                    if (action.Action != MutationAction.Delete && !IsPrimaryKeyColumn(table, name))
+                        continue;
                     var column = ToDbColumnName(table, name);
                     if (value is not (null or DBNull) && RoughText(dialect, table, column, value) is null)
                         columns.Add(column);
@@ -258,17 +280,18 @@ namespace BifrostQL.Core.Resolvers
         /// </summary>
         private static string? RoughText(ISqlDialect dialect, IDbTable table, string dbColumn, object value)
         {
-            if (value is not (string or Guid or bool or sbyte or byte or short or ushort or int or uint or long or ulong)
+            if (value is not (string or Guid or bool or sbyte or byte or short or ushort or int or uint or long or ulong or decimal)
                 || !table.ColumnLookup.TryGetValue(dbColumn, out var column))
                 return null;
 
             var text = KeyIdentity(dialect, table, dbColumn, value)!;
             if (dialect.ComparesAsUuid(column.DataType))
                 return UuidSpelling.IsMatch(text) ? text : null;
-            if (!DeclaredTypeFacts.IsCharacterType(column.DataType))
+            // PostgreSQL names an extension type by its quoted catalog name: "public"."citext".
+            if (!DeclaredTypeFacts.IsCharacterType(column.DataType) && !column.DataType.EndsWith(".\"citext\"", StringComparison.OrdinalIgnoreCase))
                 return value is bool flag ? (flag ? "1" : "0")
-                    : decimal.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var whole)
-                        ? whole.ToString(CultureInfo.InvariantCulture)
+                    : decimal.TryParse(text, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var number)
+                        ? number == decimal.Truncate(number) ? number.ToString("0", CultureInfo.InvariantCulture) : null
                         : value is Guid ? text : null;
             if (text.Any(c => c is < ' ' or > '~'))
                 return null;

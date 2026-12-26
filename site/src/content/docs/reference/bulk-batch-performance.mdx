@@ -95,9 +95,9 @@ Duplicate update or delete keys never reach either execution path raw: `batch-du
 | `last-wins` (default) | Collapses duplicates to their sequential net effect: `update` + `update` merges per column with the later action winning; `update` + `delete` and `delete` + `update` both net to the delete; `delete` + `delete` is one delete. Collapsed intermediates never execute, so the transformer chain, hooks and history never see them. An `update` + `update` merge keeps only the later action's concurrency token. An `insert` that names the full key ends that key's chain: `[delete k, insert k, update k]` runs all three in order and the new row survives. |
 | `reject` | Refuses the batch with a `BifrostExecutionError` and writes nothing. An insert between the two actions does not change this. |
 
-Two actions are merged only when their keys are certainly the same row, and only when no action on a key that may be the same row stands between them. Keys that may be the same row are text keys that differ only in case, spaces, punctuation or leading zeros; every text key, once one in the batch holds a character outside ASCII; and values the column may round or trim, such as a date-time, a fraction or a `byte[]`. Keys of other array types are never merged. Actions that are not merged run in order.
+Two actions are merged only when their keys are certainly the same row, and only when no action on a key that may be the same row stands between them. A `delete` by other columns than the key may take any row, so nothing is merged past it either. Keys that may be the same row are text keys that differ only in case, spaces, punctuation or leading zeros; every text key, once one in the batch holds a character outside ASCII; and values the column may round or trim, such as a date-time, a fraction or a `byte[]`. Keys of other array types are never merged. Actions that are not merged run in order.
 
-A collision involving an `upsert` is always refused under both policies because its net effect depends on whether the row already exists.
+Merging two actions of which one is an `upsert` is refused under both policies because its net effect depends on whether the row already exists.
 
 The refusal messages:
 
@@ -108,7 +108,7 @@ The refusal messages:
 
 - **PostgreSQL `uuid` and SQL Server `uniqueidentifier`:** valid UUID spellings differing in case, hyphens, or braces normalise to one key on both paths, including a hyphenless spelling SQL Server itself refuses.
 - **SQLite and MySQL:** SQLite keeps a column declared `UUID` as text and MySQL has no UUID type, so each spelling stays its own key.
-- **All other types:** the merge compares keys as text, so `abc` and `ABC`, or `1.0` and `1.00`, are not merged and are not refused by `reject`. Whether they are one row is the database's answer. On the fast path BifrostQL asks it after staging and before writing: when two update or delete keys of one statement are equal under the column's own type and collation, the batch runs row by row, in document order, so the later action wins and the count reads one per action.
+- **All other types:** the merge compares keys as text, so `abc` and `ABC`, or `1.0` and `1.00`, are not merged and are not refused by `reject`. Whether they are one row is the database's answer. On the fast path BifrostQL asks it after staging and before writing: when two update or delete keys of one statement are equal under the column's own type and collation, the batch runs row by row, in document order, so the later action wins and the count is what single writes would give.
 
 ## How the fast path keeps document order
 

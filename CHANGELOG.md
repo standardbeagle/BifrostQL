@@ -72,9 +72,14 @@ apply each breaking or behaviour-change step on the way.
   or SQL Server column that ignores case, a `citext` key, or `1.0` and `1.00`, reached the database as one joined
   statement. The row was written once, with either update's values, and the batch reported success. MySQL's default
   collations ignore case. BifrostQL now asks the database whether two staged keys are equal before it writes, and runs
-  such a batch row by row, so the later update wins. This costs one short query per batch.
-- **Changed: fewer batch actions on text keys are merged.** Two updates of `abc` with one of `ABC` between them were
-  merged across it, on both paths, so the middle one could win. They now run in order. An update that repeats a
+  such a batch row by row, so the later update wins. This costs one short query for each run of
+  updates or deletes that share a statement.
+- **Fixed: a batch could lose a delete by condition.** Two updates of one row were merged past a `delete` that names
+  other columns than the key and stood between them, on both paths, so the row survived. Two such deletes were merged
+  past an update in the same way. They now run in order.
+- **Changed: fewer batch actions are merged.** Two actions on one key are merged only when no action whose key may be
+  the same row stands between them: `ABC` between two updates of `abc`; any other key once one text key of the batch
+  holds a character outside ASCII, or a key is a fraction, a date or an enum value. They run in order instead. An update that repeats a
   concurrency token the batch has already used then ends in `CONFLICT`.
 
 ## 0.4.58 — 2026-12-26 (batches keep every write)

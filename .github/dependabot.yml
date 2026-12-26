@@ -39,13 +39,6 @@ updates:
       # SDK on 4.0.x until AWS ships a 4.1 that keeps 10.x for older TFMs.
       - dependency-name: "AWSSDK.*"
         versions: [">= 4.1.0"]
-      # Microsoft.Data.SqlClient 8 ships runnable builds for net10.0 and
-      # net462 only; its netstandard2.0 build throws
-      # PlatformNotSupportedException ("not supported on this platform"),
-      # which is what BifrostQL.SqlServer's net9.0 target resolves.
-      # 132 of 161 SQL Server integration tests failed on each (#75).
-      - dependency-name: "Microsoft.Data.SqlClient"
-        update-types: ["version-update:semver-major"]
       # ModelContextProtocol 2.5 dropped its net9.0 build (AspNetCore ships
       # net10.0/net11.0 only), and BifrostQL.Mcp targets net9.0.
       - dependency-name: "ModelContextProtocol*"

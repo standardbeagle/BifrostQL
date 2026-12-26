@@ -14,7 +14,7 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
-| v0.4.58 | 2026-12-26 | pending |
+| v0.4.58 | 2026-12-26 | 0.4.1153 |
 | v0.4.57 | 2026-12-25 | 0.4.1142 |
 | v0.4.56 | 2026-12-24 | 0.4.1094 (0.4.1101 is the same commit again) |
 | v0.4.55 | 2026-12-16 | 0.4.1050 |
@@ -69,7 +69,7 @@ apply each breaking or behaviour-change step on the way.
 
 ## 0.4.58 — 2026-12-26 (batches keep every write)
 
-Tag `v0.4.58` · NuGet pending.
+Tag `v0.4.58` · NuGet `0.4.1153`.
 
 **If you send batches, take this version.** When two rows of one batch had keys that looked alike to BifrostQL, one of
 the writes was lost and the batch still reported success; two updates could also put the first row's values on the

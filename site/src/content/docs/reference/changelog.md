@@ -25,7 +25,7 @@ their fixes are in the full changelog.
 
 ## 0.4.58 — 2026-12-26 (batches keep every write)
 
-Tag `v0.4.58` · NuGet pending.
+Tag `v0.4.58` · NuGet `0.4.1153`.
 
 **If you send batches, take this version.** When two rows of one batch had keys that looked alike to BifrostQL, one of
 the writes was lost and the batch still reported success; two updates could also put the first row's values on the

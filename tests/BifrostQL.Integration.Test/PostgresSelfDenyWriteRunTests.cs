@@ -83,7 +83,7 @@ public sealed class PostgresSelfDenyWriteRunTests : IAsyncLifetime
 
     [SkippableTheory]
     [InlineData("staff", 1)]
-    [InlineData("people", 5)]
+    [InlineData("people", 6)] // one of them asks whether a trigger changed the state the run left alone
     public async Task A_run_takes_one_statement(string table, int reads)
     {
         Skip.If(_host is null, PostgresGraphQlHost.SkipReason);

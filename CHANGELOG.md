@@ -66,6 +66,9 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **Fixed: plain Node can import `@bifrostql/types`.** Without a bundler, `import` and `require` failed with
+  `ERR_UNSUPPORTED_DIR_IMPORT`. Apps built with a bundler were not affected.
+
 ## 0.4.57 — 2026-12-25 (large batches share statements)
 
 Tag `v0.4.57` · NuGet pending.

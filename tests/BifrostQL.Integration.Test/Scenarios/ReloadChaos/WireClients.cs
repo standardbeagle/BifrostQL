@@ -529,6 +529,20 @@ internal sealed class BinaryClient : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Waits for the server's close frame and answers it, as a browser does by itself. It never
+    /// closes first: a server that sends no close when its host stops still holds the stop.
+    /// </summary>
+    public async Task AnswerCloseAsync()
+    {
+        using var cts = new CancellationTokenSource(Bounds.Call);
+        var buffer = new byte[64 * 1024];
+        while (_socket.State == WebSocketState.Open)
+            await _socket.ReceiveAsync(buffer, cts.Token);
+        if (_socket.State == WebSocketState.CloseReceived)
+            await _socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "bye", cts.Token);
+    }
+
     public async ValueTask DisposeAsync()
     {
         try

@@ -22,6 +22,8 @@ export interface BifrostClientMutateOptions {
    * `useBifrostMutation`'s `invalidateQueries`.
    */
   invalidateQueries?: readonly string[];
+  /** Aborts the request. The server may have made the write already. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -119,6 +121,7 @@ export function useBifrostClient(): BifrostClient {
           randomUuid();
         try {
           const data = await executeWithConfig<T>(config, text, variables, {
+            signal: options.signal,
             extraHeaders: { 'Idempotency-Key': key },
           });
           if (identity !== undefined) unanswered.current.delete(identity);

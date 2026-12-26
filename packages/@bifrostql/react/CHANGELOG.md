@@ -10,7 +10,7 @@ the call-site update it requires.
 
 ### Added
 
-- `uploadDirect(client, table, column, file, { recordId, onProgress, signal })` sends a file straight to the store of an `upload:direct` column and resolves with its upload token; `fileContentFromToken(token)` is the file column's value for `insertWithFiles`. A store that refuses the bytes rejects with `BifrostUploadError` (`status`). `useBifrostClient()` now also carries the provider's `endpoint`. Needs a BifrostQL server from this release.
+- `uploadDirect(client, table, column, file, { recordId, onProgress, signal })` sends a file straight to the store of an `upload:direct` column and resolves with its upload token; `fileContentFromToken(token)` is the file column's value for `insertWithFiles`. A store that refuses the bytes rejects with `BifrostUploadError` (`status`). `useBifrostClient()` now also carries the provider's `endpoint`, and its `mutate` takes a `signal`. Needs a BifrostQL server from this release.
 
 ### Fixed
 

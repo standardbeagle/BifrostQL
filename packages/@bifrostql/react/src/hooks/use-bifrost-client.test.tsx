@@ -67,6 +67,17 @@ describe('useBifrostClient', () => {
     ).toThrow('useBifrostClient must be used within a BifrostProvider');
   });
 
+  it('mutate passes its signal to the request', async () => {
+    const t = recording(async () => ({ data: { users: 1 } }));
+    const { wrapper } = setup({ transport: t.transport });
+    const { result } = renderHook(() => useBifrostClient(), { wrapper });
+    const { signal } = new AbortController();
+
+    await result.current.mutate(UPDATE, { detail: { id: 1 } }, { signal });
+
+    expect(t.requests[0].signal).toBe(signal);
+  });
+
   it('query sends text, variables, signal and the config headers, and resolves data', async () => {
     const t = recording(async () => ({
       data: { users: { total: 0, data: [] } },

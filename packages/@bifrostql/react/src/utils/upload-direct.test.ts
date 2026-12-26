@@ -139,6 +139,35 @@ describe('uploadDirect', () => {
     expect(client.mutate).not.toHaveBeenCalled();
   });
 
+  it('stops while the target is asked for, and sends nothing', async () => {
+    const stop = new AbortController();
+    const requests = vi.fn();
+    vi.stubGlobal('XMLHttpRequest', requests);
+    const client = {
+      endpoint: 'https://api.example.com/graphql',
+      mutate: vi.fn(
+        (
+          _text: string,
+          _variables: unknown,
+          options?: { signal?: AbortSignal },
+        ) =>
+          new Promise<never>((_, reject) =>
+            options?.signal?.addEventListener('abort', () =>
+              reject(options.signal?.reason),
+            ),
+          ),
+      ),
+    };
+
+    const upload = uploadDirect(client, 'docs', 'file', file, {
+      signal: stop.signal,
+    });
+    stop.abort();
+
+    await expect(upload).rejects.toMatchObject({ name: 'AbortError' });
+    expect(requests).not.toHaveBeenCalled();
+  });
+
   it('sends nothing when the server refuses the target', async () => {
     const client = clientFor('');
     client.mutate.mockRejectedValue(new Error('FILE_TOO_LARGE'));

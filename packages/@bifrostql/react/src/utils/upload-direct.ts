@@ -53,8 +53,10 @@ interface UploadTarget {
  * resolves with its upload token. Name the token in the write that uses the
  * file, within 15 minutes: {@link fileContentFromToken} for an
  * `insertWithFiles`, or `_fileUpload`'s `uploadToken` for a row that exists. A
- * write that is refused leaves the token usable. Browser only (it uses
- * `XMLHttpRequest`, which reports progress).
+ * write that is refused leaves the token usable. After a
+ * {@link BifrostUploadError}, call it again: every call asks for a new address,
+ * and an address takes one file. Browser only (it uses `XMLHttpRequest`, which
+ * reports progress).
  *
  * @throws {BifrostGraphQLError} When the server refuses the file (its size or
  *   type, or the caller may not write the column): nothing is sent then.
@@ -82,14 +84,18 @@ export async function uploadDirect(
   signal?.throwIfAborted();
   const { _fileUploadTarget: target } = await client.mutate<{
     _fileUploadTarget: UploadTarget;
-  }>(TARGET_MUTATION, {
-    table,
-    column,
-    filename: options.filename ?? ((file as Partial<File>).name || undefined),
-    contentType: options.contentType ?? (file.type || undefined),
-    size: file.size,
-    recordId,
-  });
+  }>(
+    TARGET_MUTATION,
+    {
+      table,
+      column,
+      filename: options.filename ?? ((file as Partial<File>).name || undefined),
+      contentType: options.contentType ?? (file.type || undefined),
+      size: file.size,
+      recordId,
+    },
+    { signal },
+  );
   signal?.throwIfAborted();
   await send(target, client.endpoint, file, onProgress, signal);
   return target.uploadToken;

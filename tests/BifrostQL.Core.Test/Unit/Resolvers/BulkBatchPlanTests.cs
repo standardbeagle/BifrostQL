@@ -65,6 +65,41 @@ public sealed class BulkBatchPlanTests
     private static BatchAction Delete(params (string Col, object? Value)[] values)
         => new(MutationAction.Delete, values.ToDictionary(v => v.Col, v => v.Value));
 
+    // ---- column rules ----
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("refuse")]
+    public async Task DeleteNamingAColumnTheCallerMayNotRead_IsRefused(string denyMode)
+    {
+        var model = BuildModel(t => t
+            .WithMetadata(MetadataKeys.Policy.Actions, "read,delete")
+            .WithMetadata(MetadataKeys.Policy.ReadDeny, "Total")
+            .WithMetadata(MetadataKeys.Policy.ReadDenyRoles, "member")
+            .WithMetadata(MetadataKeys.Policy.DenyMode, denyMode));
+        using var services = new ServiceCollection()
+            .AddSingleton<IFilterTransformers>(new FilterTransformersWrap
+            {
+                Transformers = new IFilterTransformer[] { new PolicyFilterTransformer() },
+            })
+            .BuildServiceProvider();
+        Task<BulkBatchPlanBuilder.BuiltBulkBatch?> PlanAsync(string role, params (string Col, object? Value)[] values)
+        {
+            var ctx = BuildContext(model, services: services);
+            ctx.UserContext["user_id"] = "u1";
+            ctx.UserContext["roles"] = new[] { role };
+            return BuildAsync(ctx, Delete(values));
+        }
+
+        var refused = () => PlanAsync("member", ("OrderId", 1), ("LineNo", 1), ("Total", 5m));
+
+        (await refused.Should().ThrowAsync<BifrostExecutionError>())
+            .Which.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
+        (await PlanAsync("staff", ("OrderId", 1), ("LineNo", 1), ("Total", 5m))).Should().NotBeNull();
+        (await PlanAsync("member", ("OrderId", 1), ("LineNo", 1), ("Status", "new"))).Should().NotBeNull();
+        (await PlanAsync("member", ("OrderId", 1), ("LineNo", 1))).Should().NotBeNull();
+    }
+
     // ---- gating ----
 
     [Fact]

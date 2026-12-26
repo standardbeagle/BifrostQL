@@ -1,5 +1,7 @@
+using BifrostQL.Core.Crypto;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
+using BifrostQL.Core.Modules.Crypto;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Storage;
 using BifrostQL.Model;
@@ -22,6 +24,9 @@ public sealed class FileDownloadColumnMaskTests : IAsyncLifetime
     private const string DenyModeNull =
         "main.documents { policy-actions: read; policy-read-deny: file_data; policy-read-deny-roles: contractor; deny-mode: null }";
 
+    private const string Encrypted =
+        "main.documents { policy-actions: read }\nmain.documents.file_data { encrypt: aes-256-gcm; key-ref: config:files; unmask-role: file_admin }";
+
     private const string StoredRow = "1";
     private const string EmptyRow = "2";
     private const string CorruptRow = "3";
@@ -29,6 +34,9 @@ public sealed class FileDownloadColumnMaskTests : IAsyncLifetime
 
     private readonly string _connectionString = $"Data Source=bifrost_file_mask_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
     private readonly string _bucketDir = Path.Join(Path.GetTempPath(), $"bifrost-file-mask-{Guid.NewGuid():N}");
+    private readonly EnvelopeKeyManager _keys = new(
+        new ConfigRootKeyProvider(Enumerable.Range(1, FieldCipher.KeySize).Select(i => (byte)i).ToArray()),
+        new InMemoryDataEncryptionKeyStore());
     private SqliteConnection _keepAlive = null!;
 
     public async Task InitializeAsync()
@@ -74,6 +82,7 @@ public sealed class FileDownloadColumnMaskTests : IAsyncLifetime
             {
                 Transformers = new IFilterTransformer[] { new PolicyFilterTransformer() },
             })
+            .AddSingleton(_keys)
             .BuildServiceProvider();
         var context = new FileResolverTestContext(connFactory, model, new Dictionary<string, object?>
         {
@@ -116,5 +125,23 @@ public sealed class FileDownloadColumnMaskTests : IAsyncLifetime
         (await DownloadAsync(ReadRequires, EmptyRow, Grant)).Should().BeNull();
         var corrupt = () => DownloadAsync(ReadRequires, CorruptRow, Grant);
         await corrupt.Should().ThrowAsync<BifrostExecutionError>().WithMessage("*corrupt*");
+    }
+
+    [Fact]
+    public async Task An_encrypted_file_column_gives_the_file_to_the_unmask_role_only()
+    {
+        await using (var read = new SqliteCommand($"SELECT file_data FROM documents WHERE id = {StoredRow}", _keepAlive))
+        await using (var write = new SqliteCommand($"UPDATE documents SET file_data = $value WHERE id = {StoredRow}", _keepAlive))
+        {
+            var pointer = (string)(await read.ExecuteScalarAsync())!;
+            write.Parameters.AddWithValue("$value", FieldCipher.Encrypt(
+                await _keys.GetDataKeyAsync("config:files"), pointer, CryptoAad.Build("main", "documents", "file_data")));
+            await write.ExecuteNonQueryAsync();
+        }
+
+        (await DownloadAsync(Encrypted, StoredRow, "file_admin")).Should().BeOfType<FileDownloadResult>()
+            .Which.FileKey.Should().Be("doc.txt");
+        var redacted = () => DownloadAsync(Encrypted, StoredRow, "staff");
+        await redacted.Should().ThrowAsync<BifrostExecutionError>("the redacted value names no file");
     }
 }

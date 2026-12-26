@@ -14,7 +14,7 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
-| v0.4.59 | 2026-12-26 | pending |
+| v0.4.59 | 2026-12-26 | 0.4.1163 |
 | v0.4.58 | 2026-12-26 | 0.4.1153 |
 | v0.4.57 | 2026-12-25 | 0.4.1142 |
 | v0.4.56 | 2026-12-24 | 0.4.1094 (0.4.1101 is the same commit again) |
@@ -70,7 +70,7 @@ apply each breaking or behaviour-change step on the way.
 
 ## 0.4.59 — 2026-12-26 (batches with two spellings of one key)
 
-Tag `v0.4.59` · NuGet pending.
+Tag `v0.4.59` · NuGet `0.4.1163`.
 
 **If you send batches and your keys are text, take this version.** On SQL Server, MySQL and PostgreSQL, a large batch
 could lose an update when it named one row by two spellings of its key, such as `abc` and `ABC`, and the column takes
@@ -85,7 +85,7 @@ accents, and number keys written two ways.
   keys are equal before it writes, and runs such a batch row by row, so the later update wins. This costs one short
   query for each run of updates or deletes that share a statement. SQLite is not affected. In every version since
   v0.4.14 (NuGet `0.4.581`).
-- **Fixed: a batch could lose a delete by condition.** When a `delete` that names other columns than the key stood
+- **Fixed: a batch could lose a delete by condition.** When a `delete` that names a column besides the key stood
   between two updates of one row, the updates were merged and ran after it, so the row survived. Two such deletes were
   merged past an update in the same way. They now run in order. On every database and for batches of any size, in every
   version since v0.4.14.

@@ -26,15 +26,20 @@ internal static class WriteConnection
         => OpenAsync(factory, async conn =>
         {
             var transaction = await conn.BeginTransactionAsync(cancellationToken);
-            if (factory.Dialect.TransactionStartProbe is { Length: > 0 } probe)
-            {
-                await using var cmd = conn.CreateCommand();
-                cmd.Transaction = transaction;
-                cmd.CommandText = probe;
-                await cmd.ExecuteNonQueryAsync(cancellationToken);
-            }
+            await ProbeAsync(factory, conn, transaction, cancellationToken);
             return transaction;
         }, cancellationToken);
+
+    private static async Task ProbeAsync(
+        IDbConnFactory factory, DbConnection conn, DbTransaction? transaction, CancellationToken cancellationToken)
+    {
+        if (factory.Dialect.TransactionStartProbe is not { Length: > 0 } probe)
+            return;
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = transaction;
+        cmd.CommandText = probe;
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
+    }
 
     /// <summary>
     /// Opens a connection and runs <paramref name="firstRoundTrip"/> on it, once more on a new
@@ -58,6 +63,10 @@ internal static class WriteConnection
             {
                 // A failed open is the server refusing now, not a leftover of a past fault.
                 var retry = opened && !retried && !cancellationToken.IsCancellationRequested && IsDead(conn, ex);
+                // What ended this connection ended the pool's other idle ones too, and the second
+                // attempt must not draw one of them.
+                if (retry)
+                    factory.ClearPool(conn);
                 // Ends a transaction begun on it as well.
                 await conn.DisposeAsync();
                 if (!retry)
@@ -74,9 +83,11 @@ internal static class WriteConnection
     {
         for (var current = ex; current != null; current = current.InnerException)
         {
-            if (current is TimeoutException or OperationCanceledException)
+            if (current is OperationCanceledException)
                 return false;
         }
+        if (BifrostExecutionError.IsStatementTimeout(ex))
+            return false;
         return UserContextFunction.IsConnectionBroken(ex) || conn.State != ConnectionState.Open;
     }
 }

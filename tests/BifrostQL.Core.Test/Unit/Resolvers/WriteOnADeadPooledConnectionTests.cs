@@ -22,6 +22,7 @@ namespace BifrostQL.Core.Test.Resolvers;
 public sealed class WriteOnADeadPooledConnectionTests
 {
     private readonly List<FakeConnection> _drawn = new();
+    private readonly IDbConnFactory _factory = Substitute.For<IDbConnFactory>();
     private int _workRuns;
 
     [Theory]
@@ -41,6 +42,7 @@ public sealed class WriteOnADeadPooledConnectionTests
         _drawn.Should().HaveCount(2);
         _drawn[0].WasDisposed.Should().BeTrue();
         _drawn[1].Committed.Should().BeTrue();
+        _factory.Received(1).ClearPool(_drawn[0]);
         log.Warnings.Should().ContainSingle().Which.Should().Contain("new connection");
     }
 
@@ -169,15 +171,14 @@ public sealed class WriteOnADeadPooledConnectionTests
 
     private Task WriteAsync(ISqlDialect dialect, Action<DbConnection> work, CancellationToken abort, FakeConnection[] pool)
     {
-        var factory = Substitute.For<IDbConnFactory>();
-        factory.Dialect.Returns(dialect);
-        factory.GetConnection().Returns(_ =>
+        _factory.Dialect.Returns(dialect);
+        _factory.GetConnection().Returns(_ =>
         {
             var next = pool[_drawn.Count];
             _drawn.Add(next);
             return next;
         });
-        return MutationCommandExecutor.RunInTransactionAsync(factory, (conn, _) =>
+        return MutationCommandExecutor.RunInTransactionAsync(_factory, (conn, _) =>
         {
             _workRuns++;
             work(conn);

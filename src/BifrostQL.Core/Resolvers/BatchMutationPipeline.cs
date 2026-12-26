@@ -326,6 +326,9 @@ namespace BifrostQL.Core.Resolvers
                 if (BulkBatch.BulkBatchPlanBuilder.AppliesRunByRun(ctx.Services, table)
                     && BulkBatch.BulkBatchPlanBuilder.IsEligible(table, rows, ctx, out _))
                 {
+                    // Such a run must be undoable. A host's wrapped connection may offer no savepoints.
+                    if (!transaction.SupportsSavepoints)
+                        return null;
                     BulkBatch.BulkBatchPlanBuilder.BuiltBulkBatch? planned = null;
                     var whole = await UndoableAsync(transaction, WriteRunSavepoint, transactionState, ct, async () =>
                     {
@@ -556,14 +559,14 @@ namespace BifrostQL.Core.Resolvers
                     : null;
                 if (scope.Binds && scoped is null)
                     return null;
-                // The rows were judged by what they held before the batch wrote anything. A run that leaves the
-                // state alone rests on none of it.
-                var states = group.Op == BulkBatch.BulkOpCode.Update
-                    && Auth.StateMachineConfigCollector.FromTable(set.Table) is { } machine
-                    && group.SetColumns.Contains(machine.StateColumn, StringComparer.OrdinalIgnoreCase)
-                        ? built.States
-                        : null;
-                if (states is not null && group.Id > 0 && !await states.StillAsJudgedAsync(keys))
+                // The rows were judged by what they held before the batch wrote anything. That goes for a run
+                // that leaves the state alone too: a host's transformer may judge it by CurrentRow. A soft
+                // delete is staged as an update and is judged by no state, here as in a single write.
+                var judged = group.Op == BulkBatch.BulkOpCode.Update && built.States is { } loaded
+                    ? keys.Where(loaded.Judged).ToList()
+                    : new List<IReadOnlyDictionary<string, object?>>();
+                var states = judged.Count > 0 ? built.States : null;
+                if (states is not null && group.Id > 0 && !await states.StillAsJudgedAsync(judged))
                     return null;
                 var captured = records
                     ? await Modules.History.HistoryMutationHook.CaptureWriteRunAsync(set, keys)
@@ -581,7 +584,7 @@ namespace BifrostQL.Core.Resolvers
                 // The write scope judges the rows as written, before anything records them.
                 if (scoped is not null && !await scoped.StillHoldsAsync())
                     return null;
-                if (states is not null && rows.Count > 1 && !await states.StoredAsWrittenAsync(group.SetColumns, keys))
+                if (states is not null && rows.Count > 1 && !await states.StoredAsWrittenAsync(group.SetColumns, judged))
                     return null;
                 if (built.SelfDenyRules[group.Id] is { } selfDeny && rows.Count > 1 && !await SelfDenyGuard.RunIsNotOwnAsync(set, selfDeny, keys))
                     return null;
@@ -934,11 +937,13 @@ namespace BifrostQL.Core.Resolvers
         /// (<c>CONFLICT</c>), or a trigger's own refusal: a driver error the model declares in
         /// <c>db-refusal</c>, or whose code it lists in <c>db-error-passthrough</c>, which the
         /// GraphQL answer words as <c>VALIDATION_FAILED</c>. The per-row replay names the refused action.
+        /// An error of a trigger that cannot take several rows counts too: single writes may pass it.
         /// </summary>
         private static bool IsRowRefusal(BifrostExecutionError error, IDbModel model)
             => error.ConstraintViolation is not null
                || error.ErrorCode is BifrostExecutionError.InvalidValueCode or BifrostExecutionError.ConflictCode
                || IsRowErrorState(error)
+               || IsSharedStatementError(error)
                || DeclaredRefusals.FromPrefix(error, model) is not null
                || BifrostExecutionError.FromListedDatabaseError(error, DatabaseErrorMapping.PassthroughCodes(model)) is not null;
 
@@ -973,6 +978,25 @@ namespace BifrostQL.Core.Resolvers
                     return state is "P0001" or "45000"
                         || state.StartsWith("22", StringComparison.Ordinal)
                         || state.StartsWith("23", StringComparison.Ordinal);
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// The database's error for a trigger that meets several rows of one statement where it can take
+        /// one: PostgreSQL 27000 (it changed a row the statement was still to write), 21000 (a subquery
+        /// gave several rows) and P0003 (<c>INTO STRICT</c> met several), and SQL Server's 512 (a subquery
+        /// over <c>inserted</c> gave several) and numbers from 50000 up, a trigger's own <c>THROW</c> or
+        /// <c>RAISERROR</c>, which may refuse several rows as such. Listed by code, because the batch is then run again: an error
+        /// that may come after the commit, such as a lost connection, must never be.
+        /// </summary>
+        private static bool IsSharedStatementError(Exception? error)
+        {
+            for (; error is not null; error = error.InnerException)
+            {
+                if (error is DbException db)
+                    return db.SqlState is "27000" or "21000" or "P0003"
+                        || (int.TryParse(db.Data["HelpLink.EvtID"] as string, out var number) && number is 512 or >= 50000);
             }
             return false;
         }

@@ -65,7 +65,7 @@
          ([10.0.0, 10.0.15] and 11.0.0). Even JwtBearer 10.0.16/11.0.1 and
          IdentityModel.Tokens 8.25.0 keep that floor, so no direct bump clears it.
          Drop this once IdentityModel floors Microsoft.Bcl.Cryptography at >= 10.0.16. -->
-    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
     <!-- ASP.NET Core GraphQL server transports + GraphiQL UI. Previously pulled
          in transitively via Core; now referenced directly since Core narrowed to
          the GraphQL engine only. -->

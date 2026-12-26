@@ -575,7 +575,7 @@ public abstract class TangledGraphReadTests
             "query Q($p: String) { users(filter: { display_name: { _icontains: $p } }, sort: [id_asc]) { data { id tenant_id } } }", tenant, new { p = pattern });
         var ids = TangledAssert.Ids(data.GetProperty("users"));
         ids.Should().Equal(ExpectedIcontains(pattern, tenant).OrderBy(i => i), $"[{Engine}] _icontains {pattern} as {tenant}");
-        data.GetProperty("users").GetProperty("data").EnumerateArray().Select(r => r.GetProperty("tenant_id").GetString()).Should().OnlyContain(t => t == tenant);
+        data.GetProperty("users").GetProperty("data").EnumerateArray().Select(r => r.GetProperty("tenant_id").GetString()).Should().NotContain(t => t != tenant);
     }
 
     [SkippableFact]

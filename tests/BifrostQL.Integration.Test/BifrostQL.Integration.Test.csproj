@@ -16,7 +16,7 @@
 	</PropertyGroup>
 
 	<ItemGroup>
-		<PackageReference Include="FluentAssertions" Version="8.12.1" />
+		<PackageReference Include="FluentAssertions" Version="7.2.2" />
 		<!-- Microsoft.Extensions.DependencyInjection now flows from the Microsoft.AspNetCore.App
 		     framework reference below; a standalone package reference is redundant (NU1510). -->
 		<PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />

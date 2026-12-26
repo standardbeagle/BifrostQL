@@ -22,12 +22,15 @@ namespace BifrostQL.Core.Modules.Cdc
     /// </summary>
     public static class CdcSinkSelector
     {
+        /// <summary>Configuration key naming the NATS server the change events go to.</summary>
+        public const string NatsUrlConfigKey = "Cdc:NatsUrl";
+
         /// <summary>
         /// Returns the active sink, or <c>null</c> when neither URL is configured. NATS wins when
         /// its URL is present; otherwise the webhook builder runs when its URL is present; otherwise
         /// no sink. The builder for the sink that is NOT selected is never invoked.
         /// </summary>
-        /// <param name="natsUrl">The configured NATS URL (<see cref="NatsEventSink.UrlConfigKey"/>), or blank/absent.</param>
+        /// <param name="natsUrl">The configured NATS URL (<see cref="NatsUrlConfigKey"/>), or blank/absent.</param>
         /// <param name="buildNats">Builds the NATS sink. Invoked ONLY when <paramref name="natsUrl"/> is non-blank.</param>
         /// <param name="webhookUrl">The configured webhook URL (<see cref="WebhookEventSink.EndpointConfigKey"/>), or blank/absent.</param>
         /// <param name="buildWebhook">Builds the webhook sink. Invoked ONLY when NATS is absent and <paramref name="webhookUrl"/> is non-blank.</param>

@@ -63,9 +63,6 @@
 		<!-- The desktop's profile-apply race facts park a request in ProfileModelCache's
 		     OnResolved test hook while the real Apply runs. -->
 		<InternalsVisibleTo Include="BifrostQL.UI.Tests" />
-		<!-- Server wires the CDC NATS sink, whose INatsPublisher seam + sink ctor
-		     are internal (broker-free testability) — the DI factory in
-		     BifrostServiceRegistrar constructs them. -->
 		<InternalsVisibleTo Include="BifrostQL.Server" />
 		<InternalsVisibleTo Include="BifrostQL.Sqlite" />
 		<InternalsVisibleTo Include="BifrostQL.MySql" />
@@ -88,11 +85,6 @@
 		<PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.16" />
 		<PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" Version="10.0.16" />
 		<PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.16" />
-		<!-- NATS client for the CDC NATS IEventSink. Only NatsConnectionPublisher
-		     touches these wire types; the sink itself depends on the broker-free
-		     INatsPublisher abstraction. JetStream (and the Core client it brings) is all
-		     that is used, so not the NATS.Net bundle, which adds seven more packages. -->
-		<PackageReference Include="NATS.Client.JetStream" Version="3.4.1" />
 		<PackageReference Include="Pluralize.NET.Core" Version="1.0.0" />
 	</ItemGroup>
 	<ItemGroup>

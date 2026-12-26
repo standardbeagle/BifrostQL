@@ -88,8 +88,8 @@ namespace BifrostQL.UI.Web
                 ["BifrostQL:ExposeProfiles"] = "true"
             });
 
-            // The chat assistant's completion service, registered ahead of AddBifrostQL's TryAdd so
-            // the key comes from the caller (the environment), never from configuration.
+            // The chat assistant's completion service, with the key from the caller (the environment),
+            // never from configuration.
             hostServices?.Invoke(builder.Services);
             var chat = DesktopChat.Configure(builder.Services, builder.Configuration, state, chatApiKey, expose);
 

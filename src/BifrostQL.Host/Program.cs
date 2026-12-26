@@ -60,6 +60,9 @@ builder.Services.AddBifrostQL(options =>
 // chat is mounted, so an image without a key runs.
 builder.Services.AddBifrostAnthropic();
 
+// Change events on NATS, when Cdc:NatsUrl names a server.
+builder.Services.AddBifrostNats();
+
 // Bearer/API clients must authenticate against the JWT scheme (and get a 401 on failure),
 // while the interactive UI keeps cookie + OIDC login. AddBifrostQL already registered the
 // cookie and OIDC handlers and set the default scheme to cookie; this runs afterwards so its

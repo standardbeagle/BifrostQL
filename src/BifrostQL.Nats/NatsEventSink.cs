@@ -50,7 +50,7 @@ namespace BifrostQL.Core.Modules.Cdc
     public sealed class NatsEventSink : IEventSink, IAsyncDisposable
     {
         /// <summary>Configuration key naming the NATS server URL the sink connects to.</summary>
-        public const string UrlConfigKey = "Cdc:NatsUrl";
+        public const string UrlConfigKey = CdcSinkSelector.NatsUrlConfigKey;
 
         private readonly INatsPublisher _publisher;
         private readonly ILogger? _logger;

@@ -87,6 +87,9 @@ public sealed class ServeCommand : ICommand
         if (IsLoopback(host))
             builder.Services.Configure<HostFilteringOptions>(o => o.AllowedHosts = LoopbackHostNames.ToList());
 
+        // A global tool cannot take extra packages, so change events on NATS (Cdc:NatsUrl in the
+        // config file) come with it.
+        builder.Services.AddBifrostNats();
         builder.Services.AddBifrostQL(options =>
         {
             options

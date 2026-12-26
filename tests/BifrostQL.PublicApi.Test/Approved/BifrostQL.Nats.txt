@@ -1,0 +1,16 @@
+namespace BifrostQL.Core.Modules.Cdc
+{
+    public sealed class NatsEventSink : BifrostQL.Core.Modules.Cdc.IEventSink, System.IAsyncDisposable
+    {
+        public const string UrlConfigKey = "Cdc:NatsUrl";
+        public System.Threading.Tasks.ValueTask<BifrostQL.Core.Modules.Cdc.EventDeliveryResult> DeliverAsync(System.Text.Json.Nodes.JsonObject envelope, string idempotencyKey, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.ValueTask DisposeAsync() { }
+    }
+}
+namespace BifrostQL.Server
+{
+    public static class BifrostNatsExtensions
+    {
+        public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddBifrostNats(this Microsoft.Extensions.DependencyInjection.IServiceCollection services) { }
+    }
+}

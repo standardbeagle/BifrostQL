@@ -74,6 +74,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\BifrostQL.Server\BifrostQL.Server.csproj" />
+    <ProjectReference Include="..\..\src\BifrostQL.Nats\BifrostQL.Nats.csproj" />
     <ProjectReference Include="..\..\src\BifrostQL.Anthropic\BifrostQL.Anthropic.csproj" />
     <!-- In-memory SQLite driver: backs the self-contained policy bypass-prevention
          e2e test that exercises BifrostHttpMiddleware against a real schema. -->

@@ -66,6 +66,8 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **Fixed: plain Node can import `@bifrostql/types`.** Without a bundler, `import` and `require` failed with
+  `ERR_UNSUPPORTED_DIR_IMPORT`. Apps built with a bundler were not affected.
 - **Fixed: a batch could leave out a write.** Two updates or deletes in one batch were taken for the same row, and
   only one of them ran (or `batch-duplicate-policy: reject` refused the batch), when their keys were composite text
   keys holding `|` and `=` in a certain way, or typed values (host API, RESP) that differed only in the fraction of a

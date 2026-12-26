@@ -76,7 +76,7 @@ namespace BifrostQL.Core.Modules.Retention
     ///
     /// <para>Ownership split mirrors <see cref="Cdc.OutboxDispatcher"/> / <c>IProtocolAdapter</c>:
     /// this engine lives in Core with no hosting dependency; the host wraps
-    /// <see cref="RunAsync"/> in an <see cref="Microsoft.Extensions.Hosting.IHostedService"/>.</para>
+    /// <see cref="RunAsync"/> in an <c>IHostedService</c>.</para>
     /// </summary>
     public sealed class RetentionPurgeEngine
     {

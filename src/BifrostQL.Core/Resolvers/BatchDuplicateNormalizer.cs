@@ -59,7 +59,8 @@ namespace BifrostQL.Core.Resolvers
             // not certainly so, ends the chain instead of being overtaken by a later collapse. 'reject'
             // moves nothing, so there only certain duplicates count.
             var survivors = new List<(int Order, BatchMutationPipeline.BatchAction Action)>(actions.Count);
-            var chains = new Dictionary<string, (string? Exact, int Slot)>(StringComparer.Ordinal);
+            var keyChains = new Dictionary<string, (string? Exact, int Slot)>(StringComparer.Ordinal);
+            var predicateChains = new Dictionary<string, (string? Exact, int Slot)>(StringComparer.Ordinal);
             var anyCollapsed = false;
             var opaque = policy == LastWins ? OpaqueColumns(dialect, table, actions) : new HashSet<string>();
 
@@ -75,24 +76,23 @@ namespace BifrostQL.Core.Resolvers
                     // the key's chain here; later actions on it start their own.
                     // Under 'reject' the chain stays, so the later action is still refused as a duplicate.
                     if (policy == LastWins && InsertedKeySignature(dialect, table, opaque, action) is { } inserted)
-                        chains.Remove(inserted.Rough);
+                        keyChains.Remove(inserted.Rough);
                     if (policy == LastWins)
-                        EndChains(PredicatePrefix);
+                        predicateChains.Clear();
                     survivors.Add((i, action));
                     continue;
                 }
 
                 var signature = Signature(dialect, table, opaque, action);
                 var chainKey = policy == LastWins ? signature?.Rough : signature?.Exact;
-                if (policy == LastWins && signature is not null)
-                {
-                    // A delete by a condition may take any row, as an earlier update left it, and an update may
-                    // move its row in or out of the condition: neither may be passed over by a collapse.
-                    if (chainKey!.StartsWith(PredicatePrefix, StringComparison.Ordinal))
-                        EndChains(KeyPrefix);
-                    else if (action.Action != MutationAction.Delete)
-                        EndChains(PredicatePrefix);
-                }
+                var byPredicate = chainKey?.StartsWith(PredicatePrefix, StringComparison.Ordinal) == true;
+                var chains = byPredicate ? predicateChains : keyChains;
+                // A delete by a condition may take any row, as an earlier update left it, and an update may
+                // move its row in or out of the condition: neither may be passed over by a collapse.
+                if (policy == LastWins && byPredicate)
+                    keyChains.Clear();
+                else if (policy == LastWins && action.Action != MutationAction.Delete)
+                    predicateChains.Clear();
                 if (chainKey is null || !chains.TryGetValue(chainKey, out var chain)
                     || chain.Exact is null || chain.Exact != signature!.Value.Exact)
                 {
@@ -127,12 +127,6 @@ namespace BifrostQL.Core.Resolvers
             if (!anyCollapsed)
                 return actions;
             return survivors.OrderBy(s => s.Order).Select(s => s.Action).ToList();
-
-            void EndChains(string prefix)
-            {
-                foreach (var key in chains.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToList())
-                    chains.Remove(key);
-            }
         }
 
         /// <summary>The sequential net effect of <paramref name="later"/> applied after <paramref name="earlier"/> on one row.</summary>

@@ -335,8 +335,9 @@ Sample responses for each operation:
 }
 ```
 
-`_fileDownload` returns `null` when the column holds no file, or when the row does not
-exist or is hidden by tenant, soft-delete, or row-scope filters.
+`_fileDownload` returns `null` when the column holds no file, when the read policy masks the
+column for the caller (`read-requires`, or `policy-read-deny` with `deny-mode: null`), or when
+the row does not exist or is hidden by tenant, soft-delete, or row-scope filters.
 
 ```json
 {
@@ -734,7 +735,7 @@ Rows marked *(default GraphQL error)* carry `extensions.code` `BIFROST_EXECUTION
 | The storage provider failed during `insertWithFiles` | `FILE_STORAGE_FAILED` | `The file could not be stored, so nothing was written.` (the provider's own error is in the server log) |
 | A write sets a file column to a pointer its row does not hold | `FILE_REFERENCE_NOT_ALLOWED` | `'<column>' holds a file, so it takes the file itself ('insertWithFiles' or '_fileUpload'), not a reference to a stored one. A reference is accepted only unchanged, on the row that already holds it.` |
 | Empty `content` in `insertWithFiles` | *(default GraphQL error)* | `File content is required` |
-| Record not found or not visible (`_fileUpload`, `_fileDelete`) | *(default GraphQL error)* | `Record not found or not accessible on the requested table.` (On `_fileDownload`, returns `null` when filtered out or empty; throws `ACCESS_DENIED` when a policy denies the table or column.) |
+| Record not found or not visible (`_fileUpload`, `_fileDelete`) | *(default GraphQL error)* | `Record not found or not accessible on the requested table.` (On `_fileDownload`, returns `null` when filtered out, empty or masked; throws `ACCESS_DENIED` when a policy denies the table or column.) |
 | Stale `concurrencyToken` | `CONFLICT` | `The concurrency token no longer matches — the row was modified or removed since it was read. Reload and retry.` |
 | Missing `concurrencyToken` on a token table | *(default GraphQL error)* | `The update must include the concurrency token column '<column>' (the version the row was read at).` |
 | `concurrencyToken` supplied on a table without one | *(default GraphQL error)* | `Table '<schema>.<table>' does not use a concurrency token, so 'concurrencyToken' must not be supplied.` |

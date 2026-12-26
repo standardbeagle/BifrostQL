@@ -23,6 +23,15 @@ their fixes are in the full changelog.
 
 ## Unreleased
 
+- **Fixed (security): file downloads now respect column masks.** On a file column that the read
+  policy masks (`read-requires`, or `policy-read-deny` with `deny-mode: null`), an ordinary query
+  answered null, but `_fileDownload` still returned the file's details and its download address,
+  by record id and by link value. It now answers null, as for a row with no file. `updateWhere`
+  now also refuses a `where` on a masked column with `ACCESS_DENIED`, as an ordinary query's
+  filter does. Upgrade if you mask a file column, or mask any column of a table with
+  `filtered-update` on. Affected: v0.4.19 (NuGet 0.4.685) to v0.4.59 (0.4.1163); the link form from
+  v0.4.45. Columns that refuse the read (`policy-read-deny` without a mask, or
+  `deny-mode: refuse`) were never affected.
 - **Fixed: a write failed when its pooled connection was already dead.** After a database restart, a
   failover or a killed session, the pool still holds the ended connections, and the next write that drew one answered
   `DATABASE_ERROR` although nothing had reached the database. BifrostQL now makes sure the server answers before it

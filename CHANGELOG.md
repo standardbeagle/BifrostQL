@@ -14,6 +14,7 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
+| v0.4.60 | 2026-12-26 | pending |
 | v0.4.59 | 2026-12-26 | 0.4.1163 |
 | v0.4.58 | 2026-12-26 | 0.4.1153 |
 | v0.4.57 | 2026-12-25 | 0.4.1142 |
@@ -67,6 +68,10 @@ To upgrade across several builds, read every section from your build up to the t
 apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
+
+## 0.4.60 — 2026-12-26 (column rules, writes on dead connections, fewer packages)
+
+Tag `v0.4.60` · NuGet pending.
 
 - **Fixed: column rules apply to file downloads and filtered updates.** `_fileDownload` answers
   null for a file column that the read policy masks for the caller, as an ordinary query does, and

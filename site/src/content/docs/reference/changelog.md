@@ -23,6 +23,10 @@ their fixes are in the full changelog.
 
 ## Unreleased
 
+## 0.4.60 — 2026-12-26 (column rules, writes on dead connections, fewer packages)
+
+Tag `v0.4.60` · NuGet pending.
+
 - **Fixed: column rules apply to file downloads and filtered updates.** `_fileDownload` answers
   null for a file column that the read policy masks for the caller, as an ordinary query does, and
   `updateWhere` checks its `where` columns as an ordinary query's filter does.

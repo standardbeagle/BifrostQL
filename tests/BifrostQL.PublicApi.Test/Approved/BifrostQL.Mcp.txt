@@ -1,0 +1,200 @@
+namespace BifrostQL.Mcp
+{
+    public sealed class BifrostMcpAdapter : BifrostQL.Server.IProtocolAdapter
+    {
+        public BifrostMcpAdapter(BifrostQL.Core.Resolvers.IQueryIntentExecutor executor, BifrostQL.Server.IBifrostAuthContextFactory authContextFactory, System.IServiceProvider services, Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null, BifrostQL.Mcp.McpAuthOptions? authOptions = null, BifrostQL.Core.Resolvers.IMutationIntentExecutor? mutationExecutor = null) { }
+        public System.Threading.Tasks.Task StartAsync(System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task StopAsync(System.Threading.CancellationToken cancellationToken) { }
+    }
+    public static class BifrostMcpHttpExtensions
+    {
+        public static Microsoft.Extensions.DependencyInjection.IMcpServerBuilder AddBifrostMcpHttp(this Microsoft.Extensions.DependencyInjection.IServiceCollection services, BifrostQL.Mcp.McpAuthOptions? authOptions = null, string? endpoint = null) { }
+        public static Microsoft.AspNetCore.Builder.IEndpointConventionBuilder MapBifrostMcp(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder endpoints, string pattern = "/mcp") { }
+    }
+    public static class BifrostMcpServerFactory
+    {
+        public static ModelContextProtocol.Server.McpServerOptions CreateServerOptions(BifrostQL.Core.Resolvers.IQueryIntentExecutor executor, string? endpoint = null, System.Func<System.Collections.Generic.IDictionary<string, object?>>? userContextProvider = null, BifrostQL.Core.Resolvers.IMutationIntentExecutor? mutationExecutor = null, bool enableWrites = false, BifrostQL.Mcp.McpToolPolicyOptions? toolPolicy = null, Microsoft.Extensions.Logging.ILogger? logger = null, BifrostQL.Mcp.DeclarativeToolDocument? declarativeTools = null, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? beforeRequestAsync = null, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<System.Collections.Generic.IDictionary<string, object?>>>? userContextProviderAsync = null) { }
+    }
+    public sealed class CompiledDeclarativeQueryTool
+    {
+        public string IdParameterName { get; }
+        public string Name { get; }
+        public BifrostQL.Core.QueryModel.GqlObjectQuery Bind(System.Collections.Generic.IReadOnlyDictionary<string, System.Text.Json.JsonElement> arguments) { }
+        public System.Threading.Tasks.Task<BifrostQL.Core.Resolvers.QueryIntentResult> ExecuteAsync(System.Collections.Generic.IReadOnlyDictionary<string, System.Text.Json.JsonElement> arguments, System.Collections.Generic.IDictionary<string, object?> userContext, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyDictionary<string, System.Collections.Generic.IReadOnlyList<System.Collections.Generic.IReadOnlyDictionary<string, object?>>>> ExecuteCollectionIncludesAsync(System.Collections.Generic.IReadOnlyDictionary<string, System.Text.Json.JsonElement> arguments, System.Collections.Generic.IDictionary<string, object?> userContext, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyDictionary<string, BifrostQL.Mcp.DeclarativeCollectionResult>> ExecuteCollectionIncludesWithCountsAsync(System.Collections.Generic.IReadOnlyDictionary<string, System.Text.Json.JsonElement> arguments, System.Collections.Generic.IDictionary<string, object?> userContext, System.Threading.CancellationToken cancellationToken = default) { }
+    }
+    public sealed class DeclarativeCollectionResult : System.IEquatable<BifrostQL.Mcp.DeclarativeCollectionResult>
+    {
+        public DeclarativeCollectionResult(System.Collections.Generic.IReadOnlyList<System.Collections.Generic.IReadOnlyDictionary<string, object?>> Rows, int? TotalCount, bool Truncated = false) { }
+        public System.Collections.Generic.IReadOnlyList<System.Collections.Generic.IReadOnlyDictionary<string, object?>> Rows { get; init; }
+        public int? TotalCount { get; init; }
+        public bool Truncated { get; init; }
+        public static BifrostQL.Mcp.DeclarativeCollectionResult Empty { get; }
+    }
+    public static class DeclarativeQueryToolCompiler
+    {
+        public static BifrostQL.Mcp.CompiledDeclarativeQueryTool Compile(BifrostQL.Mcp.DeclarativeToolDefinition definition, BifrostQL.Core.Model.IDbModel model, BifrostQL.Core.Resolvers.IQueryIntentExecutor executor, string? endpoint = null) { }
+    }
+    public sealed class DeclarativeToolAggregate : System.IEquatable<BifrostQL.Mcp.DeclarativeToolAggregate>
+    {
+        public DeclarativeToolAggregate() { }
+        public string? Avg { get; init; }
+        public bool Count { get; init; }
+        public string? Max { get; init; }
+        public string? Min { get; init; }
+        public string? Sum { get; init; }
+    }
+    public sealed class DeclarativeToolDefinition : System.IEquatable<BifrostQL.Mcp.DeclarativeToolDefinition>
+    {
+        public DeclarativeToolDefinition() { }
+        public string Description { get; init; }
+        public System.Collections.Generic.IReadOnlyList<BifrostQL.Mcp.DeclarativeToolInclude> Include { get; init; }
+        public bool IsMutation { get; }
+        public BifrostQL.Mcp.DeclarativeToolMutation? Mutation { get; init; }
+        public string Name { get; init; }
+        public System.Collections.Generic.IReadOnlyDictionary<string, BifrostQL.Mcp.DeclarativeToolParameter> Params { get; init; }
+        public BifrostQL.Mcp.DeclarativeToolPolicy Policy { get; init; }
+        public BifrostQL.Mcp.DeclarativeToolRoot Root { get; init; }
+    }
+    public sealed class DeclarativeToolDocument : System.IEquatable<BifrostQL.Mcp.DeclarativeToolDocument>
+    {
+        public DeclarativeToolDocument() { }
+        public System.Collections.Generic.IReadOnlyList<BifrostQL.Mcp.DeclarativeToolDefinition> Tools { get; init; }
+        public int Version { get; init; }
+    }
+    public sealed class DeclarativeToolDocumentLoader
+    {
+        public DeclarativeToolDocumentLoader(BifrostQL.Mcp.IDeclarativeToolDocumentSource source, System.Action<string>? warningLogger = null) { }
+        public System.Threading.Tasks.Task<BifrostQL.Mcp.DeclarativeToolDocument> LoadAsync(System.Threading.CancellationToken cancellationToken) { }
+    }
+    public sealed class DeclarativeToolDocumentProvider
+    {
+        public DeclarativeToolDocumentProvider(BifrostQL.Mcp.DeclarativeToolDocumentLoader loader) { }
+        public System.Threading.Tasks.Task<BifrostQL.Mcp.DeclarativeToolDocument> GetAsync(System.Threading.CancellationToken cancellationToken) { }
+    }
+    public sealed class DeclarativeToolDocumentValidator : Microsoft.Extensions.Hosting.IHostedService
+    {
+        public DeclarativeToolDocumentValidator(BifrostQL.Mcp.DeclarativeToolDocumentProvider documents, BifrostQL.Core.Resolvers.IQueryIntentExecutor executor) { }
+        public System.Threading.Tasks.Task StartAsync(System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task StopAsync(System.Threading.CancellationToken cancellationToken) { }
+        public static System.Collections.Generic.IReadOnlyList<string> Validate(BifrostQL.Mcp.DeclarativeToolDocument document, BifrostQL.Core.Model.IDbModel model) { }
+    }
+    public sealed class DeclarativeToolInclude : System.IEquatable<BifrostQL.Mcp.DeclarativeToolInclude>
+    {
+        public DeclarativeToolInclude() { }
+        public BifrostQL.Mcp.DeclarativeToolAggregate? Aggregate { get; init; }
+        public string As { get; init; }
+        public string? DetailGate { get; init; }
+        public System.Collections.Generic.IReadOnlyList<string>? Fields { get; init; }
+        public System.Text.Json.JsonElement? Filter { get; init; }
+        public int? Limit { get; init; }
+        public string Relation { get; init; }
+        public string? Sort { get; init; }
+    }
+    public sealed class DeclarativeToolMutation : System.IEquatable<BifrostQL.Mcp.DeclarativeToolMutation>
+    {
+        public DeclarativeToolMutation() { }
+        public string Action { get; init; }
+        public string? ById { get; init; }
+        public string Table { get; init; }
+        public System.Collections.Generic.IReadOnlyDictionary<string, System.Text.Json.JsonElement> Values { get; init; }
+    }
+    public sealed class DeclarativeToolParameter : System.IEquatable<BifrostQL.Mcp.DeclarativeToolParameter>
+    {
+        public DeclarativeToolParameter() { }
+        public System.Text.Json.JsonElement? Default { get; init; }
+        public string? Description { get; init; }
+        public string? Table { get; init; }
+        public string Type { get; init; }
+        public System.Collections.Generic.IReadOnlyList<string>? Values { get; init; }
+    }
+    public sealed class DeclarativeToolPolicy : System.IEquatable<BifrostQL.Mcp.DeclarativeToolPolicy>
+    {
+        public DeclarativeToolPolicy() { }
+        public System.Collections.Generic.IReadOnlyList<string>? AllowedRoles { get; init; }
+        public string? HiddenFieldBehavior { get; init; }
+    }
+    public sealed class DeclarativeToolRoot : System.IEquatable<BifrostQL.Mcp.DeclarativeToolRoot>
+    {
+        public DeclarativeToolRoot() { }
+        public string ById { get; init; }
+        public System.Collections.Generic.IReadOnlyList<string> Fields { get; init; }
+        public string Table { get; init; }
+    }
+    public static class DeclarativeToolServiceCollectionExtensions
+    {
+        public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddBifrostMcpTools(this Microsoft.Extensions.DependencyInjection.IServiceCollection services, BifrostQL.Mcp.IDeclarativeToolDocumentSource source) { }
+        public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddBifrostMcpTools(this Microsoft.Extensions.DependencyInjection.IServiceCollection services, string filePath) { }
+        public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddBifrostMcpTools(this Microsoft.Extensions.DependencyInjection.IServiceCollection services, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<System.IO.Stream>> openStream, string description = "stream") { }
+    }
+    public static class DeclarativeToolSurface
+    {
+        public static ModelContextProtocol.Protocol.Tool BuildTool(BifrostQL.Mcp.DeclarativeToolDefinition definition, BifrostQL.Core.Model.IDbModel model) { }
+        public static System.Threading.Tasks.Task<System.Text.Json.Nodes.JsonObject> ExecuteAsync(BifrostQL.Mcp.DeclarativeToolDefinition definition, BifrostQL.Core.Model.IDbModel model, BifrostQL.Core.Resolvers.IQueryIntentExecutor executor, string? endpoint, System.Collections.Generic.IReadOnlyDictionary<string, System.Text.Json.JsonElement> arguments, System.Collections.Generic.IDictionary<string, object?> userContext, System.Threading.CancellationToken cancellationToken) { }
+    }
+    public sealed class FileDeclarativeToolDocumentSource : BifrostQL.Mcp.IDeclarativeToolDocumentSource
+    {
+        public FileDeclarativeToolDocumentSource(string path) { }
+        public string Description { get; }
+        public System.Threading.Tasks.ValueTask<System.IO.Stream> OpenReadAsync(System.Threading.CancellationToken cancellationToken) { }
+    }
+    public interface IDeclarativeToolDocumentSource
+    {
+        string Description { get; }
+        System.Threading.Tasks.ValueTask<System.IO.Stream> OpenReadAsync(System.Threading.CancellationToken cancellationToken);
+    }
+    public interface IMcpCredentialStore
+    {
+        System.Threading.Tasks.Task<System.Security.Claims.ClaimsPrincipal?> ExchangeAsync(string upstreamToken, System.Threading.CancellationToken cancellationToken);
+    }
+    public enum McpAuthMode
+    {
+        FailClosed = 0,
+        AnonymousDev = 1,
+        Bearer = 2,
+    }
+    public sealed class McpAuthOptions
+    {
+        public McpAuthOptions() { }
+        public string? BearerToken { get; set; }
+        public System.Func<string?>? CredentialSource { get; set; }
+        public BifrostQL.Mcp.IMcpCredentialStore? CredentialStore { get; set; }
+        public bool EnableWrites { get; set; }
+        public string? Endpoint { get; set; }
+        public BifrostQL.Mcp.McpAuthMode Mode { get; set; }
+        public string? Profile { get; set; }
+        public BifrostQL.Mcp.McpToolPolicyOptions ToolPolicy { get; set; }
+        public System.Func<string, System.Security.Claims.ClaimsPrincipal?>? ValidateBearerToken { get; set; }
+    }
+    public static class McpCredentialSources
+    {
+        public static string? ExtractBearerToken(string? authorizationHeaderValue) { }
+        public static System.Func<string?> FromAuthorizationHeader(System.Func<string?> authorizationHeaderAccessor) { }
+        public static System.Func<string?> FromEnvironment(string variableName) { }
+    }
+    public sealed class McpToolBudgetOptions
+    {
+        public McpToolBudgetOptions() { }
+        public int HardCap { get; set; }
+        public int WarnThreshold { get; set; }
+    }
+    public sealed class McpToolPolicyOptions
+    {
+        public McpToolPolicyOptions() { }
+        public BifrostQL.Mcp.McpToolBudgetOptions Budget { get; set; }
+        public System.Collections.Generic.IReadOnlyDictionary<string, System.Collections.Generic.IReadOnlyList<string>> RoleToolAllowList { get; set; }
+    }
+    public static class SchemaDescriber
+    {
+        public static System.Text.Json.Nodes.JsonObject BuildOverview(System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Auth.VisibleTable> visible, bool fullDetail) { }
+        public static System.Text.Json.Nodes.JsonObject BuildTableDescription(BifrostQL.Core.Auth.VisibleTable visibleTable, System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Auth.VisibleTable> visible) { }
+        public static string UnknownTableMessage(System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Auth.VisibleTable> visible, string requestedTable) { }
+    }
+    public sealed class StreamDeclarativeToolDocumentSource : BifrostQL.Mcp.IDeclarativeToolDocumentSource
+    {
+        public StreamDeclarativeToolDocumentSource(System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<System.IO.Stream>> openStream, string description = "stream") { }
+        public string Description { get; }
+        public System.Threading.Tasks.ValueTask<System.IO.Stream> OpenReadAsync(System.Threading.CancellationToken cancellationToken) { }
+    }
+}

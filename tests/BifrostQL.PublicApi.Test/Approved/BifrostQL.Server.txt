@@ -1,0 +1,1924 @@
+namespace BifrostQL.Server.Auth.ApiTokens
+{
+    public static class ApiTokenClaims
+    {
+        public const string PersonId = "bifrost:api_token_person";
+        public const string Provider = "api-token";
+        public const string ReadOnly = "bifrost:read_only";
+        public const string TokenId = "bifrost:api_token";
+    }
+}
+namespace BifrostQL.Server.Auth
+{
+    public sealed class AuthAuditEvent : System.IEquatable<BifrostQL.Server.Auth.AuthAuditEvent>
+    {
+        public AuthAuditEvent(System.Guid EventId, System.DateTimeOffset OccurredAt, BifrostQL.Server.Auth.AuthAuditKind Kind, BifrostQL.Server.Auth.AuthAuditOutcome Outcome, string? SubjectId, string? ActorId, string? SourceIp, string? Reason) { }
+        public string? ActorId { get; init; }
+        public System.Guid EventId { get; init; }
+        public BifrostQL.Server.Auth.AuthAuditKind Kind { get; init; }
+        public System.DateTimeOffset OccurredAt { get; init; }
+        public BifrostQL.Server.Auth.AuthAuditOutcome Outcome { get; init; }
+        public string? Reason { get; init; }
+        public string? SourceIp { get; init; }
+        public string? SubjectId { get; init; }
+    }
+    public enum AuthAuditKind
+    {
+        LoginSucceeded = 0,
+        LoginFailed = 1,
+        Logout = 2,
+        AccountLocked = 3,
+        AccountUnlocked = 4,
+        PasswordChanged = 5,
+        PasswordChangeRejected = 6,
+        SessionRevoked = 7,
+        PrivilegeChanged = 8,
+        MfaEnrollmentStarted = 9,
+        MfaEnabled = 10,
+        MfaDisabled = 11,
+        MfaChallengeIssued = 12,
+        MfaSucceeded = 13,
+        MfaFailed = 14,
+        MfaRecoveryCodeUsed = 15,
+        MfaRecoveryCodesRegenerated = 16,
+        MfaReset = 17,
+    }
+    public enum AuthAuditOutcome
+    {
+        Success = 0,
+        Failure = 1,
+    }
+    public static class AuthAuditReasons
+    {
+        public const string AccountDisabled = "account-disabled";
+        public const string AccountLocked = "account-locked";
+        public const string Administrator = "administrator";
+        public const string BadCredentials = "bad-credentials";
+        public const string LockoutExpired = "lockout-expired";
+        public const string MfaChallengeInvalid = "mfa-challenge-invalid";
+        public const string MfaCodeInvalid = "mfa-code-invalid";
+        public const string MfaCodeReplayed = "mfa-code-replayed";
+        public const string MfaEnrollmentExpired = "mfa-enrollment-expired";
+        public const string MfaEnrollmentRequired = "mfa-enrollment-required";
+        public const string MfaUnavailable = "mfa-unavailable";
+        public const string Otp = "otp";
+        public const string PasswordExpired = "password-expired";
+        public const string PasswordPolicy = "password-policy";
+        public const string RateLimited = "rate-limited";
+        public const string RecoveryCode = "recovery-code";
+        public const string Roles = "roles";
+        public const string Tenant = "tenant";
+        public const string UnknownAccount = "unknown-account";
+    }
+    public sealed class DbLocalAuthStateStore : BifrostQL.Server.Auth.ILocalAuthStateStore
+    {
+        public const string AuditTable = "_bifrost_auth_audit";
+        public const string LockoutsTable = "_bifrost_auth_lockouts";
+        public const string MfaChallengesTable = "_bifrost_auth_mfa_challenges";
+        public const string MfaTable = "_bifrost_auth_mfa";
+        public const string PasswordHistoryTable = "_bifrost_auth_password_history";
+        public const string SessionsTable = "_bifrost_auth_sessions";
+        public DbLocalAuthStateStore(BifrostQL.Core.Model.IDbConnFactory connFactory) { }
+        public System.Threading.Tasks.Task AppendAuditAsync(BifrostQL.Server.Auth.AuthAuditEvent auditEvent, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task AppendPasswordHistoryAsync(string userId, string passwordHash, System.DateTimeOffset changedAt, int keep, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<bool> ClearExpiredLockoutAsync(string userId, System.DateTimeOffset now, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<bool> ClearFailuresUnlessLockedAsync(string userId, System.DateTimeOffset now, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task ClearLockoutAsync(string userId, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task CreateMfaChallengeAsync(BifrostQL.Server.Auth.LocalMfaChallenge challenge, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task CreateSessionAsync(BifrostQL.Server.Auth.LocalSession session, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<bool> DeleteMfaAsync(string userId, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task EnsureProvisionedAsync(System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<BifrostQL.Server.Auth.LocalLockoutState> GetLockoutAsync(string userId, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<BifrostQL.Server.Auth.LocalMfaState?> GetMfaAsync(string userId, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<BifrostQL.Server.Auth.LocalMfaChallenge?> GetMfaChallengeAsync(string challengeHash, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Auth.LocalPasswordHistoryEntry>> GetPasswordHistoryAsync(string userId, int maxEntries, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<BifrostQL.Server.Auth.LocalSession?> GetSessionAsync(string sessionHash, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<bool> InsertMfaAsync(BifrostQL.Server.Auth.LocalMfaState state, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Auth.LocalSession>> ListLiveSessionsAsync(string userId, System.DateTimeOffset now, int maxRows, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task PurgeMfaChallengesExpiredBeforeAsync(System.DateTimeOffset cutoff, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task PurgeSessionsExpiredBeforeAsync(System.DateTimeOffset cutoff, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Auth.AuthAuditEvent>> ReadAuditAsync(System.DateTimeOffset since, int maxRows, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<int> RebindSessionCredentialStampAsync(string userId, string fromStamp, string toStamp, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<BifrostQL.Server.Auth.LocalFailedLoginResult> RecordFailedLoginAsync(string userId, System.DateTimeOffset at, int threshold, System.DateTimeOffset lockedUntil, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<bool> RevokeSessionAsync(string sessionHash, System.DateTimeOffset revokedAt, string reason, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<int> RevokeUserSessionsAsync(string userId, System.DateTimeOffset revokedAt, string reason, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task TouchSessionAsync(string sessionHash, System.DateTimeOffset lastSeenAt, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<bool> UpdateMfaAsync(BifrostQL.Server.Auth.LocalMfaState next, int expectedVersion, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<bool> UpdateMfaChallengeAsync(BifrostQL.Server.Auth.LocalMfaChallenge next, int expectedVersion, System.Threading.CancellationToken cancellationToken) { }
+    }
+    public sealed class GoogleClaimMapper : BifrostQL.Server.Auth.OidcClaimMapperBase
+    {
+        public const string ProviderName = "oidc:google";
+        public GoogleClaimMapper(BifrostQL.Server.Auth.OidcClaimMapping? mapping = null) { }
+        protected override BifrostQL.Server.Auth.OidcClaimMapping DefaultMapping { get; }
+        public override string Provider { get; }
+    }
+    public interface IAuthAuditSink
+    {
+        System.Threading.Tasks.Task WriteAsync(BifrostQL.Server.Auth.AuthAuditEvent auditEvent, System.Threading.CancellationToken cancellationToken);
+    }
+    public interface ILocalAuthStateStore
+    {
+        System.Threading.Tasks.Task AppendAuditAsync(BifrostQL.Server.Auth.AuthAuditEvent auditEvent, System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task AppendPasswordHistoryAsync(string userId, string passwordHash, System.DateTimeOffset changedAt, int keep, System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task<bool> ClearExpiredLockoutAsync(string userId, System.DateTimeOffset now, System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task<bool> ClearFailuresUnlessLockedAsync(string userId, System.DateTimeOffset now, System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task ClearLockoutAsync(string userId, System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task CreateMfaChallengeAsync(BifrostQL.Server.Auth.LocalMfaChallenge challenge, System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task CreateSessionAsync(BifrostQL.Server.Auth.LocalSession session, System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task<bool> DeleteMfaAsync(string userId, System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task EnsureProvisionedAsync(System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task<BifrostQL.Server.Auth.LocalLockoutState> GetLockoutAsync(string userId, System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task<BifrostQL.Server.Auth.LocalMfaState?> GetMfaAsync(string userId, System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task<BifrostQL.Server.Auth.LocalMfaChallenge?> GetMfaChallengeAsync(string challengeHash, System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Auth.LocalPasswordHistoryEntry>> GetPasswordHistoryAsync(string userId, int maxEntries, System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task<BifrostQL.Server.Auth.LocalSession?> GetSessionAsync(string sessionHash, System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task<bool> InsertMfaAsync(BifrostQL.Server.Auth.LocalMfaState state, System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Auth.LocalSession>> ListLiveSessionsAsync(string userId, System.DateTimeOffset now, int maxRows, System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task PurgeMfaChallengesExpiredBeforeAsync(System.DateTimeOffset cutoff, System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task PurgeSessionsExpiredBeforeAsync(System.DateTimeOffset cutoff, System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Auth.AuthAuditEvent>> ReadAuditAsync(System.DateTimeOffset since, int maxRows, System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task<int> RebindSessionCredentialStampAsync(string userId, string fromStamp, string toStamp, System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task<BifrostQL.Server.Auth.LocalFailedLoginResult> RecordFailedLoginAsync(string userId, System.DateTimeOffset at, int threshold, System.DateTimeOffset lockedUntil, System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task<bool> RevokeSessionAsync(string sessionHash, System.DateTimeOffset revokedAt, string reason, System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task<int> RevokeUserSessionsAsync(string userId, System.DateTimeOffset revokedAt, string reason, System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task TouchSessionAsync(string sessionHash, System.DateTimeOffset lastSeenAt, System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task<bool> UpdateMfaAsync(BifrostQL.Server.Auth.LocalMfaState next, int expectedVersion, System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task<bool> UpdateMfaChallengeAsync(BifrostQL.Server.Auth.LocalMfaChallenge next, int expectedVersion, System.Threading.CancellationToken cancellationToken);
+    }
+    public interface IOidcClaimMapper
+    {
+        string Provider { get; }
+        BifrostQL.Core.Auth.AppIdentity Map(System.Security.Claims.ClaimsPrincipal principal);
+    }
+    public sealed class InMemoryLocalAuthStateStore : BifrostQL.Server.Auth.ILocalAuthStateStore
+    {
+        public const int MaxAuditEvents = 100000;
+        public InMemoryLocalAuthStateStore() { }
+        public System.Threading.Tasks.Task AppendAuditAsync(BifrostQL.Server.Auth.AuthAuditEvent auditEvent, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task AppendPasswordHistoryAsync(string userId, string passwordHash, System.DateTimeOffset changedAt, int keep, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<bool> ClearExpiredLockoutAsync(string userId, System.DateTimeOffset now, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<bool> ClearFailuresUnlessLockedAsync(string userId, System.DateTimeOffset now, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task ClearLockoutAsync(string userId, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task CreateMfaChallengeAsync(BifrostQL.Server.Auth.LocalMfaChallenge challenge, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task CreateSessionAsync(BifrostQL.Server.Auth.LocalSession session, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<bool> DeleteMfaAsync(string userId, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task EnsureProvisionedAsync(System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<BifrostQL.Server.Auth.LocalLockoutState> GetLockoutAsync(string userId, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<BifrostQL.Server.Auth.LocalMfaState?> GetMfaAsync(string userId, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<BifrostQL.Server.Auth.LocalMfaChallenge?> GetMfaChallengeAsync(string challengeHash, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Auth.LocalPasswordHistoryEntry>> GetPasswordHistoryAsync(string userId, int maxEntries, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<BifrostQL.Server.Auth.LocalSession?> GetSessionAsync(string sessionHash, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<bool> InsertMfaAsync(BifrostQL.Server.Auth.LocalMfaState state, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Auth.LocalSession>> ListLiveSessionsAsync(string userId, System.DateTimeOffset now, int maxRows, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task PurgeMfaChallengesExpiredBeforeAsync(System.DateTimeOffset cutoff, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task PurgeSessionsExpiredBeforeAsync(System.DateTimeOffset cutoff, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Auth.AuthAuditEvent>> ReadAuditAsync(System.DateTimeOffset since, int maxRows, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<int> RebindSessionCredentialStampAsync(string userId, string fromStamp, string toStamp, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<BifrostQL.Server.Auth.LocalFailedLoginResult> RecordFailedLoginAsync(string userId, System.DateTimeOffset at, int threshold, System.DateTimeOffset lockedUntil, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<bool> RevokeSessionAsync(string sessionHash, System.DateTimeOffset revokedAt, string reason, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<int> RevokeUserSessionsAsync(string userId, System.DateTimeOffset revokedAt, string reason, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task TouchSessionAsync(string sessionHash, System.DateTimeOffset lastSeenAt, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<bool> UpdateMfaAsync(BifrostQL.Server.Auth.LocalMfaState next, int expectedVersion, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<bool> UpdateMfaChallengeAsync(BifrostQL.Server.Auth.LocalMfaChallenge next, int expectedVersion, System.Threading.CancellationToken cancellationToken) { }
+    }
+    public sealed class LocalAccount : System.IEquatable<BifrostQL.Server.Auth.LocalAccount>
+    {
+        public LocalAccount(BifrostQL.Core.Auth.AppIdentity Identity, BifrostQL.Server.Auth.LocalAccountState State) { }
+        public BifrostQL.Core.Auth.AppIdentity Identity { get; init; }
+        public BifrostQL.Server.Auth.LocalAccountState State { get; init; }
+    }
+    public sealed class LocalAccountState : System.IEquatable<BifrostQL.Server.Auth.LocalAccountState>
+    {
+        public LocalAccountState(string UserId, string CredentialStamp, bool Disabled) { }
+        public string CredentialStamp { get; init; }
+        public bool Disabled { get; init; }
+        public string UserId { get; init; }
+    }
+    public sealed class LocalAdminRequest : System.IEquatable<BifrostQL.Server.Auth.LocalAdminRequest>
+    {
+        public LocalAdminRequest() { }
+        public string? UserId { get; init; }
+    }
+    public sealed class LocalAuthAdministration
+    {
+        public System.Threading.Tasks.Task ResetMfaAsync(string userId, string? actorId, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<int> RevokeAllSessionsAsync(string userId, string? actorId, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task UnlockAccountAsync(string userId, string? actorId, System.Threading.CancellationToken cancellationToken = default) { }
+    }
+    public static class LocalAuthClaims
+    {
+        public const string Amr = "amr";
+        public const string Household = "bifrost:household";
+        public const string MfaPending = "bifrost:mfa-pending";
+        public const string Org = "bifrost:org";
+        public const string Provider = "bifrost:provider";
+        public const string SessionId = "bifrost:sid";
+        public const string Tenant = "bifrost:tenant";
+        public const string ValidatedAt = "bifrost:validated";
+    }
+    public static class LocalAuthEndpoint
+    {
+        public static System.Security.Claims.ClaimsPrincipal BuildPrincipal(BifrostQL.Core.Auth.AppIdentity identity) { }
+        public static Microsoft.AspNetCore.Builder.IApplicationBuilder UseBifrostLocalAuth(this Microsoft.AspNetCore.Builder.IApplicationBuilder app) { }
+        public static System.Threading.Tasks.Task ValidateSessionAsync(Microsoft.AspNetCore.Authentication.Cookies.CookieValidatePrincipalContext context) { }
+    }
+    public static class LocalAuthMethods
+    {
+        public const string Otp = "otp";
+        public const string Password = "pwd";
+        public const string RecoveryCode = "recovery";
+        public static bool HasSecondFactor(string amr) { }
+    }
+    public sealed class LocalAuthOptions
+    {
+        public const int DefaultPasswordHashIterations = 210000;
+        public const int MinPasswordHashIterations = 210000;
+        public const int RecoveryCodeCount = 10;
+        public static readonly System.TimeSpan MaxDuration;
+        public LocalAuthOptions() { }
+        public string AdminPath { get; set; }
+        public string? AdminRole { get; set; }
+        public string? DisabledColumn { get; set; }
+        public string DisplayNameColumn { get; set; }
+        public string IdColumn { get; set; }
+        public System.TimeSpan? LockoutDuration { get; set; }
+        public int LockoutThreshold { get; set; }
+        public System.TimeSpan LoginAttemptWindow { get; set; }
+        public string LoginColumn { get; set; }
+        public string LoginPath { get; set; }
+        public string LogoutPath { get; set; }
+        public int? MaxConcurrentSessions { get; set; }
+        public int MaxLoginAttemptsPerAccount { get; set; }
+        public int MaxLoginAttemptsPerSource { get; set; }
+        public int MaxMfaAttemptsPerAccount { get; set; }
+        public int MaxMfaAttemptsPerSource { get; set; }
+        public int MaxMfaChallengeAttempts { get; set; }
+        public System.TimeSpan? MaxPasswordAge { get; set; }
+        public int MaxPasswordLength { get; set; }
+        public string? MemberHouseholdColumn { get; set; }
+        public string? MemberTable { get; set; }
+        public string? MemberUserIdColumn { get; set; }
+        public System.TimeSpan MfaChallengeLifetime { get; set; }
+        public System.TimeSpan MfaEnrollmentTimeout { get; set; }
+        public string MfaIssuer { get; set; }
+        public string? MfaKeyRef { get; set; }
+        public string MfaPath { get; set; }
+        public BifrostQL.Server.Auth.LocalTotpAlgorithm MfaTotpAlgorithm { get; set; }
+        public int MfaTotpDigits { get; set; }
+        public int MfaTotpPeriodSeconds { get; set; }
+        public int MinPasswordLength { get; set; }
+        public string PasswordChangePath { get; set; }
+        public string PasswordHashColumn { get; set; }
+        public int PasswordHashIterations { get; set; }
+        public int PasswordHistoryCount { get; set; }
+        public bool PasswordRequiresLetterAndDigit { get; set; }
+        public bool RequireMfa { get; set; }
+        public System.Collections.Generic.IList<string> RequireMfaForRoles { get; set; }
+        public string RolesColumn { get; set; }
+        public System.TimeSpan SessionIdleTimeout { get; set; }
+        public System.TimeSpan SessionLifetime { get; set; }
+        public string SessionPath { get; set; }
+        public System.TimeSpan SessionRevalidationInterval { get; set; }
+        public string TenantColumn { get; set; }
+        public string UserTable { get; set; }
+        public Microsoft.AspNetCore.Identity.IPasswordHasher<string> CreatePasswordHasher() { }
+        public void Validate() { }
+    }
+    public sealed class LocalFailedLoginResult : System.IEquatable<BifrostQL.Server.Auth.LocalFailedLoginResult>
+    {
+        public LocalFailedLoginResult(BifrostQL.Server.Auth.LocalLockoutState State, bool LockedNow) { }
+        public bool LockedNow { get; init; }
+        public BifrostQL.Server.Auth.LocalLockoutState State { get; init; }
+    }
+    public sealed class LocalLockoutState : System.IEquatable<BifrostQL.Server.Auth.LocalLockoutState>
+    {
+        public LocalLockoutState(int FailedCount, System.DateTimeOffset? LockedUntil) { }
+        public int FailedCount { get; init; }
+        public System.DateTimeOffset? LockedUntil { get; init; }
+        public static BifrostQL.Server.Auth.LocalLockoutState None { get; }
+        public bool IsLockedAt(System.DateTimeOffset now) { }
+    }
+    public sealed class LocalLoginMfaResponse : System.IEquatable<BifrostQL.Server.Auth.LocalLoginMfaResponse>
+    {
+        public const string MfaEnrollmentRequired = "mfa-enrollment-required";
+        public const string MfaRequired = "mfa-required";
+        public LocalLoginMfaResponse(string Status, string? Challenge, System.DateTimeOffset? ExpiresAt) { }
+        public string? Challenge { get; init; }
+        public System.DateTimeOffset? ExpiresAt { get; init; }
+        public string Status { get; init; }
+    }
+    public sealed class LocalLoginRequest : System.IEquatable<BifrostQL.Server.Auth.LocalLoginRequest>
+    {
+        public LocalLoginRequest() { }
+        public string? Login { get; init; }
+        public string? Password { get; init; }
+    }
+    public sealed class LocalLoginResult : System.IEquatable<BifrostQL.Server.Auth.LocalLoginResult>
+    {
+        public BifrostQL.Server.Auth.LocalAccountState? Account { get; }
+        public BifrostQL.Core.Auth.AppIdentity? Identity { get; }
+        public bool Succeeded { get; }
+        public static BifrostQL.Server.Auth.LocalLoginResult Failure() { }
+        public static BifrostQL.Server.Auth.LocalLoginResult Success(BifrostQL.Core.Auth.AppIdentity identity) { }
+    }
+    public sealed class LocalMfaChallenge : System.IEquatable<BifrostQL.Server.Auth.LocalMfaChallenge>
+    {
+        public LocalMfaChallenge(string ChallengeHash, string UserId, string CredentialStamp, System.DateTimeOffset CreatedAt, System.DateTimeOffset ExpiresAt, int FailedAttempts, System.DateTimeOffset? ConsumedAt, int Version) { }
+        public string ChallengeHash { get; init; }
+        public System.DateTimeOffset? ConsumedAt { get; init; }
+        public System.DateTimeOffset CreatedAt { get; init; }
+        public string CredentialStamp { get; init; }
+        public System.DateTimeOffset ExpiresAt { get; init; }
+        public int FailedAttempts { get; init; }
+        public string UserId { get; init; }
+        public int Version { get; init; }
+    }
+    public sealed class LocalMfaCodeRequest : System.IEquatable<BifrostQL.Server.Auth.LocalMfaCodeRequest>
+    {
+        public LocalMfaCodeRequest() { }
+        public string? Code { get; init; }
+    }
+    public sealed class LocalMfaEmptyRequest : System.IEquatable<BifrostQL.Server.Auth.LocalMfaEmptyRequest>
+    {
+        public LocalMfaEmptyRequest() { }
+    }
+    public sealed class LocalMfaEnrollmentResponse : System.IEquatable<BifrostQL.Server.Auth.LocalMfaEnrollmentResponse>
+    {
+        public LocalMfaEnrollmentResponse(string Secret, string OtpAuthUri, System.DateTimeOffset ExpiresAt, string Algorithm, int Digits, int Period) { }
+        public string Algorithm { get; init; }
+        public int Digits { get; init; }
+        public System.DateTimeOffset ExpiresAt { get; init; }
+        public string OtpAuthUri { get; init; }
+        public int Period { get; init; }
+        public string Secret { get; init; }
+    }
+    public sealed class LocalMfaFactorRequest : System.IEquatable<BifrostQL.Server.Auth.LocalMfaFactorRequest>
+    {
+        public LocalMfaFactorRequest() { }
+        public string? Code { get; init; }
+        public string? RecoveryCode { get; init; }
+    }
+    public sealed class LocalMfaRecoveryCodesResponse : System.IEquatable<BifrostQL.Server.Auth.LocalMfaRecoveryCodesResponse>
+    {
+        public LocalMfaRecoveryCodesResponse(System.Collections.Generic.IReadOnlyList<string> RecoveryCodes) { }
+        public System.Collections.Generic.IReadOnlyList<string> RecoveryCodes { get; init; }
+    }
+    public sealed class LocalMfaState : System.IEquatable<BifrostQL.Server.Auth.LocalMfaState>
+    {
+        public LocalMfaState(string UserId, string SecretEnvelope, BifrostQL.Server.Auth.LocalTotpAlgorithm Algorithm, int Digits, int PeriodSeconds, BifrostQL.Server.Auth.LocalMfaStatus Status, System.DateTimeOffset CreatedAt, System.DateTimeOffset? PendingExpiresAt, System.DateTimeOffset? EnabledAt, long? LastUsedStep, System.Collections.Generic.IReadOnlyList<string> RecoveryCodeHashes, int Version) { }
+        public BifrostQL.Server.Auth.LocalTotpAlgorithm Algorithm { get; init; }
+        public System.DateTimeOffset CreatedAt { get; init; }
+        public int Digits { get; init; }
+        public System.DateTimeOffset? EnabledAt { get; init; }
+        public long? LastUsedStep { get; init; }
+        public System.DateTimeOffset? PendingExpiresAt { get; init; }
+        public int PeriodSeconds { get; init; }
+        public System.Collections.Generic.IReadOnlyList<string> RecoveryCodeHashes { get; init; }
+        public string SecretEnvelope { get; init; }
+        public BifrostQL.Server.Auth.LocalMfaStatus Status { get; init; }
+        public string UserId { get; init; }
+        public int Version { get; init; }
+    }
+    public enum LocalMfaStatus
+    {
+        Pending = 0,
+        Active = 1,
+    }
+    public sealed class LocalMfaVerifyRequest : System.IEquatable<BifrostQL.Server.Auth.LocalMfaVerifyRequest>
+    {
+        public LocalMfaVerifyRequest() { }
+        public string? Challenge { get; init; }
+        public string? Code { get; init; }
+        public string? RecoveryCode { get; init; }
+    }
+    public sealed class LocalPasswordChangeRequest : System.IEquatable<BifrostQL.Server.Auth.LocalPasswordChangeRequest>
+    {
+        public LocalPasswordChangeRequest() { }
+        public string? Code { get; init; }
+        public string? CurrentPassword { get; init; }
+        public string? Login { get; init; }
+        public string? NewPassword { get; init; }
+        public string? RecoveryCode { get; init; }
+    }
+    public sealed class LocalPasswordHistoryEntry : System.IEquatable<BifrostQL.Server.Auth.LocalPasswordHistoryEntry>
+    {
+        public LocalPasswordHistoryEntry(string PasswordHash, System.DateTimeOffset ChangedAt) { }
+        public System.DateTimeOffset ChangedAt { get; init; }
+        public string PasswordHash { get; init; }
+    }
+    public sealed class LocalSession : System.IEquatable<BifrostQL.Server.Auth.LocalSession>
+    {
+        public LocalSession(string SessionHash, string UserId, System.DateTimeOffset CreatedAt, System.DateTimeOffset LastSeenAt, System.DateTimeOffset ExpiresAt, System.DateTimeOffset? RevokedAt, string? RevokeReason, string? SourceIp, string CredentialStamp, string Amr = "pwd", bool MfaPending = false) { }
+        public string Amr { get; init; }
+        public System.DateTimeOffset CreatedAt { get; init; }
+        public string CredentialStamp { get; init; }
+        public System.DateTimeOffset ExpiresAt { get; init; }
+        public bool HasSecondFactor { get; }
+        public System.DateTimeOffset LastSeenAt { get; init; }
+        public bool MfaPending { get; init; }
+        public string? RevokeReason { get; init; }
+        public System.DateTimeOffset? RevokedAt { get; init; }
+        public string SessionHash { get; init; }
+        public string? SourceIp { get; init; }
+        public string UserId { get; init; }
+    }
+    public static class LocalSessionRevokeReasons
+    {
+        public const string AccountDisabled = "account-disabled";
+        public const string AccountRemoved = "account-removed";
+        public const string Administrator = "administrator";
+        public const string ConcurrentSessionLimit = "concurrent-session-limit";
+        public const string Expired = "expired";
+        public const string IdleTimeout = "idle-timeout";
+        public const string Logout = "logout";
+        public const string MfaChanged = "mfa-changed";
+        public const string MfaRequired = "mfa-required";
+        public const string MfaReset = "mfa-reset";
+        public const string PasswordChanged = "password-changed";
+        public const string PrivilegeChanged = "privilege-changed";
+    }
+    public sealed class LocalSessionStatusResponse : System.IEquatable<BifrostQL.Server.Auth.LocalSessionStatusResponse>
+    {
+        public LocalSessionStatusResponse(string Status) { }
+        public string Status { get; init; }
+    }
+    public enum LocalTotpAlgorithm
+    {
+        Sha1 = 0,
+        Sha256 = 1,
+        Sha512 = 2,
+    }
+    public sealed class LocalUserStore
+    {
+        public const string ProviderName = "local";
+        public LocalUserStore(BifrostQL.Core.Model.IDbConnFactory connFactory, BifrostQL.Server.Auth.LocalAuthOptions options, Microsoft.AspNetCore.Identity.IPasswordHasher<string>? passwordHasher = null) { }
+        public System.Threading.Tasks.Task<BifrostQL.Server.Auth.LocalAccount?> FindAccountByIdAsync(string id, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<BifrostQL.Core.Auth.AppIdentity?> FindIdentityByIdAsync(string id, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<BifrostQL.Server.Auth.LocalLoginResult> VerifyCredentialsAsync(string login, string password, System.Threading.CancellationToken cancellationToken = default) { }
+    }
+    public sealed class Microsoft365ClaimMapper : BifrostQL.Server.Auth.OidcClaimMapperBase
+    {
+        public const string ProviderName = "oidc:microsoft365";
+        public Microsoft365ClaimMapper(BifrostQL.Server.Auth.OidcClaimMapping? mapping = null) { }
+        protected override BifrostQL.Server.Auth.OidcClaimMapping DefaultMapping { get; }
+        public override string Provider { get; }
+    }
+    public abstract class OidcClaimMapperBase : BifrostQL.Server.Auth.IOidcClaimMapper
+    {
+        protected OidcClaimMapperBase(BifrostQL.Server.Auth.OidcClaimMapping? mapping) { }
+        protected abstract BifrostQL.Server.Auth.OidcClaimMapping DefaultMapping { get; }
+        public abstract string Provider { get; }
+        public BifrostQL.Core.Auth.AppIdentity Map(System.Security.Claims.ClaimsPrincipal principal) { }
+    }
+    public sealed class OidcClaimMapperBuilder
+    {
+        public OidcClaimMapperBuilder() { }
+        public static System.Collections.Generic.IReadOnlyList<string> MapperNames { get; }
+        public BifrostQL.Server.Auth.OidcClaimMapperBuilder Add(string issuer, BifrostQL.Server.Auth.IOidcClaimMapper mapper) { }
+        public BifrostQL.Server.Auth.OidcClaimMapperBuilder AddGoogle(string issuer, BifrostQL.Server.Auth.OidcClaimMapping? mapping = null) { }
+        public BifrostQL.Server.Auth.OidcClaimMapperBuilder AddMicrosoft365(string issuer, BifrostQL.Server.Auth.OidcClaimMapping? mapping = null) { }
+        public BifrostQL.Server.Auth.OidcClaimMapperBuilder AddNamed(string issuer, string mapperName) { }
+        public System.Collections.Generic.IReadOnlyList<System.Collections.Generic.KeyValuePair<string, BifrostQL.Server.Auth.IOidcClaimMapper>> Build() { }
+        public static BifrostQL.Server.Auth.IOidcClaimMapper CreateNamed(string mapperName) { }
+        public static bool TryCreateNamed(string? mapperName, out BifrostQL.Server.Auth.IOidcClaimMapper? mapper) { }
+    }
+    public sealed class OidcClaimMapperRegistry
+    {
+        public OidcClaimMapperRegistry(System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string, BifrostQL.Server.Auth.IOidcClaimMapper>> mappers) { }
+        public BifrostQL.Server.Auth.IOidcClaimMapper? ResolveFor(System.Security.Claims.ClaimsPrincipal principal) { }
+    }
+    public sealed class OidcClaimMapping : System.IEquatable<BifrostQL.Server.Auth.OidcClaimMapping>
+    {
+        public OidcClaimMapping() { }
+        public string? GroupsClaimType { get; init; }
+        public string? TenantClaimType { get; init; }
+    }
+}
+namespace BifrostQL.Server
+{
+    public sealed class BifrostAppMetadataMiddleware
+    {
+        public BifrostAppMetadataMiddleware(Microsoft.AspNetCore.Http.RequestDelegate next, BifrostQL.Server.BifrostAppMetadataOptions options, bool requiresAuth) { }
+        public System.Threading.Tasks.Task InvokeAsync(Microsoft.AspNetCore.Http.HttpContext context) { }
+    }
+    public sealed class BifrostAppMetadataOptions
+    {
+        public BifrostAppMetadataOptions() { }
+        public bool Enabled { get; set; }
+        public string? GraphQlEndpoint { get; set; }
+        public string Path { get; set; }
+        public bool? RequireAuth { get; set; }
+    }
+    public enum BifrostAuthGateScope
+    {
+        AllRoutes = 0,
+        BifrostRoutes = 1,
+    }
+    public sealed class BifrostBinaryMiddleware
+    {
+        public const int DefaultMaxConnections = 100;
+        public const int MaxConcurrentRequestsPerConnection = 16;
+        public static readonly System.TimeSpan CloseHandshakeTimeout;
+        public static readonly System.TimeSpan DefaultFirstFrameTimeout;
+        public static readonly System.TimeSpan DefaultIdleTimeout;
+        public static readonly System.TimeSpan DefaultWriteTimeout;
+        public BifrostBinaryMiddleware(Microsoft.AspNetCore.Http.RequestDelegate next, BifrostQL.Core.Resolvers.IBifrostEngine engine, string endpointPath, Microsoft.Extensions.Logging.ILogger<BifrostQL.Server.BifrostBinaryMiddleware> logger) { }
+        public BifrostBinaryMiddleware(Microsoft.AspNetCore.Http.RequestDelegate next, BifrostQL.Core.Resolvers.IBifrostEngine engine, string endpointPath, Microsoft.Extensions.Logging.ILogger<BifrostQL.Server.BifrostBinaryMiddleware> logger, int chunkThreshold, int ackWindow) { }
+        public BifrostBinaryMiddleware(Microsoft.AspNetCore.Http.RequestDelegate next, BifrostQL.Core.Resolvers.IBifrostEngine engine, string endpointPath, Microsoft.Extensions.Logging.ILogger<BifrostQL.Server.BifrostBinaryMiddleware> logger, int chunkThreshold, int ackWindow, System.TimeSpan ackTimeout, bool requireAuthenticatedIdentity, System.Collections.Generic.IReadOnlyList<string>? allowedOrigins = null, int maxConnections = 100, System.TimeSpan firstFrameTimeout = default, System.TimeSpan idleTimeout = default, System.TimeSpan writeTimeout = default, System.TimeProvider? timeProvider = null) { }
+        public System.Threading.Tasks.Task InvokeAsync(Microsoft.AspNetCore.Http.HttpContext context) { }
+    }
+    public static class BifrostBlobExtensions
+    {
+        public static Microsoft.AspNetCore.Builder.IApplicationBuilder UseBifrostBlobs(this Microsoft.AspNetCore.Builder.IApplicationBuilder app, System.Action<BifrostQL.Server.BifrostBlobOptions>? configure = null) { }
+    }
+    public sealed class BifrostBlobMiddleware
+    {
+        public BifrostBlobMiddleware(Microsoft.AspNetCore.Http.RequestDelegate next, BifrostQL.Server.BifrostBlobOptions options, bool requiresAuth) { }
+        public System.Threading.Tasks.Task InvokeAsync(Microsoft.AspNetCore.Http.HttpContext context) { }
+    }
+    public sealed class BifrostBlobOptions
+    {
+        public BifrostBlobOptions() { }
+        public string? Endpoint { get; set; }
+        public int MaxBlobBytes { get; set; }
+        public string Path { get; set; }
+        public bool? RequireAuth { get; set; }
+        public bool ServeFileColumns { get; set; }
+    }
+    public sealed class BifrostChatMiddleware
+    {
+        public const int MaxConfirmationReasonLength = 500;
+        public BifrostChatMiddleware(Microsoft.AspNetCore.Http.RequestDelegate next, BifrostQL.Server.BifrostChatOptions options, BifrostQL.Core.Resolvers.IQueryIntentExecutor reads, BifrostQL.Core.Resolvers.IMutationIntentExecutor writes, BifrostQL.Core.Modules.Chat.IChatCompletionService completions, BifrostQL.Core.Modules.Chat.ChatConnectorRegistry connectors, BifrostQL.Core.Modules.Chat.ChatPlanConfirmationRegistry confirmations, Microsoft.Extensions.Logging.ILogger<BifrostQL.Server.BifrostChatMiddleware> logger) { }
+        public System.Threading.Tasks.Task InvokeAsync(Microsoft.AspNetCore.Http.HttpContext context) { }
+    }
+    public sealed class BifrostChatOptions
+    {
+        public BifrostChatOptions() { }
+        public bool Enabled { get; set; }
+        public string? GraphQlEndpoint { get; set; }
+        public int HistoryLimit { get; set; }
+        public int MaxMediaBytes { get; set; }
+        public int MaxMessageLength { get; set; }
+        public int MaxToolIterations { get; set; }
+        public string Path { get; set; }
+        public string? Profile { get; set; }
+        public string? SystemPrompt { get; set; }
+    }
+    public class BifrostDocumentExecutor : GraphQL.IDocumentExecuter
+    {
+        public BifrostDocumentExecutor(GraphQL.IDocumentExecuter documentExecutor) { }
+        public GraphQL.Inputs Combine(System.Collections.Generic.IReadOnlyDictionary<string, object?> input1, System.Collections.Generic.IReadOnlyDictionary<string, object?> input2) { }
+        public System.Threading.Tasks.Task<GraphQL.ExecutionResult> ExecuteAsync(GraphQL.ExecutionOptions options) { }
+    }
+    public sealed class BifrostEndpointConfig
+    {
+        public BifrostEndpointConfig() { }
+        public string ConnectionString { get; set; }
+        public bool DisableAuth { get; set; }
+        public System.Collections.Generic.IReadOnlyCollection<string> Metadata { get; set; }
+        public System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Model.IMetadataSource> MetadataSources { get; set; }
+        public string Path { get; set; }
+        public string PlaygroundPath { get; set; }
+        public string? Provider { get; set; }
+    }
+    public sealed class BifrostEngine : BifrostQL.Core.Resolvers.IBifrostEngine
+    {
+        public BifrostEngine(GraphQL.IDocumentExecuter documentExecuter, BifrostQL.Core.Schema.PathCache<GraphQL.Inputs> pathCache) { }
+        public System.Threading.Tasks.Task<BifrostQL.Core.Resolvers.BifrostResult> ExecuteAsync(BifrostQL.Core.Resolvers.BifrostRequest request, string endpointPath) { }
+    }
+    public sealed class BifrostFrontendMiddleware
+    {
+        public BifrostFrontendMiddleware(Microsoft.AspNetCore.Http.RequestDelegate next, BifrostQL.Core.Resolvers.IProtocolFrontend frontend, BifrostQL.Core.Resolvers.IBifrostEngine engine, string endpointPath, bool requireAuthenticatedIdentity) { }
+        public System.Threading.Tasks.Task InvokeAsync(Microsoft.AspNetCore.Http.HttpContext context) { }
+    }
+    public sealed class BifrostHeaderMiddleware
+    {
+        public BifrostHeaderMiddleware(Microsoft.AspNetCore.Http.RequestDelegate next) { }
+        public System.Threading.Tasks.Task InvokeAsync(Microsoft.AspNetCore.Http.HttpContext context) { }
+        public static string GetVersion() { }
+    }
+    public static class BifrostHttp3Extensions
+    {
+        public static Microsoft.AspNetCore.Builder.WebApplicationBuilder UseBifrostHttp3(this Microsoft.AspNetCore.Builder.WebApplicationBuilder builder, System.Action<BifrostQL.Server.BifrostHttp3Options>? configure = null) { }
+    }
+    public sealed class BifrostHttp3Options
+    {
+        public BifrostHttp3Options() { }
+        public int? HttpPort { get; set; }
+        public int HttpsPort { get; set; }
+        public System.Net.IPAddress ListenAddress { get; set; }
+    }
+    public class BifrostHttpMiddleware
+    {
+        public BifrostHttpMiddleware(Microsoft.AspNetCore.Http.RequestDelegate next, GraphQL.IGraphQLSerializer serializer, GraphQL.IDocumentExecuter documentExecutor, Microsoft.Extensions.Logging.ILogger<BifrostQL.Server.BifrostHttpMiddleware> logger) { }
+        public System.Threading.Tasks.Task InvokeAsync(Microsoft.AspNetCore.Http.HttpContext context) { }
+    }
+    public sealed class BifrostHttpOptions
+    {
+        public BifrostHttpOptions() { }
+        public bool ThrowStatementTimeoutToHost { get; set; }
+    }
+    public sealed class BifrostIdentityRejectedException : System.Exception
+    {
+        public const string WireMessage = "The caller identity is not accepted by this deployment.";
+        public BifrostIdentityRejectedException() { }
+    }
+    public sealed class BifrostIdentityUnavailableException : System.Exception
+    {
+        public const string WireMessage = "The server could not check who you are because a service it depends on is unavail" +
+            "able. Try again shortly.";
+        public BifrostIdentityUnavailableException() { }
+    }
+    public sealed class BifrostInfoMiddleware
+    {
+        public BifrostInfoMiddleware(Microsoft.AspNetCore.Http.RequestDelegate next, BifrostQL.Server.BifrostInfoOptions options) { }
+        public System.Threading.Tasks.Task InvokeAsync(Microsoft.AspNetCore.Http.HttpContext context, BifrostQL.Server.BifrostServerClock clock) { }
+    }
+    public sealed class BifrostInfoOptions
+    {
+        public BifrostInfoOptions() { }
+        public bool Enabled { get; set; }
+        public bool IncludeSchemaHash { get; set; }
+        public string Path { get; set; }
+        public bool RequireAuth { get; set; }
+    }
+    public sealed class BifrostInfoResponse
+    {
+        public BifrostInfoResponse() { }
+        [System.Text.Json.Serialization.JsonPropertyName("databaseType")]
+        public string DatabaseType { get; init; }
+        [System.Text.Json.Serialization.JsonPropertyName("enabledModules")]
+        public System.Collections.Generic.IReadOnlyList<string> EnabledModules { get; init; }
+        [System.Text.Json.Serialization.JsonPropertyName("schemaCacheStatus")]
+        public string SchemaCacheStatus { get; init; }
+        [System.Text.Json.Serialization.JsonPropertyName("schemaHash")]
+        public string? SchemaHash { get; init; }
+        [System.Text.Json.Serialization.JsonPropertyName("serverStartTime")]
+        public System.DateTimeOffset ServerStartTime { get; init; }
+        [System.Text.Json.Serialization.JsonPropertyName("uptime")]
+        public string Uptime { get; init; }
+        [System.Text.Json.Serialization.JsonPropertyName("version")]
+        public string Version { get; init; }
+    }
+    public sealed class BifrostLinkOptions
+    {
+        public BifrostLinkOptions() { }
+        public int MaxRootFields { get; set; }
+        public int PermitLimit { get; set; }
+        public System.TimeSpan Window { get; set; }
+    }
+    public sealed class BifrostMessage
+    {
+        public BifrostMessage() { }
+        public uint ChunkChecksum { get; set; }
+        public ulong ChunkOffset { get; set; }
+        public uint ChunkSequence { get; set; }
+        public uint ChunkTotal { get; set; }
+        public string ErrorCode { get; set; }
+        public System.Collections.Generic.List<string> ErrorCodes { get; set; }
+        public System.Collections.Generic.List<string> Errors { get; set; }
+        public uint LastSequence { get; set; }
+        public string? OperationId { get; set; }
+        public string OperationName { get; set; }
+        public byte[] Payload { get; set; }
+        public string Query { get; set; }
+        public uint RequestId { get; set; }
+        public ulong TotalBytes { get; set; }
+        public BifrostQL.Server.BifrostMessageType Type { get; set; }
+        public string VariablesJson { get; set; }
+        public byte[] ToBytes() { }
+        public static BifrostQL.Server.BifrostMessage FromBytes(byte[] data) { }
+        public static BifrostQL.Server.BifrostMessage FromBytes(byte[] data, int offset, int count) { }
+    }
+    public enum BifrostMessageType
+    {
+        Query = 0,
+        Mutation = 1,
+        Result = 2,
+        Error = 3,
+        Chunk = 4,
+        ChunkAck = 5,
+        Resume = 6,
+        ResumeAck = 7,
+        ChunkNack = 8,
+    }
+    public sealed class BifrostMultiDbOptions
+    {
+        public BifrostMultiDbOptions() { }
+        public System.Collections.Generic.IReadOnlyList<BifrostQL.Server.BifrostEndpointConfig> Endpoints { get; }
+        public bool IsUsingAuth { get; }
+        public BifrostQL.Server.BifrostMultiDbOptions AddChatConnector<T>()
+            where T :  class, BifrostQL.Core.Modules.Chat.IChatConnector { }
+        public BifrostQL.Server.BifrostMultiDbOptions AddEndpoint(System.Action<BifrostQL.Server.BifrostEndpointConfig> configure) { }
+        public BifrostQL.Server.BifrostMultiDbOptions AddFilterTransformer<T>()
+            where T :  class, BifrostQL.Core.Modules.IFilterTransformer { }
+        public BifrostQL.Server.BifrostMultiDbOptions AddFilterTransformers(System.Collections.Generic.IReadOnlyCollection<BifrostQL.Core.Modules.IFilterTransformer> transformers) { }
+        public BifrostQL.Server.BifrostMultiDbOptions AddFilterTransformers(System.Func<System.IServiceProvider, System.Collections.Generic.IReadOnlyCollection<BifrostQL.Core.Modules.IFilterTransformer>>? loader) { }
+        public BifrostQL.Server.BifrostMultiDbOptions AddMutationTransformer<T>()
+            where T :  class, BifrostQL.Core.Modules.IMutationTransformer { }
+        public BifrostQL.Server.BifrostMultiDbOptions AddMutationTransformers(System.Collections.Generic.IReadOnlyCollection<BifrostQL.Core.Modules.IMutationTransformer> transformers) { }
+        public BifrostQL.Server.BifrostMultiDbOptions AddMutationTransformers(System.Func<System.IServiceProvider, System.Collections.Generic.IReadOnlyCollection<BifrostQL.Core.Modules.IMutationTransformer>>? loader) { }
+        public BifrostQL.Server.BifrostMultiDbOptions AddODataEndpoint(System.Action<BifrostQL.Server.OData.ODataOptions>? configure = null) { }
+        public BifrostQL.Server.BifrostMultiDbOptions AddProfile(BifrostQL.Core.Modules.BifrostProfile profile) { }
+        public BifrostQL.Server.BifrostMultiDbOptions AddProtocolAdapter<T>()
+            where T :  class, BifrostQL.Server.IProtocolAdapter { }
+        public BifrostQL.Server.BifrostMultiDbOptions AddQueryObserver<T>()
+            where T :  class, BifrostQL.Core.Modules.IQueryObserver { }
+        public BifrostQL.Server.BifrostMultiDbOptions AddQueryObservers(System.Collections.Generic.IReadOnlyCollection<BifrostQL.Core.Modules.IQueryObserver> observers) { }
+        public BifrostQL.Server.BifrostMultiDbOptions AddQueryObservers(System.Func<System.IServiceProvider, System.Collections.Generic.IReadOnlyCollection<BifrostQL.Core.Modules.IQueryObserver>>? loader) { }
+        public BifrostQL.Server.BifrostMultiDbOptions AddS3Endpoint(System.Action<BifrostQL.Server.S3.S3Options>? configure = null) { }
+        public BifrostQL.Server.BifrostMultiDbOptions BindJwtSettings(Microsoft.Extensions.Configuration.IConfigurationSection? section) { }
+        public BifrostQL.Server.BifrostMultiDbOptions BindLogging(Microsoft.Extensions.Configuration.IConfigurationSection? section) { }
+        public BifrostQL.Server.BifrostMultiDbOptions BindProfiles(Microsoft.Extensions.Configuration.IConfigurationSection? section) { }
+        public BifrostQL.Server.BifrostMultiDbOptions BindQueryLimits(Microsoft.Extensions.Configuration.IConfigurationSection? section) { }
+    }
+    public static class BifrostSavedObjectsExtensions
+    {
+        public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddBifrostSavedObjects(this Microsoft.Extensions.DependencyInjection.IServiceCollection services, BifrostQL.Core.SavedObjects.ISavedObjectStore store) { }
+        public static Microsoft.AspNetCore.Builder.IApplicationBuilder UseBifrostSavedObjects(this Microsoft.AspNetCore.Builder.IApplicationBuilder app, System.Action<BifrostQL.Server.BifrostSavedObjectsOptions>? configure = null) { }
+    }
+    public sealed class BifrostSavedObjectsMiddleware
+    {
+        public BifrostSavedObjectsMiddleware(Microsoft.AspNetCore.Http.RequestDelegate next, BifrostQL.Server.BifrostSavedObjectsOptions options, bool requiresAuth) { }
+        public System.Threading.Tasks.Task InvokeAsync(Microsoft.AspNetCore.Http.HttpContext context) { }
+    }
+    public sealed class BifrostSavedObjectsOptions
+    {
+        public BifrostSavedObjectsOptions() { }
+        public bool Enabled { get; set; }
+        public string? GraphQlEndpoint { get; set; }
+        public int MaxRequestBodyBytes { get; set; }
+        public string Path { get; set; }
+        public bool? RequireAuth { get; set; }
+    }
+    public sealed class BifrostServerClock
+    {
+        public BifrostServerClock() { }
+        public System.DateTimeOffset StartTime { get; }
+    }
+    public static class BifrostServiceCollectionExtensions
+    {
+        public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddBifrostDatabaseErrorMapper<T>(this Microsoft.Extensions.DependencyInjection.IServiceCollection services)
+            where T :  class, BifrostQL.Core.Resolvers.IDatabaseErrorMapper { }
+        public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddBifrostEndpoints(this Microsoft.Extensions.DependencyInjection.IServiceCollection services, System.Action<BifrostQL.Server.BifrostMultiDbOptions> optionSetter) { }
+        public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddBifrostGrantResolver(this Microsoft.Extensions.DependencyInjection.IServiceCollection services, System.Func<BifrostQL.Core.Auth.AppIdentity, System.IServiceProvider, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyCollection<string>>> resolve) { }
+        public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddBifrostGrantResolver<T>(this Microsoft.Extensions.DependencyInjection.IServiceCollection services)
+            where T :  class, BifrostQL.Core.Auth.IGrantResolver { }
+        public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddBifrostInfo(this Microsoft.Extensions.DependencyInjection.IServiceCollection services) { }
+        public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddBifrostLocalAuth(this Microsoft.Extensions.DependencyInjection.IServiceCollection services, string connectionString, System.Action<BifrostQL.Server.Auth.LocalAuthOptions>? configure = null) { }
+        public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddBifrostOidcClaimMappers(this Microsoft.Extensions.DependencyInjection.IServiceCollection services, System.Action<BifrostQL.Server.Auth.OidcClaimMapperBuilder> configure) { }
+        public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddBifrostQL(this Microsoft.Extensions.DependencyInjection.IServiceCollection services, System.Action<BifrostQL.Server.BifrostSetupOptions> optionSetter) { }
+        public static FluentT IfFluent<FluentT, ResultT>(this FluentT fluent, bool check, System.Func<FluentT, ResultT> doConfig)
+            where ResultT : FluentT { }
+        public static Microsoft.AspNetCore.Builder.IApplicationBuilder UseBifrostAppMetadata(this Microsoft.AspNetCore.Builder.IApplicationBuilder app, System.Action<BifrostQL.Server.BifrostAppMetadataOptions>? configure = null) { }
+        public static Microsoft.AspNetCore.Builder.IApplicationBuilder UseBifrostBinary(this Microsoft.AspNetCore.Builder.IApplicationBuilder app, string path = "/bifrost-ws", int chunkThreshold = 65536, int ackWindow = 8, string[]? allowedOrigins = null, string? graphqlPath = null, bool? requireAuthentication = default, int maxConnections = 100, System.TimeSpan? firstFrameTimeout = default, System.TimeSpan? idleTimeout = default, System.TimeSpan? ackTimeout = default, System.TimeSpan? writeTimeout = default) { }
+        public static Microsoft.AspNetCore.Builder.IApplicationBuilder UseBifrostChat(this Microsoft.AspNetCore.Builder.IApplicationBuilder app, System.Action<BifrostQL.Server.BifrostChatOptions>? configure = null) { }
+        public static Microsoft.AspNetCore.Builder.IApplicationBuilder UseBifrostEndpoints(this Microsoft.AspNetCore.Builder.IApplicationBuilder app) { }
+        public static Microsoft.AspNetCore.Builder.IApplicationBuilder UseBifrostInfo(this Microsoft.AspNetCore.Builder.IApplicationBuilder app, System.Action<BifrostQL.Server.BifrostInfoOptions>? configure = null) { }
+        public static Microsoft.AspNetCore.Builder.IApplicationBuilder UseBifrostQL(this Microsoft.AspNetCore.Builder.IApplicationBuilder app) { }
+        public static Microsoft.AspNetCore.Builder.IApplicationBuilder UseBifrostQL(this Microsoft.AspNetCore.Builder.IApplicationBuilder app, BifrostQL.Server.BifrostAuthGateScope gateScope) { }
+        public static Microsoft.AspNetCore.Builder.IApplicationBuilder UseBifrostS3(this Microsoft.AspNetCore.Builder.IApplicationBuilder app) { }
+    }
+    public class BifrostSetupOptions
+    {
+        public BifrostSetupOptions() { }
+        public string EndpointPath { get; }
+        public bool HasConnectionString { get; }
+        public bool IsUsingAuth { get; }
+        public string PlaygroundPath { get; }
+        public BifrostQL.Server.BifrostSetupOptions AddChatConnector<T>()
+            where T :  class, BifrostQL.Core.Modules.Chat.IChatConnector { }
+        public BifrostQL.Server.BifrostSetupOptions AddFilterTransformer<T>()
+            where T :  class, BifrostQL.Core.Modules.IFilterTransformer { }
+        public BifrostQL.Server.BifrostSetupOptions AddFilterTransformers(System.Collections.Generic.IReadOnlyCollection<BifrostQL.Core.Modules.IFilterTransformer> transformers) { }
+        public BifrostQL.Server.BifrostSetupOptions AddFilterTransformers(System.Func<System.IServiceProvider, System.Collections.Generic.IReadOnlyCollection<BifrostQL.Core.Modules.IFilterTransformer>>? loader) { }
+        public BifrostQL.Server.BifrostSetupOptions AddMetadataSources(System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Model.IMetadataSource> sources) { }
+        public BifrostQL.Server.BifrostSetupOptions AddModuleApi<T>()
+            where T :  class, BifrostQL.Core.Modules.IModuleApi, new () { }
+        public BifrostQL.Server.BifrostSetupOptions AddMutationTransformer<T>()
+            where T :  class, BifrostQL.Core.Modules.IMutationTransformer { }
+        public BifrostQL.Server.BifrostSetupOptions AddMutationTransformers(System.Collections.Generic.IReadOnlyCollection<BifrostQL.Core.Modules.IMutationTransformer> transformers) { }
+        public BifrostQL.Server.BifrostSetupOptions AddMutationTransformers(System.Func<System.IServiceProvider, System.Collections.Generic.IReadOnlyCollection<BifrostQL.Core.Modules.IMutationTransformer>>? loader) { }
+        public BifrostQL.Server.BifrostSetupOptions AddODataEndpoint(System.Action<BifrostQL.Server.OData.ODataOptions>? configure = null) { }
+        public BifrostQL.Server.BifrostSetupOptions AddOperation<T>()
+            where T :  class, BifrostQL.Core.Operations.IBifrostOperation, new () { }
+        public BifrostQL.Server.BifrostSetupOptions AddProfile(BifrostQL.Core.Modules.BifrostProfile profile) { }
+        public BifrostQL.Server.BifrostSetupOptions AddProtocolAdapter<T>()
+            where T :  class, BifrostQL.Server.IProtocolAdapter { }
+        public BifrostQL.Server.BifrostSetupOptions AddQueryObserver<T>()
+            where T :  class, BifrostQL.Core.Modules.IQueryObserver { }
+        public BifrostQL.Server.BifrostSetupOptions AddQueryObservers(System.Collections.Generic.IReadOnlyCollection<BifrostQL.Core.Modules.IQueryObserver> observers) { }
+        public BifrostQL.Server.BifrostSetupOptions AddQueryObservers(System.Func<System.IServiceProvider, System.Collections.Generic.IReadOnlyCollection<BifrostQL.Core.Modules.IQueryObserver>>? loader) { }
+        public BifrostQL.Server.BifrostSetupOptions AddS3Endpoint(System.Action<BifrostQL.Server.S3.S3Options>? configure = null) { }
+        public BifrostQL.Server.BifrostSetupOptions BindConfiguration(Microsoft.Extensions.Configuration.IConfigurationSection? section) { }
+        public BifrostQL.Server.BifrostSetupOptions BindConnectionString(string? connectionString, bool skip = false) { }
+        public BifrostQL.Server.BifrostSetupOptions BindJwtSettings(Microsoft.Extensions.Configuration.IConfigurationSection? section) { }
+        public BifrostQL.Server.BifrostSetupOptions BindProfiles(Microsoft.Extensions.Configuration.IConfigurationSection? section) { }
+        public BifrostQL.Server.BifrostSetupOptions BindProvider(string? provider, bool skip = false) { }
+        public BifrostQL.Server.BifrostSetupOptions BindRootSections(Microsoft.Extensions.Configuration.IConfiguration config) { }
+        public BifrostQL.Server.BifrostSetupOptions BindStandardConfig(Microsoft.Extensions.Configuration.IConfiguration config) { }
+        public void ConfigureServices(Microsoft.Extensions.DependencyInjection.IServiceCollection services) { }
+        public void ResetSchema(System.IServiceProvider services) { }
+    }
+    public sealed class BifrostSpaOptions
+    {
+        public BifrostSpaOptions() { }
+        public string? AssetDirectory { get; set; }
+        public System.Collections.Generic.IReadOnlyCollection<string> ExcludedPathPrefixes { get; set; }
+        public BifrostQL.Server.BifrostSpaOptions AddExcludedPathPrefix(string prefix) { }
+    }
+    public sealed class BifrostWorkflowExecutor : BifrostQL.Core.Workflows.ITransactionalWorkflowExecutor, BifrostQL.Core.Workflows.IWorkflowDataExecutor, BifrostQL.Server.IBifrostWorkflowExecutor
+    {
+        public BifrostWorkflowExecutor(GraphQL.IDocumentExecuter documentExecuter, BifrostQL.Core.Schema.PathCache<GraphQL.Inputs> extensionsLoader, System.IServiceProvider services) { }
+        public System.Threading.Tasks.Task InsertAsync(string table, object values, System.Collections.Generic.IDictionary<string, object?> userContext, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<System.Collections.Generic.IDictionary<string, object?>?> QuerySingleAsync(string table, object id, System.Collections.Generic.IDictionary<string, object?> userContext, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<T> RunInTransactionAsync<T>(System.Func<BifrostQL.Core.Workflows.IWorkflowTransaction, System.Threading.Tasks.Task<T>> work, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task TransitionAsync(BifrostQL.Core.Workflows.WorkflowTransition transition, System.Collections.Generic.IDictionary<string, object?> userContext, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task UpdateAsync(string table, object values, System.Collections.Generic.IDictionary<string, object?> userContext, System.Threading.CancellationToken cancellationToken = default) { }
+    }
+    public static class BinaryErrorCode
+    {
+        public const string ChunkAckTimeout = "CHUNK_ACK_TIMEOUT";
+        public const string RequestIdInFlight = "REQUEST_ID_IN_FLIGHT";
+        public const string TooManyConcurrentRequests = "TOO_MANY_CONCURRENT_REQUESTS";
+    }
+    public sealed class CdcSinkHealthCheck : Microsoft.Extensions.Diagnostics.HealthChecks.IHealthCheck
+    {
+        public CdcSinkHealthCheck(System.IServiceProvider services) { }
+        public System.Threading.Tasks.Task<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult> CheckHealthAsync(Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckContext context, System.Threading.CancellationToken cancellationToken = default) { }
+    }
+    public static class CdcSinkHealthCheckExtensions
+    {
+        public static Microsoft.Extensions.DependencyInjection.IHealthChecksBuilder AddBifrostCdcSinks(this Microsoft.Extensions.DependencyInjection.IHealthChecksBuilder builder, string name = "cdc-sinks", Microsoft.Extensions.Diagnostics.HealthChecks.HealthStatus? failureStatus = default, System.Collections.Generic.IEnumerable<string>? tags = null) { }
+    }
+    public sealed class ChunkBuffer
+    {
+        public static readonly System.TimeSpan DefaultTtl;
+        public ChunkBuffer() { }
+        public ChunkBuffer(System.TimeSpan ttl) { }
+        public int Count { get; }
+        public void Add(uint requestId, uint sequence, BifrostQL.Server.BifrostMessage chunk) { }
+        public void Complete(uint requestId) { }
+        public bool Contains(uint requestId) { }
+        public System.Collections.Generic.IReadOnlyList<BifrostQL.Server.BifrostMessage> GetChunksAfter(uint requestId, uint lastSequence) { }
+        public BifrostQL.Server.BifrostMessage? TryGet(uint requestId, uint sequence) { }
+    }
+    public sealed class ChunkReceiver
+    {
+        public const int DefaultMaxPendingReassemblies = 16;
+        public const int DefaultMaxReassemblyBytes = 67108864;
+        public const int DefaultMaxTotalReassemblyBytes = 134217728;
+        public const int FragmentOverheadBytes = 64;
+        public const int MaxChunkCount = 65536;
+        public static readonly System.TimeSpan DefaultReassemblyTtl;
+        public ChunkReceiver() { }
+        public ChunkReceiver(int maxReassemblyBytes, int maxPendingReassemblies, System.TimeSpan reassemblyTtl, long maxTotalReassemblyBytes = 0) { }
+        public long AllocatedBytes { get; }
+        public int PendingCount { get; }
+        public byte[]? AddChunk(BifrostQL.Server.BifrostMessage chunk) { }
+        public void ReleaseAssembled(int byteCount) { }
+        public static BifrostQL.Server.BifrostMessage CreateAck(uint requestId, uint sequence) { }
+    }
+    public sealed class ChunkRetransmitLimitExceededException : System.Exception
+    {
+        public ChunkRetransmitLimitExceededException(uint requestId, uint sequence, int limit) { }
+        public int Limit { get; }
+        public uint RequestId { get; }
+        public uint Sequence { get; }
+    }
+    public sealed class ChunkSender
+    {
+        public const int DefaultAckWindow = 8;
+        public const int DefaultChunkThreshold = 65536;
+        public const int DefaultMaxRetransmitsPerSequence = 5;
+        public static readonly System.TimeSpan DefaultAckTimeout;
+        public static readonly System.TimeSpan NoAckTimeout;
+        public ChunkSender(int chunkThreshold = 65536, int ackWindow = 8) { }
+        public ChunkSender(int chunkThreshold, int ackWindow, BifrostQL.Server.ChunkBuffer? chunkBuffer, System.TimeSpan? ackTimeout = default, Microsoft.Extensions.Logging.ILogger? logger = null, int maxRetransmitsPerSequence = 5, System.TimeProvider? timeProvider = null) { }
+        public bool RequiresChunking(BifrostQL.Server.BifrostMessage response) { }
+        public System.Collections.Generic.IReadOnlyList<BifrostQL.Server.BifrostMessage> SplitIntoChunks(BifrostQL.Server.BifrostMessage response) { }
+        public BifrostQL.Server.ChunkTransfer StartTransfer(System.Collections.Generic.IReadOnlyList<BifrostQL.Server.BifrostMessage> chunks, System.Func<BifrostQL.Server.BifrostMessage, System.Threading.CancellationToken, System.Threading.Tasks.Task> send) { }
+        public static uint ComputeCrc32(byte[] data) { }
+    }
+    public sealed class ChunkTransfer
+    {
+        public bool AckedByClient { get; }
+        public uint RequestId { get; }
+        public void Acknowledge(BifrostQL.Server.BifrostMessage frame) { }
+        public System.Threading.Tasks.Task RunAsync(System.Threading.CancellationToken cancellationToken) { }
+    }
+    public static class ConsolePrompt
+    {
+        public static string ReadPassword(string prompt) { }
+    }
+    public sealed class FileMetadataSource : BifrostQL.Core.Model.IMetadataSource
+    {
+        public FileMetadataSource(System.Collections.Generic.IReadOnlyCollection<string> rules) { }
+        public int Priority { get; }
+        public System.Threading.Tasks.Task<System.Collections.Generic.IDictionary<string, System.Collections.Generic.IDictionary<string, object?>>> LoadTableMetadataAsync() { }
+    }
+    public static class FrontendExtensions
+    {
+        public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddBifrostEngine(this Microsoft.Extensions.DependencyInjection.IServiceCollection services) { }
+        public static Microsoft.AspNetCore.Builder.IApplicationBuilder UseBifrostFrontend(this Microsoft.AspNetCore.Builder.IApplicationBuilder app, string path, BifrostQL.Core.Resolvers.IProtocolFrontend frontend, bool? requireAuthentication = default) { }
+        public static Microsoft.AspNetCore.Builder.IApplicationBuilder UseBifrostGraphQL(this Microsoft.AspNetCore.Builder.IApplicationBuilder app, string path = "/graphql", bool? requireAuthentication = default) { }
+    }
+    public sealed class GraphQLFrontend : BifrostQL.Core.Resolvers.IProtocolFrontend
+    {
+        public GraphQLFrontend(GraphQL.IGraphQLSerializer serializer) { }
+        public string ContentType { get; }
+        public string ProtocolName { get; }
+        public string ResponseContentType { get; }
+        public System.Threading.Tasks.ValueTask<BifrostQL.Core.Resolvers.BifrostRequest?> ParseAsync(System.IO.Stream body, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.ValueTask SerializeAsync(System.IO.Stream output, BifrostQL.Core.Resolvers.BifrostResult result, System.Threading.CancellationToken cancellationToken) { }
+    }
+    public static class HttpContextWorkflowExtensions
+    {
+        public static System.Threading.Tasks.Task<System.Collections.Generic.IDictionary<string, object?>> GetBifrostUserContextAsync(this Microsoft.AspNetCore.Http.HttpContext context) { }
+    }
+    public interface IBifrostAuthContextFactory
+    {
+        System.Collections.Generic.IDictionary<string, object?> CreateUserContext(Microsoft.AspNetCore.Http.HttpContext context);
+        System.Threading.Tasks.ValueTask<System.Collections.Generic.IDictionary<string, object?>> CreateUserContextAsync(Microsoft.AspNetCore.Http.HttpContext context, System.IServiceProvider? services, System.Threading.CancellationToken cancellationToken);
+    }
+    public interface IBifrostWorkflowExecutor : BifrostQL.Core.Workflows.ITransactionalWorkflowExecutor, BifrostQL.Core.Workflows.IWorkflowDataExecutor { }
+    public interface IProtocolAdapter
+    {
+        System.Threading.Tasks.Task StartAsync(System.Threading.CancellationToken cancellationToken);
+        System.Threading.Tasks.Task StopAsync(System.Threading.CancellationToken cancellationToken);
+    }
+    public static class ServerSentEvents
+    {
+        public static string Format(string eventName, string data) { }
+    }
+    public static class SpaHostingExtensions
+    {
+        public static bool IsExcludedFromSpaFallback(string path, BifrostQL.Server.BifrostSpaOptions options) { }
+        public static Microsoft.AspNetCore.Builder.IApplicationBuilder UseBifrostSpa(this Microsoft.AspNetCore.Builder.IApplicationBuilder app, System.Action<BifrostQL.Server.BifrostSpaOptions>? configure = null) { }
+    }
+    public sealed class StateTransitionAuditObserver : BifrostQL.Core.Auth.IStateTransitionObserver
+    {
+        public StateTransitionAuditObserver(BifrostQL.Server.IBifrostWorkflowExecutor executor) { }
+        public System.Threading.Tasks.ValueTask OnTransitionAsync(BifrostQL.Core.Auth.StateTransitionInfo transition, System.Collections.Generic.IDictionary<string, object?> userContext) { }
+    }
+    public static class UIAuthMiddleware
+    {
+        public static Microsoft.AspNetCore.Builder.IApplicationBuilder UseUiAuth(this Microsoft.AspNetCore.Builder.IApplicationBuilder app) { }
+    }
+}
+namespace BifrostQL.Server.Feeds
+{
+    public static class AtomFeedWriter
+    {
+        public static string Write(BifrostQL.Server.Feeds.FeedDocument document) { }
+    }
+    public static class BifrostFeedExtensions
+    {
+        public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddBifrostFeeds(this Microsoft.Extensions.DependencyInjection.IServiceCollection services, BifrostQL.Server.Feeds.FeedOptions feed, System.Action<BifrostQL.Server.Feeds.FeedEndpointOptions>? configure = null) { }
+        public static Microsoft.AspNetCore.Builder.IApplicationBuilder UseBifrostFeeds(this Microsoft.AspNetCore.Builder.IApplicationBuilder app) { }
+    }
+    public sealed class FeedAuthException : System.Exception
+    {
+        public const int Status = 401;
+        public int HttpStatus { get; }
+        public static BifrostQL.Server.Feeds.FeedAuthException Unauthorized() { }
+    }
+    public sealed class FeedAuthentication
+    {
+        public System.Collections.Generic.IDictionary<string, object?> UserContext { get; }
+        public bool Permits(BifrostQL.Core.Model.IDbModel model, BifrostQL.Core.Model.IDbTable table) { }
+    }
+    public sealed class FeedAuthenticator
+    {
+        public FeedAuthenticator(BifrostQL.Server.IBifrostAuthContextFactory authFactory, BifrostQL.Server.Feeds.IFeedCredentialStore? tokenStore = null, Microsoft.Extensions.Logging.ILogger<BifrostQL.Server.Feeds.FeedAuthenticator>? logger = null) { }
+        public System.Threading.Tasks.Task<BifrostQL.Server.Feeds.FeedAuthentication> AuthenticateAsync(Microsoft.AspNetCore.Http.HttpContext context, System.Threading.CancellationToken cancellationToken) { }
+    }
+    public sealed class FeedConditionalRequest
+    {
+        public static readonly System.DateTime EmptyFeedLastModified;
+        public string ETag { get; }
+        public System.DateTime LastModified { get; }
+        public bool NotModified { get; }
+        public static BifrostQL.Server.Feeds.FeedConditionalRequest Evaluate(BifrostQL.Server.Feeds.FeedDocument document, BifrostQL.Server.Feeds.FeedFormat format, string identityPartition, string? ifNoneMatch, string? ifModifiedSince) { }
+        public static string IdentityPartition(System.Collections.Generic.IDictionary<string, object?> userContext) { }
+    }
+    public sealed class FeedCredential : System.IEquatable<BifrostQL.Server.Feeds.FeedCredential>
+    {
+        public FeedCredential(System.Security.Claims.ClaimsPrincipal Principal, System.Collections.Generic.IReadOnlyCollection<string> AllowedTables, bool Enabled, System.DateTimeOffset? ExpiresAt = default) { }
+        public System.Collections.Generic.IReadOnlyCollection<string> AllowedTables { get; init; }
+        public bool Enabled { get; init; }
+        public System.DateTimeOffset? ExpiresAt { get; init; }
+        public System.Security.Claims.ClaimsPrincipal Principal { get; init; }
+    }
+    public sealed class FeedDocument
+    {
+        public FeedDocument() { }
+        public required string Author { get; init; }
+        public string? Description { get; init; }
+        public required string FeedId { get; init; }
+        public System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Feeds.FeedItem> Items { get; init; }
+        public required string Link { get; init; }
+        public required string Title { get; init; }
+        public System.DateTime? Updated { get; init; }
+    }
+    public sealed class FeedEndpointOptions
+    {
+        public FeedEndpointOptions() { }
+        public bool Enabled { get; set; }
+        public string? Endpoint { get; set; }
+        public string RoutePrefix { get; set; }
+    }
+    public sealed class FeedException : System.Exception
+    {
+        public FeedException(string message) { }
+    }
+    public enum FeedFormat
+    {
+        Rss = 0,
+        Atom = 1,
+    }
+    public sealed class FeedItem
+    {
+        public FeedItem() { }
+        public string? Body { get; init; }
+        public required string Guid { get; init; }
+        public string? Link { get; init; }
+        public required System.DateTime Timestamp { get; init; }
+        public required string Title { get; init; }
+    }
+    public sealed class FeedMiddleware
+    {
+        public FeedMiddleware(Microsoft.AspNetCore.Http.RequestDelegate next, BifrostQL.Server.Feeds.FeedEndpointOptions options, BifrostQL.Server.Feeds.FeedOptions feed, BifrostQL.Server.Feeds.FeedAuthenticator authenticator, BifrostQL.Server.Feeds.FeedReadPlanner planner, BifrostQL.Core.Resolvers.IQueryIntentExecutor reads, Microsoft.Extensions.Logging.ILogger<BifrostQL.Server.Feeds.FeedMiddleware> logger) { }
+        public System.Threading.Tasks.Task InvokeAsync(Microsoft.AspNetCore.Http.HttpContext context) { }
+    }
+    public sealed class FeedOptions
+    {
+        public FeedOptions() { }
+        public required string Author { get; init; }
+        public int DefaultItems { get; init; }
+        public string? Description { get; init; }
+        public required string Link { get; init; }
+        public int MaxItems { get; init; }
+        public required string Title { get; init; }
+    }
+    public sealed class FeedProtocolException : System.Exception
+    {
+        public int HttpStatus { get; }
+        public static BifrostQL.Server.Feeds.FeedProtocolException BadRequest() { }
+        public static BifrostQL.Server.Feeds.FeedProtocolException MethodNotAllowed() { }
+        public static BifrostQL.Server.Feeds.FeedProtocolException NotFound() { }
+    }
+    public sealed class FeedReadPlanner
+    {
+        public FeedReadPlanner(BifrostQL.Core.Resolvers.IQueryIntentExecutor reads) { }
+        public System.Threading.Tasks.Task<BifrostQL.Server.Feeds.FeedDocument> BuildAsync(BifrostQL.Core.Model.IDbTable table, BifrostQL.Server.Feeds.FeedRequest request, System.Collections.Generic.IDictionary<string, object?> userContext, BifrostQL.Server.Feeds.FeedOptions options, string? endpoint = null, System.Threading.CancellationToken cancellationToken = default) { }
+        public static BifrostQL.Core.QueryModel.GqlObjectQuery BuildQuery(BifrostQL.Core.Model.IDbTable table, BifrostQL.Core.Model.FeedConfig config, BifrostQL.Server.Feeds.FeedRequest request, BifrostQL.Server.Feeds.FeedOptions options) { }
+    }
+    public sealed class FeedRequest : System.IEquatable<BifrostQL.Server.Feeds.FeedRequest>
+    {
+        public FeedRequest(System.DateTime? Since, int? Limit) { }
+        public int? Limit { get; init; }
+        public System.DateTime? Since { get; init; }
+        public static BifrostQL.Server.Feeds.FeedRequest Parse(string? since, string? limit) { }
+    }
+    public sealed class FeedRequestException : System.Exception
+    {
+        public FeedRequestException(string message) { }
+    }
+    public interface IFeedCredentialStore
+    {
+        System.Threading.Tasks.Task<BifrostQL.Server.Feeds.FeedCredential?> ResolveAsync(string token, System.Threading.CancellationToken cancellationToken);
+    }
+    public static class RssFeedWriter
+    {
+        public static string Write(BifrostQL.Server.Feeds.FeedDocument document) { }
+    }
+}
+namespace BifrostQL.Server.Grpc
+{
+    public static class BifrostGrpcExtensions
+    {
+        public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddBifrostGrpc(this Microsoft.Extensions.DependencyInjection.IServiceCollection services, System.Action<BifrostQL.Server.Grpc.GrpcWireOptions> configure) { }
+        public static System.Threading.Tasks.Task MapBifrostGrpcAsync(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder endpoints, System.Threading.CancellationToken cancellationToken = default) { }
+    }
+    public sealed class GrpcConfigurationException : System.Exception
+    {
+        public GrpcConfigurationException(string message) { }
+        public GrpcConfigurationException(string message, System.Exception innerException) { }
+    }
+    public sealed class GrpcContract : System.IEquatable<BifrostQL.Server.Grpc.GrpcContract>
+    {
+        public GrpcContract(string Package, System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Grpc.GrpcMessage> Messages, BifrostQL.Server.Grpc.GrpcService Service, bool UsesTimestamp) { }
+        public System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Grpc.GrpcMessage> Messages { get; init; }
+        public string Package { get; init; }
+        public BifrostQL.Server.Grpc.GrpcService Service { get; init; }
+        public bool UsesTimestamp { get; init; }
+    }
+    public static class GrpcDescriptorSetWriter
+    {
+        public static byte[] Write(BifrostQL.Server.Grpc.GrpcContract contract) { }
+    }
+    public sealed class GrpcField : System.IEquatable<BifrostQL.Server.Grpc.GrpcField>
+    {
+        public GrpcField(string Name, int Number, BifrostQL.Server.Grpc.GrpcScalarKind? Scalar, string? MessageName, bool Optional, bool Repeated) { }
+        public string? MessageName { get; init; }
+        public string Name { get; init; }
+        public int Number { get; init; }
+        public bool Optional { get; init; }
+        public bool Repeated { get; init; }
+        public BifrostQL.Server.Grpc.GrpcScalarKind? Scalar { get; init; }
+    }
+    public sealed class GrpcFieldEntry
+    {
+        public GrpcFieldEntry() { }
+        [System.Text.Json.Serialization.JsonPropertyName("number")]
+        public int Number { get; init; }
+        [System.Text.Json.Serialization.JsonPropertyName("type")]
+        public string Type { get; init; }
+    }
+    public sealed class GrpcFieldNumberManifest
+    {
+        public GrpcFieldNumberManifest() { }
+        [System.Text.Json.Serialization.JsonPropertyName("manifestVersion")]
+        public int ManifestVersion { get; init; }
+        [System.Text.Json.Serialization.JsonPropertyName("messages")]
+        public System.Collections.Generic.Dictionary<string, BifrostQL.Server.Grpc.GrpcMessageNumbering> Messages { get; init; }
+        public int? NumberOf(string messageName, string fieldName) { }
+        public BifrostQL.Server.Grpc.GrpcFieldNumberManifest Reconcile(System.Collections.Generic.IEnumerable<BifrostQL.Core.Auth.VisibleTable> visibleTables) { }
+        public string ToJson() { }
+        public static BifrostQL.Server.Grpc.GrpcFieldNumberManifest Empty() { }
+        public static BifrostQL.Server.Grpc.GrpcFieldNumberManifest FromJson(string json) { }
+    }
+    public readonly struct GrpcFieldViolation : System.IEquatable<BifrostQL.Server.Grpc.GrpcFieldViolation>
+    {
+        public GrpcFieldViolation(string Field, string Description) { }
+        public string Description { get; init; }
+        public string Field { get; init; }
+    }
+    public sealed class GrpcMessage : System.IEquatable<BifrostQL.Server.Grpc.GrpcMessage>
+    {
+        public GrpcMessage(string Name, System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Grpc.GrpcField> Fields) { }
+        public System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Grpc.GrpcField> Fields { get; init; }
+        public string Name { get; init; }
+    }
+    public sealed class GrpcMessageNumbering
+    {
+        public GrpcMessageNumbering() { }
+        [System.Text.Json.Serialization.JsonPropertyName("fields")]
+        public System.Collections.Generic.Dictionary<string, BifrostQL.Server.Grpc.GrpcFieldEntry> Fields { get; init; }
+        [System.Text.Json.Serialization.JsonPropertyName("reserved")]
+        public System.Collections.Generic.List<int> Reserved { get; init; }
+        [System.Text.Json.Serialization.JsonPropertyName("reservedNames")]
+        public System.Collections.Generic.List<string> ReservedNames { get; init; }
+    }
+    public sealed class GrpcMethod : System.IEquatable<BifrostQL.Server.Grpc.GrpcMethod>
+    {
+        public GrpcMethod(string Name, string InputType, string OutputType, bool ServerStreaming) { }
+        public string InputType { get; init; }
+        public string Name { get; init; }
+        public string OutputType { get; init; }
+        public bool ServerStreaming { get; init; }
+    }
+    public readonly struct GrpcPageBinding : System.IEquatable<BifrostQL.Server.Grpc.GrpcPageBinding>
+    {
+        public GrpcPageBinding(string Table, string QueryShapeHash, int PageSize, string IdentityFingerprint) { }
+        public string IdentityFingerprint { get; init; }
+        public int PageSize { get; init; }
+        public string QueryShapeHash { get; init; }
+        public string Table { get; init; }
+    }
+    public static class GrpcProtoTextWriter
+    {
+        public static string Write(BifrostQL.Server.Grpc.GrpcContract contract) { }
+    }
+    public static class GrpcProtoTypeMapper
+    {
+        public static BifrostQL.Server.Grpc.GrpcScalarKind Map(string effectiveDataType, BifrostQL.Core.Model.ITypeMapper? typeMapper = null) { }
+        public static string ProtoToken(BifrostQL.Server.Grpc.GrpcScalarKind kind) { }
+    }
+    public sealed class GrpcRequestException : System.Exception
+    {
+        public GrpcRequestException(Grpc.Core.StatusCode statusCode, string message, System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Grpc.GrpcFieldViolation>? fieldViolations = null) { }
+        public System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Grpc.GrpcFieldViolation> FieldViolations { get; }
+        public Grpc.Core.StatusCode StatusCode { get; }
+        public static BifrostQL.Server.Grpc.GrpcRequestException IdentityUnavailable() { }
+        public static BifrostQL.Server.Grpc.GrpcRequestException InvalidArgument(string message) { }
+        public static BifrostQL.Server.Grpc.GrpcRequestException InvalidField(string field, string description) { }
+        public static BifrostQL.Server.Grpc.GrpcRequestException Unauthenticated() { }
+    }
+    public enum GrpcScalarKind
+    {
+        Int32 = 0,
+        Int64 = 1,
+        UInt64 = 2,
+        Double = 3,
+        Float = 4,
+        Bool = 5,
+        String = 6,
+        Bytes = 7,
+        Timestamp = 8,
+    }
+    public sealed class GrpcSchemaArtifacts : System.IEquatable<BifrostQL.Server.Grpc.GrpcSchemaArtifacts>
+    {
+        public GrpcSchemaArtifacts(BifrostQL.Server.Grpc.GrpcContract Contract, BifrostQL.Server.Grpc.GrpcFieldNumberManifest Manifest, string ProtoText, byte[] DescriptorSet) { }
+        public BifrostQL.Server.Grpc.GrpcContract Contract { get; init; }
+        public byte[] DescriptorSet { get; init; }
+        public BifrostQL.Server.Grpc.GrpcFieldNumberManifest Manifest { get; init; }
+        public string ProtoText { get; init; }
+    }
+    public sealed class GrpcSchemaException : System.Exception
+    {
+        public GrpcSchemaException(string message) { }
+    }
+    public static class GrpcSchemaGenerator
+    {
+        public const string Package = "bifrostql";
+        public const string ServiceName = "BifrostQuery";
+        public static BifrostQL.Server.Grpc.GrpcContract BuildContract(System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Auth.VisibleTable> visible, BifrostQL.Server.Grpc.GrpcFieldNumberManifest manifest, bool includeWrites = false) { }
+        public static BifrostQL.Server.Grpc.GrpcSchemaArtifacts Generate(BifrostQL.Core.Model.IDbModel model, BifrostQL.Server.Grpc.GrpcFieldNumberManifest manifest, System.Collections.Generic.IDictionary<string, object?> userContext, bool includeWrites = false) { }
+    }
+    public static class GrpcSchemaVisibility
+    {
+        public static System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Auth.VisibleTable> ProjectAll(BifrostQL.Core.Model.IDbModel model) { }
+        public static System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Model.ColumnDto> VisibleReadColumns(BifrostQL.Core.Model.IDbTable table, System.Collections.Generic.IDictionary<string, object?> userContext) { }
+    }
+    public sealed class GrpcService : System.IEquatable<BifrostQL.Server.Grpc.GrpcService>
+    {
+        public GrpcService(string Name, System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Grpc.GrpcMethod> Methods) { }
+        public System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Grpc.GrpcMethod> Methods { get; init; }
+        public string Name { get; init; }
+    }
+    public sealed class GrpcWireOptions
+    {
+        public GrpcWireOptions() { }
+        public System.Net.IPAddress BindAddress { get; set; }
+        public bool EnableWrites { get; set; }
+        public string? Endpoint { get; set; }
+        public int ListPageSize { get; set; }
+        public BifrostQL.Server.Grpc.GrpcFieldNumberManifest Manifest { get; set; }
+        public int MaxConcurrentConnections { get; set; }
+        public int MaxStreamRows { get; set; }
+        public string? PageTokenSecret { get; set; }
+        public System.TimeSpan PageTokenTtl { get; set; }
+        public int Port { get; set; }
+        public bool RequireTls { get; set; }
+        public string? TlsCertificatePassword { get; set; }
+        public string? TlsCertificatePath { get; set; }
+    }
+}
+namespace BifrostQL.Server.Ldap
+{
+    public static class BifrostLdapExtensions
+    {
+        public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddBifrostLdap(this Microsoft.Extensions.DependencyInjection.IServiceCollection services, System.Action<BifrostQL.Server.Ldap.LdapWireOptions> configure) { }
+    }
+    public interface ILdapBindObserver
+    {
+        void OnBind(BifrostQL.Server.Ldap.LdapBindAuditRecord record);
+    }
+    public interface ILdapCredentialStore
+    {
+        System.Threading.Tasks.Task<BifrostQL.Server.Ldap.LdapCredentialRecord?> FindAsync(string bindDn, System.Threading.CancellationToken cancellationToken);
+    }
+    public interface ILdapPasswordHasher
+    {
+        string DecoyHash { get; }
+        bool Verify(System.ReadOnlySpan<byte> password, string passwordHash);
+    }
+    public sealed class LdapBindAuditRecord : System.IEquatable<BifrostQL.Server.Ldap.LdapBindAuditRecord>
+    {
+        public LdapBindAuditRecord(BifrostQL.Server.Ldap.LdapBindOutcome Outcome, string BindDn, string Source, System.DateTimeOffset TimestampUtc) { }
+        public string BindDn { get; init; }
+        public BifrostQL.Server.Ldap.LdapBindOutcome Outcome { get; init; }
+        public string Source { get; init; }
+        public System.DateTimeOffset TimestampUtc { get; init; }
+    }
+    public enum LdapBindOutcome
+    {
+        Success = 0,
+        AnonymousSuccess = 1,
+        InvalidCredentials = 2,
+        RateLimited = 3,
+        PasswordTooLong = 4,
+        AnonymousDisabled = 5,
+    }
+    public sealed class LdapConfigurationException : System.Exception
+    {
+        public LdapConfigurationException(string message) { }
+        public LdapConfigurationException(string message, System.Exception innerException) { }
+    }
+    public sealed class LdapCredentialRecord : System.IEquatable<BifrostQL.Server.Ldap.LdapCredentialRecord>
+    {
+        public LdapCredentialRecord(string PasswordHash, System.Security.Claims.ClaimsPrincipal Principal, bool Enabled) { }
+        public bool Enabled { get; init; }
+        public string PasswordHash { get; init; }
+        public System.Security.Claims.ClaimsPrincipal Principal { get; init; }
+    }
+    public sealed class LdapWireAdapter : BifrostQL.Server.IProtocolAdapter
+    {
+        public LdapWireAdapter(BifrostQL.Server.Ldap.LdapWireOptions options, Microsoft.Extensions.Logging.ILogger<BifrostQL.Server.Ldap.LdapWireAdapter>? logger = null) { }
+        public System.Threading.Tasks.Task StartAsync(System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task StopAsync(System.Threading.CancellationToken cancellationToken) { }
+    }
+    public sealed class LdapWireOptions
+    {
+        public LdapWireOptions() { }
+        public bool AllowInsecureSimpleBind { get; set; }
+        public bool AnonymousBindEnabled { get; set; }
+        public System.TimeSpan AuthenticationTimeout { get; set; }
+        public System.Net.IPAddress BindAddress { get; set; }
+        public System.TimeSpan BindRateLimitWindow { get; set; }
+        public string? Endpoint { get; set; }
+        public System.TimeSpan IdleTimeout { get; set; }
+        public int? LdapsPort { get; set; }
+        public int MaxBindAttemptsPerAccount { get; set; }
+        public int MaxBindAttemptsPerSource { get; set; }
+        public int MaxConnections { get; set; }
+        public int MaxFilterComponents { get; set; }
+        public int MaxMembersPerEntry { get; set; }
+        public int MaxMembershipValuesPerSearch { get; set; }
+        public int MaxMessageLength { get; set; }
+        public int MaxNestingDepth { get; set; }
+        public int MaxPageSize { get; set; }
+        public int MaxPasswordLength { get; set; }
+        public int MaxSearchAttributes { get; set; }
+        public System.TimeSpan MaxSearchDuration { get; set; }
+        public int MaxSearchResults { get; set; }
+        public bool MemberOfEnabled { get; set; }
+        public string? PagedResultsCookieSecret { get; set; }
+        public System.TimeSpan PagedResultsCookieTtl { get; set; }
+        public int Port { get; set; }
+        public int SearchBatchSize { get; set; }
+        public System.Security.Cryptography.X509Certificates.X509Certificate2? ServerCertificate { get; set; }
+        public string? TlsCertificatePassword { get; set; }
+        public string? TlsCertificatePath { get; set; }
+        public System.TimeSpan TlsHandshakeTimeout { get; set; }
+        public System.TimeSpan WriteTimeout { get; set; }
+    }
+}
+namespace BifrostQL.Server.Logging
+{
+    public static class BifrostGraphQLBuilderExtensions
+    {
+        public static GraphQL.DI.IGraphQLBuilder AddBifrostErrorLogging(this GraphQL.DI.IGraphQLBuilder builder, System.Action<BifrostQL.Server.Logging.BifrostLoggingConfiguration>? configureOptions = null) { }
+    }
+    public class BifrostLoggingConfiguration
+    {
+        public BifrostLoggingConfiguration() { }
+        public bool EnableQueryLogging { get; set; }
+        public bool LogSql { get; set; }
+        public int SlowQueryThresholdMs { get; set; }
+    }
+    public static class BifrostLoggingExtensions
+    {
+        public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddBifrostLogging(this Microsoft.Extensions.DependencyInjection.IServiceCollection services, System.Action<BifrostQL.Server.Logging.BifrostLoggingConfiguration>? configureOptions = null) { }
+    }
+    public class BifrostLoggingModule
+    {
+        public BifrostLoggingModule(Microsoft.Extensions.Logging.ILogger<BifrostQL.Server.Logging.BifrostLoggingModule> logger, BifrostQL.Server.Logging.BifrostLoggingConfiguration? config = null) { }
+        public void HandleGraphQLError(GraphQL.ExecutionError error) { }
+        public void HandleLinkRequestError(GraphQL.ExecutionError error) { }
+    }
+    public static class LogText
+    {
+        public const int MaxLength = 200;
+        public const string Null = "(null)";
+        public static string Escape(string? value) { }
+    }
+    public sealed class QueryLoggingObserver : BifrostQL.Core.Modules.IQueryObserver
+    {
+        public QueryLoggingObserver(Microsoft.Extensions.Logging.ILogger<BifrostQL.Server.Logging.QueryLoggingObserver> logger, BifrostQL.Server.Logging.BifrostLoggingConfiguration config) { }
+        public BifrostQL.Core.Modules.QueryPhase[] Phases { get; }
+        public System.Threading.Tasks.ValueTask OnQueryPhaseAsync(BifrostQL.Core.Modules.QueryPhase phase, BifrostQL.Core.Modules.QueryObserverContext context) { }
+    }
+}
+namespace BifrostQL.Server.OData
+{
+    public interface IODataBasicCredentialStore
+    {
+        System.Threading.Tasks.Task<BifrostQL.Server.OData.ODataBasicCredential?> FindAsync(string username, System.Threading.CancellationToken cancellationToken);
+    }
+    public static class ODataApplicationBuilderExtensions
+    {
+        public static Microsoft.AspNetCore.Builder.IApplicationBuilder UseBifrostOData(this Microsoft.AspNetCore.Builder.IApplicationBuilder app) { }
+    }
+    public sealed class ODataAuthenticator
+    {
+        public ODataAuthenticator(BifrostQL.Server.IBifrostAuthContextFactory authFactory, BifrostQL.Server.OData.IODataBasicCredentialStore? basicStore = null, Microsoft.Extensions.Logging.ILogger<BifrostQL.Server.OData.ODataAuthenticator>? logger = null, Microsoft.AspNetCore.Identity.IPasswordHasher<string>? passwordHasher = null, BifrostQL.Server.OData.ODataOptions? options = null) { }
+        public System.Threading.Tasks.Task<System.Collections.Generic.IDictionary<string, object?>> AuthenticateAsync(Microsoft.AspNetCore.Http.HttpContext context, System.Threading.CancellationToken ct) { }
+    }
+    public sealed class ODataBasicCredential : System.IEquatable<BifrostQL.Server.OData.ODataBasicCredential>
+    {
+        public ODataBasicCredential(string Username, string PasswordHash, System.Security.Claims.ClaimsPrincipal Principal, bool Enabled) { }
+        public bool Enabled { get; init; }
+        public string PasswordHash { get; init; }
+        public System.Security.Claims.ClaimsPrincipal Principal { get; init; }
+        public string Username { get; init; }
+    }
+    public static class ODataContinuationToken
+    {
+        public static BifrostQL.Server.OData.ODataPagePosition Decode(string token, BifrostQL.Server.OData.ODataPageBinding binding, byte[] secret, System.DateTimeOffset now, System.TimeSpan ttl) { }
+        public static string FingerprintIdentity(System.Collections.Generic.IDictionary<string, object?> userContext) { }
+        public static string Issue(int offset, System.DateTimeOffset issuedAt, BifrostQL.Server.OData.ODataPageBinding binding, byte[] secret, int? rowEnd = default) { }
+        public static string QueryShapeHash(string? filter, string? select, string? orderBy) { }
+    }
+    public sealed class ODataMiddleware
+    {
+        public ODataMiddleware(Microsoft.AspNetCore.Http.RequestDelegate next, BifrostQL.Server.OData.ODataOptions options, BifrostQL.Server.OData.ODataAuthenticator authenticator, BifrostQL.Core.Resolvers.IQueryIntentExecutor reads, Microsoft.Extensions.Logging.ILogger<BifrostQL.Server.OData.ODataMiddleware> logger) { }
+        public System.Threading.Tasks.Task InvokeAsync(Microsoft.AspNetCore.Http.HttpContext context) { }
+    }
+    public sealed class ODataOptions
+    {
+        public const string SectionName = "OData";
+        public ODataOptions() { }
+        public bool AllowCleartextBasicAuth { get; set; }
+        public System.TimeSpan BasicAuthAttemptWindow { get; set; }
+        public bool BasicFromApiTokens { get; set; }
+        public string? ContinuationTokenSecret { get; set; }
+        public System.TimeSpan ContinuationTokenTtl { get; set; }
+        public int DefaultPageSize { get; set; }
+        public bool Enabled { get; set; }
+        public string? Endpoint { get; set; }
+        public int MaxBasicAuthAttemptsPerAccount { get; set; }
+        public int MaxBasicAuthAttemptsPerSource { get; set; }
+        public int MaxExpandFanout { get; set; }
+        public int MaxPageSize { get; set; }
+        public string? PublicServiceRoot { get; set; }
+        public string Realm { get; set; }
+        public string RoutePrefix { get; set; }
+        public static BifrostQL.Server.OData.ODataOptions? FromConfiguration(Microsoft.Extensions.Configuration.IConfiguration? configuration) { }
+    }
+    public readonly struct ODataPageBinding : System.IEquatable<BifrostQL.Server.OData.ODataPageBinding>
+    {
+        public ODataPageBinding(string EntitySet, string QueryShapeHash, int PageSize, string IdentityFingerprint) { }
+        public string EntitySet { get; init; }
+        public string IdentityFingerprint { get; init; }
+        public int PageSize { get; init; }
+        public string QueryShapeHash { get; init; }
+    }
+    public readonly struct ODataPagePosition : System.IEquatable<BifrostQL.Server.OData.ODataPagePosition>
+    {
+        public ODataPagePosition(int Offset, int? RowEnd) { }
+        public int Offset { get; init; }
+        public int? RowEnd { get; init; }
+    }
+    public sealed class ODataProtocolException : System.Exception
+    {
+        public ODataProtocolException(string code, int httpStatus, string message) { }
+        public string Code { get; }
+        public int HttpStatus { get; }
+        public static BifrostQL.Server.OData.ODataProtocolException AddressingNotSupported() { }
+        public static BifrostQL.Server.OData.ODataProtocolException BadRequest(string message) { }
+        public static BifrostQL.Server.OData.ODataProtocolException Forbidden(string message = "Access is denied.") { }
+        public static BifrostQL.Server.OData.ODataProtocolException HttpsRequired() { }
+        public static BifrostQL.Server.OData.ODataProtocolException InternalError() { }
+        public static BifrostQL.Server.OData.ODataProtocolException MethodNotAllowed(string message = "Only GET and HEAD are supported by the OData endpoint.") { }
+        public static BifrostQL.Server.OData.ODataProtocolException NotFound(string message = "The requested entity set was not found.") { }
+        public static BifrostQL.Server.OData.ODataProtocolException PredicateNotPermitted() { }
+        public static BifrostQL.Server.OData.ODataProtocolException SchemaReloaded() { }
+        public static BifrostQL.Server.OData.ODataProtocolException TooManyAuthenticationAttempts() { }
+        public static BifrostQL.Server.OData.ODataProtocolException Unauthorized(string message = "Authentication is required.") { }
+    }
+}
+namespace BifrostQL.Server.Pgwire
+{
+    public static class BifrostPgwireExtensions
+    {
+        public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddBifrostPgwire(this Microsoft.Extensions.DependencyInjection.IServiceCollection services, System.Action<BifrostQL.Server.Pgwire.PgWireOptions> configure) { }
+    }
+    public interface IPgCredentialStore
+    {
+        System.Threading.Tasks.Task<BifrostQL.Server.Pgwire.PgLogin?> FindAsync(string username, System.Threading.CancellationToken cancellationToken);
+    }
+    public enum PgAuthMethod
+    {
+        ScramSha256 = 0,
+        Cleartext = 1,
+    }
+    public sealed class PgLogin : System.IEquatable<BifrostQL.Server.Pgwire.PgLogin>
+    {
+        public PgLogin(BifrostQL.Server.Pgwire.PgScramVerifier Verifier, System.Security.Claims.ClaimsPrincipal Principal) { }
+        public System.Security.Claims.ClaimsPrincipal Principal { get; init; }
+        public BifrostQL.Server.Pgwire.PgScramVerifier Verifier { get; init; }
+    }
+    public sealed class PgScramVerifier : System.IEquatable<BifrostQL.Server.Pgwire.PgScramVerifier>
+    {
+        public const int DefaultIterations = 4096;
+        public PgScramVerifier(byte[] Salt, int Iterations, byte[] StoredKey, byte[] ServerKey) { }
+        public int Iterations { get; init; }
+        public byte[] Salt { get; init; }
+        public byte[] ServerKey { get; init; }
+        public byte[] StoredKey { get; init; }
+        public bool VerifyPassword(string password) { }
+        public static BifrostQL.Server.Pgwire.PgScramVerifier Derive(string password, byte[] salt, int iterations) { }
+        public static BifrostQL.Server.Pgwire.PgScramVerifier Derive(string password, int iterations = 4096, int saltBytes = 16) { }
+    }
+    public sealed class PgWireAdapter : BifrostQL.Server.IProtocolAdapter
+    {
+        public PgWireAdapter(BifrostQL.Server.Pgwire.PgWireOptions options, BifrostQL.Server.Pgwire.IPgCredentialStore credentials, Microsoft.Extensions.Logging.ILogger<BifrostQL.Server.Pgwire.PgWireAdapter>? logger = null) { }
+        public System.Threading.Tasks.Task StartAsync(System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task StopAsync(System.Threading.CancellationToken cancellationToken) { }
+    }
+    public sealed class PgWireOptions
+    {
+        public PgWireOptions() { }
+        public bool AllowCleartextPasswordWithoutTls { get; set; }
+        public BifrostQL.Server.Pgwire.PgAuthMethod AuthMethod { get; set; }
+        public System.TimeSpan AuthRateLimitWindow { get; set; }
+        public System.Net.IPAddress BindAddress { get; set; }
+        public string? Endpoint { get; set; }
+        public System.TimeSpan HandshakeTimeout { get; set; }
+        public int MaxAuthAttemptsPerAccount { get; set; }
+        public int MaxAuthAttemptsPerSource { get; set; }
+        public int MaxConnections { get; set; }
+        public int MaxPortals { get; set; }
+        public int MaxPreparedStatements { get; set; }
+        public long MaxSessionPortalBytes { get; set; }
+        public long MaxSessionStatementBytes { get; set; }
+        public int Port { get; set; }
+        public System.Security.Cryptography.X509Certificates.X509Certificate2? ServerCertificate { get; set; }
+        public System.TimeSpan WriteTimeout { get; set; }
+    }
+}
+namespace BifrostQL.Server.Prometheus
+{
+    public static class BifrostPrometheusExtensions
+    {
+        public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddBifrostPrometheus(this Microsoft.Extensions.DependencyInjection.IServiceCollection services, System.Action<BifrostQL.Server.Prometheus.PrometheusServerOptions> configure) { }
+        public static Microsoft.AspNetCore.Builder.IApplicationBuilder UseBifrostPrometheus(this Microsoft.AspNetCore.Builder.IApplicationBuilder app) { }
+    }
+    public static class EngineMetricsExposition
+    {
+        public const string ActiveConnectionsMetric = "bifrostql_engine_active_connections";
+        public const string RequestsMetric = "bifrostql_engine_requests_total";
+        public const string SqlDurationMetric = "bifrostql_engine_sql_duration_seconds";
+        public const string TransformerDurationMetric = "bifrostql_engine_transformer_duration_seconds";
+        public static string Render(BifrostQL.Core.Observers.EngineMetricsSnapshot snapshot) { }
+    }
+    public sealed class PrometheusCardinalityExceededException : System.Exception
+    {
+        public PrometheusCardinalityExceededException(string? metricName, int limit, int observed) { }
+        public int Limit { get; }
+        public string? MetricName { get; }
+        public int Observed { get; }
+    }
+    public sealed class PrometheusCollectionOptions
+    {
+        public PrometheusCollectionOptions() { }
+        public System.TimeSpan QueryTimeout { get; init; }
+    }
+    public sealed class PrometheusCollectionTimeoutException : System.Exception
+    {
+        public PrometheusCollectionTimeoutException(string? metricName, System.TimeSpan timeout, System.Exception? inner = null) { }
+        public string? MetricName { get; }
+        public System.TimeSpan Timeout { get; }
+    }
+    public sealed class PrometheusExpositionFamily : System.IEquatable<BifrostQL.Server.Prometheus.PrometheusExpositionFamily>
+    {
+        public PrometheusExpositionFamily(string Name, string? Help, string Type, System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Prometheus.PrometheusExpositionSample> Samples) { }
+        public string? Help { get; init; }
+        public string Name { get; init; }
+        public System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Prometheus.PrometheusExpositionSample> Samples { get; init; }
+        public string Type { get; init; }
+    }
+    public sealed class PrometheusExpositionOptions
+    {
+        public PrometheusExpositionOptions() { }
+        public System.TimeSpan CacheTtl { get; init; }
+        public string Endpoint { get; init; }
+        public int? GlobalMaxCardinality { get; init; }
+        public long MaxRequestBodyBytes { get; init; }
+        public string RoutePath { get; init; }
+    }
+    public sealed class PrometheusExpositionSample : System.IEquatable<BifrostQL.Server.Prometheus.PrometheusExpositionSample>
+    {
+        public PrometheusExpositionSample(System.Collections.Generic.IReadOnlyList<System.Collections.Generic.KeyValuePair<string, string>> Labels, double Value) { }
+        public System.Collections.Generic.IReadOnlyList<System.Collections.Generic.KeyValuePair<string, string>> Labels { get; init; }
+        public double Value { get; init; }
+    }
+    public static class PrometheusExpositionWriter
+    {
+        public const string ContentType = "text/plain; version=0.0.4; charset=utf-8";
+        public const string GaugeType = "gauge";
+        public static string Write(System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Prometheus.PrometheusExpositionFamily> families) { }
+    }
+    public sealed class PrometheusLabelBinding : System.IEquatable<BifrostQL.Server.Prometheus.PrometheusLabelBinding>
+    {
+        public PrometheusLabelBinding(string ResultKey, string LabelName) { }
+        public string LabelName { get; init; }
+        public string ResultKey { get; init; }
+    }
+    public sealed class PrometheusMetricPlan : System.IEquatable<BifrostQL.Server.Prometheus.PrometheusMetricPlan>
+    {
+        public PrometheusMetricPlan(BifrostQL.Core.Model.PrometheusMetricConfig Config, BifrostQL.Core.Resolvers.QueryIntent Intent, System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Prometheus.PrometheusLabelBinding> Labels, bool IncludesCount, string CountResultKey, string? SumResultKey) { }
+        public BifrostQL.Core.Model.PrometheusMetricConfig Config { get; init; }
+        public string CountResultKey { get; init; }
+        public bool IncludesCount { get; init; }
+        public BifrostQL.Core.Resolvers.QueryIntent Intent { get; init; }
+        public System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Prometheus.PrometheusLabelBinding> Labels { get; init; }
+        public string? SumResultKey { get; init; }
+    }
+    public static class PrometheusMetricPlanner
+    {
+        public static BifrostQL.Server.Prometheus.PrometheusMetricPlan Plan(BifrostQL.Core.Model.PrometheusMetricConfig config, BifrostQL.Core.Model.IDbTable table, string? endpoint, System.Collections.Generic.IDictionary<string, object?> userContext) { }
+    }
+    public sealed class PrometheusMetricSample : System.IEquatable<BifrostQL.Server.Prometheus.PrometheusMetricSample>
+    {
+        public PrometheusMetricSample(System.Collections.Generic.IReadOnlyList<System.Collections.Generic.KeyValuePair<string, string>> Labels, double? Count, double? Sum) { }
+        public double? Count { get; init; }
+        public System.Collections.Generic.IReadOnlyList<System.Collections.Generic.KeyValuePair<string, string>> Labels { get; init; }
+        public double? Sum { get; init; }
+    }
+    public sealed class PrometheusMetricScope
+    {
+        public bool IsIncluded { get; }
+        public string? Reason { get; }
+        public System.Collections.Generic.IDictionary<string, object?>? UserContext { get; }
+        public static BifrostQL.Server.Prometheus.PrometheusMetricScope Excluded(string reason) { }
+        public static BifrostQL.Server.Prometheus.PrometheusMetricScope Included(System.Collections.Generic.IDictionary<string, object?> userContext) { }
+    }
+    public sealed class PrometheusMetricSeries : System.IEquatable<BifrostQL.Server.Prometheus.PrometheusMetricSeries>
+    {
+        public PrometheusMetricSeries(string MetricName, string? Help, System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Prometheus.PrometheusMetricSample> Samples) { }
+        public string? Help { get; init; }
+        public string MetricName { get; init; }
+        public System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Prometheus.PrometheusMetricSample> Samples { get; init; }
+    }
+    public sealed class PrometheusMetricsMiddleware
+    {
+        public PrometheusMetricsMiddleware(Microsoft.AspNetCore.Http.RequestDelegate next, BifrostQL.Server.Prometheus.PrometheusScrapeGate gate, BifrostQL.Server.Prometheus.PrometheusScrapeService service, BifrostQL.Server.Prometheus.PrometheusExpositionOptions options, Microsoft.Extensions.Logging.ILogger<BifrostQL.Server.Prometheus.PrometheusMetricsMiddleware> logger) { }
+        public System.Threading.Tasks.Task InvokeAsync(Microsoft.AspNetCore.Http.HttpContext context) { }
+    }
+    public sealed class PrometheusScrapeGate
+    {
+        public PrometheusScrapeGate(BifrostQL.Server.Prometheus.PrometheusScrapeSecurityOptions options, Microsoft.Extensions.Logging.ILogger<BifrostQL.Server.Prometheus.PrometheusScrapeGate>? logger = null) { }
+        public bool IsAuthorized(string? presentedCredential) { }
+    }
+    public sealed class PrometheusScrapeScopeResolver
+    {
+        public PrometheusScrapeScopeResolver(BifrostQL.Server.Prometheus.PrometheusScrapeSecurityOptions options, BifrostQL.Server.IBifrostAuthContextFactory? authFactory = null, Microsoft.Extensions.Logging.ILogger<BifrostQL.Server.Prometheus.PrometheusScrapeScopeResolver>? logger = null, System.IServiceProvider? services = null) { }
+        public System.Threading.Tasks.ValueTask<BifrostQL.Server.Prometheus.PrometheusMetricScope> ResolveScopeAsync(BifrostQL.Core.Model.PrometheusMetricConfig config, BifrostQL.Core.Model.IDbTable table, System.Threading.CancellationToken cancellationToken = default) { }
+    }
+    public sealed class PrometheusScrapeSecurityOptions
+    {
+        public PrometheusScrapeSecurityOptions() { }
+        public bool BusinessMetricsEnabled { get; init; }
+        public bool IsArmed { get; }
+        public string? ScrapeCredential { get; init; }
+        public System.Security.Claims.ClaimsPrincipal? ServiceIdentity { get; init; }
+    }
+    public sealed class PrometheusScrapeService
+    {
+        public PrometheusScrapeService(BifrostQL.Core.Resolvers.IQueryIntentExecutor reads, BifrostQL.Server.Prometheus.PrometheusScrapeScopeResolver scopeResolver, BifrostQL.Server.Prometheus.PrometheusSeriesCollector collector, BifrostQL.Server.Prometheus.PrometheusExpositionOptions options, System.Func<System.DateTimeOffset>? clock = null, Microsoft.Extensions.Logging.ILogger<BifrostQL.Server.Prometheus.PrometheusScrapeService>? logger = null, BifrostQL.Core.Observers.EngineMetrics? engineMetrics = null) { }
+        public System.Threading.Tasks.Task<string> ScrapeAsync(System.Threading.CancellationToken cancellationToken = default) { }
+    }
+    public sealed class PrometheusSeriesCollector
+    {
+        public PrometheusSeriesCollector(BifrostQL.Core.Resolvers.IQueryIntentExecutor reads, BifrostQL.Server.Prometheus.PrometheusCollectionOptions? options = null) { }
+        public System.Threading.Tasks.Task<BifrostQL.Server.Prometheus.PrometheusMetricSeries> CollectAsync(BifrostQL.Core.Model.PrometheusMetricConfig config, BifrostQL.Core.Model.IDbTable table, string? endpoint, System.Collections.Generic.IDictionary<string, object?> userContext, System.Threading.CancellationToken cancellationToken = default, int? maxCardinalityOverride = default) { }
+    }
+    public sealed class PrometheusServerOptions
+    {
+        public PrometheusServerOptions() { }
+        public BifrostQL.Server.Prometheus.PrometheusCollectionOptions Collection { get; set; }
+        public BifrostQL.Server.Prometheus.PrometheusExpositionOptions Exposition { get; set; }
+        public BifrostQL.Server.Prometheus.PrometheusScrapeSecurityOptions Security { get; set; }
+    }
+    public sealed class PrometheusSingleFlightSeriesCache
+    {
+        public PrometheusSingleFlightSeriesCache(System.TimeSpan ttl, System.Func<System.DateTimeOffset>? clock = null) { }
+        public System.Threading.Tasks.Task<BifrostQL.Server.Prometheus.PrometheusMetricSeries> GetOrCollectAsync(string key, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<BifrostQL.Server.Prometheus.PrometheusMetricSeries>> factory, System.Threading.CancellationToken cancellationToken) { }
+        public bool TryGetStale(string key, out BifrostQL.Server.Prometheus.PrometheusMetricSeries series) { }
+    }
+}
+namespace BifrostQL.Server.Resp
+{
+    public static class BifrostRespExtensions
+    {
+        public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddBifrostResp(this Microsoft.Extensions.DependencyInjection.IServiceCollection services, System.Action<BifrostQL.Server.Resp.RespWireOptions> configure) { }
+    }
+    public interface IRespCredentialStore
+    {
+        System.Threading.Tasks.Task<BifrostQL.Server.Resp.RespLogin?> FindAsync(string username, System.Threading.CancellationToken cancellationToken);
+    }
+    public sealed class RespLogin : System.IEquatable<BifrostQL.Server.Resp.RespLogin>
+    {
+        public RespLogin(string PasswordHash, System.Security.Claims.ClaimsPrincipal Principal) { }
+        public string PasswordHash { get; init; }
+        public System.Security.Claims.ClaimsPrincipal Principal { get; init; }
+    }
+    public sealed class RespWireAdapter : BifrostQL.Server.IProtocolAdapter
+    {
+        public RespWireAdapter(BifrostQL.Server.Resp.RespWireOptions options, BifrostQL.Server.Resp.IRespCredentialStore credentials, Microsoft.Extensions.Logging.ILogger<BifrostQL.Server.Resp.RespWireAdapter>? logger = null) { }
+        public System.Threading.Tasks.Task StartAsync(System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task StopAsync(System.Threading.CancellationToken cancellationToken) { }
+    }
+    public sealed class RespWireOptions
+    {
+        public RespWireOptions() { }
+        public bool AllowCleartextAuth { get; set; }
+        public System.TimeSpan AuthRateLimitWindow { get; set; }
+        public System.TimeSpan AuthenticationTimeout { get; set; }
+        public System.Net.IPAddress BindAddress { get; set; }
+        public bool EnableWrites { get; set; }
+        public string? Endpoint { get; set; }
+        public System.TimeSpan IdleTimeout { get; set; }
+        public int MaxAggregateElements { get; set; }
+        public int MaxAuthAttemptsPerAccount { get; set; }
+        public int MaxAuthAttemptsPerSource { get; set; }
+        public int MaxBulkLength { get; set; }
+        public int MaxConnections { get; set; }
+        public int MaxFrameLength { get; set; }
+        public int MaxNestingDepth { get; set; }
+        public int MaxPreAuthFrameLength { get; set; }
+        public int Port { get; set; }
+        public bool RequireAuthentication { get; set; }
+        public string? ScanCursorSecret { get; set; }
+        public System.TimeSpan ScanCursorTtl { get; set; }
+        public System.Security.Cryptography.X509Certificates.X509Certificate2? ServerCertificate { get; set; }
+        public System.TimeSpan WriteTimeout { get; set; }
+    }
+}
+namespace BifrostQL.Server.S3
+{
+    public interface IS3AccessKeyStore
+    {
+        System.Threading.Tasks.Task<BifrostQL.Server.S3.S3AccessKey?> FindAsync(string accessKeyId, System.Threading.CancellationToken cancellationToken);
+    }
+    public sealed class S3AccessKey : System.IEquatable<BifrostQL.Server.S3.S3AccessKey>
+    {
+        public S3AccessKey(string AccessKeyId, string SecretAccessKey, System.Security.Claims.ClaimsPrincipal Principal, bool Enabled) { }
+        public string AccessKeyId { get; init; }
+        public bool Enabled { get; init; }
+        public System.Security.Claims.ClaimsPrincipal Principal { get; init; }
+        public string SecretAccessKey { get; init; }
+    }
+    public sealed class S3BucketInfo : System.IEquatable<BifrostQL.Server.S3.S3BucketInfo>
+    {
+        public S3BucketInfo(string Name, System.DateTime CreationDate) { }
+        public System.DateTime CreationDate { get; init; }
+        public string Name { get; init; }
+    }
+    public static class S3ContinuationToken
+    {
+        public static string Decode(string token, BifrostQL.Server.S3.S3ListBinding binding, byte[] secret, System.DateTimeOffset now, System.TimeSpan ttl) { }
+        public static string Issue(string position, System.DateTimeOffset issuedAt, BifrostQL.Server.S3.S3ListBinding binding, byte[] secret) { }
+    }
+    public readonly struct S3ListBinding : System.IEquatable<BifrostQL.Server.S3.S3ListBinding>
+    {
+        public S3ListBinding(string Bucket, string Prefix, string Delimiter, int MaxKeys, string IdentityFingerprint) { }
+        public string Bucket { get; init; }
+        public string Delimiter { get; init; }
+        public string IdentityFingerprint { get; init; }
+        public int MaxKeys { get; init; }
+        public string Prefix { get; init; }
+    }
+    public sealed class S3ListObjectsPage : System.IEquatable<BifrostQL.Server.S3.S3ListObjectsPage>
+    {
+        public S3ListObjectsPage(string Bucket, string Prefix, string? Delimiter, int MaxKeys, bool IsTruncated, System.Collections.Generic.IReadOnlyList<BifrostQL.Server.S3.S3ObjectInfo> Objects, System.Collections.Generic.IReadOnlyList<string> CommonPrefixes, string? ContinuationToken, string? NextContinuationToken, string? StartAfter) { }
+        public string Bucket { get; init; }
+        public System.Collections.Generic.IReadOnlyList<string> CommonPrefixes { get; init; }
+        public string? ContinuationToken { get; init; }
+        public string? Delimiter { get; init; }
+        public bool IsTruncated { get; init; }
+        public int MaxKeys { get; init; }
+        public string? NextContinuationToken { get; init; }
+        public System.Collections.Generic.IReadOnlyList<BifrostQL.Server.S3.S3ObjectInfo> Objects { get; init; }
+        public string Prefix { get; init; }
+        public string? StartAfter { get; init; }
+    }
+    public static class S3ListXml
+    {
+        public static string CopyObjectResult(string? etag, System.DateTime lastModified) { }
+        public static string ListAllMyBuckets(System.Collections.Generic.IReadOnlyList<BifrostQL.Server.S3.S3BucketInfo> buckets, string ownerId, string ownerName) { }
+        public static string ListObjectsV2(BifrostQL.Server.S3.S3ListObjectsPage page) { }
+    }
+    public sealed class S3Listing
+    {
+        public S3Listing(BifrostQL.Core.Resolvers.IQueryIntentExecutor reads, BifrostQL.Server.S3.S3Options options, BifrostQL.Core.Storage.FileStorageService? storage = null, Microsoft.Extensions.Logging.ILogger<BifrostQL.Server.S3.S3Listing>? logger = null, System.TimeProvider? clock = null) { }
+        public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<BifrostQL.Server.S3.S3BucketInfo>> ListBucketsAsync(System.Collections.Generic.IDictionary<string, object?> userContext, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<BifrostQL.Server.S3.S3ListObjectsPage> ListObjectsV2Async(string bucket, string? prefix, string? delimiter, int? maxKeys, string? continuationToken, string? startAfter, System.Collections.Generic.IDictionary<string, object?> userContext, System.Threading.CancellationToken cancellationToken = default) { }
+    }
+    public sealed class S3Middleware
+    {
+        public S3Middleware(Microsoft.AspNetCore.Http.RequestDelegate next, BifrostQL.Server.S3.S3Options options, BifrostQL.Server.S3.S3SigV4Verifier verifier, BifrostQL.Server.S3.S3Listing listing, BifrostQL.Core.Storage.FileObjectSeam seam, Microsoft.Extensions.Logging.ILogger<BifrostQL.Server.S3.S3Middleware> logger) { }
+        public System.Threading.Tasks.Task InvokeAsync(Microsoft.AspNetCore.Http.HttpContext context) { }
+    }
+    public sealed class S3ObjectInfo : System.IEquatable<BifrostQL.Server.S3.S3ObjectInfo>
+    {
+        public S3ObjectInfo(string Key, System.DateTime LastModified, string? ETag, long Size) { }
+        public string? ETag { get; init; }
+        public string Key { get; init; }
+        public System.DateTime LastModified { get; init; }
+        public long Size { get; init; }
+    }
+    public sealed class S3Options
+    {
+        public S3Options() { }
+        public string? ContinuationTokenSecret { get; set; }
+        public System.TimeSpan ContinuationTokenTtl { get; set; }
+        public int DefaultMaxKeys { get; set; }
+        public bool EnableWrites { get; set; }
+        public bool Enabled { get; set; }
+        public string? Endpoint { get; set; }
+        public long MaxBodyBytes { get; set; }
+        public System.TimeSpan MaxClockSkew { get; set; }
+        public int MaxHeaderBytes { get; set; }
+        public int MaxInMemoryListKeys { get; set; }
+        public int MaxKeysLimit { get; set; }
+        public int MaxMetadataBytes { get; set; }
+        public System.TimeSpan MaxPresignedExpiry { get; set; }
+        public int MaxUrlLength { get; set; }
+        public string PathPrefix { get; set; }
+        public string Region { get; set; }
+    }
+    public sealed class S3ProtocolException : System.Exception
+    {
+        public S3ProtocolException(string code, int httpStatus, string message) { }
+        public string Code { get; }
+        public int HttpStatus { get; }
+        public static BifrostQL.Server.S3.S3ProtocolException AccessDenied(string message = "Access Denied.") { }
+        public static BifrostQL.Server.S3.S3ProtocolException AuthorizationHeaderMalformed(string message = "The authorization header is malformed.") { }
+        public static BifrostQL.Server.S3.S3ProtocolException AuthorizationQueryParametersError(string message = "Error parsing the presigned query parameters.") { }
+        public static BifrostQL.Server.S3.S3ProtocolException Conflict() { }
+        public static BifrostQL.Server.S3.S3ProtocolException ContentSha256Mismatch() { }
+        public static BifrostQL.Server.S3.S3ProtocolException EntityTooLarge() { }
+        public static BifrostQL.Server.S3.S3ProtocolException IncompleteBody() { }
+        public static BifrostQL.Server.S3.S3ProtocolException InternalError() { }
+        public static BifrostQL.Server.S3.S3ProtocolException InvalidArgument(string message) { }
+        public static BifrostQL.Server.S3.S3ProtocolException InvalidRequest(string message) { }
+        public static BifrostQL.Server.S3.S3ProtocolException MissingContentLength() { }
+        public static BifrostQL.Server.S3.S3ProtocolException NoSuchBucket() { }
+        public static BifrostQL.Server.S3.S3ProtocolException NoSuchKey() { }
+        public static BifrostQL.Server.S3.S3ProtocolException NotImplemented(string message = "A header or operation you provided is not implemented.") { }
+        public static BifrostQL.Server.S3.S3ProtocolException PreconditionFailed() { }
+        public static BifrostQL.Server.S3.S3ProtocolException RequestExpired() { }
+        public static BifrostQL.Server.S3.S3ProtocolException RequestTimeTooSkewed() { }
+        public static BifrostQL.Server.S3.S3ProtocolException SignatureDoesNotMatch() { }
+    }
+    public static class S3SigV4
+    {
+        public const string Algorithm = "AWS4-HMAC-SHA256";
+        public const string Service = "s3";
+        public const string Terminator = "aws4_request";
+        public const string UnsignedPayload = "UNSIGNED-PAYLOAD";
+        public static string BuildCanonicalRequest(string method, string canonicalUri, string canonicalQueryString, [System.Runtime.CompilerServices.TupleElementNames(new string[] {
+                "Name",
+                "Value"})] System.Collections.Generic.IReadOnlyList<System.ValueTuple<string, string>> sortedLowerHeaders, string signedHeaders, string hashedPayload) { }
+        public static string CanonicalQueryString(System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string, string>> parameters) { }
+        public static string CanonicalUri(string path) { }
+        public static string ComputeSignatureHex(byte[] signingKey, string stringToSign) { }
+        public static string CredentialScope(string dateStamp, string region) { }
+        public static byte[] DeriveSigningKey(string secretAccessKey, string dateStamp, string region) { }
+        public static string HashSha256Hex(byte[] payload) { }
+        public static string HashSha256Hex(string payload) { }
+        public static string StringToSign(string amzDate, string credentialScope, string canonicalRequest) { }
+        public static string UriEncode(string value, bool preserveSlash) { }
+    }
+    public sealed class S3SigV4Verifier
+    {
+        public S3SigV4Verifier(BifrostQL.Server.S3.IS3AccessKeyStore store, BifrostQL.Server.IBifrostAuthContextFactory authFactory, BifrostQL.Server.S3.S3Options options, System.TimeProvider? clock = null, Microsoft.Extensions.Logging.ILogger? logger = null) { }
+        public System.Threading.Tasks.Task<System.Collections.Generic.IDictionary<string, object?>> VerifyAsync(Microsoft.AspNetCore.Http.HttpRequest request, System.Threading.CancellationToken ct) { }
+    }
+    public static class S3XmlError
+    {
+        public static string NewRequestId() { }
+        public static string Write(string code, string message, string requestId) { }
+    }
+}
+namespace BifrostQL.Server.SchemaReload
+{
+    public sealed class BifrostSchemaReloadEndpointOptions
+    {
+        public BifrostSchemaReloadEndpointOptions() { }
+        public string? GraphQlEndpoint { get; set; }
+        public string Path { get; set; }
+    }
+    public static class BifrostSchemaReloadExtensions
+    {
+        public static Microsoft.AspNetCore.Builder.IApplicationBuilder UseBifrostSchemaReload(this Microsoft.AspNetCore.Builder.IApplicationBuilder app, System.Action<BifrostQL.Server.SchemaReload.BifrostSchemaReloadEndpointOptions>? configure = null) { }
+    }
+    public sealed class BifrostSchemaReloadOptions
+    {
+        public BifrostSchemaReloadOptions() { }
+        public System.TimeSpan ListenerKeepAlive { get; set; }
+        public System.TimeSpan MinInterval { get; set; }
+        public System.TimeSpan ReconnectInitialDelay { get; set; }
+        public System.TimeSpan ReconnectMaxDelay { get; set; }
+    }
+    public interface IBifrostSchemaReloader
+    {
+        System.Threading.Tasks.Task<BifrostQL.Server.SchemaReload.SchemaReloadResult> ReloadAsync(string? endpoint = null, System.Threading.CancellationToken cancellationToken = default);
+    }
+    public sealed class SchemaReloadResult : System.IEquatable<BifrostQL.Server.SchemaReload.SchemaReloadResult>
+    {
+        public SchemaReloadResult() { }
+        public bool Changed { get; init; }
+        public required string Endpoint { get; init; }
+        public string? Error { get; init; }
+        public string? SchemaHash { get; init; }
+        public required bool Succeeded { get; init; }
+        public bool Superseded { get; init; }
+    }
+}

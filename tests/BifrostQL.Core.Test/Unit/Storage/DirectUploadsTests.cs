@@ -67,7 +67,8 @@ public sealed class DirectUploadsTests
             null!, provider, bucket, new UploadRecord("hash", new UploadOwner("", "ann"), "dbo.docs", "file", "staged/x", 3, "text/html", null, false),
             new StoredObject(3, "tag"), new FileMetadata { FileKey = "docs/x" }, "dbo.docs.file", TimeProvider.System, TimeSpan.FromMilliseconds(50));
 
-        var act = () => upload.WriteAsync<int>(_ => throw new InvalidOperationException("nothing may be written"), CancellationToken.None);
+        var act = () => upload.WriteAsync<int>(_ => throw new InvalidOperationException("nothing may be written"), CancellationToken.None)
+            .WaitAsync(TimeSpan.FromSeconds(30));
 
         (await act.Should().ThrowAsync<BifrostExecutionError>()).Which.ErrorCode.Should().Be(FileStorageErrors.StorageFailedCode);
         await provider.Received(1).DeleteAsync(bucket, "docs/x", CancellationToken.None);

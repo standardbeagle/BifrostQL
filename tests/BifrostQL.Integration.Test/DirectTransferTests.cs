@@ -346,6 +346,21 @@ public sealed class DirectTransferTests
     }
 
     [SkippableFact]
+    public async Task AnAddressSentToWithoutItsCondition_ReplacesNothing()
+    {
+        await using var host = await Host.StartAsync(S3);
+        var target = await host.SendAsync(Ann, Pdf);
+        target.Headers.Should().ContainKey("If-None-Match");
+        var bare = target with { Headers = new Dictionary<string, string> { ["Content-Type"] = target.Headers["Content-Type"] } };
+
+        var second = await host.PutAsync(bare, Pdf.Reverse().ToArray());
+
+        second.IsSuccessStatusCode.Should().BeFalse("the signature covers the condition, so leaving it out breaks the signature");
+        Ok(await host.PostAsync(InsertQuery, Ann, Row(target.Token)));
+        (await host.Bucket.FilesAsync()).Should().ContainSingle().Which.Value.Should().Equal(Pdf);
+    }
+
+    [SkippableFact]
     public async Task AReplaceThePolicyRefuses_CopiesNothing()
     {
         var store = new HeldProvider(afterMeasuring: true);

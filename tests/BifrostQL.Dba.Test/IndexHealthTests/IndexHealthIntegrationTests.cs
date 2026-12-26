@@ -19,7 +19,7 @@ namespace BifrostQL.Dba.Test.IndexHealthTests;
 /// can; a maintenance preview applies; and a login that cannot write is refused at preview and at
 /// apply.
 /// </summary>
-public sealed class IndexHealthIntegrationTests
+public sealed class IndexHealthIntegrationTests(StandardDbaTestDbs databases) : IClassFixture<StandardDbaTestDbs>
 {
     private static readonly IReadOnlySet<string> All = new HashSet<string>(DbaIndexHealthRequest.Parts);
 
@@ -36,8 +36,7 @@ public sealed class IndexHealthIntegrationTests
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task The_seeded_duplicate_prefix_and_overlap_indexes_are_each_reported_by_name(BifrostDbProvider engine)
     {
-        SkipUnlessConfigured(engine);
-        await using var db = await DbaTestDb.CreateAsync(engine, "dba-index-overlap");
+        var db = await databases.GetAsync(engine);
         var session = await db.SessionAsync();
 
         var health = await AnalyzeAsync(session, DbaScanMode.Quick);
@@ -143,8 +142,7 @@ public sealed class IndexHealthIntegrationTests
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Each_engine_reports_size_and_what_it_can_measure_of_fragmentation_and_density(BifrostDbProvider engine)
     {
-        SkipUnlessConfigured(engine);
-        await using var db = await DbaTestDb.CreateAsync(engine, "dba-index-physical");
+        var db = await databases.GetAsync(engine);
         var session = await db.SessionAsync();
 
         switch (engine)
@@ -285,8 +283,7 @@ public sealed class IndexHealthIntegrationTests
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task A_maintenance_action_from_another_engine_is_explained_not_rendered(BifrostDbProvider engine)
     {
-        SkipUnlessConfigured(engine);
-        await using var db = await DbaTestDb.CreateAsync(engine, "dba-maintenance-foreign");
+        var db = await databases.GetAsync(engine);
         var session = await db.SessionAsync();
         var health = await AnalyzeAsync(session, DbaScanMode.Quick);
         var target = Row(health.Physical, "ix_orders_customer").Ref!;
@@ -305,8 +302,7 @@ public sealed class IndexHealthIntegrationTests
     [InlineData(BifrostDbProvider.PostgreSql)]
     public async Task A_login_that_cannot_write_gets_can_apply_false_and_apply_is_refused(BifrostDbProvider engine)
     {
-        SkipUnlessConfigured(engine);
-        await using var db = await DbaTestDb.CreateAsync(engine, "dba-maintenance-lowpriv");
+        var db = await databases.GetAsync(engine);
         var owner = await db.SessionAsync();
         var target = Row((await AnalyzeAsync(owner, DbaScanMode.Quick)).Physical, "ix_orders_customer").Ref!;
         var action = engine switch { BifrostDbProvider.SqlServer => "rebuild", _ => "reindex" };

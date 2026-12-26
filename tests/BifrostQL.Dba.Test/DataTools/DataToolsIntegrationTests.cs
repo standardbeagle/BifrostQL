@@ -13,22 +13,34 @@ namespace BifrostQL.Dba.Test.DataTools;
 /// (spec "G tests"): column search across 300 tables, the inferred-link orphan, the duplicated
 /// email, exact null counts, and the raw-vs-API diff of a soft-deleting table.
 /// </summary>
-public sealed class DataToolsIntegrationTests
+public sealed class DataToolsIntegrationTests : IClassFixture<DataToolsIntegrationTests.Databases>
 {
-    private static async Task<DbaTestDb> SeededAsync(BifrostDbProvider engine, string purpose)
+    public sealed record Fixture(DbaTestDb Db, IDbModel Model);
+
+    /// <summary>
+    /// The tools only read, so each engine's database is seeded once. A test that needs one more
+    /// table adds it under a name of its own and reads the model again.
+    /// </summary>
+    public sealed class Databases : SharedDbaTestDbs<Fixture>
     {
-        Skip.IfNot(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? null : DbaTestDb.NotConfiguredReason(engine));
-        var db = await DbaTestDb.CreateAsync(engine, purpose);
-        await DataToolsSeed.SeedAsync(db);
-        return db;
+        protected override string Purpose => "datatools";
+
+        protected override async Task<Fixture> SeedAsync(DbaTestDb db)
+        {
+            await DataToolsSeed.SeedAsync(db);
+            return new Fixture(db, await DataToolsSeed.ModelAsync(db));
+        }
     }
+
+    private readonly Databases _databases;
+
+    public DataToolsIntegrationTests(Databases databases) => _databases = databases;
 
     [SkippableTheory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Column_search_finds_email_across_300_tables_and_honours_the_family_filter_and_the_window(BifrostDbProvider engine)
     {
-        await using var db = await SeededAsync(engine, "dt-colsearch");
-        var model = await DataToolsSeed.ModelAsync(db);
+        var (db, model) = await _databases.GetAsync(engine);
         var session = await db.SessionAsync();
         var search = session.Provider.ColumnSearch;
 
@@ -87,8 +99,7 @@ public sealed class DataToolsIntegrationTests
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Orphans_reports_the_inferred_link_value_17_and_skips_enforced_constraints(BifrostDbProvider engine)
     {
-        await using var db = await SeededAsync(engine, "dt-orphans");
-        var model = await DataToolsSeed.ModelAsync(db);
+        var (db, model) = await _databases.GetAsync(engine);
         var session = await db.SessionAsync();
         var request = new DbaFindOrphansRequest(DataToolsSeed.Schema(db), null, "both", false, 50);
 
@@ -114,8 +125,7 @@ public sealed class DataToolsIntegrationTests
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Duplicates_reports_the_email_group_with_its_two_keys(BifrostDbProvider engine)
     {
-        await using var db = await SeededAsync(engine, "dt-dupes");
-        var model = await DataToolsSeed.ModelAsync(db);
+        var (db, model) = await _databases.GetAsync(engine);
         var session = await db.SessionAsync();
         var table = DataToolsBridgeHandlers.ResolveTable(model, DataToolsSeed.Schema(db), "contacts", "test");
         var email = DataToolsBridgeHandlers.ResolveColumns(table, ["email"], "test");
@@ -147,7 +157,7 @@ public sealed class DataToolsIntegrationTests
     public async Task Duplicates_on_a_type_the_engine_cannot_group_says_so_in_words(BifrostDbProvider engine, string type)
     {
         // H-07: SQL Server answered "The XML data type cannot be compared or sorted…" raw.
-        await using var db = await SeededAsync(engine, "dt-dupes-xml");
+        var (db, _) = await _databases.GetAsync(engine);
         await db.ExecuteAsync($"CREATE TABLE docs (id int NOT NULL PRIMARY KEY, doc {type} NULL, title varchar(20) NULL)");
         await db.ExecuteAsync("INSERT INTO docs (id, doc, title) VALUES (1, NULL, 'a'), (2, NULL, 'a')");
         var model = await DataToolsSeed.ModelAsync(db);
@@ -174,7 +184,7 @@ public sealed class DataToolsIntegrationTests
     public async Task Profile_of_values_near_the_float_range_keeps_the_range_and_drops_only_the_mean(BifrostDbProvider engine, string type)
     {
         // H-20: AVG(x * x) over 1e300 overflows; the column got "cannot be compared or grouped".
-        await using var db = await SeededAsync(engine, "dt-profile-huge");
+        var (db, _) = await _databases.GetAsync(engine);
         await db.ExecuteAsync($"CREATE TABLE huge (id int NOT NULL PRIMARY KEY, v {type} NULL)");
         await db.ExecuteAsync("INSERT INTO huge (id, v) VALUES (1, 1e300), (2, 2e300), (3, -1e300), (4, 5)");
         var model = await DataToolsSeed.ModelAsync(db);
@@ -199,7 +209,7 @@ public sealed class DataToolsIntegrationTests
     public async Task Profile_of_a_number_wider_than_decimal_keeps_its_exact_range(BifrostDbProvider engine, string type)
     {
         // GetValue (and ExecuteScalar) threw for 2 * 10^37: no System.Decimal holds 38 digits.
-        await using var db = await SeededAsync(engine, "dt-profile-wide");
+        var (db, _) = await _databases.GetAsync(engine);
         await db.ExecuteAsync($"CREATE TABLE wide (id int NOT NULL PRIMARY KEY, v {type} NULL)");
         await db.ExecuteAsync("INSERT INTO wide (id, v) VALUES (1, 10000000000000000000000000000000000000), " +
                               "(2, 20000000000000000000000000000000000000), (3, 5)");
@@ -222,8 +232,7 @@ public sealed class DataToolsIntegrationTests
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Profile_gives_exact_null_counts_and_per_family_statistics(BifrostDbProvider engine)
     {
-        await using var db = await SeededAsync(engine, "dt-profile");
-        var model = await DataToolsSeed.ModelAsync(db);
+        var (db, model) = await _databases.GetAsync(engine);
         var session = await db.SessionAsync();
 
         var contacts = DataToolsBridgeHandlers.ResolveTable(model, DataToolsSeed.Schema(db), "contacts", "test");
@@ -260,7 +269,7 @@ public sealed class DataToolsIntegrationTests
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task View_diff_marks_the_deleted_row_and_the_hidden_column_and_its_sql_differs_by_the_soft_delete_predicate(BifrostDbProvider engine)
     {
-        await using var db = await SeededAsync(engine, "dt-viewdiff");
+        var (db, _) = await _databases.GetAsync(engine);
         await using var host = DataToolsSeed.Host(db);
         var model = await DataToolsSeed.HostModelAsync(host);
         var session = await db.SessionAsync();
@@ -291,7 +300,7 @@ public sealed class DataToolsIntegrationTests
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task View_diff_of_a_tenant_table_without_a_tenant_reports_the_rule_not_an_error(BifrostDbProvider engine)
     {
-        await using var db = await SeededAsync(engine, "dt-tenant");
+        var (db, _) = await _databases.GetAsync(engine);
         await using var host = DataToolsSeed.Host(db);
         var model = await DataToolsSeed.HostModelAsync(host);
         var session = await db.SessionAsync();

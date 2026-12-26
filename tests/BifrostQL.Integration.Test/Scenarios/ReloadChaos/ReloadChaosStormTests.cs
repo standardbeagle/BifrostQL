@@ -146,6 +146,8 @@ public sealed class ReloadChaosStormTests
                     }
                     catch (Exception ex) when (stopMidStorm && stop.IsCancellationRequested || stopMidStorm && IsTransport(ex))
                     {
+                        // Unanswered, the server's close waits out its 5 s handshake timeout.
+                        await AnswerCloseQuietlyAsync(session);
                         return;
                     }
                     var (_, to) = timeline.Window();
@@ -306,6 +308,17 @@ public sealed class ReloadChaosStormTests
                or Npgsql.NpgsqlException or global::Grpc.Core.RpcException or ObjectDisposedException
                or InvalidOperationException or TimeoutException
            || ex.InnerException is { } inner && IsTransport(inner);
+
+    private static async Task AnswerCloseQuietlyAsync(PlayerSession session)
+    {
+        try
+        {
+            await session.Binary.AnswerCloseAsync();
+        }
+        catch (Exception ex) when (IsTransport(ex))
+        {
+        }
+    }
 
     private static async Task DisposeQuietlyAsync(PlayerSession session)
     {

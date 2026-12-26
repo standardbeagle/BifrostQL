@@ -91,6 +91,30 @@ public sealed class DbaTestDb : IAsyncDisposable
         await cmd.ExecuteNonQueryAsync();
     }
 
+    /// <summary>
+    /// Runs a seed over one connection. SQLite commits it once: by itself each statement opens the
+    /// file, writes a journal and waits for the disk.
+    /// </summary>
+    public async Task ExecuteAllAsync(IEnumerable<string> statements)
+    {
+        await using var conn = CreateConnection();
+        await conn.OpenAsync();
+        async Task RunAsync(string sql)
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = sql;
+            cmd.CommandTimeout = 300;
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        if (Engine == BifrostDbProvider.Sqlite)
+            await RunAsync("BEGIN");
+        foreach (var sql in statements)
+            await RunAsync(sql);
+        if (Engine == BifrostDbProvider.Sqlite)
+            await RunAsync("COMMIT");
+    }
+
     public async Task<object?> ScalarAsync(string sql)
     {
         await using var conn = CreateConnection();
@@ -100,11 +124,7 @@ public sealed class DbaTestDb : IAsyncDisposable
         return await cmd.ExecuteScalarAsync();
     }
 
-    private async Task SeedAsync()
-    {
-        foreach (var statement in SeedSql(Engine))
-            await ExecuteAsync(statement);
-    }
+    private Task SeedAsync() => ExecuteAllAsync(SeedSql(Engine));
 
     public async ValueTask DisposeAsync()
     {

@@ -343,6 +343,25 @@ public sealed class LinkReadHttpTests : IAsyncLifetime
         (await JsonAsync(reply)).GetProperty("data").GetProperty("_fileDownload").ValueKind.Should().Be(JsonValueKind.Null);
     }
 
+    [Theory]
+    [InlineData("main.invoice_link_files.attachment { read-requires: files.view }")]
+    [InlineData("main.invoice_link_files { policy-actions: read; policy-read-deny: attachment; deny-mode: null }")]
+    public async Task Anonymous_DownloadsNothing_FromAFileColumnTheReadPolicyMasks(string rule)
+    {
+        await using var app = await StartAsync(_dbPath, _bucketDir, _spaDir, _logs, linkOptions: null, new[] { rule });
+        var client = app.GetTestClient();
+
+        using var read = await PostAsync(
+            $$"""{ invoice_link_files(filter: { token: { _eq: "{{Token}}" } }) { data { id attachment } } }""", client: client);
+        using var file = await PostAsync(FileDownload($"""link: "{Token}", id: "11" """), client: client);
+
+        var rows = Rows(await JsonAsync(read), "invoice_link_files").ToList();
+        rows.Should().HaveCount(2, "the link still reads its rows");
+        rows.Should().OnlyContain(r => r.GetProperty("attachment").ValueKind == JsonValueKind.Null);
+        file.StatusCode.Should().Be(HttpStatusCode.OK, await file.Content.ReadAsStringAsync());
+        (await JsonAsync(file)).GetProperty("data").GetProperty("_fileDownload").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
     public static IEnumerable<object[]> RefusedDownloads() => new[]
     {
         new object[] { "a token naming two files and no id", FileDownload($"""link: "{Token}" """) },

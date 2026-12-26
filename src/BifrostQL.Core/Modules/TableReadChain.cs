@@ -168,7 +168,10 @@ public sealed class TableReadChain
 
     /// <summary>
     /// Throws when any of <paramref name="columnDbNames"/> may not be READ. Reject
-    /// semantics, matching the ordinary query path.
+    /// semantics, matching the ordinary query path. This is the REFUSE half only: a masked
+    /// column (<c>read-requires</c>, <c>deny-mode: null</c>) passes, and its value becomes null
+    /// in <see cref="ProjectValue"/> / <see cref="ReadRowsAsync"/>. A surface that reads the
+    /// value with its own SQL must project it there.
     /// </summary>
     public void AssertReadable(IEnumerable<string> columnDbNames)
     {

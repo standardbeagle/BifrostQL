@@ -79,14 +79,15 @@ namespace BifrostQL.Core.Resolvers
             // (tenant isolation, soft-delete, row-scope policy) so a caller
             // cannot download another tenant's or a soft-deleted row's file by
             // guessing/supplying its primary key.
-            var additionalFilter = await GetRowScopeFilterAsync(context, table, column, model);
+            var chain = await GetReadChainAsync(context, table, column, model);
 
-            // Get file metadata from database
-            var metadataJson = await GetFileMetadataFromDatabase(
-                bifrost.ConnFactory, model.TypeMapper, table, column, recordId, additionalFilter);
+            // Get file metadata from database. The chain projects the stored value, so a column
+            // masked for this caller answers exactly as an empty one does.
+            var metadataJson = chain.ProjectValue(column.DbName, await GetFileMetadataFromDatabase(
+                bifrost.ConnFactory, model.TypeMapper, table, column, recordId, chain.RowFilter))?.ToString();
             if (string.IsNullOrWhiteSpace(metadataJson))
             {
-                return null; // No file stored for this record, or filtered out (not our tenant / soft-deleted)
+                return null; // No file stored for this record, filtered out (not our tenant / soft-deleted), or masked
             }
 
             var fileMetadata = FileMetadata.FromJson(metadataJson);
@@ -212,7 +213,7 @@ namespace BifrostQL.Core.Resolvers
                     "The link names more than one row of this object; pass the row's id as well.")
                 { ErrorCode = BifrostExecutionError.AccessDeniedCode };
 
-            var metadataJson = found[0].File?.ToString();
+            var metadataJson = chain.ProjectValue(fileColumn.DbName, found[0].File)?.ToString();
             if (string.IsNullOrWhiteSpace(metadataJson))
                 return null;
             var fileMetadata = FileMetadata.FromJson(metadataJson)
@@ -241,7 +242,8 @@ namespace BifrostQL.Core.Resolvers
         /// Applies the shared read chain for this table: the combined
         /// tenant/soft-delete/row-scope-policy filter, the column read guard for the
         /// file column being returned, and the column FILTER guard for the key columns
-        /// this resolver puts in its own WHERE clause.
+        /// this resolver puts in its own WHERE clause. The stored value then goes through
+        /// <see cref="TableReadChain.ProjectValue"/>: the read guard passes a masked column.
         ///
         /// The key-column assertion is why this goes through <see cref="TableReadChain"/>
         /// rather than calling the guards here: this was the fourth independent copy of
@@ -250,7 +252,7 @@ namespace BifrostQL.Core.Resolvers
         /// columns it filters by. Guard decisions belong to the guards, in one place
         /// (protocol-adapter-security invariant 4 / invariant 10's single funnel).
         /// </summary>
-        private static async ValueTask<TableFilter?> GetRowScopeFilterAsync(
+        private static async ValueTask<TableReadChain> GetReadChainAsync(
             IBifrostFieldContext context, IDbTable table, ColumnDto column, IDbModel model)
         {
             var chain = await TableReadChain.ForAsync(
@@ -260,7 +262,7 @@ namespace BifrostQL.Core.Resolvers
             chain.AssertReadable(new[] { column.DbName });
             chain.AssertPredicateColumns(table.KeyColumns.Select(k => k.DbName));
 
-            return chain.RowFilter;
+            return chain;
         }
 
         private static async Task<string?> GetFileMetadataFromDatabase(
@@ -303,7 +305,7 @@ namespace BifrostQL.Core.Resolvers
                 DbParameterBinder.AddExtraParameters(cmd, filterParams);
 
                 var result = await cmd.ExecuteScalarAsync();
-                return result?.ToString();
+                return result is null or DBNull ? null : result.ToString();
             }
             catch (BifrostExecutionError)
             {

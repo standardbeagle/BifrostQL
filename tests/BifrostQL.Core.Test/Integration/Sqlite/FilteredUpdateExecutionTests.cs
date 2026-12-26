@@ -333,6 +333,49 @@ public sealed class FilteredUpdateExecutionTests : IAsyncLifetime
         (await CountAsync("status = 'paid'")).Should().Be(0);
     }
 
+    [Theory]
+    [InlineData(MetadataKeys.Policy.ReadRequires)]
+    [InlineData(MetadataKeys.Policy.ReadDeny)]
+    public async Task UpdateWhere_MaskedFilterColumn_IsRefused_LikeAFilterOnAnOrdinaryQuery(string gate)
+    {
+        var model = await LoadModelAsync(table =>
+        {
+            if (gate == MetadataKeys.Policy.ReadRequires)
+            {
+                table.ColumnLookup["total"].Metadata[MetadataKeys.Policy.ReadRequires] = "totals.view";
+                return;
+            }
+            table.Metadata[MetadataKeys.Policy.Actions] = "read,update";
+            table.Metadata[MetadataKeys.Policy.ReadDeny] = "total";
+            table.Metadata[MetadataKeys.Policy.ReadDenyRoles] = "member";
+            table.Metadata[MetadataKeys.Policy.DenyMode] = "null";
+        });
+        var services = new ServiceCollection()
+            .AddSingleton<IFilterTransformers>(new FilterTransformersWrap
+            {
+                Transformers = new IFilterTransformer[] { new PolicyFilterTransformer() },
+            })
+            .BuildServiceProvider();
+        Task<int> UpdateAsync(string role)
+        {
+            var ctx = PipelineContext(model, new SqliteDbConnFactory(ConnString), services);
+            ctx.UserContext["user_id"] = "u1";
+            ctx.UserContext["roles"] = new[] { role };
+            return FilteredUpdatePipeline.UpdateByFilterAsync(
+                model.GetTableFromDbName("orders"),
+                new Dictionary<string, object?> { ["status"] = "paid" },
+                new Dictionary<string, object?> { ["total"] = new Dictionary<string, object?> { ["_gt"] = 15.0 } },
+                ctx);
+        }
+
+        var masked = () => UpdateAsync("member");
+
+        (await masked.Should().ThrowAsync<BifrostExecutionError>())
+            .Which.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
+        (await CountAsync("status = 'paid'")).Should().Be(0);
+        (await UpdateAsync("totals.view")).Should().Be(3, "a caller who may read the column filters on it");
+    }
+
     // ---- fixtures ----
 
     private static MutationPipelineContext PipelineContext(

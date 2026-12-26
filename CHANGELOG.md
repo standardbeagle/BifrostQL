@@ -68,6 +68,9 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **Fixed: column rules apply to file downloads and filtered updates.** `_fileDownload` answers
+  null for a file column that the read policy masks for the caller, as an ordinary query does, and
+  `updateWhere` checks its `where` columns as an ordinary query's filter does.
 - **Fixed: a write failed when its pooled connection was already dead.** After a database restart, a
   failover or a killed session, the pool still holds the ended connections, and the next write that drew one answered
   `DATABASE_ERROR` although nothing had reached the database. BifrostQL now makes sure the server answers before it

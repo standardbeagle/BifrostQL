@@ -35,9 +35,12 @@ namespace BifrostQL.Server.Test
                 $":root {{ storage: `bucket:{_bucket};provider:local`; file-upload-store: main.uploads }}",
                 "main.uploads { visibility: hidden }",
                 "main.docs.file { file: `type:document;upload:direct` }",
+                "main.drafts { visibility: hidden }",
+                "main.drafts.file { file: `type:document` }",
             }, new[]
             {
                 "CREATE TABLE docs (id INTEGER PRIMARY KEY, file TEXT, title TEXT)",
+                "CREATE TABLE drafts (id INTEGER PRIMARY KEY, file TEXT)",
                 """
                 CREATE TABLE uploads (
                     token_hash TEXT PRIMARY KEY, tenant TEXT NOT NULL, caller TEXT NOT NULL, table_name TEXT NOT NULL,
@@ -264,7 +267,7 @@ namespace BifrostQL.Server.Test
 
         [Theory]
         [InlineData("main.docs", "title")]
-        [InlineData("main.uploads", "file_key")]
+        [InlineData("main.drafts", "file")] // hidden
         [InlineData("main.gone", "file")]
         public async Task A_sealed_address_serves_only_a_file_column_of_a_visible_table(string table, string column)
         {

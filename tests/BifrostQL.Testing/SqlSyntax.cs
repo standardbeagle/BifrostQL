@@ -1,6 +1,6 @@
-using FluentAssertions;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using SqlParser.Dialects;
+using Xunit;
 
 namespace BifrostQL.Testing;
 
@@ -27,7 +27,7 @@ public static class SqlSyntax
         {
             using var reader = new StringReader(sql);
             new TSql160Parser(initialQuotedIdentifiers: true).Parse(reader, out var errors);
-            errors.Should().BeEmpty(
+            Assert.True(errors.Count == 0,
                 $"generated T-SQL must be valid{ctx}. " +
                 $"Errors: {string.Join("; ", errors.Select(e => $"L{e.Line}:{e.Column} {e.Message}"))}\nSQL: {sql}");
             return;

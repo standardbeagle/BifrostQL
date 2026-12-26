@@ -23,6 +23,28 @@ their fixes are in the full changelog.
 
 ## Unreleased
 
+## 0.4.58 — 2026-12-26 (batches keep every write)
+
+Tag `v0.4.58` · NuGet pending.
+
+**If you send batches, take this version.** When two rows of one batch had keys that looked alike to BifrostQL, one of
+the writes was lost and the batch still reported success; two updates could also put the first row's values on the
+second row. The entries below say which keys can look alike. Whole-number, uuid and single-column text keys can't.
+
+- **Fixed: a batch could leave out a write.** Two updates or deletes in one batch were taken for the same row, and
+  only one of them ran (or `batch-duplicate-policy: reject` refused the batch), when their keys were composite text
+  keys holding `|` and `=` in a certain way, or typed values (host API, RESP) that differed only in the fraction of a
+  second or the kind of a date-time, in the seconds of a `TimeOnly`, or in the content of an array. Two such updates
+  were merged, so the second row also got the columns that only the first update set. Deletes by a null and by an
+  empty text were mixed up the same way. In every version since v0.4.14 (NuGet `0.4.581`).
+- **Changed: fewer batch actions on typed keys are merged.** Two actions on one date-time or `byte[]` key are merged
+  only when no action on another such key stands between them; otherwise, and always for keys of other array types, they
+  run in order. An update that repeats a concurrency token the batch has already used then ends in `CONFLICT`.
+- **Fixed: plain Node can import `@bifrostql/types`.** Without a bundler, `import` and `require` failed with
+  `ERR_UNSUPPORTED_DIR_IMPORT`. Apps built with a bundler were not affected.
+- **`bifrost --help` and `-h` print the usage and exit 0**, also behind a command. They were taken for a file name and
+  ended with an error. `bifrost serve` now names an option it doesn't know as an option, not as a file or a database.
+
 ## 0.4.57 — 2026-12-25 (large batches share statements)
 
 Tag `v0.4.57` · NuGet `0.4.1142`.

@@ -1,12 +1,9 @@
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
-using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 
 namespace BifrostQL.Server.Auth
 {
@@ -117,32 +114,18 @@ namespace BifrostQL.Server.Auth
                 return;
             }
 
-            // A provider without an end-session endpoint (Google publishes none) cannot be signed out
-            // of; the cookie is already gone, so answer as the cookie-only sign-out does and say why.
-            var oidc = context.RequestServices.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>().Get(OidcScheme);
-            var configuration = oidc.ConfigurationManager is null
-                ? oidc.Configuration
-                : await oidc.ConfigurationManager.GetConfigurationAsync(context.RequestAborted).ConfigureAwait(false);
-            if (string.IsNullOrEmpty(configuration?.EndSessionEndpoint))
+            // SignOutOfProvider stops the start when there is no provider login, and the login does
+            // when its package is missing, so the package is here.
+            var location = await context.RequestServices.GetRequiredService<ISignInPackage>()
+                .ProviderSignOutUrlAsync(context, OidcScheme).ConfigureAwait(false);
+            if (location is null)
             {
-                context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(typeof(OidcSignOutEndpoint))
-                    .LogWarning("JwtSettings:SignOutOfProvider is true, but the OpenID provider publishes no " +
-                        "end_session_endpoint; only the BifrostQL cookie was signed out.");
                 context.Response.StatusCode = StatusCodes.Status204NoContent;
                 return;
             }
 
-            // The handler answers with a redirect to the end-session endpoint. A fetch cannot follow a
-            // cross-origin redirect, and the JSON requirement above rules out a plain form, so the URL
-            // is handed back for the page to navigate to.
-            await context.SignOutAsync(OidcScheme, new AuthenticationProperties { RedirectUri = "/" }).ConfigureAwait(false);
-            var location = context.Response.Headers.Location.ToString();
-            if (string.IsNullOrEmpty(location))
-            {
-                context.Response.StatusCode = StatusCodes.Status204NoContent;
-                return;
-            }
-            context.Response.Headers.Remove("Location");
+            // A fetch cannot follow a cross-origin redirect, and the JSON requirement above rules out
+            // a plain form, so the URL is handed back for the page to navigate to.
             context.Response.StatusCode = StatusCodes.Status200OK;
             await context.Response.WriteAsJsonAsync(new { redirect = location }, context.RequestAborted).ConfigureAwait(false);
         }

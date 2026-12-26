@@ -47,6 +47,7 @@
 	<ProjectReference Include="..\..\src\data\BifrostQL.SqlServer\BifrostQL.SqlServer.csproj" />
 	<ProjectReference Include="..\..\src\BifrostQL.Aws\BifrostQL.Aws.csproj" />
 	<ProjectReference Include="..\..\src\BifrostQL.Nats\BifrostQL.Nats.csproj" />
+	<ProjectReference Include="..\..\src\BifrostQL.Oidc\BifrostQL.Oidc.csproj" />
 	<ProjectReference Include="..\..\src\BifrostQL.Anthropic\BifrostQL.Anthropic.csproj" />
 	</ItemGroup>
 

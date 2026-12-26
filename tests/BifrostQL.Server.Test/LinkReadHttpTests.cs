@@ -503,6 +503,7 @@ public sealed class LinkReadHttpTests : IAsyncLifetime
             builder.Services.AddSingleton(linkOptions);
         builder.Services.AddBifrostQL(o => o
             .BindConfiguration(config.GetSection("Bifrost"))
+            .AddOidc()
             .BindJwtSettings(config.GetSection("JwtSettings"))
             .BindConnectionString($"Data Source={dbPath}")
             .BindProvider("sqlite"));

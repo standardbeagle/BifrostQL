@@ -5,7 +5,6 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Configuration;
 using GraphQL;
 using Microsoft.AspNetCore.Authentication.Cookies;
-using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.AspNetCore.Authentication;
 using System.Security.Claims;
 using BifrostQL.Core.Model;
@@ -119,6 +118,12 @@ namespace BifrostQL.Server
             _bifrostConfig = section;
             return this;
         }
+
+        /// <summary>
+        /// Set by the package BifrostQL.Oidc (<c>AddOidc</c>). Without it, settings that ask for a
+        /// provider login or bearer tokens stop the start.
+        /// </summary>
+        internal Auth.ISignInPackage? SignIn { get; set; }
 
         public BifrostSetupOptions BindJwtSettings(IConfigurationSection? section)
         {
@@ -437,7 +442,7 @@ namespace BifrostQL.Server
 
             BifrostServiceRegistrar.RegisterGraphQlAndAuth(
                 services, isAuthEnabled, _jwtConfig, maxDepth, maxComplexity,
-                _bifrostConfig.GetSection("Logging"));
+                _bifrostConfig.GetSection("Logging"), SignIn);
 
             var apiTokens = Auth.ApiTokens.ApiTokenSettings.FromConfiguration(_rootConfig);
             if (apiTokens is not null)

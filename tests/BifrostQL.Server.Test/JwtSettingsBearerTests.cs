@@ -404,6 +404,7 @@ public sealed class JwtSettingsBearerTests
         var config = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         builder.Services.AddBifrostQL(o => o
             .BindConfiguration(config.GetSection("Bifrost"))
+            .AddOidc()
             .BindJwtSettings(config.GetSection("JwtSettings"))
             .BindConnectionString("Data Source=:memory:")
             .BindProvider("sqlite"));

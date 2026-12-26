@@ -99,7 +99,7 @@ namespace BifrostQL.Server.Auth
             string? tenantId = null;
             if (_mapping.TenantClaimType != null)
             {
-                var rawTenant = FindFirst(principal, WithInboundAlias(_mapping.TenantClaimType));
+                var rawTenant = FindFirst(principal, InboundClaimNames.WithLongName(_mapping.TenantClaimType));
                 tenantId = string.IsNullOrWhiteSpace(rawTenant) ? null : rawTenant;
             }
 
@@ -132,18 +132,6 @@ namespace BifrostQL.Server.Auth
         /// Lets a mapper read the raw OIDC claim type and still work when ASP.NET's inbound
         /// claim mapping has already rewritten it to a <see cref="ClaimTypes"/> URI.
         /// </summary>
-        /// <summary>
-        /// <paramref name="claimType"/>, and the type the JWT handlers' default inbound claim map
-        /// renames it to when there is one (<c>tid</c> becomes
-        /// <c>http://schemas.microsoft.com/identity/claims/tenantid</c>).
-        /// </summary>
-        private static string[] WithInboundAlias(string claimType)
-            => Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler.DefaultInboundClaimTypeMap
-                   .TryGetValue(claimType, out var mapped)
-               && !string.IsNullOrEmpty(mapped) && !string.Equals(mapped, claimType, StringComparison.Ordinal)
-                ? new[] { claimType, mapped }
-                : new[] { claimType };
-
         private static string? FindFirst(ClaimsPrincipal principal, params string[] claimTypes)
         {
             foreach (var claimType in claimTypes)

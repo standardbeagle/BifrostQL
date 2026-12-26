@@ -7,7 +7,8 @@ DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer,
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddBifrostQL(options =>
-    options.BindStandardConfig(builder.Configuration));
+    options.BindStandardConfig(builder.Configuration)
+        .AddOidc());
 
 var app = builder.Build();
 app.UseBifrostQL();

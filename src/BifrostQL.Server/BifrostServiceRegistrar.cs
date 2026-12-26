@@ -3,7 +3,6 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Configuration;
 using GraphQL;
 using Microsoft.AspNetCore.Authentication.Cookies;
-using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.AspNetCore.Authentication;
 using System.Security.Claims;
 using BifrostQL.Core.Auth;
@@ -789,7 +788,8 @@ namespace BifrostQL.Server
             IConfigurationSection? jwtConfig,
             int maxDepth,
             int? maxComplexity,
-            IConfigurationSection? loggingConfig)
+            IConfigurationSection? loggingConfig,
+            BifrostQL.Server.Auth.ISignInPackage? signIn)
         {
             // App endpoints await IPolicyGateAccessor.GetAsync for the request's gate. The gate is
             // built lazily, on the endpoint's await, because building it projects the caller (the
@@ -871,13 +871,17 @@ namespace BifrostQL.Server
 
             if (isAuthEnabled && jwtConfig is not null)
             {
+                // Before anything is registered: an app that asks for bearer tokens or a provider
+                // login without the package that validates them must not start.
+                var asksForLogin = !string.IsNullOrWhiteSpace(jwtConfig["ClientId"]);
+                if (signIn is null && (bearer is not null || asksForLogin))
+                    throw MissingPackage.Error(
+                        bearer is not null ? "'JwtSettings:Bearer' is set" : "'JwtSettings:ClientId' is set",
+                        "BifrostQL.Oidc", "options.AddOidc()");
+                if (signIn is not null)
+                    services.AddSingleton(signIn);
                 services.AddSingleton(signOut!);
                 services.AddSingleton(loginReturn!);
-                var scopes = new HashSet<string>() { "openid" };
-                foreach (var scope in (jwtConfig["Scopes"] ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                {
-                    scopes.Add(scope);
-                }
                 // Bifrost's cookie/OIDC login fills in the default schemes only where the host
                 // chose none, and does it in PostConfigure, after every host Configure. Setting
                 // DefaultAuthenticateScheme outright (as this used to) overrode a host's
@@ -899,12 +903,12 @@ namespace BifrostQL.Server
                     options.DefaultSignInScheme ??= CookieAuthenticationDefaults.AuthenticationScheme;
                 });
                 AddCookieScheme(services);
-                bearer?.Register(services);
+                bearer?.Register(services, signIn!);
                 // The OIDC login exists only when JwtSettings names a client. A bearer-only section
                 // registers no OIDC scheme: AuthenticationMiddleware validates every remote scheme's
                 // options on each request, so an OIDC scheme with no ClientId answered every
                 // request, bearer ones included, with 500. UseUiAuth answers 401 when it is absent.
-                if (string.IsNullOrWhiteSpace(jwtConfig["ClientId"]))
+                if (!asksForLogin)
                 {
                     if (signOut!.SignOutOfProvider)
                         throw new InvalidOperationException(
@@ -912,35 +916,7 @@ namespace BifrostQL.Server
                             "(JwtSettings:ClientId is empty), so there is no provider to sign out of.");
                     return;
                 }
-                services
-                    .AddAuthentication()
-                    .AddOpenIdConnect("oauth2", options =>
-                    {
-                        options.Authority = jwtConfig["Authority"];
-                        options.ClientId = jwtConfig["ClientId"];
-                        options.ClientSecret = jwtConfig["ClientSecret"];
-                        options.ResponseType = OpenIdConnectResponseType.Code;
-                        options.Scope.Clear();
-                        foreach (var scope in scopes)
-                        {
-                            options.Scope.Add(scope);
-                        }
-                        if (!string.IsNullOrWhiteSpace(jwtConfig["Callback"]))
-                            options.CallbackPath = new PathString(jwtConfig["Callback"]);
-                        if (!string.IsNullOrWhiteSpace(jwtConfig["ClaimsIssuer"]))
-                            options.ClaimsIssuer = jwtConfig["ClaimsIssuer"];
-                        options.GetClaimsFromUserInfoEndpoint = true;
-                        // Keep the id_token's `iss` on the cookie principal. ASP.NET deletes it by
-                        // default (a DeleteClaimAction), but UseUiAuth and BifrostContext pick the
-                        // claim mapper by it: without it a JwtSettings:Mapper or
-                        // AddBifrostOidcClaimMappers mapper never ran on this login, and the
-                        // principal was read through the local claim shape instead.
-                        options.ClaimActions.Remove("iss");
-                        options.TokenValidationParameters = new Microsoft.IdentityModel.Tokens.TokenValidationParameters
-                        {
-                            NameClaimType = ClaimTypes.NameIdentifier,
-                        };
-                    });
+                signIn!.AddLogin(services.AddAuthentication(), BifrostQL.Server.Auth.OidcSignOutEndpoint.OidcScheme, jwtConfig);
             }
         }
 

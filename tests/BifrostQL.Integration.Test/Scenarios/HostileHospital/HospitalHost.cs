@@ -325,6 +325,7 @@ internal sealed class HospitalHost : IAsyncDisposable
 
         builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, ports.Http));
         builder.Services.AddBifrostQL(o => o
+            .AddOidc()
             .BindStandardConfig(builder.Configuration)
             .AddODataEndpoint(od =>
             {

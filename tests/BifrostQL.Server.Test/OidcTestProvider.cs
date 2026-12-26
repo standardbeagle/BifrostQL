@@ -46,6 +46,9 @@ internal sealed class OidcTestProvider : HttpMessageHandler
     /// <summary>The id_token's <c>email_verified</c> value; null leaves the claim out.</summary>
     public bool? EmailVerified { get; set; } = true;
 
+    /// <summary>More claims for the id_token, such as a tenant or roles.</summary>
+    public Dictionary<string, object> ExtraClaims { get; } = new();
+
     /// <summary>The nonce the handler put in the authorization request, echoed into the id_token.</summary>
     public string? Nonce { get; set; }
 
@@ -89,6 +92,8 @@ internal sealed class OidcTestProvider : HttpMessageHandler
         };
         if (EmailVerified is { } verified)
             claims["email_verified"] = verified;
+        foreach (var (type, value) in ExtraClaims)
+            claims[type] = value;
         return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
             Issuer = Issuer,
@@ -239,6 +244,7 @@ internal sealed class OidcTestHost : IAsyncDisposable
         builder.WebHost.UseTestServer();
         builder.Services.AddBifrostQL(o => o
             .BindConfiguration(config.GetSection("Bifrost"))
+            .AddOidc()
             .BindJwtSettings(config.GetSection("JwtSettings"))
             .BindConnectionString($"Data Source={host._dbPath}")
             .BindProvider("sqlite"));

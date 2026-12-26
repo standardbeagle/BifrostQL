@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<!-- Ship XML docs in the package (IntelliSense). Missing summaries are allowed; malformed docs and dead crefs fail the build. -->
+		<GenerateDocumentationFile>true</GenerateDocumentationFile>
+		<NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+		<TargetFrameworks>net9.0;net10.0;net11.0</TargetFrameworks>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<Nullable>enable</Nullable>
+		<RootNamespace>BifrostQL.Server</RootNamespace>
+		<PackageId>BifrostQL.Oidc</PackageId>
+		<PackageVersion>0.4.11</PackageVersion>
+		<Version>0.4.11</Version>
+		<Authors>Andy Brummer</Authors>
+		<Company>Standard Beagle Studio</Company>
+		<Description>OpenID Connect login and JWT bearer tokens for a BifrostQL server.</Description>
+		<EnablePackageValidation>true</EnablePackageValidation>
+		<PackageProjectUrl>https://github.com/standardbeagle/BifrostQL</PackageProjectUrl>
+		<RepositoryUrl>https://github.com/standardbeagle/BifrostQL</RepositoryUrl>
+		<RepositoryType>git</RepositoryType>
+		<PackageTags>GraphQL OIDC OpenID Connect JWT bearer authentication</PackageTags>
+		<PackageLicenseExpression>MIT</PackageLicenseExpression>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<Copyright>Copyright © Standard Beagle Studio LLC.</Copyright>
+		<IncludeSymbols>True</IncludeSymbols>
+		<SymbolPackageFormat>snupkg</SymbolPackageFormat>
+		<DebugType>embedded</DebugType>
+		<IsPackable>true</IsPackable>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<FrameworkReference Include="Microsoft.AspNetCore.App" />
+		<PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="9.0.23" Condition="'$(TargetFramework)'=='net9.0'" />
+		<PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" Condition="'$(TargetFramework)'=='net10.0'" />
+		<PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.1" Condition="'$(TargetFramework)'=='net11.0'" />
+		<PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="9.0.23" Condition="'$(TargetFramework)'=='net9.0'" />
+		<PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.16" Condition="'$(TargetFramework)'=='net10.0'" />
+		<PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="11.0.1" Condition="'$(TargetFramework)'=='net11.0'" />
+		<!-- Explicit transitive pin, every TFM.
+		     JwtBearer/OpenIdConnect pull Microsoft.IdentityModel.Tokens, which floors
+		     Microsoft.Bcl.Cryptography at 10.0.2, covered by GHSA-jhxf-6qff-p2jg
+		     ([10.0.0, 10.0.15] and 11.0.0). Even JwtBearer 10.0.16/11.0.1 and
+		     IdentityModel.Tokens 8.25.0 keep that floor, so no direct bump clears it.
+		     Drop this once IdentityModel floors Microsoft.Bcl.Cryptography at >= 10.0.16. -->
+		<PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\BifrostQL.Server\BifrostQL.Server.csproj" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<InternalsVisibleTo Include="BifrostQL.Server.Test" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<None Include="README.md" Pack="true" PackagePath="/" />
+	</ItemGroup>
+
+</Project>

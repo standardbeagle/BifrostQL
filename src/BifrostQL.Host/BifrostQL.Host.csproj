@@ -20,6 +20,7 @@
     <ProjectReference Include="..\BifrostQL.Anthropic\BifrostQL.Anthropic.csproj" />
     <ProjectReference Include="..\BifrostQL.Mcp\BifrostQL.Mcp.csproj" />
     <ProjectReference Include="..\BifrostQL.Nats\BifrostQL.Nats.csproj" />
+    <ProjectReference Include="..\BifrostQL.Oidc\BifrostQL.Oidc.csproj" />
     <ProjectReference Include="..\data\BifrostQL.SqlServer\BifrostQL.SqlServer.csproj" />
     <ProjectReference Include="..\data\BifrostQL.Ngsql\BifrostQL.Ngsql.csproj" />
     <ProjectReference Include="..\data\BifrostQL.MySql\BifrostQL.MySql.csproj" />

@@ -65,9 +65,10 @@ public sealed class PostgresSelfDenyWriteRunTests : IAsyncLifetime
             metadata.Add($"public.{table}_single {{ tenant-filter: account_id; policy-actions: read,create,update,delete; policy-self-deny: rate, status{rules}; bulk-batch-threshold: 0 }}");
         }
         // The rule names the key, so it covers every update, and a column the server takes out of updates.
+        // No tenant filter: that writes its own column, which leaves every update something to set.
         foreach (var (table, threshold) in new[] { ("keyed", 2), ("keyed_single", 0) })
         {
-            metadata.Add($"public.{table} {{ tenant-filter: account_id; policy-actions: read,create,update,delete; policy-self-deny: id, created_by; bulk-batch-threshold: {threshold} }}");
+            metadata.Add($"public.{table} {{ policy-actions: read,create,update,delete; policy-self-deny: id, created_by; bulk-batch-threshold: {threshold} }}");
             metadata.Add($"public.{table}.created_by {{ populate: created-by }}");
         }
         _host = await PostgresGraphQlHost.StartAsync("self_writes", ddl, metadata);

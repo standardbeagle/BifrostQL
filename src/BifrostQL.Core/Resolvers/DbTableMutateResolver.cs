@@ -510,11 +510,23 @@ namespace BifrostQL.Core.Resolvers
                     model, conFactory, context.UserContext, operationId, field, context.CancellationToken);
                 if (!recorded)
                 {
-                    await insert.MakePointersAsync(new BifrostContextAdapter(context), context.CancellationToken);
-                    await TableMutationPipeline.ThrowIfInsertRefusedAsync(
-                        table, insert.Data, PipelineContext(recordsOperationId: operationId is not null));
-                    // No transaction is open here: a slow store holds no connection and no lock.
-                    await insert.StoreAsync(context.CancellationToken);
+                    try
+                    {
+                        await insert.MakePointersAsync(new BifrostContextAdapter(context), context.CancellationToken);
+                        await TableMutationPipeline.ThrowIfInsertRefusedAsync(
+                            table, insert.Data, PipelineContext(recordsOperationId: operationId is not null));
+                        // No transaction is open here: a slow store holds no connection and no lock.
+                        await insert.StoreAsync(context.CancellationToken);
+                    }
+                    catch (Exception ex) when (operationId is not null && ex is not OperationCanceledException)
+                    {
+                        // A request with the same id that overlapped this one may have committed since:
+                        // it used the upload token, or took a unique value, and this one is its retry.
+                        recorded = await OperationIdExecution.IsRecordedAsync(
+                            model, conFactory, context.UserContext, operationId, field, context.CancellationToken);
+                        if (!recorded)
+                            throw;
+                    }
                 }
                 if (operationId is null)
                     return await WriteAsync(null);

@@ -71,6 +71,8 @@ internal static class FilePointerAccess
     /// <para>Callers must test that count, never the pipeline's scalar return: on a
     /// single-key table that scalar is the KEY, so a <c>== 0</c> test on it is inert
     /// for every nonzero key and misfires on key value 0 (invariant 8b).</para>
+    ///
+    /// <para><paramref name="recordedIn"/> is the scope that records the write's operation id.</para>
     /// </summary>
     public static async Task<int> WritePointerAsync(
         IBifrostFieldContext context,
@@ -80,7 +82,8 @@ internal static class FilePointerAccess
         Dictionary<string, object?> keyData,
         FileMetadata? pointer,
         string? concurrencyToken = null,
-        IStoredContent? storedContent = null)
+        IStoredContent? storedContent = null,
+        OperationWriteScope? recordedIn = null)
     {
         // Clearing or repointing a file column is an ordinary UPDATE of that column
         // — never a row Delete, which would destroy the row and every other column
@@ -105,6 +108,8 @@ internal static class FilePointerAccess
             Services = context.RequestServices,
             CancellationToken = context.CancellationToken,
             StoredContent = storedContent,
+            WriteScope = recordedIn,
+            RecordsOperationId = recordedIn is not null,
         };
 
         var (_, affectedRows) = await TableMutationPipeline.UpdateWithAffectedRowsAsync(

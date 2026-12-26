@@ -345,6 +345,104 @@ public sealed class DirectTransferTests
         (await host.Bucket.FilesAsync()).Should().ContainSingle().Which.Value.Should().Equal(Pdf);
     }
 
+    [SkippableFact]
+    public async Task AReplaceThePolicyRefuses_CopiesNothing()
+    {
+        var store = new HeldProvider(afterMeasuring: true);
+        store.Release.SetResult();
+        await using var host = await Host.StartAsync(store.Name);
+        await host.ExecAsync("INSERT INTO docs (id, account_id, title) VALUES (5, 'acme', 'mine')");
+        var target = await host.SendAsync(Ann, Pdf, id: "5");
+
+        Error(await host.PostAsync(ReplaceQuery, Ann with { Role = "reader" }, new { id = "5", token = target.Token })).Code.Should().Be("ACCESS_DENIED");
+
+        store.Copies.Should().Be(0);
+        Ok(await host.PostAsync(ReplaceQuery, Ann, new { id = "5", token = target.Token }));
+    }
+
+    // ---- operation ids -------------------------------------------------------------------------
+
+    [SkippableTheory]
+    [InlineData(false, false)] // the winner has removed the upload when this one measures it
+    [InlineData(true, false)] // ... when this one copies it
+    [InlineData(true, true)] // the winner has used the second file's token
+    public async Task ARetryThatOverlapsTheWriteItRepeats_AnswersItsResult(bool measured, bool twoFiles)
+    {
+        var store = new HeldProvider(measured);
+        await using var host = await Host.StartAsync(store.Name);
+        var file = (await host.SendAsync(Ann, Pdf)).Token;
+        var cover = twoFiles ? new { uploadToken = (await host.SendAsync(Ann, Pdf, column: "cover")).Token } : null;
+        var variables = new { row = new { title = "Brief", file = new { uploadToken = file }, cover } };
+
+        var retry = host.PostAsync(InsertQuery, Ann, variables, "op-1");
+        await store.Reached.Task;
+        var first = Ok(await host.PostAsync(InsertQuery, Ann, variables, "op-1")).GetProperty("docs").GetInt32();
+        store.Release.SetResult();
+
+        Ok(await retry).GetProperty("docs").GetInt32().Should().Be(first);
+        (await host.CountAsync("docs")).Should().Be(1);
+        (await host.Bucket.FilesAsync()).Should().HaveCount(twoFiles ? 2 : 1);
+    }
+
+    [SkippableFact]
+    public async Task AnUploadThatIsMissing_IsStillRefused_UnderAnOperationId()
+    {
+        await using var host = await Host.StartAsync(Local);
+        var target = await host.TargetAsync(Ann, For());
+
+        Error(await host.PostAsync(InsertQuery, Ann, Row(target.Token), "op-1")).Code.Should().Be("FILE_UPLOAD_INCOMPLETE");
+
+        (await host.CountAsync("operation_ids")).Should().Be(0);
+        (await host.PutAsync(target, Pdf)).IsSuccessStatusCode.Should().BeTrue();
+        Ok(await host.PostAsync(InsertQuery, Ann, Row(target.Token), "op-1"));
+    }
+
+    [SkippableTheory]
+    [InlineData("sqlite")]
+    [InlineData("postgres")]
+    [InlineData("sqlserver")]
+    [InlineData("mysql")]
+    public async Task AReplacement_OnATableThatRequiresOperationIds_IsRecordedAndReplayed(string engine)
+    {
+        const string replace =
+            "mutation($id: String!, $token: String!) { _fileUpload(table: \"recorded_docs\", column: \"file\", recordId: $id, uploadToken: $token) " +
+            "{ success fileKey originalName contentType size uploadedAt } }";
+        await using var host = await Host.StartAsync(Local, engine);
+        await host.ExecAsync("INSERT INTO recorded_docs (title) VALUES ('one'), ('two')");
+        var target = await host.SendAsync(Ann, Pdf, id: "1", table: "recorded_docs");
+        var variables = new { id = "1", token = target.Token };
+
+        Error(await host.PostAsync(replace, Ann, variables)).Code.Should().Be("OPERATION_ID_REQUIRED");
+        var first = Ok(await host.PostAsync(replace, Ann, variables, "op-1")).GetProperty("_fileUpload").GetRawText();
+        var again = Ok(await host.PostAsync(replace, Ann, variables, "op-1")).GetProperty("_fileUpload").GetRawText();
+
+        again.Should().Be(first);
+        JsonDocument.Parse(first).RootElement.GetProperty("size").GetInt32().Should().Be(Pdf.Length);
+        Error(await host.PostAsync(replace, Ann, new { id = "2", token = target.Token }, "op-1")).Code.Should().Be("OPERATION_ID_REUSED");
+        var file = (await host.Bucket.FilesAsync()).Should().ContainSingle().Subject;
+        var pointer = (await host.RowsAsync("SELECT * FROM recorded_docs WHERE id = 1")).Single()["file"]!;
+        FileMetadata.FromJson(pointer)!.FileKey.Should().Be(file.Key);
+    }
+
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AReplacementRetryThatOverlaps_AnswersTheFirstsResult(bool measured)
+    {
+        var store = new HeldProvider(measured);
+        await using var host = await Host.StartAsync(store.Name);
+        await host.ExecAsync("INSERT INTO docs (id, account_id, title) VALUES (5, 'acme', 'mine')");
+        var variables = new { id = "5", token = (await host.SendAsync(Ann, Pdf, id: "5")).Token };
+
+        var retry = host.PostAsync(ReplaceQuery, Ann, variables, "op-1");
+        await store.Reached.Task;
+        var first = Ok(await host.PostAsync(ReplaceQuery, Ann, variables, "op-1")).GetRawText();
+        store.Release.SetResult();
+
+        Ok(await retry).GetRawText().Should().Be(first);
+        (await host.Bucket.FilesAsync()).Should().ContainSingle();
+    }
+
     // ---- asking for a target -------------------------------------------------------------------
 
     [SkippableFact]

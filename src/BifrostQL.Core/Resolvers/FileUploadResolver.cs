@@ -1,6 +1,9 @@
+using System.Globalization;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules.Approval;
 using BifrostQL.Core.Storage;
+using BifrostQL.Core.Modules.OperationId;
+using BifrostQL.Core.Storage.DirectTransfer;
 using GraphQL;
 
 namespace BifrostQL.Core.Resolvers
@@ -73,6 +76,9 @@ namespace BifrostQL.Core.Resolvers
             // never the same scalar broadcast across every key column).
             var keyData = FileRecordKey.BuildKeyData(table, model.TypeMapper, recordId);
 
+            if (uploadToken is not null)
+                return await UseUploadAsync(context, bifrost, table, column, keyData, uploadToken, concurrencyToken);
+
             // Confirm the row is visible to this caller BEFORE spending the upload,
             // through the same read chain a normal read applies. This is a cheap
             // pre-check, not the write gate: the pipeline below is the gate.
@@ -80,18 +86,6 @@ namespace BifrostQL.Core.Resolvers
                 bifrost, table, column, keyData, context.CancellationToken);
             if (!rowVisible)
                 throw new BifrostExecutionError("Record not found or not accessible on the requested table.");
-
-            if (uploadToken is not null)
-            {
-                // The bytes are in the store already. The token is checked for this caller and column,
-                // the file measured and copied to a key of its own, and the token used in the
-                // transaction that writes the row.
-                var upload = await Storage.DirectTransfer.DirectUploads.For(_storageService, context.RequestServices).ResolveAsync(
-                    model, bifrost.ConnFactory, context.UserContext, table, column, uploadToken, context.CancellationToken);
-                await upload.WriteAsync(content => FilePointerAccess.WritePointerAsync(
-                    context, bifrost, table, column, keyData, upload.Pointer, concurrencyToken, content), context.CancellationToken);
-                return Result(upload.Pointer);
-            }
 
             // The content goes to a FRESH random storage key, never to an address
             // derived from the caller's input: UploadFileAsync takes no storage-key
@@ -144,6 +138,99 @@ namespace BifrostQL.Core.Resolvers
             // uploads are reclaimed by storage GC, not by this request path.
 
             return Result(fileMetadata);
+        }
+
+        /// <summary>
+        /// Points the row at a file the store already has: the token is checked for this caller and
+        /// column, the file measured and copied to a key of its own, and the token used in the
+        /// transaction that writes the row. With an operation id (the request's
+        /// <see cref="OperationIdConfig.Header"/>) the result is recorded in that transaction, and a
+        /// retry answers it.
+        /// </summary>
+        private async Task<FileUploadResult> UseUploadAsync(
+            IBifrostFieldContext context, BifrostContextAdapter bifrost, IDbTable table, ColumnDto column,
+            Dictionary<string, object?> keyData, string uploadToken, string? concurrencyToken)
+        {
+            var (model, connFactory) = (bifrost.Model, bifrost.ConnFactory);
+            var field = OperationIdExecution.FieldOf(context);
+            var operationId = OperationIdExecution.Resolve(context, table);
+
+            // Before anything is read or copied: the policy's own answer. The write asks it again.
+            Authorize();
+            if (await IsRecordedAsync())
+                return Read(await RecordAsync(_ => throw RecordGone()));
+            var (rowVisible, _) = await FilePointerAccess.ReadPointerAsync(bifrost, table, column, keyData, context.CancellationToken);
+            if (!rowVisible)
+                throw new BifrostExecutionError("Record not found or not accessible on the requested table.");
+            try
+            {
+                var upload = await DirectUploads.For(_storageService, context.RequestServices).ResolveAsync(
+                    model, connFactory, context.UserContext, table, column, uploadToken, context.CancellationToken);
+                return Read(await upload.WriteAsync(
+                    content => operationId is null ? WriteAsync(content, null) : RecordAsync(scope => WriteAsync(content, scope)),
+                    context.CancellationToken));
+
+                async Task<object?> WriteAsync(IStoredContent content, OperationWriteScope? scope)
+                {
+                    await FilePointerAccess.WritePointerAsync(
+                        context, bifrost, table, column, keyData, upload.Pointer, concurrencyToken, content, scope);
+                    return Written(upload.Pointer);
+                }
+            }
+            // A request with the same id that overlapped this one used the upload first, and may have
+            // removed its file while this one measured or copied it.
+            catch (BifrostExecutionError ex) when (ex.ErrorCode is FileStorageErrors.UploadTokenInvalidCode
+                or FileStorageErrors.UploadIncompleteCode or FileStorageErrors.StorageFailedCode)
+            {
+                if (!await IsRecordedAsync())
+                    throw;
+                return Read(await RecordAsync(_ => throw RecordGone()));
+            }
+
+            void Authorize() => OperationIdExecution.AuthorizeReplay(
+                table, model.TypeMapper, MutationAction.Update,
+                new Dictionary<string, object?>(keyData, StringComparer.OrdinalIgnoreCase) { [column.ColumnName] = "" }, null, context.UserContext);
+
+            async Task<bool> IsRecordedAsync() => operationId is not null && await OperationIdExecution.IsRecordedAsync(
+                model, connFactory, context.UserContext, operationId, field, context.CancellationToken);
+
+            Task<object?> RecordAsync(Func<OperationWriteScope, Task<object?>> write) => OperationIdExecution.ExecuteAsync(
+                model, connFactory, context.UserContext, operationId!, field,
+                OperationFingerprint.Of(table, "_fileUpload", keyData, new Dictionary<string, object?>
+                {
+                    ["column"] = column.DbName,
+                    ["uploadToken"] = UploadToken.HashOf(uploadToken),
+                    ["concurrencyToken"] = concurrencyToken,
+                }),
+                Authorize, write, context.CancellationToken);
+
+            static BifrostExecutionError RecordGone()
+                => new("This operation id's record was removed while it was read. Send the write again.");
+        }
+
+        // What an operation id records of a write, and the answer read back from it: the same for the
+        // write and for its replay.
+        private static Dictionary<string, object?> Written(FileMetadata file) => new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["fileKey"] = file.FileKey,
+            ["originalName"] = file.OriginalName,
+            ["contentType"] = file.ContentType,
+            ["size"] = file.Size,
+            ["uploadedAt"] = file.UploadedAt.ToString("O", CultureInfo.InvariantCulture),
+        };
+
+        private static FileUploadResult Read(object? recorded)
+        {
+            var written = (IDictionary<string, object?>)recorded!;
+            return Result(new FileMetadata
+            {
+                FileKey = (string)written["fileKey"]!,
+                OriginalName = written["originalName"] as string,
+                ContentType = written["contentType"] as string,
+                Size = Convert.ToInt64(written["size"], CultureInfo.InvariantCulture),
+                UploadedAt = DateTime.Parse(
+                    (string)written["uploadedAt"]!, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+            });
         }
 
         private static FileUploadResult Result(FileMetadata fileMetadata) => new()

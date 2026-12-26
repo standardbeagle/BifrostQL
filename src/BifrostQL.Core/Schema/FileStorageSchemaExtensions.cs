@@ -137,6 +137,8 @@ input FileDownloadInput {
     # mutation carries it as the token column inside its fieldset; these fields have no
     # fieldset, so it is a named argument instead.
     # Send file, or the uploadToken of a file already sent to an upload target.
+    # On a table with `operation-id`, a write with an uploadToken takes the id from the
+    # Idempotency-Key header.
     _fileUpload(table: String!, column: String!, recordId: String!, file: Upload, uploadToken: String, filename: String, contentType: String, concurrencyToken: String): FileUploadResult
 
     # Ask where to send a file for an `upload:direct` column: straight to its store. With recordId

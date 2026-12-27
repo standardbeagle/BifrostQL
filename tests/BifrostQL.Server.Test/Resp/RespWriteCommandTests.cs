@@ -4,8 +4,8 @@ using BifrostQL.Core.Resolvers;
 using BifrostQL.Server.Resp;
 using BifrostQL.Testing;
 using Microsoft.Extensions.DependencyInjection;
-using NSubstitute;
 using Xunit;
+using static BifrostQL.Server.Test.Resp.RespFakes;
 
 namespace BifrostQL.Server.Test.Resp
 {
@@ -255,7 +255,7 @@ namespace BifrostQL.Server.Test.Resp
                 new RespCommandContext(c.Command, session, Services(model, executor, new RespWireOptions { EnableWrites = c.Writes }), null), CancellationToken.None);
 
             var facts = new Facts();
-            facts.AddText("reply", ReplyText(reply));
+            facts.AddText("reply", Text(reply));
             for (var i = 0; i < executor.Intents.Count; i++)
             {
                 var intent = executor.Intents[i];
@@ -270,17 +270,6 @@ namespace BifrostQL.Server.Test.Resp
             facts.AddChanges(before, executor.Rows());
             facts.Verify(c.Expected);
         }
-
-        /// <summary>The reply as the wire marks it: a RESP2 nil and a RESP3 null stay apart.</summary>
-        private static string ReplyText(RespValue reply) => reply switch
-        {
-            RespSimpleString s => "+" + s.Value,
-            RespError e => "-" + e.Message,
-            RespInteger i => ":" + i.Value,
-            RespBulkString { Value: null } => "$nil",
-            RespNull => "_",
-            _ => throw new TestFaultException($"no write command replies {reply}."),
-        };
 
         // ---- identity fail-closed over the wire (slice-1 fixture) -----------
 
@@ -304,7 +293,7 @@ namespace BifrostQL.Server.Test.Resp
 
         private static ServiceProvider Services(IDbModel model, IMutationIntentExecutor executor, RespWireOptions options) =>
             new ServiceCollection()
-                .AddSingleton<IQueryIntentExecutor>(new FakeIntentExecutor(model))
+                .AddSingleton<IQueryIntentExecutor>(new FakeReadExecutor(model))
                 .AddSingleton(executor)
                 .AddSingleton(options)
                 .BuildServiceProvider();
@@ -317,48 +306,6 @@ namespace BifrostQL.Server.Test.Resp
             Col("id", "int", 1, pk: true),
             new ColumnDto { ColumnName = "col_nick", GraphQlName = "nick", DataType = "varchar", OrdinalPosition = 2 }));
 
-        private static IDbModel ModelOf(params IDbTable[] tables)
-        {
-            var model = Substitute.For<IDbModel>();
-            model.Tables.Returns(tables);
-            return model;
-        }
-
-        private static IDbModel BuildModel()
-        {
-            var users = FakeTable("users",
-                Col("id", "int", 1, pk: true),
-                Col("name", "varchar", 2),
-                Col("tenant_id", "int", 3));
-
-            var orderItems = FakeTable("order_items",
-                Col("order_id", "int", 1, pk: true),
-                Col("line_no", "int", 2, pk: true),
-                Col("sku", "varchar", 3));
-
-            var model = Substitute.For<IDbModel>();
-            model.Tables.Returns(new[] { users, orderItems });
-            model.GetTableFromDbName(Arg.Any<string>()).Returns(ci =>
-                model.Tables.First(t => string.Equals(t.DbName, ci.Arg<string>(), StringComparison.OrdinalIgnoreCase)));
-            return model;
-        }
-
-        private static ColumnDto Col(string name, string type, int ordinal, bool pk = false) =>
-            new() { ColumnName = name, GraphQlName = name, DataType = type, OrdinalPosition = ordinal, IsPrimaryKey = pk };
-
-        private static IDbTable FakeTable(string name, params ColumnDto[] columns) =>
-            FakeTable(name, "dbo", name, columns);
-
-        private static IDbTable FakeTable(string name, string schema, string graphQlName, params ColumnDto[] columns)
-        {
-            var t = Substitute.For<IDbTable>();
-            t.DbName.Returns(name);
-            t.GraphQlName.Returns(graphQlName);
-            t.TableSchema.Returns(schema);
-            t.Columns.Returns(columns);
-            t.KeyColumns.Returns(columns.Where(c => c.IsPrimaryKey));
-            return t;
-        }
     }
 
     /// <summary>

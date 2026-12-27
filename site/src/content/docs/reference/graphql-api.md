@@ -400,7 +400,7 @@ Example error response for a PostgreSQL foreign-key violation:
 | `FILE_UPLOAD_INCOMPLETE` | The upload's file is not in storage yet, or is not the size that was declared. |
 | `FILE_UPLOAD_LIMIT` | The caller holds as many unused upload targets as one caller may. |
 | `FILE_UPLOAD_TOKEN_INVALID` | The upload token cannot be used in this write: unknown, used, expired, or made for another caller, tenant, table or column. One answer for all, so a token says nothing about itself. |
-| `FILE_UPLOAD_TOKEN_REQUIRED` | A write carried the bytes of a file column that declares `upload`; they go to the address `_fileUploadTarget` answers. |
+| `FILE_UPLOAD_TOKEN_REQUIRED` | A write carried the bytes of a file column that declares `upload`; they go to the address `_fileUploadTarget` answers, and the write names the upload's token. |
 | `FOREIGN_KEY_VIOLATION` | A foreign-key violation: the row refers to one that does not exist, or the write removes one still referenced. PostgreSQL SQLSTATE `23503`, MySQL errors 1451 and 1452, SQL Server error 547 on a `FOREIGN KEY` or `REFERENCE` constraint, and SQLite extended code 787. |
 | `INVALID_BATCH_ACTION` | A batch action named none of insert, update, delete and upsert, or more than one. The whole batch is refused before any action runs. |
 | `INVALID_FILTER_OPERATOR` | A filter that names an operator outside this vocabulary; the dialect attaches it instead of guessing. Programmatic `QueryModel.TableFilter` callers (protocol adapters) classify on it as retry-with-different-input; a silent fallback to `=` would match the wrong rows. |

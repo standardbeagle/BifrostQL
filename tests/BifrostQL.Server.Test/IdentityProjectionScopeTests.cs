@@ -262,7 +262,7 @@ public sealed class IdentityProjectionScopeTests
             int failingModelLoads = 0)
         {
             var services = new ServiceCollection();
-            BifrostServiceRegistrar.RegisterGraphQlAndAuth(services, false, null, 10, null, null);
+            BifrostServiceRegistrar.RegisterGraphQlAndAuth(services, false, null, 10, null, null, null);
             var models = new PathCache<Inputs>();
             var modelLoads = 0;
             models.AddLoader("/graphql", () => Interlocked.Increment(ref modelLoads) <= failingModelLoads

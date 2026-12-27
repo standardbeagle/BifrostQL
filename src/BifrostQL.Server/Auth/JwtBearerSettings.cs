@@ -1,20 +1,18 @@
 using System.Text;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.IdentityModel.Tokens;
 
 namespace BifrostQL.Server.Auth
 {
     /// <summary>
     /// The <c>JwtSettings:Bearer</c> section: bearer-token validation registered by <c>AddBifrostQL</c>
-    /// itself, so a configuration-only host accepts <c>Authorization: Bearer</c> tokens next to its
-    /// cookie and OIDC login. <see cref="FromConfiguration"/> is the one parser and the validator: a
+    /// itself (through the package BifrostQL.Oidc), so a configuration-only host accepts
+    /// <c>Authorization: Bearer</c> tokens next to its cookie and OIDC login. <see cref="FromConfiguration"/> is the one parser and the validator: a
     /// section that cannot validate tokens safely stops startup.
     /// </summary>
     internal sealed class JwtBearerSettings
@@ -22,8 +20,8 @@ namespace BifrostQL.Server.Auth
         /// <summary>The policy scheme that sends a request with a bearer header to the JWT scheme, and any other to the cookie.</summary>
         internal const string SelectorScheme = "BifrostBearerOrCookie";
 
-        /// <summary>The JWT bearer scheme the section registers (<see cref="JwtBearerDefaults.AuthenticationScheme"/>).</summary>
-        internal const string Scheme = JwtBearerDefaults.AuthenticationScheme;
+        /// <summary>The JWT bearer scheme the section registers: ASP.NET Core's own name for it.</summary>
+        internal const string Scheme = "Bearer";
 
         /// <summary>The shortest test signing key accepted: HS256 needs a 256-bit key.</summary>
         internal const int MinSigningKeyBytes = 32;
@@ -110,33 +108,16 @@ namespace BifrostQL.Server.Auth
         /// Registers the JWT bearer scheme and the bearer-or-cookie policy scheme, plus a startup
         /// warning when a test signing key is configured.
         /// </summary>
-        internal void Register(IServiceCollection services)
+        internal void Register(IServiceCollection services, ISignInPackage package)
         {
-            services.AddAuthentication()
-                .AddJwtBearer(Scheme, o =>
-                {
-                    o.Authority = Authority;
-                    o.Audience = Audience;
-                    o.MapInboundClaims = true;
-                    o.TokenValidationParameters = new TokenValidationParameters
-                    {
-                        ValidateIssuer = true,
-                        ValidIssuer = Issuer,
-                        ValidateAudience = true,
-                        ValidAudience = Audience,
-                        ValidateLifetime = true,
-                        RequireExpirationTime = true,
-                        RequireSignedTokens = true,
-                        ValidateIssuerSigningKey = true,
-                        IssuerSigningKey = SigningKey is null ? null : new SymmetricSecurityKey(SigningKey),
-                    };
-                })
-                .AddPolicyScheme(SelectorScheme, "BifrostQL bearer-or-cookie selector", o =>
-                {
-                    o.ForwardDefaultSelector = context => HasBearerHeader(context.Request)
-                        ? Scheme
-                        : CookieAuthenticationDefaults.AuthenticationScheme;
-                });
+            var authentication = services.AddAuthentication();
+            package.AddBearer(authentication, Scheme, this);
+            authentication.AddPolicyScheme(SelectorScheme, "BifrostQL bearer-or-cookie selector", o =>
+            {
+                o.ForwardDefaultSelector = context => HasBearerHeader(context.Request)
+                    ? Scheme
+                    : CookieAuthenticationDefaults.AuthenticationScheme;
+            });
 
             if (SigningKey is not null)
                 services.AddSingleton<IStartupFilter>(new SigningKeyWarning());

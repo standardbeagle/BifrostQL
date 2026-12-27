@@ -29,6 +29,7 @@ public sealed class PublicApiBaselineTests
         "BifrostQL.MySql",
         "BifrostQL.Nats",
         "BifrostQL.Ngsql",
+        "BifrostQL.Oidc",
         "BifrostQL.Server",
         "BifrostQL.Sqlite",
         "BifrostQL.SqlServer",

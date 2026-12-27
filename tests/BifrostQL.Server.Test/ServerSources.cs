@@ -7,7 +7,7 @@ namespace BifrostQL.Server.Test;
 /// </summary>
 internal static class ServerSources
 {
-    public static readonly string[] Projects = ["BifrostQL.Server", "BifrostQL.Grpc"];
+    public static readonly string[] Projects = ["BifrostQL.Server", "BifrostQL.Grpc", "BifrostQL.Oidc"];
 
     public static string[] Files()
     {

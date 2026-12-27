@@ -15,6 +15,8 @@
 
   <ItemGroup>
     <ProjectReference Include="../../../../src/BifrostQL.Server/BifrostQL.Server.csproj" />
+    <!-- The demos with auth on set JwtSettings:Bearer. -->
+    <ProjectReference Include="../../../../src/BifrostQL.Oidc/BifrostQL.Oidc.csproj" />
     <ProjectReference Include="../../../../src/data/BifrostQL.SqlServer/BifrostQL.SqlServer.csproj" />
   </ItemGroup>
 

@@ -83,6 +83,7 @@ namespace BifrostQL.Server.Test
                 AddLocalAuth();
             builder.Services.AddBifrostQL(o => o
                 .BindConfiguration(config.GetSection("Bifrost"))
+                .AddOidc()
                 .BindJwtSettings(config.GetSection("JwtSettings"))
                 .BindConnectionString(ConnectionString)
                 .BindProvider("sqlite"));

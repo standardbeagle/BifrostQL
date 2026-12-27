@@ -99,7 +99,7 @@ namespace BifrostQL.Server.Test.Hooks
             var builder = WebApplication.CreateBuilder();
             builder.Configuration.AddConfiguration(configuration);
             builder.WebHost.UseTestServer();
-            builder.Services.AddBifrostQL(o => o.BindStandardConfig(builder.Configuration));
+            builder.Services.AddBifrostQL(o => o.AddOidc().BindStandardConfig(builder.Configuration));
             var app = builder.Build();
             // Stands in for a signed-in session: a principal on the request before UseBifrostQL's
             // authentication runs, as BifrostQL:DevIdentity stamps one.

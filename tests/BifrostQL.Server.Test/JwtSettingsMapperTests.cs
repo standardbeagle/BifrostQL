@@ -45,6 +45,7 @@ namespace BifrostQL.Server.Test
             before?.Invoke(builder.Services);
             builder.Services.AddBifrostQL(o => o
                 .BindConfiguration(config.GetSection("Bifrost"))
+                .AddOidc()
                 .BindJwtSettings(config.GetSection("JwtSettings"))
                 .BindConnectionString("Data Source=:memory:")
                 .BindProvider("sqlite"));

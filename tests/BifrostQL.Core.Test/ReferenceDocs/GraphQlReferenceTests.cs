@@ -138,7 +138,7 @@ public sealed partial class GraphQlReferenceTests : IAsyncLifetime
         var root = ReferenceDocFile.RepoRoot();
         var offenders = new List<string>();
         var anchors = 0;
-        foreach (var project in new[] { "BifrostQL.Abstractions", "BifrostQL.Core", "BifrostQL.Server", "BifrostQL.Grpc", "BifrostQL.Mcp", "data" })
+        foreach (var project in new[] { "BifrostQL.Abstractions", "BifrostQL.Core", "BifrostQL.Server", "BifrostQL.Grpc", "BifrostQL.Oidc", "BifrostQL.Mcp", "data" })
         {
             foreach (var file in Directory.EnumerateFiles(Path.Combine(root, "src", project), "*.cs", SearchOption.AllDirectories)
                          .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)))

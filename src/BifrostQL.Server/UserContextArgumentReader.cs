@@ -76,7 +76,7 @@ namespace BifrostQL.Server
             {
                 if (argument.Source != UserContextArgumentSource.Claim)
                     continue;
-                foreach (var type in WithInboundAlias(argument.Name))
+                foreach (var type in Auth.InboundClaimNames.WithLongName(argument.Name))
                     types.Add(type);
             }
             return types;
@@ -104,7 +104,7 @@ namespace BifrostQL.Server
             if (principal is null)
                 return null;
             var parts = new List<string>();
-            foreach (var claimType in WithInboundAlias(type))
+            foreach (var claimType in Auth.InboundClaimNames.WithLongName(type))
             {
                 foreach (var claim in principal.FindAll(claimType))
                     parts.AddRange(Expand(claim.Value));
@@ -148,12 +148,5 @@ namespace BifrostQL.Server
             }
             yield return value;
         }
-
-        private static string[] WithInboundAlias(string claimType)
-            => Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler.DefaultInboundClaimTypeMap
-                   .TryGetValue(claimType, out var mapped)
-               && !string.IsNullOrEmpty(mapped) && !string.Equals(mapped, claimType, StringComparison.Ordinal)
-                ? new[] { claimType, mapped }
-                : new[] { claimType };
     }
 }

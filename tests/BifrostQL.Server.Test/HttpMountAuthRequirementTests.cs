@@ -105,7 +105,7 @@ public sealed class HttpMountAuthRequirementTests : IAsyncLifetime
                 {
                     services.AddBifrostEndpoints(o =>
                     {
-                        o.BindJwtSettings(jwt.GetSection("JwtSettings"));
+                        o.AddOidc().BindJwtSettings(jwt.GetSection("JwtSettings"));
                         o.AddEndpoint(e =>
                         {
                             e.ConnectionString = $"Data Source={_dbPath}";

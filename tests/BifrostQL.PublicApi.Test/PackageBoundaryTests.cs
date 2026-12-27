@@ -9,7 +9,8 @@ namespace BifrostQL.PublicApi.Test;
 /// </summary>
 public sealed class PackageBoundaryTests
 {
-    private static readonly string[] OwnPackageOnly = ["Anthropic", "NATS.", "Grpc."];
+    private static readonly string[] OwnPackageOnly = ["Anthropic", "NATS.", "Grpc.",
+        "Microsoft.IdentityModel.", "Microsoft.AspNetCore.Authentication.JwtBearer", "Microsoft.AspNetCore.Authentication.OpenIdConnect"];
 
     [Theory]
     [InlineData("BifrostQL.Abstractions")]
@@ -27,6 +28,9 @@ public sealed class PackageBoundaryTests
     [InlineData("BifrostQL.Anthropic", "Anthropic")]
     [InlineData("BifrostQL.Nats", "NATS.")]
     [InlineData("BifrostQL.Grpc", "Grpc.")]
+    [InlineData("BifrostQL.Oidc", "Microsoft.IdentityModel.")]
+    [InlineData("BifrostQL.Oidc", "Microsoft.AspNetCore.Authentication.JwtBearer")]
+    [InlineData("BifrostQL.Oidc", "Microsoft.AspNetCore.Authentication.OpenIdConnect")]
     public void TheOwnPackage_ReferencesItsClient(string package, string client)
     {
         Assert.Contains(References(package), name => name.StartsWith(client, StringComparison.Ordinal));

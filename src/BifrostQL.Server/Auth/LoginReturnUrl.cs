@@ -1,8 +1,6 @@
-using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
 
 namespace BifrostQL.Server.Auth
 {
@@ -86,8 +84,8 @@ namespace BifrostQL.Server.Auth
         {
             var path = context.Request.Path;
             var services = context.RequestServices;
-            if (services.GetService<IOptionsMonitor<OpenIdConnectOptions>>()?.Get(OidcSignOutEndpoint.OidcScheme) is { } oidc
-                && oidc.CallbackPath.HasValue && path.StartsWithSegments(oidc.CallbackPath, StringComparison.OrdinalIgnoreCase))
+            if (services.GetService<ISignInPackage>()?.LoginCallbackPath(services, OidcSignOutEndpoint.OidcScheme) is { HasValue: true } callback
+                && path.StartsWithSegments(callback, StringComparison.OrdinalIgnoreCase))
                 return true;
             if (services.GetService<OidcSignOutSettings>() is { } signOut
                 && path.StartsWithSegments(signOut.Path, StringComparison.OrdinalIgnoreCase))

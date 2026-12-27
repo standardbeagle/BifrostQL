@@ -84,11 +84,14 @@ public sealed class OidcLoginReturnTests
         services.AddSingleton(OidcSignOutSettings.FromConfiguration(jwt));
         services.AddSingleton(new LocalAuthOptions());
         services.AddOptions();
-        services.AddAuthentication().AddOpenIdConnect(OidcSignOutEndpoint.OidcScheme, o =>
-        {
-            o.Authority = "https://idp.example";
-            o.ClientId = "client";
-        });
+        var package = new OidcSignInPackage();
+        services.AddSingleton<ISignInPackage>(package);
+        package.AddLogin(services.AddAuthentication(), OidcSignOutEndpoint.OidcScheme,
+            new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["JwtSettings:Authority"] = "https://idp.example",
+                ["JwtSettings:ClientId"] = "client",
+            }).Build().GetSection("JwtSettings"));
         var context = new DefaultHttpContext { RequestServices = services.BuildServiceProvider() };
         context.Request.Method = method;
         context.Request.PathBase = pathBase;

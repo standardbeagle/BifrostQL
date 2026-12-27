@@ -1,0 +1,8 @@
+namespace BifrostQL.Server
+{
+    public static class BifrostOidcExtensions
+    {
+        public static BifrostQL.Server.BifrostMultiDbOptions AddOidc(this BifrostQL.Server.BifrostMultiDbOptions options) { }
+        public static BifrostQL.Server.BifrostSetupOptions AddOidc(this BifrostQL.Server.BifrostSetupOptions options) { }
+    }
+}

@@ -53,6 +53,7 @@ if (http3Config.GetValue("Enabled", false))
 builder.Services.AddBifrostQL(options =>
 {
     options
+        .AddOidc()
         .BindStandardConfig(builder.Configuration);
 });
 

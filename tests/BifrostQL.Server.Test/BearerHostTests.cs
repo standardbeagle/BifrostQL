@@ -107,6 +107,7 @@ public sealed class BearerHostTests : IAsyncLifetime
                     AddBearer(services);
                 services.AddBifrostQL(o => o
                     .BindConfiguration(config.GetSection("Bifrost"))
+                    .AddOidc()
                     .BindJwtSettings(config.GetSection("JwtSettings"))
                     .BindConnectionString($"Data Source={_dbPath}")
                     .BindProvider("sqlite"));

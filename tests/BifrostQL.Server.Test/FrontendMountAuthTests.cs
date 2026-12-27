@@ -71,7 +71,7 @@ namespace BifrostQL.Server.Test
                 {
                     services.AddBifrostEndpoints(o =>
                     {
-                        o.BindJwtSettings(jwt.GetSection("JwtSettings"));
+                        o.AddOidc().BindJwtSettings(jwt.GetSection("JwtSettings"));
                         o.AddEndpoint(e =>
                         {
                             e.ConnectionString = $"Data Source={dbPath}";

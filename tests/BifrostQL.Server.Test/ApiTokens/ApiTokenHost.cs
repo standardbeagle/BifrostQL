@@ -179,6 +179,7 @@ internal sealed class ApiTokenHost : IAsyncDisposable
                 services.AddRouting();
                 services.AddBifrostQL(options => options
                     .BindConfiguration(config.GetSection("BifrostQL"))
+                    .AddOidc()
                     .BindJwtSettings(config.GetSection("JwtSettings"))
                     .BindConnectionString(database.ConnectionString)
                     .BindProvider("postgres")

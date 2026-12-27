@@ -47,6 +47,7 @@
 		     Grpc.AspNetCore + Grpc.Reflection + Google.Protobuf stack it carries transitively. -->
 		<ProjectReference Include="..\..\src\BifrostQL.Server\BifrostQL.Server.csproj" />
 		<ProjectReference Include="..\..\src\BifrostQL.Grpc\BifrostQL.Grpc.csproj" />
+		<ProjectReference Include="..\..\src\BifrostQL.Oidc\BifrostQL.Oidc.csproj" />
 		<!-- Declarative MCP tool document loader/validator (AddBifrostMcpTools) exercised by
 		     the sample-tool-document startup-validation integration test (mcp-tools slice 7). -->
 		<ProjectReference Include="..\..\src\BifrostQL.Mcp\BifrostQL.Mcp.csproj" />

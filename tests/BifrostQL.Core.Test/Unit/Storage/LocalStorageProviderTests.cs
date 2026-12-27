@@ -387,7 +387,7 @@ public class LocalStorageProviderTests : IDisposable
     [InlineData(0)]
     public async Task ReceiveAsync_StoresNothing_WhenTheContentIsAnotherSize(int length)
     {
-        Assert.Equal(ReceiveOutcome.WrongSize, await _provider.ReceiveAsync(TransferConfig, "staged/x", new MemoryStream(new byte[length]), 10));
+        Assert.Equal(ReceiveOutcome.WrongSize, await _provider.ReceiveAsync(TransferConfig, ".bifrost-staging/x", new MemoryStream(new byte[length]), 10));
 
         Assert.Empty(Directory.GetFiles(_tempDir, "*", SearchOption.AllDirectories));
     }
@@ -398,15 +398,15 @@ public class LocalStorageProviderTests : IDisposable
         var config = TransferConfig;
         // The second starts while the key is still free and finishes after the first.
         var slow = new SlowStream(new byte[] { 9, 9, 9 });
-        var second = _provider.ReceiveAsync(config, "staged/x", slow, 3);
+        var second = _provider.ReceiveAsync(config, ".bifrost-staging/x", slow, 3);
         await slow.Reading;
-        Assert.Equal(ReceiveOutcome.Stored, await _provider.ReceiveAsync(config, "staged/x", new MemoryStream(new byte[] { 1, 2, 3 }), 3));
+        Assert.Equal(ReceiveOutcome.Stored, await _provider.ReceiveAsync(config, ".bifrost-staging/x", new MemoryStream(new byte[] { 1, 2, 3 }), 3));
         slow.Open();
 
         Assert.Equal(ReceiveOutcome.AlreadyStored, await second);
-        Assert.Equal(ReceiveOutcome.AlreadyStored, await _provider.ReceiveAsync(config, "staged/x", new MemoryStream(new byte[] { 8, 8, 8 }), 3));
+        Assert.Equal(ReceiveOutcome.AlreadyStored, await _provider.ReceiveAsync(config, ".bifrost-staging/x", new MemoryStream(new byte[] { 8, 8, 8 }), 3));
 
-        Assert.Equal(new byte[] { 1, 2, 3 }, await _provider.DownloadAsync(config, "staged/x"));
+        Assert.Equal(new byte[] { 1, 2, 3 }, await _provider.DownloadAsync(config, ".bifrost-staging/x"));
         Assert.Single(Directory.GetFiles(_tempDir, "*", SearchOption.AllDirectories));
     }
 
@@ -450,23 +450,23 @@ public class LocalStorageProviderTests : IDisposable
     [Fact]
     public async Task DiscardPartialAsync_RemovesOnlyWhatInterruptedUploadsToThatKeyLeft()
     {
-        Directory.CreateDirectory(Path.Combine(_tempDir, "staged"));
+        Directory.CreateDirectory(Path.Combine(_tempDir, ".bifrost-staging"));
         foreach (var name in new[] { "x", "x.1.partial", "x.2.partial", "xy.1.partial" })
-            await File.WriteAllTextAsync(Path.Combine(_tempDir, "staged", name), "");
+            await File.WriteAllTextAsync(Path.Combine(_tempDir, ".bifrost-staging", name), "");
 
-        await _provider.DiscardPartialAsync(TransferConfig, "staged/x");
+        await _provider.DiscardPartialAsync(TransferConfig, ".bifrost-staging/x");
 
-        Assert.Equal(new[] { "x", "xy.1.partial" }, Directory.GetFiles(Path.Combine(_tempDir, "staged")).Select(Path.GetFileName).Order());
+        Assert.Equal(new[] { "x", "xy.1.partial" }, Directory.GetFiles(Path.Combine(_tempDir, ".bifrost-staging")).Select(Path.GetFileName).Order());
     }
 
     [Fact]
     public async Task CopyAsync_OfAFileThatIsNoLongerTheOneMeasured_LeavesNoCopy()
     {
         var config = TransferConfig;
-        await _provider.UploadAsync(config, "staged/x", new byte[] { 1, 2, 3 });
+        await _provider.UploadAsync(config, ".bifrost-staging/x", new byte[] { 1, 2, 3 });
 
         await Assert.ThrowsAsync<IOException>(
-            () => _provider.CopyAsync(config, "staged/x", new StoredObject(2, null), "docs/x", "image/png"));
+            () => _provider.CopyAsync(config, ".bifrost-staging/x", new StoredObject(2, null), "docs/x", "image/png"));
 
         Assert.Null(await _provider.StatAsync(config, "docs/x"));
     }

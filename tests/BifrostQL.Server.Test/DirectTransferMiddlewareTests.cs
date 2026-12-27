@@ -70,7 +70,7 @@ namespace BifrostQL.Server.Test
             var secret = UploadToken.RouteSecretOf(UploadToken.New());
             await store.InsertAsync(new UploadRecord(
                 UploadToken.HashOfRouteSecret(secret), new UploadOwner("", caller), "main.docs", "file",
-                $"staged/docs/file/{UploadToken.NewObjectName()}", Size, "image/png", null, Used: false),
+                $".bifrost-staging/docs/file/{UploadToken.NewObjectName()}", Size, "image/png", null, Used: false),
                 _clock.GetUtcNow(), _clock.GetUtcNow().AddMinutes(15), default);
             return "/_upload/" + secret;
         }

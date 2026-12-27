@@ -221,7 +221,7 @@ public class S3StorageProviderTests
     public async Task CreateUploadUrlAsync_signs_the_length_the_type_and_that_nothing_is_replaced()
     {
         var upload = await SigningProvider().CreateUploadUrlAsync(
-            Config("base"), "staged/docs/file/x", "application/pdf", 12345, TimeSpan.FromMinutes(15));
+            Config("base"), ".bifrost-staging/docs/file/x", "application/pdf", 12345, TimeSpan.FromMinutes(15));
         var query = QueryOf(upload.Url);
 
         Assert.Equal("content-length;content-type;host;if-none-match", query["X-Amz-SignedHeaders"]);
@@ -247,7 +247,7 @@ public class S3StorageProviderTests
         var s3 = new FakeS3();
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => ((IDirectTransferProvider)new S3StorageProvider(_ => s3.Client))
-            .CopyAsync(Config(), "staged/x", new StoredObject(3, null), "docs/x", "image/png"));
+            .CopyAsync(Config(), ".bifrost-staging/x", new StoredObject(3, null), "docs/x", "image/png"));
 
         await s3.Client.DidNotReceiveWithAnyArgs().CopyObjectAsync(default(Amazon.S3.Model.CopyObjectRequest)!, default);
     }

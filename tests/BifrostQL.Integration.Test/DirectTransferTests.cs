@@ -46,6 +46,9 @@ public sealed class DirectTransferTests
     // The bucket's prefix. Stores below take and list the keys pointers and records hold, without it.
     private const string Prefix = "files";
 
+    /// <summary>Where uploads wait: the guide's lifecycle rule names it.</summary>
+    private const string Staging = ".bifrost-staging/";
+
     private sealed record Caller(string User, string Role, string Tenant);
 
     private static readonly Caller Ann = new("ann", "clerk", "acme");
@@ -617,11 +620,11 @@ public sealed class DirectTransferTests
         var kept = (await host.Bucket.FilesAsync()).Keys.Single();
         await host.SendAsync(Ann, Pdf);
         // What a host that died before its commit leaves: a copy, and the token unused.
-        var staged = (await host.Bucket.FilesAsync()).Keys.Single(k => k.StartsWith("staged/", StringComparison.Ordinal));
-        await host.Bucket.PutAsync($"{staged["staged/".Length..]}/{new string('a', 32)}", Pdf);
+        var staged = (await host.Bucket.FilesAsync()).Keys.Single(k => k.StartsWith(Staging, StringComparison.Ordinal));
+        await host.Bucket.PutAsync($"{staged[Staging.Length..]}/{new string('a', 32)}", Pdf);
         // And one that died after it: the staged object of a used token, and a losing write's copy.
         var folder = kept[..kept.LastIndexOf('/')];
-        await host.Bucket.PutAsync("staged/" + folder, Pdf);
+        await host.Bucket.PutAsync(Staging + folder, Pdf);
         await host.Bucket.PutAsync($"{folder}/{new string('b', 32)}", Pdf);
         // A file that is no upload's.
         await host.Bucket.PutAsync("docs/file/other", Pdf);
@@ -638,7 +641,7 @@ public sealed class DirectTransferTests
     [SkippableTheory]
     [InlineData(Local)]
     [InlineData(S3)]
-    public async Task ATableNamedLikeTheStagingFolder_KeepsItsFiles(string store)
+    public async Task ATableCalledStaged_KeepsItsFilesUnderItsOwnName(string store)
     {
         await using var host = await Host.StartAsync(store);
         var target = await host.SendAsync(Ann, Pdf, column: "document", table: "staged");
@@ -649,7 +652,7 @@ public sealed class DirectTransferTests
         await host.SweepUntilEmptyAsync();
         var inserted = await NamedAsync();
         (await host.Bucket.FilesAsync()).Keys.Should().Equal(inserted);
-        inserted.Should().NotStartWith("staged/", "a bucket rule may expire everything under it");
+        inserted.Should().StartWith("staged/document/");
 
         var next = Content(500);
         target = await host.SendAsync(Ann, next, column: "document", id: "1", table: "staged");

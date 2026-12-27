@@ -790,11 +790,10 @@ can open that one file until it expires, so keep `expirationMinutes` short.
   origin than the site, call `app.UseCors(…)` before BifrostQL is mounted: its routes answer `OPTIONS` themselves, without CORS headers.
 - **One file per address** rests on the store honouring `If-None-Match: *` on a `PUT`. AWS S3 and MinIO do. A store that ignores it
   lets whoever holds an address replace the file until the write; the size and the type stay fixed, and a file a row names never changes.
-- **A lifecycle rule** that expires objects under `staged/` after a day (below the bucket's prefix, if you set one). The
+- **A lifecycle rule** that expires objects under `.bifrost-staging/` after a day (below the bucket's prefix, if you set one). The
   clean-up cannot find an upload that ends after it ran, nor a copy that the store finishes after the server gave up on it.
-  The rule covers the uploads. A late copy is outside `staged/` and stays: a stray object of the declared size, which no row
-  names. If a table of yours is itself called `staged` and its files were stored by an earlier version, they
-  are under that prefix too: leave the rule out.
+  The rule covers the uploads. A late copy is outside that folder and stays: a stray object of the declared size, which no row
+  names. BifrostQL keeps nothing else under the name; if you do, move it first.
 - **Address.** `endpoint` must be one the browser can reach, not a name only your servers resolve.
 - **Permissions.** The server's credentials need `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject` and,
   for the clean-up, `s3:ListBucket`.
@@ -820,9 +819,8 @@ can open that one file until it expires, so keep `expirationMinutes` short.
   `FILE_UPLOAD_TOKEN_INVALID`, whatever the reason.
 - **Everything is checked again** when the token is used, before the file is copied: policy, write scope, validation, the column's
   current limits, and the size of the object the store holds.
-- **A row never names what a browser can write.** The file is sent to `staged/<table>/<column>/<random>` and copied
-  inside the store to `<table>/<column>/<random>/<random>` for the write, in at most five minutes. No table's files
-  go under `staged/`: those of a table with that name go under `_staged/`. The copy is of the very object that was measured, and
+- **A row never names what a browser can write.** The file is sent to `.bifrost-staging/<table>/<column>/<random>` and copied
+  inside the store to `<table>/<column>/<random>/<random>` for the write, in at most five minutes. The copy is of the very object that was measured, and
   carries the declared type only when it is one of the `INLINE` types above, else `application/octet-stream`, so the
   store's own plain address runs nothing either.
 - **A crash of the server loses nothing.** The copy is made before the transaction, and the token's row records which copy the write

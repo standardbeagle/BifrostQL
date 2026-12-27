@@ -22,10 +22,10 @@ public sealed class DirectUploadsTests
         .Build().Tables.Single();
 
     [Theory]
-    [InlineData("staged")]
-    [InlineData("STAGED")]
-    [InlineData("staged.")]
-    [InlineData("staged ")]
+    [InlineData(".bifrost-staging")]
+    [InlineData(".Bifrost-Staging")]
+    [InlineData(".bifrost-staging.")]
+    [InlineData(".bifrost-staging ")]
     public void ARowsKey_IsNeverInTheStagingFolder(string table)
     {
         FileMetadata.GenerateFileKey(table, "file", "1").Should().StartWith("_" + table + "/file/");
@@ -33,19 +33,26 @@ public sealed class DirectUploadsTests
         var model = Table(table);
         var folder = $"_{table}/file/{A}";
         DirectUploads.Locate(model, model.ColumnLookup["file"], $"{folder}/{B}")
-            .Should().Be(new DirectUploads.Location($"staged/{folder}", folder, IsStaged: false));
-        DirectUploads.Locate(model, model.ColumnLookup["file"], $"staged/{folder}")
-            .Should().Be(new DirectUploads.Location($"staged/{folder}", folder, IsStaged: true));
+            .Should().Be(new DirectUploads.Location($".bifrost-staging/{folder}", folder, IsStaged: false));
+        DirectUploads.Locate(model, model.ColumnLookup["file"], $".bifrost-staging/{folder}")
+            .Should().Be(new DirectUploads.Location($".bifrost-staging/{folder}", folder, IsStaged: true));
     }
 
     [Theory]
+    [InlineData("staged")]
+    [InlineData("_staged")]
+    [InlineData("bifrost-staging")]
+    public void AnyOtherTablesKey_StartsWithItsOwnName(string table)
+        => FileMetadata.GenerateFileKey(table, "file", "1").Should().StartWith(table + "/file/");
+
+    [Theory]
     [InlineData($"docs/file/{A}")]
-    [InlineData($"staged/docs/file/{A}/{B}")]
-    [InlineData($"staged/other/file/{A}")]
-    [InlineData($"staged/docs/other/{A}")]
+    [InlineData($".bifrost-staging/docs/file/{A}/{B}")]
+    [InlineData($".bifrost-staging/other/file/{A}")]
+    [InlineData($".bifrost-staging/docs/other/{A}")]
     [InlineData($"docs/file/{A}/../{B}")]
     [InlineData($"docs/file/../{A}")]
-    [InlineData("staged/docs/file/1_20260101_ab.pdf")]
+    [InlineData(".bifrost-staging/docs/file/1_20260101_ab.pdf")]
     [InlineData("")]
     public void AKeyThatIsNotAnUploadsOfTheColumn_LocatesNothing(string key)
     {
@@ -64,7 +71,7 @@ public sealed class DirectUploadsTests
         });
         var bucket = new StorageBucketConfig { BucketName = "b" };
         var upload = new StagedUpload(
-            null!, provider, bucket, new UploadRecord("hash", new UploadOwner("", "ann"), "dbo.docs", "file", "staged/x", 3, "text/html", null, false),
+            null!, provider, bucket, new UploadRecord("hash", new UploadOwner("", "ann"), "dbo.docs", "file", ".bifrost-staging/x", 3, "text/html", null, false),
             new StoredObject(3, "tag"), new FileMetadata { FileKey = "docs/x" }, "dbo.docs.file", TimeProvider.System, TimeSpan.FromMilliseconds(50));
 
         var act = () => upload.WriteAsync<int>(_ => throw new InvalidOperationException("nothing may be written"), CancellationToken.None)
@@ -73,7 +80,7 @@ public sealed class DirectUploadsTests
         (await act.Should().ThrowAsync<BifrostExecutionError>()).Which.ErrorCode.Should().Be(FileStorageErrors.StorageFailedCode);
         await provider.Received(1).DeleteAsync(bucket, "docs/x", CancellationToken.None);
         await provider.Received(1).CopyAsync(
-            bucket, "staged/x", new StoredObject(3, "tag"), "docs/x", "application/octet-stream", Arg.Any<CancellationToken>());
+            bucket, ".bifrost-staging/x", new StoredObject(3, "tag"), "docs/x", "application/octet-stream", Arg.Any<CancellationToken>());
     }
 
     [Fact]

@@ -81,8 +81,6 @@ apply each breaking or behaviour-change step on the way.
   [Direct transfers](https://standardbeagle.github.io/BifrostQL/guides/file-storage/#direct-transfers). (#172)
 - **Every host now registers ASP.NET Core Data Protection** (`AddDataProtection`), which seals the local provider's download
   addresses. Hosts behind one address must share its keys, and set the same `SetApplicationName`, for those to work on each other.
-- **New files of a table named `staged` are stored under `_staged/`,** since direct uploads wait under `staged/`. Rows
-  written before keep their keys.
 - **A file's `accessUrl` lasts seven days at most,** which is the longest S3 accepts, also when `maxurlexpiry` is higher.
 - **A recursive folder listing of the local provider does not enter symbolic links,** so a link cannot lead it out of the bucket
   or round in a circle.

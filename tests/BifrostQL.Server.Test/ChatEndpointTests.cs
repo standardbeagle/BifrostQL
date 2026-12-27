@@ -8,6 +8,7 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Xunit;
@@ -401,6 +402,46 @@ namespace BifrostQL.Server.Test
                     throw new InvalidOperationException("The Anthropic api key is not configured.")));
 
             (await act.Should().ThrowAsync<InvalidOperationException>()).WithMessage("*api key*");
+        }
+
+        [Fact]
+        public async Task UseBifrostChat_WithoutAModel_DoesNotStart_AndNamesThePackage()
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => BuildOptionHostAsync(_ => { }, _ => { }));
+
+            Assert.Equal(
+                "UseBifrostChat is called, but the package BifrostQL.Anthropic is not registered. Add the package and "
+                + "call services.AddBifrostAnthropic(), or register your own IChatCompletionService.",
+                error.Message);
+        }
+
+        [Fact]
+        public async Task AddBifrostAnthropic_PutsClaudeBehindTheChat()
+        {
+            // The key check in the Claude service's constructor is what answers here, so the
+            // chat resolved that service and not another one.
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => BuildOptionHostAsync(
+                _ => { },
+                services =>
+                {
+                    services.AddSingleton<IConfiguration>(new ConfigurationBuilder()
+                        .AddInMemoryCollection(new Dictionary<string, string?> { ["BifrostQL:Chat:MaxTokens"] = "none" })
+                        .Build());
+                    services.AddBifrostAnthropic();
+                }));
+
+            Assert.Contains("BifrostQL:Chat:MaxTokens", error.Message);
+        }
+
+        [Fact]
+        public void AddBifrostAnthropic_LeavesTheAppsOwnModelInPlace()
+        {
+            var services = new ServiceCollection();
+            services.AddSingleton<IChatCompletionService>(_h.Fake);
+            services.AddBifrostAnthropic();
+
+            Assert.Same(_h.Fake, services.BuildServiceProvider().GetRequiredService<IChatCompletionService>());
         }
 
         [Fact]

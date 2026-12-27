@@ -1,0 +1,53 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<!-- Ship XML docs in the package (IntelliSense). Missing summaries are allowed; malformed docs and dead crefs fail the build. -->
+		<GenerateDocumentationFile>true</GenerateDocumentationFile>
+		<NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+		<TargetFrameworks>net9.0;net10.0;net11.0</TargetFrameworks>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<Nullable>enable</Nullable>
+		<!-- The types keep the namespaces they had in BifrostQL.Core. -->
+		<RootNamespace>BifrostQL.Core.Modules.Chat</RootNamespace>
+		<PackageId>BifrostQL.Anthropic</PackageId>
+		<PackageVersion>0.4.11</PackageVersion>
+		<Version>0.4.11</Version>
+		<Authors>Andy Brummer</Authors>
+		<Company>Standard Beagle Studio</Company>
+		<Description>Claude as the model behind BifrostQL's chat endpoints: the Anthropic API client and its settings.</Description>
+		<EnablePackageValidation>true</EnablePackageValidation>
+		<PackageProjectUrl>https://github.com/standardbeagle/BifrostQL</PackageProjectUrl>
+		<RepositoryUrl>https://github.com/standardbeagle/BifrostQL</RepositoryUrl>
+		<RepositoryType>git</RepositoryType>
+		<PackageTags>GraphQL Anthropic Claude chat LLM</PackageTags>
+		<PackageLicenseExpression>MIT</PackageLicenseExpression>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<Copyright>Copyright © Standard Beagle Studio LLC.</Copyright>
+		<IncludeSymbols>True</IncludeSymbols>
+		<SymbolPackageFormat>snupkg</SymbolPackageFormat>
+		<DebugType>embedded</DebugType>
+		<IsPackable>true</IsPackable>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<!-- Official Anthropic C# SDK, wrapped behind Core's IChatCompletionService: nothing
+		     outside this package sees its types. -->
+		<PackageReference Include="Anthropic" Version="13.25.0" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\BifrostQL.Core\BifrostQL.Core.csproj" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<!-- The tests drive the real tool loop and fake only the SDK's IMessageService (the
+		     internal constructor). -->
+		<InternalsVisibleTo Include="BifrostQL.Core.Test" />
+		<InternalsVisibleTo Include="BifrostQL.Server.Test" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<None Include="README.md" Pack="true" PackagePath="/" />
+	</ItemGroup>
+
+</Project>

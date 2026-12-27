@@ -67,8 +67,8 @@ namespace BifrostQL.UI.Web
         }
 
         /// <summary>
-        /// Registers the completion service with <paramref name="apiKey"/> (before <c>AddBifrostQL</c>,
-        /// whose own registration is a TryAdd and would otherwise read the key from configuration).
+        /// Registers the completion service with <paramref name="apiKey"/>, not with
+        /// <c>AddBifrostAnthropic</c>, which would read the key from configuration.
         /// No key, or an <paramref name="expose"/>d host, leaves the chat disabled and registers nothing.
         /// An embedding host that registered its own <see cref="IChatCompletionService"/> first (the
         /// desktop E2E suite's scripted model, <c>BifrostUiApp.RunAsync</c>'s internal seam) enables the

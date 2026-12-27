@@ -17,8 +17,9 @@ namespace BifrostQL.Server
         ///
         /// Fails fast at startup, not on the first user request: the options are
         /// validated here and <see cref="IChatCompletionService"/> is resolved
-        /// eagerly, so a deployment with chat endpoints registered but no Anthropic
-        /// api key configured refuses to start.
+        /// eagerly, so a deployment with chat endpoints but no model behind them (no
+        /// <c>AddBifrostAnthropic</c> of the package BifrostQL.Anthropic and no service of
+        /// its own), or without an Anthropic api key, refuses to start.
         /// </summary>
         public static IApplicationBuilder UseBifrostChat(
             this IApplicationBuilder app,
@@ -58,7 +59,9 @@ namespace BifrostQL.Server
 
             // Startup health gate: constructing the completion service performs its
             // fail-fast configuration checks (e.g. the Anthropic api-key check).
-            _ = services.GetRequiredService<IChatCompletionService>();
+            if (services.GetService<IChatCompletionService>() is null)
+                throw MissingPackage.Error($"{nameof(UseBifrostChat)} is called", "BifrostQL.Anthropic",
+                    "services.AddBifrostAnthropic()", $"register your own {nameof(IChatCompletionService)}");
 
             return app.UseMiddleware<BifrostChatMiddleware>(options);
         }

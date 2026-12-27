@@ -95,6 +95,7 @@ export default defineConfig({
 					label: 'Guides',
 					items: [
 						{ label: 'Developer Guide', slug: 'guides/developer-guide' },
+						{ label: 'Upgrading to 0.5', slug: 'guides/upgrade-to-0-5' },
 						{ label: 'Queries', slug: 'guides/queries' },
 						{ label: 'Aggregate Queries (GROUP BY)', slug: 'guides/aggregate-queries' },
 						{ label: 'Joins', slug: 'guides/joins' },

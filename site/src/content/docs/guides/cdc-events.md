@@ -193,7 +193,7 @@ Built-in dispatcher behavior and defaults:
   undelivered even when the sink is healthy.
 
 The dispatcher resolves one `IEventSink`. Three ship: the HTTP webhook sink
-(`Cdc:WebhookUrl`), the NATS sink (`Cdc:NatsUrl`) and the Postmark email sink
+(`Cdc:WebhookUrl`), the NATS sink (`Cdc:NatsUrl`, from the `BifrostQL.Nats` package) and the Postmark email sink
 (`Cdc:Postmark`). When a NATS URL is configured NATS wins over the webhook. A
 `Cdc:Postmark` section sits in front of that choice: rows whose `aggregate` starts
 with its prefix go to Postmark, and every other row goes to NATS or the webhook. A
@@ -422,6 +422,15 @@ To rotate without dropping deliveries:
 ```
 
 ### NATS sink
+
+Install the `BifrostQL.Nats` package and register the sink:
+
+```csharp
+builder.Services.AddBifrostNats();
+builder.Services.AddBifrostQL(options => options.BindStandardConfig(builder.Configuration));
+```
+
+An app that sets `Cdc:NatsUrl` without the package does not start.
 
 Set `Cdc:NatsUrl` to the NATS server URL in `appsettings.json`:
 

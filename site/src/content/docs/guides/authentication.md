@@ -332,7 +332,21 @@ BifrostQL normalizes authenticated OIDC principals into the same `AppIdentity` c
 
 ### 1. Configure OIDC and register claim mappers
 
-When `BifrostQL:DisableAuth` is `false` and `JwtSettings` is present, `AddBifrostQL` registers cookie authentication and an `AddOpenIdConnect("oauth2", ...)` handler from `JwtSettings`:
+Provider login comes from the `BifrostQL.Oidc` package:
+
+```bash
+dotnet add package BifrostQL.Oidc
+```
+
+```csharp
+builder.Services.AddBifrostQL(options => options
+    .AddOidc()
+    .BindStandardConfig(builder.Configuration));
+```
+
+`AddBifrostEndpoints` takes the same call. With auth on, an app that sets `JwtSettings:ClientId` or `JwtSettings:Bearer` without `AddOidc()` does not start; the error names the package.
+
+When `BifrostQL:DisableAuth` is `false` and `JwtSettings:ClientId` is set, `AddBifrostQL` registers cookie authentication and an `AddOpenIdConnect("oauth2", ...)` handler from `JwtSettings`:
 
 ```json
 {
@@ -485,7 +499,7 @@ BifrostQL also supports OAuth2/OIDC via raw JWT bearer tokens, without the cooki
 
 ### From configuration: `JwtSettings:Bearer`
 
-A `JwtSettings:Bearer` section makes `AddBifrostQL` register bearer-token validation itself, with no host code. A request carrying `Authorization: Bearer ...` is authenticated by the token; any other request by the login cookie, so the OIDC or local login keeps working on the same host:
+With the `BifrostQL.Oidc` package and its [`AddOidc()` call](#1-configure-oidc-and-register-claim-mappers), a `JwtSettings:Bearer` section makes `AddBifrostQL` register bearer-token validation itself. A request carrying `Authorization: Bearer ...` is authenticated by the token; any other request by the login cookie, so the OIDC or local login keeps working on the same host:
 
 ```json
 {
@@ -537,6 +551,12 @@ Add your identity provider settings to `appsettings.json`:
 ```
 
 #### 2. Wire up authentication middleware
+
+An app that registers its own bearer handler does not need `BifrostQL.Oidc`. It references ASP.NET Core's handler:
+
+```bash
+dotnet add package Microsoft.AspNetCore.Authentication.JwtBearer
+```
 
 Add JWT bearer authentication before BifrostQL in your `Program.cs`:
 

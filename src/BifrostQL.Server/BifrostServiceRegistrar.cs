@@ -493,6 +493,7 @@ namespace BifrostQL.Server
             // purge delete is pipeline-routed and per-tenant-scoped; a host with no retain/ttl
             // metadata idles without touching the database and picks up a reload that adds one.
             RegisterRetentionPurgeServices(services);
+            RegisterDirectTransferServices(services);
         }
 
         // A configuration reload (a rotated token, a confirmed sender) swaps the Postmark sink's
@@ -606,6 +607,35 @@ namespace BifrostQL.Server
                 new DetachedLoopHostedService(
                     "retention-purge",
                     sp.GetRequiredService<BifrostQL.Core.Modules.Retention.RetentionPurgeEngine>().RunAsync,
+                    sp.GetService<ILogger<DetachedLoopHostedService>>()));
+        }
+
+        /// <summary>
+        /// Registers what a file column's direct transfers need of the host: the addresses of the
+        /// routes <see cref="BifrostQL.Server.Transfers.DirectTransferMiddleware"/> serves (sealed
+        /// with Data Protection) and the sweep of uploads nothing used. The sweep looks only at
+        /// endpoints this host has loaded and reads nothing for a model that names no upload store.
+        /// </summary>
+        private static void RegisterDirectTransferServices(IServiceCollection services)
+        {
+            services.AddDataProtection();
+            services.AddHttpContextAccessor();
+            services.TryAddSingleton(BifrostQL.Server.Transfers.DirectTransferLimits.Default);
+            services.TryAddSingleton(sp => new BifrostQL.Server.Transfers.DirectTransferRoutes(
+                sp.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(),
+                sp.GetService<TimeProvider>() ?? TimeProvider.System,
+                sp.GetService<Microsoft.AspNetCore.Http.IHttpContextAccessor>()));
+            services.TryAddSingleton<BifrostQL.Core.Storage.DirectTransfer.IDirectTransferRoutes>(
+                sp => sp.GetRequiredService<BifrostQL.Server.Transfers.DirectTransferRoutes>());
+            services.TryAddSingleton(sp => new BifrostQL.Core.Storage.DirectTransfer.UploadSweep(
+                sp.GetRequiredService<Core.Schema.PathCache<GraphQL.Inputs>>(),
+                new BifrostQL.Core.Storage.FileStorageService(),
+                sp.GetService<TimeProvider>(),
+                sp.GetService<ILogger<BifrostQL.Core.Storage.DirectTransfer.UploadSweep>>()));
+            services.AddSingleton<Microsoft.Extensions.Hosting.IHostedService>(sp =>
+                new DetachedLoopHostedService(
+                    "upload-sweep",
+                    sp.GetRequiredService<BifrostQL.Core.Storage.DirectTransfer.UploadSweep>().RunAsync,
                     sp.GetService<ILogger<DetachedLoopHostedService>>()));
         }
 

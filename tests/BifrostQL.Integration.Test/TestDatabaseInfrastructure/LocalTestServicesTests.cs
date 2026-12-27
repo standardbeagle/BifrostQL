@@ -28,6 +28,14 @@ public sealed class LocalTestServicesTests
         => LocalTestServices.Needed(Env(AllThree), port => port == 55440).Should().Equal("sqlserver", "mysql");
 
     [Fact]
+    public void The_s3_store_is_started_when_configured_on_this_machine_and_silent()
+    {
+        LocalTestServices.Needed(Env(("BIFROST_TEST_MINIO", "http://127.0.0.1:59000")), _ => false).Should().Equal("minio");
+        LocalTestServices.Needed(Env(("BIFROST_TEST_MINIO", "http://127.0.0.1:59000")), port => port == 59000).Should().BeEmpty();
+        LocalTestServices.Needed(Env(("BIFROST_TEST_MINIO", "http://store.example:59000")), _ => false).Should().BeEmpty();
+    }
+
+    [Fact]
     public void An_unconfigured_or_remote_engine_is_never_started()
         => LocalTestServices.Needed(Env(("BIFROST_TEST_POSTGRES", "Host=db.example;Port=55440")), _ => false).Should().BeEmpty();
 

@@ -73,6 +73,20 @@ apply each breaking or behaviour-change step on the way.
   the pool had not yet seen that the server closed the connection. The write now starts on a new one there too.
 - **Fixed: `docker build` works again.** The image was still built with the .NET 10 SDK, which cannot
   build the .NET 11 target. It is built with SDK 11 now and still runs on .NET 10.
+- **Files can go straight between the browser and the store.** Set `upload:direct` in a column's `file` value and name a
+  store table with `:root { file-upload-store: … }`. `_fileUploadTarget` answers where to `PUT` the bytes (a presigned address
+  for S3, MinIO and R2; a streaming route for the local provider), and `insertWithFiles` or `_fileUpload` then takes the
+  single-use `uploadToken` in place of the content. `_fileDownload(disposition:)` answers an address a browser can open: `ATTACHMENT` saves
+  the file under its name, and `INLINE` shows PNG, JPEG, GIF, WebP and PDF; HTML and SVG are always saved, never shown. In React,
+  `uploadDirect` reports progress, and `useBifrostClient().mutate` takes `forgetWhenAborted`. A table with `operation-id` takes a `_fileUpload` with a token under an operation id. A column
+  without `upload:direct` works as before. The guide lists what the bucket needs: CORS headers and a lifecycle rule. See
+  [Direct transfers](https://standardbeagle.github.io/BifrostQL/guides/file-storage/#direct-transfers). (#172)
+- **Every host now registers ASP.NET Core Data Protection** (`AddDataProtection`), which seals the local provider's download
+  addresses. Hosts behind one address must share its keys, and set the same `SetApplicationName`, for those to work on each other.
+- **A file's `accessUrl` lasts seven days at most,** which is the longest S3 accepts, also when `maxurlexpiry` is higher.
+- **A folder listing of the local provider leaves symbolic links out,** to files and to folders, so a link cannot lead it out of
+  the bucket or round in a circle, and one that leads nowhere does not fail it.
+- **A custom storage provider** takes direct transfers by implementing `IPresignedTransferProvider` or `IHostedTransferProvider`.
 
 ## 0.4.60 — 2026-12-26 (column rules, writes on dead connections, fewer packages)
 

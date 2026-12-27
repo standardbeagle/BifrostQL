@@ -452,8 +452,9 @@ save's is the root's key.
 
 A table that sets `operation-id: required` refuses every write that carries no id with
 `OPERATION_ID_REQUIRED`, and writes nothing. The check runs on every write path. Only a
-GraphQL `insert`, `update`, `upsert`, `delete`, `_batch` or `save`, or a recorded server
-operation (below), can carry an id, so `sync`, `delta`, `updateWhere`, file mutations, an
+GraphQL `insert`, `insertWithFiles`, `update`, `upsert`, `delete`, `_batch` or `save`, a `_fileUpload` with an
+`uploadToken` (in the `Idempotency-Key` header only), or a recorded server
+operation (below), can carry an id, so `sync`, `delta`, `updateWhere`, `_fileUpload` with the content inline, `_fileDelete`, an
 unrecorded server operation, LLM chat plan writes and protocol adapter writes cannot write such
 a table. A `save` with an id covers its whole tree, so the
 tree's nested writes to a required table are recorded with it. That needs a root table that opts

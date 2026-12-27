@@ -331,6 +331,17 @@ public sealed class LinkReadHttpTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData("INLINE")]
+    [InlineData("ATTACHMENT")]
+    public async Task Anonymous_IsGivenAnAddressToOpen_WithAFilesTokenAndId(string disposition)
+    {
+        using var reply = await PostAsync(FileDownload($"""link: "{Token}", id: "11", disposition: {disposition} """, fields: "accessUrl"));
+
+        (await JsonAsync(reply)).GetProperty("data").GetProperty("_fileDownload").GetProperty("accessUrl").GetString()
+            .Should().StartWith("/_blob?s=");
+    }
+
+    [Theory]
     [InlineData(WrongToken, "11")]
     [InlineData("TOK_A1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P6", "11")]
     [InlineData(Token, "20")] // another invoice's file: the token does not read its row
@@ -353,13 +364,15 @@ public sealed class LinkReadHttpTests : IAsyncLifetime
 
         using var read = await PostAsync(
             $$"""{ invoice_link_files(filter: { token: { _eq: "{{Token}}" } }) { data { id attachment } } }""", client: client);
-        using var file = await PostAsync(FileDownload($"""link: "{Token}", id: "11" """), client: client);
-
         var rows = Rows(await JsonAsync(read), "invoice_link_files").ToList();
         rows.Should().HaveCount(2, "the link still reads its rows");
         rows.Should().OnlyContain(r => r.GetProperty("attachment").ValueKind == JsonValueKind.Null);
-        file.StatusCode.Should().Be(HttpStatusCode.OK, await file.Content.ReadAsStringAsync());
-        (await JsonAsync(file)).GetProperty("data").GetProperty("_fileDownload").ValueKind.Should().Be(JsonValueKind.Null);
+        foreach (var disposition in new[] { "null", "INLINE", "ATTACHMENT" })
+        {
+            using var file = await PostAsync(FileDownload($"""link: "{Token}", id: "11", disposition: {disposition} """), client: client);
+            file.StatusCode.Should().Be(HttpStatusCode.OK, await file.Content.ReadAsStringAsync());
+            (await JsonAsync(file)).GetProperty("data").GetProperty("_fileDownload").ValueKind.Should().Be(JsonValueKind.Null);
+        }
     }
 
     public static IEnumerable<object[]> RefusedDownloads() => new[]
@@ -384,8 +397,8 @@ public sealed class LinkReadHttpTests : IAsyncLifetime
         body.Should().NotContain(".pdf").And.NotContain(Token[..20]);
     }
 
-    private static string FileDownload(string args, string table = "invoice_link_files", string column = "attachment")
-        => $$"""{ _fileDownload(table: "{{table}}", column: "{{column}}", {{args}}) { fileKey originalName } }""";
+    private static string FileDownload(string args, string table = "invoice_link_files", string column = "attachment", string fields = "fileKey originalName")
+        => $$"""{ _fileDownload(table: "{{table}}", column: "{{column}}", {{args}}) { {{fields}} } }""";
 
     // ---- the login gate and link pages ---------------------------------------------------------
 

@@ -38,7 +38,7 @@ public sealed class FileInsertCleanupTests : IDisposable
     [MemberData(nameof(Failures))]
     public async Task AFailureBeforeTheRowWasWritten_RemovesItsFile(Exception failure)
     {
-        var insert = Insert();
+        var insert = await InsertAsync();
 
         var act = () => insert.RunAsync(async () =>
         {
@@ -80,7 +80,7 @@ public sealed class FileInsertCleanupTests : IDisposable
                      new ObjectDisposedException("rollback"), new FakeDbException("23503"), new TimeoutException("rollback"),
                  })
         {
-            var insert = Insert();
+            var insert = await InsertAsync();
             var before = Files().Length;
             var factory = Substitute.For<IDbConnFactory>();
             factory.GetConnection().Returns(_ => new FakeConnection(commit, rollback));
@@ -106,7 +106,7 @@ public sealed class FileInsertCleanupTests : IDisposable
     public async Task AStoreThatTakesTooLong_IsRefused_AndRemoved()
     {
         StorageProviderRegistry.Register("never-ends", () => new NeverEndingProvider());
-        var insert = Insert(new FileStorageService { InsertUploadTimeout = TimeSpan.FromMilliseconds(50) }, "never-ends");
+        var insert = await InsertAsync(new FileStorageService { InsertUploadTimeout = TimeSpan.FromMilliseconds(50) }, "never-ends");
 
         var act = () => insert.RunAsync(async () =>
         {
@@ -121,7 +121,7 @@ public sealed class FileInsertCleanupTests : IDisposable
     [Fact]
     public async Task AFailureAfterTheCommit_KeepsTheFile()
     {
-        var insert = Insert();
+        var insert = await InsertAsync();
 
         var act = () => insert.RunAsync(async () =>
         {
@@ -135,7 +135,7 @@ public sealed class FileInsertCleanupTests : IDisposable
         Files().Should().ContainSingle();
     }
 
-    private FileInsert Insert(FileStorageService? storage = null, string provider = "local")
+    private async Task<FileInsert> InsertAsync(FileStorageService? storage = null, string provider = "local")
     {
         var model = DbModelTestFixture.Create()
             .WithModelMetadata(MetadataKeys.Storage.Config, $"bucket:{_bucket};provider:{provider}")
@@ -146,7 +146,7 @@ public sealed class FileInsertCleanupTests : IDisposable
         {
             ["scan"] = new Dictionary<string, object?> { ["content"] = new byte[] { 1, 2, 3 }, ["filename"] = "a.pdf" },
         });
-        insert.MakePointers();
+        await insert.MakePointersAsync(Substitute.For<IBifrostContext>(), CancellationToken.None);
         return insert;
     }
 

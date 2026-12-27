@@ -203,9 +203,8 @@ public sealed class DeferredDeltaMutationHook : IInTransactionMutationHook
         var tableRef = context.Dialect!.TableReference(changeSetTable.TableSchema, changeSetTable.DbName);
         var insert = MutationCommandExecutor.BuildInsertInto(context.Dialect, changeSetTable, tableRef, changeSet.Keys);
         var returning = context.Dialect.ReturningIdentityClauseFor(changeSetTable.KeyColumns.Select(c => c.ColumnName).ToList());
-        var id = returning is null
-            ? await InsertAndReadIdentityAsync(context.Connection!, context.Transaction, insert + ";", context.Dialect.LastInsertedIdentity, changeSet, context.CancellationToken)
-            : await ExecuteScalarAsync(context.Connection!, context.Transaction, insert + returning + ";", changeSet, context.CancellationToken);
+        var (id, _) = await MutationCommandExecutor.ExecuteInsert(
+            context.Connection!, context.Transaction, context.Dialect, insert, returning, changeSet, context.CancellationToken);
         if (id is null || id is DBNull)
             throw new BifrostExecutionError("Deferred change-set store did not return its generated identity.");
 
@@ -236,29 +235,6 @@ public sealed class DeferredDeltaMutationHook : IInTransactionMutationHook
     private static bool SameTable(IDbTable left, IDbTable right)
         => string.Equals(left.TableSchema, right.TableSchema, StringComparison.OrdinalIgnoreCase)
            && string.Equals(left.DbName, right.DbName, StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// Runs the INSERT and reads the generated identity in ONE command, the shape every other
-    /// insert path uses (<c>{insert};SELECT {identity} ID;</c>). SQL Server's
-    /// <c>SCOPE_IDENTITY()</c> is scoped to the batch, and a parameterized command runs inside
-    /// <c>sp_executesql</c>, so a second command read NULL and every write to a deferrable table
-    /// failed on SQL Server.
-    /// </summary>
-    private static async ValueTask<object?> InsertAndReadIdentityAsync(
-        DbConnection connection, DbTransaction? transaction, string insert, string identity, Dictionary<string, object?> data,
-        CancellationToken cancellationToken)
-        => await ExecuteScalarAsync(connection, transaction, $"{insert}SELECT {identity} ID;", data, cancellationToken);
-
-    private static async ValueTask<object?> ExecuteScalarAsync(
-        DbConnection connection, DbTransaction? transaction, string sql, Dictionary<string, object?> data,
-        CancellationToken cancellationToken)
-    {
-        await using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        command.Transaction = transaction;
-        AddParameters(command, data);
-        return await command.ExecuteScalarAsync(cancellationToken);
-    }
 
     private static IDbTable RequireTable(IDbModel model, string name)
         => ModelTableReference.Find(model, name)

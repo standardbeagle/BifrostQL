@@ -160,7 +160,7 @@ public class S3StreamedPutTests
         {
             if (Position >= failsAt)
                 throw new EndOfStreamException("The sender went away.");
-            return base.ReadAsync(Position < 4 ? buffer[..1] : buffer, cancellationToken);
+            return base.ReadAsync(Position < 8 ? buffer[..1] : buffer, cancellationToken);
         }
     }
 

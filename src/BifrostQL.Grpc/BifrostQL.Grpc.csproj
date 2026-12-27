@@ -1,0 +1,66 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<!-- Ship XML docs in the package (IntelliSense). Missing summaries are allowed; malformed docs and dead crefs fail the build. -->
+		<GenerateDocumentationFile>true</GenerateDocumentationFile>
+		<NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+		<TargetFrameworks>net9.0;net10.0;net11.0</TargetFrameworks>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<Nullable>enable</Nullable>
+		<!-- The types keep the namespaces they had in BifrostQL.Server. -->
+		<RootNamespace>BifrostQL.Server.Grpc</RootNamespace>
+		<PackageId>BifrostQL.Grpc</PackageId>
+		<PackageVersion>0.4.11</PackageVersion>
+		<Version>0.4.11</Version>
+		<Authors>Andy Brummer</Authors>
+		<Company>Standard Beagle Studio</Company>
+		<Description>A gRPC front door for a BifrostQL server, generated from the database schema.</Description>
+		<EnablePackageValidation>true</EnablePackageValidation>
+		<PackageProjectUrl>https://github.com/standardbeagle/BifrostQL</PackageProjectUrl>
+		<RepositoryUrl>https://github.com/standardbeagle/BifrostQL</RepositoryUrl>
+		<RepositoryType>git</RepositoryType>
+		<PackageTags>GraphQL gRPC database API</PackageTags>
+		<PackageLicenseExpression>MIT</PackageLicenseExpression>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<Copyright>Copyright © Standard Beagle Studio LLC.</Copyright>
+		<IncludeSymbols>True</IncludeSymbols>
+		<SymbolPackageFormat>snupkg</SymbolPackageFormat>
+		<DebugType>embedded</DebugType>
+		<IsPackable>true</IsPackable>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<FrameworkReference Include="Microsoft.AspNetCore.App" />
+		<!-- The method set is generated from the model at run time and dispatched dynamically, so
+		     no compiled .proto stubs are needed. Grpc.Reflection carries the message types the
+		     identity-filtered reflection service reuses. Not the Grpc.AspNetCore bundle: it adds
+		     the gRPC client and the .proto compiler. -->
+		<PackageReference Include="Grpc.AspNetCore.Server" Version="2.85.0" />
+		<PackageReference Include="Grpc.Reflection" Version="2.85.0" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<!-- The implicit usings of the web SDK, which BifrostQL.Server builds with. -->
+		<Using Include="Microsoft.AspNetCore.Builder" />
+		<Using Include="Microsoft.AspNetCore.Hosting" />
+		<Using Include="Microsoft.AspNetCore.Http" />
+		<Using Include="Microsoft.AspNetCore.Routing" />
+		<Using Include="Microsoft.Extensions.Configuration" />
+		<Using Include="Microsoft.Extensions.DependencyInjection" />
+		<Using Include="Microsoft.Extensions.Hosting" />
+		<Using Include="Microsoft.Extensions.Logging" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\BifrostQL.Server\BifrostQL.Server.csproj" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<InternalsVisibleTo Include="BifrostQL.Server.Test" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<None Include="README.md" Pack="true" PackagePath="/" />
+	</ItemGroup>
+
+</Project>

@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using FluentAssertions;
 using Xunit;
@@ -19,11 +18,7 @@ public class MountAuthRequirementSourceScanTests
     [Fact]
     public void ServerSources_ContainExactlyOneAuthRequirementDerivation()
     {
-        var serverRoot = LocateServerSourceRoot();
-        serverRoot.Should().NotBeNull(
-            "the BifrostQL.Server source directory must be locatable from the test assembly");
-
-        var files = Directory.GetFiles(serverRoot!, "*.cs", SearchOption.AllDirectories)
+        var files = ServerSources.Files()
             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}")
                      && !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}"))
             .ToList();
@@ -74,19 +69,5 @@ public class MountAuthRequirementSourceScanTests
             "exactly one derivation of a mount's auth requirement may exist (MountAuthRequirement); " +
             "a second one is a second security decision that will drift. Offenders: "
             + string.Join(", ", offenders.Select(Path.GetFileName)));
-    }
-
-    private static string? LocateServerSourceRoot([CallerFilePath] string callerFilePath = "")
-    {
-        if (string.IsNullOrEmpty(callerFilePath))
-            return null;
-
-        // tests/BifrostQL.Server.Test/<this file> -> repo root -> src/BifrostQL.Server
-        var testProjectDir = Path.GetDirectoryName(callerFilePath);
-        if (testProjectDir == null)
-            return null;
-        var repoRoot = Path.GetFullPath(Path.Combine(testProjectDir, "..", ".."));
-        var serverDir = Path.Combine(repoRoot, "src", "BifrostQL.Server");
-        return Directory.Exists(serverDir) ? serverDir : null;
     }
 }

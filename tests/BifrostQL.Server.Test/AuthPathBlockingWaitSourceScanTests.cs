@@ -35,7 +35,7 @@ public sealed class AuthPathBlockingWaitSourceScanTests
     public void AuthPathSources_NeverBlockOnATask()
     {
         var repoRoot = LocateRepoRoot();
-        var files = new[] { "BifrostQL.Server", "BifrostQL.Mcp" }
+        var files = ServerSources.Projects.Append("BifrostQL.Mcp")
             .SelectMany(project => Directory.GetFiles(Path.Combine(repoRoot, "src", project), "*.cs", SearchOption.AllDirectories))
             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}")
                      && !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}"))

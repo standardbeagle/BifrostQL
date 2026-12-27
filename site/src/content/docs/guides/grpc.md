@@ -24,7 +24,7 @@ The endpoint serves `Get`, `List`, and `Stream` per table, plus opt-in `Insert`,
 
 ## Enabling the endpoint
 
-Install the `BifrostQL.Server` NuGet package, import `BifrostQL.Server.Grpc`,
+Install the `BifrostQL.Grpc` NuGet package, import `BifrostQL.Server.Grpc`,
 register the adapter with `AddBifrostGrpc`, and map its routes with
 `await app.MapBifrostGrpcAsync()`. The endpoint is opt-in and defaults off,
 matching the OData, pgwire, RESP, and S3 adapters. `AddBifrostGrpc` binds a

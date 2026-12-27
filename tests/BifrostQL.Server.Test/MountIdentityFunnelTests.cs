@@ -1,5 +1,4 @@
 using System.Net;
-using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
@@ -284,11 +283,7 @@ namespace BifrostQL.Server.Test
         [Fact]
         public void ServerSources_NoHttpMountProjectsOutsideTheIdentityGate()
         {
-            var serverRoot = LocateServerSourceRoot();
-            serverRoot.Should().NotBeNull(
-                "the BifrostQL.Server source directory must be locatable from the test assembly");
-
-            var files = Directory.GetFiles(serverRoot!, "*.cs", SearchOption.AllDirectories)
+            var files = ServerSources.Files()
                 .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}")
                          && !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}"))
                 .ToList();
@@ -325,18 +320,6 @@ namespace BifrostQL.Server.Test
                 "every HTTP mount's identity projection lives in BifrostIdentityGate.ProjectAsync; " +
                 "a second copy is a second identity decision that will drift. Offenders: "
                 + string.Join(", ", offenders.Select(Path.GetFileName)));
-        }
-
-        private static string? LocateServerSourceRoot([CallerFilePath] string callerFilePath = "")
-        {
-            if (string.IsNullOrEmpty(callerFilePath))
-                return null;
-            var testProjectDir = Path.GetDirectoryName(callerFilePath);
-            if (testProjectDir == null)
-                return null;
-            var repoRoot = Path.GetFullPath(Path.Combine(testProjectDir, "..", ".."));
-            var serverDir = Path.Combine(repoRoot, "src", "BifrostQL.Server");
-            return Directory.Exists(serverDir) ? serverDir : null;
         }
     }
 }

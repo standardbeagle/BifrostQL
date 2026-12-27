@@ -1,0 +1,172 @@
+namespace BifrostQL.Server.Grpc
+{
+    public static class BifrostGrpcExtensions
+    {
+        public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddBifrostGrpc(this Microsoft.Extensions.DependencyInjection.IServiceCollection services, System.Action<BifrostQL.Server.Grpc.GrpcWireOptions> configure) { }
+        public static System.Threading.Tasks.Task MapBifrostGrpcAsync(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder endpoints, System.Threading.CancellationToken cancellationToken = default) { }
+    }
+    public sealed class GrpcConfigurationException : System.Exception
+    {
+        public GrpcConfigurationException(string message) { }
+        public GrpcConfigurationException(string message, System.Exception innerException) { }
+    }
+    public sealed class GrpcContract : System.IEquatable<BifrostQL.Server.Grpc.GrpcContract>
+    {
+        public GrpcContract(string Package, System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Grpc.GrpcMessage> Messages, BifrostQL.Server.Grpc.GrpcService Service, bool UsesTimestamp) { }
+        public System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Grpc.GrpcMessage> Messages { get; init; }
+        public string Package { get; init; }
+        public BifrostQL.Server.Grpc.GrpcService Service { get; init; }
+        public bool UsesTimestamp { get; init; }
+    }
+    public static class GrpcDescriptorSetWriter
+    {
+        public static byte[] Write(BifrostQL.Server.Grpc.GrpcContract contract) { }
+    }
+    public sealed class GrpcField : System.IEquatable<BifrostQL.Server.Grpc.GrpcField>
+    {
+        public GrpcField(string Name, int Number, BifrostQL.Server.Grpc.GrpcScalarKind? Scalar, string? MessageName, bool Optional, bool Repeated) { }
+        public string? MessageName { get; init; }
+        public string Name { get; init; }
+        public int Number { get; init; }
+        public bool Optional { get; init; }
+        public bool Repeated { get; init; }
+        public BifrostQL.Server.Grpc.GrpcScalarKind? Scalar { get; init; }
+    }
+    public sealed class GrpcFieldEntry
+    {
+        public GrpcFieldEntry() { }
+        [System.Text.Json.Serialization.JsonPropertyName("number")]
+        public int Number { get; init; }
+        [System.Text.Json.Serialization.JsonPropertyName("type")]
+        public string Type { get; init; }
+    }
+    public sealed class GrpcFieldNumberManifest
+    {
+        public GrpcFieldNumberManifest() { }
+        [System.Text.Json.Serialization.JsonPropertyName("manifestVersion")]
+        public int ManifestVersion { get; init; }
+        [System.Text.Json.Serialization.JsonPropertyName("messages")]
+        public System.Collections.Generic.Dictionary<string, BifrostQL.Server.Grpc.GrpcMessageNumbering> Messages { get; init; }
+        public int? NumberOf(string messageName, string fieldName) { }
+        public BifrostQL.Server.Grpc.GrpcFieldNumberManifest Reconcile(System.Collections.Generic.IEnumerable<BifrostQL.Core.Auth.VisibleTable> visibleTables) { }
+        public string ToJson() { }
+        public static BifrostQL.Server.Grpc.GrpcFieldNumberManifest Empty() { }
+        public static BifrostQL.Server.Grpc.GrpcFieldNumberManifest FromJson(string json) { }
+    }
+    public readonly struct GrpcFieldViolation : System.IEquatable<BifrostQL.Server.Grpc.GrpcFieldViolation>
+    {
+        public GrpcFieldViolation(string Field, string Description) { }
+        public string Description { get; init; }
+        public string Field { get; init; }
+    }
+    public sealed class GrpcMessage : System.IEquatable<BifrostQL.Server.Grpc.GrpcMessage>
+    {
+        public GrpcMessage(string Name, System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Grpc.GrpcField> Fields) { }
+        public System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Grpc.GrpcField> Fields { get; init; }
+        public string Name { get; init; }
+    }
+    public sealed class GrpcMessageNumbering
+    {
+        public GrpcMessageNumbering() { }
+        [System.Text.Json.Serialization.JsonPropertyName("fields")]
+        public System.Collections.Generic.Dictionary<string, BifrostQL.Server.Grpc.GrpcFieldEntry> Fields { get; init; }
+        [System.Text.Json.Serialization.JsonPropertyName("reserved")]
+        public System.Collections.Generic.List<int> Reserved { get; init; }
+        [System.Text.Json.Serialization.JsonPropertyName("reservedNames")]
+        public System.Collections.Generic.List<string> ReservedNames { get; init; }
+    }
+    public sealed class GrpcMethod : System.IEquatable<BifrostQL.Server.Grpc.GrpcMethod>
+    {
+        public GrpcMethod(string Name, string InputType, string OutputType, bool ServerStreaming) { }
+        public string InputType { get; init; }
+        public string Name { get; init; }
+        public string OutputType { get; init; }
+        public bool ServerStreaming { get; init; }
+    }
+    public readonly struct GrpcPageBinding : System.IEquatable<BifrostQL.Server.Grpc.GrpcPageBinding>
+    {
+        public GrpcPageBinding(string Table, string QueryShapeHash, int PageSize, string IdentityFingerprint) { }
+        public string IdentityFingerprint { get; init; }
+        public int PageSize { get; init; }
+        public string QueryShapeHash { get; init; }
+        public string Table { get; init; }
+    }
+    public static class GrpcProtoTextWriter
+    {
+        public static string Write(BifrostQL.Server.Grpc.GrpcContract contract) { }
+    }
+    public static class GrpcProtoTypeMapper
+    {
+        public static BifrostQL.Server.Grpc.GrpcScalarKind Map(string effectiveDataType, BifrostQL.Core.Model.ITypeMapper? typeMapper = null) { }
+        public static string ProtoToken(BifrostQL.Server.Grpc.GrpcScalarKind kind) { }
+    }
+    public sealed class GrpcRequestException : System.Exception
+    {
+        public GrpcRequestException(Grpc.Core.StatusCode statusCode, string message, System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Grpc.GrpcFieldViolation>? fieldViolations = null) { }
+        public System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Grpc.GrpcFieldViolation> FieldViolations { get; }
+        public Grpc.Core.StatusCode StatusCode { get; }
+        public static BifrostQL.Server.Grpc.GrpcRequestException IdentityUnavailable() { }
+        public static BifrostQL.Server.Grpc.GrpcRequestException InvalidArgument(string message) { }
+        public static BifrostQL.Server.Grpc.GrpcRequestException InvalidField(string field, string description) { }
+        public static BifrostQL.Server.Grpc.GrpcRequestException Unauthenticated() { }
+    }
+    public enum GrpcScalarKind
+    {
+        Int32 = 0,
+        Int64 = 1,
+        UInt64 = 2,
+        Double = 3,
+        Float = 4,
+        Bool = 5,
+        String = 6,
+        Bytes = 7,
+        Timestamp = 8,
+    }
+    public sealed class GrpcSchemaArtifacts : System.IEquatable<BifrostQL.Server.Grpc.GrpcSchemaArtifacts>
+    {
+        public GrpcSchemaArtifacts(BifrostQL.Server.Grpc.GrpcContract Contract, BifrostQL.Server.Grpc.GrpcFieldNumberManifest Manifest, string ProtoText, byte[] DescriptorSet) { }
+        public BifrostQL.Server.Grpc.GrpcContract Contract { get; init; }
+        public byte[] DescriptorSet { get; init; }
+        public BifrostQL.Server.Grpc.GrpcFieldNumberManifest Manifest { get; init; }
+        public string ProtoText { get; init; }
+    }
+    public sealed class GrpcSchemaException : System.Exception
+    {
+        public GrpcSchemaException(string message) { }
+    }
+    public static class GrpcSchemaGenerator
+    {
+        public const string Package = "bifrostql";
+        public const string ServiceName = "BifrostQuery";
+        public static BifrostQL.Server.Grpc.GrpcContract BuildContract(System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Auth.VisibleTable> visible, BifrostQL.Server.Grpc.GrpcFieldNumberManifest manifest, bool includeWrites = false) { }
+        public static BifrostQL.Server.Grpc.GrpcSchemaArtifacts Generate(BifrostQL.Core.Model.IDbModel model, BifrostQL.Server.Grpc.GrpcFieldNumberManifest manifest, System.Collections.Generic.IDictionary<string, object?> userContext, bool includeWrites = false) { }
+    }
+    public static class GrpcSchemaVisibility
+    {
+        public static System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Auth.VisibleTable> ProjectAll(BifrostQL.Core.Model.IDbModel model) { }
+        public static System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Model.ColumnDto> VisibleReadColumns(BifrostQL.Core.Model.IDbTable table, System.Collections.Generic.IDictionary<string, object?> userContext) { }
+    }
+    public sealed class GrpcService : System.IEquatable<BifrostQL.Server.Grpc.GrpcService>
+    {
+        public GrpcService(string Name, System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Grpc.GrpcMethod> Methods) { }
+        public System.Collections.Generic.IReadOnlyList<BifrostQL.Server.Grpc.GrpcMethod> Methods { get; init; }
+        public string Name { get; init; }
+    }
+    public sealed class GrpcWireOptions
+    {
+        public GrpcWireOptions() { }
+        public System.Net.IPAddress BindAddress { get; set; }
+        public bool EnableWrites { get; set; }
+        public string? Endpoint { get; set; }
+        public int ListPageSize { get; set; }
+        public BifrostQL.Server.Grpc.GrpcFieldNumberManifest Manifest { get; set; }
+        public int MaxConcurrentConnections { get; set; }
+        public int MaxStreamRows { get; set; }
+        public string? PageTokenSecret { get; set; }
+        public System.TimeSpan PageTokenTtl { get; set; }
+        public int Port { get; set; }
+        public bool RequireTls { get; set; }
+        public string? TlsCertificatePassword { get; set; }
+        public string? TlsCertificatePath { get; set; }
+    }
+}

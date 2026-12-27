@@ -180,7 +180,7 @@ public sealed partial class FileTransferTests
         await proxy.Broken.WaitAsync(TimeSpan.FromSeconds(30));
         if (hangs)
             host.Clock.Advance(TransferLimits.Default.Deadline);
-        var failure = await getting.WaitAsync(TimeSpan.FromSeconds(60));
+        var failure = await getting.AsTask().WaitAsync(TimeSpan.FromSeconds(60));
         if (afterReceived > 0)
             failure.Should().BeOfType<HttpRequestException>("part of the file was sent: only a cut connection can say it is not all");
         else

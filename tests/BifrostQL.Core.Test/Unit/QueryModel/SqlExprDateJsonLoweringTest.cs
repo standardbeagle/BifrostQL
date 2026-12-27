@@ -54,7 +54,7 @@ public sealed class SqlExprDateJsonLoweringTest
 
     public static IEnumerable<object[]> MatrixByDialect()
     {
-        foreach (var dialect in CrossDialectTest.AllDialects)
+        foreach (var dialect in DialectFixtures.AllDialects)
             foreach (var row in MatrixExpressions())
                 yield return new[] { dialect, row[0], row[1] };
     }
@@ -108,7 +108,7 @@ public sealed class SqlExprDateJsonLoweringTest
     // --- Criterion 3 (params): the numeric amount binds as a parameter, never interpolated ------
 
     [Theory]
-    [MemberData(nameof(CrossDialectTest.AllDialectData), MemberType = typeof(CrossDialectTest))]
+    [MemberData(nameof(DialectFixtures.AllDialectData), MemberType = typeof(DialectFixtures))]
     public void DateAdd_AmountBindsAsParameter_NeverInterpolated(ISqlDialect dialect)
     {
         var parameters = new SqlParameterCollection();
@@ -196,7 +196,7 @@ public sealed class SqlExprDateJsonLoweringTest
     }
 
     [Theory]
-    [MemberData(nameof(CrossDialectTest.AllDialectData), MemberType = typeof(CrossDialectTest))]
+    [MemberData(nameof(DialectFixtures.AllDialectData), MemberType = typeof(DialectFixtures))]
     public void JsonGet_ValidPath_LowersToSyntaxValidSqlWithoutRawInjection(ISqlDialect dialect)
     {
         // A path whose segments are legal identifiers but whose lowering must still be safe SQL.

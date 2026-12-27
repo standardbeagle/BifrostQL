@@ -76,7 +76,7 @@ public sealed class SqlExprLoweringTest
     // --- Criterion 2: nontrivial expression lowers to valid SQL on all four dialects ---
 
     [Theory]
-    [MemberData(nameof(CrossDialectTest.AllDialectData), MemberType = typeof(CrossDialectTest))]
+    [MemberData(nameof(DialectFixtures.AllDialectData), MemberType = typeof(DialectFixtures))]
     public void LowerExpression_NontrivialExpr_ValidOnEveryDialect(ISqlDialect dialect)
     {
         var parameters = new SqlParameterCollection();
@@ -102,7 +102,7 @@ public sealed class SqlExprLoweringTest
     // --- Criterion 3: every literal/param is a bound parameter, absent from the SQL ----
 
     [Theory]
-    [MemberData(nameof(CrossDialectTest.AllDialectData), MemberType = typeof(CrossDialectTest))]
+    [MemberData(nameof(DialectFixtures.AllDialectData), MemberType = typeof(DialectFixtures))]
     public void LowerExpression_LiteralsBindAsParameters_NeverInterpolated(ISqlDialect dialect)
     {
         var parameters = new SqlParameterCollection();
@@ -122,7 +122,7 @@ public sealed class SqlExprLoweringTest
     }
 
     [Theory]
-    [MemberData(nameof(CrossDialectTest.AllDialectData), MemberType = typeof(CrossDialectTest))]
+    [MemberData(nameof(DialectFixtures.AllDialectData), MemberType = typeof(DialectFixtures))]
     public void LowerExpression_ParamNode_BindsValueAsParameter(ISqlDialect dialect)
     {
         var parameters = new SqlParameterCollection();
@@ -137,7 +137,7 @@ public sealed class SqlExprLoweringTest
     // --- Criterion 4: unknown function AND unknown column fail fast, naming the symbol -
 
     [Theory]
-    [MemberData(nameof(CrossDialectTest.AllDialectData), MemberType = typeof(CrossDialectTest))]
+    [MemberData(nameof(DialectFixtures.AllDialectData), MemberType = typeof(DialectFixtures))]
     public void LowerExpression_UnknownFunction_FailsFastNamingSymbol(ISqlDialect dialect)
     {
         var expr = new SqlExpr.Fn("NOTAFUNCTION", new SqlExpr[] { new SqlExpr.Col("Name") });
@@ -149,7 +149,7 @@ public sealed class SqlExprLoweringTest
     }
 
     [Theory]
-    [MemberData(nameof(CrossDialectTest.AllDialectData), MemberType = typeof(CrossDialectTest))]
+    [MemberData(nameof(DialectFixtures.AllDialectData), MemberType = typeof(DialectFixtures))]
     public void LowerExpression_UnknownColumn_FailsFastNamingSymbol(ISqlDialect dialect)
     {
         var expr = new SqlExpr.Col("NoSuchColumn");

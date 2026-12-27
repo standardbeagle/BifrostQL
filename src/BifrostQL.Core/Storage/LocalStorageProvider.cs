@@ -97,17 +97,20 @@ namespace BifrostQL.Core.Storage
         }
 
         // A new file in a folder that may not be there, or not any more: Remove takes it away while it is empty.
+        // Losing that race shows as any of three IOExceptions: the folder is missing, the file is missing (the
+        // folder was back before .NET looked which of the two to name), or making the folder failed because it
+        // was there and then was not. A file that has the name already is no lost race.
         private static FileStream CreateInFolder(string fullPath)
         {
             for (var attempt = 1; ; attempt++)
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
                 try
                 {
+                    Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
                     return new FileStream(
                         fullPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 64 * 1024, useAsync: true);
                 }
-                catch (DirectoryNotFoundException) when (attempt < 100)
+                catch (IOException) when (attempt < 100 && !File.Exists(fullPath))
                 {
                 }
             }

@@ -132,8 +132,7 @@ namespace BifrostQL.Core.Resolvers
                 : await new Storage.DirectTransfer.DirectDownloads(_storageService).AddressAsync(
                     context.RequestServices?.GetService<Storage.DirectTransfer.IDirectTransferRoutes>(), endpoint,
                     table, column, model, fileMetadata, inline: disposition == "INLINE",
-                    context.UserContext.TryGetValue(MetadataKeys.Auth.DefaultUserIdContextKey, out var caller) ? caller?.ToString() : null,
-                    expiresAt, context.CancellationToken);
+                    context.UserContext, expiresAt, context.CancellationToken);
 
             // Return file info
             return new FileDownloadResult

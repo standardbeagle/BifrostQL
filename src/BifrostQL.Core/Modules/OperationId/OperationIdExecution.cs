@@ -331,7 +331,7 @@ namespace BifrostQL.Core.Modules.OperationId
                 string s => s,
                 Guid g => g.ToString("D"),
                 IConvertible c when value is not System.Collections.IEnumerable => c.ToString(CultureInfo.InvariantCulture),
-                _ => throw new BifrostExecutionError("The caller's user id is not a single value, so the write cannot be recorded under it.")
+                _ => throw new BifrostExecutionError("The caller's user id is not a single value, so nothing can be recorded under it.")
                 {
                     ErrorCode = BifrostExecutionError.AccessDeniedCode,
                 },

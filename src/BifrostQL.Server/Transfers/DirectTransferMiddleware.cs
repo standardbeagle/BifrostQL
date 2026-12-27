@@ -91,7 +91,7 @@ namespace BifrostQL.Server.Transfers
         private readonly Slots _downloads;
         private readonly Shares<string> _running = new(1);
         private readonly Shares<UploadOwner> _uploaders;
-        private readonly Shares<string> _downloaders;
+        private readonly Shares<UploadOwner> _downloaders;
 
         public DirectTransferMiddleware(
             RequestDelegate next, PathCache<Inputs> endpoints, DirectTransferRoutes routes,
@@ -106,7 +106,7 @@ namespace BifrostQL.Server.Transfers
             _uploads = new Slots(limits.MaxUploads);
             _downloads = new Slots(limits.MaxDownloads);
             _uploaders = new Shares<UploadOwner>(limits.MaxUploadsPerCaller);
-            _downloaders = new Shares<string>(limits.MaxDownloadsPerCaller);
+            _downloaders = new Shares<UploadOwner>(limits.MaxDownloadsPerCaller);
         }
 
         /// <summary>Mounts both routes when the host registered them (<c>AddBifrostQL</c>, <c>AddBifrostEndpoints</c>).</summary>
@@ -293,7 +293,7 @@ namespace BifrostQL.Server.Transfers
                 await AnswerAsync(context, HttpStatusCode.NotFound, NotFound);
                 return;
             }
-            using var share = file.Caller is null ? null : _downloaders.TryTake(file.Caller);
+            using var share = file.Caller is { } caller ? _downloaders.TryTake(caller) : null;
             if (file.Caller is not null && share is null)
             {
                 await RefuseBusyAsync(context);

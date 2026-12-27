@@ -221,13 +221,14 @@ namespace BifrostQL.Server.Test
             var middleware = Middleware(DirectTransferLimits.Default with { MaxDownloadsPerCaller = 1 });
             var file = await StoreAsync("image/png");
             var slow = new GatedWriter();
-            var running = middleware.InvokeAsync(Get(file with { Caller = "ann" }, slow));
+            var running = middleware.InvokeAsync(Get(file with { Caller = new("acme", "ann") }, slow));
             await slow.Writing;
 
-            var anns = Get(file with { Caller = "ann" }, new MemoryStream());
+            var anns = Get(file with { Caller = new("acme", "ann") }, new MemoryStream());
             await middleware.InvokeAsync(anns);
             anns.Response.StatusCode.Should().Be(503);
-            foreach (var caller in new[] { "bob", null })
+            // Two tenants may name a user alike.
+            foreach (var caller in new UploadOwner?[] { new("acme", "bob"), new("globex", "ann"), null })
             {
                 var other = Get(file with { Caller = caller }, new MemoryStream());
                 await middleware.InvokeAsync(other);
@@ -236,7 +237,7 @@ namespace BifrostQL.Server.Test
 
             slow.Open();
             await running;
-            var again = Get(file with { Caller = "ann" }, new MemoryStream());
+            var again = Get(file with { Caller = new("acme", "ann") }, new MemoryStream());
             await middleware.InvokeAsync(again);
             again.Response.StatusCode.Should().Be(200);
 
@@ -250,6 +251,27 @@ namespace BifrostQL.Server.Test
                 context.Response.Body = answer;
                 return context;
             }
+        }
+
+        [Fact]
+        public async Task A_download_address_names_the_tenant_and_the_caller_it_was_made_for()
+        {
+            var model = (IDbModel)(await Endpoints.GetValueAsync("/graphql"))["model"]!;
+            var table = model.Tables.Single(t => t.DbName == "docs");
+            async Task<UploadOwner?> SealedForAsync(object? tenant, object? user)
+            {
+                var address = await new DirectDownloads(new FileStorageService()).AddressAsync(
+                    Routes(), "/graphql", table, table.ColumnLookup["file"], model, new FileMetadata { FileKey = "docs/1" }, inline: true,
+                    new Dictionary<string, object?> { ["tenant_id"] = tenant, ["user_id"] = user }, In5Minutes, default);
+                return Routes().Open(address[(address.IndexOf('=') + 1)..])!.Caller;
+            }
+
+            (await SealedForAsync("acme", "ann")).Should().Be(new UploadOwner("acme", "ann"));
+            (await SealedForAsync("globex", "ann")).Should().Be(new UploadOwner("globex", "ann"));
+            (await SealedForAsync("acme", null)).Should().BeNull();
+            // All such callers would share one name.
+            foreach (var list in new Func<Task>[] { () => SealedForAsync("acme", new[] { "ann" }), () => SealedForAsync(new[] { "acme", "globex" }, "ann") })
+                (await list.Should().ThrowAsync<BifrostExecutionError>()).Which.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
         }
 
         [Fact]

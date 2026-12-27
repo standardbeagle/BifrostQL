@@ -75,7 +75,7 @@ public sealed class OperationIdOwnerTests
 
     [Theory]
     [InlineData("tenant_id", TenantFilterTransformer.NonScalarTenantMessage)]
-    [InlineData("user_id", "The caller's user id is not a single value, so the write cannot be recorded under it.")]
+    [InlineData("user_id", "The caller's user id is not a single value, so nothing can be recorded under it.")]
     public void MultiValuedClaim_IsRefused(string key, string message)
     {
         var userContext = new Dictionary<string, object?>

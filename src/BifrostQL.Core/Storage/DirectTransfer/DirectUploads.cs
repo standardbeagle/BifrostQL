@@ -182,8 +182,9 @@ namespace BifrostQL.Core.Storage.DirectTransfer
         }
 
         /// <summary>
-        /// The caller an upload belongs to: the tenant the read and write paths scope by and the user
-        /// id. Null without a user id: two such callers could use each other's uploads.
+        /// The caller a transfer belongs to: the tenant the read and write paths scope by and the user
+        /// id. Null without a user id: two such callers could use each other's uploads. Refused when
+        /// either claim is not a single value.
         /// </summary>
         internal static UploadOwner? OwnerOf(IDbModel model, IDictionary<string, object?> userContext)
         {

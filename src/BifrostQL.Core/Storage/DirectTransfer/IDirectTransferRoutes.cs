@@ -19,5 +19,5 @@ namespace BifrostQL.Core.Storage.DirectTransfer
     /// <paramref name="Caller"/> is who asked, when known: the route shares its slots out by it.
     /// </summary>
     internal sealed record SharedFile(
-        string? Endpoint, string Table, string Column, string FileKey, string? Name, string? ContentType, bool Inline, string? Caller = null);
+        string? Endpoint, string Table, string Column, string FileKey, string? Name, string? ContentType, bool Inline, UploadOwner? Caller = null);
 }

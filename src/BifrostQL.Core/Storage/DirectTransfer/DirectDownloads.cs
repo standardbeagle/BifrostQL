@@ -19,7 +19,7 @@ namespace BifrostQL.Core.Storage.DirectTransfer
         /// </summary>
         public async Task<string> AddressAsync(
             IDirectTransferRoutes? routes, string? endpoint, IDbTable table, ColumnDto column, IDbModel model,
-            FileMetadata pointer, bool inline, string? caller, DateTimeOffset expiresAt, CancellationToken cancellationToken)
+            FileMetadata pointer, bool inline, IDictionary<string, object?> userContext, DateTimeOffset expiresAt, CancellationToken cancellationToken)
         {
             var bucket = _storage.GetBucketConfig(table, column, model)
                 ?? throw new InvalidOperationException($"No storage configuration found for {table.DbName}.{column.ColumnName}");
@@ -32,7 +32,7 @@ namespace BifrostQL.Core.Storage.DirectTransfer
                 case IHostedTransferProvider when routes is not null:
                     return routes.DownloadAddress(
                         new SharedFile(endpoint, DirectUploads.NameOf(table), column.DbName, pointer.FileKey,
-                            pointer.OriginalName, pointer.ContentType, inline, caller), expiresAt);
+                            pointer.OriginalName, pointer.ContentType, inline, DirectUploads.OwnerOf(model, userContext)), expiresAt);
                 default:
                     throw FileStorageErrors.DirectTransferUnavailable("This file's storage has no address a browser can open.");
             }

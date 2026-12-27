@@ -1,6 +1,7 @@
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Schema;
+using BifrostQL.Core.Storage;
 using BifrostQL.Core.Storage.DirectTransfer;
 using BifrostQL.Server.Test.S3;
 using BifrostQL.Server.Transfers;
@@ -11,6 +12,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
+using NSubstitute;
 using Xunit;
 
 namespace BifrostQL.Server.Test
@@ -294,6 +296,40 @@ namespace BifrostQL.Server.Test
             var again = Put(address, new MemoryStream(new byte[Size]));
             await middleware.InvokeAsync(again);
             again.Response.StatusCode.Should().Be(204, "the place is free and the address still good");
+        }
+
+        [Theory]
+        [InlineData(true)] // the caller hung up
+        [InlineData(false)] // the database went away
+        public async Task A_target_that_fails_after_it_was_recorded_does_not_count(bool cancelled)
+        {
+            var inputs = await Endpoints.GetValueAsync("/graphql");
+            var (model, connections) = ((IDbModel)inputs["model"]!, (IDbConnFactory)inputs["connFactory"]!);
+            var table = model.Tables.Single(t => t.DbName == "docs");
+            using var request = new CancellationTokenSource();
+            var opened = 0;
+            var failing = Substitute.For<IDbConnFactory>();
+            failing.Dialect.Returns(connections.Dialect);
+            failing.GetConnection().Returns(_ =>
+            {
+                // The second is the count's.
+                if (++opened == 2 && cancelled)
+                    request.Cancel();
+                else if (opened == 2)
+                    throw new InvalidOperationException("The database is gone.");
+                return connections.GetConnection();
+            });
+
+            var act = () => new DirectUploads(new FileStorageService(), _clock).IssueAsync(
+                model, failing, new Dictionary<string, object?> { ["user_id"] = "ann" }, Routes(),
+                table, table.ColumnLookup["file"], "a.png", "image/png", Size, request.Token);
+
+            if (cancelled)
+                await act.Should().ThrowAsync<OperationCanceledException>();
+            else
+                await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("The database is gone.");
+            opened.Should().Be(3);
+            (await UploadStore.Of(model, connections)!.CountUnusedAsync(new UploadOwner("", "ann"), default)).Should().Be(0);
         }
 
         [Fact]

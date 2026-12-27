@@ -83,18 +83,40 @@ namespace BifrostQL.Core.Storage.DirectTransfer
                 _ => throw Unsupported(),
             };
             var hash = UploadToken.HashOf(token);
-            await store.InsertAsync(
-                new UploadRecord(hash, owner, NameOf(table), column.DbName, fileKey, size, contentType, fileName, Used: false),
-                now, expiresAt, cancellationToken);
-            // Counted after the insert: of any number of requests on any number of hosts, the last one
-            // recorded counts all the others, so no more than the limit are ever answered. Requests that
-            // meet at the limit may all be refused.
-            if (await store.CountUnusedAsync(owner, cancellationToken) > MaxOpenPerCaller)
+            try
             {
-                await store.DeleteAsync(hash, CancellationToken.None);
-                throw FileStorageErrors.UploadLimit(MaxOpenPerCaller);
+                await store.InsertAsync(
+                    new UploadRecord(hash, owner, NameOf(table), column.DbName, fileKey, size, contentType, fileName, Used: false),
+                    now, expiresAt, cancellationToken);
+                // Counted after the insert: of any number of requests on any number of hosts, the last one
+                // recorded counts all the others, so no more than the limit are ever answered. Requests that
+                // meet at the limit may all be refused.
+                if (await store.CountUnusedAsync(owner, cancellationToken) > MaxOpenPerCaller)
+                    throw FileStorageErrors.UploadLimit(MaxOpenPerCaller);
+            }
+            catch
+            {
+                await GiveBackAsync(store, hash, table, column);
+                throw;
             }
             return new Target(upload.Url, token, upload.Headers, expiresAt);
+        }
+
+        /// <summary>
+        /// Removes the record of a target nobody is told of, so it does not count against its caller.
+        /// Not with the request's token: a caller that hung up is one way here.
+        /// </summary>
+        private static async Task GiveBackAsync(UploadStore store, string hash, IDbTable table, ColumnDto column)
+        {
+            try
+            {
+                await store.DeleteAsync(hash, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                BifrostErrorSink.Handled(nameof(DirectUploads),
+                    $"Could not remove the record of an upload of {Describe(table, column)} that was not issued; the upload sweep removes it", ex);
+            }
         }
 
         /// <summary>

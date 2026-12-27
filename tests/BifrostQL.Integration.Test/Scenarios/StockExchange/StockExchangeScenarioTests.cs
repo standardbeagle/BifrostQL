@@ -57,6 +57,8 @@ public sealed class StockExchangeScenarioTests(ITestOutputHelper output)
         await CheckInvariantsAsync(db, oracle, traders, "after deposits");
 
         MigrationReport? migration = null;
+        var linesBeforeMigration = Array.Empty<int>();
+        var linesAfterMigration = Array.Empty<int>();
         for (var round = 1; round <= Rounds; round++)
         {
             foreach (var trader in traders)
@@ -65,11 +67,13 @@ public sealed class StockExchangeScenarioTests(ITestOutputHelper output)
             var trading = traders.Select(t => t.RoundAsync(round, tagged)).ToList();
             if (round == MigrationRound)
             {
+                linesBeforeMigration = hosts.Select(h => h.Logs.Lines.Count).ToArray();
                 var migrating = MigrateAsync(db, hosts, traders);
                 var readers = hosts.Select(h => ReadArchiveUntilAsync(h, migrating)).ToList();
                 await Task.WhenAll(trading.Append(migrating).Concat(readers));
                 migration = await migrating;
                 migration = migration with { Reads = readers.Sum(r => r.Result) };
+                linesAfterMigration = hosts.Select(h => h.Logs.Lines.Count).ToArray();
             }
             else
             {
@@ -81,7 +85,9 @@ public sealed class StockExchangeScenarioTests(ITestOutputHelper output)
 
         AssertPoisons(engine, traders.SelectMany(t => t.Poisons).ToList());
         traders.Sum(t => t.BulkSizedBatches).Should().BeGreaterThan(0, "control: some valid batches reached bulk-batch-threshold");
-        AssertBulkPathRan(engine, hosts, traders.SelectMany(t => t.Poisons).ToList());
+        var duringMigration = hosts.SelectMany((h, i) =>
+            h.Logs.Lines.Take(linesAfterMigration[i]).Skip(linesBeforeMigration[i])).ToList();
+        AssertBulkPathRan(engine, hosts, duringMigration);
 
         // The migration landed mid-round, both hosts serve the new column, and tagged orders were written.
         migration.Should().NotBeNull();
@@ -333,12 +339,20 @@ public sealed class StockExchangeScenarioTests(ITestOutputHelper output)
         _ => ("VALIDATION_FAILED", engine == ExchangeEngine.Postgres ? "ledger_no_overdraft" : null, ExchangeSchema.OverdraftMessage),
     };
 
+    private static bool IsOvertakenByMigration(ExchangeEngine engine, (string Category, LogLevel Level, string Message) line) =>
+        engine == ExchangeEngine.SqlServer
+        && line.Category == "BifrostQL.BulkBatch"
+        && line.Message.StartsWith("Bulk batch staging failed for orders;", StringComparison.Ordinal)
+        && line.Message.Contains("BulkBatchStagingException: Schema changed after the target table was created.", StringComparison.Ordinal);
+
     /// <summary>
     /// The set-based path ran for the bulk-sized order and ledger batches: the planner logs a
     /// "skipped" line for a batch it refuses, and logged one for fills (their CDC hook) but none
     /// for orders or the ledger. SQLite has no bulk executor.
     /// </summary>
-    private static void AssertBulkPathRan(ExchangeEngine engine, IReadOnlyList<ExchangeHost> hosts, IReadOnlyList<PoisonOutcome> poisons)
+    private void AssertBulkPathRan(
+        ExchangeEngine engine, IReadOnlyList<ExchangeHost> hosts,
+        IReadOnlyList<(string Category, LogLevel Level, string Message)> duringMigration)
     {
         var lines = hosts.SelectMany(h => h.Logs.Lines).Where(l => l.Category == "BifrostQL.BulkBatch").ToList();
         // No batch falls back from staging. A label the enum lacks used to reach binary COPY on
@@ -347,6 +361,13 @@ public sealed class StockExchangeScenarioTests(ITestOutputHelper output)
         // AssertPoisons pins that the enum poison ran; PostgresBulkBatchChunkedStagingTests is the
         // control that a staging failure still logs this warning.
         var fallbacks = lines.Where(l => l.Level >= LogLevel.Warning).Select(l => l.Message).ToList();
+        // One cause is allowed, and only in the round of the migration: SQL Server refuses to clone
+        // orders into the staging table when the new column lands in between (error 539), and the
+        // batch then runs per row, as it should.
+        var overtaken = duringMigration.Where(l => IsOvertakenByMigration(engine, l)).Select(l => l.Message).ToList();
+        output.WriteLine($"{engine}: {overtaken.Count} staging attempts overtaken by the migration");
+        foreach (var message in overtaken)
+            fallbacks.Remove(message);
         fallbacks.Should().BeEmpty("no batch falls back from staging, an enum poison included");
         if (engine == ExchangeEngine.Sqlite)
             return;

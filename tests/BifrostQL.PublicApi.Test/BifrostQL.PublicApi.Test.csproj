@@ -20,6 +20,8 @@
 	<ItemGroup>
 		<PackageReference Include="FluentAssertions" Version="7.2.2" />
 		<PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+		<!-- Writes an assembly's public API as text (PublicApiBaselineTests). -->
+		<PackageReference Include="PublicApiGenerator" Version="11.5.4" />
 		<PackageReference Include="xunit" Version="2.9.3" />
 		<PackageReference Include="xunit.runner.visualstudio" Version="4.0.2">
 			<IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
@@ -43,6 +45,10 @@
 		<ProjectReference Include="..\..\src\data\BifrostQL.Sqlite\BifrostQL.Sqlite.csproj" />
 		<ProjectReference Include="..\..\src\data\BifrostQL.MySql\BifrostQL.MySql.csproj" />
 		<ProjectReference Include="..\..\src\data\BifrostQL.SqlServer\BifrostQL.SqlServer.csproj" />
+		<!-- The other library packages, for their API baselines. -->
+		<ProjectReference Include="..\..\src\BifrostQL.Server\BifrostQL.Server.csproj" />
+		<ProjectReference Include="..\..\src\BifrostQL.Mcp\BifrostQL.Mcp.csproj" />
+		<ProjectReference Include="..\..\src\BifrostQL.Aws\BifrostQL.Aws.csproj" />
 	</ItemGroup>
 
 </Project>

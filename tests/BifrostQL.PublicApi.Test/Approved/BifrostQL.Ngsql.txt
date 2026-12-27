@@ -1,0 +1,98 @@
+namespace BifrostQL.Ngsql
+{
+    public sealed class PostgresBulkBatchExecutor : BifrostQL.Core.Resolvers.BulkBatch.StagedBulkBatchExecutorBase
+    {
+        public PostgresBulkBatchExecutor() { }
+        protected override BifrostQL.Core.QueryModel.ISqlDialect Dialect { get; }
+        public static BifrostQL.Ngsql.PostgresBulkBatchExecutor Instance { get; }
+        protected override string BuildConflictCheckSql(string stagingName, string outName) { }
+        protected override System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Resolvers.BulkBatch.StagedStatement> BuildGroupStatements(string tableRef, string stagingName, string outName, BifrostQL.Core.Resolvers.BulkBatch.BulkOpGroup group) { }
+        protected override string? BuildPostLoadSql(string stagingName) { }
+        protected override System.Collections.Generic.IReadOnlyList<string> BuildStagingDdl(string tableRef, string stagingName, string outName, System.Collections.Generic.IReadOnlyList<string> columns) { }
+        protected override System.Threading.Tasks.Task<BifrostQL.Core.Resolvers.BulkBatch.BulkStagingLoad> LoadStagingAsync(System.Data.Common.DbConnection connection, BifrostQL.Core.QueryModel.ISqlDialect dialect, string stagingName, BifrostQL.Core.Resolvers.BulkBatch.BulkBatchPlan plan, System.Threading.CancellationToken ct) { }
+        protected override System.Threading.Tasks.Task<BifrostQL.Core.Resolvers.BulkBatch.BulkStagingLoad> LoadStagingInTransactionAsync(System.Data.Common.DbConnection connection, System.Data.Common.DbTransaction transaction, BifrostQL.Core.QueryModel.ISqlDialect dialect, string stagingName, BifrostQL.Core.Resolvers.BulkBatch.BulkBatchPlan plan, System.Threading.CancellationToken ct) { }
+    }
+    public sealed class PostgresDbConnFactory : BifrostQL.Core.Model.IDbConnFactory
+    {
+        public PostgresDbConnFactory(string connectionString) { }
+        public BifrostQL.Core.Resolvers.BulkBatch.IBulkBatchExecutor? BulkBatchExecutor { get; }
+        public BifrostQL.Core.QueryModel.ISqlDialect Dialect { get; }
+        public BifrostQL.Core.Model.IDbNotificationListener? NotificationListener { get; }
+        public BifrostQL.Core.Model.ISchemaReader SchemaReader { get; }
+        public BifrostQL.Core.Model.ITypeMapper TypeMapper { get; }
+        public void ClearPool(System.Data.Common.DbConnection connection) { }
+        public System.Data.Common.DbConnection GetConnection() { }
+        public System.Threading.Tasks.Task<string[]> ListDatabasesAsync(System.Threading.CancellationToken cancellationToken = default) { }
+    }
+    public sealed class PostgresDialect : BifrostQL.Core.QueryModel.StandardConcatDialectBase
+    {
+        public static readonly BifrostQL.Ngsql.PostgresDialect Instance;
+        public PostgresDialect() { }
+        public override string? FunctionArityQuery { get; }
+        public override int? OrderedInsertReturningParameterLimit { get; }
+        public override string SkipLockedClause { get; }
+        public override string? StoredRowVersionExpression { get; }
+        public override string? TransactionSettingStatement { get; }
+        public override string? TransactionStartProbe { get; }
+        public override string UpdateLockClause { get; }
+        public override string UtcNowSql { get; }
+        public override System.Threading.Tasks.Task<BifrostQL.Core.QueryModel.ReadOnlySqlScope> BeginReadOnlyScopeAsync(System.Data.Common.DbConnection connection, System.Threading.CancellationToken cancellationToken) { }
+        protected override string BinaryOrder(string textExpression) { }
+        public override string CaseInsensitiveLike(string columnRef, string patternExpression) { }
+        public override string CastParameterReference(string placeholder, string? dataType) { }
+        public override bool ComparesAsUuid(string? dataType) { }
+        public override string? DateBucket(string columnSql, string dataType, BifrostQL.Core.QueryModel.DateGrain grain) { }
+        public override bool InsertReturnsKeyColumn(System.Collections.Generic.IReadOnlyList<string> keyColumns) { }
+        protected override string KeyIntText(string integer) { }
+        protected override string KeyTextInt(string text) { }
+        protected override string KeyTextLength(string text) { }
+        protected override string KeyTextPosition(char needle, string text) { }
+        protected override string KeyTextSubstring(string text, string start, string length) { }
+        protected override string KeyTrimLeadingZeros(string text) { }
+        protected override string KeyTrimTrailingZeros(string text) { }
+        public override string? ListenStatement(string channel) { }
+        protected override string LowerDateAdd(BifrostQL.Core.QueryModel.SqlExpr.DateAdd node, System.Func<BifrostQL.Core.QueryModel.SqlExpr, string> lowerOperand) { }
+        protected override string LowerDateDiff(BifrostQL.Core.QueryModel.SqlExpr.DateDiff node, System.Func<BifrostQL.Core.QueryModel.SqlExpr, string> lowerOperand) { }
+        protected override string LowerDatePart(BifrostQL.Core.QueryModel.SqlExpr.DatePart node, System.Func<BifrostQL.Core.QueryModel.SqlExpr, string> lowerOperand) { }
+        protected override string LowerJsonGet(BifrostQL.Core.QueryModel.SqlExpr.JsonGet node, System.Func<BifrostQL.Core.QueryModel.SqlExpr, string> lowerOperand) { }
+        protected override string PercentEncodeUtf8(string textExpression) { }
+        public override string ReferenceLockClause(bool keyColumnsOnly) { }
+        protected override BifrostQL.Core.QueryModel.SqlDialectBase.KeySegmentText RenderKeySegment(BifrostQL.Core.QueryModel.ObjectKeySegmentColumn segment) { }
+        public override bool RequiresTextCast(string dataType) { }
+        public override bool RequiresTextCast(string dataType, string graphQlType) { }
+        public override string? ReturningIdentityClauseFor(System.Collections.Generic.IReadOnlyList<string> keyColumns) { }
+        public override BifrostQL.Core.QueryModel.ParameterizedSql SearchPredicate(BifrostQL.Core.QueryModel.FtsPredicateRequest request) { }
+        public override bool SupportsDateGrain(string dataType) { }
+        public override string? TableFunctionSelect(string schema, string functionName, System.Collections.Generic.IReadOnlyList<string> parameterReferences) { }
+        public override string TextCast(string columnExpression) { }
+        public override string TextCast(string columnExpression, string dataType) { }
+        public override string UtcNowPlusSecondsSql(int seconds) { }
+        public override BifrostQL.Core.Resolvers.RawSqlValidationResult ValidateReadOnlySql(string sql) { }
+    }
+    public sealed class PostgresNotificationListener : BifrostQL.Core.Model.IDbNotificationListener
+    {
+        public const string ApplicationName = "bifrostql-schema-listener";
+        public PostgresNotificationListener(string connectionString) { }
+        public override bool Equals(object? obj) { }
+        public override int GetHashCode() { }
+        public System.Threading.Tasks.Task ListenAsync(string channel, System.Func<System.Threading.Tasks.Task> onListening, System.Action onNotification, System.TimeSpan keepAlive, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task ListenAsync(string channel, System.Func<System.Threading.Tasks.Task> onListening, System.Action<string> onPayload, System.TimeSpan keepAlive, string applicationName, System.Threading.CancellationToken cancellationToken) { }
+    }
+    public sealed class PostgresSchemaReader : BifrostQL.Core.Model.ISchemaReader, BifrostQL.Core.Model.ITableGrantReader
+    {
+        public PostgresSchemaReader() { }
+        public System.Threading.Tasks.Task<BifrostQL.Core.Model.SchemaData> ReadSchemaAsync(System.Data.Common.DbConnection connection) { }
+        public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Model.DbTableGrant>> ReadTableGrantsAsync(System.Data.Common.DbConnection connection, System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Model.IDbTable> tables) { }
+    }
+    public sealed class PostgresTypeMapper : BifrostQL.Core.Model.ITypeMapper
+    {
+        public static readonly BifrostQL.Ngsql.PostgresTypeMapper Instance;
+        public PostgresTypeMapper() { }
+        public string GetFilterInputTypeName(string dataType) { }
+        public string GetGraphQlInsertTypeName(string dataType, bool isNullable = false) { }
+        public string GetGraphQlType(string dataType) { }
+        public string GetGraphQlTypeName(string dataType, bool isNullable = false) { }
+        public bool IsLargeValue(string dataType) { }
+        public bool IsSupported(string dataType) { }
+    }
+}

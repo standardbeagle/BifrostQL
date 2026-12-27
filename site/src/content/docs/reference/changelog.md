@@ -23,6 +23,9 @@ their fixes are in the full changelog.
 
 ## Unreleased
 
+- **Fixed: `docker build` works again.** The image was still built with the .NET 10 SDK, which cannot
+  build the .NET 11 target. It is built with SDK 11 now and still runs on .NET 10.
+
 ## 0.4.60 — 2026-12-26 (column rules, writes on dead connections, fewer packages)
 
 Tag `v0.4.60` · NuGet `0.4.1192`.

@@ -15,7 +15,10 @@
 	</PropertyGroup>
 
 	<ItemGroup>
-		<PackageReference Include="Microsoft.Data.SqlClient" Version="7.1.2" />
+		<PackageReference Include="Microsoft.Data.SqlClient" Version="8.0.0" />
+		<!-- SqlClient 8.0.0 brings 10.0.15, which GHSA-jhxf-6qff-p2jg covers. Drop this once it brings
+		     10.0.16 or later. -->
+		<PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
 		<!-- Parses _rawQuery text: SQL Server has no read-only transaction to fall back on. -->
 		<PackageReference Include="Microsoft.SqlServer.TransactSql.ScriptDom" Version="180.154.0" />
 	</ItemGroup>

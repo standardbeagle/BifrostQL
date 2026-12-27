@@ -141,7 +141,7 @@ input FileDownloadInput {
     # Idempotency-Key header.
     _fileUpload(table: String!, column: String!, recordId: String!, file: Upload, uploadToken: String, filename: String, contentType: String, concurrencyToken: String): FileUploadResult
 
-    # Ask where to send a file for an `upload:direct` column: straight to its store. With recordId
+    # Ask where to send a file for a column that declares `upload`. With recordId
     # it is for that row, without for a row to be created. The size (bytes) and content type are
     # checked here and again on what arrived.
     _fileUploadTarget(table: String!, column: String!, filename: String, contentType: String, size: Int!, recordId: String): FileUploadTarget!

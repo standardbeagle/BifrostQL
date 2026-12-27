@@ -1482,8 +1482,8 @@ namespace BifrostQL.Core.Model
         }
 
         /// <summary>
-        /// Fail-fast validation for direct uploads. Once a column's <c>file</c> value sets
-        /// <c>upload:direct</c>, the store naming <see cref="MetadataKeys.FileStorage.UploadStore"/>
+        /// Fail-fast validation for uploads by token. Once a column's <c>file</c> value sets
+        /// <c>upload</c>, the store naming <see cref="MetadataKeys.FileStorage.UploadStore"/>
         /// must exist, be hidden, carry every contract column and have the token hash as its whole
         /// primary key: the key is what makes one token one row, so a claim changes one row or none.
         /// A store named with no such column is checked too, so a typo is not found on the day the
@@ -1491,13 +1491,21 @@ namespace BifrostQL.Core.Model
         /// </summary>
         private static void ValidateFileUploadStore(IDbModel model, List<string> errors)
         {
-            var direct = 0;
-            foreach (var column in model.Tables.SelectMany(t => t.Columns))
+            var byToken = 0;
+            var storage = new FileStorageService();
+            foreach (var (table, column) in model.Tables.SelectMany(t => t.Columns.Select(c => (t, c))))
             {
                 try
                 {
-                    if (FileColumnConfig.FromMetadata(column.GetMetadataValue(MetadataKeys.FileStorage.File)) is { DirectUpload: true })
-                        direct++;
+                    if (!Storage.Transfers.FileTransfers.TakesTokens(column))
+                        continue;
+                    byToken++;
+                    if (Storage.Transfers.FileTransfers.ModeOf(column) == FileUploadMode.Presigned
+                        && storage.GetBucketConfig(table, column, model) is { ProviderType: var provider }
+                        && string.Equals(provider, "local", StringComparison.OrdinalIgnoreCase))
+                        errors.Add(Problem(table, MetadataKeys.FileStorage.File,
+                            $"{column.ColumnName}: {column.GetMetadataValue(MetadataKeys.FileStorage.File)}",
+                            $"the local provider has no signed addresses; set 'upload:{MetadataKeys.FileStorage.UploadHosted}'"));
                 }
                 catch (InvalidOperationException) { } // Reported by the storage validation.
             }
@@ -1506,13 +1514,12 @@ namespace BifrostQL.Core.Model
             var storeName = model.GetMetadataValue(key);
             if (string.IsNullOrWhiteSpace(storeName))
             {
-                if (direct > 0)
-                    errors.Add($"  :root [{key}]: {direct} column(s) set 'upload:{MetadataKeys.FileStorage.UploadDirect}' " +
-                        "but no upload store is configured.");
+                if (byToken > 0)
+                    errors.Add($"  :root [{key}]: {byToken} column(s) set 'upload' but no upload store is configured.");
                 return;
             }
 
-            var store = Storage.DirectTransfer.UploadStoreConfig.FindStore(model);
+            var store = Storage.Transfers.UploadStoreConfig.FindStore(model);
             if (store is null)
             {
                 errors.Add($"  :root [{key}]: '{storeName}' does not name an existing table.");

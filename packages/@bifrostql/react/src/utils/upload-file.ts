@@ -1,7 +1,7 @@
 import type { BifrostClient } from '../hooks/use-bifrost-client';
 
-/** Options for {@link uploadDirect}. */
-export interface UploadDirectOptions {
+/** Options for {@link uploadFile}. */
+export interface UploadFileOptions {
   /** The row whose file is replaced; leave it out for a row to be created. */
   recordId?: string;
   /** Called as the bytes leave: how many of `total` have been sent. */
@@ -16,7 +16,7 @@ export interface UploadDirectOptions {
 
 /** A file column's value in an `insertWithFiles` write, for a file already sent. */
 export interface FileContentToken {
-  /** The token {@link uploadDirect} resolved with. */
+  /** The token {@link uploadFile} resolved with. */
   uploadToken: string;
 }
 
@@ -49,7 +49,7 @@ interface UploadTarget {
 }
 
 /**
- * Sends a picked file straight to the store of an `upload:direct` column and
+ * Sends a picked file for a column that declares `upload`, before the write, and
  * resolves with its upload token. Name the token in the write that uses the
  * file, within 15 minutes: {@link fileContentFromToken} for an
  * `insertWithFiles`, or `_fileUpload`'s `uploadToken` for a row that exists. A
@@ -60,12 +60,12 @@ interface UploadTarget {
  *
  * @throws {BifrostGraphQLError} When the server refuses the file (its size or
  *   type, or the caller may not write the column): nothing is sent then.
- * @throws {BifrostUploadError} When the store refuses the bytes.
+ * @throws {BifrostUploadError} When the bytes are refused.
  *
  * @example
  * ```ts
  * const client = useBifrostClient();
- * const token = await uploadDirect(client, 'documents', 'file', picked, {
+ * const token = await uploadFile(client, 'documents', 'file', picked, {
  *   onProgress: ({ loaded, total }) => setShare(loaded / total),
  * });
  * await client.mutate(buildInsertWithFilesMutation('documents'), {
@@ -73,12 +73,12 @@ interface UploadTarget {
  * });
  * ```
  */
-export async function uploadDirect(
+export async function uploadFile(
   client: Pick<BifrostClient, 'mutate' | 'endpoint'>,
   table: string,
   column: string,
   file: Blob,
-  options: UploadDirectOptions = {},
+  options: UploadFileOptions = {},
 ): Promise<string> {
   const { recordId, onProgress, signal } = options;
   signal?.throwIfAborted();
@@ -103,7 +103,7 @@ export async function uploadDirect(
   return target.uploadToken;
 }
 
-/** The value a file column takes in `insertWithFiles` for a file {@link uploadDirect} sent. */
+/** The value a file column takes in `insertWithFiles` for a file {@link uploadFile} sent. */
 export function fileContentFromToken(token: string): FileContentToken {
   return { uploadToken: token };
 }
@@ -112,7 +112,7 @@ function send(
   target: UploadTarget,
   endpoint: string | undefined,
   file: Blob,
-  onProgress: UploadDirectOptions['onProgress'],
+  onProgress: UploadFileOptions['onProgress'],
   signal: AbortSignal | undefined,
 ): Promise<void> {
   return new Promise((resolve, reject) => {

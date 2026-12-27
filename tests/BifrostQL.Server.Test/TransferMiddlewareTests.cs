@@ -2,7 +2,7 @@ using BifrostQL.Core.Model;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Schema;
 using BifrostQL.Core.Storage;
-using BifrostQL.Core.Storage.DirectTransfer;
+using BifrostQL.Core.Storage.Transfers;
 using BifrostQL.Server.Test.S3;
 using BifrostQL.Server.Transfers;
 using FluentAssertions;
@@ -24,7 +24,7 @@ namespace BifrostQL.Server.Test
     /// many transfers run at once, how long one may take, and what a sealed address serves.
     /// </summary>
     [Collection(ErrorSinkLoggerCollection.Name)]
-    public sealed class DirectTransferMiddlewareTests : IAsyncLifetime
+    public sealed class TransferMiddlewareTests : IAsyncLifetime
     {
         private const int Size = 1000;
 
@@ -34,11 +34,11 @@ namespace BifrostQL.Server.Test
         private S3ListingRealDbHarness _harness = null!;
 
         public async Task InitializeAsync()
-            => _harness = await S3ListingRealDbHarness.StartAsync(nameof(DirectTransferMiddlewareTests), new[]
+            => _harness = await S3ListingRealDbHarness.StartAsync(nameof(TransferMiddlewareTests), new[]
             {
                 $":root {{ storage: `bucket:{_bucket};provider:local`; file-upload-store: main.uploads }}",
                 "main.uploads { visibility: hidden }",
-                "main.docs.file { file: `type:document;upload:direct` }",
+                "main.docs.file { file: `type:document;upload:hosted` }",
                 "main.drafts { visibility: hidden }",
                 "main.drafts.file { file: `type:document` }",
             }, new[]
@@ -59,12 +59,12 @@ namespace BifrostQL.Server.Test
             Directory.Delete(_bucket, recursive: true);
         }
 
-        private DirectTransferMiddleware Middleware(
-            DirectTransferLimits? limits = null, PathCache<Inputs>? endpoints = null, ILogger<DirectTransferMiddleware>? logger = null) => new(
-            _ => Task.CompletedTask, endpoints ?? Endpoints, Routes(), limits ?? DirectTransferLimits.Default,
-            logger ?? NullLogger<DirectTransferMiddleware>.Instance, _clock);
+        private TransferMiddleware Middleware(
+            TransferLimits? limits = null, PathCache<Inputs>? endpoints = null, ILogger<TransferMiddleware>? logger = null) => new(
+            _ => Task.CompletedTask, endpoints ?? Endpoints, Routes(), limits ?? TransferLimits.Default,
+            logger ?? NullLogger<TransferMiddleware>.Instance, _clock);
 
-        private DirectTransferRoutes Routes(IDataProtectionProvider? keys = null) => new(keys ?? _keys, _clock, request: null);
+        private TransferRoutes Routes(IDataProtectionProvider? keys = null) => new(keys ?? _keys, _clock, request: null);
 
         private PathCache<Inputs> Endpoints => _harness.Services.GetRequiredService<PathCache<Inputs>>();
 
@@ -120,7 +120,7 @@ namespace BifrostQL.Server.Test
             var context = new DefaultHttpContext();
             context.Request.PathBase = "/app";
             context.Request.Path = "/graphql";
-            var routes = new DirectTransferRoutes(_keys, _clock, new HttpContextAccessor { HttpContext = context });
+            var routes = new TransferRoutes(_keys, _clock, new HttpContextAccessor { HttpContext = context });
 
             await Middleware().InvokeAsync(context);
             context.Request.PathBase = "/app/graphql";
@@ -158,7 +158,7 @@ namespace BifrostQL.Server.Test
         [Fact]
         public async Task Uploads_past_the_limit_are_told_to_wait_and_a_finished_one_frees_its_place()
         {
-            var middleware = Middleware(DirectTransferLimits.Default with { MaxUploads = 1 });
+            var middleware = Middleware(TransferLimits.Default with { MaxUploads = 1 });
             var slow = new Gate(new byte[Size]);
             var first = middleware.InvokeAsync(Put(await OpenUploadAsync(), slow));
             await slow.Reading;
@@ -204,7 +204,7 @@ namespace BifrostQL.Server.Test
         [Fact]
         public async Task Slow_uploads_of_one_caller_leave_room_for_another()
         {
-            var middleware = Middleware(DirectTransferLimits.Default with { MaxUploads = 3, MaxUploadsPerCaller = 1 });
+            var middleware = Middleware(TransferLimits.Default with { MaxUploads = 3, MaxUploadsPerCaller = 1 });
             var slow = new Gate(new byte[Size]);
             var running = middleware.InvokeAsync(Put(await OpenUploadAsync(), slow));
             await slow.Reading;
@@ -227,7 +227,7 @@ namespace BifrostQL.Server.Test
         [Fact]
         public async Task Slow_downloads_of_one_caller_leave_room_for_another()
         {
-            var middleware = Middleware(DirectTransferLimits.Default with { MaxDownloadsPerCaller = 1 });
+            var middleware = Middleware(TransferLimits.Default with { MaxDownloadsPerCaller = 1 });
             var file = await StoreAsync("image/png");
             var slow = new GatedWriter();
             var running = middleware.InvokeAsync(Get(file with { Caller = new("acme", "ann") }, slow));
@@ -269,9 +269,9 @@ namespace BifrostQL.Server.Test
             var table = model.Tables.Single(t => t.DbName == "docs");
             async Task<UploadOwner?> SealedForAsync(object? tenant, object? user)
             {
-                var address = await new DirectDownloads(new FileStorageService()).AddressAsync(
-                    Routes(), "/graphql", table, table.ColumnLookup["file"], model, new FileMetadata { FileKey = "docs/1" }, inline: true,
-                    new Dictionary<string, object?> { ["tenant_id"] = tenant, ["user_id"] = user }, In5Minutes, default);
+                var address = await new DownloadAddresses(new FileStorageService()).AddressAsync(
+                    Routes(), "/graphql", table, table.ColumnLookup["file"], model, new FileMetadata { FileKey = "docs/1" }, "INLINE",
+                    new Dictionary<string, object?> { ["tenant_id"] = tenant, ["user_id"] = user }, 5, In5Minutes, default);
                 return Routes().Open(address[(address.IndexOf('=') + 1)..])!.Caller;
             }
 
@@ -312,14 +312,14 @@ namespace BifrostQL.Server.Test
         [Fact]
         public async Task An_upload_that_never_ends_is_ended_at_the_deadline_and_leaves_nothing()
         {
-            var middleware = Middleware(DirectTransferLimits.Default with { MaxUploads = 1 });
+            var middleware = Middleware(TransferLimits.Default with { MaxUploads = 1 });
             var stuck = new Gate(new byte[Size]);
             var address = await OpenUploadAsync();
             var context = Put(address, stuck);
             var running = middleware.InvokeAsync(context);
             await stuck.Reading;
 
-            _clock.Advance(DirectTransferLimits.Default.Deadline);
+            _clock.Advance(TransferLimits.Default.Deadline);
             await running.WaitAsync(TimeSpan.FromSeconds(30));
 
             context.Response.StatusCode.Should().Be(408);
@@ -332,12 +332,12 @@ namespace BifrostQL.Server.Test
         [Theory]
         [InlineData(true)]
         [InlineData(false)]
-        public async Task A_request_waits_for_its_endpoint_no_longer_than_its_deadline_and_the_load_goes_on(bool upload)
+        public async Task A_request_waits_for_its_endpoint_no_longer_than_its_limit_and_the_load_goes_on(bool upload)
         {
             var load = new TaskCompletionSource<Inputs>(TaskCreationOptions.RunContinuationsAsynchronously);
             var endpoints = new PathCache<Inputs>();
             endpoints.AddLoader("/graphql", () => load.Task);
-            var middleware = Middleware(DirectTransferLimits.Default with { MaxUploads = 1, MaxDownloads = 1 }, endpoints);
+            var middleware = Middleware(TransferLimits.Default with { MaxUploads = 1, MaxDownloads = 1 }, endpoints);
             var address = upload
                 ? await OpenUploadAsync()
                 : Routes().DownloadAddress(await StoreAsync("image/png"), _clock.GetUtcNow().AddHours(1));
@@ -345,9 +345,10 @@ namespace BifrostQL.Server.Test
 
             var late = Request();
             var running = middleware.InvokeAsync(late);
-            _clock.Advance(DirectTransferLimits.Default.Deadline);
+            // Anyone can ask for an upload that is not there; a download's address was made here.
+            _clock.Advance(upload ? TransferLimits.Default.Lookup : TransferLimits.Default.Deadline);
             await running.WaitAsync(TimeSpan.FromSeconds(30));
-            late.Response.StatusCode.Should().Be(408);
+            late.Response.StatusCode.Should().Be(upload ? 503 : 408);
 
             using var hungUp = new CancellationTokenSource();
             var gone = Request();
@@ -413,7 +414,7 @@ namespace BifrostQL.Server.Test
             log.Lines.Should().NotContain(l => l.Text.Contains(secret));
         }
 
-        private sealed class LineLog : ILogger<DirectTransferMiddleware>
+        private sealed class LineLog : ILogger<TransferMiddleware>
         {
             public List<(LogLevel Level, string Text)> Lines { get; } = new();
 
@@ -447,7 +448,7 @@ namespace BifrostQL.Server.Test
                 return connections.GetConnection();
             });
 
-            var act = () => new DirectUploads(new FileStorageService(), _clock).IssueAsync(
+            var act = () => new TokenUploads(new FileStorageService(), _clock).IssueAsync(
                 model, failing, new Dictionary<string, object?> { ["user_id"] = "ann" }, Routes(),
                 table, table.ColumnLookup["file"], "a.png", "image/png", Size, request.Token);
 
@@ -462,11 +463,11 @@ namespace BifrostQL.Server.Test
         [Fact]
         public void A_limit_that_lets_nothing_through_is_refused_when_the_host_starts()
         {
-            var ok = DirectTransferLimits.Default;
+            var ok = TransferLimits.Default;
             foreach (var limits in new[]
                 {
                     ok with { MaxUploads = 0 }, ok with { MaxDownloads = 0 }, ok with { MaxUploadsPerCaller = 0 },
-                    ok with { MaxDownloadsPerCaller = -1 }, ok with { Deadline = TimeSpan.Zero },
+                    ok with { MaxDownloadsPerCaller = -1 }, ok with { Deadline = TimeSpan.Zero }, ok with { Lookup = TimeSpan.Zero },
                     ok with { Deadline = Timeout.InfiniteTimeSpan },
                 })
             {

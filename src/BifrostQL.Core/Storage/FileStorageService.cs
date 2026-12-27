@@ -160,7 +160,7 @@ namespace BifrostQL.Core.Storage
 
         /// <summary>
         /// The pointer for a file already in the column's bucket, measured there
-        /// (<see cref="DirectTransfer.DirectUploads"/>): its size and entity tag are the store's.
+        /// (<see cref="Transfers.TokenUploads"/>): its size and entity tag are the store's.
         /// </summary>
         internal FileMetadata NewTransferPointer(
             IDbTable table, ColumnDto column, IDbModel model, string fileKey, StoredObject stored, string? originalFileName, string contentType)
@@ -189,7 +189,8 @@ namespace BifrostQL.Core.Storage
                 OriginalName = originalFileName,
                 ContentType = contentType,
                 Size = size,
-                BucketName = bucketConfig.BucketName,
+                // The row's value is read by clients, whom a hosted column tells nothing of its store.
+                BucketName = Transfers.FileTransfers.ModeOf(column) == FileUploadMode.Hosted ? null : bucketConfig.BucketName,
                 ProviderType = bucketConfig.ProviderType,
                 UploadedAt = DateTime.UtcNow,
                 ETag = etag,
@@ -207,7 +208,7 @@ namespace BifrostQL.Core.Storage
         internal async Task StoreAsync(
             IDbTable table, ColumnDto column, IDbModel model, FileMetadata pointer, byte[] content, CancellationToken cancellationToken)
         {
-            // The one door bytes sent to the server pass on every surface, so a direct column takes none here.
+            // The one door bytes sent to the server pass on every surface, so a column of uploads by token takes none here.
             RefuseInlineContent(column);
             var bucketConfig = CheckLimits(table, column, model, content.Length, pointer.ContentType);
 
@@ -216,11 +217,11 @@ namespace BifrostQL.Core.Storage
                 .UploadAsync(bucketConfig, pointer.FileKey, content, pointer.ContentType, cancellationToken);
         }
 
-        /// <summary>Refuses bytes sent to the server for a column declared <c>upload:direct</c>.</summary>
+        /// <summary>Refuses bytes in the write of a column that takes an upload token (<c>upload</c>).</summary>
         internal static void RefuseInlineContent(ColumnDto column)
         {
-            if (DirectTransfer.UploadStoreConfig.IsDirect(column))
-                throw FileStorageErrors.UploadDirectRequired();
+            if (Transfers.FileTransfers.TakesTokens(column))
+                throw FileStorageErrors.UploadTokenRequired();
         }
 
         /// <summary>The provider that holds <paramref name="bucketConfig"/>'s files.</summary>
@@ -410,6 +411,7 @@ namespace BifrostQL.Core.Storage
             int expirationMinutes = 15,
             CancellationToken cancellationToken = default)
         {
+            RefuseStoreAddress(column);
             var bucketConfig = GetBucketConfig(table, column, model)
                 ?? throw new InvalidOperationException($"No storage configuration found for {table.DbName}.{column.ColumnName}");
 
@@ -426,10 +428,20 @@ namespace BifrostQL.Core.Storage
         internal Task<string> GetFileUrlAsync(
             IDbTable table, ColumnDto column, IDbModel model, FileMetadata metadata, int expirationMinutes,
             DateTimeOffset expiresAt, CancellationToken cancellationToken)
-            => GetBucketConfig(table, column, model) is { } bucket && ProviderFor(bucket) is IPresignedTransferProvider presigned
+        {
+            RefuseStoreAddress(column);
+            return GetBucketConfig(table, column, model) is { } bucket && ProviderFor(bucket) is IPresignedTransferProvider presigned
                 ? presigned.CreateDownloadUrlAsync(
                     bucket, metadata.FileKey, contentDisposition: null, contentType: null, expiresAt, cancellationToken)
                 : GetFileUrlAsync(table, column, model, metadata, expirationMinutes, cancellationToken);
+        }
+
+        // Every address a provider makes for a reader without a disposition is asked for above.
+        private static void RefuseStoreAddress(ColumnDto column)
+        {
+            if (Transfers.FileTransfers.ModeOf(column) == FileUploadMode.Hosted)
+                throw FileStorageErrors.TransferUnavailable("This column's files are served by this host only.");
+        }
 
         /// <summary>
         /// Resolves the effective presigned-URL lifetime for a caller-supplied

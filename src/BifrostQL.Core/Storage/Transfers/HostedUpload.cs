@@ -1,7 +1,7 @@
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
 
-namespace BifrostQL.Core.Storage.DirectTransfer
+namespace BifrostQL.Core.Storage.Transfers
 {
     /// <summary>What BifrostQL's own upload route needs of an open upload, found by the secret in its address.</summary>
     internal sealed class HostedUpload
@@ -32,7 +32,7 @@ namespace BifrostQL.Core.Storage.DirectTransfer
 
         /// <summary>
         /// The upload <paramref name="routeSecret"/> opens in this database, or null: no such token,
-        /// one used or expired, or one for a store that takes its uploads itself.
+        /// one used or expired, or one of a column whose uploads go to its store.
         /// </summary>
         public static async Task<HostedUpload?> FindAsync(
             IDbModel model, IDbConnFactory connFactory, FileStorageService storage, string routeSecret, DateTimeOffset now,
@@ -40,13 +40,12 @@ namespace BifrostQL.Core.Storage.DirectTransfer
         {
             if (UploadStore.Of(model, connFactory) is not { } store
                 || await store.FindOpenAsync(UploadToken.HashOfRouteSecret(routeSecret), now, cancellationToken) is not { } record
-                || DirectUploads.FindColumn(model, record.Table, record.Column) is not var (table, column)
-                || DirectUploads.Locate(table, column, record.FileKey) is not { IsStaged: true }
-                || !UploadStoreConfig.IsDirect(column)
-                || storage.GetBucketConfig(table, column, model) is not { } bucket
-                || storage.ProviderFor(bucket) is not IHostedTransferProvider provider)
+                || TokenUploads.FindColumn(model, record.Table, record.Column) is not var (table, column)
+                || TokenUploads.Locate(table, column, record.FileKey) is not { IsStaged: true }
+                || !FileTransfers.TakesTokens(column)
+                || FileTransfers.Of(storage, table, column, model) is not { Hosted: { } provider } transfers)
                 return null;
-            return new HostedUpload(provider, bucket, record);
+            return new HostedUpload(provider, transfers.Bucket, record);
         }
 
         /// <summary>Stores the bytes when they are exactly <see cref="Size"/> many and none were stored before.</summary>

@@ -33,10 +33,10 @@ namespace BifrostQL.Core.Storage
         public const string FileReferenceNotAllowedCode = "FILE_REFERENCE_NOT_ALLOWED";
 
         /// <summary>
-        /// A file column declared <c>upload:direct</c> was sent the bytes themselves; they go to the
-        /// address <c>_fileUploadTarget</c> answers.
+        /// A write carried the bytes of a file column that declares <c>upload</c>; they go to the
+        /// address <c>_fileUploadTarget</c> answers, and the write names the upload's token.
         /// </summary>
-        public const string UploadDirectRequiredCode = "FILE_UPLOAD_DIRECT_REQUIRED";
+        public const string UploadTokenRequiredCode = "FILE_UPLOAD_TOKEN_REQUIRED";
 
         /// <summary>
         /// The upload token cannot be used in this write: unknown, used, expired, or made for another
@@ -53,11 +53,11 @@ namespace BifrostQL.Core.Storage
         /// <summary>The caller holds as many unused upload targets as one caller may.</summary>
         public const string UploadLimitCode = "FILE_UPLOAD_LIMIT";
 
-        /// <summary>The column, its storage provider or this host cannot transfer files directly.</summary>
-        public const string DirectTransferUnavailableCode = "FILE_DIRECT_TRANSFER_UNAVAILABLE";
+        /// <summary>The column, its storage provider or this host cannot make the address that was asked for.</summary>
+        public const string TransferUnavailableCode = "FILE_TRANSFER_UNAVAILABLE";
 
-        internal static BifrostExecutionError UploadDirectRequired()
-            => new("This file is sent straight to storage: ask for an upload target first.") { ErrorCode = UploadDirectRequiredCode };
+        internal static BifrostExecutionError UploadTokenRequired()
+            => new("This file is sent before the write: ask for an upload target first.") { ErrorCode = UploadTokenRequiredCode };
 
         internal static BifrostExecutionError UploadTokenInvalid()
             => new("This upload can no longer be used. Send the file again.") { ErrorCode = UploadTokenInvalidCode };
@@ -66,13 +66,13 @@ namespace BifrostQL.Core.Storage
             => new("The file was not received in full. Send it again, then save.") { ErrorCode = UploadIncompleteCode };
 
         internal static BifrostExecutionError UploadAnonymous()
-            => new("Sending a file straight to storage needs a caller with a user id.") { ErrorCode = UploadAnonymousCode };
+            => new("Asking for an upload target needs a caller with a user id.") { ErrorCode = UploadAnonymousCode };
 
         internal static BifrostExecutionError UploadLimit(int limit)
             => new($"You have {limit} uploads that no save has used. Save them, or try again in two hours, when the unused ones are gone.") { ErrorCode = UploadLimitCode };
 
-        internal static BifrostExecutionError DirectTransferUnavailable(string message)
-            => new(message) { ErrorCode = DirectTransferUnavailableCode };
+        internal static BifrostExecutionError TransferUnavailable(string message)
+            => new(message) { ErrorCode = TransferUnavailableCode };
 
         /// <summary>The provider's own failure goes to the server's log; the client learns only that the file was not stored.</summary>
         internal static BifrostExecutionError StorageFailed(string detail, Exception cause)

@@ -1,5 +1,5 @@
 using System.IO.Enumeration;
-using BifrostQL.Core.Storage.DirectTransfer;
+using BifrostQL.Core.Storage.Transfers;
 
 namespace BifrostQL.Core.Storage
 {

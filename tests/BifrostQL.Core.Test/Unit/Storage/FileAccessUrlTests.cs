@@ -145,4 +145,17 @@ public class FileAccessUrlTests
 
         Assert.Equal(7 * 24 * 60, provider.LastExpirationMinutes);
     }
+
+    [Fact]
+    public async Task GetFileUrlAsync_NeverAsksTheStore_ForAColumnServedByTheHost()
+    {
+        var (service, table, column, model, provider) = Build();
+        column.Metadata["file"] = "type:document;upload:hosted";
+
+        var error = await Assert.ThrowsAsync<BifrostExecutionError>(() =>
+            service.GetFileUrlAsync(table, column, model, new FileMetadata { FileKey = "docs/1" }, 5));
+
+        Assert.Equal("FILE_TRANSFER_UNAVAILABLE", error.ErrorCode);
+        Assert.Null(provider.LastExpirationMinutes);
+    }
 }

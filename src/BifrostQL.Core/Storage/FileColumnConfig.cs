@@ -2,6 +2,19 @@ using BifrostQL.Core.Utils;
 
 namespace BifrostQL.Core.Storage
 {
+    /// <summary>How a file column takes its bytes: the <c>upload</c> setting of its <c>file</c> value.</summary>
+    public enum FileUploadMode
+    {
+        /// <summary>No setting: the write itself carries them.</summary>
+        InWrite,
+
+        /// <summary><c>upload:hosted</c>: sent to the BifrostQL host first; the write names an upload token.</summary>
+        Hosted,
+
+        /// <summary><c>upload:presigned</c>: sent to a signed address of the store first; the write names an upload token.</summary>
+        Presigned,
+    }
+
     /// <summary>
     /// Configuration for a file storage column, parsed from the "file" metadata tag.
     /// Format: "type:image;maxSize:5242880;accept:image/*,image/png"
@@ -44,10 +57,9 @@ namespace BifrostQL.Core.Storage
         public string? CustomPath { get; set; }
 
         /// <summary>
-        /// Whether the column's bytes go straight between the client and its store
-        /// (<c>upload:direct</c>): a write names an upload token, never the bytes.
+        /// How the column takes its bytes, and whose addresses serve them.
         /// </summary>
-        public bool DirectUpload { get; set; }
+        public FileUploadMode Upload { get; set; }
 
         /// <summary>
         /// Parses file column configuration from metadata value
@@ -107,10 +119,14 @@ namespace BifrostQL.Core.Storage
                         config.CustomPath = value;
                         break;
                     case "upload":
-                        if (!string.Equals(value, Model.MetadataKeys.FileStorage.UploadDirect, StringComparison.OrdinalIgnoreCase))
-                            throw new InvalidOperationException(
-                                $"'upload' must be '{Model.MetadataKeys.FileStorage.UploadDirect}'; got '{value}'.");
-                        config.DirectUpload = true;
+                        config.Upload = value.ToLowerInvariant() switch
+                        {
+                            Model.MetadataKeys.FileStorage.UploadHosted => FileUploadMode.Hosted,
+                            Model.MetadataKeys.FileStorage.UploadPresigned => FileUploadMode.Presigned,
+                            _ => throw new InvalidOperationException(
+                                $"'upload' must be '{Model.MetadataKeys.FileStorage.UploadHosted}' or " +
+                                $"'{Model.MetadataKeys.FileStorage.UploadPresigned}'; got '{value}'."),
+                        };
                         break;
                     default:
                         // Same fail-open hazard as the storage parser: a misspelled

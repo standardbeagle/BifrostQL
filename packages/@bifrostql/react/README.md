@@ -491,7 +491,7 @@ These are also exported from the main entry point for direct use.
 | `buildInsertMutation(table)`                            | Shorthand for insert mutations                                                                                |
 | `buildInsertWithFilesMutation(table)`                   | Insert a row and the files of its file columns in one mutation                                                |
 | `fileContent(file, overrides?)`                         | Read a `File` or `Blob` into a file column's value for that mutation                                          |
-| `uploadDirect(client, table, column, file, options?)`   | Send a file straight to an `upload:direct` column's store, with progress; resolves with its token             |
+| `uploadFile(client, table, column, file, options?)`     | Send the file of an `upload` column before the write, with progress; resolves with its token                  |
 | `fileContentFromToken(token)`                           | A sent file as a file column's value for `buildInsertWithFilesMutation`                                       |
 | `buildUpdateMutation(table)`                            | Shorthand for update mutations                                                                                |
 | `buildUpsertMutation(table)`                            | Shorthand for upsert mutations                                                                                |

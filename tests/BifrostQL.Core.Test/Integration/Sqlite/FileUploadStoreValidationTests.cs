@@ -8,13 +8,13 @@ using Xunit;
 namespace BifrostQL.Core.Test.Sqlite;
 
 /// <summary>
-/// Model-load validation of direct uploads: a column with <c>upload:direct</c> needs a
+/// Model-load validation of uploads by token: a column with <c>upload</c> needs a
 /// <c>file-upload-store</c> naming a hidden table with every store column, keyed by the token's hash.
 /// </summary>
 public sealed class FileUploadStoreValidationTests : IAsyncLifetime
 {
     private const string ConnString = "Data Source=bifrost_file_upload_store_validation;Mode=Memory;Cache=Shared";
-    private const string Direct = "main.docs.file { file: `type:document;upload:direct`; storage: `bucket:/tmp/x;provider:local` }";
+    private const string ByToken = "main.docs.file { file: `type:document;upload:hosted`; storage: `bucket:/tmp/x;provider:local` }";
 
     private const string Columns =
         "tenant TEXT NOT NULL, caller TEXT NOT NULL, table_name TEXT NOT NULL, column_name TEXT NOT NULL, file_key TEXT NOT NULL, " +
@@ -38,35 +38,46 @@ public sealed class FileUploadStoreValidationTests : IAsyncLifetime
 
     [Fact]
     public async Task AHiddenStoreWithEveryColumn_Loads()
-        => (await LoadErrorsAsync(":root { file-upload-store: main.uploads }", "main.uploads { visibility: hidden }", Direct))
+        => (await LoadErrorsAsync(":root { file-upload-store: main.uploads }", "main.uploads { visibility: hidden }", ByToken))
             .Should().BeEmpty();
 
     [Fact]
-    public async Task ADirectColumn_WithoutAStore_IsRefused()
-        => (await LoadErrorsAsync(Direct)).Should().Contain(
-            "[file-upload-store]: 1 column(s) set 'upload:direct' but no upload store is configured.");
+    public async Task AColumnOfUploadsByToken_WithoutAStore_IsRefused()
+        => (await LoadErrorsAsync(ByToken)).Should().Contain(
+            "[file-upload-store]: 1 column(s) set 'upload' but no upload store is configured.");
 
     [Fact]
     public async Task AStoreNamingNoTable_IsRefused()
-        => (await LoadErrorsAsync(":root { file-upload-store: main.nope }", Direct)).Should().Contain(
+        => (await LoadErrorsAsync(":root { file-upload-store: main.nope }", ByToken)).Should().Contain(
             "[file-upload-store]: 'main.nope' does not name an existing table.");
 
     [Fact]
     public async Task AStoreCallersCanRead_IsRefused()
-        => (await LoadErrorsAsync(":root { file-upload-store: main.uploads }", Direct)).Should().Contain(
+        => (await LoadErrorsAsync(":root { file-upload-store: main.uploads }", ByToken)).Should().Contain(
             "store table 'main.uploads' must be 'visibility: hidden'");
 
     [Fact]
     public async Task AStoreMissingAColumn_IsRefused()
-        => (await LoadErrorsAsync(":root { file-upload-store: main.short_store }", "main.short_store { visibility: hidden }", Direct))
+        => (await LoadErrorsAsync(":root { file-upload-store: main.short_store }", "main.short_store { visibility: hidden }", ByToken))
             .Should().Contain("store table 'main.short_store' is missing required column(s): used_at.");
 
     [Theory]
     [InlineData("unkeyed_store")]
     [InlineData("wide_store")]
     public async Task AStoreNotKeyedByTheHashAlone_IsRefused(string store)
-        => (await LoadErrorsAsync($":root {{ file-upload-store: main.{store} }}", $"main.{store} {{ visibility: hidden }}", Direct))
+        => (await LoadErrorsAsync($":root {{ file-upload-store: main.{store} }}", $"main.{store} {{ visibility: hidden }}", ByToken))
             .Should().Contain($"store table 'main.{store}' needs 'token_hash' as its primary key.");
+
+    [Theory]
+    [InlineData("local", true)]
+    [InlineData("s3", false)]
+    public async Task PresignedUploads_OnAStoreWithoutSignedAddresses_AreRefused(string provider, bool refused)
+    {
+        var errors = await LoadErrorsAsync(":root { file-upload-store: main.uploads }", "main.uploads { visibility: hidden }",
+            $"main.docs.file {{ file: `type:document;upload:presigned`; storage: `bucket:x;provider:{provider}` }}");
+
+        errors.Contains("the local provider has no signed addresses; set 'upload:hosted'").Should().Be(refused);
+    }
 
     private static async Task<string> LoadErrorsAsync(params string[] rules)
     {

@@ -246,7 +246,7 @@ public class S3StorageProviderTests
     {
         var s3 = new FakeS3();
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => ((IDirectTransferProvider)new S3StorageProvider(_ => s3.Client))
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ((IFileTransferProvider)new S3StorageProvider(_ => s3.Client))
             .CopyAsync(Config(), ".bifrost-staging/x", new StoredObject(3, null), "docs/x", "image/png"));
 
         await s3.Client.DidNotReceiveWithAnyArgs().CopyObjectAsync(default(Amazon.S3.Model.CopyObjectRequest)!, default);
@@ -255,7 +255,7 @@ public class S3StorageProviderTests
     [Theory]
     [InlineData("../outside")]
     [InlineData(@"..\outside")]
-    public async Task Direct_transfers_keep_the_traversal_guard(string key)
+    public async Task Transfers_keep_the_traversal_guard(string key)
     {
         var provider = SigningProvider();
         await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(
@@ -265,6 +265,8 @@ public class S3StorageProviderTests
         await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(() => provider.StatAsync(Config(), key));
         await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(
             () => provider.CopyAsync(Config(), "docs/x", new StoredObject(1, "tag"), key, "image/png"));
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(
+            () => provider.ReceiveAsync(Config(), key, new MemoryStream([1]), 1));
     }
 
     private static S3StorageProvider SigningProvider() => new(_ => new AmazonS3Client(

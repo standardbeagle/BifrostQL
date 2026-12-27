@@ -4,14 +4,14 @@ using BifrostQL.Core.Modules;
 using BifrostQL.Core.Modules.OperationId;
 using BifrostQL.Core.Schema;
 using BifrostQL.Core.Storage;
-using BifrostQL.Core.Storage.DirectTransfer;
+using BifrostQL.Core.Storage.Transfers;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace BifrostQL.Core.Resolvers
 {
     /// <summary>
     /// Resolves <c>_fileUploadTarget</c>: where a client sends one file's bytes for an
-    /// <c>upload:direct</c> column. It writes no row, so it checks what it can before one exists: the
+    /// column that declares <c>upload</c>. It writes no row, so it checks what it can before one exists: the
     /// table's create action (or the named row's visibility and update action), the write rules of the
     /// column, and the file's size and type. Whether the caller may write the table at all is judged
     /// first, with one answer, so a caller who may not learns nothing about its columns or rows. The
@@ -56,12 +56,12 @@ namespace BifrostQL.Core.Resolvers
                     $"Upload target column miss on {table.TableSchema}.{table.DbName}: '{columnName}'.",
                     nameof(FileUploadTargetResolver));
 
-            if (!UploadStoreConfig.IsDirect(column))
-                throw FileStorageErrors.DirectTransferUnavailable("This column takes its file in the write itself, not through an upload target.");
+            if (!FileTransfers.TakesTokens(column))
+                throw FileStorageErrors.TransferUnavailable("This column takes its file in the write itself, not through an upload target.");
             await AuthorizeColumnAsync(context, bifrost, table, column, recordId);
 
-            var target = await DirectUploads.For(_storageService, context.RequestServices).IssueAsync(
-                model, bifrost.ConnFactory, context.UserContext, context.RequestServices?.GetService<IDirectTransferRoutes>(),
+            var target = await TokenUploads.For(_storageService, context.RequestServices).IssueAsync(
+                model, bifrost.ConnFactory, context.UserContext, context.RequestServices?.GetService<ITransferRoutes>(),
                 table, column, fileName, contentType, size, context.CancellationToken);
             return new FileUploadTargetResult
             {

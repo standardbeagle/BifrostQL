@@ -547,6 +547,15 @@ public class LocalStorageProviderTests : IDisposable
     }
 
     [Fact]
+    public async Task CopyAsync_OfAMissingFile_FailsBeforeItMakesAFolder()
+    {
+        await Assert.ThrowsAsync<FileNotFoundException>(() => _provider.CopyAsync(
+            TransferConfig, "in/gone", new StoredObject(3, null), $"docs/file/{Upload}/{Upload}", "image/png"));
+
+        Assert.False(Directory.Exists(Path.Combine(_tempDir, "docs")));
+    }
+
+    [Fact]
     public async Task CopyAsync_OfAFileThatIsNoLongerTheOneMeasured_LeavesNoCopy()
     {
         var config = TransferConfig;

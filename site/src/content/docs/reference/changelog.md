@@ -31,6 +31,7 @@ their fixes are in the full changelog.
 - **Changed: new major versions of the database drivers.** Npgsql 11 and Microsoft.Data.SqlClient 8 change
   connection string keywords and defaults. See [Database drivers](/BifrostQL/guides/upgrade-to-0-5/#database-drivers).
 - **New on NuGet:** `BifrostQL.Mcp` (MCP server) and `BifrostQL.Aws` (S3 file storage).
+- **Fixed: `bifrost doctor` recognises a refused port and an unknown host** as a server it cannot reach.
 - **Fixed: `docker build` works again.** The image was still built with the .NET 10 SDK, which cannot
   build the .NET 11 target. It is built with SDK 11 now and still runs on .NET 10.
 

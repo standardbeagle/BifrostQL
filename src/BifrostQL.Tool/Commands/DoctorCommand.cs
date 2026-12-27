@@ -225,7 +225,8 @@ public sealed class DoctorCommand : ICommand
                     new[] { "Verify the database name in the connection string", "Create the database if it doesn't exist" }
                 ));
             }
-            catch (SqlException ex) when (ex.Number == 53 || ex.Number == 258)
+            // 53: no such server, 258: timed out, 10061: port refused, 11001: unknown host.
+            catch (SqlException ex) when (ex.Number is 53 or 258 or 10061 or 11001)
             {
                 checks.Add(new DoctorCheck("Database Connection", DoctorStatus.Fail, "Cannot reach server"));
                 issues.Add(new DoctorIssue(

@@ -23,8 +23,10 @@ their fixes are in the full changelog.
 
 ## Unreleased
 
-- **Fixed: on SQL Server a write could still fail, or run a batch's rules twice, on a dead connection.** It happened when
-  the pool had not yet seen that the server closed the connection. The write now starts on a new one there too.
+- **Fixed, SQL Server only: a write right after the server dropped its connections** (a restart, a failover, a lost link)
+  could go wrong in two ways that 0.4.60 did not cover. An upsert could fail with `DATABASE_ERROR`; nothing was saved, and
+  sending it again worked. A large batch was saved once, but your mutation transformers ran twice for each of its rows, which matters
+  if one of them acts outside the database. Both now start on a new connection, and the transformers run once.
 - **Fixed: `docker build` works again.** The image was still built with the .NET 10 SDK, which cannot
   build the .NET 11 target. It is built with SDK 11 now and still runs on .NET 10.
 - **Files can go straight between the browser and the store.** Set `upload:direct` in a column's `file` value and name a

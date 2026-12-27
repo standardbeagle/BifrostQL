@@ -835,8 +835,7 @@ measurement shows that the files are too much for your hosts. It works on S3 and
 - **The token** is 256 random bits. The store table holds only a hash, and the address a file is sent to
   carries a different secret, so neither the table nor a proxy's log can be used to claim an upload.
 - **It is used once.** The write marks the row used inside its own transaction, on the condition that it was
-  not; of two writes at once, one is refused. The token's row is read back to see which, so this does not depend on the row count
-  the database reports. The write of your own row does, as every mutation's: keep `SET NOCOUNT ON` off for BifrostQL's connections to SQL Server.
+  not; of two writes at once, one is refused. The token's row is read back to see which, so this does not depend on a row count.
 - **It fits one place**: the caller, tenant, table and column it was made for. Every other use gets one answer,
   `FILE_UPLOAD_TOKEN_INVALID`, whatever the reason.
 - **Everything is checked again** when the token is used. Before the file is copied: the caller's policy, for a replacement

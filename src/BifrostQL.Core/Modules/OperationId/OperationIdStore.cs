@@ -73,7 +73,7 @@ namespace BifrostQL.Core.Modules.OperationId
             };
             var tableRef = dialect.TableReference(store.TableSchema, store.DbName);
             var sql = MutationCommandExecutor.BuildUpdateSql(dialect, store, tableRef, new[] { Col.Result }, keyColumns, "");
-            var affected = await MutationCommandExecutor.ExecuteNonQuery(connection, transaction, sql, data, cancellationToken: cancellationToken);
+            var affected = await MutationCommandExecutor.ExecuteCountedWrite(connection, transaction, dialect, sql, data, cancellationToken: cancellationToken);
             if (affected != 1)
                 throw new BifrostExecutionError("The operation record could not be completed, so the write was rolled back.");
         }

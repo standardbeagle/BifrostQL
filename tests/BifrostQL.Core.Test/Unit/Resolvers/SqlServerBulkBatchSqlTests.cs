@@ -52,7 +52,7 @@ public sealed class SqlServerBulkBatchSqlTests
         sql.Should().Contain("IF @@TRANCOUNT > 0 ROLLBACK;");
         sql.Should().Contain("THROW;");
         sql.Should().Contain("OUTPUT s.[__seq] INTO");
-        sql.Should().Contain("SELECT @bifrost_affected;");
+        sql.Should().Contain("SELECT @bifrost_affected bifrost_row_count;");
     }
 
     [Fact]

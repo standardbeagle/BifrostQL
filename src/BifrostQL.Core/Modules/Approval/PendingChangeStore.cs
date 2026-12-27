@@ -255,8 +255,8 @@ namespace BifrostQL.Core.Modules.Approval
                 $"{dialect.EscapeIdentifier(ColReason)}=@reason " +
                 $"WHERE {dialect.EscapeIdentifier(ColId)}=@id " +
                 $"AND {dialect.EscapeIdentifier(ColState)}=@from_state;";
-            return await MutationCommandExecutor.ExecuteNonQuery(
-                connection, transaction, sql, parameters, cancellationToken: cancellationToken);
+            return await MutationCommandExecutor.ExecuteCountedWrite(
+                connection, transaction, dialect, sql, parameters, cancellationToken: cancellationToken);
         }
     }
 }

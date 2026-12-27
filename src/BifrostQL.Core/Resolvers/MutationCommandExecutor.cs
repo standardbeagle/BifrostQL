@@ -195,25 +195,40 @@ namespace BifrostQL.Core.Resolvers
             => $"SELECT COUNT(*) FROM {tableRef} WHERE {whereSql};";
 
         /// <summary>
-        /// Runs a single-row INSERT with its identity read (a RETURNING clause or a trailing
+        /// The one way a single row is inserted. Runs the INSERT with its identity read (a RETURNING clause or a trailing
         /// <c>SELECT LastInsertedIdentity</c>) and reports both the identity and the REAL number of
         /// rows the INSERT changed. A trigger can drop the row (SQLite <c>RAISE(IGNORE)</c>, a
         /// Postgres BEFORE trigger returning NULL), so "returned without throwing" is not "wrote one
         /// row" (invariant 8b).
         ///
-        /// <para>The count is the reader's <see cref="DbDataReader.RecordsAffected"/>, read after
-        /// every result set is drained. It is clamped to 1 because the statement inserts one VALUES
-        /// row: SQL Server folds trigger-issued DML into that count, which must not read as extra
-        /// inserted rows. The identity keeps ExecuteScalar's shape: null when no row came back,
-        /// <see cref="DBNull"/> for a SQL NULL.</para>
+        /// <para>The count is read in the same SELECT as the identity where the dialect reads its own
+        /// (<see cref="ISqlDialect.StatementRowCountExpression"/>), else it is the reader's
+        /// <see cref="DbDataReader.RecordsAffected"/>, read after every result set is drained. It is
+        /// clamped to 1 because the statement inserts one VALUES row. The identity keeps
+        /// ExecuteScalar's shape: null when no row came back, <see cref="DBNull"/> for a SQL NULL.</para>
         /// </summary>
+        /// <param name="transaction">Null on a connection whose transaction is SQL-level (a tree save's own).</param>
+        /// <param name="insertInto">The INSERT (<see cref="BuildInsertInto"/>), without a terminator.</param>
+        /// <param name="returning">The dialect's RETURNING clause for the key, or null when it has none.</param>
         public static async ValueTask<(object? Identity, int AffectedRows)> ExecuteInsert(
-            DbConnection conn, DbTransaction transaction, string sql, Dictionary<string, object?> data, CancellationToken cancellationToken = default)
+            DbConnection conn, DbTransaction? transaction, ISqlDialect dialect, string insertInto, string? returning,
+            Dictionary<string, object?> data, CancellationToken cancellationToken = default)
         {
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = sql;
             cmd.Transaction = transaction;
             AddParameters(cmd, data);
+
+            if (returning is null && dialect.StatementRowCountExpression is { } rowCount)
+            {
+                cmd.CommandText = $"{insertInto};SELECT {dialect.LastInsertedIdentity} ID, {rowCount} {CountedWrite.CountColumn};";
+                var last = await CountedWrite.ReadLastRowAsync(cmd, cancellationToken, "ID", CountedWrite.CountColumn);
+                var inserted = Math.Clamp(CountedWrite.ToCount(last[1]), 0, 1);
+                return (inserted == 0 ? null : last[0], inserted);
+            }
+
+            cmd.CommandText = returning is not null
+                ? $"{insertInto}{returning};"
+                : $"{insertInto};SELECT {dialect.LastInsertedIdentity} ID;";
 
             object? identity = null;
             var identityRead = false;
@@ -515,7 +530,25 @@ namespace BifrostQL.Core.Resolvers
         // level (dialect BEGIN/COMMIT keywords) rather than through the ADO.NET
         // DbTransaction API — the TreeSync path. A null cmd.Transaction then runs the
         // command on the connection's ambient (SQL-level) transaction.
-        public static async ValueTask<int> ExecuteNonQuery(DbConnection conn, DbTransaction? transaction, string sql,
+        //
+        // Returns no count: a write whose count matters goes through ExecuteCountedWrite.
+        public static async Task ExecuteNonQuery(DbConnection conn, DbTransaction? transaction, string sql,
+            Dictionary<string, object?> data, CancellationToken cancellationToken = default)
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = sql;
+            cmd.Transaction = transaction;
+            AddParameters(cmd, data);
+            await cmd.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        /// <summary>
+        /// Runs one INSERT, UPDATE or DELETE and returns the rows it changed, by the statement's own
+        /// count (<see cref="CountedWrite"/>). <paramref name="transaction"/> may be null as for
+        /// <see cref="ExecuteNonQuery"/>.
+        /// </summary>
+        public static async Task<int> ExecuteCountedWrite(
+            DbConnection conn, DbTransaction? transaction, ISqlDialect dialect, string sql,
             Dictionary<string, object?> data, IReadOnlyList<SqlParameterInfo>? extraParameters = null, CancellationToken cancellationToken = default)
         {
             await using var cmd = conn.CreateCommand();
@@ -523,7 +556,7 @@ namespace BifrostQL.Core.Resolvers
             cmd.Transaction = transaction;
             AddParameters(cmd, data);
             AddExtraParameters(cmd, extraParameters);
-            return await cmd.ExecuteNonQueryAsync(cancellationToken);
+            return await cmd.ExecuteCountedWriteAsync(dialect, cancellationToken);
         }
 
         /// <summary>

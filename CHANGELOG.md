@@ -71,6 +71,27 @@ apply each breaking or behaviour-change step on the way.
 
 - **Fixed: `docker build` works again.** The image was still built with the .NET 10 SDK, which cannot
   build the .NET 11 target. It is built with SDK 11 now and still runs on .NET 10.
+- **Fixed: on SQL Server, an edit made on an outdated copy could be reported as saved when it was not.** It happened with
+  `SET NOCOUNT ON` in force (also as the server's `user options`) or a trigger that writes rows without it, because both change the
+  row count the driver reports. The newer value in the table was kept, but the person was not told. In a `<table>_batch` with one
+  such row, the other rows were saved, where the whole batch should have been refused. Both are refused with `CONFLICT` again.
+  Under `NOCOUNT`, saved objects, local sign-in, connection tokens and deferred undo also took their own
+  writes for failed ones. BifrostQL now reads the count itself (`@@ROWCOUNT`), in the same round trip, and does not change the
+  connection's `NOCOUNT` setting. A dialect of your own keeps the driver's count unless it overrides
+  `ISqlDialect.StatementRowCountExpression`. (#206)
+- **Fixed: on SQL Server, new rows could be saved under the wrong parent.** When a trigger on the parent's table returned a
+  result set, `sync` and `save` took the first value in it for the new parent's key, and stored the children under
+  that record. `<table>_batch` told events and access checks the same wrong key, and deferred undo filed its changes under it. Check
+  such tables for children under a wrong parent: the upgrade does not move them. (#206)
+- **Changed: a row the database drops without an error is not reported as added.** A unique index with `IGNORE_DUP_KEY` does that, and
+  so can a trigger, on every database. `<table>_batch`, `sync` and `save` do not count such a row and raise no event for it, like
+  a single insert. A `sync` or `save` that puts other rows under a row that was dropped, or that came back without a key, now
+  fails and saves nothing. On SQL Server, a batch with inserts into a table with an `IGNORE_DUP_KEY` index is written row by row, which is slower. On
+  PostgreSQL and MySQL a batch large enough for `bulk-batch-threshold` still raises events for a row a trigger dropped, as before.
+  Also as before, inserts that share one statement on PostgreSQL are refused whole when a trigger drops one of them: the
+  `<table>_batch`, `sync` or `save` fails and saves nothing. (#206)
+- **Changed: on SQLite, the local sign-in store no longer counts rows that your own triggers write** when it decides whether a change was
+  made. (#206)
 - **Files can be sent on their own, before the write that names them.** Set `upload:hosted` in a column's `file` value and name a
   store table with `:root { file-upload-store: … }`. `_fileUploadTarget` answers where to `PUT` the bytes, an address of BifrostQL that
   streams them into the column's store (a local folder, S3, MinIO, R2) without holding them, and `insertWithFiles` or `_fileUpload` then takes the

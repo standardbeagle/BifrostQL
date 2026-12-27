@@ -23,6 +23,8 @@ their fixes are in the full changelog.
 
 ## Unreleased
 
+- **Fixed: on SQL Server a write could still fail, or run a batch's rules twice, on a dead connection.** It happened when
+  the pool had not yet seen that the server closed the connection. The write now starts on a new one there too.
 - **Fixed: `docker build` works again.** The image was still built with the .NET 10 SDK, which cannot
   build the .NET 11 target. It is built with SDK 11 now and still runs on .NET 10.
 

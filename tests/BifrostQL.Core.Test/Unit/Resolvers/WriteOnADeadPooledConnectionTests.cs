@@ -1,12 +1,15 @@
 using System.Data;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.MySql;
 using BifrostQL.Ngsql;
+using BifrostQL.SqlServer;
 using FluentAssertions;
+using Microsoft.Data.SqlClient;
 using NSubstitute;
 using Xunit;
 
@@ -61,6 +64,66 @@ public sealed class WriteOnADeadPooledConnectionTests
         _drawn.Should().HaveCount(2);
         _drawn[1].Committed.Should().BeTrue();
         _drawn[1].Executed.Should().ContainSingle("one statement, in the write's own transaction");
+    }
+
+    /// <summary>SqlClient can throw its fatal error while the connection still reads as open.</summary>
+    [Fact]
+    public async Task A_fatal_SQL_Server_error_is_a_dead_connection_though_the_state_still_says_open()
+    {
+        await WriteAsync(SqlServerDialect.Instance,
+            new FakeConnection { OnBegin = _ => throw SqlServerError(severity: 20) },
+            new FakeConnection());
+
+        _workRuns.Should().Be(1);
+        _drawn.Should().HaveCount(2);
+        _drawn[1].Committed.Should().BeTrue();
+    }
+
+    /// <summary>
+    /// A set-based batch stages its rows before its transaction, and a failed staging runs the
+    /// batch's chain again, so its connection is proved first on every dialect.
+    /// </summary>
+    [Fact]
+    public async Task A_connection_opened_without_a_transaction_is_proved_too()
+    {
+        Pool(SqlServerDialect.Instance, new FakeConnection { OnBegin = c => c.Die(new FakeDbException(null)) }, new FakeConnection());
+
+        await using var conn = await WriteConnection.OpenAsync(_factory, CancellationToken.None);
+
+        conn.Should().BeSameAs(_drawn[1]);
+        conn.State.Should().Be(ConnectionState.Open);
+        _drawn[1].Committed.Should().BeFalse();
+    }
+
+    /// <summary>An error below the severity that ends the session says nothing about the connection.</summary>
+    [Fact]
+    public async Task A_SQL_Server_refusal_on_a_live_connection_is_not_retried()
+    {
+        var act = () => WriteAsync(SqlServerDialect.Instance,
+            new FakeConnection { OnBegin = _ => throw SqlServerError(severity: 16) }, new FakeConnection());
+
+        await act.Should().ThrowAsync<BifrostExecutionError>();
+        _drawn.Should().ContainSingle();
+    }
+
+    // As the driver throws it on a dead link: number 0, no inner exception. It has no public
+    // constructor, so the driver's own factory builds it.
+    private static SqlException SqlServerError(byte severity)
+    {
+        const BindingFlags any = BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        var constructor = typeof(SqlError).GetConstructors(any).First(c => c.GetParameters().Any(p => p.Name == "errorClass"));
+        var error = constructor.Invoke(constructor.GetParameters().Select(p =>
+            p.Name == "errorClass" ? severity
+            : p.ParameterType == typeof(string) ? "driver text"
+            : p.ParameterType.IsValueType ? Activator.CreateInstance(p.ParameterType) : null).ToArray());
+        var errors = Activator.CreateInstance(typeof(SqlErrorCollection), nonPublic: true)!;
+        typeof(SqlErrorCollection).GetMethod("Add", any)!.Invoke(errors, new[] { error });
+        var exception = (SqlException)typeof(SqlException)
+            .GetMethod("CreateException", any, new[] { typeof(SqlErrorCollection), typeof(string) })!
+            .Invoke(null, new[] { errors, "" })!;
+        Assert.Equal(severity, exception.Class);
+        Assert.Null(exception.InnerException);
+        return exception;
     }
 
     [Fact]
@@ -171,6 +234,17 @@ public sealed class WriteOnADeadPooledConnectionTests
 
     private Task WriteAsync(ISqlDialect dialect, Action<DbConnection> work, CancellationToken abort, FakeConnection[] pool)
     {
+        Pool(dialect, pool);
+        return MutationCommandExecutor.RunInTransactionAsync(_factory, (conn, _) =>
+        {
+            _workRuns++;
+            work(conn);
+            return Task.CompletedTask;
+        }, abort);
+    }
+
+    private void Pool(ISqlDialect dialect, params FakeConnection[] pool)
+    {
         _factory.Dialect.Returns(dialect);
         _factory.GetConnection().Returns(_ =>
         {
@@ -178,12 +252,6 @@ public sealed class WriteOnADeadPooledConnectionTests
             _drawn.Add(next);
             return next;
         });
-        return MutationCommandExecutor.RunInTransactionAsync(_factory, (conn, _) =>
-        {
-            _workRuns++;
-            work(conn);
-            return Task.CompletedTask;
-        }, abort);
     }
 
     private sealed class FakeDbException(string? sqlState, Exception? inner = null) : DbException("driver text", inner)

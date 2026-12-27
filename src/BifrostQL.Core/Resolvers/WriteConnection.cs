@@ -32,12 +32,21 @@ internal static class WriteConnection
 
     /// <summary>
     /// Opens a connection for work that begins its own transaction later (a set-based batch stages
-    /// its rows first). Where the dialect has no probe, a dead connection shows in that work.
+    /// its rows first). Where the dialect has no probe, an empty transaction is the round trip:
+    /// the driver waits for the server's answer to its begin.
     /// </summary>
     public static async Task<DbConnection> OpenAsync(IDbConnFactory factory, CancellationToken cancellationToken)
         => (await OpenAsync(factory, async conn =>
         {
-            await ProbeAsync(factory, conn, null, cancellationToken);
+            if (factory.Dialect.TransactionStartProbe is { Length: > 0 })
+            {
+                await ProbeAsync(factory, conn, null, cancellationToken);
+            }
+            else
+            {
+                await using var empty = await conn.BeginTransactionAsync(cancellationToken);
+                await empty.RollbackAsync(cancellationToken);
+            }
             return true;
         }, cancellationToken)).Connection;
 
@@ -88,8 +97,9 @@ internal static class WriteConnection
         }
     }
 
-    // Two signs, because only PostgreSQL's driver reports a code for it: the code, or the driver
-    // having closed the connection. A timeout is neither: the server is slow, not gone.
+    // Three signs, because only PostgreSQL's driver reports a SQLSTATE for it: that code, SQL Server's
+    // severity, or the driver having closed the connection. A timeout is none of them: the server is
+    // slow, not gone.
     private static bool IsDead(DbConnection conn, Exception ex)
     {
         for (var current = ex; current != null; current = current.InnerException)
@@ -99,6 +109,23 @@ internal static class WriteConnection
         }
         if (BifrostExecutionError.IsStatementTimeout(ex))
             return false;
-        return UserContextFunction.IsConnectionBroken(ex) || conn.State != ConnectionState.Open;
+        return UserContextFunction.IsConnectionBroken(ex) || EndsSqlServerSession(ex) || conn.State != ConnectionState.Open;
+    }
+
+    /// <summary>The severity from which SQL Server ends the session with the error.</summary>
+    private const byte SqlServerFatalSeverity = 20;
+
+    // SqlClient may throw the error a moment before it marks the connection closed, so the state
+    // alone misses some. Core does not reference the driver, hence the type by name.
+    private static bool EndsSqlServerSession(Exception ex)
+    {
+        for (var current = ex; current != null; current = current.InnerException)
+        {
+            var type = current.GetType();
+            if (type.FullName == "Microsoft.Data.SqlClient.SqlException"
+                && type.GetProperty("Class")?.GetValue(current) is byte severity and >= SqlServerFatalSeverity)
+                return true;
+        }
+        return false;
     }
 }

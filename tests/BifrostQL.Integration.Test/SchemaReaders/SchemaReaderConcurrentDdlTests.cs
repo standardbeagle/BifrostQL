@@ -21,6 +21,12 @@ public sealed class SchemaReaderConcurrentDdlTests
 {
     private const int Reads = 150;
 
+    // On SQL Server a few create+drop reads take 1 to 11 s each, probably waiting for the server to
+    // look for deadlocks: 150 reads took 20 to 50 s. The faults this case is for (a table without
+    // its columns, a deadlocked read not run again) showed by read 6 in 10 of 10 runs. A release
+    // tag's run still reads the full number.
+    private static readonly int SqlServerDropReads = Environment.GetEnvironmentVariable("GITHUB_REF_TYPE") == "tag" ? Reads : 50;
+
     // Created-only tables stay until the database is dropped, and every read scans all of them:
     // an unbounded churn makes each read slower than the last. 150 was too few for SQL Server:
     // the churn finished before the reads overlapped it, and the reader that deadlocked passed
@@ -73,11 +79,12 @@ public sealed class SchemaReaderConcurrentDdlTests
         });
 
         var reader = ReaderFor(engine);
+        var reads = dropEach && engine == TestEngine.SqlServer ? SqlServerDropReads : Reads;
         var failures = new List<string>();
         try
         {
             // Without drops the churn ends on its own; reading past that proves nothing more.
-            for (var read = 0; read < Reads && (dropEach || !churn.IsCompleted); read++)
+            for (var read = 0; read < reads && (dropEach || !churn.IsCompleted); read++)
             {
                 await using var conn = db.CreateConnection();
                 await conn.OpenAsync();

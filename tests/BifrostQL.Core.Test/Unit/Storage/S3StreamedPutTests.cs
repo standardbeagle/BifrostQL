@@ -72,12 +72,16 @@ public class S3StreamedPutTests
     [Theory]
     [InlineData("drop")]
     [InlineData("503")]
+    [InlineData("307")]
     public async Task AFailedRequest_IsNotRepeated_AndItsErrorNamesNoAddress(string failure)
     {
         await using var store = new Store(async (_, stream) =>
         {
             await stream.WriteAsync("HTTP/1.1 100 Continue\r\n\r\n"u8.ToArray());
             await stream.ReadExactlyAsync(new byte[3]);
+            if (failure == "307")
+                await stream.WriteAsync(Encoding.ASCII.GetBytes(
+                    $"HTTP/1.1 307 Temporary Redirect\r\nLocation: /elsewhere\r\nContent-Length: 0\r\n\r\n"));
             if (failure == "503")
             {
                 const string answer = "<Error><Code>SlowDown</Code><BucketName>secret-bucket</BucketName></Error>";

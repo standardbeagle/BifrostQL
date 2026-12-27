@@ -461,6 +461,40 @@ public sealed class DirectTransferTests
         (await host.Bucket.FilesAsync()).Should().ContainSingle();
     }
 
+    [SkippableFact]
+    public async Task AReplacementRetry_AnswersTheFirstsResult_WhenTheRowIsGoneBeforeItLooks()
+    {
+        await using var host = await Host.StartAsync(Local, "postgres");
+        await host.ExecAsync("INSERT INTO docs (id, account_id, title) VALUES (5, 'acme', 'mine')");
+        var variables = new { id = "5", token = (await host.SendAsync(Ann, Pdf, id: "5")).Token };
+        var first = Ok(await host.PostAsync(ReplaceQuery, Ann, variables, "op-1")).GetRawText();
+        // Played again so that the record appears, and the row goes, between the retry's look for a
+        // record and its look for the row, which waits on this lock.
+        await host.ExecAsync("CREATE TABLE saved_ids AS SELECT * FROM operation_ids");
+        await host.ExecAsync("DELETE FROM operation_ids");
+        await using var other = host.Connect();
+        await other.OpenAsync();
+        await using var transaction = await other.BeginTransactionAsync();
+        await RunAsync("LOCK TABLE docs IN ACCESS EXCLUSIVE MODE");
+
+        var retry = host.PostAsync(ReplaceQuery, Ann, variables, "op-1");
+        await host.WaitAsync(async () => (await host.RowsAsync(
+            "SELECT COUNT(*) AS n FROM pg_locks l JOIN pg_class c ON c.oid = l.relation WHERE c.relname = 'docs' AND NOT l.granted"))[0]["n"] == "1");
+        await RunAsync("INSERT INTO operation_ids SELECT * FROM saved_ids");
+        await RunAsync("DELETE FROM docs");
+        await transaction.CommitAsync();
+
+        Ok(await retry).GetRawText().Should().Be(first);
+
+        async Task RunAsync(string sql)
+        {
+            await using var command = other.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = sql;
+            await command.ExecuteNonQueryAsync();
+        }
+    }
+
     // ---- asking for a target -------------------------------------------------------------------
 
     [SkippableFact]

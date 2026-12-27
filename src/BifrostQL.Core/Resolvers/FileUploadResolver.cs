@@ -157,11 +157,14 @@ namespace BifrostQL.Core.Resolvers
 
             // Before anything is read or copied: the policy's own answer. The write asks it again.
             Authorize();
-            if (await IsRecordedAsync())
-                return Read(await RecordAsync(_ => throw RecordGone()));
+            if (await ReplayAsync() is { } answered)
+                return answered;
             var (rowVisible, _) = await FilePointerAccess.ReadPointerAsync(bifrost, table, column, keyData, context.CancellationToken);
+            // Here and below: a request with the same id that overlapped this one may have committed
+            // since, and the row be gone from the caller's sight after that.
             if (!rowVisible)
-                throw new BifrostExecutionError("Record not found or not accessible on the requested table.");
+                return await ReplayAsync()
+                    ?? throw new BifrostExecutionError("Record not found or not accessible on the requested table.");
             try
             {
                 var upload = await DirectUploads.For(_storageService, context.RequestServices).ResolveAsync(
@@ -177,22 +180,26 @@ namespace BifrostQL.Core.Resolvers
                     return Written(upload.Pointer);
                 }
             }
-            // A request with the same id that overlapped this one used the upload first, and may have
-            // removed its file while this one measured or copied it.
+            // That request used the upload first, and may have removed its file while this one measured
+            // or copied it.
             catch (BifrostExecutionError ex) when (ex.ErrorCode is FileStorageErrors.UploadTokenInvalidCode
                 or FileStorageErrors.UploadIncompleteCode or FileStorageErrors.StorageFailedCode)
             {
-                if (!await IsRecordedAsync())
-                    throw;
-                return Read(await RecordAsync(_ => throw RecordGone()));
+                if (await ReplayAsync() is { } replayed)
+                    return replayed;
+                throw;
             }
 
             void Authorize() => OperationIdExecution.AuthorizeReplay(
                 table, model.TypeMapper, MutationAction.Update,
                 new Dictionary<string, object?>(keyData, StringComparer.OrdinalIgnoreCase) { [column.ColumnName] = "" }, null, context.UserContext);
 
-            async Task<bool> IsRecordedAsync() => operationId is not null && await OperationIdExecution.IsRecordedAsync(
-                model, connFactory, context.UserContext, operationId, field, context.CancellationToken);
+            // The recorded answer of this operation id, or null when it has none.
+            async Task<FileUploadResult?> ReplayAsync()
+                => operationId is not null && await OperationIdExecution.IsRecordedAsync(
+                    model, connFactory, context.UserContext, operationId, field, context.CancellationToken)
+                    ? Read(await RecordAsync(_ => throw RecordGone()))
+                    : null;
 
             Task<object?> RecordAsync(Func<OperationWriteScope, Task<object?>> write) => OperationIdExecution.ExecuteAsync(
                 model, connFactory, context.UserContext, operationId!, field,

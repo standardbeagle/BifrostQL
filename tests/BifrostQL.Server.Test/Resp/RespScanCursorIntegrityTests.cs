@@ -4,8 +4,8 @@ using BifrostQL.Core.Resolvers;
 using BifrostQL.Server.Resp;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
-using NSubstitute;
 using Xunit;
+using static BifrostQL.Server.Test.Resp.RespFakes;
 
 namespace BifrostQL.Server.Test.Resp
 {
@@ -142,10 +142,10 @@ namespace BifrostQL.Server.Test.Resp
 
         // ---- fixtures --------------------------------------------------------
 
-        private static (FakeScanExecutor Executor, IServiceProvider Services) Arrange(
+        private static (FakeReadExecutor Executor, IServiceProvider Services) Arrange(
             Func<DateTimeOffset>? clock = null, TimeSpan? ttl = null)
         {
-            var executor = new FakeScanExecutor(BuildModel());
+            var executor = new FakeReadExecutor(BuildModel());
             var services = new ServiceCollection()
                 .AddSingleton<IQueryIntentExecutor>(executor)
                 .AddSingleton(new RespScanCursorKey(
@@ -173,23 +173,7 @@ namespace BifrostQL.Server.Test.Resp
                 Col("name", "varchar", 2),
                 Col("tenant_id", "int", 3));
 
-            var model = Substitute.For<IDbModel>();
-            model.Tables.Returns(new[] { widgets, gadgets });
-            return model;
-        }
-
-        private static ColumnDto Col(string name, string type, int ordinal, bool pk = false) =>
-            new() { ColumnName = name, GraphQlName = name, DataType = type, OrdinalPosition = ordinal, IsPrimaryKey = pk };
-
-        private static IDbTable FakeTable(string name, params ColumnDto[] columns)
-        {
-            var table = Substitute.For<IDbTable>();
-            table.DbName.Returns(name);
-            table.GraphQlName.Returns(name);
-            table.TableSchema.Returns("dbo");
-            table.Columns.Returns(columns);
-            table.KeyColumns.Returns(columns.Where(c => c.IsPrimaryKey));
-            return table;
+            return ModelOf(widgets, gadgets);
         }
 
         private readonly record struct ScanPage(string Cursor, IReadOnlyList<string> Keys);

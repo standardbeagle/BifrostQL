@@ -2,10 +2,10 @@ using System.Globalization;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Server.Resp;
-using FluentAssertions;
+using BifrostQL.Testing;
 using Microsoft.Extensions.DependencyInjection;
-using NSubstitute;
 using Xunit;
+using static BifrostQL.Server.Test.Resp.RespFakes;
 
 namespace BifrostQL.Server.Test.Resp
 {
@@ -20,570 +20,255 @@ namespace BifrostQL.Server.Test.Resp
     /// </summary>
     public sealed class RespWriteCommandTests
     {
-        // ---- OFF BY DEFAULT (the non-negotiable gate) -----------------------
-
-        [Fact]
-        public async Task Set_WritesDisabled_IsCleanError_AndNeverExecutes()
+        /// <summary>
+        /// One command and all it does: the reply, the intents handed to the pipeline, and the rows that
+        /// changed. The defaults are tenant 1 with writes enabled, against the rows of
+        /// <see cref="FakeMutationIntentExecutor"/>, where users:3 is tenant 2's.
+        /// </summary>
+        private sealed record Case(string Name, string[] Command, string Expected)
         {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: false);
-            var reply = await new RespSetCommandHandler().HandleAsync(
-                Ctx(services, session, "SET", "users:1", "{\"name\":\"changed\"}"), CancellationToken.None);
+            public bool Writes { get; init; } = true;
+            public bool Resp3 { get; init; }
+            public Func<IDbModel> Model { get; init; } = BuildModel;
 
-            reply.Should().BeOfType<RespError>().Which.Message.Should().Be(RespProtocol.WritesDisabledError);
-            executor.Intents.Should().BeEmpty("a disabled write surface must build no mutation intent");
-            executor.Row("users", 1)!["name"].Should().Be("alice", "nothing was written");
+            /// <summary>The batch action the pipeline vetoes, as a policy or tenant transformer would.</summary>
+            public int? VetoAt { get; init; }
+
+            /// <summary>What the pipeline answers instead of writing.</summary>
+            public MutationIntentResult? Answer { get; init; }
         }
 
-        [Fact]
-        public async Task HSet_WritesDisabled_IsCleanError_AndNeverExecutes()
+        private static readonly MutationIntentResult NullAffected = new() { Value = 1L, AffectedRows = null };
+
+        private static readonly Case[] Cases =
+        [
+            // Off by default: no intent is built.
+            new("Set_WritesDisabled", ["SET", "users:1", """{"name":"changed"}"""], "reply = -ERR write commands are disabled") { Writes = false },
+            new("HSet_WritesDisabled", ["HSET", "users:1", "name", "changed"], "reply = -ERR write commands are disabled") { Writes = false },
+            new("Del_WritesDisabled", ["DEL", "users:1"], "reply = -ERR write commands are disabled") { Writes = false },
+            new("MSet_WritesDisabled", ["MSET", "users:1", """{"name":"x"}""", "users:2", """{"name":"y"}"""], "reply = -ERR write commands are disabled") { Writes = false },
+
+            // SET: an update under the session's identity; the key comes from the key, never from the body.
+            new("Set_UpdatesRow", ["SET", "users:1", """{"name":"alice2"}"""], """
+                reply = +OK
+                intent[0] = Update dbo.users [1L] {name: "alice2"} as {tenantId: 1}
+                users(1).name = "alice2"
+                """),
+            // An absent row is not inserted, and a zero-row write is never +OK.
+            new("Set_MissingRow", ["SET", "users:999", """{"name":"ghost"}"""], """
+                reply = $nil
+                intent[0] = Update dbo.users [999L] {name: "ghost"} as {tenantId: 1}
+                """),
+            // Another tenant's row answers exactly like a missing one, in RESP2 and RESP3.
+            new("Set_AnotherTenantsRow", ["SET", "users:3", """{"name":"hacked"}"""], """
+                reply = $nil
+                intent[0] = Update dbo.users [3L] {name: "hacked"} as {tenantId: 1}
+                """),
+            new("Set_Resp3_MissingRow", ["SET", "users:999", """{"name":"ghost"}"""], """
+                reply = _
+                intent[0] = Update dbo.users [999L] {name: "ghost"} as {tenantId: 1}
+                """) { Resp3 = true },
+            new("Set_Resp3_AnotherTenantsRow", ["SET", "users:3", """{"name":"hacked"}"""], """
+                reply = _
+                intent[0] = Update dbo.users [3L] {name: "hacked"} as {tenantId: 1}
+                """) { Resp3 = true },
+            new("Set_Resp3_UpdatesRow", ["SET", "users:1", """{"name":"alice2"}"""], """
+                reply = +OK
+                intent[0] = Update dbo.users [1L] {name: "alice2"} as {tenantId: 1}
+                users(1).name = "alice2"
+                """) { Resp3 = true },
+            // The update's Value is the key: read as a count, key 0 would look like nothing written.
+            new("Set_PkValueZero", ["SET", "users:0", """{"name":"zero2"}"""], """
+                reply = +OK
+                intent[0] = Update dbo.users [0L] {name: "zero2"} as {tenantId: 1}
+                users(0).name = "zero2"
+                """),
+            new("Set_NullAffectedRows_IsNoSuccess", ["SET", "users:1", """{"name":"x"}"""], """
+                reply = $nil
+                intent[0] = Update dbo.users [1L] {name: "x"} as {tenantId: 1}
+                """) { Answer = NullAffected },
+            new("Set_CompositePk_InSchemaOrder", ["SET", "order_items:10:2", """{"sku":"gizmo"}"""], """
+                reply = +OK
+                intent[0] = Update dbo.order_items [10L, 2L] {sku: "gizmo"} as {tenantId: 1}
+                order_items(10,2).sku = "gizmo"
+                """),
+            new("Set_BodyPrimaryKeyMatchingKey_IsNotWritten", ["SET", "users:1", """{"id":1,"name":"alice3"}"""], """
+                reply = +OK
+                intent[0] = Update dbo.users [1L] {name: "alice3"} as {tenantId: 1}
+                users(1).name = "alice3"
+                """),
+            new("Set_BodyPrimaryKeyConflictingWithKey", ["SET", "users:1", """{"id":2,"name":"x"}"""],
+                "reply = -ERR primary-key column 'id' in the body does not match the key"),
+            new("Set_NoWritableColumns", ["SET", "users:1", "{}"], "reply = -ERR SET requires at least one non-primary-key column value"),
+            new("Set_MalformedJson", ["SET", "users:1", "not-json"], "reply = -ERR value is not valid JSON"),
+            new("Set_UnknownColumn", ["SET", "users:1", """{"nope":"x"}"""], "reply = -ERR unknown column 'nope'"),
+            // Carried as data, never spliced into text.
+            new("Set_ValueWithSqlMetacharacters", ["SET", "users:1", """{"name":"'; DROP TABLE users;--"}"""], """
+                reply = +OK
+                intent[0] = Update dbo.users [1L] {name: "'; DROP TABLE users;--"} as {tenantId: 1}
+                users(1).name = "'; DROP TABLE users;--"
+                """),
+
+            // HSET: the reply counts the fields written, 0 when no row was.
+            new("HSet_SetsNamedColumns", ["HSET", "users:1", "name", "bob"], """
+                reply = :1
+                intent[0] = Update dbo.users [1L] {name: "bob"} as {tenantId: 1}
+                users(1).name = "bob"
+                """),
+            new("HSet_PrimaryKeyColumn", ["HSET", "users:1", "id", "9"],
+                "reply = -ERR cannot set primary-key column 'id' via HSET; it is addressed by the key"),
+            new("HSet_OddArgumentCount", ["HSET", "users:1", "name"], "reply = -ERR wrong number of arguments for 'hset' command"),
+            new("HSet_AnotherTenantsRow", ["HSET", "users:3", "name", "hacked"], """
+                reply = :0
+                intent[0] = Update dbo.users [3L] {name: "hacked"} as {tenantId: 1}
+                """),
+            new("HSet_MissingRow", ["HSET", "users:999", "name", "ghost"], """
+                reply = :0
+                intent[0] = Update dbo.users [999L] {name: "ghost"} as {tenantId: 1}
+                """),
+            new("HSet_NullAffectedRows", ["HSET", "users:1", "name", "x"], """
+                reply = :0
+                intent[0] = Update dbo.users [1L] {name: "x"} as {tenantId: 1}
+                """) { Answer = NullAffected },
+
+            // DEL: the pipeline decides hard or soft. One key is one intent; more are one batch, so one
+            // transaction, per table. The reply counts the rows deleted, not the keys sent.
+            new("Del_SingleKey", ["DEL", "users:1"], """
+                reply = :1
+                intent[0] = Delete dbo.users [1L] {} as {tenantId: 1}
+                users(1) = gone
+                """),
+            new("Del_CompositePk_InSchemaOrder", ["DEL", "order_items:10:2"], """
+                reply = :1
+                intent[0] = Delete dbo.order_items [10L, 2L] {} as {tenantId: 1}
+                order_items(10,2) = gone
+                """),
+            new("Del_AnotherTenantsRow", ["DEL", "users:3"], """
+                reply = :0
+                intent[0] = Delete dbo.users [3L] {} as {tenantId: 1}
+                """),
+            new("Del_MultipleKeys_OneBatch", ["DEL", "users:1", "users:2"], """
+                reply = :2
+                batch[0] = dbo.users Delete {id: 1L}, Delete {id: 2L} as {tenantId: 1}
+                users(1) = gone
+                users(2) = gone
+                """),
+            new("Del_MultipleKeys_CountsOnlyRowsDeleted", ["DEL", "users:1", "users:999"], """
+                reply = :1
+                batch[0] = dbo.users Delete {id: 1L}, Delete {id: 999L} as {tenantId: 1}
+                users(1) = gone
+                """),
+            new("Del_MultipleKeys_OneVetoed_DeletesNothing", ["DEL", "users:1", "users:2"], """
+                reply = -ERR internal error
+                batch[0] = dbo.users Delete {id: 1L}, Delete {id: 2L} as {tenantId: 1}
+                """) { VetoAt = 1 },
+            new("Del_KeysAcrossTables_BatchesPerTable", ["DEL", "users:1", "order_items:10:2", "users:2"], """
+                reply = :3
+                batch[0] = dbo.users Delete {id: 1L}, Delete {id: 2L} as {tenantId: 1}
+                batch[1] = dbo.order_items Delete {line_no: 2L, order_id: 10L} as {tenantId: 1}
+                users(1) = gone
+                users(2) = gone
+                order_items(10,2) = gone
+                """),
+            new("Del_OneBadKey_RejectsWholeCommand", ["DEL", "users:1", "ghosts:1"], "reply = -ERR unknown table 'ghosts'"),
+
+            // MSET: SET for many keys, batched as DEL is; every pair is checked before any is written.
+            new("MSet_OneBatch", ["MSET", "users:1", """{"name":"alice2"}""", "users:2", """{"name":"bob2"}"""], """
+                reply = :2
+                batch[0] = dbo.users Update {id: 1L, name: "alice2"}, Update {id: 2L, name: "bob2"} as {tenantId: 1}
+                users(1).name = "alice2"
+                users(2).name = "bob2"
+                """),
+            new("MSet_SinglePair_UsesSingleRowIntent", ["MSET", "users:1", """{"name":"solo"}"""], """
+                reply = :1
+                intent[0] = Update dbo.users [1L] {name: "solo"} as {tenantId: 1}
+                users(1).name = "solo"
+                """),
+            new("MSet_AnotherTenantsKey_IsNotCounted", ["MSET", "users:1", """{"name":"mine"}""", "users:3", """{"name":"hacked"}"""], """
+                reply = :1
+                batch[0] = dbo.users Update {id: 1L, name: "mine"}, Update {id: 3L, name: "hacked"} as {tenantId: 1}
+                users(1).name = "mine"
+                """),
+            new("MSet_OddArguments", ["MSET", "users:1", """{"name":"x"}""", "users:2"], "reply = -ERR wrong number of arguments for 'mset' command"),
+            new("MSet_MalformedSecondPair", ["MSET", "users:1", """{"name":"x"}""", "users:2", "not-json"], "reply = -ERR value is not valid JSON"),
+            new("MSet_BodyPrimaryKeyConflict", ["MSET", "users:1", """{"id":2,"name":"x"}""", "users:2", """{"name":"y"}"""],
+                "reply = -ERR primary-key column 'id' in the body does not match the key"),
+            new("MSet_MixedTables_BatchesPerTable",
+                ["MSET", "users:1", """{"name":"a2"}""", "users:2", """{"name":"b2"}""", "order_items:10:2", """{"sku":"gadget"}"""], """
+                reply = :3
+                batch[0] = dbo.users Update {id: 1L, name: "a2"}, Update {id: 2L, name: "b2"} as {tenantId: 1}
+                batch[1] = dbo.order_items Update {line_no: 2L, order_id: 10L, sku: "gadget"} as {tenantId: 1}
+                users(1).name = "a2"
+                users(2).name = "b2"
+                order_items(10,2).sku = "gadget"
+                """),
+            new("MSet_OneVetoed_WritesNothing", ["MSET", "users:1", """{"name":"x"}""", "users:2", """{"name":"y"}"""], """
+                reply = -ERR internal error
+                batch[0] = dbo.users Update {id: 1L, name: "x"}, Update {id: 2L, name: "y"} as {tenantId: 1}
+                """) { VetoAt = 1 },
+
+            // Two schemas hold a table "users": the intents carried the bare name, which resolves to
+            // neither, and DEL folded both tables' keys into one batch.
+            new("Set_SameNamedTables_NamesTheSchema", ["SET", "audit_users:1", """{"name":"x"}"""], """
+                reply = +OK
+                intent[0] = Update audit.users [1L] {name: "x"} as {tenantId: 1}
+                users(1).name = "x"
+                """) { Model = TwoSchemas },
+            new("Del_SameNamedTables_OneBatchEach", ["DEL", "sales_users:1", "audit_users:2"], """
+                reply = :2
+                batch[0] = sales.users Delete {id: 1L} as {tenantId: 1}
+                batch[1] = audit.users Delete {id: 2L} as {tenantId: 1}
+                users(1) = gone
+                users(2) = gone
+                """) { Model = TwoSchemas },
+
+            // tbl_people.col_nick is served as people.nick: an error carries only names the caller sent.
+            new("Set_UnknownColumn_NamesNoDatabaseName", ["SET", "people:1", """{"nope":"x"}"""], "reply = -ERR unknown column 'nope'") { Model = RenamedTable },
+            new("Set_BadValue_NamesNoDatabaseName", ["SET", "people:1", """{"nick":{"a":1}}"""],
+                "reply = -ERR column 'nick': value must be a JSON scalar (string, number, boolean, or null)") { Model = RenamedTable },
+            new("HSet_UnknownColumn_NamesNoDatabaseName", ["HSET", "people:1", "nope", "x"], "reply = -ERR unknown column 'nope'") { Model = RenamedTable },
+        ];
+
+        public static TheoryData<string> CaseNames => new(Cases.Select(c => c.Name));
+
+        [Theory]
+        [MemberData(nameof(CaseNames))]
+        public async Task A_write_command_replies_and_writes_as_expected(string name)
         {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: false);
-            var reply = await new RespHSetCommandHandler().HandleAsync(
-                Ctx(services, session, "HSET", "users:1", "name", "changed"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespError>().Which.Message.Should().Be(RespProtocol.WritesDisabledError);
-            executor.Intents.Should().BeEmpty();
-        }
-
-        [Fact]
-        public async Task Del_WritesDisabled_IsCleanError_AndNeverExecutes()
-        {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: false);
-            var reply = await new RespDelCommandHandler().HandleAsync(
-                Ctx(services, session, "DEL", "users:1"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespError>().Which.Message.Should().Be(RespProtocol.WritesDisabledError);
-            executor.Intents.Should().BeEmpty();
-            executor.Row("users", 1).Should().NotBeNull("the row must still exist");
-        }
-
-        // ---- SET (update through the pipeline) ------------------------------
-
-        [Fact]
-        public async Task Set_EnabledWrites_UpdatesRow_ThroughMutationIntent_UnderIdentity()
-        {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespSetCommandHandler().HandleAsync(
-                Ctx(services, session, "SET", "users:1", "{\"name\":\"alice2\"}"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespSimpleString>().Which.Value.Should().Be(RespProtocol.Ok);
-
-            executor.Intents.Should().HaveCount(1);
-            var intent = executor.Intents[0];
-            intent.Table.Should().Be("dbo.users");
-            intent.Action.Should().Be(MutationIntentAction.Update);
-            intent.Data.Should().Contain(new KeyValuePair<string, object?>("name", "alice2"));
-            intent.Data.Should().NotContainKey("id", "the PK comes from the key, never the SET data");
-            intent.PrimaryKey.Should().Equal(new object?[] { 1L }, "the PK is carried positionally from the key");
-            // The audit ACTOR resolves from the identity: the mutation runs under the session context.
-            intent.UserContext.Should().Contain(new KeyValuePair<string, object?>("tenantId", 1));
-
-            executor.Row("users", 1)!["name"].Should().Be("alice2", "the pipeline applied the update");
-        }
-
-        [Fact]
-        public async Task Set_MissingRow_IsZeroAffected_RepliesNil_NotOk()
-        {
-            // SET is an UPDATE, not an insert: an absent PK is narrowed to zero rows and nothing is
-            // created. A zero-affected write must NOT reply +OK (that would report a phantom success);
-            // it replies RESP nil, indistinguishable from a row hidden by tenant/policy scope.
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespSetCommandHandler().HandleAsync(
-                Ctx(services, session, "SET", "users:999", "{\"name\":\"ghost\"}"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespBulkString>().Which.Value.Should().BeNull("a zero-affected SET replies nil, not +OK");
-            executor.Row("users", 999).Should().BeNull("SET must not insert a missing row");
-        }
-
-        // A zero-row SET answered the RESP2 null bulk ($-1) even after HELLO 3.
-        [Fact]
-        public async Task Set_Resp3Session_ZeroAffected_RepliesResp3Null_MissingAndHiddenAlike()
-        {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            session.Protocol = RespProtocol.Resp3;
-
-            var missing = await new RespSetCommandHandler().HandleAsync(
-                Ctx(services, session, "SET", "users:999", "{\"name\":\"ghost\"}"), CancellationToken.None);
-            var hidden = await new RespSetCommandHandler().HandleAsync(
-                Ctx(services, session, "SET", "users:3", "{\"name\":\"hacked\"}"), CancellationToken.None);
-            var wrote = await new RespSetCommandHandler().HandleAsync(
-                Ctx(services, session, "SET", "users:1", "{\"name\":\"alice2\"}"), CancellationToken.None);
-
-            missing.Should().BeOfType<RespNull>("a RESP3 session gets the RESP3 Null for a zero-row write");
-            hidden.Should().Be(missing, "a scoped-away write must answer exactly like a missing row");
-            wrote.Should().BeOfType<RespSimpleString>().Which.Value.Should().Be(RespProtocol.Ok);
-            executor.Row("users", 3)!["name"].Should().Be("carol");
-        }
-
-        [Fact]
-        public async Task Set_OnAnotherTenantsRow_IsZeroAffected_RepliesNil_IndistinguishableFromMissing()
-        {
-            // Tenant 1 targets users:3 (tenant 2). The pipeline narrows it to zero rows: the reply is the
-            // SAME nil a missing row gets, so a hidden row's existence never leaks over the wire.
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespSetCommandHandler().HandleAsync(
-                Ctx(services, session, "SET", "users:3", "{\"name\":\"hacked\"}"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespBulkString>().Which.Value.Should().BeNull(
-                "a scoped-away SET must reply nil, never +OK — the update Value is the KEY, not a count");
-            executor.Row("users", 3)!["name"].Should().Be("carol", "an out-of-scope row must be untouched");
-        }
-
-        [Fact]
-        public async Task Set_PkValueZero_RealWrite_RepliesOk()
-        {
-            // The PK value 0 case: a genuine write to users:0 affects one row and must reply +OK. Reading
-            // the intent's Value (== 0, the key) as a count would misfire and report a phantom no-op.
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespSetCommandHandler().HandleAsync(
-                Ctx(services, session, "SET", "users:0", "{\"name\":\"zero2\"}"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespSimpleString>().Which.Value.Should().Be(RespProtocol.Ok);
-            executor.Row("users", 0)!["name"].Should().Be("zero2");
-        }
-
-        [Fact]
-        public async Task Set_NullAffectedRows_DoesNotReplyOk()
-        {
-            // A result whose AffectedRows is null must NEVER read as success (fail-open guard, invariant 8b):
-            // even with a nonzero Value present, the write reports nil, not +OK.
-            var services = ServicesWithFixedResult(new MutationIntentResult { Value = 1L, AffectedRows = null });
-            var session = AuthedSession(Tenant1);
-            var reply = await new RespSetCommandHandler().HandleAsync(
-                Ctx(services, session, "SET", "users:1", "{\"name\":\"x\"}"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespBulkString>().Which.Value.Should().BeNull(
-                "a null AffectedRows must not be treated as a successful write");
-        }
-
-        [Fact]
-        public async Task Set_CompositePk_UpdatesInSchemaOrder()
-        {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespSetCommandHandler().HandleAsync(
-                Ctx(services, session, "SET", "order_items:10:2", "{\"sku\":\"gizmo\"}"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespSimpleString>().Which.Value.Should().Be(RespProtocol.Ok);
-            executor.Intents[0].PrimaryKey.Should().Equal(new object?[] { 10L, 2L });
-            executor.CompositeRow("order_items", 10, 2)!["sku"].Should().Be("gizmo");
-        }
-
-        [Fact]
-        public async Task Set_BodyPrimaryKeyMatchingKey_IsAllowed_AndNotWritten()
-        {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespSetCommandHandler().HandleAsync(
-                Ctx(services, session, "SET", "users:1", "{\"id\":1,\"name\":\"alice3\"}"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespSimpleString>().Which.Value.Should().Be(RespProtocol.Ok);
-            executor.Intents[0].Data.Should().NotContainKey("id", "a matching body PK is dropped, not set");
-            executor.Intents[0].Data.Should().ContainKey("name");
-        }
-
-        [Fact]
-        public async Task Set_BodyPrimaryKeyConflictingWithKey_IsCleanError_NeverExecutes()
-        {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespSetCommandHandler().HandleAsync(
-                Ctx(services, session, "SET", "users:1", "{\"id\":2,\"name\":\"x\"}"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespError>().Which.Message.Should().StartWith("ERR ");
-            executor.Intents.Should().BeEmpty("a SET must never move a row's identity");
-        }
-
-        [Fact]
-        public async Task Set_NoWritableColumns_IsCleanError_NeverExecutes()
-        {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespSetCommandHandler().HandleAsync(
-                Ctx(services, session, "SET", "users:1", "{}"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespError>().Which.Message.Should().StartWith("ERR ");
-            executor.Intents.Should().BeEmpty();
-        }
-
-        [Fact]
-        public async Task Set_MalformedJson_IsCleanError_NeverExecutes()
-        {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespSetCommandHandler().HandleAsync(
-                Ctx(services, session, "SET", "users:1", "not-json"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespError>().Which.Message.Should().StartWith("ERR ");
-            executor.Intents.Should().BeEmpty("a malformed body must never execute");
-        }
-
-        [Fact]
-        public async Task Set_UnknownColumn_IsCleanError_NeverExecutes()
-        {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespSetCommandHandler().HandleAsync(
-                Ctx(services, session, "SET", "users:1", "{\"nope\":\"x\"}"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespError>().Which.Message.Should().Contain("unknown column 'nope'");
-            executor.Intents.Should().BeEmpty();
-        }
-
-        [Fact]
-        public async Task Set_ValueWithSqlMetacharacters_IsBoundAsData_NotConcatenated()
-        {
-            // The value is carried as intent Data (a bound parameter downstream), never spliced into text.
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            await new RespSetCommandHandler().HandleAsync(
-                Ctx(services, session, "SET", "users:1", "{\"name\":\"'; DROP TABLE users;--\"}"), CancellationToken.None);
-
-            executor.Intents[0].Data["name"].Should().Be("'; DROP TABLE users;--");
-        }
-
-        // ---- HSET (named-column update) -------------------------------------
-
-        [Fact]
-        public async Task HSet_SetsNamedColumns_ReturnsFieldCount()
-        {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespHSetCommandHandler().HandleAsync(
-                Ctx(services, session, "HSET", "users:1", "name", "bob"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespInteger>().Which.Value.Should().Be(1);
-            var intent = executor.Intents.Should().ContainSingle().Which;
-            intent.Action.Should().Be(MutationIntentAction.Update);
-            intent.Data.Should().Contain(new KeyValuePair<string, object?>("name", "bob"));
-            intent.PrimaryKey.Should().Equal(new object?[] { 1L });
-            executor.Row("users", 1)!["name"].Should().Be("bob");
-        }
-
-        [Fact]
-        public async Task HSet_PrimaryKeyColumn_IsRefused_NeverExecutes()
-        {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespHSetCommandHandler().HandleAsync(
-                Ctx(services, session, "HSET", "users:1", "id", "9"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespError>().Which.Message.Should().Contain("primary-key column 'id'");
-            executor.Intents.Should().BeEmpty();
-        }
-
-        [Fact]
-        public async Task HSet_OddArgumentCount_IsCleanError()
-        {
-            var (_, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespHSetCommandHandler().HandleAsync(
-                Ctx(services, session, "HSET", "users:1", "name"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespError>().Which.Message.Should().Be(RespProtocol.WrongArgCount("HSET"));
-        }
-
-        // ---- DEL (delete through the pipeline) ------------------------------
-
-        [Fact]
-        public async Task Del_DeletesRow_ThroughDeleteIntent_ReturnsCount()
-        {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespDelCommandHandler().HandleAsync(
-                Ctx(services, session, "DEL", "users:1"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespInteger>().Which.Value.Should().Be(1);
-            // The adapter routes a DELETE and lets the pipeline decide hard vs soft — it never bypasses.
-            executor.Intents.Should().ContainSingle().Which.Action.Should().Be(MutationIntentAction.Delete);
-            executor.Row("users", 1).Should().BeNull();
-        }
-
-        [Fact]
-        public async Task Del_MultipleKeys_CountsOnlyRowsActuallyDeleted()
-        {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            // users:1 exists, users:999 missing → only one row deleted.
-            var reply = await new RespDelCommandHandler().HandleAsync(
-                Ctx(services, session, "DEL", "users:1", "users:999"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespInteger>().Which.Value.Should().Be(1);
-            // The RESP integer reply is the count of keys that ACTUALLY deleted a row, which must
-            // survive the move to the batch API — TotalAffected, not the number of keys supplied.
-            executor.BatchIntents.Should().ContainSingle();
-        }
-
-        [Fact]
-        public async Task Del_MultipleKeys_RunsAsOneBatch_NotOneCommittedIntentPerKey()
-        {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespDelCommandHandler().HandleAsync(
-                Ctx(services, session, "DEL", "users:1", "users:2"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespInteger>().Which.Value.Should().Be(2);
-
-            // A loop of single-row intents commits each key independently: N transactions and N
-            // round-trips, with no way to roll the earlier keys back. One batch = one transaction.
-            executor.Intents.Should().BeEmpty("a multi-key DEL must not issue per-key single intents");
-            var batch = executor.BatchIntents.Should().ContainSingle().Which;
-            batch.Table.Should().Be("dbo.users");
-            batch.Actions.Should().HaveCount(2);
-            batch.Actions.Should().OnlyContain(a => a.Action == MutationIntentAction.Delete);
-            // Identity travels with the batch, so the pipeline narrows scope from the caller.
-            batch.UserContext.Should().ContainKey("tenantId");
-        }
-
-        [Fact]
-        public async Task Del_MultipleKeys_WhenOneKeyIsVetoed_DeletesNothing()
-        {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            // The SECOND key's write is vetoed (as a policy/tenant mutation transformer would).
-            // Looping one committed intent per key, the FIRST key's delete has already committed by
-            // then and cannot be undone — a partially applied DEL. As one batch it rolls back whole.
-            executor.FailBatchActionAtIndex = 1;
-
-            var reply = await new RespDelCommandHandler().HandleAsync(
-                Ctx(services, session, "DEL", "users:1", "users:2"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespError>();
-            executor.Row("users", 1).Should().NotBeNull("a vetoed batch must roll the earlier keys back");
-            executor.Row("users", 2).Should().NotBeNull();
-        }
-
-        [Fact]
-        public async Task Del_SingleKey_StillUsesASingleRowIntent()
-        {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            await new RespDelCommandHandler().HandleAsync(
-                Ctx(services, session, "DEL", "users:1"), CancellationToken.None);
-
-            // One key is already one transaction; wrapping it in a batch would buy nothing and
-            // would subject it to the table's batch-size machinery for no reason.
-            executor.Intents.Should().ContainSingle();
-            executor.BatchIntents.Should().BeEmpty();
-        }
-
-        [Fact]
-        public async Task Del_KeysAcrossTables_BatchesPerTable()
-        {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespDelCommandHandler().HandleAsync(
-                Ctx(services, session, "DEL", "users:1", "order_items:10:2", "users:2"),
-                CancellationToken.None);
-
-            reply.Should().BeOfType<RespInteger>().Which.Value.Should().Be(3);
-
-            // MutationBatchIntent is per-table, so the maximum available atomicity is one batch per
-            // distinct table. Keys are grouped, not interleaved into per-key intents.
-            executor.Intents.Should().BeEmpty();
-            executor.BatchIntents.Should().HaveCount(2);
-            executor.BatchIntents.Select(b => b.Table).Should().BeEquivalentTo(new[] { "dbo.users", "dbo.order_items" });
-            executor.BatchIntents.Single(b => b.Table == "dbo.users").Actions.Should().HaveCount(2);
-        }
-
-        [Fact]
-        public async Task Del_OneBadKey_RejectsWholeCommand_NoPartialDelete()
-        {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespDelCommandHandler().HandleAsync(
-                Ctx(services, session, "DEL", "users:1", "ghosts:1"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespError>().Which.Message.Should().Contain("unknown table 'ghosts'");
-            executor.Intents.Should().BeEmpty("a malformed key must not delete any row");
-            executor.Row("users", 1).Should().NotBeNull();
-        }
-
-        [Fact]
-        public async Task Del_CompositePk_DeletesInSchemaOrder()
-        {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespDelCommandHandler().HandleAsync(
-                Ctx(services, session, "DEL", "order_items:10:2"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespInteger>().Which.Value.Should().Be(1);
-            executor.Intents[0].PrimaryKey.Should().Equal(new object?[] { 10L, 2L });
-            executor.CompositeRow("order_items", 10, 2).Should().BeNull();
-        }
-
-        // ---- TENANT SCOPING: A cannot mutate B's row ------------------------
-
-        [Fact]
-        public async Task Set_OnAnotherTenantsRow_AffectsZeroRows_RowUnchanged()
-        {
-            // Tenant 1 targets users:3, which belongs to tenant 2. The pipeline's tenant predicate
-            // narrows it out, so the update touches nothing — A cannot write B's row.
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            await new RespSetCommandHandler().HandleAsync(
-                Ctx(services, session, "SET", "users:3", "{\"name\":\"hacked\"}"), CancellationToken.None);
-
-            executor.Row("users", 3)!["name"].Should().Be("carol", "an out-of-scope row must be untouched");
-        }
-
-        [Fact]
-        public async Task Del_OnAnotherTenantsRow_DeletesNothing_ReturnsZero()
-        {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespDelCommandHandler().HandleAsync(
-                Ctx(services, session, "DEL", "users:3"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespInteger>().Which.Value.Should().Be(0, "an out-of-scope key deletes nothing");
-            executor.Row("users", 3).Should().NotBeNull("B's row must survive A's DEL");
-        }
-
-        [Fact]
-        public async Task HSet_OnAnotherTenantsRow_WritesNothing_RepliesZero()
-        {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespHSetCommandHandler().HandleAsync(
-                Ctx(services, session, "HSET", "users:3", "name", "hacked"), CancellationToken.None);
-
-            // A scoped-away HSET wrote no field: it reports 0, indistinguishable from a missing row —
-            // never the supplied field count, which would report a phantom success.
-            reply.Should().BeOfType<RespInteger>().Which.Value.Should().Be(0);
-            executor.Row("users", 3)!["name"].Should().Be("carol");
-        }
-
-        [Fact]
-        public async Task HSet_MissingRow_IsZeroAffected_RepliesZero()
-        {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespHSetCommandHandler().HandleAsync(
-                Ctx(services, session, "HSET", "users:999", "name", "ghost"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespInteger>().Which.Value.Should().Be(0, "a zero-affected HSET reports 0, not the field count");
-        }
-
-        [Fact]
-        public async Task HSet_NullAffectedRows_RepliesZero()
-        {
-            var services = ServicesWithFixedResult(new MutationIntentResult { Value = 1L, AffectedRows = null });
-            var session = AuthedSession(Tenant1);
-            var reply = await new RespHSetCommandHandler().HandleAsync(
-                Ctx(services, session, "HSET", "users:1", "name", "x"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespInteger>().Which.Value.Should().Be(0,
-                "a null AffectedRows must not be treated as a successful write");
-        }
-
-        // ---- MSET (multi-key SET, one batch per table) ----------------------
-
-        [Fact]
-        public async Task MSet_WritesDisabled_IsCleanError_AndNeverExecutes()
-        {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: false);
-            var reply = await new RespMSetCommandHandler().HandleAsync(
-                Ctx(services, session, "MSET", "users:1", "{\"name\":\"x\"}", "users:2", "{\"name\":\"y\"}"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespError>().Which.Message.Should().Be(RespProtocol.WritesDisabledError);
-            executor.Intents.Should().BeEmpty();
-            executor.BatchIntents.Should().BeEmpty();
-        }
-
-        [Fact]
-        public async Task MSet_MultiKey_OneBatchPerTable_ReturnsUpdatedCount()
-        {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespMSetCommandHandler().HandleAsync(
-                Ctx(services, session, "MSET", "users:1", "{\"name\":\"alice2\"}", "users:2", "{\"name\":\"bob2\"}"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespInteger>().Which.Value.Should().Be(2);
-            executor.Intents.Should().BeEmpty("multi-key MSET must not loop single-row intents");
-            var batch = executor.BatchIntents.Should().ContainSingle().Which;
-            batch.Table.Should().Be("dbo.users");
-            batch.Actions.Should().HaveCount(2);
-            batch.Actions.Should().OnlyContain(a => a.Action == MutationIntentAction.Update);
-            // Each action carries the PK (schema-resolved, never [0]) plus the SET columns as data.
-            batch.Actions[0].Data.Should().Contain(new KeyValuePair<string, object?>("name", "alice2"));
-            batch.Actions[0].Data.Keys.Should().Contain("id");
-            batch.UserContext.Should().Contain(new KeyValuePair<string, object?>("tenantId", 1));
-            executor.Row("users", 1)!["name"].Should().Be("alice2");
-            executor.Row("users", 2)!["name"].Should().Be("bob2");
-        }
-
-        [Fact]
-        public async Task MSet_SinglePair_UsesSingleRowIntent()
-        {
-            // One pair is already one transaction: a batch would buy nothing (the DEL rule).
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespMSetCommandHandler().HandleAsync(
-                Ctx(services, session, "MSET", "users:1", "{\"name\":\"solo\"}"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespInteger>().Which.Value.Should().Be(1);
-            executor.BatchIntents.Should().BeEmpty();
-            executor.Intents.Should().ContainSingle().Which.Action.Should().Be(MutationIntentAction.Update);
-            executor.Row("users", 1)!["name"].Should().Be("solo");
-        }
-
-        [Fact]
-        public async Task MSet_ScopedAwayKey_IsNotCounted_AndRowUntouched()
-        {
-            // Tenant 1 writes users:1 (in scope) and users:3 (tenant 2): the pipeline narrows the
-            // second to zero rows, so the count is 1 and carol is untouched — indistinguishable
-            // from a missing key, never a phantom count.
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespMSetCommandHandler().HandleAsync(
-                Ctx(services, session, "MSET", "users:1", "{\"name\":\"mine\"}", "users:3", "{\"name\":\"hacked\"}"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespInteger>().Which.Value.Should().Be(1);
-            executor.Row("users", 1)!["name"].Should().Be("mine");
-            executor.Row("users", 3)!["name"].Should().Be("carol", "an out-of-scope row must be untouched");
-        }
-
-        [Fact]
-        public async Task MSet_OddArguments_IsCleanError()
-        {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespMSetCommandHandler().HandleAsync(
-                Ctx(services, session, "MSET", "users:1", "{\"name\":\"x\"}", "users:2"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespError>().Which.Message.Should().Be(RespProtocol.WrongArgCount("MSET"));
-            executor.Intents.Should().BeEmpty();
-            executor.BatchIntents.Should().BeEmpty();
-        }
-
-        [Fact]
-        public async Task MSet_MalformedSecondPair_IsCleanError_NeverExecutes()
-        {
-            // Parse-then-execute: the FIRST pair is valid, but the whole command must reject
-            // without writing it when the second pair fails validation.
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespMSetCommandHandler().HandleAsync(
-                Ctx(services, session, "MSET", "users:1", "{\"name\":\"x\"}", "users:2", "not-json"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespError>();
-            executor.Intents.Should().BeEmpty();
-            executor.BatchIntents.Should().BeEmpty();
-            executor.Row("users", 1)!["name"].Should().Be("alice", "no pair may write when any pair is invalid");
-        }
-
-        [Fact]
-        public async Task MSet_BodyPrimaryKeyConflict_IsCleanError_NeverExecutes()
-        {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespMSetCommandHandler().HandleAsync(
-                Ctx(services, session, "MSET", "users:1", "{\"id\":2,\"name\":\"x\"}", "users:2", "{\"name\":\"y\"}"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespError>().Which.Message.Should().Contain("primary-key");
-            executor.BatchIntents.Should().BeEmpty();
-        }
-
-        [Fact]
-        public async Task MSet_MixedTables_GroupsPerTable()
-        {
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            var reply = await new RespMSetCommandHandler().HandleAsync(
-                Ctx(services, session, "MSET",
-                    "users:1", "{\"name\":\"a2\"}",
-                    "users:2", "{\"name\":\"b2\"}",
-                    "order_items:10:2", "{\"sku\":\"gadget\"}"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespInteger>().Which.Value.Should().Be(3);
-            executor.BatchIntents.Should().HaveCount(2);
-            executor.BatchIntents.Select(b => b.Table).Should().BeEquivalentTo(new[] { "dbo.users", "dbo.order_items" });
-            executor.CompositeRow("order_items", 10, 2)!["sku"].Should().Be("gadget");
-        }
-
-        [Fact]
-        public async Task MSet_MidBatchVeto_RollsBackWholeTableBatch()
-        {
-            // A veto on the second action must leave the FIRST action's row unchanged: one batch,
-            // one transaction — never a partially applied MSET.
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true);
-            executor.FailBatchActionAtIndex = 1;
-            var reply = await new RespMSetCommandHandler().HandleAsync(
-                Ctx(services, session, "MSET", "users:1", "{\"name\":\"x\"}", "users:2", "{\"name\":\"y\"}"), CancellationToken.None);
-
-            reply.Should().BeOfType<RespError>();
-            executor.Row("users", 1)!["name"].Should().Be("alice", "the vetoed batch must roll back whole");
+            var c = Cases.Single(x => x.Name == name);
+            var model = c.Model();
+            var executor = new FakeMutationIntentExecutor(model) { FailBatchActionAtIndex = c.VetoAt, Answer = c.Answer };
+            var session = new RespSession(1);
+            session.Authenticate(new Dictionary<string, object?> { ["tenantId"] = 1 });
+            if (c.Resp3)
+                session.Protocol = RespProtocol.Resp3;
+            IRespCommandHandler handler = c.Command[0] switch
+            {
+                "SET" => new RespSetCommandHandler(),
+                "HSET" => new RespHSetCommandHandler(),
+                "DEL" => new RespDelCommandHandler(),
+                _ => new RespMSetCommandHandler(),
+            };
+            var before = executor.Rows();
+
+            var reply = await handler.HandleAsync(
+                new RespCommandContext(c.Command, session, Services(model, executor, new RespWireOptions { EnableWrites = c.Writes }), null), CancellationToken.None);
+
+            var facts = new Facts();
+            facts.AddText("reply", Text(reply));
+            for (var i = 0; i < executor.Intents.Count; i++)
+            {
+                var intent = executor.Intents[i];
+                facts.AddText($"intent[{i}]", $"{intent.Action} {intent.Table} {Facts.Show(intent.PrimaryKey)} {Facts.Show(intent.Data)} as {Facts.Show(intent.UserContext)}");
+            }
+            for (var i = 0; i < executor.BatchIntents.Count; i++)
+            {
+                var batch = executor.BatchIntents[i];
+                var actions = string.Join(", ", batch.Actions.Select(a => $"{a.Action} {Facts.Show(a.Data)}"));
+                facts.AddText($"batch[{i}]", $"{batch.Table} {actions} as {Facts.Show(batch.UserContext)}");
+            }
+            facts.AddChanges(before, executor.Rows());
+            facts.Verify(c.Expected);
         }
 
         // ---- identity fail-closed over the wire (slice-1 fixture) -----------
@@ -593,154 +278,34 @@ namespace BifrostQL.Server.Test.Resp
         {
             var store = new FakeRespCredentialStore();
             var mutation = new FakeMutationIntentExecutor(BuildModel());
-            var services = new ServiceCollection()
-                .AddSingleton<IQueryIntentExecutor>(new FakeIntentExecutor(BuildModel()))
-                .AddSingleton<IMutationIntentExecutor>(mutation)
-                .AddSingleton(new RespWireOptions { EnableWrites = true })
-                .BuildServiceProvider();
+            var services = Services(BuildModel(), mutation, new RespWireOptions { EnableWrites = true });
             var options = new RespWireOptions { RequireAuthentication = true, EnableWrites = true, AllowCleartextAuth = true };
 
             await using var fixture = await RespFixture.StartAsync(store, services, options, new RespSetCommandHandler());
             await fixture.Client.SendCommandAsync("SET", "users:1", "{\"name\":\"x\"}");
             var reply = await fixture.Client.ReadReplyAsync();
 
-            reply.Should().BeOfType<RespError>().Which.Message.Should().StartWith("NOAUTH");
-            mutation.Intents.Should().BeEmpty("an unauthenticated write must never reach the pipeline");
-        }
-
-
-        // ---- table identity and error text ------------------------------------
-
-        [Fact]
-        public async Task Writes_ToSameNamedTablesInTwoSchemas_AddressEachTableBySchema()
-        {
-            // The key names its table unambiguously (sales_users / audit_users), but the intents
-            // carried the bare DbName "users", which the pipeline cannot resolve once two schemas
-            // hold a table of that name. And DEL grouped its keys by that bare name, folding both
-            // tables' keys into one batch against one of them.
-            var sales = FakeTable("users", "sales", "sales_users", Col("id", "int", 1, pk: true), Col("name", "varchar", 2));
-            var audit = FakeTable("users", "audit", "audit_users", Col("id", "int", 1, pk: true), Col("name", "varchar", 2));
-            var model = Substitute.For<IDbModel>();
-            model.Tables.Returns(new[] { sales, audit });
-            var (executor, services, session) = Arrange(Tenant1, enableWrites: true, model);
-
-            var set = await new RespSetCommandHandler().HandleAsync(
-                Ctx(services, session, "SET", "audit_users:1", "{\"name\":\"x\"}"), CancellationToken.None);
-            var del = await new RespDelCommandHandler().HandleAsync(
-                Ctx(services, session, "DEL", "sales_users:1", "audit_users:2"), CancellationToken.None);
-
-            set.Should().BeOfType<RespSimpleString>();
-            executor.Intents.Should().ContainSingle().Which.Table.Should().Be("audit.users");
-            del.Should().BeOfType<RespInteger>();
-            executor.BatchIntents.Select(b => b.Table).Should().BeEquivalentTo(
-                new[] { "sales.users", "audit.users" }, "each table's keys go in that table's own batch");
-        }
-
-        [Fact]
-        public async Task WriteErrors_EchoOnlyTheCallersOwnNames()
-        {
-            // The table is addressed by its GraphQL name and the column by its GraphQL name. The
-            // errors named the table's DbName and the column's database name instead: internal
-            // identifiers the caller never sent (invariant 3).
-            var table = FakeTable("tbl_people", "dbo", "people",
-                Col("id", "int", 1, pk: true),
-                new ColumnDto { ColumnName = "col_nick", GraphQlName = "nick", DataType = "varchar", OrdinalPosition = 2 });
-            var model = Substitute.For<IDbModel>();
-            model.Tables.Returns(new[] { table });
-            var (_, services, session) = Arrange(Tenant1, enableWrites: true, model);
-
-            var unknownSet = await new RespSetCommandHandler().HandleAsync(
-                Ctx(services, session, "SET", "people:1", "{\"nope\":\"x\"}"), CancellationToken.None);
-            var badValue = await new RespSetCommandHandler().HandleAsync(
-                Ctx(services, session, "SET", "people:1", "{\"nick\":{\"a\":1}}"), CancellationToken.None);
-            var unknownHSet = await new RespHSetCommandHandler().HandleAsync(
-                Ctx(services, session, "HSET", "people:1", "nope", "x"), CancellationToken.None);
-
-            var messages = new[] { unknownSet, badValue, unknownHSet }
-                .Select(r => r.Should().BeOfType<RespError>().Which.Message).ToList();
-            messages[0].Should().Contain("unknown column 'nope'");
-            messages[1].Should().Contain("column 'nick'");
-            messages[2].Should().Contain("unknown column 'nope'");
-            messages.Should().OnlyContain(m => !m.Contains("tbl_people") && !m.Contains("col_nick"),
-                "the wire carries only names the caller sent");
+            Assert.Equal(RespValue.Err(RespProtocol.NoAuthError), reply);
+            Assert.Empty(mutation.Intents); // an unauthenticated write must never reach the pipeline
         }
 
         // ---- fixtures -------------------------------------------------------
 
-        private static readonly IDictionary<string, object?> Tenant1 =
-            new Dictionary<string, object?> { ["tenantId"] = 1 };
-
-        private static (FakeMutationIntentExecutor executor, IServiceProvider services, RespSession session) Arrange(
-            IDictionary<string, object?> tenant, bool enableWrites, IDbModel? customModel = null)
-        {
-            var model = customModel ?? BuildModel();
-            var executor = new FakeMutationIntentExecutor(model);
-            var services = new ServiceCollection()
-                .AddSingleton<IQueryIntentExecutor>(new FakeIntentExecutor(model))
-                .AddSingleton<IMutationIntentExecutor>(executor)
-                .AddSingleton(new RespWireOptions { EnableWrites = enableWrites })
+        private static ServiceProvider Services(IDbModel model, IMutationIntentExecutor executor, RespWireOptions options) =>
+            new ServiceCollection()
+                .AddSingleton<IQueryIntentExecutor>(new FakeReadExecutor(model))
+                .AddSingleton(executor)
+                .AddSingleton(options)
                 .BuildServiceProvider();
-            var session = new RespSession(1);
-            session.Authenticate(new Dictionary<string, object?>(tenant));
-            return (executor, services, session);
-        }
 
-        private static RespCommandContext Ctx(IServiceProvider services, RespSession session, params string[] arguments) =>
-            new(arguments, session, services, null);
+        private static IDbModel TwoSchemas() => ModelOf(
+            FakeTable("users", "sales", "sales_users", Col("id", "int", 1, pk: true), Col("name", "varchar", 2)),
+            FakeTable("users", "audit", "audit_users", Col("id", "int", 1, pk: true), Col("name", "varchar", 2)));
 
-        private static RespSession AuthedSession(IDictionary<string, object?> tenant)
-        {
-            var session = new RespSession(1);
-            session.Authenticate(new Dictionary<string, object?>(tenant));
-            return session;
-        }
+        private static IDbModel RenamedTable() => ModelOf(FakeTable("tbl_people", "dbo", "people",
+            Col("id", "int", 1, pk: true),
+            new ColumnDto { ColumnName = "col_nick", GraphQlName = "nick", DataType = "varchar", OrdinalPosition = 2 }));
 
-        /// <summary>Wires a writes-enabled handler pipeline over an executor that returns a fixed result — for pinning the AffectedRows contract directly.</summary>
-        private static IServiceProvider ServicesWithFixedResult(MutationIntentResult result)
-        {
-            var model = BuildModel();
-            return new ServiceCollection()
-                .AddSingleton<IQueryIntentExecutor>(new FakeIntentExecutor(model))
-                .AddSingleton<IMutationIntentExecutor>(new FixedResultMutationExecutor(result))
-                .AddSingleton(new RespWireOptions { EnableWrites = true })
-                .BuildServiceProvider();
-        }
-
-        private static IDbModel BuildModel()
-        {
-            var users = FakeTable("users",
-                Col("id", "int", 1, pk: true),
-                Col("name", "varchar", 2),
-                Col("tenant_id", "int", 3));
-
-            var orderItems = FakeTable("order_items",
-                Col("order_id", "int", 1, pk: true),
-                Col("line_no", "int", 2, pk: true),
-                Col("sku", "varchar", 3));
-
-            var model = Substitute.For<IDbModel>();
-            model.Tables.Returns(new[] { users, orderItems });
-            model.GetTableFromDbName(Arg.Any<string>()).Returns(ci =>
-                model.Tables.First(t => string.Equals(t.DbName, ci.Arg<string>(), StringComparison.OrdinalIgnoreCase)));
-            return model;
-        }
-
-        private static ColumnDto Col(string name, string type, int ordinal, bool pk = false) =>
-            new() { ColumnName = name, GraphQlName = name, DataType = type, OrdinalPosition = ordinal, IsPrimaryKey = pk };
-
-        private static IDbTable FakeTable(string name, params ColumnDto[] columns) =>
-            FakeTable(name, "dbo", name, columns);
-
-        private static IDbTable FakeTable(string name, string schema, string graphQlName, params ColumnDto[] columns)
-        {
-            var t = Substitute.For<IDbTable>();
-            t.DbName.Returns(name);
-            t.GraphQlName.Returns(graphQlName);
-            t.TableSchema.Returns(schema);
-            t.Columns.Returns(columns);
-            t.KeyColumns.Returns(columns.Where(c => c.IsPrimaryKey));
-            return t;
-        }
     }
 
     /// <summary>
@@ -797,15 +362,21 @@ namespace BifrostQL.Server.Test.Resp
             return bare[0];
         }
 
-        public IReadOnlyDictionary<string, object?>? Row(string table, object pk) =>
-            _store[table].FirstOrDefault(r => Token(r["id"]) == Token(pk));
+        /// <summary>A copy of every row, by table and key.</summary>
+        public Dictionary<string, IReadOnlyDictionary<string, object?>> Rows() => _store
+            .SelectMany(t => t.Value.Select(r => (
+                Key: $"{t.Key}({(t.Key == "users" ? Token(r["id"]) : $"{Token(r["order_id"])},{Token(r["line_no"])}")})",
+                Row: (IReadOnlyDictionary<string, object?>)new Dictionary<string, object?>(r))))
+            .ToDictionary(r => r.Key, r => r.Row);
 
-        public IReadOnlyDictionary<string, object?>? CompositeRow(string table, object first, object second) =>
-            _store[table].FirstOrDefault(r => Token(r["order_id"]) == Token(first) && Token(r["line_no"]) == Token(second));
+        /// <summary>When set, a single intent writes nothing and is answered with this.</summary>
+        public MutationIntentResult? Answer { get; init; }
 
         public Task<MutationIntentResult> ExecuteAsync(MutationIntent intent, CancellationToken cancellationToken = default)
         {
             Intents.Add(intent);
+            if (Answer is not null)
+                return Task.FromResult(Answer);
             var table = ResolveClientName(intent.Table);
             var keyColumns = table.KeyColumns.ToList();
             var rows = _store[table.DbName];
@@ -880,7 +451,7 @@ namespace BifrostQL.Server.Test.Resp
                     continue;
 
                 if (action.Action == MutationIntentAction.Delete) rows.Remove(match);
-                else foreach (var kv in action.Data) match[kv.Key] = kv.Value;
+                else foreach (var kv in action.Data.Where(d => keyColumns.All(k => k.ColumnName != d.Key))) match[kv.Key] = kv.Value;
                 totalAffected++;
             }
 
@@ -897,24 +468,5 @@ namespace BifrostQL.Server.Test.Resp
 
         private static Dictionary<string, object?> Row(params (string Column, object? Value)[] cells) =>
             cells.ToDictionary(c => c.Column, c => c.Value, StringComparer.Ordinal);
-    }
-
-    /// <summary>
-    /// A mutation executor that ignores the intent and returns a preset <see cref="MutationIntentResult"/>.
-    /// Lets a test pin the adapter's reading of the AffectedRows contract itself (e.g. a null AffectedRows
-    /// with a nonzero Value must never read as a successful write).
-    /// </summary>
-    internal sealed class FixedResultMutationExecutor : IMutationIntentExecutor
-    {
-        private readonly MutationIntentResult _result;
-
-        public FixedResultMutationExecutor(MutationIntentResult result) => _result = result;
-
-        public Task<MutationIntentResult> ExecuteAsync(MutationIntent intent, CancellationToken cancellationToken = default) =>
-            Task.FromResult(_result);
-
-        public Task<MutationBatchIntentResult> ExecuteBatchAsync(
-            MutationBatchIntent intent, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
     }
 }

@@ -1,0 +1,96 @@
+namespace BifrostQL.SqlServer
+{
+    public sealed class DatabaseAppMetadataSource : BifrostQL.Core.AppMetadata.IAppMetadataSource
+    {
+        public DatabaseAppMetadataSource(string connectionString, string tableName = "_bifrost_app_metadata", int priority = 100) { }
+        public int Priority { get; }
+        public System.Threading.Tasks.Task<System.Collections.Generic.IDictionary<string, BifrostQL.Core.AppMetadata.EntityMetadata>> LoadEntityMetadataAsync() { }
+    }
+    public sealed class DatabaseMetadataSource : BifrostQL.Core.Model.IMetadataSource
+    {
+        public DatabaseMetadataSource(string connectionString, string configTableName = "_bifrost_config") { }
+        public int Priority { get; }
+        public System.Threading.Tasks.Task<System.Collections.Generic.IDictionary<string, System.Collections.Generic.IDictionary<string, object?>>> LoadTableMetadataAsync() { }
+    }
+    public sealed class SqlServerBulkBatchExecutor : BifrostQL.Core.Resolvers.BulkBatch.IBulkBatchExecutor
+    {
+        public SqlServerBulkBatchExecutor() { }
+        public static BifrostQL.SqlServer.SqlServerBulkBatchExecutor Instance { get; }
+        public System.Threading.Tasks.Task<BifrostQL.Core.Resolvers.BulkBatch.BulkBatchResult> ExecuteAsync(BifrostQL.Core.Resolvers.BulkBatch.BulkBatchPlan plan, System.Data.Common.DbConnection connection, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.Task<BifrostQL.Core.Resolvers.BulkBatch.BulkBatchResult?> TryExecuteInTransactionAsync(BifrostQL.Core.Resolvers.BulkBatch.BulkBatchPlan plan, System.Data.Common.DbConnection connection, System.Data.Common.DbTransaction transaction, System.Threading.CancellationToken cancellationToken) { }
+    }
+    public sealed class SqlServerDbConnFactory : BifrostQL.Core.Model.IDbConnFactory
+    {
+        public SqlServerDbConnFactory(string connectionString) { }
+        public BifrostQL.Core.Resolvers.BulkBatch.IBulkBatchExecutor? BulkBatchExecutor { get; }
+        public BifrostQL.Core.QueryModel.ISqlDialect Dialect { get; }
+        public BifrostQL.Core.Model.ISchemaReader SchemaReader { get; }
+        public BifrostQL.Core.Model.ITypeMapper TypeMapper { get; }
+        public void ClearPool(System.Data.Common.DbConnection connection) { }
+        public System.Data.Common.DbConnection GetConnection() { }
+        public System.Threading.Tasks.Task<string[]> ListDatabasesAsync(System.Threading.CancellationToken cancellationToken = default) { }
+    }
+    public sealed class SqlServerDialect : BifrostQL.Core.QueryModel.SqlDialectBase
+    {
+        public static readonly BifrostQL.SqlServer.SqlServerDialect Instance;
+        public SqlServerDialect() { }
+        public override string ChildSetLockTableHint { get; }
+        public override string SkipLockedTableHint { get; }
+        public override string UpdateLockTableHint { get; }
+        public override string UtcNowSql { get; }
+        public override string Average(string operand, string? dataType) { }
+        public override System.Threading.Tasks.Task<BifrostQL.Core.QueryModel.ReadOnlySqlScope> BeginReadOnlyScopeAsync(System.Data.Common.DbConnection connection, System.Threading.CancellationToken cancellationToken) { }
+        protected override string BinaryOrder(string textExpression) { }
+        public override string CastParameterReference(string placeholder, string? dataType) { }
+        public override bool ComparesAsUuid(string? dataType) { }
+        public override string CreateTableIfNotExistsSql(string tableReference, System.Collections.Generic.IReadOnlyList<BifrostQL.Core.QueryModel.SqlColumnDefinition> columns) { }
+        public override string? DateBucket(string columnSql, string dataType, BifrostQL.Core.QueryModel.DateGrain grain) { }
+        public override string DateTimeComparisonReference(string placeholder, string? dataType) { }
+        public override string EscapeLikeValue(string value) { }
+        protected override string KeyIntText(string integer) { }
+        protected override string KeyTextInt(string text) { }
+        protected override string KeyTextLength(string text) { }
+        protected override string KeyTextPosition(char needle, string text) { }
+        protected override string KeyTextSubstring(string text, string start, string length) { }
+        protected override string KeyTrimLeadingZeros(string text) { }
+        protected override string KeyTrimTrailingZeros(string text) { }
+        protected override string LowerDateAdd(BifrostQL.Core.QueryModel.SqlExpr.DateAdd node, System.Func<BifrostQL.Core.QueryModel.SqlExpr, string> lowerOperand) { }
+        protected override string LowerDateDiff(BifrostQL.Core.QueryModel.SqlExpr.DateDiff node, System.Func<BifrostQL.Core.QueryModel.SqlExpr, string> lowerOperand) { }
+        protected override string LowerDatePart(BifrostQL.Core.QueryModel.SqlExpr.DatePart node, System.Func<BifrostQL.Core.QueryModel.SqlExpr, string> lowerOperand) { }
+        protected override string LowerJsonGet(BifrostQL.Core.QueryModel.SqlExpr.JsonGet node, System.Func<BifrostQL.Core.QueryModel.SqlExpr, string> lowerOperand) { }
+        protected override string MapFunctionName(string name) { }
+        public override string Pagination(System.Collections.Generic.IEnumerable<string>? sortColumns, int? offset, int? limit) { }
+        protected override string PercentEncodeUtf8(string textExpression) { }
+        public override BifrostQL.Core.QueryModel.TextComparisonPlan PlanTextComparison(string? columnCollation, System.Collections.Generic.IReadOnlyList<string> comparedText) { }
+        protected override string RenderCastType(BifrostQL.Core.QueryModel.SqlExprType type) { }
+        public override string RenderColumnType(BifrostQL.Core.QueryModel.SqlColumnKind kind) { }
+        protected override BifrostQL.Core.QueryModel.SqlDialectBase.KeySegmentText RenderKeySegment(BifrostQL.Core.QueryModel.ObjectKeySegmentColumn segment) { }
+        public override BifrostQL.Core.QueryModel.ParameterizedSql SearchPredicate(BifrostQL.Core.QueryModel.FtsPredicateRequest request) { }
+        public override bool SupportsDateGrain(string dataType) { }
+        public override string? TableFunctionSelect(string schema, string functionName, System.Collections.Generic.IReadOnlyList<string> parameterReferences) { }
+        public override string TextContainsExactly(string textExpression, string parameterReference) { }
+        public override string? UnfilteredCountSql(string? schema, string tableName) { }
+        public override string UtcNowPlusSecondsSql(int seconds) { }
+        public override BifrostQL.Core.Resolvers.RawSqlValidationResult ValidateReadOnlySql(string sql) { }
+    }
+    public sealed class SqlServerSchemaReader : BifrostQL.Core.Model.ISchemaReader, BifrostQL.Core.Model.ITableGrantReader
+    {
+        public SqlServerSchemaReader() { }
+        public System.Threading.Tasks.Task<BifrostQL.Core.Model.SchemaData> ReadSchemaAsync(System.Data.Common.DbConnection connection) { }
+        public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Model.DbTableGrant>> ReadTableGrantsAsync(System.Data.Common.DbConnection connection, System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Model.IDbTable> tables) { }
+    }
+    public sealed class SqlServerTypeMapper : BifrostQL.Core.Model.ITypeMapper
+    {
+        public static readonly BifrostQL.SqlServer.SqlServerTypeMapper Instance;
+        public SqlServerTypeMapper() { }
+        public string GetFilterInputTypeName(string dataType) { }
+        public string GetGraphQlInsertTypeName(string dataType, bool isNullable = false) { }
+        public string GetGraphQlType(string dataType) { }
+        public string GetGraphQlTypeName(string dataType, bool isNullable = false) { }
+        public BifrostQL.Core.Model.NumericValueRange? GetIntegerRange(string dataType) { }
+        public BifrostQL.Core.Model.TemporalValueRange? GetTemporalRange(string dataType) { }
+        public bool IsLargeValue(string dataType) { }
+        public bool IsRowVersion(string dataType) { }
+        public bool IsSupported(string dataType) { }
+    }
+}

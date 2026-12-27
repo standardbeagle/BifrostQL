@@ -1,0 +1,21 @@
+namespace BifrostQL.Aws
+{
+    public static class AwsStorageRegistration
+    {
+        public const string S3ProviderType = "s3";
+        public static void Register() { }
+    }
+    public sealed class S3StorageProvider : BifrostQL.Core.Storage.IStorageFolderProvider, BifrostQL.Core.Storage.IStorageProvider
+    {
+        public S3StorageProvider() { }
+        public string ProviderType { get; }
+        public System.Threading.Tasks.Task DeleteAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<byte[]> DownloadAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<bool> ExistsAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<string> GetPresignedUrlAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, int expirationMinutes = 15, bool forUpload = false) { }
+        public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Storage.FileFolderEntry>> ListFolderAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string folderKey, bool recursive = false, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<System.IO.Stream> OpenReadAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<System.IO.Stream> OpenReadRangeAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, long offset, long count, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<string> UploadAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, byte[] content, string? contentType = null, System.Threading.CancellationToken cancellationToken = default) { }
+    }
+}

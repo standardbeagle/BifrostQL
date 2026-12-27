@@ -1,0 +1,672 @@
+namespace BifrostQL.Core.Model
+{
+    public interface ITypeMapper
+    {
+        string GetFilterInputTypeName(string dataType);
+        string GetGraphQlInsertTypeName(string dataType, bool isNullable = false);
+        string GetGraphQlType(string dataType);
+        string GetGraphQlTypeName(string dataType, bool isNullable = false);
+        BifrostQL.Core.Model.NumericValueRange? GetIntegerRange(string dataType);
+        BifrostQL.Core.Model.TemporalValueRange? GetTemporalRange(string dataType);
+        bool IsLargeValue(string dataType);
+        bool IsRowVersion(string dataType);
+        bool IsSinglePrecisionFloat(string dataType);
+        bool IsSupported(string dataType);
+    }
+    public static class MetadataKeys
+    {
+        public static string NormalizeKey(string key) { }
+        public static class AppSchema
+        {
+            public const string App = "app-schema";
+            public const string AutoDetect = "auto-detect-app";
+            public const string Detected = "detected-app";
+            public const string DetectionConfidence = "detection-confidence";
+            public const string PrefixGroups = "prefix-groups";
+        }
+        public static class Approval
+        {
+            public const string ApproverRole = "approver-role";
+            public const string Enabled = "enabled";
+            public const string Marker = "approval";
+            public const string SelfApprove = "self-approve";
+            public static readonly System.Collections.Generic.IReadOnlySet<string> FalseValues;
+            public static readonly System.Collections.Generic.IReadOnlySet<string> TrueValues;
+        }
+        public static class Audit
+        {
+            public const string LegacyUserKey = "audit-user-key";
+            public const string Table = "audit-table";
+            public const string UserKey = "user-audit-key";
+        }
+        public static class Auth
+        {
+            public const string DefaultPermissionsContextKey = "permissions";
+            public const string DefaultRolesContextKey = "roles";
+            public const string DefaultTenantContextKey = "tenant_id";
+            public const string DefaultTenantIdsContextKey = "tenant_ids";
+            public const string DefaultUserAuditKey = "id";
+            public const string DefaultUserIdContextKey = "user_id";
+            public const string HouseholdClaimKey = "household_id";
+        }
+        public static class AutoPopulate
+        {
+            public const string CreatedBy = "created-by";
+            public const string CreatedOn = "created-on";
+            public const string DeletedBy = "deleted-by";
+            public const string DeletedOn = "deleted-on";
+            public const string Guid = "guid";
+            public const string Host = "host";
+            public const string Marker = "populate";
+            public const string Timestamp = "timestamp";
+            public const string UpdatedBy = "updated-by";
+            public const string UpdatedOn = "updated-on";
+            public const string User = "user";
+            public static readonly System.Collections.Generic.IReadOnlySet<string> KnownPopulators;
+            public static bool IsServerStamped(string? value) { }
+        }
+        public static class Batch
+        {
+            public const string BulkThreshold = "bulk-batch-threshold";
+            public const string DuplicatePolicy = "batch-duplicate-policy";
+            public const string MaxSize = "batch-max-size";
+        }
+        public static class Cdc
+        {
+            public const string ColAggregate = "aggregate";
+            public const string ColAttempts = "attempts";
+            public const string ColCreatedAt = "created_at";
+            public const string ColDead = "dead";
+            public const string ColDispatchedAt = "dispatched_at";
+            public const string ColId = "id";
+            public const string ColOp = "op";
+            public const string ColPayload = "payload";
+            public const string ColTenant = "tenant";
+            public const string EmitEvents = "emit-events";
+            public const string EventPayload = "event-payload";
+            public const string EventSink = "event-sink";
+            public const string OutboxTable = "outbox-table";
+            public const string OutboxWakeChannel = "outbox-wake-channel";
+            public const string PayloadChanged = "changed";
+            public const string PayloadFull = "full";
+            public const string PayloadKeys = "keys";
+            public const string SinkOutbox = "outbox";
+            public const string SubscriptionRedact = "subscription-redact";
+            public const string SubscriptionTables = "subscription-tables";
+            public const string SubscriptionTenant = "subscription-tenant";
+            public const string WebhookSecret = "webhook-secret";
+            public static readonly System.Collections.Generic.IReadOnlyList<string> OutboxColumns;
+            public static readonly System.Collections.Generic.IReadOnlySet<string> PayloadModes;
+            public static readonly System.Collections.Generic.IReadOnlySet<string> Sinks;
+        }
+        public static class Chat
+        {
+            public const string Content = "chat-content";
+            public const string ConversationFk = "chat-conversation-fk";
+            public const string Conversations = "chat-conversations";
+            public const string CreatedAt = "chat-created-at";
+            public const string Enabled = "enabled";
+            public const string Messages = "chat-messages";
+            public const string Role = "chat-role";
+            public const string Title = "chat-title";
+        }
+        public static class ChatConnector
+        {
+            public const string Marker = "chat-connector";
+            public const string MediaCaption = "chat-media-caption";
+            public const string MediaColumn = "chat-media-column";
+            public const string MediaVision = "chat-media-vision";
+            public const string PlanOperations = "chat-plan-operations";
+            public const string ToolDescription = "chat-tool-description";
+            public const string TypeExplore = "explore";
+            public const string TypeMedia = "media";
+            public const string TypePlan = "plan";
+            public static readonly System.Collections.Generic.IReadOnlySet<string> KnownTypes;
+        }
+        public static class Computed
+        {
+            public const string Expression = "computed-expr";
+            public const string Provider = "computed-plugin";
+            public const string Sql = "computed-sql";
+        }
+        public static class Concurrency
+        {
+            public const string Token = "concurrency-token";
+        }
+        public static class Crypto
+        {
+            public const string AlgorithmAes256Gcm = "aes-256-gcm";
+            public const string BlindIndex = "blind-index";
+            public const string Encrypt = "encrypt";
+            public const string KeyRef = "key-ref";
+            public const string Mask = "mask";
+            public const string MaskEmail = "email";
+            public const string MaskLast4 = "last4";
+            public const string MaskRedact = "redact";
+            public const string UnmaskRole = "unmask-role";
+            public static readonly System.Collections.Generic.IReadOnlySet<string> Algorithms;
+            public static readonly System.Collections.Generic.IReadOnlySet<string> KeyRefProviders;
+            public static readonly System.Collections.Generic.IReadOnlySet<string> MaskModes;
+        }
+        public static class DataType
+        {
+            public const string Default = "default";
+            public const string Format = "format";
+            public const string PhpSerialized = "php_serialized";
+            public const string Title = "title";
+            public const string Type = "type";
+        }
+        public static class Deferred
+        {
+            public const string Deferrable = "deferrable";
+            public const string Enabled = "enabled";
+            public const string HoldEvents = "hold-events";
+            public const string HoldUntilApproved = "until-approved";
+            public const string HoldUntilWindow = "until-window";
+            public const string UndoWindow = "undo-window";
+            public static class ChangeSet
+            {
+                public const string Table = "change_sets";
+                public static readonly System.Collections.Generic.IReadOnlyList<string> Columns;
+                public static class Column
+                {
+                    public const string AppliedAt = "applied_at";
+                    public const string CreatedAt = "created_at";
+                    public const string Id = "id";
+                    public const string Requester = "requester";
+                    public const string ReversedAt = "reversed_at";
+                    public const string State = "state";
+                    public const string Tables = "tables";
+                    public const string Tenant = "tenant";
+                    public const string UndoWindowExpiresAt = "undo_window_expires_at";
+                }
+            }
+            public static class ChangeSetDelta
+            {
+                public const string Table = "change_set_deltas";
+                public static readonly System.Collections.Generic.IReadOnlyList<string> Columns;
+                public static class Column
+                {
+                    public const string AfterImage = "after_image";
+                    public const string BeforeImage = "before_image";
+                    public const string ChangeSetId = "change_set_id";
+                    public const string CreatedAt = "created_at";
+                    public const string Id = "id";
+                    public const string InverseOp = "inverse_op";
+                    public const string Op = "op";
+                    public const string Pk = "pk";
+                    public const string Table = "table";
+                }
+            }
+        }
+        public static class Eav
+        {
+            public const string ForeignKey = "eav-fk";
+            public const string Key = "eav-key";
+            public const string Parent = "eav-parent";
+            public const string Value = "eav-value";
+        }
+        public static class Enum
+        {
+            public const string Labels = "enum-labels";
+            public const string Ref = "enum-ref";
+            public const string Table = "enum";
+            public const string Values = "enum-values";
+        }
+        public static class Feed
+        {
+            public const string Body = "feed-body";
+            public const string Link = "feed-link";
+            public const string Timestamp = "feed-timestamp";
+            public const string Title = "feed-title";
+        }
+        public static class FileStorage
+        {
+            public const string Accept = "accept";
+            public const string ContentTypeColumn = "content-type-column";
+            public const string File = "file";
+            public const string FileNameColumn = "file-name-column";
+            public const string Folder = "file-folder";
+            public const string MaxSize = "max-size";
+            public const string PointerInput = "file-pointer-input";
+            public const string PointerInputCaller = "caller";
+            public const string Storage = "file-storage";
+        }
+        public static class FilteredUpdate
+        {
+            public const string Enabled = "filtered-update";
+            public const string MaxAffected = "filtered-update-max-affected";
+        }
+        public static class Fts
+        {
+            public const string Search = "search";
+            public const string SearchLanguage = "search-language";
+        }
+        public static class Grpc
+        {
+            public const string Enabled = "enabled";
+            public const string WriteEnabled = "grpc-write";
+        }
+        public static class History
+        {
+            public const string AllOperations = "enabled";
+            public const string Columns = "history-columns";
+            public const string DefaultWriter = "table";
+            public const string Enabled = "history";
+            public const string Table = "history-table";
+            public const string Writer = "history-writer";
+            public static readonly System.Collections.Generic.IReadOnlyList<string> HistoryColumns;
+            public static class Column
+            {
+                public const string Actor = "actor";
+                public const string After = "after";
+                public const string Before = "before";
+                public const string ChangedAt = "changed_at";
+                public const string ChangedColumns = "changed_columns";
+                public const string Entity = "entity";
+                public const string EntityId = "entity_id";
+                public const string Id = "id";
+                public const string Op = "op";
+            }
+        }
+        public static class Ldap
+        {
+            public const string Attributes = "ldap-attributes";
+            public const string BaseDn = "ldap-base-dn";
+            public const string Credential = "ldap-credential";
+            public const string DnTemplate = "ldap-dn-template";
+            public const string Member = "ldap-member";
+            public const string MemberAttributeName = "member";
+            public const string ObjectClass = "ldap-object-class";
+        }
+        public static class Metrics
+        {
+            public const string Count = "metric-count";
+            public const string CountAll = "enabled";
+            public const string Help = "metric-help";
+            public const string Labels = "metric-labels";
+            public const string MaxCardinality = "metric-max-cardinality";
+            public const string Name = "metric-name";
+            public const string SecurityMode = "metric-security-mode";
+            public const string SecurityModeAggregate = "aggregate";
+            public const string SecurityModePerTenant = "per-tenant";
+            public const string Sum = "metric-sum";
+            public static readonly System.Collections.Generic.IReadOnlySet<string> NumericColumnTypes;
+            public static readonly System.Collections.Generic.IReadOnlySet<string> SecurityModes;
+        }
+        public static class Model
+        {
+            public const string DbErrorPassthrough = "db-error-passthrough";
+            public const string DbRefusal = "db-refusal";
+            public const string DePluralize = "de-pluralize";
+            public const string DefaultLimit = "default-limit";
+            public const string EnableGenericTable = "enable-generic-table";
+            public const string EnableRawSql = "enable-raw-sql";
+            public const string MaxQueryRows = "max-query-rows";
+            public const string MutationForms = "mutation-forms";
+            public const string SchemaReloadChannel = "schema-reload-channel";
+        }
+        public static class OperationId
+        {
+            public const string Mode = "operation-id";
+            public const string None = "none";
+            public const string Optional = "optional";
+            public const string Required = "required";
+            public const string Store = "operation-id-store";
+            public static readonly System.Collections.Generic.IReadOnlyList<string> Columns;
+            public static class Column
+            {
+                public const string Action = "action";
+                public const string Caller = "caller";
+                public const string CreatedAt = "created_at";
+                public const string Field = "field_name";
+                public const string InputHash = "input_hash";
+                public const string OperationId = "operation_id";
+                public const string Result = "result";
+                public const string Table = "table_name";
+                public const string TargetKey = "target_key";
+                public const string Tenant = "tenant";
+            }
+        }
+        public static class Operations
+        {
+            public const string Exposed = "operations";
+            public const string Tenant = "operations-tenant";
+            public const string TenantOptional = "optional";
+            public const string TenantRequired = "required";
+        }
+        public static class Policy
+        {
+            public const string Actions = "policy-actions";
+            public const string AdminRole = "policy-admin-role";
+            public const string Default = "policy-default";
+            public const string DenyMode = "deny-mode";
+            public const string ExtraGrants = "policy-extra-grants";
+            public const string FkRequires = "fk-requires";
+            public const string FkRequiresCode = "fk-requires-code";
+            public const string ReadDeny = "policy-read-deny";
+            public const string ReadDenyRoles = "policy-read-deny-roles";
+            public const string ReadRequires = "read-requires";
+            public const string RowScope = "policy-row-scope";
+            public const string RowScopeExempt = "policy-row-scope-exempt";
+            public const string RowScopeRoles = "policy-row-scope-roles";
+            public const string SelfColumn = "policy-self-column";
+            public const string SelfDeny = "policy-self-deny";
+            public const string WritableValues = "writable-values";
+            public const string WriteDeny = "policy-write-deny";
+            public const string WriteDenyRoles = "policy-write-deny-roles";
+            public const string WriteRequires = "write-requires";
+            public const string WriteRequiresMessage = "write-requires-message";
+            public const string WriteScope = "policy-write-scope";
+            public const string WriteScopeExempt = "policy-write-scope-exempt";
+            public const string WriteScopeMessage = "write-scope-message";
+            public const string WriteWhen = "policy-write-when";
+            public const string WriteWhenActions = "policy-write-when-actions";
+            public const string WriteWhenCode = "policy-write-when-code";
+        }
+        public static class RawSql
+        {
+            public const string Enabled = "raw-sql";
+            public const string MaxRows = "raw-sql-max-rows";
+            public const string Role = "raw-sql-role";
+            public const string Timeout = "raw-sql-timeout";
+        }
+        public static class Relationships
+        {
+            public const string AutoJoin = "auto-join";
+            public const string ForeignJoins = "foreign-joins";
+            public const string Join = "join";
+            public const string ManyToMany = "many-to-many";
+            public const string PolymorphicIdCol = "polymorphic-id-column";
+            public const string PolymorphicMap = "polymorphic-map";
+            public const string PolymorphicTypeCol = "polymorphic-type-column";
+        }
+        public static class Retention
+        {
+            public const string Retain = "retain";
+            public const string Ttl = "ttl";
+        }
+        public static class Schema
+        {
+            public const string Default = "schema-default";
+            public const string Display = "schema-display";
+            public const string Excluded = "schema-excluded";
+            public const string Prefix = "schema-prefix";
+            public const string PrefixDefault = "schema-prefix-default";
+            public const string PrefixFormat = "schema-prefix-format";
+        }
+        public static class Security
+        {
+            public const string AutoFilter = "auto-filter";
+            public const string AutoFilterBypassRole = "auto-filter-bypass-role";
+            public const string LinkPaths = "link-paths";
+            public const string LinkRead = "link-read";
+            public const string TenantContextKey = "tenant-context-key";
+            public const string TenantFilter = "tenant-filter";
+            public const string UserContextFunction = "user-context-function";
+            public const string UserContextFunctionArgs = "user-context-function-args";
+        }
+        public static class SoftDelete
+        {
+            public const string Column = "soft-delete";
+            public const string DeleteType = "delete-type";
+            public const string DeletedBy = "soft-delete-by";
+            public const string HardDeleteRole = "soft-delete-hard-role";
+        }
+        public static class StateMachine
+        {
+            public const string Audit = "state-audit";
+            public const string AuditAfterCommit = "after-commit";
+            public const string AuditColumns = "state-audit-columns";
+            public const string AuditInTransaction = "in-transaction";
+            public const string AuditTable = "state-audit-table";
+            public const string DefaultAuditColumns = "action=action, entity=entity_type, entity-id=entity_id, actor=actor_user_id, tena" +
+                "nt=tenant_id, event=summary, at=created_at";
+            public const string DefaultAuditTable = "audit_log";
+            public const string InitialState = "initial-state";
+            public const string StateColumn = "state-column";
+            public const string States = "states";
+            public const string TransitionActors = "transition-actors";
+            public const string TransitionNotBy = "transition-not-by";
+            public const string TransitionNotByMessages = "transition-not-by-messages";
+            public const string Transitions = "transitions";
+            public static readonly System.Collections.Generic.IReadOnlyList<string> AuditKeys;
+            public static class AuditField
+            {
+                public const string Action = "action";
+                public const string Actor = "actor";
+                public const string At = "at";
+                public const string Entity = "entity";
+                public const string EntityId = "entity-id";
+                public const string Event = "event";
+                public const string From = "from";
+                public const string Reason = "reason";
+                public const string Tenant = "tenant";
+                public const string To = "to";
+                public static readonly System.Collections.Generic.IReadOnlyList<string> All;
+            }
+        }
+        public static class Storage
+        {
+            public const string BasePath = "basePath";
+            public const string Bucket = "bucket";
+            public const string Config = "storage";
+            public const string Prefix = "prefix";
+            public const string Provider = "provider";
+        }
+        public static class Ui
+        {
+            public const string Description = "description";
+            public const string DisplayFormat = "display-format";
+            public const string DisplayFormatPreview = "display-format-preview";
+            public const string Hidden = "hidden";
+            public const string Label = "label";
+            public const string ReadOnly = "readonly";
+            public const string Visibility = "visibility";
+        }
+        public static class Validation
+        {
+            public const string ConstraintMessages = "constraint-messages";
+            public const string DbRefusalConstraint = "db-refusal-constraint";
+            public const string InputType = "input-type";
+            public const string Max = "max";
+            public const string MaxLength = "maxlength";
+            public const string Min = "min";
+            public const string MinLength = "minlength";
+            public const string Pattern = "pattern";
+            public const string PatternMessage = "pattern-message";
+            public const string Plugin = "validation-plugin";
+            public const string Required = "required";
+            public const string Server = "server-validation";
+            public const string Step = "step";
+        }
+    }
+    public readonly struct NumericValueRange : System.IEquatable<BifrostQL.Core.Model.NumericValueRange>
+    {
+        public NumericValueRange(decimal Min, decimal Max) { }
+        public decimal Max { get; init; }
+        public decimal Min { get; init; }
+    }
+    public readonly struct TemporalValueRange : System.IEquatable<BifrostQL.Core.Model.TemporalValueRange>
+    {
+        public TemporalValueRange(System.DateTime Min, System.DateTime Max) { }
+        public System.DateTime Max { get; init; }
+        public System.DateTime Min { get; init; }
+    }
+    public static class TypeMapperDefaults
+    {
+        public static BifrostQL.Core.Model.NumericValueRange? IntegerRange(string dataType) { }
+        public static bool IsSinglePrecisionFloat(string dataType) { }
+    }
+}
+namespace BifrostQL.Core.QueryModel
+{
+    public sealed class FtsPredicateRequest : System.IEquatable<BifrostQL.Core.QueryModel.FtsPredicateRequest>
+    {
+        public FtsPredicateRequest(string? TableAlias, string TableSchema, string TableName, System.Collections.Generic.IReadOnlyList<string> ColumnNames, System.Collections.Generic.IReadOnlyList<string> KeyColumnNames, System.Collections.Generic.IReadOnlyList<BifrostQL.Core.QueryModel.FtsTerm> Terms, string? Language, BifrostQL.Core.QueryModel.SqlParameterCollection Parameters) { }
+        public System.Collections.Generic.IReadOnlyList<string> ColumnNames { get; init; }
+        public System.Collections.Generic.IReadOnlyList<string> KeyColumnNames { get; init; }
+        public string? Language { get; init; }
+        public BifrostQL.Core.QueryModel.SqlParameterCollection Parameters { get; init; }
+        public string? TableAlias { get; init; }
+        public string TableName { get; init; }
+        public string TableSchema { get; init; }
+        public System.Collections.Generic.IReadOnlyList<BifrostQL.Core.QueryModel.FtsTerm> Terms { get; init; }
+    }
+    public static class FtsQueryParser
+    {
+        public static System.Collections.Generic.IReadOnlyList<BifrostQL.Core.QueryModel.FtsTerm> Parse(string? query) { }
+    }
+    public readonly struct FtsTerm : System.IEquatable<BifrostQL.Core.QueryModel.FtsTerm>
+    {
+        public FtsTerm(string Text, bool IsPhrase) { }
+        public bool IsPhrase { get; init; }
+        public string Text { get; init; }
+    }
+    public sealed class ParameterizedSql
+    {
+        public static readonly BifrostQL.Core.QueryModel.ParameterizedSql Empty;
+        public ParameterizedSql(string sql, System.Collections.Generic.IReadOnlyList<BifrostQL.Core.QueryModel.SqlParameterInfo> parameters) { }
+        public System.Collections.Generic.IReadOnlyList<BifrostQL.Core.QueryModel.SqlParameterInfo> Parameters { get; }
+        public string Sql { get; }
+        public BifrostQL.Core.QueryModel.ParameterizedSql Append(BifrostQL.Core.QueryModel.ParameterizedSql other) { }
+        public BifrostQL.Core.QueryModel.ParameterizedSql Append(string sql) { }
+        public BifrostQL.Core.QueryModel.ParameterizedSql Prepend(string prefix) { }
+    }
+    public sealed class SqlColumnDefinition : System.IEquatable<BifrostQL.Core.QueryModel.SqlColumnDefinition>
+    {
+        public const int KeyTextMaxLength = 128;
+        public SqlColumnDefinition(string Name, BifrostQL.Core.QueryModel.SqlColumnKind Kind, bool Nullable = false, bool PrimaryKey = false) { }
+        public BifrostQL.Core.QueryModel.SqlColumnKind Kind { get; init; }
+        public string Name { get; init; }
+        public bool Nullable { get; init; }
+        public bool PrimaryKey { get; init; }
+    }
+    public enum SqlColumnKind
+    {
+        Text = 0,
+        Int = 1,
+        KeyText = 2,
+    }
+    public sealed class SqlParameterCollection
+    {
+        public SqlParameterCollection() { }
+        public System.Collections.Generic.IReadOnlyList<BifrostQL.Core.QueryModel.SqlParameterInfo> Parameters { get; }
+        public BifrostQL.Core.QueryModel.SqlParameterInfo AddParameter(object? value, string? dbType = null) { }
+        public string AddParameters(System.Collections.Generic.IEnumerable<object?> values, string? dbType = null) { }
+    }
+    public sealed class SqlParameterInfo : System.IEquatable<BifrostQL.Core.QueryModel.SqlParameterInfo>
+    {
+        public SqlParameterInfo(string Name, object? Value, string? DbType = null) { }
+        public string? DbType { get; init; }
+        public string Name { get; init; }
+        public object? Value { get; init; }
+    }
+    public static class SqlParameterNames
+    {
+        public static string Generated(int index) { }
+        public static bool IsGeneratedShape(string name) { }
+        public static string Sanitize(string columnName) { }
+    }
+}
+namespace BifrostQL.Core.Resolvers
+{
+    public class BifrostExecutionError : System.Exception
+    {
+        public const string AccessDeniedCode = "ACCESS_DENIED";
+        public const string CheckViolationCode = "CHECK_VIOLATION";
+        public const string CheckViolationMessage = "The change does not satisfy a rule the database checks.";
+        public const string ColumnReadOnlyCode = "COLUMN_READ_ONLY";
+        public const string ConflictCode = "CONFLICT";
+        public const string ConflictMessage = "A conflicting record already exists.";
+        public const string ConnectionFailedCode = "CONNECTION_FAILED";
+        public const string DatabaseErrorCode = "DATABASE_ERROR";
+        public const string ExclusionViolationCode = "EXCLUSION_VIOLATION";
+        public const string ExclusionViolationMessage = "The change conflicts with an existing record.";
+        public const string ExposeDbErrorsEnvVar = "BIFROST_EXPOSE_DB_ERRORS";
+        public const string ForeignKeyViolationCode = "FOREIGN_KEY_VIOLATION";
+        public const string ForeignKeyViolationMessage = "The change refers to a record that does not exist, or removes one that is still r" +
+            "eferenced.";
+        public const string InvalidValueCode = "INVALID_VALUE";
+        public const string InvalidValueMessage = "A value could not be read as its column\'s type.";
+        public const string NotFoundCode = "NOT_FOUND";
+        public const string PermissionDeniedCode = "PERMISSION_DENIED";
+        public const string PermissionDeniedMessage = "Permission denied: the database login this connection uses is not allowed to do t" +
+            "his.";
+        public const string QueryErrorCode = "QUERY_ERROR";
+        public const string SaveConflictCode = "SAVE_CONFLICT";
+        public const string SaveConflictMessage = "Another save conflicted with yours. Nothing was saved. Reload the document, revie" +
+            "w the changes and try again.";
+        public const string SchemaErrorCode = "SCHEMA_ERROR";
+        public const string StatementTimeoutCode = "STATEMENT_TIMEOUT";
+        public const string StatementTimeoutMessage = "This took too long, so the database stopped it. Nothing it was changing was saved" +
+            "; try again.";
+        public const string ValidationFailedCode = "VALIDATION_FAILED";
+        public BifrostExecutionError(string message) { }
+        public BifrostExecutionError(string message, System.Exception innerException) { }
+        public int? ActionIndex { get; set; }
+        public System.Collections.Generic.IReadOnlyList<string>? Columns { get; init; }
+        public string? ConstraintName { get; init; }
+        public BifrostQL.Core.Resolvers.DatabaseConstraintViolation? ConstraintViolation { get; init; }
+        public string? ErrorCode { get; init; }
+        public System.Collections.Generic.IReadOnlyList<object>? ErrorPath { get; init; }
+        public System.Collections.Generic.IDictionary<string, object?>? Extensions { get; set; }
+        public bool IsDeclaredRefusal { get; init; }
+        public System.Collections.Generic.IReadOnlyList<string>? SuggestedActions { get; init; }
+        public static BifrostQL.Core.Resolvers.BifrostExecutionError ConnectionFailed(string details, System.Exception? inner = null) { }
+        public static BifrostQL.Core.Resolvers.BifrostExecutionError FromDatabaseException(System.Exception ex) { }
+        public static BifrostQL.Core.Resolvers.BifrostExecutionError? FromListedDatabaseError(System.Exception ex, System.Collections.Generic.IReadOnlyCollection<string> listedCodes) { }
+        public static bool IsDeadlockCode(string code) { }
+        public static bool IsDeadlockVictim(System.Exception? ex) { }
+        public static bool IsInvalidValue(System.Exception? ex) { }
+        public static bool IsPermissionDenied(System.Exception? ex) { }
+        public static bool IsStatementTimeout(System.Exception? ex) { }
+        public static bool IsUniqueViolation(System.Exception? ex) { }
+        public static BifrostQL.Core.Resolvers.BifrostExecutionError QueryError(string details, string? queryPath = null) { }
+        public static BifrostQL.Core.Resolvers.BifrostExecutionError SchemaError(string details, string? tableName = null) { }
+    }
+    public sealed class BifrostStatementTimeoutException : System.Exception
+    {
+        public BifrostStatementTimeoutException(System.Exception innerException) { }
+    }
+    public enum DatabaseConstraintKind
+    {
+        Unique = 0,
+        ForeignKey = 1,
+        Check = 2,
+        Exclusion = 3,
+    }
+    public sealed class DatabaseConstraintViolation : System.IEquatable<BifrostQL.Core.Resolvers.DatabaseConstraintViolation>
+    {
+        public DatabaseConstraintViolation(BifrostQL.Core.Resolvers.DatabaseConstraintKind Kind, string? ConstraintName, string? TableSchema, string? TableName) { }
+        public System.Collections.Generic.IReadOnlyList<string>? ColumnNames { get; init; }
+        public string? ConstraintName { get; init; }
+        public BifrostQL.Core.Resolvers.DatabaseConstraintKind Kind { get; init; }
+        public string? ReferencedTableName { get; init; }
+        public string? ReferencedTableSchema { get; init; }
+        public bool? RowStillReferenced { get; init; }
+        public string? TableName { get; init; }
+        public string? TableSchema { get; init; }
+    }
+    public interface IBifrostFieldContext
+    {
+        System.Threading.CancellationToken CancellationToken { get; }
+        object Document { get; }
+        string? FieldAlias { get; }
+        string FieldName { get; }
+        bool HasSubFields { get; }
+        System.Collections.Generic.IDictionary<string, object?> InputExtensions { get; }
+        object Operation { get; }
+        System.Collections.Generic.IReadOnlyList<object> Path { get; }
+        System.IServiceProvider? RequestServices { get; }
+        object? Source { get; }
+        System.Collections.Generic.IDictionary<string, object?> UserContext { get; }
+        object Variables { get; }
+        T? GetArgument<T>(string name);
+        bool HasArgument(string name);
+    }
+    public interface IDatabaseErrorMapper
+    {
+        BifrostQL.Core.Resolvers.BifrostExecutionError? Map(BifrostQL.Core.Resolvers.DatabaseConstraintViolation violation);
+    }
+}

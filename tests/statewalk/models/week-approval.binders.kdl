@@ -1,0 +1,5 @@
+// One flow, two databases under it. The paths are from the repository's root; "server" needs WEEK_POSTGRES, a connection string without a database.
+binder "sqlite" driver="dotnet tests/statewalk/WeekApproval.Driver/bin/Release/net10.0/WeekApproval.Driver.dll sqlite" { performs "Week.*"; observes "Week"; }
+binder "postgres" driver="dotnet tests/statewalk/WeekApproval.Driver/bin/Release/net10.0/WeekApproval.Driver.dll postgres" { performs "Week.*"; observes "Week"; }
+configuration "memory" { use "sqlite"; }
+configuration "server" { use "postgres"; }

@@ -172,6 +172,10 @@ public sealed class TreeSyncExecutor
         "This save adds a row under a record that needs approval first, so nothing was saved. " +
         "Save that record on its own, and add the rows under it once it is approved.";
 
+    /// <summary>The refusal of a tree that nests a row under one the database did not store, or gave no key for.</summary>
+    internal const string MissingParentMessage =
+        "This save adds a row under a record that the database did not store, or gave no key for, so nothing was saved.";
+
     // Reruns attempt while it fails as a deadlock victim (BifrostExecutionError.IsDeadlockVictim
     // reads the driver code: SQL Server 1205, PostgreSQL 40P01, MySQL 1213; a 40001 serialization
     // failure is not one and runs once), at most
@@ -567,12 +571,16 @@ public sealed class TreeSyncExecutor
             switch (node.MutationType)
             {
                 case MutationType.Insert:
-                    var id = await ExecuteInsertAsync(conn, transaction, op.Table, node.Data, cancellationToken);
+                    var (id, inserted) = await ExecuteInsertAsync(conn, transaction, op.Table, node.Data, cancellationToken);
                     // policy-write-scope judges the row as written, before the per-row hooks run.
                     if (node.TransformResult is { } transformed)
-                        await transformed.EnsureInsertedRowInScopeAsync(node.Data, id, 1);
+                        await transformed.EnsureInsertedRowInScopeAsync(node.Data, id, inserted);
+                    // The database dropped the row (a unique index that ignores duplicates, a
+                    // trigger). Nothing may take its key, and no other row's in its place.
+                    if (inserted == 0 && operations.Any(o => o.ParentInstanceId == op.InstanceId))
+                        throw new BifrostExecutionError(MissingParentMessage);
                     RecordInsertedKey(op, id);
-                    return (id, 1);
+                    return (id, inserted);
                 case MutationType.Update:
                     var updated = await ExecuteUpdateAsync(conn, transaction, op.Table, node.Data, node.AdditionalFilter, cancellationToken);
                     MutationCommandExecutor.EnsureAffectedRows(
@@ -725,9 +733,9 @@ public sealed class TreeSyncExecutor
             // A key the parent's own row holds (one it shares with its parent, linked just before
             // its insert) is the key: MySQL's LAST_INSERT_ID() reports only a generated one.
             if (haveInstancePk)
-                op.Data[fkColumn] = parentOp != null && KeyWritten(parentOp) is { } written ? written : instancePk;
+                op.Data[fkColumn] = parentOp != null && KeyWritten(parentOp) is { } written ? written : Known(instancePk);
             else if (idsByTable.TryGetValue(parentGraphQlName, out var parentId))
-                op.Data[fkColumn] = parentId;
+                op.Data[fkColumn] = Known(parentId);
         }
 
         if (parentOp != null)
@@ -737,6 +745,10 @@ public sealed class TreeSyncExecutor
                     op.Data[childColumn] = value;
         }
         return true;
+
+        // An insert that says it stored the row may still give no key: SQL Server has none for a
+        // row an INSTEAD OF trigger took over.
+        static object Known(object? id) => id is null or DBNull ? throw new BifrostExecutionError(MissingParentMessage) : id;
 
         static object? KeyWritten(TreeSyncOperation parent)
         {
@@ -758,22 +770,15 @@ public sealed class TreeSyncExecutor
             idsByTable[op.Table.GraphQlName] = pk;
     }
 
-    private async Task<object?> ExecuteInsertAsync(DbConnection conn, DbTransaction? transaction, IDbTable table, Dictionary<string, object?> data,
+    private async Task<(object? Id, int AffectedRows)> ExecuteInsertAsync(DbConnection conn, DbTransaction? transaction, IDbTable table, Dictionary<string, object?> data,
         CancellationToken cancellationToken)
     {
-        var tableRef = _dialect.TableReference(table.TableSchema, table.DbName);
-        var columns = string.Join(",", data.Keys.Select(k => _dialect.EscapeIdentifier(k)));
-        var values = string.Join(",", data.Keys.Select(k => ValuePlaceholder(_dialect, table, k)));
-        var returning = _dialect.ReturningIdentityClauseFor(table.KeyColumns.Select(k => k.ColumnName).ToList());
-        var sql = returning != null
-            ? $"INSERT INTO {tableRef}({columns}) VALUES({values}){returning};"
-            : $"INSERT INTO {tableRef}({columns}) VALUES({values});SELECT {_dialect.LastInsertedIdentity} ID;";
-
-        await using var cmd = conn.CreateCommand();
-        cmd.Transaction = transaction;
-        cmd.CommandText = sql;
-        AddParameters(cmd, data);
-        return HandleDecimals(await cmd.ExecuteScalarAsync(cancellationToken));
+        var (identity, affected) = await MutationCommandExecutor.ExecuteInsert(
+            conn, transaction, _dialect,
+            MutationCommandExecutor.BuildInsertInto(_dialect, table, _dialect.TableReference(table.TableSchema, table.DbName), data.Keys),
+            _dialect.ReturningIdentityClauseFor(table.KeyColumns.Select(k => k.ColumnName).ToList()),
+            data, cancellationToken);
+        return (HandleDecimals(identity), affected);
     }
 
     // Returns the affected-row count so the caller can skip emitting a CDC event for a
@@ -791,7 +796,7 @@ public sealed class TreeSyncExecutor
         cmd.CommandText = MutationCommandExecutor.BuildUpdateSql(_dialect, table, tableRef, setData.Keys, keyData, additionalFilter.WhereSuffix);
         AddParameters(cmd, data);
         AddExtraParameters(cmd, additionalFilter.Parameters);
-        return await cmd.ExecuteNonQueryAsync(cancellationToken);
+        return await cmd.ExecuteCountedWriteAsync(_dialect, cancellationToken);
     }
 
     private async Task<int> ExecuteDeleteAsync(DbConnection conn, DbTransaction? transaction, IDbTable table, Dictionary<string, object?> data,
@@ -806,7 +811,7 @@ public sealed class TreeSyncExecutor
         cmd.CommandText = MutationCommandExecutor.BuildDeleteSql(_dialect, table, tableRef, data, additionalFilter.WhereSuffix);
         AddParameters(cmd, data);
         AddExtraParameters(cmd, additionalFilter.Parameters);
-        return await cmd.ExecuteNonQueryAsync(cancellationToken);
+        return await cmd.ExecuteCountedWriteAsync(_dialect, cancellationToken);
     }
 
     // Issues a plain (parameterless) statement on the open connection. Used for

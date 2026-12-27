@@ -34,7 +34,9 @@ public sealed class OutboxConcurrentDispatcherTests
     [InlineData(TestEngine.Postgres)]
     [InlineData(TestEngine.SqlServer)]
     [InlineData(TestEngine.MySql)]
-    public async Task TwoDispatchers_DeliverEachRowOnce_AndEachKeyInIdOrder(TestEngine engine)
+    // A host renews its claim by the rows its UPDATE changed, which NOCOUNT hides (#206).
+    [InlineData(TestEngine.SqlServer, true)]
+    public async Task TwoDispatchers_DeliverEachRowOnce_AndEachKeyInIdOrder(TestEngine engine, bool noCount = false)
     {
         Skip.IfNot(TestDatabases.IsConfigured(engine), TestDatabases.NotConfiguredReason(engine));
         await using var db = await TestDatabases.CreateAsync(engine, "outbox_two_hosts");
@@ -62,7 +64,7 @@ public sealed class OutboxConcurrentDispatcherTests
         using var cts = new CancellationTokenSource();
         var hosts = new[] { "a", "b" }.Select(async host =>
         {
-            var factory = Factory(engine, db.ConnectionString);
+            var factory = noCount ? new Infrastructure.NoCountSqlServerFactory(db.ConnectionString) : Factory(engine, db.ConnectionString);
             var model = await new DbModelLoader(factory, new MetadataLoader(new[]
             {
                 $"{schema}.widgets {{ emit-events: insert,update }}",

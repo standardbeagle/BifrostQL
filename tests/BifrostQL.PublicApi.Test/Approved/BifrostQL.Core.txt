@@ -3881,6 +3881,7 @@ namespace BifrostQL.Core.QueryModel
         string RollbackTransactionSql { get; }
         string SkipLockedClause { get; }
         string SkipLockedTableHint { get; }
+        string? StatementRowCountExpression { get; }
         string? StoredRowVersionExpression { get; }
         string? TransactionSettingStatement { get; }
         string? TransactionStartProbe { get; }
@@ -4168,6 +4169,7 @@ namespace BifrostQL.Core.QueryModel
         public virtual string RollbackTransactionSql { get; }
         public virtual string SkipLockedClause { get; }
         public virtual string SkipLockedTableHint { get; }
+        public virtual string? StatementRowCountExpression { get; }
         public virtual string? StoredRowVersionExpression { get; }
         public virtual string? TransactionSettingStatement { get; }
         public virtual string? TransactionStartProbe { get; }

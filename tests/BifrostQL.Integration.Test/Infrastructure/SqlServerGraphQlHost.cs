@@ -45,11 +45,14 @@ public sealed class SqlServerGraphQlHost : IAsyncDisposable
     /// <paramref name="metadata"/> rules.
     /// </summary>
     public static async Task<SqlServerGraphQlHost> StartAsync(
-        string purpose, IReadOnlyList<string> batches, IReadOnlyList<string> metadata)
+        string purpose, IReadOnlyList<string> batches, IReadOnlyList<string> metadata, bool noCount = false)
     {
         var database = await TestDatabases.CreateAsync(TestEngine.SqlServer, purpose);
         foreach (var batch in batches)
             await database.ExecuteAsync(batch);
+
+        if (noCount)
+            NoCountSqlServerFactory.Mark(database.ConnectionString);
 
         var settings = new Dictionary<string, string?>
         {
@@ -60,7 +63,7 @@ public sealed class SqlServerGraphQlHost : IAsyncDisposable
             settings[$"Bifrost:Metadata:{i}"] = metadata[i];
         var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
 
-        DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer, cs => new SqlServerDbConnFactory(cs));
+        DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer, cs => NoCountSqlServerFactory.For(cs));
         var host = await new HostBuilder().ConfigureWebHost(web =>
         {
             web.UseTestServer();

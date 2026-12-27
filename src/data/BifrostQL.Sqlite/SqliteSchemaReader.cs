@@ -111,7 +111,7 @@ public sealed class SqliteSchemaReader : ISchemaReader, ITableGrantReader
             {
                 DbName = tableName,
                 GraphQlName = graphQlName,
-                NormalizedName = new Pluralize.NET.Core.Pluralizer().Singularize(tableName),
+                NormalizedName = BifrostQL.Core.Model.Naming.Singularizer.Singularize(tableName),
                 TableSchema = "main",
                 TableType = tableType == "view" ? "VIEW" : "BASE TABLE",
                 ColumnLookup = tableColumns.ToDictionary(c => c.ColumnName, StringComparer.OrdinalIgnoreCase),

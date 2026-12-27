@@ -170,7 +170,7 @@ namespace BifrostQL.Core.Model
             {
                 DbName = name,
                 GraphQlName = graphQlName,
-                NormalizedName = DbModel.Pluralizer.Singularize(name),
+                NormalizedName = Naming.Singularizer.Singularize(name),
                 TableSchema = (string)reader["TABLE_SCHEMA"],
                 TableType = (string)reader["TABLE_TYPE"],
                 ColumnLookup = columnList.ToDictionary(c => c.ColumnName, StringComparer.OrdinalIgnoreCase),

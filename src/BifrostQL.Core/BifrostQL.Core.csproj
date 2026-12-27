@@ -77,9 +77,9 @@
 		<PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.16" />
 		<PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" Version="10.0.16" />
 		<PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.16" />
-		<PackageReference Include="Pluralize.NET.Core" Version="1.0.0" />
 	</ItemGroup>
 	<ItemGroup>
 		<None Include="..\..\README.md" Pack="true" PackagePath="/" />
+		<None Include="THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="/" />
 	</ItemGroup>
 </Project>

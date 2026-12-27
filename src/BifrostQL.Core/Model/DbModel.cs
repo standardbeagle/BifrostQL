@@ -3,7 +3,6 @@ using System.Text;
 using BifrostQL.Core.Model.AppSchema;
 using BifrostQL.Core.Model.Relationships;
 using BifrostQL.Core.QueryModel;
-using Pluralize.NET.Core;
 using static BifrostQL.Core.Schema.TableSchemaGenerator;
 
 namespace BifrostQL.Core.Model
@@ -154,8 +153,6 @@ namespace BifrostQL.Core.Model
 
     public sealed class DbModel : IDbModel
     {
-        internal static readonly Pluralizer Pluralizer = new();
-
         // Table lookups run on the query hot path (once per query node). A linear
         // Tables scan per call is O(tables) each; these case-insensitive indexes make
         // both lookups O(1). Built lazily because Tables is assigned via object

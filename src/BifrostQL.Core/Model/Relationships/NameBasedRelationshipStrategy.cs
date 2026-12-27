@@ -1,4 +1,4 @@
-using Pluralize.NET.Core;
+using BifrostQL.Core.Model.Naming;
 using BifrostQL.Core.Utils;
 
 namespace BifrostQL.Core.Model.Relationships
@@ -168,7 +168,7 @@ namespace BifrostQL.Core.Model.Relationships
             {
                 prefixLookups[group.Prefix] = new SingleKeyTableIndex(model.Tables
                     .Where(t => group.TableDbNames.Contains(t.DbName) && t.KeyColumns.Count() == 1)
-                    .Select(t => (t, DbModel.Pluralizer.Singularize(t.DbName.Substring(group.Prefix.Length)))));
+                    .Select(t => (t, Singularizer.Singularize(t.DbName.Substring(group.Prefix.Length)))));
             }
 
             return prefixLookups;

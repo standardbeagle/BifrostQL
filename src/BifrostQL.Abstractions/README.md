@@ -47,6 +47,6 @@ stable surface is exactly what has been promoted into this package.
 transformer contracts, and `IDbConnFactory` are **not yet** in this package.
 Extracting them cleanly requires first relocating the `Core` Model DTO graph
 (`ColumnDto` and the `IDbTable`/`IDbModel` cluster), which has a `Core`-internal
-dependency (`DbModel.Pluralizer`) and is entangled with the module/FTS
+dependency (the `Singularizer` naming rules) and is entangled with the module/FTS
 internals. That internal/parity-boundary rework is tracked separately; these
 contracts move here once it lands.

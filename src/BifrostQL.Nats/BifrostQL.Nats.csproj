@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<!-- Ship XML docs in the package (IntelliSense). Missing summaries are allowed; malformed docs and dead crefs fail the build. -->
+		<GenerateDocumentationFile>true</GenerateDocumentationFile>
+		<NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+		<TargetFrameworks>net9.0;net10.0;net11.0</TargetFrameworks>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<Nullable>enable</Nullable>
+		<!-- The types keep the namespaces they had in BifrostQL.Core. -->
+		<RootNamespace>BifrostQL.Core.Modules.Cdc</RootNamespace>
+		<PackageId>BifrostQL.Nats</PackageId>
+		<PackageVersion>0.4.11</PackageVersion>
+		<Version>0.4.11</Version>
+		<Authors>Andy Brummer</Authors>
+		<Company>Standard Beagle Studio</Company>
+		<Description>NATS as a destination for BifrostQL's change events, through JetStream.</Description>
+		<EnablePackageValidation>true</EnablePackageValidation>
+		<PackageProjectUrl>https://github.com/standardbeagle/BifrostQL</PackageProjectUrl>
+		<RepositoryUrl>https://github.com/standardbeagle/BifrostQL</RepositoryUrl>
+		<RepositoryType>git</RepositoryType>
+		<PackageTags>GraphQL NATS JetStream CDC events outbox</PackageTags>
+		<PackageLicenseExpression>MIT</PackageLicenseExpression>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<Copyright>Copyright © Standard Beagle Studio LLC.</Copyright>
+		<IncludeSymbols>True</IncludeSymbols>
+		<SymbolPackageFormat>snupkg</SymbolPackageFormat>
+		<DebugType>embedded</DebugType>
+		<IsPackable>true</IsPackable>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<!-- JetStream and the core client it brings, not the NATS.Net bundle, which adds seven
+		     more packages. Only NatsConnectionPublisher touches the wire types. -->
+		<PackageReference Include="NATS.Client.JetStream" Version="3.4.1" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\BifrostQL.Core\BifrostQL.Core.csproj" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<!-- The sink tests fake INatsPublisher, so they need no broker. -->
+		<InternalsVisibleTo Include="BifrostQL.Core.Test" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<None Include="README.md" Pack="true" PackagePath="/" />
+	</ItemGroup>
+
+</Project>

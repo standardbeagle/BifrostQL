@@ -2239,6 +2239,7 @@ namespace BifrostQL.Core.Modules.Cdc
     }
     public static class CdcSinkSelector
     {
+        public const string NatsUrlConfigKey = "Cdc:NatsUrl";
         public static BifrostQL.Core.Modules.Cdc.IEventSink? Select(string? natsUrl, System.Func<BifrostQL.Core.Modules.Cdc.IEventSink> buildNats, string? webhookUrl, System.Func<BifrostQL.Core.Modules.Cdc.IEventSink> buildWebhook) { }
     }
     public enum CdcSinkState
@@ -2366,15 +2367,13 @@ namespace BifrostQL.Core.Modules.Cdc
     {
         System.Threading.Tasks.ValueTask<BifrostQL.Core.Modules.Cdc.EventDeliveryResult> DeliverAsync(System.Text.Json.Nodes.JsonObject envelope, string idempotencyKey, System.Threading.CancellationToken cancellationToken);
     }
+    public interface INatsEventSinkFactory
+    {
+        BifrostQL.Core.Modules.Cdc.IEventSink Create(string url);
+    }
     public interface IOutcomeEventSink : BifrostQL.Core.Modules.Cdc.IEventSink
     {
         System.Threading.Tasks.ValueTask<BifrostQL.Core.Modules.Cdc.EventDelivery> DeliverAsync(System.Text.Json.Nodes.JsonObject envelope, string idempotencyKey, BifrostQL.Core.Modules.Cdc.EventDeliveryContext context, System.Threading.CancellationToken cancellationToken);
-    }
-    public sealed class NatsEventSink : BifrostQL.Core.Modules.Cdc.IEventSink, System.IAsyncDisposable
-    {
-        public const string UrlConfigKey = "Cdc:NatsUrl";
-        public System.Threading.Tasks.ValueTask<BifrostQL.Core.Modules.Cdc.EventDeliveryResult> DeliverAsync(System.Text.Json.Nodes.JsonObject envelope, string idempotencyKey, System.Threading.CancellationToken cancellationToken) { }
-        public System.Threading.Tasks.ValueTask DisposeAsync() { }
     }
     public static class OutboundAddressGuard
     {

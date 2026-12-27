@@ -528,20 +528,16 @@ namespace BifrostQL.Server
         // The single webhook/NATS choice (CdcSinkSelector): NATS, then webhook, then none (null).
         private static BifrostQL.Core.Modules.Cdc.IEventSink? SelectDefaultCdcSink(IServiceProvider sp, IConfiguration config)
         {
-            var natsUrl = config[BifrostQL.Core.Modules.Cdc.NatsEventSink.UrlConfigKey];
+            var natsUrl = config[BifrostQL.Core.Modules.Cdc.CdcSinkSelector.NatsUrlConfigKey];
             var webhookUrl = config[BifrostQL.Core.Modules.Cdc.WebhookEventSink.EndpointConfigKey];
 
             return BifrostQL.Core.Modules.Cdc.CdcSinkSelector.Select(
                 natsUrl,
-                buildNats: () =>
-                {
-                    var connection = new NATS.Client.Core.NatsConnection(
-                        new NATS.Client.Core.NatsOpts { Url = natsUrl! });
-                    var publisher = new BifrostQL.Core.Modules.Cdc.NatsConnectionPublisher(connection);
-                    return new BifrostQL.Core.Modules.Cdc.NatsEventSink(
-                        publisher,
-                        logger: sp.GetService<ILogger<BifrostQL.Core.Modules.Cdc.NatsEventSink>>());
-                },
+                // Throws rather than falling through: the webhook would get events meant for NATS,
+                // and without a webhook the routing sinks would dead-letter every other row.
+                buildNats: () => (sp.GetService<BifrostQL.Core.Modules.Cdc.INatsEventSinkFactory>()
+                    ?? throw MissingPackage.Error($"'{BifrostQL.Core.Modules.Cdc.CdcSinkSelector.NatsUrlConfigKey}' is set",
+                        "BifrostQL.Nats", "services.AddBifrostNats()")).Create(natsUrl!),
                 webhookUrl,
                 buildWebhook: () =>
                 {

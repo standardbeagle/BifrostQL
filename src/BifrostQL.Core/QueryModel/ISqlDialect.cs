@@ -463,6 +463,15 @@ public interface ISqlDialect
     string? ChangedRowCountSql => null;
 
     /// <summary>
+    /// The expression that is, in a SELECT directly after an INSERT, UPDATE or DELETE in the same
+    /// command, the number of rows that statement changed, without the rows its triggers wrote.
+    /// Null (the default) when the count the provider reports (<c>DbCommand.ExecuteNonQuery</c>) is
+    /// already that. SQL Server's is not: <c>SET NOCOUNT ON</c> hides it and a trigger's own writes
+    /// are added to it.
+    /// </summary>
+    string? StatementRowCountExpression => null;
+
+    /// <summary>
     /// Whether a column of the given database type cannot be materialized directly by
     /// the provider (read as a CLR object) and must be cast to text in the SELECT.
     /// Defaults to false. PostgreSQL returns true for 'USER-DEFINED' types such as

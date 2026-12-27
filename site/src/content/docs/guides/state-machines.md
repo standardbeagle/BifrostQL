@@ -276,7 +276,7 @@ mutation {
 
 A reason holds up to 2000 characters, or the column's length when shorter; a longer one is refused, and no error repeats it. If the column is `NOT NULL` without a default, a transition without a reason is refused. One reason covers every transition of a batch or save, and the argument is on the field of the table that maps it: a `save` rooted at another table has none. An insert or a write that changes no state ignores it, and a write held for approval keeps it for the row written on approval. Server code sets the user-context key `TransitionReason.UserContextKey` instead.
 
-A trigger on the audit table that drops the row counts as a failure too, so a table that routes its rows elsewhere with such a trigger cannot be the target. Codes you list in `db-error-passthrough` pass on the audit table's own errors as well.
+A trigger on the audit table that drops the row counts as a failure too, so a table that routes its rows elsewhere with such a trigger cannot be the target. The exception is an `INSTEAD OF` trigger on SQL Server, which reports the row as inserted whatever the trigger does with it. Codes you list in `db-error-passthrough` pass on the audit table's own errors as well.
 
 The rows are as safe as the table: give it `policy-actions: read`, or `visibility: hidden`, so that no caller can add or change one. BifrostQL writes this row itself, so the audit table's policies, tenant filter and `populate` columns do not apply to it, and the table may be `visibility: hidden`. `StateTransitionAuditObserver` writes nothing for such a table; other transition observers still run after the commit.
 

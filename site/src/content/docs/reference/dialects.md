@@ -271,6 +271,11 @@ write that draws a [dead pooled connection](#dead-pooled-connections) fails. Imp
 `IDbConnFactory.ClearPool` as well if your driver pools connections. The default does nothing, and the
 one retry may then draw another dead connection.
 
+If your driver's row count is not the statement's own (on SQL Server `SET NOCOUNT ON` hides it and a
+trigger's writes add to it), override `StatementRowCountExpression` with the expression that reads it in
+the next statement, as SQL Server's `@@ROWCOUNT` does. The default is null: the count is what
+`ExecuteNonQueryAsync` returns.
+
 `ISqlDialect` has no upsert-generation member (upserts are dispatched at the resolver layer).
 
 Register a custom factory with `DbConnFactoryResolver.Register` at startup. Because `DbConnFactoryResolver` is keyed by the `BifrostDbProvider` enum (`SqlServer`, `PostgreSql`, `MySql`, `Sqlite`), host configuration via `BifrostQL:Provider` supports only those four provider slots—you can replace a built-in provider's factory, but adding a fifth database outside `BifrostDbProvider` is not supported through `DbConnFactoryResolver`:

@@ -903,7 +903,7 @@ namespace BifrostQL.Core.Modules.Cdc
                 $"WHERE {dialect.EscapeIdentifier(MetadataKeys.Cdc.ColId)} = @id " +
                 $"AND {dialect.EscapeIdentifier(OutboxLeaseColumns.ClaimedBy)} = @claimedBy " +
                 $"AND {dialect.EscapeIdentifier(MetadataKeys.Cdc.ColDispatchedAt)} IS NULL;";
-            var affected = await MutationCommandExecutor.ExecuteNonQuery(conn, null, sql, new Dictionary<string, object?>
+            var affected = await MutationCommandExecutor.ExecuteCountedWrite(conn, null, dialect, sql, new Dictionary<string, object?>
             {
                 ["id"] = id,
                 ["claimedBy"] = token,

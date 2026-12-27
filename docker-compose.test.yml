@@ -108,7 +108,7 @@ services:
     cpus: 4
     labels:
       shared-test-service: BifrostQL
-    # max_connections: the release tier runs the net9/net10/net11 test hosts in
+    # max_connections: the release tier runs the net10/net11 test hosts in
     # parallel, which exhausts Postgres's default 100 ("sorry, too many clients already").
     # fsync=off: never wait for the disk; a container crash can corrupt the cluster,
     #   which for throwaway test data means `docker compose down -v` and up again.
@@ -151,7 +151,7 @@ services:
     labels:
       shared-test-service: BifrostQL
     # CI raises max_connections to 500 before the release tier (dotnet.yml); the
-    # net9/net10/net11 test hosts run in parallel and exhaust the default 151.
+    # net10/net11 test hosts run in parallel and exhaust the default 151.
     # local_infile lets the MySQL bulk batch stream its staging load (MySqlBulkCopy);
     # without it the tests only ever exercise the chunked fallback.
     # innodb-flush-log-at-trx-commit=0: the redo log is written and flushed about

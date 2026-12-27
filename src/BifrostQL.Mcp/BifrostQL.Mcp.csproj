@@ -4,7 +4,7 @@
 		<!-- Ship XML docs in the package (IntelliSense) and feed the generated site reference. Missing summaries are allowed; malformed docs and dead crefs fail the build. -->
 		<GenerateDocumentationFile>true</GenerateDocumentationFile>
 		<NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
-		<TargetFrameworks>net9.0;net10.0;net11.0</TargetFrameworks>
+		<TargetFrameworks>net10.0;net11.0</TargetFrameworks>
 		<ImplicitUsings>enable</ImplicitUsings>
 		<Nullable>enable</Nullable>
 		<PackageId>BifrostQL.Mcp</PackageId>
@@ -22,8 +22,6 @@
 	</PropertyGroup>
 
 	<ItemGroup>
-		<!-- ModelContextProtocol 2.4 brings 10.0.13 on .NET 9, which has a known vulnerability. -->
-		<PackageReference Include="System.Text.Json" Version="10.0.16" Condition="'$(TargetFramework)'=='net9.0'" />
 		<PackageReference Include="ModelContextProtocol" Version="2.4.1" />
 		<!-- Streamable HTTP transport hosting (MapMcp / WithHttpTransport). -->
 		<PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />

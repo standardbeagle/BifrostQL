@@ -15,7 +15,7 @@ tier "epic" {
   reports "trx"
 }
 
-// The full net9/net10/net11 matrix plus the Fuzz category, run before a release tag.
+// The full net10/net11 matrix plus the Fuzz category, run before a release tag.
 tier "release" {
   named-only
   run "bash" "scripts/test-release.sh"

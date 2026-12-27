@@ -9,7 +9,7 @@ Build with `dotnet build BifrostQL.sln`, test with `scripts/test-epic.sh`, and r
 
 ### Prerequisites
 
-- .NET 11 SDK (pinned in `global.json`) and the .NET 9 and 10 runtimes (the libraries target `net9.0`, `net10.0` and `net11.0`; test projects default to `net10.0`)
+- .NET 11 SDK (pinned in `global.json`) and the .NET 10 runtime (the libraries target `net10.0` and `net11.0`; test projects default to `net10.0`)
 - pnpm 11.1.1 for JavaScript workspaces
 - Docker (for the SQL Server, PostgreSQL, and MySQL test containers in `docker-compose.test.yml`)
 - Visual Studio 2022, VS Code, or JetBrains Rider
@@ -28,14 +28,14 @@ The root `pnpm-lock.yaml` is the only JavaScript lockfile. Do not add package-sp
 ### Solution Layout
 
 - `src/BifrostQL.Abstractions/` — shared contracts (`MetadataKeys`, `BifrostExecutionError`, SQL primitives)
-- `src/BifrostQL.Core/` — GraphQL engine, schema model, SQL generation, and modules (`net9.0`, `net10.0`, `net11.0`)
-- `src/BifrostQL.Server/` — ASP.NET Core hosting and protocol adapters (`net9.0`, `net10.0`, `net11.0`)
-- `src/BifrostQL.Mcp/` — MCP server adapter (`net9.0`, `net10.0`, `net11.0`)
-- `src/BifrostQL.Aws/` — AWS S3 storage provider (`net9.0`, `net10.0`, `net11.0`)
-- `src/BifrostQL.Host/` — reference ASP.NET Core host (`net9.0`, `net10.0`, `net11.0`)
+- `src/BifrostQL.Core/` — GraphQL engine, schema model, SQL generation, and modules (`net10.0`, `net11.0`)
+- `src/BifrostQL.Server/` — ASP.NET Core hosting and protocol adapters (`net10.0`, `net11.0`)
+- `src/BifrostQL.Mcp/` — MCP server adapter (`net10.0`, `net11.0`)
+- `src/BifrostQL.Aws/` — AWS S3 storage provider (`net10.0`, `net11.0`)
+- `src/BifrostQL.Host/` — reference ASP.NET Core host (`net10.0`, `net11.0`)
 - `src/BifrostQL.Tool/` — `bifrost` CLI tool (`net10.0`)
 - `src/BifrostQL.UI/` — Photino desktop app and workbench (`net10.0`)
-- `src/data/` — database dialects (`BifrostQL.SqlServer`, `BifrostQL.Ngsql`, `BifrostQL.MySql`, `BifrostQL.Sqlite`, all targeting `net9.0`, `net10.0`, `net11.0`)
+- `src/data/` — database dialects (`BifrostQL.SqlServer`, `BifrostQL.Ngsql`, `BifrostQL.MySql`, `BifrostQL.Sqlite`, all targeting `net10.0`, `net11.0`)
 - `tests/` — test suites and shared helpers (see [Testing](#testing))
 
 ### JavaScript workspace commands
@@ -79,7 +79,7 @@ Start the reference web server host:
 dotnet run --project src/BifrostQL.Host --framework net10.0
 ```
 
-The host targets `net9.0`, `net10.0` and `net11.0`, so `dotnet run` needs `--framework`.
+The host targets `net10.0` and `net11.0`, so `dotnet run` needs `--framework`.
 
 Start the desktop UI in dev mode (watches `examples/edit-db`, runs `src/BifrostQL.UI` with `dotnet watch run --no-hot-reload -- --headless`, and starts the Vite dev server on `http://localhost:5173`):
 
@@ -98,7 +98,7 @@ The repository defines two test tiers:
 # Single project through the epic script
 ./scripts/test-epic.sh tests/BifrostQL.Server.Test
 
-# Release tier: net9.0, net10.0, net11.0 plus Category=Fuzz (-p:ReleaseTests=true)
+# Release tier: net10.0, net11.0 plus Category=Fuzz (-p:ReleaseTests=true)
 ./scripts/test-release.sh
 ```
 
@@ -377,7 +377,7 @@ Meet these conventions before opening a pull request:
 
 - **Test stack:** Write tests with xUnit, NSubstitute, and FluentAssertions.
 - **Fuzz tests:** Tag fuzz tests with `[Trait("Category", "Fuzz")]` and use pinned seeds so `scripts/test-epic.sh` excludes them and `scripts/test-release.sh` runs them deterministically.
-- **Multi-TFM build:** Run `dotnet build BifrostQL.sln` before finishing when touching `BifrostQL.Abstractions`, `BifrostQL.Core`, `BifrostQL.Server`, `BifrostQL.Mcp`, `BifrostQL.Aws`, `BifrostQL.Host`, or `src/data/*`. The epic test tier builds `net10.0` only, so `net10.0`/`net11.0`-only APIs pass epic and break `net9.0`, and code that compiles on `net10.0` can still break on `net11.0`.
+- **Multi-TFM build:** Run `dotnet build BifrostQL.sln` before finishing when touching `BifrostQL.Abstractions`, `BifrostQL.Core`, `BifrostQL.Server`, `BifrostQL.Mcp`, `BifrostQL.Aws`, `BifrostQL.Host`, or `src/data/*`. The epic test tier builds `net10.0` only, and code that compiles there can still break on `net11.0`.
 - **Changelog:** Add notable changes under the top `## Unreleased` heading in `CHANGELOG.md`.
 - **Generated reference docs:** Never hand-edit inside `<!-- generated:begin ... -->` / `<!-- generated:end ... -->` markers. After changing XML summaries, metadata keys, schema generation, or options, regenerate and commit the updated pages with:
   ```bash

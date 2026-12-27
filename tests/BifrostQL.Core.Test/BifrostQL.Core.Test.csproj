@@ -3,7 +3,7 @@
 	<PropertyGroup>
 		<!-- Epic tier: single current TFM for the dev/PR loop. Release tier
 		     (-p:ReleaseTests=true) restores the full support matrix. -->
-		<TargetFrameworks Condition="'$(ReleaseTests)'=='true'">net9.0;net10.0;net11.0</TargetFrameworks>
+		<TargetFrameworks Condition="'$(ReleaseTests)'=='true'">net10.0;net11.0</TargetFrameworks>
 		<TargetFramework Condition="'$(ReleaseTests)'!='true'">net10.0</TargetFramework>
 		<ImplicitUsings>enable</ImplicitUsings>
 		<Nullable>enable</Nullable>

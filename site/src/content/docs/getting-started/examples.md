@@ -12,7 +12,7 @@ cd BifrostQL
 
 ## Prerequisites
 
-- **.NET 11 SDK** (pinned in `global.json`), plus the .NET 10 runtime for the `net10.0`-only apps. `examples/forms-sample` targets `net9.0`, so it also needs the .NET 9 runtime. `samples/HostedSpa` and `src/BifrostQL.Host` target `net9.0`, `net10.0`, and `net11.0`, so `dotnet run` needs `--framework`.
+- **.NET 11 SDK** (pinned in `global.json`), plus the .NET 10 runtime for the `net10.0`-only apps. `samples/HostedSpa` and `src/BifrostQL.Host` target `net10.0` and `net11.0`, so `dotnet run` needs `--framework`.
 - **Node.js 22.12 or later and pnpm 11** (`packageManager: pnpm@11.1.1`) for the JavaScript and TypeScript examples. Run `pnpm install` once at the repo root to install the workspace.
 - **`sqlite3` CLI and an Anthropic API key** (`ANTHROPIC_API_KEY`) if you run `examples/chat`.
 

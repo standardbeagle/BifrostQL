@@ -39,7 +39,7 @@ public abstract class LinkSortTestBase<TDatabase> : IClassFixture<DatabaseFixtur
             .Single(t => t.Link.ParentTable.DbName == "Categories" && t.Column.ColumnName == "Name").Name;
     }
 
-    [SkippableFact]
+    [Fact]
     public void RootRows_SortByParentColumn_ThenOwnColumn()
     {
         Fixture.EnsureAvailable();
@@ -55,7 +55,7 @@ public abstract class LinkSortTestBase<TDatabase> : IClassFixture<DatabaseFixtur
             "Fertilizer", "Garden Hose", "Lawn Mower", "Plant Pot");
     }
 
-    [SkippableFact]
+    [Fact]
     public void PagedCollection_WindowOrdersByParentColumn()
     {
         Fixture.EnsureAvailable();

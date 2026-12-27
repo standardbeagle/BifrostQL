@@ -22,21 +22,21 @@ public sealed class PostgresCompositeKeyInsertTests : IAsyncLifetime
 
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync("composite_key_insert", Ddl, Array.Empty<string>());
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task An_insert_into_a_composite_key_table_writes_the_row()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await _host!.PostAsync(
             "mutation { positions(insert: { account_id: 0, instrument_id: 2, quantity: 5 }) }"));
@@ -50,10 +50,10 @@ public sealed class PostgresCompositeKeyInsertTests : IAsyncLifetime
     /// inserts run one by one (a CDC <c>emit-events</c> table) did, as the StockExchange scenario's
     /// <c>positions_batch</c> showed.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task A_batch_of_inserts_and_an_update_on_a_composite_key_table_commits()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         await _host!.CountAsync("INSERT INTO positions VALUES (1, 1, 1) RETURNING 1");
 
         var reply = await _host.PostAsync(

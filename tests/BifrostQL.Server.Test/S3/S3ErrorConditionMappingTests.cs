@@ -44,7 +44,7 @@ namespace BifrostQL.Server.Test.S3
             "main.assets.data { file: json }",
         };
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
         {
             _tempDir = Path.Combine(Path.GetTempPath(), "s3cond_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(Path.Combine(_tempDir, "blobs"));
@@ -67,7 +67,7 @@ namespace BifrostQL.Server.Test.S3
             });
         }
 
-        public async Task DisposeAsync()
+        public async ValueTask DisposeAsync()
         {
             await _harness.DisposeAsync();
             if (Directory.Exists(_tempDir))

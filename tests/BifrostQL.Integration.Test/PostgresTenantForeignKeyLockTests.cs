@@ -63,7 +63,7 @@ public sealed class PostgresTenantForeignKeyLockTests : IAsyncLifetime
     private readonly StallingExpenseHook _stall = new();
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync("tenant_fk_locks", Ddl, Metadata,
@@ -72,7 +72,7 @@ public sealed class PostgresTenantForeignKeyLockTests : IAsyncLifetime
         PostgresGraphQlHost.AssertNoErrors(await AsMia("{ time_entries { data { id } } }"));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         _stall.Release();
         if (_host is not null) await _host.DisposeAsync();
@@ -90,10 +90,10 @@ public sealed class PostgresTenantForeignKeyLockTests : IAsyncLifetime
     private static string EntryEdit(int id, string notes) =>
         $$"""mutation { time_entries(update: { id: {{id}}, person_id: 1, account_id: "acct-a", notes: "{{notes}}" }) }""";
 
-    [SkippableFact]
+    [Fact]
     public async Task A_write_held_open_in_its_transaction_does_not_stop_another_write_that_references_the_same_parents()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         // The expense insert passes the tenant check (locking the account and the person), then
         // stalls inside its transaction, as a write waiting on some other row would.
@@ -120,10 +120,10 @@ public sealed class PostgresTenantForeignKeyLockTests : IAsyncLifetime
         (await _host!.CountAsync("SELECT count(*) FROM expenses")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Expense_inserts_and_entry_edits_by_one_person_at_once_never_deadlock()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         // Four workers, each alternating an expense insert (account, then person) with an edit of
         // its own time entries (person, then account), for a fixed number of rounds.
@@ -151,10 +151,10 @@ public sealed class PostgresTenantForeignKeyLockTests : IAsyncLifetime
         (await _host!.CountAsync("SELECT count(*) FROM expenses")).Should().Be(workers * rounds / 2);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task The_check_still_refuses_a_reference_to_another_tenants_parent()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         await using (var db = new Npgsql.NpgsqlConnection(_host!.ConnectionString))
         {

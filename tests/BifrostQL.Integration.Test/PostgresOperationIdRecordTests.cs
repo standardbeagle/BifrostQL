@@ -64,21 +64,21 @@ public sealed class PostgresOperationIdRecordTests : IAsyncLifetime
 
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync("operation_id_record", Ddl, Metadata);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Insert_WithArgument_RecordsTheWriteAndItsGeneratedKey()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var (_, reply) = await SendAsync("""mutation { notes(insert: { title: "fourth" }, _operationId: "op-insert") }""");
 
@@ -99,10 +99,10 @@ public sealed class PostgresOperationIdRecordTests : IAsyncLifetime
         record["created_at"].Should().NotBeNull();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Update_WithHeader_RecordsUnderTheCallersTenant()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var (status, reply) = await SendAsync(
             """mutation { notes(update: { id: 1, title: "edited" }) }""",
@@ -120,10 +120,10 @@ public sealed class PostgresOperationIdRecordTests : IAsyncLifetime
         record["result"].Should().Be(reply.RootElement.GetProperty("data").GetProperty("notes").GetRawText());
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Upsert_RecordsTheUpsertVerb()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var (_, reply) = await SendAsync("""mutation { notes(upsert: { id: 2, title: "upserted" }, _operationId: "op-upsert") }""");
 
@@ -134,10 +134,10 @@ public sealed class PostgresOperationIdRecordTests : IAsyncLifetime
         record["target_key"].Should().Be("""{"id":2}""");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Delete_RecordsTheKeyItRemoved()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var (_, reply) = await SendAsync("""mutation { notes(delete: { id: 3 }, _operationId: "op-delete") }""");
 
@@ -149,10 +149,10 @@ public sealed class PostgresOperationIdRecordTests : IAsyncLifetime
         record["result"].Should().Be(reply.RootElement.GetProperty("data").GetProperty("notes").GetRawText());
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Insert_IgnoresPrimaryKeyArgument_WithAnIdAsWithout()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         // An insert never reads _primaryKey, so a stray (here mis-sized) one must not change
         // what an id does: the control runs the same insert without an id.
@@ -167,10 +167,10 @@ public sealed class PostgresOperationIdRecordTests : IAsyncLifetime
         record["target_key"].Should().Be("{}");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task TwoCallersWithoutATenant_KeepSeparateIdSpaces()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         // Neither caller has a tenant, so the tenant alone cannot separate them: one user's
         // id must not block (or, once replay lands, answer) another user's write.
@@ -187,10 +187,10 @@ public sealed class PostgresOperationIdRecordTests : IAsyncLifetime
         callers.Should().Equal("u-1", "u-2");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task WriteTheDatabaseRefuses_LeavesNoRecord_SoTheRetryRuns()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var (_, reply) = await SendAsync("""mutation { notes(insert: { title: "refused" }, _operationId: "op-refused") }""");
 
@@ -206,10 +206,10 @@ public sealed class PostgresOperationIdRecordTests : IAsyncLifetime
         (await SingleRecordAsync("op-refused"))["action"].Should().Be("insert");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task RepeatedId_IsStillHonoured_AfterAThousandLaterIds()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         const string early = """mutation { notes(insert: { title: "early" }, _operationId: "op-early") }""";
         var (_, first) = await SendAsync(early);
@@ -230,10 +230,10 @@ public sealed class PostgresOperationIdRecordTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM operation_ids")).Should().Be(1001);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task WriteWithoutAnId_RunsAsBefore_AndRecordsNothing()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var (_, reply) = await SendAsync("""mutation { notes(insert: { title: "plain write" }) }""");
 
@@ -242,10 +242,10 @@ public sealed class PostgresOperationIdRecordTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM operation_ids")).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ArgumentAndHeaderThatDiffer_AreRefused_WithoutWriting()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var (_, reply) = await SendAsync(
             """mutation { notes(insert: { title: "two ids" }, _operationId: "op-a") }""",
@@ -258,10 +258,10 @@ public sealed class PostgresOperationIdRecordTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM operation_ids")).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task TableThatDoesNotOptIn_HasNoArgument_AndIgnoresTheHeader()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var (_, withArgument) = await SendAsync("""mutation { plain(insert: { title: "arg" }, _operationId: "op-plain") }""");
         PostgresGraphQlHost.FirstError(withArgument);
@@ -275,10 +275,10 @@ public sealed class PostgresOperationIdRecordTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM operation_ids")).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task RepeatedIdempotencyKeyHeader_IsABadRequest_WithoutWriting()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var (status, _) = await SendAsync(
             """mutation { notes(insert: { title: "repeated header" }) }""",
@@ -289,10 +289,10 @@ public sealed class PostgresOperationIdRecordTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM operation_ids")).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task BatchWithAnId_IsRecordedOnce_AndItsRetryReplays()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         const string batch =
             """mutation { notes_batch(actions: [{ insert: { title: "batched" } }, { insert: { title: "batched" } }], _operationId: "op-batch") }""";
 
@@ -309,10 +309,10 @@ public sealed class PostgresOperationIdRecordTests : IAsyncLifetime
         record["result"].Should().Be("2");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task BatchWhoseRecordFails_RollsTheWholeBatchBack()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var (_, reply) = await SendAsync(
             """mutation { notes_batch(actions: [{ insert: { title: "unrecorded" } }, { insert: { title: "unrecorded" } }], _operationId: "op-unrecordable") }""");
@@ -323,10 +323,10 @@ public sealed class PostgresOperationIdRecordTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM operation_ids")).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task OneHeader_OverTwoFields_RecordsEachField_AndTheRetryReplaysBoth()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         const string twoFields =
             """mutation { a: notes(insert: { title: "multi-a" }) b: notes(insert: { title: "multi-b" }) }""";
 
@@ -342,10 +342,10 @@ public sealed class PostgresOperationIdRecordTests : IAsyncLifetime
         fields.Should().Equal("a", "b");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task StoreConflictThatOutlivesTheRetry_NamesNoStoreConstraint()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         // An operator's extra unique index makes one id per store, so a second caller's claim
         // conflicts on every attempt, the retry included, while no record answers it.

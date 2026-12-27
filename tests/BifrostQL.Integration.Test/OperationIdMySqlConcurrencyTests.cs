@@ -82,7 +82,7 @@ public sealed class OperationIdMySqlConcurrencyTests : IAsyncLifetime
     private IHost? _host;
     private HttpClient _client = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!TestDatabases.IsConfigured(TestEngine.MySql)) return;
         _db = await TestDatabases.CreateAsync(TestEngine.MySql, "opid_race");
@@ -125,7 +125,7 @@ public sealed class OperationIdMySqlConcurrencyTests : IAsyncLifetime
         _client = _host.GetTestClient();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null)
         {
@@ -137,10 +137,10 @@ public sealed class OperationIdMySqlConcurrencyTests : IAsyncLifetime
         if (_db is not null) await _db.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Concurrent_duplicate_claims_commit_one_effect_and_replay_it()
     {
-        Skip.If(_host is null, SkipReason);
+        Assert.SkipWhen(_host is null, SkipReason);
 
         for (var attempt = 0; attempt < Attempts; attempt++)
         {
@@ -156,10 +156,10 @@ public sealed class OperationIdMySqlConcurrencyTests : IAsyncLifetime
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Duplicates_waiting_on_a_rolled_back_claim_commit_one_effect_and_replay_it()
     {
-        Skip.If(_host is null, SkipReason);
+        Assert.SkipWhen(_host is null, SkipReason);
 
         for (var attempt = 0; attempt < Attempts; attempt++)
         {

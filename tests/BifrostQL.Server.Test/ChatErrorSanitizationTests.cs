@@ -29,8 +29,8 @@ namespace BifrostQL.Server.Test
     {
         private readonly ChatEndpointHost _h = new();
 
-        public Task InitializeAsync() => _h.InitializeAsync();
-        public async Task DisposeAsync() => await _h.DisposeAsync();
+        public ValueTask InitializeAsync() => new(_h.InitializeAsync());
+        public async ValueTask DisposeAsync() => await _h.DisposeAsync();
 
         [Fact]
         public async Task A_tenant_denial_does_not_leak_the_table_or_context_key_name()

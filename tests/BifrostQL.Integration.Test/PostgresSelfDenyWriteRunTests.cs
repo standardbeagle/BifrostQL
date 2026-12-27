@@ -53,7 +53,7 @@ public sealed class PostgresSelfDenyWriteRunTests : IAsyncLifetime
     private PostgresGraphQlHost? _host;
     private NpgsqlStatements? _statements;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         var ddl = Ddl + string.Concat(Tables.Append((Table: "keyed", Rules: "")).SelectMany(t => new[] { t.Table, t.Table + "_single" })
@@ -75,18 +75,18 @@ public sealed class PostgresSelfDenyWriteRunTests : IAsyncLifetime
         _statements = new NpgsqlStatements(new NpgsqlConnectionStringBuilder(_host.ConnectionString).Database!);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         _statements?.Dispose();
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("staff", 1)]
     [InlineData("people", 6)] // one of them asks whether a trigger changed the state the run left alone
     public async Task A_run_takes_one_statement(string table, int reads)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await BatchAsync(
             table, Enumerable.Range(1, 100).Select(i => $"update: {{ id: {i}, rate: {i} }}").ToArray()));
@@ -134,11 +134,11 @@ public sealed class PostgresSelfDenyWriteRunTests : IAsyncLifetime
         return data;
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Batches))]
     public async Task A_batch_does_what_single_writes_do(string table, int shared, string[] actions)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var answer = Answer(await BatchAsync(table, actions));
         var expected = Answer(await BatchAsync(table + "_single", actions));
@@ -152,7 +152,7 @@ public sealed class PostgresSelfDenyWriteRunTests : IAsyncLifetime
     }
 
     /// <summary>What the rule judged is not always what the statement sets: a key, or a column the server owns.</summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData(1, "update: { id: 1, note: \"x\" }", "update: { id: 2, note: \"y\" }")]
     [InlineData(1, "update: { id: 1, note: \"bind next\" }", "update: { id: 2, note: \"y\" }")]
     [InlineData(1, "update: { id: 1, note: \"x\" }", "update: { id: 901, note: \"y\" }")]
@@ -160,12 +160,12 @@ public sealed class PostgresSelfDenyWriteRunTests : IAsyncLifetime
     public async Task A_rule_over_columns_the_statement_does_not_set_still_holds(int shared, params string[] actions)
         => await A_batch_does_what_single_writes_do("keyed", shared, actions);
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("update: { id: 2, note: \"y\" }", "bind next")]
     [InlineData("update: { id: 901, created_by: \"y\" }", "x")]
     public async Task A_row_judged_by_its_key_is_refused_by_name(string refused, string note)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var extensions = PostgresGraphQlHost.FirstError(await BatchAsync("keyed", $"update: {{ id: 1, note: \"{note}\" }}", refused))
             .GetProperty("extensions");
@@ -176,12 +176,12 @@ public sealed class PostgresSelfDenyWriteRunTests : IAsyncLifetime
     }
 
     /// <summary>The run was written before the trigger's change could be seen, then undone.</summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("staff")]
     [InlineData("people")]
     public async Task A_row_a_trigger_binds_to_the_caller_is_refused_by_name(string table)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var extensions = PostgresGraphQlHost.FirstError(await BatchAsync(table, Rate(1, "bind next"), Rate(2, "x"))).GetProperty("extensions");
 

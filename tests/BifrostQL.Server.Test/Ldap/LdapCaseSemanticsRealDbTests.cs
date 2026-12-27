@@ -30,7 +30,7 @@ namespace BifrostQL.Server.Test.Ldap
         private IHost _host = null!;
         private LdapSearchExecutor _executor = null!;
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
         {
             _keepAlive = new SqliteConnection(_connString);
             await _keepAlive.OpenAsync();
@@ -68,7 +68,7 @@ namespace BifrostQL.Server.Test.Ldap
                 new LdapWireOptions { PagedResultsCookieSecret = "case-test-cookie-secret", Endpoint = EndpointPath });
         }
 
-        public async Task DisposeAsync()
+        public async ValueTask DisposeAsync()
         {
             await _host.StopAsync();
             _host.Dispose();

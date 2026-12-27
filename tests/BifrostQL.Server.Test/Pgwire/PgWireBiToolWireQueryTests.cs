@@ -69,10 +69,10 @@ namespace BifrostQL.Server.Test.Pgwire
             "  AND pg_catalog.pg_table_is_visible(c.oid)\n" +
             "ORDER BY 1,2;";
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
             => _harness = await PgWireRealDbHarness.StartAsync(nameof(PgWireBiToolWireQueryTests), MetadataRules, SeedSql);
 
-        public async Task DisposeAsync() => await _harness.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _harness.DisposeAsync();
 
         [Fact]
         public async Task Psql_ConnectSequence_ListsRelationsAndReportsVersion()

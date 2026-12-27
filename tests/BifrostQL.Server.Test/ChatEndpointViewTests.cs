@@ -19,9 +19,9 @@ namespace BifrostQL.Server.Test
         private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
         private readonly ChatEndpointHost _h = new();
 
-        public Task InitializeAsync() => _h.InitializeAsync();
+        public ValueTask InitializeAsync() => new(_h.InitializeAsync());
 
-        public async Task DisposeAsync() => await _h.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _h.DisposeAsync();
 
         private static string Fixture(string name) => File.ReadAllText(
             Path.Combine(AppContext.BaseDirectory, "Fixtures", "chat-view-spec", name));

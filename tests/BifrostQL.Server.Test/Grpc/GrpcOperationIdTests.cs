@@ -37,14 +37,14 @@ namespace BifrostQL.Server.Test.Grpc
         private GrpcRealDbHarness _harness = null!;
         private GrpcWireTestClient _client = null!;
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
         {
             _harness = await GrpcRealDbHarness.StartAsync(
                 nameof(GrpcOperationIdTests), MetadataRules, SeedSql, new GrpcWireOptions { EnableWrites = true });
             _client = new GrpcWireTestClient(_harness.Invoker, _harness.Contract);
         }
 
-        public async Task DisposeAsync() => await _harness.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _harness.DisposeAsync();
 
         private static Metadata User(params string[] idempotencyKeys)
         {

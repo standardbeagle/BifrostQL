@@ -53,7 +53,7 @@ public abstract partial class TypeMuseumTests<TEngine>
         problems.Should().BeEmpty(because + ": " + FrontDoors.Report(problems));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task DeferrableUndo_RestoresEveryTrickyTypeExactly()
     {
         SkipUnlessReady();
@@ -78,7 +78,7 @@ public abstract partial class TypeMuseumTests<TEngine>
         again.GetProperty("undoneRows").GetInt32().Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task DeferrableUndo_ResumedAfterAnInterruption_FinishesWithoutFalseConflicts()
     {
         SkipUnlessReady();

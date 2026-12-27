@@ -24,7 +24,7 @@ public sealed class IndexHealthIntegrationTests(StandardDbaTestDbs databases) : 
     private static readonly IReadOnlySet<string> All = new HashSet<string>(DbaIndexHealthRequest.Parts);
 
     private static void SkipUnlessConfigured(BifrostDbProvider engine) =>
-        Skip.IfNot(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? null : DbaTestDb.NotConfiguredReason(engine));
+        Assert.SkipUnless(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? "" : DbaTestDb.NotConfiguredReason(engine));
 
     private static Task<DbaIndexHealthResponse> AnalyzeAsync(DbaSession session, DbaScanMode mode, DbaNodeRef? scope = null) =>
         session.Provider.IndexHealth.AnalyzeAsync(session, new DbaIndexHealthRequest(scope, mode, All), CancellationToken.None);
@@ -32,7 +32,7 @@ public sealed class IndexHealthIntegrationTests(StandardDbaTestDbs databases) : 
     private static DbaRow Row(DbaSection<DbaRowSet> section, string index) =>
         (section.Data ?? throw new InvalidOperationException($"section {section.Status}: {section.Unavailable?.Code} {section.Unavailable?.Sentence}")).Rows.Should().ContainSingle(r => (string?)r.Values["index"] == index, $"{index} is listed").Which;
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task The_seeded_duplicate_prefix_and_overlap_indexes_are_each_reported_by_name(BifrostDbProvider engine)
     {
@@ -53,7 +53,7 @@ public sealed class IndexHealthIntegrationTests(StandardDbaTestDbs databases) : 
         groups.SelectMany(g => g.Indexes).Should().OnlyContain(r => r.Kind == DbaNodeKinds.Index || r.Kind == DbaNodeKinds.Table);
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task The_written_never_read_index_is_unused_and_the_read_one_is_not(BifrostDbProvider engine)
     {
@@ -138,7 +138,7 @@ public sealed class IndexHealthIntegrationTests(StandardDbaTestDbs databases) : 
         }
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Each_engine_reports_size_and_what_it_can_measure_of_fragmentation_and_density(BifrostDbProvider engine)
     {
@@ -202,7 +202,7 @@ public sealed class IndexHealthIntegrationTests(StandardDbaTestDbs databases) : 
         }
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task A_table_scope_lists_only_that_tables_indexes_and_a_stale_scope_is_a_lookup_miss(BifrostDbProvider engine)
     {
@@ -223,7 +223,7 @@ public sealed class IndexHealthIntegrationTests(StandardDbaTestDbs databases) : 
             .And.NotContain("order_lines");
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task A_maintenance_preview_applies(BifrostDbProvider engine)
     {
@@ -279,7 +279,7 @@ public sealed class IndexHealthIntegrationTests(StandardDbaTestDbs databases) : 
         }
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task A_maintenance_action_from_another_engine_is_explained_not_rendered(BifrostDbProvider engine)
     {
@@ -296,7 +296,7 @@ public sealed class IndexHealthIntegrationTests(StandardDbaTestDbs databases) : 
         preview.Unavailable!.Code.Should().Be(DbaReasonCode.NotApplicable);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(BifrostDbProvider.Sqlite)]
     [InlineData(BifrostDbProvider.SqlServer)]
     [InlineData(BifrostDbProvider.PostgreSql)]

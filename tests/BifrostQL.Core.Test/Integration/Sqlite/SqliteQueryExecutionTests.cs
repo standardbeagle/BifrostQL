@@ -15,7 +15,7 @@ public sealed class SqliteQueryExecutionTests : IAsyncLifetime
     private SqliteConnection _connection = null!;
     private readonly SqliteDialect _dialect = SqliteDialect.Instance;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _connection = new SqliteConnection("Data Source=:memory:");
         await _connection.OpenAsync();
@@ -33,7 +33,7 @@ public sealed class SqliteQueryExecutionTests : IAsyncLifetime
         await SeedProductsAsync();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _connection.DisposeAsync();
     }

@@ -69,7 +69,7 @@ public sealed class PolicyEndToEndTests : IAsyncLifetime
         "main.Orders { policy-write-deny-roles: user }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _connectionString = $"Data Source=bifrost_policy_e2e_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
         _keepAlive = new SqliteConnection(_connectionString);
@@ -113,7 +113,7 @@ public sealed class PolicyEndToEndTests : IAsyncLifetime
         _schema = DbSchema.FromModel(_model);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _keepAlive.DisposeAsync();
     }

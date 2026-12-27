@@ -30,7 +30,7 @@ public sealed class AggregateParentPageTests : IAsyncLifetime
     private IDbModel _model = null!;
     private IDbModel _ceilingModel = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -65,7 +65,7 @@ public sealed class AggregateParentPageTests : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     /// <summary>Runs the aggregate statement the query builds and returns the srcId of each group it returns.</summary>
     private async Task<List<long>> AggregateGroupKeysAsync(IDbModel model, int? limit, int? offset)

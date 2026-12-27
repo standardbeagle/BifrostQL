@@ -398,7 +398,7 @@ The repository also ships `EchoProtocolAdapter` in `tests/BifrostQL.Server.Test/
 
 ## Proving safety: the conformance kit
 
-Every adapter must pass the shared security-conformance suite in `tests/BifrostQL.AdapterConformance` instead of copying its tests. `BifrostQL.AdapterConformance` is not published as a NuGet package (`IsPackable` is `false`); adapter authors outside the BifrostQL repository can reference or copy the `tests/BifrostQL.AdapterConformance` project directly from the BifrostQL repository into their test solution (it uses xUnit, `Xunit.SkippableFact`, FluentAssertions, `Microsoft.AspNetCore.TestHost`, `BifrostQL.Server`, and `BifrostQL.Sqlite`).
+Every adapter must pass the shared security-conformance suite in `tests/BifrostQL.AdapterConformance` instead of copying its tests. `BifrostQL.AdapterConformance` is not published as a NuGet package (`IsPackable` is `false`); adapter authors outside the BifrostQL repository can reference or copy the `tests/BifrostQL.AdapterConformance` project directly from the BifrostQL repository into their test solution (it uses xUnit v3, FluentAssertions, `Microsoft.AspNetCore.TestHost`, `BifrostQL.Server`, and `BifrostQL.Sqlite`).
 
 A passing suite proves the adapter is not a security hole around the GraphQL pipeline: security transformers apply, SQL is parameterized, policy read guards hold (including the filter-as-oracle case), missing identity fails closed, and — for write-capable adapters — mutations run the transformer chain.
 

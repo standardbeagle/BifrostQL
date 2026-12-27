@@ -41,7 +41,7 @@ public sealed class GroupedAggregateProfileGatingTests : IAsyncLifetime
         public TableFilter? GetAdditionalFilter(IDbTable table, QueryTransformContext context) => null;
     }
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -74,7 +74,7 @@ public sealed class GroupedAggregateProfileGatingTests : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     [Fact]
     public async Task AggregatePath_UnderProfileOmittingSecurity_StillExcludesOtherTenant()

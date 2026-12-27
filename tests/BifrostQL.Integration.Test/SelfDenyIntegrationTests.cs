@@ -65,18 +65,18 @@ public sealed class SelfDenyIntegrationTests
 
     private static readonly Caller Ann = new("ann", "ann@example.com");
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_SelfDeny_RefusesOwnRow_AllowsANullSelfRow_AndCanAgrees()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await Host.StartPostgresAsync(PgDdl, Metadata("public"));
         await AssertSelfDeny(host);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_SelfDeny_RefusesOwnRow_AllowsANullSelfRow_AndCanAgrees()
     {
-        Skip.If(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        Assert.SkipWhen(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
         await using var host = await Host.StartSqlServerAsync(SqlDdl, Metadata("dbo"));
         await AssertSelfDeny(host);
     }
@@ -179,18 +179,18 @@ public sealed class SelfDenyIntegrationTests
         """,
     };
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_SelfDeny_RefusesInsertingTheOwnRowWithAProtectedField_OnEveryInsertPath()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await Host.StartPostgresAsync(PgInsertDdl, InsertMetadata("public"));
         await AssertSelfDenyInsert(host);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_SelfDeny_RefusesInsertingTheOwnRowWithAProtectedField_OnEveryInsertPath()
     {
-        Skip.If(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        Assert.SkipWhen(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
         await using var host = await Host.StartSqlServerAsync(SqlInsertDdl, InsertMetadata("dbo"));
         await AssertSelfDenyInsert(host);
     }

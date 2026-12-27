@@ -23,7 +23,7 @@ public sealed class PostgresPivotLabelCultureTests : IAsyncLifetime
     private PostgresGraphQlHost? _host;
     private CultureInfo _serverCulture = CultureInfo.InvariantCulture;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
@@ -43,27 +43,27 @@ public sealed class PostgresPivotLabelCultureTests : IAsyncLifetime
             }));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("en-US")]
     [InlineData("de-DE")]
     public async Task A_date_pivot_column_labels_each_day_as_yyyy_MM_dd(string culture)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var cells = await CellsAsync(culture, "trade_day");
         cells.Should().Equal(new Dictionary<string, int> { ["2026-03-03"] = 10, ["2026-03-04"] = 20 });
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("en-US")]
     [InlineData("de-DE")]
     public async Task A_timestamp_pivot_column_labels_each_instant_in_iso_8601(string culture)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var cells = await CellsAsync(culture, "traded_at");
         cells.Should().Equal(new Dictionary<string, int>
         {
@@ -72,12 +72,12 @@ public sealed class PostgresPivotLabelCultureTests : IAsyncLifetime
         });
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("en-US")]
     [InlineData("de-DE")]
     public async Task A_numeric_pivot_column_labels_use_the_invariant_separator(string culture)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var cells = await CellsAsync(culture, "price");
         cells.Should().Equal(new Dictionary<string, int> { ["1.50"] = 10, ["12.25"] = 20 });
     }

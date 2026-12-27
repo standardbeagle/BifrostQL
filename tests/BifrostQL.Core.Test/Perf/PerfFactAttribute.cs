@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Xunit;
 
 namespace BifrostQL.Core.Test.Perf;
@@ -9,7 +10,8 @@ namespace BifrostQL.Core.Test.Perf;
 /// </summary>
 public sealed class PerfFactAttribute : FactAttribute
 {
-    public PerfFactAttribute()
+    public PerfFactAttribute([CallerFilePath] string? sourceFilePath = null, [CallerLineNumber] int sourceLineNumber = -1)
+        : base(sourceFilePath, sourceLineNumber)
     {
         if (Environment.GetEnvironmentVariable("BIFROST_PERF") != "1")
             Skip = "Measurement only: set BIFROST_PERF=1 to run.";

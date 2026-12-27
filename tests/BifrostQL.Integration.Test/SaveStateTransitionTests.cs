@@ -35,20 +35,20 @@ public sealed class SaveStateTransitionTests : IAsyncLifetime
 
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is not null)
             _host = await PostgresGraphQlHost.StartAsync("save_state", Ddl, Metadata);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
     private async Task<JsonDocument> AsAnnAsync(string mutation, string role = "member")
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var (_, body) = await _host!.SendAsync(mutation, ("X-Test-User", "ann"), ("X-Test-Tenant", "acct-a"), ("X-Test-Role", role));
         return body;
     }
@@ -59,7 +59,7 @@ public sealed class SaveStateTransitionTests : IAsyncLifetime
     private async Task<IEnumerable<string?>> AuditedAsync()
         => (await _host!.RowsAsync("SELECT action, entity_id FROM audit_log ORDER BY audit_id")).Select(r => $"{r["action"]} {r["entity_id"]}");
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("""mutation { folders(save: { id: 1, name: "B", tickets: [{ id: 1, status: "closed" }] }) }""")]
     [InlineData("""mutation { tickets(save: { id: 1, status: "closed" }) }""")]
     [InlineData("""mutation { tickets(sync: { id: 1, account_id: "acct-a", folder_id: 1, title: "one", status: "closed" }) }""")]
@@ -71,7 +71,7 @@ public sealed class SaveStateTransitionTests : IAsyncLifetime
         (await AuditedAsync()).Should().Equal("""public.tickets.open->closed {"id":1}""");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(1, "archived", "an undeclared transition")]
     [InlineData(2, "archived", "a transition whose grant the caller lacks")]
     [InlineData(3, "closed", "another tenant's row")]
@@ -87,7 +87,7 @@ public sealed class SaveStateTransitionTests : IAsyncLifetime
         (await AuditedAsync()).Should().BeEmpty();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task TheGrant_AdmitsItsHolder()
     {
         PostgresGraphQlHost.AssertNoErrors(await AsAnnAsync("""mutation { tickets(save: { id: 2, status: "archived" }) }""", "keeper"));

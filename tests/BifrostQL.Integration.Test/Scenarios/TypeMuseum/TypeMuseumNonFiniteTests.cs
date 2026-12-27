@@ -16,11 +16,11 @@ public abstract partial class TypeMuseumTests<TEngine>
 {
     private static readonly IReadOnlyList<(string Name, Kind Kind)> NonFiniteColumns = [("id", Kind.Int), ("v", Kind.Double), ("label", Kind.Text)];
 
-    [SkippableFact]
+    [Fact]
     public async Task NonFiniteFloats_ReadThroughEveryJsonDoor()
     {
         SkipUnlessReady();
-        Skip.If(Engine.NonFiniteRows.Count == 0, $"{Engine.Name} stores no IEEE specials");
+        Assert.SkipWhen(Engine.NonFiniteRows.Count == 0, $"{Engine.Name} stores no IEEE specials");
         SkipIfBroken("nonfinite");
         var rows = Engine.NonFiniteRows;
         var problems = new List<string>();
@@ -69,11 +69,11 @@ public abstract partial class TypeMuseumTests<TEngine>
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task NonFiniteFloats_WriteThroughGraphQlAsTheirStrings()
     {
         SkipUnlessReady();
-        Skip.If(Engine.NonFiniteRows.Count == 0, $"{Engine.Name} stores no IEEE specials");
+        Assert.SkipWhen(Engine.NonFiniteRows.Count == 0, $"{Engine.Name} stores no IEEE specials");
         SkipIfBroken("nonfinite");
         var specials = Engine.NonFiniteRows.Where(r => r.V is { } d && !double.IsFinite(d)).ToList();
         var problems = new List<string>();

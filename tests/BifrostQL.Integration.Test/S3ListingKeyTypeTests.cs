@@ -77,10 +77,10 @@ public abstract class S3ListingKeyTypeTestBase
 
     private static readonly Dictionary<string, object?> Caller = new() { ["user_id"] = "lister" };
 
-    [SkippableFact]
+    [Fact]
     public async Task Every_key_type_lists_in_the_order_and_text_of_the_csharp_key()
     {
-        Skip.IfNot(Available, "test database connection string not set");
+        Assert.SkipUnless(Available, "test database connection string not set");
         await RunAsync(Cases);
     }
 
@@ -91,11 +91,11 @@ public abstract class S3ListingKeyTypeTestBase
     /// (<see cref="InMemoryRandomFloatTypes"/>), so the value the driver reads back must be the
     /// stored one, bit for bit.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData(20260719)]
     public async Task Random_floats_list_in_the_text_dotnet_formats(int seed)
     {
-        Skip.IfNot(Available, "test database connection string not set");
+        Assert.SkipUnless(Available, "test database connection string not set");
         var sortsInSql = FloatTypes != (null, null);
         var (doubleType, singleType) = sortsInSql ? FloatTypes : InMemoryRandomFloatTypes;
         (doubleType ?? singleType).Should().NotBeNull("every engine stores float keys");
@@ -131,10 +131,10 @@ public abstract class S3ListingKeyTypeTestBase
     /// rows, where a C#-side skip would spend its whole seek budget
     /// (<c>S3Listing.MaxSeeksPerPage</c> × 2 rows) and hand back an empty truncated page.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task A_long_run_of_rows_without_a_file_costs_no_seek()
     {
-        Skip.IfNot(Available, "test database connection string not set");
+        Assert.SkipUnless(Available, "test database connection string not set");
         var keyCase = new KeyTypeCase("nulls", Cases[0].Type, new[] { "99" });
         await using var db = CreateDatabase();
         await db.InitializeAsync();
@@ -160,11 +160,11 @@ public abstract class S3ListingKeyTypeTestBase
     /// <c>InvalidArgument</c> (never a truncated listing). The NULL-file row does not count,
     /// because the read filters it in SQL.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task An_in_memory_bucket_past_MaxInMemoryListKeys_is_refused()
     {
-        Skip.IfNot(Available, "test database connection string not set");
-        Skip.If(InMemoryFloatType == null, "this engine renders every float key in SQL");
+        Assert.SkipUnless(Available, "test database connection string not set");
+        Assert.SkipWhen(InMemoryFloatType == null, "this engine renders every float key in SQL");
         var keyCase = new KeyTypeCase("capped", InMemoryFloatType!,
             new[] { "0.5", "1.5", "2.5", "3.5" }.Select(v => FloatLiteral(v, single: false)).ToList(), SortsInSql: false);
         await using var db = CreateDatabase();

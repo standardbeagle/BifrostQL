@@ -142,13 +142,13 @@ namespace BifrostQL.Server.Test.Grpc
         // readable columns. Selecting the whole table made one denied column refuse every read.
         protected override DeniedColumnSelectionExpectation DeniedColumnSelection => DeniedColumnSelectionExpectation.Omit;
 
-        public override async Task InitializeAsync()
+        public override async ValueTask InitializeAsync()
         {
             await base.InitializeAsync();
             await BuildGrpcFrontDoorAsync();
         }
 
-        public override async Task DisposeAsync()
+        public override async ValueTask DisposeAsync()
         {
             _channel?.Dispose();
             if (_grpcHost is not null)

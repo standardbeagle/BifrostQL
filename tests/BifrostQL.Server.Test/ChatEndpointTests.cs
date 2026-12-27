@@ -24,9 +24,9 @@ namespace BifrostQL.Server.Test
     {
         private readonly ChatEndpointHost _h = new();
 
-        public Task InitializeAsync() => _h.InitializeAsync();
+        public ValueTask InitializeAsync() => new(_h.InitializeAsync());
 
-        public async Task DisposeAsync() => await _h.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _h.DisposeAsync();
 
         // ---- happy path ------------------------------------------------------
 

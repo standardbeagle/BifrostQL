@@ -21,7 +21,7 @@ namespace BifrostQL.Server.Test.Grpc
         private GrpcWireTestClient _client = null!;
         private ReloadBeforeReadExecutor _reads = null!;
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
         {
             _harness = await GrpcRealDbHarness.StartAsync(
                 nameof(GrpcStraddledReloadTests), Array.Empty<string>(), new[]
@@ -35,7 +35,7 @@ namespace BifrostQL.Server.Test.Grpc
             _reads = _harness.Services.GetRequiredService<ReloadBeforeReadExecutor>();
         }
 
-        public async Task DisposeAsync() => await _harness.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _harness.DisposeAsync();
 
         private static Metadata User() => GrpcRealDbHarness.Identity("u1", roles: "member");
 

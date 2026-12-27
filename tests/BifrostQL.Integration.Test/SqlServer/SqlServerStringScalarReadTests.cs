@@ -18,7 +18,7 @@ public sealed class SqlServerStringScalarReadTests : FullIntegrationTestBase, IA
 {
     private TestDatabase? _db;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!TestDatabases.IsConfigured(TestEngine.SqlServer))
             return;
@@ -34,17 +34,17 @@ public sealed class SqlServerStringScalarReadTests : FullIntegrationTestBase, IA
             """));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await base.CleanupAsync();
         if (_db is not null)
             await _db.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task DateAndUniqueIdentifier_ReadAsTheirCanonicalText()
     {
-        Skip.If(_db is null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipWhen(_db is null, "BIFROST_TEST_SQLSERVER not set");
 
         var result = await ExecuteQueryAsync("{ exhibits(sort: [id_asc]) { data { id opened tag name } } }");
         var json = JsonDocument.Parse(new GraphQLSerializer().Serialize(result)).RootElement;
@@ -59,10 +59,10 @@ public sealed class SqlServerStringScalarReadTests : FullIntegrationTestBase, IA
         rows.Select(r => r.GetProperty("name").GetString()).Should().Equal("min", "leap", "none");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task DateAndUniqueIdentifierGroupKeys_AnswerTheTextARowReadGives()
     {
-        Skip.If(_db is null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipWhen(_db is null, "BIFROST_TEST_SQLSERVER not set");
 
         // A group row answered a uniqueidentifier key as null with "Error trying to resolve field
         // 'tag'." while its sums were answered: the key reached the String scalar as a Guid.

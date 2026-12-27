@@ -18,7 +18,7 @@ public sealed class SqliteTypeMapperIntegrationTests : IAsyncLifetime
     private readonly SqliteSchemaReader _reader = new();
     private readonly SqliteTypeMapper _mapper = SqliteTypeMapper.Instance;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _connection = new SqliteConnection("Data Source=:memory:");
         await _connection.OpenAsync();
@@ -54,7 +54,7 @@ public sealed class SqliteTypeMapperIntegrationTests : IAsyncLifetime
         _schema = await _reader.ReadSchemaAsync(_connection);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _connection.DisposeAsync();
     }

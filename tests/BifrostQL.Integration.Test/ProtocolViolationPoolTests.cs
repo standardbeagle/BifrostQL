@@ -19,14 +19,14 @@ public sealed class ProtocolViolationPoolTests
 {
     private const int PooledConnections = 4;
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("""notes(insert: { id: 9, title: "new" })""")]
     [InlineData("""notes(upsert: { id: 9, title: "new" })""")]
     [InlineData("""notes(save: { id: 9, _op: insert, title: "new" })""")]
     [InlineData("""notes_batch(actions: [{ insert: { id: 9, title: "new" } }, { insert: { id: 10, title: "b" } }, { insert: { id: 11, title: "c" } }])""")]
     public async Task The_first_write_succeeds_when_every_pooled_connection_was_ended(string mutation)
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         var master = new NpgsqlConnectionStringBuilder(PostgresGraphQlHost.Master);
         await using var proxy = new EndingProxy(master.Host!, master.Port);
         var server = "";

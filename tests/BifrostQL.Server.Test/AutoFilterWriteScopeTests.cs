@@ -32,9 +32,9 @@ namespace BifrostQL.Server.Test
 
         private ODataRealDbHarness _db = null!;
 
-        public async Task InitializeAsync() => _db = await ODataRealDbHarness.StartAsync("autofilter-writes", Rules, Seed);
+        public async ValueTask InitializeAsync() => _db = await ODataRealDbHarness.StartAsync("autofilter-writes", Rules, Seed);
 
-        public async Task DisposeAsync() => await _db.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _db.DisposeAsync();
 
         /// <summary>A member of clubs 1 and 2.</summary>
         private static Dictionary<string, object?> Member(params string[] roles) => new()

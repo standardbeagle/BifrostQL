@@ -12,7 +12,7 @@ public class SqliteEnumColumnTests : EnumColumnIntegrationTestBase, IAsyncLifeti
     private string? _connectionString;
     private SqliteConnection? _keepAliveConnection;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _connectionString = $"Data Source=bifrost_enum_full_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
         _keepAliveConnection = new SqliteConnection(_connectionString);
@@ -22,7 +22,7 @@ public class SqliteEnumColumnTests : EnumColumnIntegrationTestBase, IAsyncLifeti
         await base.InitializeAsync(factory, CreateSchemaAsync, SeedDataAsync, EnumMetadataRules);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await base.CleanupAsync();
         if (_keepAliveConnection != null)

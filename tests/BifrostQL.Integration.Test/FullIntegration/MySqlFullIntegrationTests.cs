@@ -19,11 +19,11 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
 {
     private TestDatabase? _db;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!TestDatabases.IsConfigured(TestEngine.MySql))
         {
-            Skip.If(true, "BIFROST_TEST_MYSQL environment variable not set");
+            Assert.SkipWhen(true, "BIFROST_TEST_MYSQL environment variable not set");
             return;
         }
 
@@ -32,7 +32,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         await base.InitializeAsync(factory, CreateSchemaAsync, SeedDataAsync);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await base.CleanupAsync();
         if (_db is not null)
@@ -155,7 +155,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
     // Schema Reading (information_schema)
     // =============================================================
 
-    [SkippableFact]
+    [Fact]
     public void Schema_ShouldLoadAllTables()
     {
         Model.Should().NotBeNull();
@@ -167,7 +167,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         tableNames.Should().Contain("orderitems");
     }
 
-    [SkippableFact]
+    [Fact]
     public void Schema_ShouldDetectColumns()
     {
         var productsTable = Model.Tables.First(t => t.DbName == "products");
@@ -180,7 +180,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         columnNames.Should().Contain("isactive");
     }
 
-    [SkippableFact]
+    [Fact]
     public void Schema_ShouldDetectPrimaryKeys()
     {
         var productsTable = Model.Tables.First(t => t.DbName == "products");
@@ -188,7 +188,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         pkCol.IsPrimaryKey.Should().BeTrue();
     }
 
-    [SkippableFact]
+    [Fact]
     public void Schema_AutoIncrementColumns_ShouldBeDetectedAsIdentity()
     {
         var productsTable = Model.Tables.First(t => t.DbName == "products");
@@ -199,7 +199,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         ordersTable.Columns.First(c => c.ColumnName == "orderid").IsIdentity.Should().BeTrue();
     }
 
-    [SkippableFact]
+    [Fact]
     public void Schema_ShouldDetectForeignKeyLinks()
     {
         var productsTable = Model.Tables.First(t => t.DbName == "products");
@@ -212,7 +212,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         orderitemsTable.SingleLinks.Should().NotBeEmpty("orderitems has FK to orders and products");
     }
 
-    [SkippableFact]
+    [Fact]
     public void Schema_ShouldDetectNullableColumns()
     {
         var customersTable = Model.Tables.First(t => t.DbName == "customers");
@@ -220,7 +220,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         customersTable.Columns.First(c => c.ColumnName == "name").IsNullable.Should().BeFalse();
     }
 
-    [SkippableFact]
+    [Fact]
     public void Schema_TypeMapper_ShouldMapMySqlTypesCorrectly()
     {
         Model.TypeMapper.Should().BeOfType<MySqlTypeMapper>();
@@ -233,7 +233,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
     // Queries - Basic SELECT (backtick escaping)
     // =============================================================
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_AllProducts_ShouldReturnAllRows()
     {
         var query = "query { products { data { productid name price } } }";
@@ -241,7 +241,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         products.Should().HaveCount(5);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_FilterByEquality_ShouldReturnMatchingRows()
     {
         var query = @"query { products(filter: { name: { _eq: ""Laptop"" } }) { data { productid name price } } }";
@@ -250,7 +250,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         Str(products[0]["name"]).Should().Be("Laptop");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_FilterByIntEquality_ShouldWork()
     {
         var query = "query { products(filter: { productid: { _eq: 1 } }) { data { productid name } } }";
@@ -260,7 +260,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         Str(products[0]["name"]).Should().Be("Laptop");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_FilterByLessThan_ShouldReturnCheapProducts()
     {
         var query = "query { products(filter: { price: { _lt: 50 } }) { data { name price } } }";
@@ -269,7 +269,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         products.All(p => Dec(p["price"]) < 50m).Should().BeTrue();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_FilterByGreaterThan_ShouldReturnExpensiveProducts()
     {
         var query = "query { products(filter: { price: { _gt: 100 } }) { data { name price } } }";
@@ -278,7 +278,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         Str(products[0]["name"]).Should().Be("Laptop");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_FilterByIn_ShouldReturnMatchingStatuses()
     {
         var query = @"query { orders(filter: { status: { _in: [""Delivered"", ""Shipped""] } }) { data { orderid status } } }";
@@ -291,7 +291,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         }).Should().BeTrue();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_FilterByNullCity_ShouldReturnNullRows()
     {
         var query = "query { customers(filter: { city: { _eq: null } }) { data { name city } } }";
@@ -300,7 +300,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         Str(customers[0]["name"]).Should().Be("Bob Wilson");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_FilterByBoolean_ShouldWork()
     {
         var query = "query { products(filter: { isactive: { _eq: true } }) { data { name isactive } } }";
@@ -313,7 +313,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
     // LIKE Patterns with CONCAT()
     // =============================================================
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_FilterByContains_LikeWithConcat()
     {
         var query = @"query { products(filter: { name: { _contains: ""top"" } }) { data { name } } }";
@@ -322,7 +322,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         Str(products[0]["name"]).Should().Be("Laptop");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_FilterByStartsWith_LikeWithConcat()
     {
         var query = @"query { products(filter: { name: { _starts_with: ""De"" } }) { data { name } } }";
@@ -331,7 +331,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         Str(products[0]["name"]).Should().Be("Design Patterns");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_FilterByEndsWith_LikeWithConcat()
     {
         var query = @"query { products(filter: { name: { _ends_with: ""Code"" } }) { data { name } } }";
@@ -344,7 +344,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
     // Pagination - LIMIT/OFFSET
     // =============================================================
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_WithLimit_ShouldReturnLimitedRows()
     {
         var query = "query { products(sort: [productid_asc], limit: 2) { data { productid name } } }";
@@ -352,7 +352,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         products.Should().HaveCount(2);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_WithOffset_ShouldSkipRows()
     {
         var query = "query { products(sort: [productid_asc], offset: 2, limit: 2) { data { productid name } } }";
@@ -361,7 +361,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         Str(products[0]["name"]).Should().Be("Clean Code");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_PageThrough_ShouldCoverAllRows()
     {
         var page1 = ExtractPagedData(await ExecuteQueryAsync(
@@ -377,7 +377,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         allIds.Distinct().Should().HaveCount(5);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_OffsetBeyondData_ShouldReturnEmpty()
     {
         var query = "query { products(sort: [productid_asc], offset: 100, limit: 10) { data { productid } } }";
@@ -389,7 +389,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
     // Sorting
     // =============================================================
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_SortByPriceAsc_ShouldReturnSorted()
     {
         var query = "query { products(sort: [price_asc]) { data { name price } } }";
@@ -398,7 +398,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         prices.Should().BeInAscendingOrder();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_SortByNameDesc_ShouldReturnSorted()
     {
         var query = "query { products(sort: [name_desc]) { data { name } } }";
@@ -411,7 +411,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
     // Joins Across Tables
     // =============================================================
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_ProductWithCategory_ManyToOne()
     {
         var query = "query { products(filter: { productid: { _eq: 1 } }) { data { name categories { name description } } } }";
@@ -424,7 +424,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         Str(category["description"]).Should().Be("Electronic devices");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_CategoryWithProducts_OneToMany()
     {
         var query = "query { categories(filter: { categoryid: { _eq: 1 } }) { data { name products { data { name price } } } } }";
@@ -437,7 +437,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         products.Should().HaveCount(2);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_OrderWithNestedJoins_ThreeLevels()
     {
         var query = @"query {
@@ -468,7 +468,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         items.Should().HaveCount(2);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_CustomerWithOrders_ShouldReturnMultipleOrders()
     {
         var query = "query { customers(filter: { customerid: { _eq: 1 } }) { data { name orders { data { status totalamount } } } } }";
@@ -485,7 +485,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
     // Mutations - INSERT
     // =============================================================
 
-    [SkippableFact]
+    [Fact]
     public async Task Mutation_InsertProduct_ShouldCreateRecord()
     {
         var mutation = @"mutation { products(insert: { categoryid: 1, name: ""Keyboard"", price: 79.99, stock: 25, isactive: true }) }";
@@ -499,7 +499,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         Dec(products[0]["price"]).Should().Be(79.99m);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Mutation_InsertProduct_AutoIncrement_ShouldAutoIncrement()
     {
         var mutation1 = @"mutation { products(insert: { categoryid: 2, name: ""Book A"", price: 19.99, stock: 10, isactive: true }) }";
@@ -524,7 +524,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
     // Mutations - UPDATE
     // =============================================================
 
-    [SkippableFact]
+    [Fact]
     public async Task Mutation_UpdateProduct_ShouldModifyRecord()
     {
         var mutation = @"mutation { products(update: { productid: 1, categoryid: 1, name: ""Laptop"", price: 899.99, stock: 15, isactive: true }) }";
@@ -542,7 +542,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
     // Mutations - DELETE
     // =============================================================
 
-    [SkippableFact]
+    [Fact]
     public async Task Mutation_DeleteProduct_ShouldRemoveRecord()
     {
         var mutation = "mutation { products(delete: { productid: 5 }) }";
@@ -558,7 +558,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
     // Combined: Filter + Sort + Paginate
     // =============================================================
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_FilterSortPaginate_Combined()
     {
         var query = @"query { products(
@@ -573,7 +573,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         Str(products[0]["name"]).Should().Be("Laptop");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_FilterSortPaginate_SecondPage()
     {
         var query = @"query { products(
@@ -592,7 +592,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
     // Mouse 29.99), Books(2) 2 (Clean Code 49.99, Design Patterns 44.99),
     // Sports(3) 1 (Basketball 24.99).
 
-    [SkippableFact]
+    [Fact]
     public async Task Aggregate_NestedJoinCount_ShouldReturnTotal()
     {
         var query = @"
@@ -612,7 +612,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         Int(byId[3]["_agg"]).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Aggregate_NestedJoinSum_ShouldReturnTotalPrice()
     {
         var query = @"
@@ -632,7 +632,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         Dec(byId[3]["_agg"]).Should().BeApproximately(24.99m, 0.01m);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Aggregate_NestedJoinAvg_ShouldReturnMeanPrice()
     {
         var query = @"
@@ -652,7 +652,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         Dec(byId[3]["_agg"]).Should().BeApproximately(24.99m, 0.01m);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Aggregate_NestedJoinMin_ShouldReturnMinPrice()
     {
         var query = @"
@@ -672,7 +672,7 @@ public class MySqlFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetime
         Dec(byId[3]["_agg"]).Should().BeApproximately(24.99m, 0.01m);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Aggregate_NestedJoinMax_ShouldReturnMaxPrice()
     {
         var query = @"

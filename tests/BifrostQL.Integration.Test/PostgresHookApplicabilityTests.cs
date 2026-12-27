@@ -26,7 +26,7 @@ public sealed class PostgresHookApplicabilityTests : IAsyncLifetime
     private readonly ConcurrentQueue<string> _calls = new();
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync("hook_applies", Ddl, Array.Empty<string>(), services =>
@@ -36,15 +36,15 @@ public sealed class PostgresHookApplicabilityTests : IAsyncLifetime
         });
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task BeforeCommitHook_IsNotCalled_ForATableItsAppliesToRefuses()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await _host!.PostAsync("""mutation { other(insert: { name: "a" }) }"""));
         PostgresGraphQlHost.AssertNoErrors(await _host.PostAsync("""mutation { other(update: { id: 1, name: "b" }) }"""));
@@ -54,10 +54,10 @@ public sealed class PostgresHookApplicabilityTests : IAsyncLifetime
             .Should().Equal(new[] { "before:hooked" }, "only the table AppliesTo accepts reaches the hook");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task InTransactionHook_IsNotCalled_ForATableItsAppliesToRefuses()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await _host!.PostAsync("""mutation { other(insert: { name: "a" }) }"""));
         PostgresGraphQlHost.AssertNoErrors(await _host.PostAsync("""mutation { other(update: { id: 1, name: "b" }) }"""));

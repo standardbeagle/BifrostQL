@@ -80,21 +80,21 @@ public sealed class PostgresUuidJoinTests : IAsyncLifetime
 
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync("uuid_join", Ddl, Metadata);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ToOneLinks_OverUuidKeys_ResolveTheirParents()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var data = await DataAsync("{ time_entries(sort: [note_asc]) { data { note projects { name } tasks { name } } } }");
 
@@ -106,10 +106,10 @@ public sealed class PostgresUuidJoinTests : IAsyncLifetime
             """{"note":"e4","projects":{"name":"beta"},"tasks":null}]}}""");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ToManyLinks_OverUuidKeys_CollectTheirChildren()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var data = await DataAsync("{ projects(sort: [name_asc]) { data { name time_entries(sort: [note_asc]) { total data { note } } } } }");
 
@@ -119,10 +119,10 @@ public sealed class PostgresUuidJoinTests : IAsyncLifetime
             """{"name":"beta","time_entries":{"total":2,"data":[{"note":"e3"},{"note":"e4"}]}}]}}""");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ManyToManyLinks_OverUuidKeys_CollectThroughTheJunction()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var data = await DataAsync("{ time_entries(sort: [note_asc]) { data { note tags(sort: [label_asc]) { data { label } } } } }");
 
@@ -134,10 +134,10 @@ public sealed class PostgresUuidJoinTests : IAsyncLifetime
             """{"note":"e4","tags":{"data":[]}}]}}""");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task LinksNestedTwoDeep_OverUuidKeys_ResolveAtEveryLevel()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var data = await DataAsync(
             "{ projects(sort: [name_asc]) { data { name tasks(sort: [name_asc]) { data { name projects { name } time_entries { data { note } } } } } } }");
@@ -151,10 +151,10 @@ public sealed class PostgresUuidJoinTests : IAsyncLifetime
             """{"name":"review","projects":{"name":"beta"},"time_entries":{"data":[{"note":"e3"}]}}]}}]}}""");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task CompositeKeyLinks_WithAUuidColumn_ResolveBothWays()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var toOne = await DataAsync("{ milestones(sort: [title_asc]) { data { title phases { name } } } }");
         var toMany = await DataAsync("{ phases(sort: [name_asc]) { data { name milestones { data { title } } } } }");
@@ -170,10 +170,10 @@ public sealed class PostgresUuidJoinTests : IAsyncLifetime
             """{"name":"beta-one","milestones":{"data":[{"title":"m-beta-one"}]}}]}}""");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task RowAggregates_OverUuidKeys_CorrelateToTheirRows()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var data = await DataAsync(
             "{ projects(sort: [name_asc]) { data { name _agg(value: { time_entries: { column: hours } } operation: Sum) } } }");
@@ -182,10 +182,10 @@ public sealed class PostgresUuidJoinTests : IAsyncLifetime
             """{"projects":{"data":[{"name":"alpha","_agg":5},{"name":"beta","_agg":12}]}}""");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Links_OverDateKeys_ResolveBothWays()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var toOne = await DataAsync("{ time_entries(sort: [note_asc]) { data { note workdays { label } } } }");
         var toMany = await DataAsync("{ workdays(sort: [day_asc]) { data { label time_entries(sort: [note_asc]) { data { note } } } } }");

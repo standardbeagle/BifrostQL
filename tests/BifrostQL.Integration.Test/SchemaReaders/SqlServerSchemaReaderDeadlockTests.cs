@@ -14,10 +14,10 @@ namespace BifrostQL.Integration.Test.SchemaReaders;
 /// </summary>
 public sealed class SqlServerSchemaReaderDeadlockTests
 {
-    [SkippableFact]
+    [Fact]
     public async Task A_schema_read_chosen_as_deadlock_victim_is_run_again_and_returns_the_schema()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
 
         await using var db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "reader deadlock");
         await using (var setup = new SqlConnection(db.ConnectionString))
@@ -59,10 +59,10 @@ public sealed class SqlServerSchemaReaderDeadlockTests
         ((int)(await check.ExecuteScalarAsync())!).Should().Be(1, "the retried read ran after the other session committed");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_grants_probe_chosen_as_deadlock_victim_is_run_again_and_returns_the_grants()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
 
         await using var db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "grants deadlock");
         await using (var setup = new SqlConnection(db.ConnectionString))

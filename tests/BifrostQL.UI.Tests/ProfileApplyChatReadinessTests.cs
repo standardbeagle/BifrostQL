@@ -8,7 +8,6 @@ using BifrostQL.UI.NativeBridge;
 using BifrostQL.UI.Web;
 using FluentAssertions;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace BifrostQL.UI.Tests;
 
@@ -45,10 +44,10 @@ public sealed class ProfileApplyChatReadinessTests(ITestOutputHelper output)
         public void Register(string kind, Func<JsonElement, CancellationToken, Task<object?>> handler) => kinds[kind] = handler;
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Adding_chat_rules_to_an_applied_profile_makes_the_assistant_ready()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
         await using var db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "a25 chat profile");
         foreach (var batch in Batches(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "hunt-larkspur.ms.sql"))))
             await db.ExecuteAsync(batch);

@@ -26,7 +26,7 @@ public sealed class VaultConnectTunnelTests : IAsyncLifetime
 
     private static readonly VaultSshConfig Bastion = new("bastion.invalid", 22, "deploy", null);
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         Directory.CreateDirectory(_dir);
         _state.VaultPath = Path.Combine(_dir, "vault.enc");
@@ -49,7 +49,7 @@ public sealed class VaultConnectTunnelTests : IAsyncLifetime
         _client = new HttpClient { BaseAddress = new Uri(_app.Urls.Single()) };
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         _client.Dispose();
         if (_app is not null)

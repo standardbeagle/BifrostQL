@@ -42,24 +42,24 @@ public sealed class PostgresOperationIdOperationTests : IAsyncLifetime
 
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
             "operation_id_operation", Ddl, Metadata, bifrost: options => options.AddOperation<StartTimer>());
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
     private const string Start = """mutation { startTimer(label: "focus") { id label } }""";
 
-    [SkippableFact]
+    [Fact]
     public async Task RepeatedKey_AnswersTheFirstResult_AndRunsTheOperationOnce()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var (_, first) = await SendAsync(Start, "op-start");
         var (_, retry) = await SendAsync(Start, "op-start");
@@ -75,10 +75,10 @@ public sealed class PostgresOperationIdOperationTests : IAsyncLifetime
         record["action"].Should().Be("operation");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ConcurrentRepeats_RunOnce_AndAllAnswerTheFirstResult()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var replies = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => SendAsync(Start, "op-raced")));
 
@@ -91,10 +91,10 @@ public sealed class PostgresOperationIdOperationTests : IAsyncLifetime
         (await _host!.CountAsync("SELECT count(*) FROM timers")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SameKey_OtherArguments_IsRefusedAsReused()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors((await SendAsync(Start, "op-args")).Body);
         var (_, other) = await SendAsync("""mutation { startTimer(label: "other") { id label } }""", "op-args");
@@ -104,10 +104,10 @@ public sealed class PostgresOperationIdOperationTests : IAsyncLifetime
         (await _host!.CountAsync("SELECT count(*) FROM timers")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task FailedOperation_RecordsNoKey_SoTheRetryRuns()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var (_, failed) = await SendAsync("""mutation { startTimer(label: "refused") { id } }""", "op-fail");
         PostgresGraphQlHost.FirstError(failed);
@@ -119,10 +119,10 @@ public sealed class PostgresOperationIdOperationTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM timers WHERE label = 'fixed'")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task RequiredMode_OperationWithoutAKey_IsRefused_BeforeItRuns()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var (_, reply) = await SendAsync(Start, key: null);
 

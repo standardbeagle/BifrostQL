@@ -18,11 +18,11 @@ public sealed class MySqlTypeRoundtripTests : FullIntegrationTestBase, IAsyncLif
 {
     private TestDatabase? _db;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!TestDatabases.IsConfigured(TestEngine.MySql))
         {
-            Skip.If(true, "BIFROST_TEST_MYSQL environment variable not set");
+            Assert.SkipWhen(true, "BIFROST_TEST_MYSQL environment variable not set");
             return;
         }
 
@@ -30,7 +30,7 @@ public sealed class MySqlTypeRoundtripTests : FullIntegrationTestBase, IAsyncLif
         await base.InitializeAsync(new MySqlDbConnFactory(_db.ConnectionString), CreateSchemaAsync, SeedDataAsync);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await base.CleanupAsync();
         if (_db is not null)
@@ -80,7 +80,7 @@ INSERT INTO int_kinds (id, ti, tu, flag, yes_no, b1, b8, su, iu) VALUES
     /// back as numbers (they were refused INVALID_OPERATION when every TINYINT was Boolean), the
     /// BIT(1) value reads as a boolean, and a BIT(8) as its integer value.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task Read_TinyIntIsAnInteger_AndOnlyWidthOneIsABoolean()
     {
         var result = await ExecuteQueryAsync("query { int_kinds(filter: { id: { _eq: 1 } }) { data { ti tu flag yes_no b1 b8 } } }");
@@ -95,7 +95,7 @@ INSERT INTO int_kinds (id, ti, tu, flag, yes_no, b1, b8, su, iu) VALUES
     }
 
     /// <summary>The write half: values outside 0/1 are accepted and stored exactly.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task Write_TinyIntOutsideZeroOne_IsStoredExactly()
     {
         var write = await ExecuteQueryAsync(
@@ -110,7 +110,7 @@ INSERT INTO int_kinds (id, ti, tu, flag, yes_no, b1, b8, su, iu) VALUES
     }
 
     /// <summary>Filters take the column's integer values, not booleans.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task Filter_TinyIntOutsideZeroOne_FindsItsRow()
     {
         var signed = ExtractRows(await ExecuteQueryAsync("query { int_kinds(filter: { ti: { _eq: -128 } }) { data { id } } }"), "int_kinds");
@@ -127,7 +127,7 @@ INSERT INTO int_kinds (id, ti, tu, flag, yes_no, b1, b8, su, iu) VALUES
     /// SMALLINT UNSIGNED and INT UNSIGNED take the next wider integer type: 65535 and 4294967295
     /// read back (they failed OVERFLOW as Short/Int), and are accepted on write and in filters.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task Unsigned_SmallIntAndInt_ReadWriteAndFilterTheirFullRange()
     {
         var row = ExtractSingleRow(await ExecuteQueryAsync("query { int_kinds(filter: { id: { _eq: 1 } }) { data { su iu } } }"), "int_kinds");
@@ -155,7 +155,7 @@ INSERT INTO int_kinds (id, ti, tu, flag, yes_no, b1, b8, su, iu) VALUES
     /// 18 significant digits, and as a double it is 100000000000000, which MySQL compares with the
     /// DECIMAL(18,4) key exactly and so matched nothing. Its neighbour must still match nothing.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task Filter_DecimalKeyWithFourteenIntegerDigits_FindsExactlyItsRow()
     {
         var hit = ExtractRows(await ExecuteQueryAsync("query { dec_keys(filter: { k: { _eq: 99999999999999.9999 } }) { data { label } } }"), "dec_keys");
@@ -172,7 +172,7 @@ INSERT INTO int_kinds (id, ti, tu, flag, yes_no, b1, b8, su, iu) VALUES
     /// A FLOAT reads back as the single it stores, not the six significant digits MySQL prints a
     /// FLOAT with in its text protocol (1.17549435E-38 came back as 1.17549E-38).
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task Read_Float_KeepsEverySignificantDigitOfTheSingle()
     {
         var rows = ExtractRows(await ExecuteQueryAsync("query { floats(sort: [id_asc]) { data { id f d } } }"), "floats");
@@ -185,7 +185,7 @@ INSERT INTO int_kinds (id, ti, tu, flag, yes_no, b1, b8, su, iu) VALUES
     /// writes a -0.0 parameter as the text <c>-0</c>, which MySQL reads as the integer 0 (see the
     /// driver-only fact below), so the MySQL binder sends it as <c>-0e0</c>.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task Write_NegativeZero_IsStoredAsNegativeZero()
     {
         var write = await ExecuteQueryAsync("mutation { floats(insert: { id: 3, f: -0.0, d: -0.0 }) }");
@@ -199,7 +199,7 @@ INSERT INTO int_kinds (id, ti, tu, flag, yes_no, b1, b8, su, iu) VALUES
     /// BifrostQL code in the path, MySqlConnector binds -0.0 so MySQL stores +0, while the literal
     /// <c>-0e0</c> (and the text parameter "-0e0") stores -0.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task Driver_BindsNegativeZeroAsPositiveZero_AndTheTextMinusZeroE0AsNegativeZero()
     {
         await using (var cmd = Connection.CreateCommand())

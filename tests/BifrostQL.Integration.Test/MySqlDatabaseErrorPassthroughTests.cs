@@ -57,7 +57,7 @@ public sealed class MySqlDatabaseErrorPassthroughTests : IAsyncLifetime
     private IHost? _host;
     private HttpClient _client = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!TestDatabases.IsConfigured(TestEngine.MySql)) return;
         _db = await TestDatabases.CreateAsync(TestEngine.MySql, "db_error_passthrough");
@@ -89,7 +89,7 @@ public sealed class MySqlDatabaseErrorPassthroughTests : IAsyncLifetime
         _client = _host.GetTestClient();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null)
         {
@@ -101,10 +101,10 @@ public sealed class MySqlDatabaseErrorPassthroughTests : IAsyncLifetime
         if (_db is not null) await _db.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task CheckViolation_IsCheckViolation_NamingTheConstraint()
     {
-        Skip.If(_host is null, SkipReason);
+        Assert.SkipWhen(_host is null, SkipReason);
 
         var error = FirstError(await PostAsync("""mutation { entries(insert: { week_id: 1, hours: 31 }) }"""));
 
@@ -113,10 +113,10 @@ public sealed class MySqlDatabaseErrorPassthroughTests : IAsyncLifetime
         error.GetProperty("extensions").GetProperty("constraint").GetString().Should().Be("entries_hours_range");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ListedSignal_AnswersItsMessage_OnAnInsert_AndInABatch()
     {
-        Skip.If(_host is null, SkipReason);
+        Assert.SkipWhen(_host is null, SkipReason);
 
         AssertLocked(await PostAsync("""mutation { entries(insert: { week_id: 2, hours: 8 }) }"""));
         AssertLocked(await PostAsync(
@@ -124,10 +124,10 @@ public sealed class MySqlDatabaseErrorPassthroughTests : IAsyncLifetime
         (await CountAsync("SELECT count(*) FROM entries")).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ListedSignal_InABatch_NamesTheActionTheTriggerRefused()
     {
-        Skip.If(_host is null, SkipReason);
+        Assert.SkipWhen(_host is null, SkipReason);
 
         var reply = await PostAsync(
             """mutation { entries_batch(actions: [{ insert: { week_id: 1, hours: 1 } }, { insert: { week_id: 1, hours: 2 } }, { insert: { week_id: 2, hours: 3 } }]) }""");
@@ -137,10 +137,10 @@ public sealed class MySqlDatabaseErrorPassthroughTests : IAsyncLifetime
         (await CountAsync("SELECT count(*) FROM entries")).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task UnlistedSignal_KeepsTheSanitizedDatabaseError()
     {
-        Skip.If(_host is null, SkipReason);
+        Assert.SkipWhen(_host is null, SkipReason);
 
         var error = FirstError(await PostAsync("""mutation { entries(insert: { week_id: 1, hours: 2, note: "unlisted" }) }"""));
 

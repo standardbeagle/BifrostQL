@@ -40,16 +40,16 @@ public abstract class CaseInsensitiveFilterTestBase<TDatabase> : IClassFixture<D
         return results["Products"].data.Select(r => r[nameIndex]?.ToString() ?? "").ToList();
     }
 
-    [SkippableFact]
+    [Fact]
     public void IContains_MatchesOtherCase() => Names(FilterOperators.IContains, "LAPTOP").Should().Equal("Laptop");
 
-    [SkippableFact]
+    [Fact]
     public void IStartsWith_MatchesOtherCase() => Names(FilterOperators.IStartsWith, "tAB").Should().Equal("Tablet");
 
-    [SkippableFact]
+    [Fact]
     public void IEndsWith_MatchesOtherCase() => Names(FilterOperators.IEndsWith, "PHONES").Should().Equal("Headphones");
 
-    [SkippableFact]
+    [Fact]
     public void IContains_EscapesWildcards()
     {
         Names(FilterOperators.IContains, "%").Should().BeEmpty("a bare % is matched literally, not as a wildcard");
@@ -77,6 +77,6 @@ public sealed class PostgresCaseInsensitiveFilterTests : CaseInsensitiveFilterTe
     public PostgresCaseInsensitiveFilterTests(DatabaseFixture<PostgresTestDatabase> fixture) : base(fixture) { }
 
     /// <summary>The gap these operators close: PostgreSQL's LIKE on text is case-sensitive.</summary>
-    [SkippableFact]
+    [Fact]
     public void Contains_IsCaseSensitive_OnPostgres() => Names(FilterOperators.Contains, "laptop").Should().BeEmpty();
 }

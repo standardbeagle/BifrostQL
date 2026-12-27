@@ -18,9 +18,8 @@
 
   <ItemGroup>
     <PackageReference Include="FluentAssertions" Version="7.2.2" />
-    <PackageReference Include="xunit" Version="2.9.3" />
-    <!-- Facts a derivation cannot run for a structural reason skip with that reason stated. -->
-    <PackageReference Include="Xunit.SkippableFact" Version="1.5.85" />
+    <PackageReference Include="xunit.v3.extensibility.core" Version="4.0.4" />
+    <PackageReference Include="xunit.v3.assert" Version="4.0.4" />
     <!-- TestHost must track the ASP.NET Core shared framework of each TFM. -->
     <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="9.0.23" Condition="'$(TargetFramework)'=='net9.0'" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="10.0.16" Condition="'$(TargetFramework)'=='net10.0'" />

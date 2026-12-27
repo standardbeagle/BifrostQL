@@ -19,7 +19,7 @@ public sealed class PostgresPivotLongLabelTests : IAsyncLifetime
 
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
@@ -34,15 +34,15 @@ public sealed class PostgresPivotLongLabelTests : IAsyncLifetime
             Array.Empty<string>());
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Pivot_LabelsLongerThan63Bytes_KeepTheirOwnCells()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         using var reply = await _host!.PostAsync(
             "{ ordersPivot(rowKeys: [region], pivotColumn: status, valueColumn: amount, aggregate: sum) }");
@@ -58,10 +58,10 @@ public sealed class PostgresPivotLongLabelTests : IAsyncLifetime
         cells.GetProperty("short").GetInt32().Should().Be(30);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Pivot_OneLabelLongerThan63Bytes_IsNotASilentNullCell()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         // No collision here: only one long label is in scope, so a truncated alias shows
         // up purely as the cell reading null.

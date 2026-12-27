@@ -87,10 +87,10 @@ public sealed class UserContextFunctionIntegrationTests
     private static Task<Host> PgAsync(string function, string[]? metadata = null)
         => Host.StartPostgresAsync(PgTables + function, metadata ?? PgMetadata);
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_ColumnsBecomeKeys_TenantOverridesTheProviders_AndTheBindingCommits()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await PgAsync(PgSignInContext);
 
         // The provider asserts tenant acct-b; the function's acct-a wins.
@@ -103,10 +103,10 @@ public sealed class UserContextFunctionIntegrationTests
             .Should().Be("google|ann", "the first sign-in binding the function wrote committed");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_AConnectionTheServerKilled_IsRetriedOnce_NotAnsweredAsARefusal()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         // The first call's backend is terminated under it (SQLSTATE 57P01, "terminating connection
         // due to administrator command"), as a pooled connection the server killed while it sat
         // idle fails on its next use: a restart, a failover, an operator's pg_terminate_backend.
@@ -138,10 +138,10 @@ public sealed class UserContextFunctionIntegrationTests
             "the killed call was made once more, and only once");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_RolesUnion_WithTheTokensRoles()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await PgAsync(PgSignInContext);
         var ann = new Caller("google|ann", "ann@example.com", Roles: new[] { "token-role" });
 
@@ -156,10 +156,10 @@ public sealed class UserContextFunctionIntegrationTests
         denied.RootElement.TryGetProperty("errors", out _).Should().BeTrue();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_AnEmptyArrayColumn_WithAutoFilter_ReadsNoRows()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await PgAsync(PgSignInContext);
 
         var (status, body) = await host.QueryAsync("{ notes { data { body } } }",
@@ -170,12 +170,12 @@ public sealed class UserContextFunctionIntegrationTests
         Bodies(body, "notes").Should().BeEmpty();
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("nobody@example.com", "google|nobody", "unknown email")]
     [InlineData("cat@example.com", "google|cat", "archived person")]
     public async Task Postgres_NoRow_Refuses403(string email, string subject, string because)
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await PgAsync(PgSignInContext);
 
         var (status, body) = await host.QueryAsync("{ memos { data { body } } }",
@@ -185,10 +185,10 @@ public sealed class UserContextFunctionIntegrationTests
         body.RootElement.GetRawText().Should().NotContain("memo");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_ASubjectBoundToSomeoneElse_IsRefused_AndKeepsTheFirstBinding()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await PgAsync(PgSignInContext);
         (await host.QueryAsync("{ memos { data { body } } }", new Caller("google|ann", "ann@example.com"))).Status
             .Should().Be(HttpStatusCode.OK);
@@ -199,10 +199,10 @@ public sealed class UserContextFunctionIntegrationTests
         (await host.ScalarAsync("SELECT auth_subject FROM people WHERE email = 'ann@example.com'")).Should().Be("google|ann");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_AnUnverifiedEmail_IsNotPassed_SoAnUnboundPersonIsRefused()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await PgAsync(PgSignInContext);
 
         var (status, _) = await host.QueryAsync("{ memos { data { body } } }",
@@ -216,10 +216,10 @@ public sealed class UserContextFunctionIntegrationTests
             new Caller("google|ann", "ann@example.com", EmailVerified: "true"))).Status.Should().Be(HttpStatusCode.OK);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_AFailingFunction_RefusesTheCaller_NeverFallsBackToClaims()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await PgAsync(
             """
             CREATE FUNCTION public.sign_in_context(p_subject text, p_email text)
@@ -235,10 +235,10 @@ public sealed class UserContextFunctionIntegrationTests
         body.RootElement.GetRawText().Should().NotContain("locked", "driver text never reaches the wire");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_AReservedColumn_RefusesEveryCaller_AndRollsBackTheBinding()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await PgAsync(
             """
             CREATE FUNCTION public.sign_in_context(p_subject text, p_email text)
@@ -271,10 +271,10 @@ public sealed class UserContextFunctionIntegrationTests
 
     private static readonly string[] PgOidAuditMetadata = PgMetadata.Append(":root { user-audit-key: oid }").ToArray();
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_AColumnReplacingTheConfiguredAuditKeysClaim_RefusesTheCaller_AndRollsBackTheBinding()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await PgAsync(PgOidFunction, PgOidAuditMetadata);
 
         var (status, _) = await host.QueryAsync("{ memos { data { body } } }",
@@ -286,12 +286,12 @@ public sealed class UserContextFunctionIntegrationTests
             .Should().BeNull("a refused result does not commit the function's write");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_AColumnSupplyingTheConfiguredAuditKey_WhenTheIdentityHasNone_IsAccepted()
     {
         // Control, and the documented pattern: the function supplies the actor key the identity
         // does not carry (return person_id, point user-audit-key at it).
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await PgAsync(PgOidFunction, PgOidAuditMetadata);
 
         var (status, body) = await host.QueryAsync("{ memos { data { body } } }",
@@ -303,10 +303,10 @@ public sealed class UserContextFunctionIntegrationTests
             .Should().Be("google|ann");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_NoRow_RollsBackWhatTheFunctionWrote()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await PgAsync(
             """
             CREATE TABLE sign_in_log (subject text NOT NULL);
@@ -330,10 +330,10 @@ public sealed class UserContextFunctionIntegrationTests
         (await host.ScalarAsync("SELECT count(*) FROM sign_in_log")).Should().Be(1L);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_ANonHttpAdapter_SeesTheEnrichedContext()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await PgAsync(PgSignInContext);
         var adapter = host.Adapter;
 
@@ -388,10 +388,10 @@ public sealed class UserContextFunctionIntegrationTests
     private static Task<Host> SqlAsync(string function)
         => Host.StartSqlServerAsync(SqlTables.Append(function).ToArray(), SqlMetadata);
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_ColumnsBecomeKeys_AndACommaListOfRolesUnions()
     {
-        Skip.If(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        Assert.SkipWhen(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
         await using var host = await SqlAsync(SqlSignInContext);
         var ann = new Caller("google|ann", "ann@example.com", Tenant: "acct-b", Roles: new[] { "token-role" });
 
@@ -406,20 +406,20 @@ public sealed class UserContextFunctionIntegrationTests
         ((IEnumerable<string>)context["roles"]!).Should().BeEquivalentTo(new[] { "token-role", "staff", "reviewer" });
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_NoRow_Refuses403()
     {
-        Skip.If(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        Assert.SkipWhen(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
         await using var host = await SqlAsync(SqlSignInContext);
         var (status, _) = await host.QueryAsync("{ memos { data { body } } }",
             new Caller("google|mallory", "ann@example.com", Roles: new[] { "token-role" }));
         status.Should().Be(HttpStatusCode.Forbidden);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_AFailingFunction_Refuses403()
     {
-        Skip.If(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        Assert.SkipWhen(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
         await using var host = await SqlAsync(
             """
             CREATE FUNCTION dbo.sign_in_context(@subject NVARCHAR(200), @email NVARCHAR(200)) RETURNS TABLE AS RETURN
@@ -430,10 +430,10 @@ public sealed class UserContextFunctionIntegrationTests
         status.Should().Be(HttpStatusCode.Forbidden);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_AReservedColumn_Refuses403()
     {
-        Skip.If(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        Assert.SkipWhen(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
         await using var host = await SqlAsync(
             """
             CREATE FUNCTION dbo.sign_in_context(@subject NVARCHAR(200), @email NVARCHAR(200)) RETURNS TABLE AS RETURN

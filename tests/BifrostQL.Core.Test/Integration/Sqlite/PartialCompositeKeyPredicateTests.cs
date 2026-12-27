@@ -41,7 +41,7 @@ public sealed class PartialCompositeKeyPredicateTests : IAsyncLifetime
     private const string EndpointPath = "/graphql";
     private SqliteConnection _keepAlive = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -78,7 +78,7 @@ public sealed class PartialCompositeKeyPredicateTests : IAsyncLifetime
         await Exec("INSERT INTO widgets(id, name) VALUES (1, 'first'), (2, 'second')");
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     [Fact]
     public async Task Update_WithPartialCompositeKey_IsRejectedAndRewritesNoRow()

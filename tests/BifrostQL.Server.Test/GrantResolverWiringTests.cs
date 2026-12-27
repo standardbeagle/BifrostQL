@@ -64,7 +64,7 @@ public sealed class GrantResolverWiringTests : IAsyncLifetime
         "main.vault { policy-actions: read[admin],create }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _connectionString = $"Data Source=bifrost_grant_wiring_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
         _keepAlive = new SqliteConnection(_connectionString);
@@ -91,7 +91,7 @@ public sealed class GrantResolverWiringTests : IAsyncLifetime
         (_model, _schema) = _profileCache.GetFor(ProfileName);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _keepAlive.DisposeAsync();
     }

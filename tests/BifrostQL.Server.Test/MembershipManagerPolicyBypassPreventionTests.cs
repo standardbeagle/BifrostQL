@@ -91,7 +91,7 @@ public sealed class MembershipManagerPolicyBypassPreventionTests : IAsyncLifetim
         "main.audit_log { policy-actions: read }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _connectionString = $"Data Source=bifrost_mm_policy_bypass_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
         _keepAlive = new SqliteConnection(_connectionString);
@@ -167,7 +167,7 @@ public sealed class MembershipManagerPolicyBypassPreventionTests : IAsyncLifetim
             .Metadata[MetadataKeys.Policy.RowScope] = "household_id = {household_id}";
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _keepAlive.DisposeAsync();
     }

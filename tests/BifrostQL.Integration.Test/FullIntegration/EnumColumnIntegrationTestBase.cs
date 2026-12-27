@@ -27,7 +27,7 @@ public abstract class EnumColumnIntegrationTestBase : FullIntegrationTestBase
     // test). The value column is the lookup table's string column.
     protected static readonly string[] EnumMetadataRules = { "*.status { enum: code }" };
 
-    [SkippableFact]
+    [Fact]
     public async Task Read_MapsStoredValueToEnumName()
     {
         var rows = QueryRows(await ExecuteQueryAsync("query { orders { data { id status } } }"), "orders");
@@ -41,7 +41,7 @@ public abstract class EnumColumnIntegrationTestBase : FullIntegrationTestBase
         statuses.Where(s => s != null).Should().OnlyContain(s => s == "ACTIVE" || s == "INACTIVE");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Filter_ByEnumName_ReturnsMatchingRows()
     {
         // Enum operands are unquoted GraphQL enum literals, not strings.
@@ -53,7 +53,7 @@ public abstract class EnumColumnIntegrationTestBase : FullIntegrationTestBase
         rows.Should().OnlyContain(r => Str(r["status"]) == "ACTIVE");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Insert_ByEnumName_PersistsUnderlyingValue()
     {
         var insert = await ExecuteQueryAsync("mutation { orders(insert: { status: INACTIVE }) }");
@@ -66,7 +66,7 @@ public abstract class EnumColumnIntegrationTestBase : FullIntegrationTestBase
         raw.Should().Be("inactive");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Update_ByEnumName_PersistsUnderlyingValue()
     {
         // Flip an existing ACTIVE order to INACTIVE through the update path.
@@ -85,7 +85,7 @@ public abstract class EnumColumnIntegrationTestBase : FullIntegrationTestBase
         raw.Should().Be("inactive");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Upsert_ByEnumName_PersistsUnderlyingValue()
     {
         // Upsert (keyed by primary key) an existing ACTIVE order to INACTIVE.
@@ -105,7 +105,7 @@ public abstract class EnumColumnIntegrationTestBase : FullIntegrationTestBase
         raw.Should().Be("inactive");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Delete_ByEnumName_MatchesUnderlyingValue()
     {
         // The delete predicate carries the primary key plus an enum-column
@@ -130,7 +130,7 @@ public abstract class EnumColumnIntegrationTestBase : FullIntegrationTestBase
         remaining.Should().BeEmpty();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Read_UnknownStoredValue_ResolvesNullWithWarning()
     {
         // Introduce drift: add a lookup value AND a referencing row AFTER the

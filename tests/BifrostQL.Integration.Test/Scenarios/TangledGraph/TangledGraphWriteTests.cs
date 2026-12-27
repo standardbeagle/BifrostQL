@@ -36,7 +36,7 @@ public abstract class TangledGraphWriteTests
     {
         get
         {
-            Skip.If(_fixture.Host is null, _fixture.SkipReason);
+            Assert.SkipWhen(_fixture.Host is null, _fixture.SkipReason ?? "");
             return _fixture.Host!;
         }
     }
@@ -89,7 +89,7 @@ public abstract class TangledGraphWriteTests
         error.GetProperty("message").GetString().Should().Be(BifrostQL.Core.Modules.TenantForeignKeyMutationTransformer.RefusalMessage);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_save_tree_creates_a_parent_commit_a_merge_child_its_edges_and_tags_in_one_call()
     {
         var p = Sha1("save:parent");
@@ -134,7 +134,7 @@ public abstract class TangledGraphWriteTests
         }, data.GetProperty("commits").GetProperty("data"), "the saved merge commit");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_save_tree_naming_a_missing_parent_is_refused_whole()
     {
         var q = Sha1("save:orphan-sibling");
@@ -155,7 +155,7 @@ public abstract class TangledGraphWriteTests
         (await Db.ScalarAsync($"SELECT COUNT(*) FROM {Db.Table("commits")} WHERE repo_id = 2 AND seq >= 200")).Should().Be(0, "the whole tree rolled back");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Deleting_a_commit_that_is_still_a_parent_is_refused_with_the_worded_message()
     {
         var root = Sha(2, 0);
@@ -165,7 +165,7 @@ public abstract class TangledGraphWriteTests
         (await Db.ScalarAsync($"SELECT COUNT(*) FROM {Db.Table("commits")} WHERE repo_id = 2 AND sha = @s", ("@s", root))).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Deleting_team_zero_with_members_is_refused_and_an_empty_team_deletes()
     {
         var refused = await Host.GqlAsync("mutation { teams(delete: { id: 0 }) }", Acme);
@@ -183,7 +183,7 @@ public abstract class TangledGraphWriteTests
         (await Db.ScalarAsync($"SELECT COUNT(*) FROM {Db.Table("teams")} WHERE id = 2")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Partial_updates_of_a_composite_foreign_key_merge_with_the_stored_half()
     {
         var halfRepo = S.Reactions.Single(r => r.Kind == "half-repo");
@@ -218,7 +218,7 @@ public abstract class TangledGraphWriteTests
             .Should().Match<object?>(v => Convert.ToInt32(v) == 1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Save_on_key_zero_updates_and_wires_zero_into_its_children()
     {
         // Post 0 exists: a save carrying id 0 is an update, never an insert.

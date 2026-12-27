@@ -21,10 +21,10 @@ namespace BifrostQL.Integration.Test.SchemaReaders;
 /// </summary>
 public sealed class SqlServerSchemaReaderParityTests
 {
-    [SkippableFact]
+    [Fact]
     public async Task Catalog_view_reader_reads_the_same_schema_as_the_information_schema_reader()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
 
         await using var db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "reader parity");
         await using var conn = new SqlConnection(db.ConnectionString);

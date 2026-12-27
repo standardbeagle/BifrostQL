@@ -35,7 +35,7 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
     protected abstract Task<IDbConnFactory> CreateDatabaseAsync();
     protected abstract Task DropDatabaseAsync();
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!Available) return;
         _created = true;
@@ -88,7 +88,7 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
     /// <summary>The executor with the policy transformer, as every host registers it.</summary>
     protected IMutationIntentExecutor PolicedMutations { get; private set; } = null!;
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_services is not null)
             await _services.DisposeAsync();
@@ -98,10 +98,10 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
 
     // ---- Undo matches a row by key + concurrency token, so NULL columns cannot fake a conflict ----
 
-    [SkippableFact]
+    [Fact]
     public async Task UndoInsert_OfRowsWithNullColumns_DeletesThem()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         // One change set, two rows: one with every nullable column NULL, one with none.
         var changeSet = await BatchAsync("clients",
             Insert(new() { ["id"] = 1, ["name"] = "Acme", ["note"] = null, ["region"] = null }),
@@ -114,10 +114,10 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         (await StateAsync(changeSet)).Should().Be("undone");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task UndoInsert_OfARowEditedSince_StillConflictsThroughTheToken()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         var changeSet = await WriteAsync(Insert("clients", new() { ["id"] = 1, ["name"] = "Acme", ["note"] = null, ["region"] = null }));
         await WriteAsync(Update("clients", new() { ["id"] = 1, ["note"] = "edited", ["version"] = 1 }));
 
@@ -128,10 +128,10 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         (await StateAsync(changeSet)).Should().Be("partial");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task UndoUpdate_RestoresNullColumns()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         await ExecAsync("INSERT INTO clients (id, name, note, region, version) VALUES (1, 'Acme', NULL, NULL, 1)");
         var changeSet = await WriteAsync(Update("clients", new() { ["id"] = 1, ["note"] = "set", ["region"] = "east", ["version"] = 1 }));
 
@@ -140,10 +140,10 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         (await CountAsync("clients", "id = 1 AND note IS NULL AND region IS NULL AND name = 'Acme'")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task UndoDelete_RestoresARowWithNullColumns()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         await ExecAsync("INSERT INTO clients (id, name, note, region, version) VALUES (1, 'Acme', NULL, NULL, 1)");
         var changeSet = await WriteAsync(new MutationIntent
         {
@@ -158,10 +158,10 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
     }
 
     /// <summary>The undo writes back the file reference the row held, which no caller may.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task Undo_RestoresAFileReference_OfAClearedColumnAndOfADeletedRow()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         const string pointer = """{"FileKey":"clients/attachment/1.pdf"}""";
         await ExecAsync($"INSERT INTO clients (id, name, attachment, version) VALUES (1, 'Acme', '{pointer}', 1), (2, 'Globex', '{pointer}', 1)");
         var cleared = await WriteAsync(Update("clients", new() { ["id"] = 1, ["attachment"] = null, ["version"] = 1 }));
@@ -179,10 +179,10 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
     }
 
     /// <summary>The undo's own tenant and policy check reads the captured values, not the wrapper that marks a file reference.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task Undo_OnATenantTableWithItsOwnStorage_RestoresTheDeletedRowAndItsFile()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         const string pointer = """{"FileKey":"receipts/attachment/1.pdf"}""";
         await ExecAsync($"INSERT INTO receipts (id, account_id, name, attachment, version) VALUES (1, 'acme', 'taxi', '{pointer}', 1)");
         var acme = new Dictionary<string, object?> { ["tenant_id"] = "acme", ["user_id"] = "ann" };
@@ -202,10 +202,10 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
 
     // ---- A database refusal is a conflict row with its reason, and the undo goes on ----
 
-    [SkippableFact]
+    [Fact]
     public async Task UndoDelete_OfAProjectWhoseClientIsGone_IsAForeignKeyConflict_AndTheRestIsUndone()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         await ExecAsync("INSERT INTO clients (id, name) VALUES (1, 'Acme'), (2, 'Globex')");
         await ExecAsync("INSERT INTO projects (id, client_id, name) VALUES (1, 1, 'p1'), (2, 2, 'p2')");
         // Project 1 is deleted last, so its restore replays first and is refused first.
@@ -220,10 +220,10 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         (await StateAsync(changeSet)).Should().Be("partial");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task UndoInsert_OfAClientThatNowHasProjects_IsAForeignKeyConflict_AndTheRestIsUndone()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         // Client 1 is imported last, so its delete replays first.
         var changeSet = await BatchAsync("clients",
             Insert(new() { ["id"] = 2, ["name"] = "Globex" }),
@@ -239,10 +239,10 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         (await StateAsync(changeSet)).Should().Be("partial");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Undo_OfARowClosedSince_IsAConflictWithTheDeclaredCode_AndTheRestIsUndone()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         await ExecAsync("INSERT INTO clients (id, name, note, version) VALUES (1, 'Acme', 'a', 1), (2, 'Globex', 'b', 1)");
         // Client 1 is written last, so its inverse replays first and is refused first.
         var changeSet = await BatchAsync("clients",
@@ -260,10 +260,10 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
 
     // ---- Undoing an insert never cascades through rows written since ----
 
-    [SkippableFact]
+    [Fact]
     public async Task UndoInsert_OfAProjectWithEntriesTrackedSince_IsRefused_AndKeepsTheEntries()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         // entries.project_id is ON DELETE CASCADE: deleting the project deletes the entries.
         var changeSet = await BatchAsync("projects",
             Insert(new() { ["id"] = 2, ["name"] = "untouched" }),
@@ -279,10 +279,10 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         (await StateAsync(changeSet)).Should().Be("partial");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task UndoInsert_OfAParentAndTheChildItImportedWithIt_UndoesBoth_ButNotOneAddedSince()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         // Project 2 references project 1 and came in the same change set: its delete replays
         // first, so project 1 is unreferenced by the time its own delete runs.
         var together = await BatchAsync("projects",
@@ -309,10 +309,10 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
     /// and ended the set <c>partial</c>, so the editor's own undo was then refused
     /// (HostileHospital's billing clerk). Control: the editor's undo afterwards works.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task Undo_ByACallerWhoMayNotWriteTheTable_IsRefusedWhole_AndTheEditorsUndoStillWorks()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         await ExecAsync("INSERT INTO notes (id, body, version) VALUES (1, 'original', 1)");
         var changeSet = await WriteAsync(Update("notes", new() { ["id"] = 1, ["body"] = "edited", ["version"] = 1 }));
         await ExecAsync($"INSERT INTO undo_outbox (aggregate, op, payload, created_at, change_set_id, state) VALUES ('notes', 'update', '{{}}', '2026-07-20', {changeSet}, 'pending_hold')");
@@ -361,10 +361,10 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
     /// scale, so the resume replayed the inverse against the bumped concurrency token and
     /// reported a false CONFLICT (found by the TypeMuseum scenario on every engine).
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task ResumedUndo_SkipsARowAlreadyReversed_WhoseValuesAreDatetimeAndDecimal()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         await ExecAsync("INSERT INTO readings (id, taken, amount, version) VALUES (1, '2024-10-27 02:30:00.123456', 1234567.8901, 1)");
         var changeSet = await WriteAsync(Update("readings", new() { ["id"] = 1, ["taken"] = "2030-01-02T03:04:05", ["amount"] = 2.5m, ["version"] = 1 }));
 
@@ -502,10 +502,10 @@ public sealed class PostgresDeferredUndoDialectTests : DeferredUndoDialectTestBa
         CREATE TABLE change_set_deltas (id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, change_set_id BIGINT NOT NULL, "table" TEXT NOT NULL, pk TEXT NOT NULL, op TEXT NOT NULL, inverse_op TEXT NOT NULL, before_image TEXT, after_image TEXT, created_at TIMESTAMPTZ NOT NULL)
         """;
 
-    [SkippableFact]
+    [Fact]
     public async Task Undo_OfARowATriggerRefuses_IsAConflictWithTheDeclaredCode_AndTheRestIsUndone()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         await ExecAsync("INSERT INTO projects (id, name, version) VALUES (1, 'Site', 1)");
         await ExecAsync("INSERT INTO entries (id, project_id, minutes, version) VALUES (1, 1, 10, 1), (2, 1, 20, 1)");
         // Entry 1 is written last, so its inverse replays first and is refused first.
@@ -530,10 +530,10 @@ public sealed class PostgresDeferredUndoDialectTests : DeferredUndoDialectTestBa
     }
 
     /// <summary>Enough rows to share statements: the undo of the batch puts every one of them back.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task Undo_OfABatchThatSharedStatements_RestoresEveryRow()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         await ExecAsync("INSERT INTO projects (id, name, version) VALUES (1, 'Site', 1)");
         await ExecAsync("INSERT INTO entries (id, project_id, minutes, version) SELECT i, 1, i, i FROM generate_series(1, 90) i");
         var before = await ScalarAsync("SELECT string_agg(concat_ws('/', id, project_id, minutes, note), ',' ORDER BY id) FROM entries");

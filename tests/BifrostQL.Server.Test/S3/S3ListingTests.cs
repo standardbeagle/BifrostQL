@@ -85,10 +85,10 @@ namespace BifrostQL.Server.Test.S3
                 ContentType = "application/octet-stream",
             }.ToJson().Replace("'", "''");
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
             => _harness = await S3ListingRealDbHarness.StartAsync(nameof(S3ListingTests), MetadataRules, SeedSql());
 
-        public async Task DisposeAsync() => await _harness.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _harness.DisposeAsync();
 
         private S3Options Options(int maxKeysLimit = 1000) => new()
         {

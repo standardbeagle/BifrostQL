@@ -50,10 +50,10 @@ public sealed class UserContextFunctionArgsIntegrationTests
         "user-context-function-args: cookie:five_account, header:X-Five-Account, claim:amr, claim:organization }",
     };
 
-    [SkippableFact]
+    [Fact]
     public async Task ACookie_AHeader_AndClaims_ReachTheFunction_AsText()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await Host.StartAsync(Ddl, Metadata);
 
         var status = await host.QueryAsync(cookie: "acct-b", header: "acct-api",
@@ -64,10 +64,10 @@ public sealed class UserContextFunctionArgsIntegrationTests
         call.Should().Equal("google|ann", "acct-b", "acct-api", "pwd otp", "acme beta");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AMissingCookie_IsNull_AndAnOverLongHeader_IsNull()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await Host.StartAsync(Ddl, Metadata);
 
         (await host.QueryAsync(cookie: null, header: new string('h', 300), amr: Array.Empty<string>(), organization: null))
@@ -76,10 +76,10 @@ public sealed class UserContextFunctionArgsIntegrationTests
         (await host.LastCallAsync()).Should().Equal("google|ann", null, null, null, null);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AFrontDoorWithoutAnHttpRequest_PassesNullSelectors_ButTheClaims()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await Host.StartAsync(Ddl, Metadata);
 
         var context = await host.Adapter.ProjectAsync(Principal("google|cat", new[] { "hwk" }, null));
@@ -88,10 +88,10 @@ public sealed class UserContextFunctionArgsIntegrationTests
         (await host.LastCallAsync()).Should().Equal("google|cat", null, null, "hwk", null);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AFunctionWhoseParametersDoNotMatchTheList_FailsModelLoad_NamingBothCounts()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var database = await TestDatabases.CreateAsync(TestEngine.Postgres, "ucf_args_arity");
         await ExecAsync(database.ConnectionString,
             """

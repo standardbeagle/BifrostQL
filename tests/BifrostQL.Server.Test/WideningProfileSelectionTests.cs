@@ -35,7 +35,7 @@ public sealed class WideningProfileSelectionTests : IAsyncLifetime
     private ProfileModelCache _profileCache = null!;
     private BifrostProfileRegistry _registry = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _connectionString = $"Data Source=bifrost_widening_profile_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
         _keepAlive = new SqliteConnection(_connectionString);
@@ -58,7 +58,7 @@ public sealed class WideningProfileSelectionTests : IAsyncLifetime
         _profileCache = new ProfileModelCache(loader, read, BaseRules, additionalMetadata: null, registry: _registry);
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private ServiceProvider Services()
     {

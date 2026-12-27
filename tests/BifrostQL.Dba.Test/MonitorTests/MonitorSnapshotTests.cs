@@ -18,11 +18,11 @@ public sealed class MonitorSnapshotTests
 {
     private static readonly IReadOnlySet<string> All = DbaMonitorRequest.Parts.ToHashSet();
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Every_tile_answers_and_the_flow_names_the_fixture_keys(BifrostDbProvider engine)
     {
-        Skip.IfNot(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? null : DbaTestDb.NotConfiguredReason(engine));
+        Assert.SkipUnless(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? "" : DbaTestDb.NotConfiguredReason(engine));
         await using var db = await DbaTestDb.CreateAsync(engine, "dba-monitor");
         if (engine == BifrostDbProvider.Sqlite)
             await db.ExecuteAsync("ANALYZE");
@@ -65,13 +65,13 @@ public sealed class MonitorSnapshotTests
         sections["sessions"].Data!.Counters.Should().ContainKey("active");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(BifrostDbProvider.SqlServer)]
     [InlineData(BifrostDbProvider.PostgreSql)]
     [InlineData(BifrostDbProvider.MySql)]
     public async Task A_held_row_lock_shows_as_a_blocking_pair_with_the_holder_at_the_head(BifrostDbProvider engine)
     {
-        Skip.IfNot(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? null : DbaTestDb.NotConfiguredReason(engine));
+        Assert.SkipUnless(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? "" : DbaTestDb.NotConfiguredReason(engine));
         await using var db = await DbaTestDb.CreateAsync(engine, "dba-monitor-blocking");
         var session = await db.SessionAsync();
 
@@ -129,11 +129,11 @@ public sealed class MonitorSnapshotTests
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Without_view_server_state_the_session_tiles_say_only_your_own_session_shows()
     {
         const BifrostDbProvider engine = BifrostDbProvider.SqlServer;
-        Skip.IfNot(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? null : DbaTestDb.NotConfiguredReason(engine));
+        Assert.SkipUnless(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? "" : DbaTestDb.NotConfiguredReason(engine));
         await using var db = await DbaTestDb.CreateAsync(engine, "dba-monitor-lowpriv");
         // A real login (EXECUTE AS USER sandboxes server-scope DMVs differently from a login
         // that simply lacks VIEW SERVER STATE). Test-authored names; dropped in finally.
@@ -170,14 +170,14 @@ public sealed class MonitorSnapshotTests
         }
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(BifrostDbProvider.SqlServer, "LCK_M_")]
     [InlineData(BifrostDbProvider.MySql, "innodb/row_lock_wait")]
     public async Task A_wait_in_progress_shows_in_the_waits_tile_before_it_ends(BifrostDbProvider engine, string waitTypePrefix)
     {
         // H-02: the cumulative wait views count a wait when it ends, so a live block showed
         // "Nothing is waiting." beside the blocking chain.
-        Skip.IfNot(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? null : DbaTestDb.NotConfiguredReason(engine));
+        Assert.SkipUnless(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? "" : DbaTestDb.NotConfiguredReason(engine));
         await using var db = await DbaTestDb.CreateAsync(engine, "dba-monitor-waitnow");
         var session = await db.SessionAsync();
 

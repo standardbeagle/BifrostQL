@@ -12,11 +12,11 @@ public class MySqlEnumColumnTests : EnumColumnIntegrationTestBase, IAsyncLifetim
 {
     private TestDatabase? _db;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!TestDatabases.IsConfigured(TestEngine.MySql))
         {
-            Skip.If(true, "BIFROST_TEST_MYSQL environment variable not set");
+            Assert.SkipWhen(true, "BIFROST_TEST_MYSQL environment variable not set");
             return;
         }
 
@@ -25,7 +25,7 @@ public class MySqlEnumColumnTests : EnumColumnIntegrationTestBase, IAsyncLifetim
         await base.InitializeAsync(factory, CreateSchemaAsync, SeedDataAsync, EnumMetadataRules);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await base.CleanupAsync();
         if (_db is not null)

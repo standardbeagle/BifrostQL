@@ -42,7 +42,7 @@ public sealed class MySqlHistoryAndOutboxDdlTests : IAsyncLifetime
     private HttpClient _client = null!;
     private readonly CapturingSink _sink = new();
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!TestDatabases.IsConfigured(TestEngine.MySql)) return;
         _db = await TestDatabases.CreateAsync(TestEngine.MySql, "hist_outbox");
@@ -98,7 +98,7 @@ public sealed class MySqlHistoryAndOutboxDdlTests : IAsyncLifetime
         _client = _host.GetTestClient();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null)
         {
@@ -110,10 +110,10 @@ public sealed class MySqlHistoryAndOutboxDdlTests : IAsyncLifetime
         if (_db is not null) await _db.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task DocumentedDdl_RecordsHistory_AndDrainsTheOutbox()
     {
-        Skip.If(_host is null, SkipReason);
+        Assert.SkipWhen(_host is null, SkipReason);
 
         var insert = await SendAsync("mutation { orders(insert: { status: \"packing\", total: 240.00 }) }");
         insert.RootElement.TryGetProperty("errors", out _).Should().BeFalse(insert.RootElement.GetRawText());

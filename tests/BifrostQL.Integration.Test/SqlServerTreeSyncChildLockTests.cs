@@ -30,7 +30,7 @@ public sealed class SqlServerTreeSyncChildLockTests : IAsyncLifetime
     private string _connectionString = "";
     private IDbModel _model = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _master = TestDatabases.MasterConnectionString(TestEngine.SqlServer);
         if (_master is null) return;
@@ -47,16 +47,16 @@ public sealed class SqlServerTreeSyncChildLockTests : IAsyncLifetime
         _model = await new DbModelLoader(new SqlServerDbConnFactory(_connectionString), new MetadataLoader(Array.Empty<string>())).LoadAsync();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_db is not null)
             await _db.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_concurrent_child_insert_waits_until_the_sync_commits()
     {
-        Skip.If(_master is null, SkipReason);
+        Assert.SkipWhen(_master is null, SkipReason);
 
         var blogs = _model.GetTableFromDbName("blogs");
         var linkKey = blogs.MultiLinks.Keys.Should().ContainSingle().Subject;

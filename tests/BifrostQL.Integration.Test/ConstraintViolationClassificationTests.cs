@@ -123,10 +123,10 @@ public sealed class ConstraintViolationClassificationTests
         passed.ConstraintName.Should().Be(raisedConstraint);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task MySql_check_is_a_check_violation_and_a_listed_signal_passes_its_message()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
         await using var db = await TestDatabases.CreateAsync(TestEngine.MySql, "constraint kinds");
         await using var connection = new MySqlConnection(db.ConnectionString);
         await WithSchema(connection, "VARCHAR(20)", async () =>
@@ -140,10 +140,10 @@ public sealed class ConstraintViolationClassificationTests
         });
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_check_is_a_check_violation_and_a_listed_raise_passes_its_message_and_constraint()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         await using var db = await TestDatabases.CreateAsync(TestEngine.Postgres, "constraint kinds");
         await using var connection = new NpgsqlConnection(db.ConnectionString);
         await WithSchema(connection, "VARCHAR(20)", async () =>
@@ -154,10 +154,10 @@ public sealed class ConstraintViolationClassificationTests
         });
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_check_is_a_check_violation_and_a_listed_throw_passes_its_message()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
         await using var db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "constraint kinds");
         await using var connection = new SqlConnection(db.ConnectionString);
         await WithSchema(connection, "VARCHAR(20)", async () =>
@@ -185,10 +185,10 @@ public sealed class ConstraintViolationClassificationTests
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_foreign_key_is_a_foreign_key_violation_not_a_check()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
         await using var db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "constraint kinds");
         await using var connection = new SqlConnection(db.ConnectionString);
         // Error 547 is shared with CHECK; the engine's FOREIGN KEY / REFERENCE wording decides.
@@ -200,10 +200,10 @@ public sealed class ConstraintViolationClassificationTests
     /// that names a missing row and <c>SAME TABLE REFERENCE</c> on a delete of a referenced one.
     /// Both are foreign-key refusals, not <c>DATABASE_ERROR</c>.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_self_referencing_foreign_key_is_a_foreign_key_violation()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
         await using var db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "constraint kinds");
         await using var connection = new SqlConnection(db.ConnectionString);
         await connection.OpenAsync();
@@ -221,19 +221,19 @@ public sealed class ConstraintViolationClassificationTests
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task MySql_foreign_key_is_a_foreign_key_violation()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
         await using var db = await TestDatabases.CreateAsync(TestEngine.MySql, "constraint kinds");
         await using var connection = new MySqlConnection(db.ConnectionString);
         await WithSchema(connection, "VARCHAR(20)", () => AssertForeignKey(connection, constraintNamed: true));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_foreign_key_is_a_foreign_key_violation()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         await using var db = await TestDatabases.CreateAsync(TestEngine.Postgres, "constraint kinds");
         await using var connection = new NpgsqlConnection(db.ConnectionString);
         await WithSchema(connection, "VARCHAR(20)", () => AssertForeignKey(connection, constraintNamed: true));
@@ -261,10 +261,10 @@ public sealed class ConstraintViolationClassificationTests
         });
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task MySql_duplicate_key_is_a_conflict_and_a_value_echoing_the_phrase_is_not()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
         await using var db = await TestDatabases.CreateAsync(TestEngine.MySql, "constraint kinds");
         await using var connection = new MySqlConnection(db.ConnectionString);
         await WithSchema(connection, "VARCHAR(20)", async () =>
@@ -277,10 +277,10 @@ public sealed class ConstraintViolationClassificationTests
         });
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_unique_violation_is_a_conflict_and_a_value_echoing_the_phrase_is_invalid()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         await using var db = await TestDatabases.CreateAsync(TestEngine.Postgres, "constraint kinds");
         await using var connection = new NpgsqlConnection(db.ConnectionString);
         await WithSchema(connection, "VARCHAR(20)", async () =>
@@ -294,10 +294,10 @@ public sealed class ConstraintViolationClassificationTests
         });
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_duplicate_key_is_a_conflict_and_a_value_echoing_the_phrase_is_not()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
         await using var db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "constraint kinds");
         await using var connection = new SqlConnection(db.ConnectionString);
         await WithSchema(connection, "VARCHAR(20)", async () =>

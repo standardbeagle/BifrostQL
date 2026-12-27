@@ -28,15 +28,15 @@ public sealed class SqliteDeclaredUuidColumnTests : IAsyncLifetime
     private readonly string _path = Path.Combine(Path.GetTempPath(), $"bifrost-sqlite-uuid-{Guid.NewGuid():N}.db");
     private string ConnectionString => $"Data Source={_path};Pooling=False";
 
-    public async Task InitializeAsync() => await ExecAsync($"""
+    public async ValueTask InitializeAsync() => await ExecAsync($"""
         CREATE TABLE items (id UUID PRIMARY KEY, note TEXT);
         INSERT INTO items (id, note) VALUES ('{Upper}', 'orig'), ('{Lower}', 'orig');
         """);
 
-    public Task DisposeAsync()
+    public ValueTask DisposeAsync()
     {
         File.Delete(_path);
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
     [Fact]

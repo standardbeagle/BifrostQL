@@ -39,7 +39,7 @@ public sealed class PivotEndToEndTests : IAsyncLifetime
     private static readonly string LongLabelOne = new string('p', 63) + "_one";
     private static readonly string LongLabelTwo = new string('p', 63) + "_two";
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -135,7 +135,7 @@ public sealed class PivotEndToEndTests : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task<ExecutionResult> ExecuteAsTenantAsync(string query, int tenantId)
     {

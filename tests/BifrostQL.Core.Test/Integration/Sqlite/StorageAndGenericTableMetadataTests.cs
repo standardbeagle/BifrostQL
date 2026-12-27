@@ -27,7 +27,7 @@ public sealed class StorageAndGenericTableMetadataTests : IAsyncLifetime
         $"Data Source=storage_generic_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
     private SqliteConnection _keepAlive = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(_connString);
         await _keepAlive.OpenAsync();
@@ -36,7 +36,7 @@ public sealed class StorageAndGenericTableMetadataTests : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private Task<IDbModel> LoadAsync(params string[] rules)
         => new DbModelLoader(new SqliteDbConnFactory(_connString), new MetadataLoader(rules)).LoadAsync();

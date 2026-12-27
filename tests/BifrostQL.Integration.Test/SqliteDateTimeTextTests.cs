@@ -27,7 +27,7 @@ public sealed class SqliteDateTimeTextTests : IAsyncLifetime
     private string ConnectionString => $"Data Source={_path};Pooling=False";
     private PathCache<Inputs> _pathCache = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         // Rows 1-3 were written by other tools, each in its own spelling of an instant:
         // Microsoft.Data.Sqlite / datetime('now') (space), an ISO writer (T, padded fraction).
@@ -46,11 +46,11 @@ public sealed class SqliteDateTimeTextTests : IAsyncLifetime
         })));
     }
 
-    public Task DisposeAsync()
+    public ValueTask DisposeAsync()
     {
         SqliteConnection.ClearAllPools();
         File.Delete(_path);
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
     [Fact]

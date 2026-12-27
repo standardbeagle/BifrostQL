@@ -32,7 +32,7 @@ public sealed class TableLookupErrorSinkTests : IAsyncLifetime
     // Shared in-memory SQLite connections die with the last open handle; hold one.
     private Microsoft.Data.Sqlite.SqliteConnection? _conn;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _conn = new Microsoft.Data.Sqlite.SqliteConnection(ConnString);
         await _conn.OpenAsync();
@@ -41,7 +41,7 @@ public sealed class TableLookupErrorSinkTests : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_conn != null) await _conn.DisposeAsync();
     }

@@ -29,14 +29,14 @@ public abstract class JsonNullDistinctionTestBase : FullIntegrationTestBase, IAs
     /// <summary>SQL returning 1 when row <c>@id</c>'s meta holds the JSON value null (not SQL NULL).</summary>
     protected abstract string IsJsonNullSql(int id);
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(Engine), TestDatabases.NotConfiguredReason(Engine));
+        Assert.SkipUnless(TestDatabases.IsConfigured(Engine), TestDatabases.NotConfiguredReason(Engine));
         _db = await TestDatabases.CreateAsync(Engine, "json_null");
         await base.InitializeAsync(Factory(_db.ConnectionString), conn => RunAsync(conn, CreateTableSql), conn => RunAsync(conn, SeedSql));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await base.CleanupAsync();
         if (_db is not null)
@@ -69,7 +69,7 @@ public abstract class JsonNullDistinctionTestBase : FullIntegrationTestBase, IAs
             .Select(r => Convert.ToInt32(r["id"], System.Globalization.CultureInfo.InvariantCulture)).OrderBy(i => i).ToList();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Seed_HoldsAJsonNullAndASqlNull()
     {
         (await ScalarAsync(IsJsonNullSql(1))).Should().Be("1");
@@ -78,7 +78,7 @@ public abstract class JsonNullDistinctionTestBase : FullIntegrationTestBase, IAs
     }
 
     /// <summary>What the editor's Save now sends: the key and the changed field.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task SparseUpdate_LeavesTheJsonNullAJsonNull()
     {
         var write = await ExecuteQueryAsync(
@@ -95,7 +95,7 @@ public abstract class JsonNullDistinctionTestBase : FullIntegrationTestBase, IAs
     /// The control, and what the form sent before: naming meta with null writes SQL NULL, so a
     /// client that echoes a read null destroys the JSON null. The sparse update above is the fix.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task UpdateThatNamesTheColumnWithNull_WritesSqlNull()
     {
         var write = await ExecuteQueryAsync(
@@ -107,7 +107,7 @@ public abstract class JsonNullDistinctionTestBase : FullIntegrationTestBase, IAs
     }
 
     /// <summary>The null probe's contract: <c>_null: true</c> is SQL NULL only.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task NullFilter_MatchesSqlNullAndNotJsonNull()
     {
         Ids(await ExecuteQueryAsync("query { json_note(filter: { meta: { _null: true } }) { data { id } } }"))
@@ -117,7 +117,7 @@ public abstract class JsonNullDistinctionTestBase : FullIntegrationTestBase, IAs
     }
 
     /// <summary>Both nulls read as null on the wire, which is why the editor has to ask.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task Read_ReturnsNullForBoth()
     {
         var result = await ExecuteQueryAsync("query { json_note(sort: [id_asc]) { data { id meta } } }");

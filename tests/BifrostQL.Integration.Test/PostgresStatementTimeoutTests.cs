@@ -46,7 +46,7 @@ public sealed class PostgresStatementTimeoutTests : IAsyncLifetime
     /// <summary>Read per request, so a fact can switch the host's choice before it sends.</summary>
     private readonly BifrostHttpOptions _httpOptions = new() { ThrowStatementTimeoutToHost = true };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
@@ -95,15 +95,15 @@ public sealed class PostgresStatementTimeoutTests : IAsyncLifetime
             NpgsqlConnection.ClearPool(serverPool);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Read_CancelledByStatementTimeout_ThrowsToTheHost_WithNoResponseStarted()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         await using (await LockAsync(_ownConnection!, "items"))
         {
@@ -115,10 +115,10 @@ public sealed class PostgresStatementTimeoutTests : IAsyncLifetime
         _caughtWithResponseStarted.Should().Equal(false);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Write_CancelledByStatementTimeout_RollsBack_AndThrowsToTheHost()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         await using (await LockAsync(_ownConnection!, "items"))
         {
@@ -131,10 +131,10 @@ public sealed class PostgresStatementTimeoutTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM items WHERE name = 'late'")).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task HookStatement_CancelledByStatementTimeout_RollsTheWriteBack_AndThrowsToTheHost()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         // The write's own table is free; the in-transaction hook's read of hook_side waits.
         await using (await LockAsync(_ownConnection!, "hook_side"))
@@ -147,10 +147,10 @@ public sealed class PostgresStatementTimeoutTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM plain")).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ByDefault_AReadCancelledByStatementTimeout_IsAGraphQlErrorWithASentence()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         _httpOptions.ThrowStatementTimeoutToHost = false;
 
         await using (await LockAsync(_ownConnection!, "items"))
@@ -164,10 +164,10 @@ public sealed class PostgresStatementTimeoutTests : IAsyncLifetime
         _caughtWithResponseStarted.Should().BeEmpty("the mount answered it; nothing reached the host");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ByDefault_AWriteCancelledByStatementTimeout_RollsBack_AndIsAGraphQlErrorWithASentence()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         _httpOptions.ThrowStatementTimeoutToHost = false;
 
         await using (await LockAsync(_ownConnection!, "items"))
@@ -182,10 +182,10 @@ public sealed class PostgresStatementTimeoutTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM items WHERE name = 'late'")).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ByDefault_AHookStatementCancelledByStatementTimeout_IsAGraphQlErrorWithASentence()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         _httpOptions.ThrowStatementTimeoutToHost = false;
 
         await using (await LockAsync(_ownConnection!, "hook_side"))
@@ -209,10 +209,10 @@ public sealed class PostgresStatementTimeoutTests : IAsyncLifetime
         body.Should().NotContain("57014", "the driver's text stays in the server log");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task OtherDatabaseError_StillAnswersAsAGraphQlError_UnderStatus200()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         // Control: the classification is the timeout's alone. A unique violation keeps its
         // GraphQL answer and never reaches the host's handler.
@@ -223,10 +223,10 @@ public sealed class PostgresStatementTimeoutTests : IAsyncLifetime
         _caughtWithResponseStarted.Should().BeEmpty();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Request_CancelledByItsOwnToken_StillWritesNothing_AndDoesNotThrowIt()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
 
         // Its own server with no statement_timeout, so only the request's token can end the wait.
         var caught = new ConcurrentQueue<bool>();

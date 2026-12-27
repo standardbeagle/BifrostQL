@@ -49,7 +49,7 @@ public sealed class PivotColumnGuardTests : IAsyncLifetime
         "main.people.ssn { encrypt: aes-256-gcm; key-ref: config:pii; mask: last4; unmask-role: compliance }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -83,7 +83,7 @@ public sealed class PivotColumnGuardTests : IAsyncLifetime
         _model = await new DbModelLoader(factory, new MetadataLoader(Rules)).LoadAsync();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task Exec(string sql)
     {

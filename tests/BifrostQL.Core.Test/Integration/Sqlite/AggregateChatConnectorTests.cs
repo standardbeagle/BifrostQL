@@ -39,7 +39,7 @@ public sealed class AggregateChatConnectorTests : IAsyncLifetime
         "main.orders.unit_cost { visibility: hidden }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(_connString);
         await _keepAlive.OpenAsync();
@@ -76,7 +76,7 @@ public sealed class AggregateChatConnectorTests : IAsyncLifetime
             await Exec($"INSERT INTO orders (tenant_id, region, customer_id, total, order_date) VALUES (4, 'r', {2000 + i}, 1, '2025-01-01')");
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task Exec(string sql)
     {

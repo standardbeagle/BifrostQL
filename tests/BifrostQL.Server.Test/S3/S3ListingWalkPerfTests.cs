@@ -3,7 +3,6 @@ using BifrostQL.Core.Storage;
 using BifrostQL.Server.S3;
 using FluentAssertions;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace BifrostQL.Server.Test.S3
 {
@@ -20,13 +19,13 @@ namespace BifrostQL.Server.Test.S3
         private const int WarmupWalks = 1;
         private const int TimedWalks = 5;
 
-        [SkippableTheory]
+        [Theory]
         [InlineData(1000)]
         [InlineData(5000)]
         [InlineData(9999)]
         public async Task Full_walk_wall_time(int rows)
         {
-            Skip.IfNot(Environment.GetEnvironmentVariable("BIFROST_PERF") == "1",
+            Assert.SkipUnless(Environment.GetEnvironmentVariable("BIFROST_PERF") == "1",
                 "Measurement only: set BIFROST_PERF=1 to run.");
 
             var pointer = new FileMetadata

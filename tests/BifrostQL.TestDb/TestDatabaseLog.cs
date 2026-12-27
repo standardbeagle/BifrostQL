@@ -1,5 +1,5 @@
 using System.Globalization;
-using Xunit.Sdk;
+using Xunit;
 
 namespace BifrostQL.TestDb;
 
@@ -27,7 +27,7 @@ public static class TestDatabaseLog
     {
         var line = string.Create(CultureInfo.InvariantCulture,
             $"{DateTime.UtcNow:yyyy-MM-ddTHH:mm:ssZ} pid {Environment.ProcessId}: {message}");
-        TestOutcomeTracker.Active?.Diagnostics?.OnMessage(new DiagnosticMessage("[test databases] " + message));
+        TestContext.Current.SendDiagnosticMessage("[test databases] {0}", message);
         try
         {
             lock (Gate)

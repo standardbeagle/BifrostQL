@@ -28,7 +28,7 @@ public sealed class DeleteColumnRuleTests : IAsyncLifetime
     private readonly string _connectionString = $"Data Source=bifrost_delete_rules_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
     private SqliteConnection _keepAlive = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(_connectionString);
         await _keepAlive.OpenAsync();
@@ -40,7 +40,7 @@ public sealed class DeleteColumnRuleTests : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task<long> LiveRowsAsync()
     {
@@ -168,12 +168,14 @@ public sealed class DeleteColumnRuleTests : IAsyncLifetime
 
     /// <summary>Hard and soft delete, masked and refused column, single row and batch, matching value and other value.</summary>
     [AttributeUsage(AttributeTargets.Method)]
-    private sealed class CombinatorialRulesAttribute : Xunit.Sdk.DataAttribute
+    private sealed class CombinatorialRulesAttribute : Xunit.v3.DataAttribute
     {
-        public override IEnumerable<object[]> GetData(System.Reflection.MethodInfo testMethod)
-            => from rule in new[] { Masked, Refused, SoftDelete + Masked, SoftDelete + Refused }
-               from batch in new[] { false, true }
-               from total in new[] { 10, 11 }
-               select new object[] { rule, batch, total };
+        public override ValueTask<IReadOnlyCollection<ITheoryDataRow>> GetData(System.Reflection.MethodInfo testMethod, Xunit.Sdk.DisposalTracker disposalTracker)
+            => new((from rule in new[] { Masked, Refused, SoftDelete + Masked, SoftDelete + Refused }
+                    from batch in new[] { false, true }
+                    from total in new[] { 10, 11 }
+                    select new TheoryDataRow(rule, batch, total)).ToList());
+
+        public override bool SupportsDiscoveryEnumeration() => true;
     }
 }

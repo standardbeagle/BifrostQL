@@ -50,7 +50,7 @@ namespace BifrostQL.Server.Test
         private SqliteDbConnFactory _connFactory = null!;
         private ProfileModelCache _profileCache = null!;
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
         {
             _connectionString = $"Data Source=bifrost_binary_aggpivot_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
             _keepAlive = new SqliteConnection(_connectionString);
@@ -86,7 +86,7 @@ namespace BifrostQL.Server.Test
             await cmd.ExecuteNonQueryAsync();
         }
 
-        public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
         private ServiceProvider BuildProvider()
         {

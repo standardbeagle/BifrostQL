@@ -20,7 +20,7 @@ public sealed class PostgresBulkBatchDateStagingTests : IAsyncLifetime
     private PostgresGraphQlHost? _host;
     private readonly CapturingLoggerProvider _logs = new();
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
@@ -30,15 +30,15 @@ public sealed class PostgresBulkBatchDateStagingTests : IAsyncLifetime
             services: s => s.AddSingleton<ILoggerProvider>(_logs));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_bulk_sized_batch_with_a_date_column_stages_without_falling_back()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var actions = Enumerable.Range(1, 55)
             .Select(i => $"{{ insert: {{ id: {i}, trade_day: \"2026-03-{1 + i % 28:00}\", quantity: {i} }} }}");
 

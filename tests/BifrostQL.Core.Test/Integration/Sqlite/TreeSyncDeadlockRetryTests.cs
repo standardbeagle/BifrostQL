@@ -27,7 +27,7 @@ public sealed class TreeSyncDeadlockRetryTests : IAsyncLifetime
     private string ConnString => $"Data Source={_dbPath}";
     private IDbModel _model = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         await using (var conn = new SqliteConnection(ConnString))
         {
@@ -44,12 +44,12 @@ public sealed class TreeSyncDeadlockRetryTests : IAsyncLifetime
         _model = await new DbModelLoader(new SqliteDbConnFactory(ConnString), new MetadataLoader(Array.Empty<string>())).LoadAsync();
     }
 
-    public Task DisposeAsync()
+    public ValueTask DisposeAsync()
     {
         SqliteConnection.ClearAllPools();
         if (File.Exists(_dbPath))
             File.Delete(_dbPath);
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
     [Fact]

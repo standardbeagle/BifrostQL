@@ -36,7 +36,7 @@ public sealed class MutationUpsertPolicySecurityTests : IAsyncLifetime
 
     private const string RowScopeExpression = "tenant_id = {tenant_id}";
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _connectionString = $"Data Source=bifrost_upsertpolicy_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
         _keepAlive = new SqliteConnection(_connectionString);
@@ -64,7 +64,7 @@ public sealed class MutationUpsertPolicySecurityTests : IAsyncLifetime
         _schema = DbSchema.FromModel(_model);
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task<ExecutionResult> ExecuteAsync(string query, IDictionary<string, object?> userContext)
     {

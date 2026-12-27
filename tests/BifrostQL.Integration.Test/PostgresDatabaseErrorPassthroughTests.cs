@@ -44,7 +44,7 @@ public sealed class PostgresDatabaseErrorPassthroughTests : IAsyncLifetime
 
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
@@ -53,15 +53,15 @@ public sealed class PostgresDatabaseErrorPassthroughTests : IAsyncLifetime
             bifrost: options => options.AddOperation<LogTwice>());
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task CheckViolation_IsCheckViolation_NamingTheConstraint()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var error = PostgresGraphQlHost.FirstError(
             await _host!.PostAsync("""mutation { entries(insert: { week_id: 1, hours: 31 }) }"""));
@@ -72,47 +72,47 @@ public sealed class PostgresDatabaseErrorPassthroughTests : IAsyncLifetime
         error.GetRawText().Should().NotContain("31", "the refused value stays off the wire");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ListedRaise_OnInsert_AnswersTheSentence_AndTheConstraint()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         AssertLocked(await _host!.PostAsync("""mutation { entries(insert: { week_id: 2, hours: 8 }) }"""));
         (await _host.CountAsync("SELECT count(*) FROM entries WHERE week_id = 2")).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ListedRaise_OnUpdate_AnswersTheSentence()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         AssertLocked(await _host!.PostAsync("""mutation { entries(update: { id: 1, week_id: 2 }) }"""));
         (await _host.CountAsync("SELECT count(*) FROM entries WHERE id = 1 AND week_id = 1")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ListedRaise_InABatch_AnswersTheSentence_AndRollsTheBatchBack()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         AssertLocked(await _host!.PostAsync(
             """mutation { entries_batch(actions: [{ insert: { week_id: 1, hours: 3, note: "batch-first" } }, { insert: { week_id: 2, hours: 4 } }]) }"""));
         (await _host.CountAsync("SELECT count(*) FROM entries WHERE note = 'batch-first'")).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ListedRaise_InsideAnOperation_AnswersTheSentence_AndRollsTheOperationBack()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         AssertLocked(await _host!.PostAsync("""mutation { logTwice(first: 1, then: 2) }""", "u-1", "writer"));
         (await _host.CountAsync("SELECT count(*) FROM entries WHERE note = 'op'")).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task UnlistedRaise_KeepsTheSanitizedDatabaseError()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var error = PostgresGraphQlHost.FirstError(
             await _host!.PostAsync("""mutation { entries(insert: { week_id: 1, hours: 2, note: "unlisted" }) }"""));

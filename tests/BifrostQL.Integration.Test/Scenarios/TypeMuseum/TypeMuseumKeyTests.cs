@@ -76,7 +76,7 @@ public abstract partial class TypeMuseumTests<TEngine>
     private async Task<Reading> KeyOracleAsync(KeyTable table) =>
         await Doors.OracleAsync(Fixture, table.Name, KeyColumns(table), KeyNames(table));
 
-    [SkippableFact]
+    [Fact]
     public async Task EveryKeyType_ReadsBackThroughGraphQl_AndEachKeyFindsItsRow()
     {
         SkipUnlessReady();
@@ -101,7 +101,7 @@ public abstract partial class TypeMuseumTests<TEngine>
         problems.Should().BeEmpty(FrontDoors.Report(problems));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task EveryKeyType_ResolvesThroughRespGetMgetAndScan()
     {
         SkipUnlessReady();
@@ -155,7 +155,7 @@ public abstract partial class TypeMuseumTests<TEngine>
             reading[(row, column)] = value;
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task EveryKeyType_ResolvesThroughGrpcGet_IncludingZeroAndEmpty()
     {
         SkipUnlessReady();
@@ -192,7 +192,7 @@ public abstract partial class TypeMuseumTests<TEngine>
         problems.Should().BeEmpty(FrontDoors.Report(problems));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task EveryKeyType_ResolvesThroughODataFilter()
     {
         SkipUnlessReady();

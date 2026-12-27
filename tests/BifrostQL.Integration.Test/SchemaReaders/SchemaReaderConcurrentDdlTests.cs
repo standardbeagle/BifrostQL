@@ -42,14 +42,14 @@ public sealed class SchemaReaderConcurrentDdlTests
     /// while, which lost rows a page split moved behind the scan: the create-only SqlServer case
     /// failed about one run in ten with <c>anchor</c> missing (SqlServerSchemaReaderPageSplitTests).
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData(TestEngine.Postgres)]
     [InlineData(TestEngine.MySql)]
     [InlineData(TestEngine.SqlServer)]
     public Task Reader_returns_a_consistent_schema_while_another_session_creates_and_drops_tables(TestEngine engine)
         => ReadWhileChurningAsync(engine, dropEach: true);
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(TestEngine.Postgres)]
     [InlineData(TestEngine.MySql)]
     [InlineData(TestEngine.SqlServer)]
@@ -58,7 +58,7 @@ public sealed class SchemaReaderConcurrentDdlTests
 
     private static async Task ReadWhileChurningAsync(TestEngine engine, bool dropEach)
     {
-        Skip.IfNot(TestDatabases.IsConfigured(engine), TestDatabases.NotConfiguredReason(engine));
+        Assert.SkipUnless(TestDatabases.IsConfigured(engine), TestDatabases.NotConfiguredReason(engine));
 
         await using var db = await TestDatabases.CreateAsync(engine, "reader ddl race");
         await db.ExecuteAsync("CREATE TABLE anchor (id INT PRIMARY KEY, name VARCHAR(20) NOT NULL)");

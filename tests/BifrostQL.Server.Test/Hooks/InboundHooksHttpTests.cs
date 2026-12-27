@@ -35,7 +35,7 @@ namespace BifrostQL.Server.Test.Hooks
         public HttpClient Client { get; private set; } = null!;
         private string _spaDir = null!;
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
         {
             if (!TestDatabases.IsConfigured(TestEngine.Postgres))
                 return;
@@ -117,7 +117,7 @@ namespace BifrostQL.Server.Test.Hooks
             Client = app.GetTestClient();
         }
 
-        public async Task DisposeAsync()
+        public async ValueTask DisposeAsync()
         {
             if (Host is not null)
             {
@@ -221,7 +221,7 @@ namespace BifrostQL.Server.Test.Hooks
         public InboundHooksHttpTests(InboundHooksFixture fixture) => _f = fixture;
 
         private static void SkipUnlessConfigured()
-            => Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+            => Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         private static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
@@ -268,7 +268,7 @@ namespace BifrostQL.Server.Test.Hooks
                 ? await WritesFor(id)
                 : await _f.ScalarAsync($"SELECT COUNT(*) FROM webhook_inbox WHERE delivery_id = '{id}'");
 
-        [SkippableTheory]
+        [Theory]
         [MemberData(nameof(SignedRoutes))]
         public async Task A_correctly_signed_call_is_accepted_and_a_rotated_secret_list_takes_either(string route)
         {
@@ -282,7 +282,7 @@ namespace BifrostQL.Server.Test.Hooks
             }
         }
 
-        [SkippableTheory]
+        [Theory]
         [MemberData(nameof(SignedRoutes))]
         public async Task A_tampered_body_wrong_secret_stale_timestamp_or_missing_header_is_401_and_stores_or_calls_nothing(string route)
         {
@@ -312,7 +312,7 @@ namespace BifrostQL.Server.Test.Hooks
             }
         }
 
-        [SkippableFact]
+        [Fact]
         public async Task Failed_signatures_fill_the_window_but_a_correctly_signed_delivery_is_still_admitted()
         {
             SkipUnlessConfigured();
@@ -333,7 +333,7 @@ namespace BifrostQL.Server.Test.Hooks
 
         // ---- inbox ------------------------------------------------------------------------
 
-        [SkippableFact]
+        [Fact]
         public async Task Json_that_jsonb_refuses_is_kept_as_a_string_rather_than_failing_every_retry()
         {
             SkipUnlessConfigured();
@@ -346,7 +346,7 @@ namespace BifrostQL.Server.Test.Hooks
                 .Should().Be("string");
         }
 
-        [SkippableFact]
+        [Fact]
         public async Task The_same_delivery_id_twice_stores_once_and_answers_200_both_times()
         {
             SkipUnlessConfigured();
@@ -362,7 +362,7 @@ namespace BifrostQL.Server.Test.Hooks
                 .Should().Be("checkout.session.completed", "the body is stored as jsonb");
         }
 
-        [SkippableFact]
+        [Fact]
         public async Task Each_call_without_a_delivery_id_is_its_own_row_and_a_non_json_body_is_kept_as_a_string()
         {
             SkipUnlessConfigured();
@@ -388,7 +388,7 @@ namespace BifrostQL.Server.Test.Hooks
                 .Should().Be(1, "DeliveryIdHeader deduplicates on the header's value");
         }
 
-        [SkippableTheory]
+        [Theory]
         [InlineData(true)]
         [InlineData(false)]
         public async Task A_300_KiB_body_is_413_with_or_without_a_declared_length_and_stores_nothing(bool declared)
@@ -410,7 +410,7 @@ namespace BifrostQL.Server.Test.Hooks
             (await InboxCount("open-inbox")).Should().Be(before);
         }
 
-        [SkippableFact]
+        [Fact]
         public async Task A_route_answers_without_a_session_and_is_never_served_the_spa()
         {
             SkipUnlessConfigured();
@@ -441,7 +441,7 @@ namespace BifrostQL.Server.Test.Hooks
 
         // ---- basic ------------------------------------------------------------------------
 
-        [SkippableFact]
+        [Fact]
         public async Task Basic_credentials_are_checked_and_a_wrong_password_is_401()
         {
             SkipUnlessConfigured();
@@ -474,7 +474,7 @@ namespace BifrostQL.Server.Test.Hooks
         private static async Task<JsonElement> Json(HttpResponseMessage response)
             => JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.Clone();
 
-        [SkippableFact]
+        [Fact]
         public async Task An_anonymous_route_passes_key_and_body_with_a_null_caller_and_withholds_credentials_headers()
         {
             SkipUnlessConfigured();
@@ -497,7 +497,7 @@ namespace BifrostQL.Server.Test.Hooks
             body.GetProperty("has_authorization").GetBoolean().Should().BeFalse();
         }
 
-        [SkippableFact]
+        [Fact]
         public async Task A_trigger_sees_bifrost_hook_set_to_the_route_name()
         {
             SkipUnlessConfigured();
@@ -509,7 +509,7 @@ namespace BifrostQL.Server.Test.Hooks
                 .Should().BeEmpty("the setting is transaction-local and never leaks to another session");
         }
 
-        [SkippableFact]
+        [Fact]
         public async Task A_session_route_refuses_an_anonymous_caller_and_passes_the_caller_context()
         {
             SkipUnlessConfigured();
@@ -537,7 +537,7 @@ namespace BifrostQL.Server.Test.Hooks
             caller.TryGetProperty("user", out _).Should().BeFalse("the raw principal is not serialized");
         }
 
-        [SkippableFact]
+        [Fact]
         public async Task A_returned_303_redirects_a_plain_form_post()
         {
             SkipUnlessConfigured();
@@ -547,7 +547,7 @@ namespace BifrostQL.Server.Test.Hooks
             response.Headers.Location!.ToString().Should().Be("/e/tok123?decided=accepted");
         }
 
-        [SkippableFact]
+        [Fact]
         public async Task A_header_value_that_cannot_be_sent_is_a_500_found_before_the_commit()
         {
             SkipUnlessConfigured();
@@ -557,7 +557,7 @@ namespace BifrostQL.Server.Test.Hooks
             (await WritesFor(key)).Should().Be(0, "the function's work is rolled back, not committed behind a 500");
         }
 
-        [SkippableFact]
+        [Fact]
         public async Task A_function_exception_is_a_500_whose_body_carries_no_sql_text()
         {
             SkipUnlessConfigured();
@@ -568,7 +568,7 @@ namespace BifrostQL.Server.Test.Hooks
             text.Should().NotContain("secret sql text");
         }
 
-        [SkippableFact]
+        [Fact]
         public async Task The_anonymous_rate_limit_answers_429()
         {
             SkipUnlessConfigured();
@@ -647,7 +647,7 @@ namespace BifrostQL.Server.Test.Hooks
 
         private Task Notify(string key) => _f.ScalarAsync($"SELECT 0 FROM (SELECT pg_notify('bifrost_await', '{key}')) n");
 
-        [SkippableFact]
+        [Fact]
         public async Task An_awaiting_call_answers_when_the_notify_arrives()
         {
             SkipUnlessConfigured();
@@ -668,7 +668,7 @@ namespace BifrostQL.Server.Test.Hooks
             (DateTimeOffset.UtcNow - started).Should().BeLessThan(TimeSpan.FromSeconds(15), "it answered on the event, not at the timeout");
         }
 
-        [SkippableFact]
+        [Fact]
         public async Task An_awaiting_call_answers_timed_out_at_its_timeout()
         {
             SkipUnlessConfigured();
@@ -680,7 +680,7 @@ namespace BifrostQL.Server.Test.Hooks
             (DateTimeOffset.UtcNow - started).Should().BeGreaterThanOrEqualTo(TimeSpan.FromSeconds(1));
         }
 
-        [SkippableFact]
+        [Fact]
         public async Task Two_concurrent_waiters_on_different_keys_each_get_their_own_answer()
         {
             SkipUnlessConfigured();

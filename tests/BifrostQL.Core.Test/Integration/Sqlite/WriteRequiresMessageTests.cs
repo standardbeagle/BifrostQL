@@ -36,7 +36,7 @@ public sealed class WriteRequiresMessageTests : IAsyncLifetime
         "main.people.cost_rate { write-requires: rates.manage }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(_connString);
         await _keepAlive.OpenAsync();
@@ -46,7 +46,7 @@ public sealed class WriteRequiresMessageTests : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     [Fact]
     public async Task AnInvitationNamingAProfile_IsRefusedWithTheSentence_AndNothingIsWritten()

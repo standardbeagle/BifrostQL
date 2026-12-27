@@ -45,7 +45,7 @@ public abstract class ServerOperationQueryTestBase : IAsyncLifetime
     protected DelegateOperation QueryProbe => _queryProbe;
     protected StartTimer StartTimerOperation => _startTimer;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!Available) return;
         _created = true;
@@ -84,16 +84,16 @@ public abstract class ServerOperationQueryTestBase : IAsyncLifetime
         }.Concat(extraMetadata).ToArray())).LoadAsync();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (!_created) return;
         await DropDatabaseAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task QueryAsync_Sorts_ThenLimits()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
 
         var newest = await ReadAsync(context => context.QueryAsync("time_entries",
             new Dictionary<string, object?> { ["person_id"] = 2 },
@@ -104,10 +104,10 @@ public abstract class ServerOperationQueryTestBase : IAsyncLifetime
         newest.Select(row => row["note"]).Should().Equal("d", "c");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task QueryAsync_Sort_RefusesAnUnknownColumnOrAMissingDirection()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
 
         var unknown = await RunReadExpectingErrorAsync(context => context.QueryAsync("time_entries", sort: new[] { "nope_asc" }));
         var noDirection = await RunReadExpectingErrorAsync(context => context.QueryAsync("time_entries", sort: new[] { "week" }));
@@ -116,10 +116,10 @@ public abstract class ServerOperationQueryTestBase : IAsyncLifetime
         noDirection.Message.Should().Contain("'week'").And.Contain("_asc");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task QueryAsync_WithNoLimit_ReadsTheDefaultWindow_AndMinusOneReadsPastIt()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         var values = string.Join(", ", Enumerable.Range(0, 120).Select(i => $"(1, 1, {1000 + i})"));
         await ExecAsync($"INSERT INTO time_entries (tenant_id, person_id, week) VALUES {values}");
         var ofPersonOne = new Dictionary<string, object?> { ["person_id"] = 1 };
@@ -131,10 +131,10 @@ public abstract class ServerOperationQueryTestBase : IAsyncLifetime
         all.Should().HaveCount(120);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task QueryAsync_NullValueMeansIsNull()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
 
         var rows = await ReadAsync(context => context.QueryAsync("time_entries",
             new Dictionary<string, object?> { ["note"] = null },
@@ -144,10 +144,10 @@ public abstract class ServerOperationQueryTestBase : IAsyncLifetime
             "the other tenant's row with a null note stays out of reach");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task QueryAsync_NotNullMeansIsNotNull()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
 
         var rows = await ReadAsync(context => context.QueryAsync("time_entries",
             new Dictionary<string, object?> { ["note"] = BifrostOperationContext.NotNull },
@@ -158,10 +158,10 @@ public abstract class ServerOperationQueryTestBase : IAsyncLifetime
             "the other tenant's row with a note stays out of reach");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task QueryAsync_LessThan_KeepsOnlySmallerValues()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
 
         var previous = await ReadAsync(context => context.QueryAsync("time_entries",
             new Dictionary<string, object?> { ["person_id"] = 2, ["week"] = BifrostOperationContext.LessThan(12) },
@@ -172,10 +172,10 @@ public abstract class ServerOperationQueryTestBase : IAsyncLifetime
         previous.Select(row => Convert.ToInt32(row["week"])).Should().Equal(11);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task QueryAsync_LessThan_LeavesOutNulls_AndOtherTenants()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
 
         var rows = await ReadAsync(context => context.QueryAsync("time_entries",
             new Dictionary<string, object?> { ["note"] = BifrostOperationContext.LessThan("z") },
@@ -186,10 +186,10 @@ public abstract class ServerOperationQueryTestBase : IAsyncLifetime
             "a null note compares to nothing, and the other tenant's note stays out of reach");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task QueryAsync_LessThan_RefusesNull_BecauseNothingIsLessThanNull()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
 
         var refused = await RunReadExpectingErrorAsync(context => context.QueryAsync("time_entries",
             new Dictionary<string, object?> { ["week"] = BifrostOperationContext.LessThan(null!) }));
@@ -197,10 +197,10 @@ public abstract class ServerOperationQueryTestBase : IAsyncLifetime
         refused.Code.Should().Be(BifrostExecutionError.InvalidValueCode);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task QueryAsync_NullTestOrSort_OnAReadDeniedColumn_IsRefusedLikeAGeneratedRead()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
 
         var filtered = await RunReadExpectingErrorAsync(context => context.QueryAsync("time_entries",
             new Dictionary<string, object?> { ["secret"] = BifrostOperationContext.NotNull }, columns: new[] { "week" }));
@@ -405,10 +405,10 @@ public abstract class ServerOperationRowLockTestBase : ServerOperationQueryTestB
     /// </summary>
     protected virtual bool ScopedLockSkipsOtherRows => true;
 
-    [SkippableFact]
+    [Fact]
     public async Task ConcurrentStarts_EachStopThePreviousEntry_LeavingOneRunning()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
 
         var results = await Task.WhenAll(Enumerable.Range(0, ConcurrentRuns)
             .Select(_ => Task.Run(() => ExecuteAsync("mutation { startTimer(personId: 1) }", Caller()))));
@@ -419,10 +419,10 @@ public abstract class ServerOperationRowLockTestBase : ServerOperationQueryTestB
         (await CountAsync("person_id = 1 AND stopped_at IS NOT NULL")).Should().Be(ConcurrentRuns - 1, "each start stopped the one before it");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ConcurrentCopies_DoNotReenterTheEmptinessCheck()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
 
         var results = await Task.WhenAll(Enumerable.Range(0, ConcurrentRuns)
             .Select(_ => Task.Run(() => ExecuteAsync("mutation { copyWeek(personId: 2, from: 12, to: 40) }", Caller()))));
@@ -433,10 +433,10 @@ public abstract class ServerOperationRowLockTestBase : ServerOperationQueryTestB
             .And.Subject.Count().Should().Be(ConcurrentRuns);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task LockRow_HoldsTheRowUntilTheOperationCommits()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         var locked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         MutationProbe.Body = async context =>
@@ -456,10 +456,10 @@ public abstract class ServerOperationRowLockTestBase : ServerOperationQueryTestB
         (await TryLockPersonOneAsync()).Should().BeTrue("commit released the lock");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task LockRow_IsReleasedWhenTheOperationRollsBack()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         var locked = false;
         MutationProbe.Body = async context =>
         {
@@ -474,10 +474,10 @@ public abstract class ServerOperationRowLockTestBase : ServerOperationQueryTestB
         (await TryLockPersonOneAsync()).Should().BeTrue();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task LockRow_ReachesARowTheCallerMayNotWriteOrRead()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         var lockedOwnRow = false;
         MutationProbe.Body = async context =>
         {
@@ -499,10 +499,10 @@ public abstract class ServerOperationRowLockTestBase : ServerOperationQueryTestB
             "nor a grant to read it");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task LockRow_TreatsARowOutsideTheCallersTenantAsMissing()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         MutationProbe.Body = context => context.LockRowAsync("people", new Dictionary<string, object?> { ["id"] = 3 });
         var outsideTenant = await ExecuteAsync("mutation { mutationProbe }", Caller(tenantId: 1));
 
@@ -515,10 +515,10 @@ public abstract class ServerOperationRowLockTestBase : ServerOperationQueryTestB
         error.Message.Should().Be(missingError.Message, "the caller must not learn another tenant's row exists");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task LockRow_OutsideTheCallersTenant_TakesNoLock()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         var free = false;
         MutationProbe.Body = async context =>
         {
@@ -532,10 +532,10 @@ public abstract class ServerOperationRowLockTestBase : ServerOperationQueryTestB
         free.Should().Be(ScopedLockSkipsOtherRows, "a tenant must not be able to block another tenant's writes");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task LockRow_WithNoTenantInTheUserContext_IsDenied()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         await LoadModelAsync($":root {{ {MetadataKeys.Operations.Tenant}: {MetadataKeys.Operations.TenantOptional} }}");
         MutationProbe.Body = context => context.LockRowAsync("people", new Dictionary<string, object?> { ["id"] = 1 });
 
@@ -547,10 +547,10 @@ public abstract class ServerOperationRowLockTestBase : ServerOperationQueryTestB
         error.Message.Should().Contain("Tenant context required", "the lock itself must fail closed when the operation allows no tenant");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ACommittedWrite_FiresTheObserver()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         MutationProbe.Body = context => context.InsertAsync("time_entries", new Dictionary<string, object?> { ["person_id"] = 1, ["week"] = 61 });
 
         (await ExecuteAsync("mutation { mutationProbe }", Caller())).Errors.Should().BeNullOrEmpty();
@@ -559,10 +559,10 @@ public abstract class ServerOperationRowLockTestBase : ServerOperationQueryTestB
         MutationsObserved.Tables.Should().ContainSingle();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AReadFailureCaughtAfterAWrite_RollsTheOperationBack_AndTheClientSeesIt()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         await ExecAsync("DROP TABLE keyless");
         string? caughtCode = null;
         MutationProbe.Body = async context =>
@@ -587,10 +587,10 @@ public abstract class ServerOperationRowLockTestBase : ServerOperationQueryTestB
         MutationsObserved.Tables.Should().BeEmpty("no observer sees a write that was rolled back");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AfterACaughtReadFailure_NoStatementRuns_OnAnyEngine()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         await ExecAsync("DROP TABLE keyless");
         Exception? readRefusal = null, writeRefusal = null, lockRefusal = null;
         MutationProbe.Body = async context =>
@@ -611,10 +611,10 @@ public abstract class ServerOperationRowLockTestBase : ServerOperationQueryTestB
         (await CountAsync("week = 63")).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ACaughtRefusalThatRanNoStatement_LeavesTheOperationAbleToContinue()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         MutationProbe.Body = async context =>
         {
             await FluentActions.Awaiting(() => context.QueryAsync("time_entries", new Dictionary<string, object?>(), new[] { "secret" }))
@@ -640,10 +640,10 @@ public abstract class ServerOperationRowLockTestBase : ServerOperationQueryTestB
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task LockRow_OnAMissingRow_SaysSo_AndLeavesTheOperationAbleToContinue()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
 
         MutationProbe.Body = context => context.LockRowAsync("people", new Dictionary<string, object?> { ["id"] = 999 });
         var uncaught = await ExecuteAsync("mutation { mutationProbe }", Caller());
@@ -661,10 +661,10 @@ public abstract class ServerOperationRowLockTestBase : ServerOperationQueryTestB
         (await CountAsync("week = 77")).Should().Be(1, "no row to lock is an answer, not a failed statement");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task LockRow_LocksACompositeKey_AndRefusesAnythingElse()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         await ExecAsync("INSERT INTO week_locks (person_id, week) VALUES (1, 10), (1, 11)");
 
         async Task<ExecutionResult> LockAsync(string table, Dictionary<string, object?> key)
@@ -687,10 +687,10 @@ public abstract class ServerOperationRowLockTestBase : ServerOperationQueryTestB
         noColumn.Errors.Should().ContainSingle().Which.Message.Should().Contain("has no column 'nope'");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task LockRow_FromAQueryOperation_IsRefused()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         QueryProbe.Body = context => context.LockRowAsync("people", new Dictionary<string, object?> { ["id"] = 1 });
 
         var result = await ExecuteAsync("{ queryProbe }", Caller());
@@ -867,10 +867,10 @@ public sealed class PostgresServerOperationConcurrencyTests : ServerOperationRow
             await _db.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ACaughtInvalidValueRead_RollsTheOperationBack_WithItsCode()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         MutationProbe.Body = async context =>
         {
             await context.UpdateAsync("time_entries", new Dictionary<string, object?> { ["id"] = 1, ["note"] = "written" });
@@ -908,11 +908,11 @@ public sealed class PostgresServerOperationConcurrencyTests : ServerOperationRow
         new object[] { 1.5m }, new object[] { 1.5d }, new object[] { 2.5m }, new object[] { 2.5d }, new object[] { 2.4m },
     };
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(FractionalKeys))]
     public async Task AFractionalKey_MatchesNoRow_InsteadOfRoundingOntoOne(object key)
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
 
         var (affected, result) = await UpdateAsync("time_entries", "id", key, "rounded");
 
@@ -921,10 +921,10 @@ public sealed class PostgresServerOperationConcurrencyTests : ServerOperationRow
         (await CountAsync("note = 'rounded'")).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ABooleanKey_IsAnError_InsteadOfAddressingRowOne()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
 
         var (_, result) = await UpdateAsync("time_entries", "id", true, "from-bool");
 
@@ -932,10 +932,10 @@ public sealed class PostgresServerOperationConcurrencyTests : ServerOperationRow
         (await CountAsync("note = 'from-bool'")).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ABigintKeyOutsideTheColumnsRange_MatchesNoRow()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
 
         var (affected, result) = await UpdateAsync("time_entries", "id", 1L << 40, "too-big");
 
@@ -943,13 +943,13 @@ public sealed class PostgresServerOperationConcurrencyTests : ServerOperationRow
         affected.Should().Be(0);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("1.5")]
     [InlineData("2.4")]
     [InlineData("abc")]
     public async Task TextThatIsNotAnIntegerKey_IsInvalidValue_AndChangesNothing(string key)
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
 
         var (_, result) = await UpdateAsync("time_entries", "id", key, "from-text");
 
@@ -957,12 +957,12 @@ public sealed class PostgresServerOperationConcurrencyTests : ServerOperationRow
         (await CountAsync("note = 'from-text'")).Should().Be(0);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(2)]
     [InlineData("2")]
     public async Task AWholeKey_AddressesItsRow_AsANumberOrAsText(object key)
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
 
         var (affected, result) = await UpdateAsync("time_entries", "id", key, "whole");
 
@@ -971,10 +971,10 @@ public sealed class PostgresServerOperationConcurrencyTests : ServerOperationRow
         (await CountAsync("id = 2 AND note = 'whole'")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AUuidKey_AddressesItsRow_AsAGuidOrAsText()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         var id = Guid.NewGuid();
         await ExecAsync($"INSERT INTO uuid_keyed (id) VALUES ('{id}')");
 
@@ -982,10 +982,10 @@ public sealed class PostgresServerOperationConcurrencyTests : ServerOperationRow
         (await UpdateAsync("uuid_keyed", "id", id.ToString(), "text")).Affected.Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ADateTimeWithATime_DoesNotLandOnADateKey()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         await ExecAsync("INSERT INTO date_keyed (d) VALUES ('2026-01-01')");
 
         (await UpdateAsync("date_keyed", "d", new DateTime(2026, 1, 1, 13, 30, 0), "wrong")).Affected.Should().Be(0, "13:30 on that day is not that date");
@@ -993,10 +993,10 @@ public sealed class PostgresServerOperationConcurrencyTests : ServerOperationRow
         (await UpdateAsync("date_keyed", "d", "2026-01-01", "right")).Affected.Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task LockRow_WithAFractionalKey_FindsNoRow()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         MutationProbe.Body = context => context.LockRowAsync("people", new Dictionary<string, object?> { ["id"] = 1.5m });
 
         var result = await ExecuteAsync("mutation { mutationProbe }", Caller());
@@ -1004,10 +1004,10 @@ public sealed class PostgresServerOperationConcurrencyTests : ServerOperationRow
         result.Errors.Should().ContainSingle().Which.Code.Should().Be(BifrostOperationContext.LockRowNotFoundCode);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task DeleteAsync_WithAFractionalKey_DeletesNothing()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         int? affected = null;
         MutationProbe.Body = async context => affected = await context.DeleteAsync("time_entries", new Dictionary<string, object?> { ["id"] = 2.4m });
 
@@ -1017,10 +1017,10 @@ public sealed class PostgresServerOperationConcurrencyTests : ServerOperationRow
         (await CountAsync("id = 2")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task QueryAsync_ComparesANumberAsANumber()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
 
         (await ReadIdsAsync(1.5m)).Should().BeEmpty("no row has that id");
         // 1 is less than 1.4, whereas 1.4 cast to integer is 1.
@@ -1034,10 +1034,10 @@ public sealed class PostgresServerOperationConcurrencyTests : ServerOperationRow
     /// What leaving a non-text value bare costs on the types that had no comparison operator
     /// for it. Each read matched under the old unconditional cast.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task ANonTextValue_OnTheTypesWithoutANumericOperator()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         await ExecAsync("INSERT INTO measures (id, reading, price, at_time) VALUES (1, 1.1, 2.50, '13:30')");
 
         async Task<ExecutionResult> ReadAsync(string column, object value)
@@ -1060,10 +1060,10 @@ public sealed class PostgresServerOperationConcurrencyTests : ServerOperationRow
         (await ReadAsync("at_time", new DateTime(2026, 1, 1, 13, 30, 0))).Errors.Should().ContainSingle("Postgres has no time = timestamp operator; a loud refusal");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task LockRow_RefusesAHistoryTable_LikeEveryOtherPath()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         await LoadModelAsync(
             $":root {{ history-table: {TableSchema}.trail }}",
             $"{TableSchema}.week_locks {{ history: enabled }}");
@@ -1081,10 +1081,10 @@ public sealed class PostgresServerOperationConcurrencyTests : ServerOperationRow
     /// from metadata as text, so both comparisons have to cast them. A child's key is the parent's
     /// value as read, so it binds as text only when the parent's key is text and the child's is not.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task TreeSyncLoad_FindsARootAndItsChildren_ByATextUuidKey()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         await ExecAsync("""
             CREATE TABLE sync_orders (id UUID PRIMARY KEY, title TEXT);
             CREATE TABLE sync_lines (id UUID PRIMARY KEY, order_id UUID NOT NULL REFERENCES sync_orders(id), label TEXT);
@@ -1172,10 +1172,10 @@ public sealed class PostgresServerOperationConcurrencyTests : ServerOperationRow
         return (row, new DeferredUndoEngine(Model, ConnFactory, mutations));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Undo_RestoresARowWithAUuidKey()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         var (row, engine) = await SeedUuidUndoAsync("held", rowName: "edited");
 
         (await engine.UndoAsync(1, new Dictionary<string, object?>())).Should().Be(new DeferredUndoResult(1, 1, 0, false));
@@ -1183,10 +1183,10 @@ public sealed class PostgresServerOperationConcurrencyTests : ServerOperationRow
         (await ReadTextAsync($"SELECT name FROM uuid_undo WHERE id = '{row}'")).Should().Be("original");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ResumedUndo_FindsAnAlreadyRestoredRowByItsUuidKey()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         var (_, engine) = await SeedUuidUndoAsync("undoing", rowName: "original");
 
         (await engine.UndoAsync(1, new Dictionary<string, object?>())).Should().Be(new DeferredUndoResult(1, 1, 0, false));
@@ -1194,10 +1194,10 @@ public sealed class PostgresServerOperationConcurrencyTests : ServerOperationRow
         (await ReadTextAsync("SELECT state FROM change_sets WHERE id = 1")).Should().Be("undone");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task LockRow_ComparesAUuidTenantColumn_WithATextClaim()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         await LoadModelAsync($"{TableSchema}.uuid_tenant {{ tenant-filter: tenant_id }}");
         var (mine, other) = (Guid.NewGuid(), Guid.NewGuid());
         var row = Guid.NewGuid();
@@ -1215,10 +1215,10 @@ public sealed class PostgresServerOperationConcurrencyTests : ServerOperationRow
         (await LockAsTenantAsync(other)).Errors.Should().ContainSingle().Which.Code.Should().Be(BifrostOperationContext.LockRowNotFoundCode);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task LockRow_TakesAUuidKeyAsAGuid()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         var id = Guid.NewGuid();
         await ExecAsync($"INSERT INTO uuid_keyed (id) VALUES ('{id}')");
 
@@ -1233,10 +1233,10 @@ public sealed class PostgresServerOperationConcurrencyTests : ServerOperationRow
     /// stopping the first run's entry. Keeps the suite above from passing on a fixture that
     /// cannot race.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task WithoutTheLock_TwoStartsBothReadNothingRunning_AndOneFailsOnTheIndex()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         var bothRead = new Barrier(2);
         StartTimerOperation.TakesLock = false;
         StartTimerOperation.AfterRead = () => Task.Run(() => bothRead.SignalAndWait(TimeSpan.FromSeconds(30)));
@@ -1299,10 +1299,10 @@ public sealed class MySqlServerOperationConcurrencyTests : ServerOperationRowLoc
     /// read fixes the snapshot, so a lock taken after it serializes the operation but the operation
     /// still reads rows as they were before it waited.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task ALockTakenAfterARead_StillReadsTheEarlierSnapshot()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         var ofPersonOne = new Dictionary<string, object?> { ["person_id"] = 1 };
         var seenAfterTheLock = -1;
         MutationProbe.Body = async context =>

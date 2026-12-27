@@ -37,7 +37,7 @@ public sealed class FileDownloadFilterGuardTests : IAsyncLifetime
 
     private static readonly string[] Rules = { "*.documents { }" };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _connectionString = $"Data Source=bifrost_file_guard_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
         _keepAlive = new SqliteConnection(_connectionString);
@@ -67,7 +67,7 @@ public sealed class FileDownloadFilterGuardTests : IAsyncLifetime
         await Exec($"INSERT INTO documents(id, file_data) VALUES (1, '{metadata.ToJson().Replace("'", "''")}')");
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _keepAlive.DisposeAsync();
         SqliteConnection.ClearAllPools();

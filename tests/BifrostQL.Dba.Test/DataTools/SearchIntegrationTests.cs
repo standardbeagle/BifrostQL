@@ -99,7 +99,7 @@ public sealed class SearchIntegrationTests : IClassFixture<SearchIntegrationTest
     private static Task<DbaSection<DbaSearchResult>> RunAsync(Fixture f, DbaSearchRequest r, DbaSearchGate? gate = null) =>
         f.Session.Provider.Search.SearchAsync(f.Session, f.Model, r, gate ?? new DbaSearchGate(), CancellationToken.None);
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Every_object_kind_is_listed_and_found_by_its_operator(BifrostDbProvider engine)
     {
@@ -143,7 +143,7 @@ public sealed class SearchIntegrationTests : IClassFixture<SearchIntegrationTest
         }
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task A_word_finds_definitions_and_comments_and_says_where(BifrostDbProvider engine)
     {
@@ -163,7 +163,7 @@ public sealed class SearchIntegrationTests : IClassFixture<SearchIntegrationTest
         }
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Content_hits_carry_the_row_key_the_column_and_facets_count_them(BifrostDbProvider engine)
     {
@@ -199,7 +199,7 @@ public sealed class SearchIntegrationTests : IClassFixture<SearchIntegrationTest
         kept.Content.Hits.Select(h => h.KeyText).Should().BeEquivalentTo(["1", "3"]);
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Content_leaves_hidden_columns_out_unless_asked_and_caps_rows_per_table(BifrostDbProvider engine)
     {
@@ -218,7 +218,7 @@ public sealed class SearchIntegrationTests : IClassFixture<SearchIntegrationTest
         whole.Tables.Should().ContainSingle(t => t.Table == "contacts" && !t.More);
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Content_is_off_over_the_size_limit_unless_in_names_the_tables(BifrostDbProvider engine)
     {
@@ -241,7 +241,7 @@ public sealed class SearchIntegrationTests : IClassFixture<SearchIntegrationTest
         (await RunAsync(f, Request(Term("contacts", "table")))).Data!.Content.State.Should().Be("no-terms");
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task A_spent_time_budget_stops_the_content_search_and_says_so(BifrostDbProvider engine)
     {
@@ -273,7 +273,7 @@ public sealed class SearchIntegrationTests : IClassFixture<SearchIntegrationTest
         }
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task A_budget_spent_partway_keeps_the_rows_read_and_reads_no_further_table(BifrostDbProvider engine)
     {

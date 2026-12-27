@@ -54,10 +54,10 @@ public sealed class ForeignKeyDeleteRuleReaderTests
         await cmd.ExecuteNonQueryAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_reader_reports_each_delete_rule()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         await using var db = await TestDatabases.CreateAsync(TestEngine.Postgres, "fkrule");
         await using var conn = new NpgsqlConnection(db.ConnectionString);
         await conn.OpenAsync();
@@ -66,10 +66,10 @@ public sealed class ForeignKeyDeleteRuleReaderTests
         AssertRules(await new PostgresSchemaReader().ReadSchemaAsync(conn), restrict: true, fk => fk.ConstraintName);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_reader_reports_each_delete_rule()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
         await using var db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "fkrule");
         await using var conn = new SqlConnection(db.ConnectionString);
         await conn.OpenAsync();
@@ -79,10 +79,10 @@ public sealed class ForeignKeyDeleteRuleReaderTests
         AssertRules(await new SqlServerSchemaReader().ReadSchemaAsync(conn), restrict: false, fk => fk.ConstraintName);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task MySql_reader_reports_each_delete_rule()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
         await using var db = await TestDatabases.CreateAsync(TestEngine.MySql, "fkrule");
         await using var conn = new MySqlConnection(db.ConnectionString);
         await conn.OpenAsync();

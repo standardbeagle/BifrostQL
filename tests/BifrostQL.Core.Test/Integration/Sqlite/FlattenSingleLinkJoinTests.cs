@@ -25,7 +25,7 @@ public sealed class FlattenSingleLinkJoinTests : IAsyncLifetime
     private const string EndpointPath = "/graphql";
     private SqliteConnection _keepAlive = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -49,7 +49,7 @@ public sealed class FlattenSingleLinkJoinTests : IAsyncLifetime
         }
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private static QueryIntentExecutor BuildExecutor()
     {

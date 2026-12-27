@@ -59,4 +59,14 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
         public BulkBatchKeyCollisionException(BulkBatchPlan plan)
             : base($"Two actions of the batch for '{plan.TableSchema}.{plan.TableDbName}' have keys the database compares as equal.", null) { }
     }
+
+    /// <summary>
+    /// The target may drop an inserted row without an error, and a set-based statement does not say
+    /// which one. Nothing was written; the per-row path counts each row. An expected outcome, not a fault.
+    /// </summary>
+    internal sealed class BulkBatchDropsRowsException : BulkBatchStagingException
+    {
+        public BulkBatchDropsRowsException(BulkBatchPlan plan)
+            : base($"A unique index of '{plan.TableSchema}.{plan.TableDbName}' ignores duplicate rows.", null) { }
+    }
 }

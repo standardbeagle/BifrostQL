@@ -491,12 +491,14 @@ namespace BifrostQL.Core.Resolvers
             return result.TotalAffected;
         }
 
-        /// <summary>A staging failure is a warning; two spellings of one key are the caller's data, and expected.</summary>
+        /// <summary>A staging failure is a warning; two spellings of one key are the caller's data, and an index that ignores duplicates the table's.</summary>
         private static void LogStagingFallback(
             ILogger? logger, IDbTable table, BulkBatch.BulkBatchPlanBuilder.BuiltBulkBatch built, BulkBatch.BulkBatchStagingException ex)
         {
             if (ex is BulkBatch.BulkBatchKeyCollisionException)
                 logger?.LogDebug("Bulk batch fast path skipped for {Table}: two actions have keys the database compares as equal", table.DbName);
+            else if (ex is BulkBatch.BulkBatchDropsRowsException)
+                logger?.LogDebug("Bulk batch fast path skipped for {Table}: a unique index ignores duplicate rows", table.DbName);
             else
                 logger?.LogWarning(ex,
                     "Bulk batch staging failed for {Table}; running the {Rows}-row batch on the per-row path instead",
@@ -1157,13 +1159,13 @@ namespace BifrostQL.Core.Resolvers
         /// batch, so one row's before-image, approval divert signal, or logical verb can
         /// never be read as the next row's. Only the per-transaction bag (the deferred
         /// held change set) spans the batch.
-        /// <paramref name="write"/> returns the generated identity for an insert (so the
-        /// event can name the row) or the affected-row count for an update/delete (so a
-        /// zero-row no-op records nothing).
+        /// <paramref name="write"/> returns what the hooks get as the result, the generated
+        /// identity for an insert (so the event can name the row) or the row count for an
+        /// update/delete, and the rows the statement changed (so a zero-row no-op records nothing).
         /// </summary>
-        private static async Task<(T Result, string? PendingApproval)> RunHookedWriteAsync<T>(
+        private static async Task<(int Affected, string? PendingApproval)> RunHookedWriteAsync(
             BatchExecutionContext ctx, MutationType type, IDictionary<string, object?> data,
-            Func<Task<T>> write, Func<T, int> affectedRows, MutationType? logicalType = null)
+            Func<Task<(object? Result, int AffectedRows)>> write, MutationType? logicalType = null)
         {
             var hookContext = HookContext(ctx, type, data);
             if (logicalType is not null)
@@ -1173,16 +1175,15 @@ namespace BifrostQL.Core.Resolvers
             // transaction. Skip its write (and the after-write hooks) so nothing applies; the
             // batch commits the pending row with the rest and surfaces pending-approval.
             if (ApprovalInterceptMutationHook.TryGetDivertMessage(hookContext, out var divertMessage))
-                return (default!, divertMessage);
-            var result = await write();
-            var affected = affectedRows(result);
+                return (0, divertMessage);
+            var (result, affected) = await write();
             // Per-row hooks run now, before the next row's statement; set-aware hooks get this
             // row with the rest once the batch is written.
             await MutationNotifier.RunPerRowInTransactionHooksAsync(ctx.TransformContext.Services, hookContext, result, affected);
             if (affected > 0)
                 ctx.SetRows.Add(new MutationSetRow(
                     type, data, type == MutationType.Insert ? result : MutationCommandExecutor.KeyOf(ctx.Table, data), hookContext.MutationState));
-            return (result, null);
+            return (affected, null);
         }
 
         private static async Task<BatchActionOutcome?> ExecuteInsert(BatchExecutionContext ctx, Dictionary<string, object?> data)
@@ -1203,28 +1204,19 @@ namespace BifrostQL.Core.Resolvers
             data = transformResult.Data;
 
             var tableRef = dialect.TableReference(table.TableSchema, table.DbName);
-            // Capture the generated identity (mirroring the single-row insert) so a CDC
-            // event can name a row whose key the client did not supply. A successful
-            // single-row insert affects exactly one row.
             var insertInto = MutationCommandExecutor.BuildInsertInto(dialect, table, tableRef, data.Keys);
             var returning = dialect.ReturningIdentityClauseFor(table.KeyColumns.Select(k => k.ColumnName).ToList());
-            var sql = returning != null
-                ? $"{insertInto}{returning};"
-                : $"{insertInto};SELECT {dialect.LastInsertedIdentity} ID;";
-            var (_, insertPending) = await RunHookedWriteAsync(ctx, MutationType.Insert, data, async () =>
+            var (inserted, insertPending) = await RunHookedWriteAsync(ctx, MutationType.Insert, data, async () =>
             {
-                await using var cmd = ctx.Conn.CreateCommand();
-                cmd.CommandText = sql;
-                cmd.Transaction = ctx.Transaction;
-                AddParameters(cmd, data);
-                var identity = await cmd.ExecuteScalarAsync(ctx.Ct);
+                var (identity, rows) = await MutationCommandExecutor.ExecuteInsert(
+                    ctx.Conn, ctx.Transaction, dialect, insertInto, returning, data, ctx.Ct);
                 // policy-write-scope judges the row as written, before the per-row hooks run.
-                await transformResult.EnsureInsertedRowInScopeAsync(data, identity, 1);
-                return identity;
-            }, affectedRows: _ => 1);
+                await transformResult.EnsureInsertedRowInScopeAsync(data, identity, rows);
+                return (identity, rows);
+            });
             if (insertPending is not null)
                 return new BatchActionOutcome(0, MutationType.Insert, data, null, insertPending);
-            return new BatchActionOutcome(1, MutationType.Insert, data, transformResult.StateTransition);
+            return new BatchActionOutcome(inserted, MutationType.Insert, data, transformResult.StateTransition);
         }
 
         private static async Task<BatchActionOutcome?> ExecuteUpdate(BatchExecutionContext ctx, Dictionary<string, object?> data)
@@ -1298,8 +1290,8 @@ namespace BifrostQL.Core.Resolvers
                     rows, transformResult.ConflictOnNoRows, inferredTarget: false,
                     $"{table.TableSchema}.{table.DbName}");
 
-                return rows;
-            }, affectedRows: rows => rows);
+                return (rows, rows);
+            });
             if (updatePending is not null)
                 return new BatchActionOutcome(0, MutationType.Update, updatedData, null, updatePending);
             return new BatchActionOutcome(affected, MutationType.Update, updatedData, transformResult.StateTransition);
@@ -1372,8 +1364,9 @@ namespace BifrostQL.Core.Resolvers
                     cmd.Transaction = ctx.Transaction;
                     AddParameters(cmd, dbData);
                     AddExtraParameters(cmd, additionalFilter.Parameters);
-                    return await cmd.ExecuteCountedWriteAsync(dialect, ctx.Ct);
-                }, affectedRows: rows => rows, MutationType.Delete);
+                    var rows = await cmd.ExecuteCountedWriteAsync(dialect, ctx.Ct);
+                    return (rows, rows);
+                }, MutationType.Delete);
                 if (softPending is not null)
                     return new BatchActionOutcome(0, MutationType.Update, dbData, null, softPending);
                 return new BatchActionOutcome(softAffected, MutationType.Update, dbData, transformResult.StateTransition);
@@ -1393,8 +1386,9 @@ namespace BifrostQL.Core.Resolvers
                 deleteCmd.Transaction = ctx.Transaction;
                 AddParameters(deleteCmd, predicateData);
                 AddExtraParameters(deleteCmd, additionalFilter.Parameters);
-                return await deleteCmd.ExecuteCountedWriteAsync(dialect, ctx.Ct);
-            }, affectedRows: rows => rows);
+                var rows = await deleteCmd.ExecuteCountedWriteAsync(dialect, ctx.Ct);
+                return (rows, rows);
+            });
             if (deletePending is not null)
                 return new BatchActionOutcome(0, MutationType.Delete, predicateData, null, deletePending);
             return new BatchActionOutcome(deleteAffected, MutationType.Delete, predicateData, transformResult.StateTransition);

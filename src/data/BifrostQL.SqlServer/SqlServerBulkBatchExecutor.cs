@@ -35,11 +35,7 @@ public sealed class SqlServerBulkBatchExecutor : IBulkBatchExecutor
 
         try
         {
-            await using (var ddl = sqlConnection.CreateCommand())
-            {
-                ddl.CommandText = SqlServerBulkBatchSql.BuildStagingDdl(dialect, tableRef, stagingName, outName, plan.StagingColumns);
-                await ddl.ExecuteNonQueryAsync(cancellationToken);
-            }
+            await CreateStagingAsync(sqlConnection, null, tableRef, stagingName, outName, plan, cancellationToken);
 
             using var bulkCopy = new SqlBulkCopy(sqlConnection) { DestinationTableName = dialect.EscapeIdentifier(stagingName) };
             using var reader = new StagedRowDataReader(plan.StagingColumns, plan.Rows);
@@ -82,12 +78,7 @@ public sealed class SqlServerBulkBatchExecutor : IBulkBatchExecutor
             () => Task.CompletedTask,
             tableRef, async () =>
         {
-            await using (var ddl = sqlConnection.CreateCommand())
-            {
-                ddl.Transaction = sqlTransaction;
-                ddl.CommandText = SqlServerBulkBatchSql.BuildStagingDdl(dialect, tableRef, stagingName, outName, plan.StagingColumns);
-                await ddl.ExecuteNonQueryAsync(cancellationToken);
-            }
+            await CreateStagingAsync(sqlConnection, sqlTransaction, tableRef, stagingName, outName, plan, cancellationToken);
             using var bulkCopy = new SqlBulkCopy(sqlConnection, SqlBulkCopyOptions.Default, sqlTransaction)
             {
                 DestinationTableName = dialect.EscapeIdentifier(stagingName),
@@ -108,6 +99,23 @@ public sealed class SqlServerBulkBatchExecutor : IBulkBatchExecutor
         // The caller's connection outlives this batch, so its #temp tables must not.
         await ExecuteAsync(sqlConnection, sqlTransaction, drop, cancellationToken);
         return new BulkBatchResult(totalAffected, affectedSeqs, BulkStagingLoad.Stream);
+    }
+
+    private static async Task CreateStagingAsync(
+        SqlConnection connection, SqlTransaction? transaction, string tableRef, string stagingName, string outName,
+        BulkBatchPlan plan, CancellationToken ct)
+    {
+        await using var ddl = connection.CreateCommand();
+        ddl.Transaction = transaction;
+        ddl.CommandText = SqlServerBulkBatchSql.BuildStagingDdl(SqlServerDialect.Instance, tableRef, stagingName, outName, plan.StagingColumns);
+        if (!plan.Groups.Any(g => g.Op == BulkOpCode.Insert))
+        {
+            await ddl.ExecuteNonQueryAsync(ct);
+            return;
+        }
+        ddl.CommandText += "\r\n" + SqlServerBulkBatchSql.BuildDropsDuplicatesSelect(tableRef);
+        if ((int)(await ddl.ExecuteScalarAsync(ct))! != 0)
+            throw new BulkBatchDropsRowsException(plan);
     }
 
     private static async Task<int> ExecuteDmlAsync(

@@ -530,24 +530,20 @@ public class LocalStorageProviderTests : IDisposable
     public async Task CopyAsync_IntoAFolderAnotherWriteIsClearing_Succeeds()
     {
         await _provider.UploadAsync(TransferConfig, "in/x", new byte[] { 1, 2, 3 });
-        string NewKey() => $"docs/file/{Upload}/{Guid.NewGuid():N}";
-        using var done = new CancellationTokenSource();
-        var clearing = Task.Run(async () =>
-        {
-            while (!done.IsCancellationRequested)
-                await _provider.DeleteAsync(TransferConfig, NewKey());
-        });
 
-        for (var i = 0; i < 300; i++)
+        // Each writer's delete takes the folder away whenever the other has no file in it yet.
+        async Task WriteAndDelete()
         {
-            var key = NewKey();
-            await _provider.CopyAsync(TransferConfig, "in/x", new StoredObject(3, null), key, "image/png");
-            Assert.Equal(3, (await _provider.StatAsync(TransferConfig, key))!.Size);
-            await _provider.DeleteAsync(TransferConfig, key);
+            for (var i = 0; i < 1000; i++)
+            {
+                var key = $"docs/file/{Upload}/{Guid.NewGuid():N}";
+                await _provider.CopyAsync(TransferConfig, "in/x", new StoredObject(3, null), key, "image/png");
+                Assert.Equal(3, (await _provider.StatAsync(TransferConfig, key))!.Size);
+                await _provider.DeleteAsync(TransferConfig, key);
+            }
         }
 
-        await done.CancelAsync();
-        await clearing;
+        await Task.WhenAll(Task.Run(WriteAndDelete), Task.Run(WriteAndDelete));
     }
 
     [Fact]

@@ -336,14 +336,21 @@ internal sealed class ChaosHost : IAsyncDisposable
     public IReadOnlyDictionary<string, int> OpenSessions()
     {
         var result = new Dictionary<string, int>();
-        foreach (var name in new[] { "PgwireConnectionLimiter", "RespConnectionLimiter", "LdapConnectionLimiter", "GrpcConnectionLimiter", "BinaryTransportConnectionLimiter" })
+        var server = typeof(PgWireOptions).Assembly;
+        foreach (var type in new[]
         {
-            var type = typeof(PgWireOptions).Assembly.GetType("BifrostQL.Server." + name, throwOnError: true)!;
+            server.GetType("BifrostQL.Server.PgwireConnectionLimiter", throwOnError: true)!,
+            server.GetType("BifrostQL.Server.RespConnectionLimiter", throwOnError: true)!,
+            server.GetType("BifrostQL.Server.LdapConnectionLimiter", throwOnError: true)!,
+            server.GetType("BifrostQL.Server.BinaryTransportConnectionLimiter", throwOnError: true)!,
+            typeof(BifrostGrpcExtensions).Assembly.GetType("BifrostQL.Server.Grpc.GrpcConnectionLimiter", throwOnError: true)!,
+        })
+        {
             var instances = Services.GetServices(type).ToList();
             if (instances.Count == 0)
                 continue;
             var count = (int)type.GetProperty("Count", BindingFlags.Public | BindingFlags.Instance)!.GetValue(instances[0])!;
-            result[name] = count;
+            result[type.Name] = count;
         }
         return result;
     }

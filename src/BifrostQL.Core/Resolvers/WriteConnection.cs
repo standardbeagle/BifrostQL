@@ -26,34 +26,26 @@ internal static class WriteConnection
         => OpenAsync(factory, async conn =>
         {
             var transaction = await conn.BeginTransactionAsync(cancellationToken);
-            await ProbeAsync(factory, conn, transaction, cancellationToken);
+            await ProbeAsync(factory.Dialect.TransactionStartProbe, conn, transaction, cancellationToken);
             return transaction;
         }, cancellationToken);
 
     /// <summary>
     /// Opens a connection for work that begins its own transaction later (a set-based batch stages
-    /// its rows first). Where the dialect has no probe, an empty transaction is the round trip:
-    /// the driver waits for the server's answer to its begin.
+    /// its rows first). Where the dialect has no probe a plain query is the round trip, not
+    /// an empty transaction: MySqlConnector's begin sets the session's isolation level.
     /// </summary>
     public static async Task<DbConnection> OpenAsync(IDbConnFactory factory, CancellationToken cancellationToken)
         => (await OpenAsync(factory, async conn =>
         {
-            if (factory.Dialect.TransactionStartProbe is { Length: > 0 })
-            {
-                await ProbeAsync(factory, conn, null, cancellationToken);
-            }
-            else
-            {
-                await using var empty = await conn.BeginTransactionAsync(cancellationToken);
-                await empty.RollbackAsync(cancellationToken);
-            }
+            await ProbeAsync(factory.Dialect.TransactionStartProbe ?? "SELECT 1", conn, null, cancellationToken);
             return true;
         }, cancellationToken)).Connection;
 
     private static async Task ProbeAsync(
-        IDbConnFactory factory, DbConnection conn, DbTransaction? transaction, CancellationToken cancellationToken)
+        string? probe, DbConnection conn, DbTransaction? transaction, CancellationToken cancellationToken)
     {
-        if (factory.Dialect.TransactionStartProbe is not { Length: > 0 } probe)
+        if (string.IsNullOrEmpty(probe))
             return;
         await using var cmd = conn.CreateCommand();
         cmd.Transaction = transaction;

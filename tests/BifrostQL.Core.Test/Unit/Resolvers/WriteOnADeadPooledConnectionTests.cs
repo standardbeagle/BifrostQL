@@ -86,13 +86,14 @@ public sealed class WriteOnADeadPooledConnectionTests
     [Fact]
     public async Task A_connection_opened_without_a_transaction_is_proved_too()
     {
-        Pool(SqlServerDialect.Instance, new FakeConnection { OnBegin = c => c.Die(new FakeDbException(null)) }, new FakeConnection());
+        Pool(SqlServerDialect.Instance, new FakeConnection { OnExecute = c => c.Die(new FakeDbException(null)) },
+            new FakeConnection { OnBegin = _ => Assert.Fail("a driver's begin may change the session's isolation level") });
 
         await using var conn = await WriteConnection.OpenAsync(_factory, CancellationToken.None);
 
         conn.Should().BeSameAs(_drawn[1]);
         conn.State.Should().Be(ConnectionState.Open);
-        _drawn[1].Committed.Should().BeFalse();
+        _drawn[1].Executed.Should().ContainSingle();
     }
 
     /// <summary>An error below the severity that ends the session says nothing about the connection.</summary>

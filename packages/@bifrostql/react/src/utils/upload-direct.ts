@@ -90,7 +90,9 @@ export async function uploadDirect(
       table,
       column,
       filename: options.filename ?? ((file as Partial<File>).name || undefined),
-      contentType: options.contentType ?? (file.type || undefined),
+      // A Blob's type may have parameters (`text/plain;charset=utf-8`); a column allows types without.
+      contentType:
+        options.contentType ?? (file.type.split(';')[0].trim() || undefined),
       size: file.size,
       recordId,
     },

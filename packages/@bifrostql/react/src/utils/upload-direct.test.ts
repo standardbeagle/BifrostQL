@@ -168,6 +168,17 @@ describe('uploadDirect', () => {
     expect(requests).not.toHaveBeenCalled();
   });
 
+  it('asks for the type of the file without its parameters', async () => {
+    const client = clientFor('/_upload/a');
+    const note = new Blob(['hi'], { type: 'text/plain;charset=utf-8' });
+    const upload = uploadDirect(client, 'docs', 'file', note);
+    await whenSent;
+    FakeRequest.last.answer(204);
+    await upload;
+
+    expect(client.mutate.mock.calls[0][1].contentType).toBe('text/plain');
+  });
+
   it('does not leave an aborted request for a target to be retried', async () => {
     const client = clientFor('/_upload/a');
     const upload = uploadDirect(client, 'docs', 'file', file);

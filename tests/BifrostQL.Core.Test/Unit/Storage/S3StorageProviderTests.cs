@@ -221,12 +221,12 @@ public class S3StorageProviderTests
     public async Task CreateUploadUrlAsync_signs_the_length_the_type_and_that_nothing_is_replaced()
     {
         var upload = await SigningProvider().CreateUploadUrlAsync(
-            Config("base"), ".bifrost-staging/docs/file/x", "application/pdf", 12345, TimeSpan.FromMinutes(15));
+            Config("base"), ".bifrost-staging/docs/file/x", "application/pdf", 12345, DateTimeOffset.UtcNow.AddMinutes(15));
         var query = QueryOf(upload.Url);
 
         Assert.Equal("content-length;content-type;host;if-none-match", query["X-Amz-SignedHeaders"]);
         Assert.Equal(new Dictionary<string, string> { ["Content-Type"] = "application/pdf", ["If-None-Match"] = "*" }, upload.Headers);
-        Assert.Equal("900", query["X-Amz-Expires"]);
+        Assert.InRange(int.Parse(query["X-Amz-Expires"]), 898, 900);
         // A checksum parameter would be of the empty body the SDK signed, and refuse the real one.
         Assert.DoesNotContain(query.Keys, k => k.Contains("checksum", StringComparison.OrdinalIgnoreCase));
     }
@@ -235,7 +235,7 @@ public class S3StorageProviderTests
     public async Task CreateDownloadUrlAsync_fixes_how_the_store_presents_the_file()
     {
         var query = QueryOf(await SigningProvider().CreateDownloadUrlAsync(
-            Config(), "docs/file/x", "attachment; filename*=UTF-8''a%20b.pdf", "application/octet-stream", TimeSpan.FromMinutes(5)));
+            Config(), "docs/file/x", "attachment; filename*=UTF-8''a%20b.pdf", "application/octet-stream", DateTimeOffset.UtcNow.AddMinutes(5)));
 
         Assert.Equal("attachment; filename*=UTF-8''a%20b.pdf", query["response-content-disposition"]);
         Assert.Equal("application/octet-stream", query["response-content-type"]);
@@ -259,9 +259,9 @@ public class S3StorageProviderTests
     {
         var provider = SigningProvider();
         await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(
-            () => provider.CreateUploadUrlAsync(Config(), key, "image/png", 1, TimeSpan.FromMinutes(1)));
+            () => provider.CreateUploadUrlAsync(Config(), key, "image/png", 1, DateTimeOffset.UtcNow.AddMinutes(1)));
         await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(
-            () => provider.CreateDownloadUrlAsync(Config(), key, "inline", "image/png", TimeSpan.FromMinutes(1)));
+            () => provider.CreateDownloadUrlAsync(Config(), key, "inline", "image/png", DateTimeOffset.UtcNow.AddMinutes(1)));
         await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(() => provider.StatAsync(Config(), key));
         await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(
             () => provider.CopyAsync(Config(), "docs/x", new StoredObject(1, "tag"), key, "image/png"));

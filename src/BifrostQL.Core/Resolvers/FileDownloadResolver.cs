@@ -125,16 +125,15 @@ namespace BifrostQL.Core.Resolvers
             // comes from the column's configuration, never from the
             // row-persisted metadata (see FileStorageService).
             var time = context.RequestServices?.GetService<TimeProvider>() ?? TimeProvider.System;
-            var lifetime = TimeSpan.FromMinutes(effectiveExpiration);
-            var expiresAt = time.GetUtcNow() + lifetime;
+            var expiresAt = time.GetUtcNow().AddMinutes(effectiveExpiration);
             var accessUrl = disposition is null
                 ? await _storageService.GetFileUrlAsync(
-                    table, column, model, fileMetadata, effectiveExpiration, context.CancellationToken)
+                    table, column, model, fileMetadata, effectiveExpiration, expiresAt, context.CancellationToken)
                 : await new Storage.DirectTransfer.DirectDownloads(_storageService).AddressAsync(
                     context.RequestServices?.GetService<Storage.DirectTransfer.IDirectTransferRoutes>(), endpoint,
                     table, column, model, fileMetadata, inline: disposition == "INLINE",
                     context.UserContext.TryGetValue(MetadataKeys.Auth.DefaultUserIdContextKey, out var caller) ? caller?.ToString() : null,
-                    expiresAt, lifetime, context.CancellationToken);
+                    expiresAt, context.CancellationToken);
 
             // Return file info
             return new FileDownloadResult

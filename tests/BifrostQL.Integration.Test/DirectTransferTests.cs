@@ -866,19 +866,42 @@ public sealed class DirectTransferTests
     }
 
     [SkippableTheory]
-    [InlineData("null")]
-    [InlineData("ATTACHMENT")]
-    public async Task ADownloadsExpiry_IsReadFromTheHostsClock(string disposition)
+    [InlineData(Local, "null")]
+    [InlineData(Local, "ATTACHMENT")]
+    [InlineData(S3, "null")]
+    [InlineData(S3, "ATTACHMENT")]
+    public async Task ADownloadsExpiry_IsReadFromTheHostsClock(string store, string disposition)
     {
-        await using var host = await Host.StartAsync(Local);
+        await using var host = await Host.StartAsync(store);
         await host.AddDocAsync(Ann, Pdf);
         host.Clock.Advance(TimeSpan.FromHours(3));
 
         var file = Ok(await host.PostAsync(
-            $"{{ _fileDownload(table: \"docs\", column: \"file\", recordId: \"1\", expirationMinutes: 7, disposition: {disposition}) {{ expiresAt }} }}", Ann))
+            $"{{ _fileDownload(table: \"docs\", column: \"file\", recordId: \"1\", expirationMinutes: 7, disposition: {disposition}) {{ expiresAt accessUrl }} }}", Ann))
             .GetProperty("_fileDownload");
 
-        file.GetProperty("expiresAt").GetDateTime().ToUniversalTime().Should().Be(host.Clock.GetUtcNow().UtcDateTime.AddMinutes(7));
+        var expiresAt = file.GetProperty("expiresAt").GetDateTime().ToUniversalTime();
+        expiresAt.Should().Be(host.Clock.GetUtcNow().UtcDateTime.AddMinutes(7));
+        if (store == S3)
+            SignedExpiryOf(file.GetProperty("accessUrl").GetString()!).Should().BeCloseTo(expiresAt, TimeSpan.FromSeconds(2));
+    }
+
+    [SkippableFact]
+    public async Task AnUploadAddress_ExpiresWhenItsTargetSays_WhateverTheHostsClock()
+    {
+        await using var host = await Host.StartAsync(S3);
+        host.Clock.Advance(TimeSpan.FromHours(3));
+
+        var target = await host.TargetAsync(Ann, For());
+
+        SignedExpiryOf(target.Url).Should().BeCloseTo(target.ExpiresAt, TimeSpan.FromSeconds(2));
+    }
+
+    private static DateTime SignedExpiryOf(string url)
+    {
+        var query = new Uri(url).Query[1..].Split('&').Select(p => p.Split('=', 2)).ToDictionary(p => p[0], p => p[1]);
+        return DateTime.ParseExact(query["X-Amz-Date"], "yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal).AddSeconds(int.Parse(query["X-Amz-Expires"], CultureInfo.InvariantCulture));
     }
 
     [SkippableTheory]

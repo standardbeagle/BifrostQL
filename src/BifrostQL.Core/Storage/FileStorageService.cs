@@ -419,6 +419,19 @@ namespace BifrostQL.Core.Storage
         }
 
         /// <summary>
+        /// <see cref="GetFileUrlAsync(IDbTable, ColumnDto, IDbModel, FileMetadata, int, CancellationToken)"/>
+        /// for a caller that reports <paramref name="expiresAt"/>, <paramref name="expirationMinutes"/>
+        /// from now on the host's clock: a provider that signs an instant signs that one.
+        /// </summary>
+        internal Task<string> GetFileUrlAsync(
+            IDbTable table, ColumnDto column, IDbModel model, FileMetadata metadata, int expirationMinutes,
+            DateTimeOffset expiresAt, CancellationToken cancellationToken)
+            => GetBucketConfig(table, column, model) is { } bucket && ProviderFor(bucket) is IPresignedTransferProvider presigned
+                ? presigned.CreateDownloadUrlAsync(
+                    bucket, metadata.FileKey, contentDisposition: null, contentType: null, expiresAt, cancellationToken)
+                : GetFileUrlAsync(table, column, model, metadata, expirationMinutes, cancellationToken);
+
+        /// <summary>
         /// Resolves the effective presigned-URL lifetime for a caller-supplied
         /// <paramref name="expirationMinutes"/>: clamped down to the bucket's
         /// configured <see cref="StorageBucketConfig.MaxPresignedUrlExpirationMinutes"/>

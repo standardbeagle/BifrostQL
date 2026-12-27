@@ -55,18 +55,20 @@ namespace BifrostQL.Core.Storage
         /// A signed <c>PUT</c> of exactly <paramref name="size"/> bytes of <paramref name="contentType"/> to
         /// <paramref name="fileKey"/>. The signature covers the length and the headers to send, so the
         /// store refuses a request that differs in any. Where the store has conditional writes they
-        /// include one that refuses to replace an object already there.
+        /// include one that refuses to replace an object already there. The address works until
+        /// <paramref name="expiresAt"/>, the instant its holder is told.
         /// </summary>
         Task<PresignedUpload> CreateUploadUrlAsync(
-            StorageBucketConfig bucketConfig, string fileKey, string contentType, long size, TimeSpan lifetime,
+            StorageBucketConfig bucketConfig, string fileKey, string contentType, long size, DateTimeOffset expiresAt,
             CancellationToken cancellationToken = default);
 
         /// <summary>
         /// A URL that answers a <c>GET</c> of <paramref name="fileKey"/> with the given
-        /// <c>Content-Disposition</c> and <c>Content-Type</c>, both covered by the signature.
+        /// <c>Content-Disposition</c> and <c>Content-Type</c>, both covered by the signature, until
+        /// <paramref name="expiresAt"/>. Where one is null the store answers its own.
         /// </summary>
         Task<string> CreateDownloadUrlAsync(
-            StorageBucketConfig bucketConfig, string fileKey, string contentDisposition, string contentType, TimeSpan lifetime,
+            StorageBucketConfig bucketConfig, string fileKey, string? contentDisposition, string? contentType, DateTimeOffset expiresAt,
             CancellationToken cancellationToken = default);
     }
 

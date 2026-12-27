@@ -74,7 +74,7 @@ namespace BifrostQL.Core.Storage.DirectTransfer
             var upload = ProviderOf(bucket) switch
             {
                 IPresignedTransferProvider presigned => await presigned.CreateUploadUrlAsync(
-                    bucket, fileKey, contentType, size, expiresAt - now, cancellationToken),
+                    bucket, fileKey, contentType, size, expiresAt, cancellationToken),
                 IHostedTransferProvider when routes is not null => new PresignedUpload(
                     routes.UploadAddress(UploadToken.RouteSecretOf(token)),
                     new Dictionary<string, string> { ["Content-Type"] = contentType }),

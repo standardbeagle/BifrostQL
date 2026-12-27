@@ -5799,8 +5799,8 @@ namespace BifrostQL.Core.Storage
     }
     public interface IPresignedTransferProvider : BifrostQL.Core.Storage.IDirectTransferProvider, BifrostQL.Core.Storage.IStorageFolderProvider, BifrostQL.Core.Storage.IStorageProvider
     {
-        System.Threading.Tasks.Task<string> CreateDownloadUrlAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, string contentDisposition, string contentType, System.TimeSpan lifetime, System.Threading.CancellationToken cancellationToken = default);
-        System.Threading.Tasks.Task<BifrostQL.Core.Storage.PresignedUpload> CreateUploadUrlAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, string contentType, long size, System.TimeSpan lifetime, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<string> CreateDownloadUrlAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, string? contentDisposition, string? contentType, System.DateTimeOffset expiresAt, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<BifrostQL.Core.Storage.PresignedUpload> CreateUploadUrlAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, string contentType, long size, System.DateTimeOffset expiresAt, System.Threading.CancellationToken cancellationToken = default);
     }
     public interface IStorageFolderProvider
     {

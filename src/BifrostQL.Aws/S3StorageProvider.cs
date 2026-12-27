@@ -231,7 +231,7 @@ public sealed class S3StorageProvider : IPresignedTransferProvider
     /// expires; what it stores then is a file no row can name.
     /// </summary>
     public Task<PresignedUpload> CreateUploadUrlAsync(
-        StorageBucketConfig bucketConfig, string fileKey, string contentType, long size, TimeSpan lifetime,
+        StorageBucketConfig bucketConfig, string fileKey, string contentType, long size, DateTimeOffset expiresAt,
         CancellationToken cancellationToken = default)
     {
         using var client = _clientFactory(bucketConfig);
@@ -240,7 +240,7 @@ public sealed class S3StorageProvider : IPresignedTransferProvider
             BucketName = bucketConfig.BucketName,
             Key = NormalizeKey(bucketConfig.GetFullPath(fileKey)),
             Verb = HttpVerb.PUT,
-            Expires = DateTime.UtcNow.Add(lifetime),
+            Expires = expiresAt.UtcDateTime,
             Protocol = ProtocolOf(bucketConfig),
             ContentType = contentType,
         };
@@ -252,7 +252,7 @@ public sealed class S3StorageProvider : IPresignedTransferProvider
     }
 
     public Task<string> CreateDownloadUrlAsync(
-        StorageBucketConfig bucketConfig, string fileKey, string contentDisposition, string contentType, TimeSpan lifetime,
+        StorageBucketConfig bucketConfig, string fileKey, string? contentDisposition, string? contentType, DateTimeOffset expiresAt,
         CancellationToken cancellationToken = default)
     {
         using var client = _clientFactory(bucketConfig);
@@ -261,7 +261,7 @@ public sealed class S3StorageProvider : IPresignedTransferProvider
             BucketName = bucketConfig.BucketName,
             Key = NormalizeKey(bucketConfig.GetFullPath(fileKey)),
             Verb = HttpVerb.GET,
-            Expires = DateTime.UtcNow.Add(lifetime),
+            Expires = expiresAt.UtcDateTime,
             Protocol = ProtocolOf(bucketConfig),
             ResponseHeaderOverrides = new ResponseHeaderOverrides
             {

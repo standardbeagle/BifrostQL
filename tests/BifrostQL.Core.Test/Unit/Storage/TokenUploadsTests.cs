@@ -3,7 +3,7 @@ using BifrostQL.Core.QueryModel.TestFixtures;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Schema;
 using BifrostQL.Core.Storage;
-using BifrostQL.Core.Storage.DirectTransfer;
+using BifrostQL.Core.Storage.Transfers;
 using FluentAssertions;
 using GraphQL;
 using NSubstitute;
@@ -12,7 +12,7 @@ using Xunit;
 namespace BifrostQL.Core.Test.Storage;
 
 /// <summary>The parts of a direct upload that need no database: its keys, its copy's time limit, and what its sweep loads.</summary>
-public sealed class DirectUploadsTests
+public sealed class TokenUploadsTests
 {
     private const string A = "0123456789abcdef0123456789abcdef";
     private const string B = "fedcba9876543210fedcba9876543210";
@@ -32,10 +32,10 @@ public sealed class DirectUploadsTests
 
         var model = Table(table);
         var folder = $"_{table}/file/{A}";
-        DirectUploads.Locate(model, model.ColumnLookup["file"], $"{folder}/{B}")
-            .Should().Be(new DirectUploads.Location($".bifrost-staging/{folder}", folder, IsStaged: false));
-        DirectUploads.Locate(model, model.ColumnLookup["file"], $".bifrost-staging/{folder}")
-            .Should().Be(new DirectUploads.Location($".bifrost-staging/{folder}", folder, IsStaged: true));
+        TokenUploads.Locate(model, model.ColumnLookup["file"], $"{folder}/{B}")
+            .Should().Be(new TokenUploads.Location($".bifrost-staging/{folder}", folder, IsStaged: false));
+        TokenUploads.Locate(model, model.ColumnLookup["file"], $".bifrost-staging/{folder}")
+            .Should().Be(new TokenUploads.Location($".bifrost-staging/{folder}", folder, IsStaged: true));
     }
 
     [Theory]
@@ -57,13 +57,13 @@ public sealed class DirectUploadsTests
     public void AKeyThatIsNotAnUploadsOfTheColumn_LocatesNothing(string key)
     {
         var docs = Table("docs");
-        DirectUploads.Locate(docs, docs.ColumnLookup["file"], key).Should().BeNull();
+        TokenUploads.Locate(docs, docs.ColumnLookup["file"], key).Should().BeNull();
     }
 
     [Fact]
     public async Task ACopyThatTakesTooLong_IsRefusedAndRemoved()
     {
-        var provider = Substitute.For<IDirectTransferProvider>();
+        var provider = Substitute.For<IFileTransferProvider>();
         provider.CopyAsync(default!, default!, default!, default!, default!, default).ReturnsForAnyArgs(async call =>
         {
             await Task.Delay(Timeout.Infinite, call.Arg<CancellationToken>());

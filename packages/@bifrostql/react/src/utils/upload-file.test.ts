@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BifrostUploadError,
   fileContentFromToken,
-  uploadDirect,
-} from './upload-direct';
+  uploadFile,
+} from './upload-file';
 
 class FakeRequest {
   static last: FakeRequest;
@@ -58,7 +58,7 @@ function clientFor(uploadUrl: string) {
   };
 }
 
-describe('uploadDirect', () => {
+describe('uploadFile', () => {
   beforeEach(() => {
     whenSent = new Promise((resolve) => (sent = resolve));
     vi.stubGlobal('XMLHttpRequest', FakeRequest);
@@ -69,7 +69,7 @@ describe('uploadDirect', () => {
     const client = clientFor('https://store.example/bucket/key?sig=1');
     const progress = vi.fn();
 
-    const upload = uploadDirect(client, 'docs', 'file', file, {
+    const upload = uploadFile(client, 'docs', 'file', file, {
       recordId: '7',
       onProgress: progress,
     });
@@ -96,7 +96,7 @@ describe('uploadDirect', () => {
   });
 
   it("sends a server path to the endpoint's origin, not the page's", async () => {
-    const upload = uploadDirect(
+    const upload = uploadFile(
       clientFor('/_upload/abc'),
       'docs',
       'file',
@@ -110,13 +110,13 @@ describe('uploadDirect', () => {
   });
 
   it('rejects with the status when the store refuses, and 0 when it does not answer', async () => {
-    const refused = uploadDirect(clientFor('/_upload/a'), 'docs', 'file', file);
+    const refused = uploadFile(clientFor('/_upload/a'), 'docs', 'file', file);
     await whenSent;
     FakeRequest.last.answer(403);
     await expect(refused).rejects.toMatchObject({ status: 403 });
 
     whenSent = new Promise((resolve) => (sent = resolve));
-    const silent = uploadDirect(clientFor('/_upload/a'), 'docs', 'file', file);
+    const silent = uploadFile(clientFor('/_upload/a'), 'docs', 'file', file);
     await whenSent;
     FakeRequest.last.onerror?.();
     await expect(silent).rejects.toBeInstanceOf(BifrostUploadError);
@@ -125,7 +125,7 @@ describe('uploadDirect', () => {
   it('stops when the signal fires, and asks for nothing when it already has', async () => {
     const stop = new AbortController();
     const client = clientFor('/_upload/a');
-    const upload = uploadDirect(client, 'docs', 'file', file, {
+    const upload = uploadFile(client, 'docs', 'file', file, {
       signal: stop.signal,
     });
     await whenSent;
@@ -134,7 +134,7 @@ describe('uploadDirect', () => {
 
     client.mutate.mockClear();
     await expect(
-      uploadDirect(client, 'docs', 'file', file, { signal: stop.signal }),
+      uploadFile(client, 'docs', 'file', file, { signal: stop.signal }),
     ).rejects.toMatchObject({ name: 'AbortError' });
     expect(client.mutate).not.toHaveBeenCalled();
   });
@@ -159,7 +159,7 @@ describe('uploadDirect', () => {
       ),
     };
 
-    const upload = uploadDirect(client, 'docs', 'file', file, {
+    const upload = uploadFile(client, 'docs', 'file', file, {
       signal: stop.signal,
     });
     stop.abort();
@@ -171,7 +171,7 @@ describe('uploadDirect', () => {
   it('asks for the type of the file without its parameters', async () => {
     const client = clientFor('/_upload/a');
     const note = new Blob(['hi'], { type: 'text/plain;charset=utf-8' });
-    const upload = uploadDirect(client, 'docs', 'file', note);
+    const upload = uploadFile(client, 'docs', 'file', note);
     await whenSent;
     FakeRequest.last.answer(204);
     await upload;
@@ -181,7 +181,7 @@ describe('uploadDirect', () => {
 
   it('does not leave an aborted request for a target to be retried', async () => {
     const client = clientFor('/_upload/a');
-    const upload = uploadDirect(client, 'docs', 'file', file);
+    const upload = uploadFile(client, 'docs', 'file', file);
     await whenSent;
     FakeRequest.last.answer(204);
     await upload;
@@ -197,7 +197,7 @@ describe('uploadDirect', () => {
     const requests = vi.fn();
     vi.stubGlobal('XMLHttpRequest', requests);
 
-    await expect(uploadDirect(client, 'docs', 'file', file)).rejects.toThrow(
+    await expect(uploadFile(client, 'docs', 'file', file)).rejects.toThrow(
       'FILE_TOO_LARGE',
     );
     expect(requests).not.toHaveBeenCalled();

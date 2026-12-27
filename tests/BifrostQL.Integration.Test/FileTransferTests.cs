@@ -37,7 +37,7 @@ namespace BifrostQL.Integration.Test;
 /// Against a folder on disk and against MinIO, with SQLite in-process and the other engines where the
 /// store table's SQL is what is tested. The clock is the test's, so expiry and the sweep need no wait.
 /// </summary>
-public sealed class DirectTransferTests
+public sealed class FileTransferTests
 {
     private const string Local = "local";
     private const string S3 = "s3";
@@ -167,7 +167,7 @@ public sealed class DirectTransferTests
 
         foreach (var error in new[] { insert, replace })
         {
-            error.Code.Should().Be("FILE_UPLOAD_DIRECT_REQUIRED");
+            error.Code.Should().Be("FILE_UPLOAD_TOKEN_REQUIRED");
             error.Message.Should().Be("This file is sent straight to storage: ask for an upload target first.");
         }
         (await host.SnapshotAsync()).Should().Be(before);
@@ -519,7 +519,7 @@ public sealed class DirectTransferTests
         await RefusedAsync(Ann, For(column: "title"));
         await RefusedAsync(Ann, For(column: "nope"));
         await RefusedAsync(Ann, For(table: "uploads"));
-        (await RefusedAsync(Ann, For(table: "inline_docs"))).Should().Be("FILE_DIRECT_TRANSFER_UNAVAILABLE");
+        (await RefusedAsync(Ann, For(table: "inline_docs"))).Should().Be("FILE_TRANSFER_UNAVAILABLE");
         await RefusedAsync(Ann, For(table: "locked_docs"));
 
         (await host.CountAsync("uploads")).Should().Be(0);

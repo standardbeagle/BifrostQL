@@ -160,7 +160,7 @@ namespace BifrostQL.Core.Storage
 
         /// <summary>
         /// The pointer for a file already in the column's bucket, measured there
-        /// (<see cref="DirectTransfer.DirectUploads"/>): its size and entity tag are the store's.
+        /// (<see cref="Transfers.TokenUploads"/>): its size and entity tag are the store's.
         /// </summary>
         internal FileMetadata NewTransferPointer(
             IDbTable table, ColumnDto column, IDbModel model, string fileKey, StoredObject stored, string? originalFileName, string contentType)
@@ -219,8 +219,8 @@ namespace BifrostQL.Core.Storage
         /// <summary>Refuses bytes sent to the server for a column declared <c>upload:direct</c>.</summary>
         internal static void RefuseInlineContent(ColumnDto column)
         {
-            if (DirectTransfer.UploadStoreConfig.IsDirect(column))
-                throw FileStorageErrors.UploadDirectRequired();
+            if (Transfers.UploadStoreConfig.IsDirect(column))
+                throw FileStorageErrors.UploadTokenRequired();
         }
 
         /// <summary>The provider that holds <paramref name="bucketConfig"/>'s files.</summary>

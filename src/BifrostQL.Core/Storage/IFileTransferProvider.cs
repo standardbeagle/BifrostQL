@@ -4,7 +4,7 @@ namespace BifrostQL.Core.Storage
     /// <param name="Size">The object's length in bytes, as the store reports it.</param>
     /// <param name="ETag">
     /// The store's entity tag, without quotes, or null when it keeps none. Passed back to
-    /// <see cref="IDirectTransferProvider.CopyAsync"/> it pins the copy to the object that was measured.
+    /// <see cref="IFileTransferProvider.CopyAsync"/> it pins the copy to the object that was measured.
     /// </param>
     public sealed record StoredObject(long Size, string? ETag);
 
@@ -15,7 +15,7 @@ namespace BifrostQL.Core.Storage
     /// itself accepts signed requests) or <see cref="IHostedTransferProvider"/> (BifrostQL's own
     /// routes carry the bytes). The folder listing is what finds a copy a crash left behind.
     /// </summary>
-    public interface IDirectTransferProvider : IStorageProvider, IStorageFolderProvider
+    public interface IFileTransferProvider : IStorageProvider, IStorageFolderProvider
     {
         /// <summary>The object under <paramref name="fileKey"/>, or null when there is none.</summary>
         Task<StoredObject?> StatAsync(
@@ -49,7 +49,7 @@ namespace BifrostQL.Core.Storage
     }
 
     /// <summary>A provider whose store accepts signed requests straight from a client.</summary>
-    public interface IPresignedTransferProvider : IDirectTransferProvider
+    public interface IPresignedTransferProvider : IFileTransferProvider
     {
         /// <summary>
         /// A signed <c>PUT</c> of exactly <paramref name="size"/> bytes of <paramref name="contentType"/> to
@@ -73,7 +73,7 @@ namespace BifrostQL.Core.Storage
     }
 
     /// <summary>A provider with no address of its own: BifrostQL's upload route streams into it.</summary>
-    public interface IHostedTransferProvider : IDirectTransferProvider
+    public interface IHostedTransferProvider : IFileTransferProvider
     {
         /// <summary>
         /// Stores exactly <paramref name="size"/> bytes of <paramref name="content"/> under

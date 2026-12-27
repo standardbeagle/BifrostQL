@@ -64,7 +64,7 @@ deletes its own objects; an unknown commit outcome keeps them.
 
 **A file the client sent straight to the store** (`upload:direct`, `DirectTransfer/`)
 lands under a staging key the client holds an address for, and is copied to a key of
-the write's own before a row names it. `DirectUploads` explains the order and what a
+the write's own before a row names it. `TokenUploads` explains the order and what a
 crash leaves; `UploadSweep` explains why it can run on every host. A provider supports
 it through `IPresignedTransferProvider` or `IHostedTransferProvider`.
 

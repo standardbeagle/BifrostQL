@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 
-namespace BifrostQL.Core.Storage.DirectTransfer
+namespace BifrostQL.Core.Storage.Transfers
 {
     /// <summary>
     /// The three forms of one upload token, each derived from the one before and none leading back:

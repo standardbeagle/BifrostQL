@@ -45,7 +45,7 @@ namespace BifrostQL.Server
             // Inbound hooks (a root `Hooks` section): each route declares its own authentication.
             BifrostQL.Server.Hooks.HooksEndpoint.MapIfConfigured(app, options.IsUsingAuth);
             // Direct file transfers carry their permission in the address, so they pass no login gate.
-            BifrostQL.Server.Transfers.DirectTransferMiddleware.Map(app);
+            BifrostQL.Server.Transfers.TransferMiddleware.Map(app);
 
             foreach (var endpoint in options.Endpoints)
             {

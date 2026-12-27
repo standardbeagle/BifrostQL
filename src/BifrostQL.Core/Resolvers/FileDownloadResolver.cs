@@ -129,8 +129,8 @@ namespace BifrostQL.Core.Resolvers
             var accessUrl = disposition is null
                 ? await _storageService.GetFileUrlAsync(
                     table, column, model, fileMetadata, effectiveExpiration, expiresAt, context.CancellationToken)
-                : await new Storage.DirectTransfer.DirectDownloads(_storageService).AddressAsync(
-                    context.RequestServices?.GetService<Storage.DirectTransfer.IDirectTransferRoutes>(), endpoint,
+                : await new Storage.Transfers.DownloadAddresses(_storageService).AddressAsync(
+                    context.RequestServices?.GetService<Storage.Transfers.ITransferRoutes>(), endpoint,
                     table, column, model, fileMetadata, inline: disposition == "INLINE",
                     context.UserContext, expiresAt, context.CancellationToken);
 

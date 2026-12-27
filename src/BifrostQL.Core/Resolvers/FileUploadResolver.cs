@@ -3,7 +3,7 @@ using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules.Approval;
 using BifrostQL.Core.Storage;
 using BifrostQL.Core.Modules.OperationId;
-using BifrostQL.Core.Storage.DirectTransfer;
+using BifrostQL.Core.Storage.Transfers;
 using GraphQL;
 
 namespace BifrostQL.Core.Resolvers
@@ -167,7 +167,7 @@ namespace BifrostQL.Core.Resolvers
                     ?? throw new BifrostExecutionError("Record not found or not accessible on the requested table.");
             try
             {
-                var upload = await DirectUploads.For(_storageService, context.RequestServices).ResolveAsync(
+                var upload = await TokenUploads.For(_storageService, context.RequestServices).ResolveAsync(
                     model, connFactory, context.UserContext, table, column, uploadToken, context.CancellationToken);
                 return Read(await upload.WriteAsync(
                     content => operationId is null ? WriteAsync(content, null) : RecordAsync(scope => WriteAsync(content, scope)),

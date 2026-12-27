@@ -1,6 +1,6 @@
 using BifrostQL.Core.Model;
 
-namespace BifrostQL.Core.Storage.DirectTransfer
+namespace BifrostQL.Core.Storage.Transfers
 {
     /// <summary>
     /// The model's upload store (<see cref="MetadataKeys.FileStorage.UploadStore"/>) and which columns

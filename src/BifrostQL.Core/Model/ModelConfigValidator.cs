@@ -1512,7 +1512,7 @@ namespace BifrostQL.Core.Model
                 return;
             }
 
-            var store = Storage.DirectTransfer.UploadStoreConfig.FindStore(model);
+            var store = Storage.Transfers.UploadStoreConfig.FindStore(model);
             if (store is null)
             {
                 errors.Add($"  :root [{key}]: '{storeName}' does not name an existing table.");

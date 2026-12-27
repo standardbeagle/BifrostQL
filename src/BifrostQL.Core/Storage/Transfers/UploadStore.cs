@@ -5,7 +5,7 @@ using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
 using Col = BifrostQL.Core.Model.MetadataKeys.FileStorage.UploadColumn;
 
-namespace BifrostQL.Core.Storage.DirectTransfer
+namespace BifrostQL.Core.Storage.Transfers
 {
     /// <summary>Who asked for an upload: the tenant (empty when there is none) and the user id.</summary>
     internal readonly record struct UploadOwner(string Tenant, string Caller);
@@ -219,7 +219,7 @@ namespace BifrostQL.Core.Storage.DirectTransfer
             // A write's claim gives the record the key of its copy; a sweep's leaves the staging key.
             public Predicate UnusedOrRetired()
             {
-                _terms.Add($"({IsUnused} OR {Compared(Col.FileKey, "LIKE", DirectUploads.StagingPrefix + "%")})");
+                _terms.Add($"({IsUnused} OR {Compared(Col.FileKey, "LIKE", TokenUploads.StagingPrefix + "%")})");
                 return this;
             }
 

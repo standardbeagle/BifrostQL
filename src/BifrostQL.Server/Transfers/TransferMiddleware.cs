@@ -5,7 +5,7 @@ using BifrostQL.Core.Modules;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Schema;
 using BifrostQL.Core.Storage;
-using BifrostQL.Core.Storage.DirectTransfer;
+using BifrostQL.Core.Storage.Transfers;
 using GraphQL;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -21,10 +21,10 @@ namespace BifrostQL.Server.Transfers
     /// <param name="MaxUploadsPerCaller">Uploads at once to the targets one caller asked for.</param>
     /// <param name="MaxDownloadsPerCaller">Downloads at once from the addresses one caller with a user id asked for.</param>
     /// <param name="Deadline">How long one request may take from its first byte to its last.</param>
-    internal sealed record DirectTransferLimits(
+    internal sealed record TransferLimits(
         int MaxUploads, int MaxDownloads, int MaxUploadsPerCaller, int MaxDownloadsPerCaller, TimeSpan Deadline)
     {
-        public static readonly DirectTransferLimits Default = new(
+        public static readonly TransferLimits Default = new(
             MaxUploads: 32, MaxDownloads: 64, MaxUploadsPerCaller: 8, MaxDownloadsPerCaller: 32, TimeSpan.FromMinutes(10));
     }
 
@@ -75,7 +75,7 @@ namespace BifrostQL.Server.Transfers
     /// at most once at a time, so slow requests with one caller's addresses leave room for the rest.
     /// An upload may send exactly the bytes that were declared for it, counted as they arrive.</para>
     /// </summary>
-    internal sealed class DirectTransferMiddleware
+    internal sealed class TransferMiddleware
     {
         private sealed class Slots(int max) : ProtocolConnectionLimiter(max);
 
@@ -83,10 +83,10 @@ namespace BifrostQL.Server.Transfers
 
         private readonly RequestDelegate _next;
         private readonly PathCache<Inputs> _endpoints;
-        private readonly DirectTransferRoutes _routes;
+        private readonly TransferRoutes _routes;
         private readonly TimeProvider _time;
-        private readonly DirectTransferLimits _limits;
-        private readonly ILogger<DirectTransferMiddleware> _logger;
+        private readonly TransferLimits _limits;
+        private readonly ILogger<TransferMiddleware> _logger;
         private readonly Slots _uploads;
         private readonly Slots _downloads;
         private readonly Shares<string> _running = new(1);
@@ -95,9 +95,9 @@ namespace BifrostQL.Server.Transfers
         private readonly Shares<UploadOwner> _uploaders;
         private readonly Shares<UploadOwner> _downloaders;
 
-        public DirectTransferMiddleware(
-            RequestDelegate next, PathCache<Inputs> endpoints, DirectTransferRoutes routes,
-            DirectTransferLimits limits, ILogger<DirectTransferMiddleware> logger, TimeProvider? time = null)
+        public TransferMiddleware(
+            RequestDelegate next, PathCache<Inputs> endpoints, TransferRoutes routes,
+            TransferLimits limits, ILogger<TransferMiddleware> logger, TimeProvider? time = null)
         {
             // Here, when the host starts: a limit of nothing would refuse every transfer as "busy".
             foreach (var most in new[] { limits.MaxUploads, limits.MaxDownloads, limits.MaxUploadsPerCaller, limits.MaxDownloadsPerCaller })
@@ -118,19 +118,19 @@ namespace BifrostQL.Server.Transfers
         /// <summary>Mounts both routes when the host registered them (<c>AddBifrostQL</c>, <c>AddBifrostEndpoints</c>).</summary>
         public static void Map(IApplicationBuilder app)
         {
-            if (app.ApplicationServices.GetService<DirectTransferRoutes>() is null)
+            if (app.ApplicationServices.GetService<TransferRoutes>() is null)
                 return;
-            app.UseMiddleware<DirectTransferMiddleware>();
+            app.UseMiddleware<TransferMiddleware>();
         }
 
         public Task InvokeAsync(HttpContext context)
         {
             var path = context.Request.Path;
-            if (path.StartsWithSegments(DirectTransferRoutes.UploadPath, StringComparison.Ordinal, out var secret))
+            if (path.StartsWithSegments(TransferRoutes.UploadPath, StringComparison.Ordinal, out var secret))
                 return RunAsync(context, _uploads, "PUT", token => ReceiveAsync(context, secret.Value, token));
             // A blob address with no seal is a row's (BifrostBlobMiddleware), which has a session.
-            if (path.Equals(DirectTransferRoutes.DownloadPath, StringComparison.Ordinal)
-                && context.Request.Query.ContainsKey(DirectTransferRoutes.SealParameter))
+            if (path.Equals(TransferRoutes.DownloadPath, StringComparison.Ordinal)
+                && context.Request.Query.ContainsKey(TransferRoutes.SealParameter))
                 return RunAsync(context, _downloads, "GET, HEAD", async token =>
                 {
                     try
@@ -145,7 +145,7 @@ namespace BifrostQL.Server.Transfers
                 });
             // The GraphQL endpoint is a branch, whose path base holds its own path too; an address made
             // in it starts with the base these routes are mounted under.
-            context.Items[DirectTransferRoutes.PathBaseItemKey] = context.Request.PathBase.Value;
+            context.Items[TransferRoutes.PathBaseItemKey] = context.Request.PathBase.Value;
             return _next(context);
         }
 
@@ -197,7 +197,7 @@ namespace BifrostQL.Server.Transfers
                 catch (Exception ex)
                 {
                     var error = BifrostErrorSink.ServerFault("The transfer failed.", "A direct transfer faulted.",
-                        $"{nameof(DirectTransferMiddleware)}.{nameof(InvokeAsync)}", ex);
+                        $"{nameof(TransferMiddleware)}.{nameof(InvokeAsync)}", ex);
                     await AnswerAsync(context, HttpStatusCode.InternalServerError, error.Message);
                 }
             }
@@ -317,7 +317,7 @@ namespace BifrostQL.Server.Transfers
 
         private async Task ServeAsync(HttpContext context, CancellationToken cancellationToken)
         {
-            var file = _routes.Open(context.Request.Query[DirectTransferRoutes.SealParameter]);
+            var file = _routes.Open(context.Request.Query[TransferRoutes.SealParameter]);
             var endpoint = file is null ? null : file.Endpoint ?? (_endpoints.Paths is [var only] ? only : null);
             if (file is null || endpoint is null || !_endpoints.HasPath(endpoint))
             {
@@ -331,7 +331,7 @@ namespace BifrostQL.Server.Transfers
                 return;
             }
             var (model, _) = await LoadAsync(endpoint, cancellationToken);
-            if (DirectUploads.FindColumn(model, file.Table, file.Column) is not var (table, column)
+            if (TokenUploads.FindColumn(model, file.Table, file.Column) is not var (table, column)
                 || model.HiddenTables.Contains(table)
                 || !_storage.IsFileStorageColumn(table, column, model)
                 || _storage.GetBucketConfig(table, column, model) is not { } bucket

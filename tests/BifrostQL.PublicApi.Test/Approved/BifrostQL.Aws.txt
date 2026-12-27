@@ -5,7 +5,7 @@ namespace BifrostQL.Aws
         public const string S3ProviderType = "s3";
         public static void Register() { }
     }
-    public sealed class S3StorageProvider : BifrostQL.Core.Storage.IDirectTransferProvider, BifrostQL.Core.Storage.IPresignedTransferProvider, BifrostQL.Core.Storage.IStorageFolderProvider, BifrostQL.Core.Storage.IStorageProvider
+    public sealed class S3StorageProvider : BifrostQL.Core.Storage.IFileTransferProvider, BifrostQL.Core.Storage.IPresignedTransferProvider, BifrostQL.Core.Storage.IStorageFolderProvider, BifrostQL.Core.Storage.IStorageProvider
     {
         public S3StorageProvider() { }
         public string ProviderType { get; }

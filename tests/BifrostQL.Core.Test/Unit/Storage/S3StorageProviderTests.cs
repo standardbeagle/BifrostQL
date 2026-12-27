@@ -246,7 +246,7 @@ public class S3StorageProviderTests
     {
         var s3 = new FakeS3();
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => ((IDirectTransferProvider)new S3StorageProvider(_ => s3.Client))
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ((IFileTransferProvider)new S3StorageProvider(_ => s3.Client))
             .CopyAsync(Config(), ".bifrost-staging/x", new StoredObject(3, null), "docs/x", "image/png"));
 
         await s3.Client.DidNotReceiveWithAnyArgs().CopyObjectAsync(default(Amazon.S3.Model.CopyObjectRequest)!, default);

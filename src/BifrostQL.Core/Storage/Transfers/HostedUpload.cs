@@ -1,7 +1,7 @@
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
 
-namespace BifrostQL.Core.Storage.DirectTransfer
+namespace BifrostQL.Core.Storage.Transfers
 {
     /// <summary>What BifrostQL's own upload route needs of an open upload, found by the secret in its address.</summary>
     internal sealed class HostedUpload
@@ -40,8 +40,8 @@ namespace BifrostQL.Core.Storage.DirectTransfer
         {
             if (UploadStore.Of(model, connFactory) is not { } store
                 || await store.FindOpenAsync(UploadToken.HashOfRouteSecret(routeSecret), now, cancellationToken) is not { } record
-                || DirectUploads.FindColumn(model, record.Table, record.Column) is not var (table, column)
-                || DirectUploads.Locate(table, column, record.FileKey) is not { IsStaged: true }
+                || TokenUploads.FindColumn(model, record.Table, record.Column) is not var (table, column)
+                || TokenUploads.Locate(table, column, record.FileKey) is not { IsStaged: true }
                 || !UploadStoreConfig.IsDirect(column)
                 || storage.GetBucketConfig(table, column, model) is not { } bucket
                 || storage.ProviderFor(bucket) is not IHostedTransferProvider provider)

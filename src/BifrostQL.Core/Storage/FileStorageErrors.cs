@@ -36,7 +36,7 @@ namespace BifrostQL.Core.Storage
         /// A file column declared <c>upload:direct</c> was sent the bytes themselves; they go to the
         /// address <c>_fileUploadTarget</c> answers.
         /// </summary>
-        public const string UploadDirectRequiredCode = "FILE_UPLOAD_DIRECT_REQUIRED";
+        public const string UploadTokenRequiredCode = "FILE_UPLOAD_TOKEN_REQUIRED";
 
         /// <summary>
         /// The upload token cannot be used in this write: unknown, used, expired, or made for another
@@ -54,10 +54,10 @@ namespace BifrostQL.Core.Storage
         public const string UploadLimitCode = "FILE_UPLOAD_LIMIT";
 
         /// <summary>The column, its storage provider or this host cannot transfer files directly.</summary>
-        public const string DirectTransferUnavailableCode = "FILE_DIRECT_TRANSFER_UNAVAILABLE";
+        public const string TransferUnavailableCode = "FILE_TRANSFER_UNAVAILABLE";
 
-        internal static BifrostExecutionError UploadDirectRequired()
-            => new("This file is sent straight to storage: ask for an upload target first.") { ErrorCode = UploadDirectRequiredCode };
+        internal static BifrostExecutionError UploadTokenRequired()
+            => new("This file is sent straight to storage: ask for an upload target first.") { ErrorCode = UploadTokenRequiredCode };
 
         internal static BifrostExecutionError UploadTokenInvalid()
             => new("This upload can no longer be used. Send the file again.") { ErrorCode = UploadTokenInvalidCode };
@@ -71,8 +71,8 @@ namespace BifrostQL.Core.Storage
         internal static BifrostExecutionError UploadLimit(int limit)
             => new($"You have {limit} uploads that no save has used. Save them, or try again in two hours, when the unused ones are gone.") { ErrorCode = UploadLimitCode };
 
-        internal static BifrostExecutionError DirectTransferUnavailable(string message)
-            => new(message) { ErrorCode = DirectTransferUnavailableCode };
+        internal static BifrostExecutionError TransferUnavailable(string message)
+            => new(message) { ErrorCode = TransferUnavailableCode };
 
         /// <summary>The provider's own failure goes to the server's log; the client learns only that the file was not stored.</summary>
         internal static BifrostExecutionError StorageFailed(string detail, Exception cause)

@@ -5,12 +5,12 @@ using BifrostQL.Core.Schema;
 using GraphQL;
 using Microsoft.Extensions.Logging;
 
-namespace BifrostQL.Core.Storage.DirectTransfer
+namespace BifrostQL.Core.Storage.Transfers
 {
     /// <summary>
     /// Removes what direct uploads leave behind, every ten minutes: files no write used, and what a
     /// host that died between the store and the database left of a write (see
-    /// <see cref="DirectUploads"/>).
+    /// <see cref="TokenUploads"/>).
     ///
     /// <para><b>Safe on several hosts and against a running write.</b> An unused record is first
     /// claimed with the same conditional update a write uses its token with, so of any number of
@@ -111,10 +111,10 @@ namespace BifrostQL.Core.Storage.DirectTransfer
 
         private async Task<bool> FinishAsync(IDbModel model, UploadStore store, UploadRecord record, CancellationToken cancellationToken)
         {
-            if (DirectUploads.FindColumn(model, record.Table, record.Column) is not var (table, column)
-                || DirectUploads.Locate(table, column, record.FileKey) is not { } upload
+            if (TokenUploads.FindColumn(model, record.Table, record.Column) is not var (table, column)
+                || TokenUploads.Locate(table, column, record.FileKey) is not { } upload
                 || _storage.GetBucketConfig(table, column, model) is not { } bucket
-                || _storage.ProviderFor(bucket) is not IDirectTransferProvider provider)
+                || _storage.ProviderFor(bucket) is not IFileTransferProvider provider)
             {
                 _logger?.LogWarning(
                     "The upload sweep leaves the record of {FileKey} for {Table}.{Column}: the model has no such file column any more, or the key is not an upload's.",

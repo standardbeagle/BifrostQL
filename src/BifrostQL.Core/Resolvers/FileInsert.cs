@@ -2,7 +2,7 @@ using System.Data.Common;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Schema;
 using BifrostQL.Core.Storage;
-using BifrostQL.Core.Storage.DirectTransfer;
+using BifrostQL.Core.Storage.Transfers;
 
 namespace BifrostQL.Core.Resolvers
 {
@@ -123,7 +123,7 @@ namespace BifrostQL.Core.Resolvers
             {
                 if (file.Token is not null)
                 {
-                    file.Upload = await DirectUploads.For(_storage, bifrost.RequestServices).ResolveAsync(
+                    file.Upload = await TokenUploads.For(_storage, bifrost.RequestServices).ResolveAsync(
                         _model, bifrost.ConnFactory, bifrost.UserContext, _table, file.Column, file.Token, cancellationToken);
                     file.Pointer = file.Upload.Pointer;
                 }

@@ -4,7 +4,7 @@ using BifrostQL.Core.Modules;
 using BifrostQL.Core.Modules.OperationId;
 using BifrostQL.Core.Schema;
 using BifrostQL.Core.Storage;
-using BifrostQL.Core.Storage.DirectTransfer;
+using BifrostQL.Core.Storage.Transfers;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace BifrostQL.Core.Resolvers
@@ -57,11 +57,11 @@ namespace BifrostQL.Core.Resolvers
                     nameof(FileUploadTargetResolver));
 
             if (!UploadStoreConfig.IsDirect(column))
-                throw FileStorageErrors.DirectTransferUnavailable("This column takes its file in the write itself, not through an upload target.");
+                throw FileStorageErrors.TransferUnavailable("This column takes its file in the write itself, not through an upload target.");
             await AuthorizeColumnAsync(context, bifrost, table, column, recordId);
 
-            var target = await DirectUploads.For(_storageService, context.RequestServices).IssueAsync(
-                model, bifrost.ConnFactory, context.UserContext, context.RequestServices?.GetService<IDirectTransferRoutes>(),
+            var target = await TokenUploads.For(_storageService, context.RequestServices).IssueAsync(
+                model, bifrost.ConnFactory, context.UserContext, context.RequestServices?.GetService<ITransferRoutes>(),
                 table, column, fileName, contentType, size, context.CancellationToken);
             return new FileUploadTargetResult
             {

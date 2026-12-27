@@ -4,7 +4,7 @@ using BifrostQL.Core.Modules;
 using BifrostQL.Core.Modules.OperationId;
 using BifrostQL.Core.Resolvers;
 
-namespace BifrostQL.Core.Storage.DirectTransfer
+namespace BifrostQL.Core.Storage.Transfers
 {
     /// <summary>
     /// Upload tokens: made by <c>_fileUploadTarget</c> and used once by a write.
@@ -25,7 +25,7 @@ namespace BifrostQL.Core.Storage.DirectTransfer
     /// given <see cref="FileStorageService.InsertUploadTimeout"/>, and the sweep, which starts well
     /// after that, ends the token for good.</para>
     /// </summary>
-    internal sealed class DirectUploads
+    internal sealed class TokenUploads
     {
         /// <summary>How long a token lives; a bucket's <c>maxurlexpiry</c> can only shorten it.</summary>
         public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(15);
@@ -42,14 +42,14 @@ namespace BifrostQL.Core.Storage.DirectTransfer
         private readonly FileStorageService _storage;
         private readonly TimeProvider _time;
 
-        public DirectUploads(FileStorageService storage, TimeProvider? time = null)
+        public TokenUploads(FileStorageService storage, TimeProvider? time = null)
         {
             _storage = storage;
             _time = time ?? TimeProvider.System;
         }
 
         /// <summary>The uploads of one request, on the host's clock when it registers one.</summary>
-        public static DirectUploads For(FileStorageService storage, IServiceProvider? services)
+        public static TokenUploads For(FileStorageService storage, IServiceProvider? services)
             => new(storage, services?.GetService(typeof(TimeProvider)) as TimeProvider);
 
         /// <summary>An upload a client may now make: a <c>PUT</c> of the file with exactly these headers.</summary>
@@ -60,7 +60,7 @@ namespace BifrostQL.Core.Storage.DirectTransfer
         /// column's write policy; the limits are checked here, before anything is signed or stored.
         /// </summary>
         public async Task<Target> IssueAsync(
-            IDbModel model, IDbConnFactory connFactory, IDictionary<string, object?> userContext, IDirectTransferRoutes? routes,
+            IDbModel model, IDbConnFactory connFactory, IDictionary<string, object?> userContext, ITransferRoutes? routes,
             IDbTable table, ColumnDto column, string? fileName, string contentType, long size, CancellationToken cancellationToken)
         {
             var owner = OwnerOf(model, userContext) ?? throw FileStorageErrors.UploadAnonymous();
@@ -78,7 +78,7 @@ namespace BifrostQL.Core.Storage.DirectTransfer
                 IHostedTransferProvider when routes is not null => new PresignedUpload(
                     routes.UploadAddress(UploadToken.RouteSecretOf(token)),
                     new Dictionary<string, string> { ["Content-Type"] = contentType }),
-                IHostedTransferProvider => throw FileStorageErrors.DirectTransferUnavailable(
+                IHostedTransferProvider => throw FileStorageErrors.TransferUnavailable(
                     "This server has no address to send the file to."),
                 _ => throw Unsupported(),
             };
@@ -114,7 +114,7 @@ namespace BifrostQL.Core.Storage.DirectTransfer
             }
             catch (Exception ex)
             {
-                BifrostErrorSink.Handled(nameof(DirectUploads),
+                BifrostErrorSink.Handled(nameof(TokenUploads),
                     $"Could not remove the record of an upload of {Describe(table, column)} that was not issued; the upload sweep removes it", ex);
             }
         }
@@ -141,7 +141,7 @@ namespace BifrostQL.Core.Storage.DirectTransfer
                 throw FileStorageErrors.UploadTokenInvalid();
 
             var bucket = _storage.CheckLimits(table, column, model, record.Size, record.ContentType);
-            var provider = ProviderOf(bucket) as IDirectTransferProvider ?? throw Unsupported();
+            var provider = ProviderOf(bucket) as IFileTransferProvider ?? throw Unsupported();
             StoredObject? stored;
             try
             {
@@ -216,10 +216,10 @@ namespace BifrostQL.Core.Storage.DirectTransfer
         // ModelConfigValidator refuses a direct column without a store, so a miss is a model that skipped it.
         private static UploadStore StoreOf(IDbModel model, IDbConnFactory connFactory)
             => UploadStore.Of(model, connFactory)
-               ?? throw FileStorageErrors.DirectTransferUnavailable("This server keeps no record of uploads, so none can be made.");
+               ?? throw FileStorageErrors.TransferUnavailable("This server keeps no record of uploads, so none can be made.");
 
         private static BifrostExecutionError Unsupported()
-            => FileStorageErrors.DirectTransferUnavailable("This column's storage cannot take a file straight from the client.");
+            => FileStorageErrors.TransferUnavailable("This column's storage cannot take a file straight from the client.");
     }
 
     /// <summary>
@@ -230,7 +230,7 @@ namespace BifrostQL.Core.Storage.DirectTransfer
     internal sealed class StagedUpload
     {
         private readonly UploadStore _store;
-        private readonly IDirectTransferProvider _provider;
+        private readonly IFileTransferProvider _provider;
         private readonly StorageBucketConfig _bucket;
         private readonly UploadRecord _record;
         private readonly StoredObject _stored;
@@ -240,7 +240,7 @@ namespace BifrostQL.Core.Storage.DirectTransfer
         private bool _copyStarted;
 
         internal StagedUpload(
-            UploadStore store, IDirectTransferProvider provider, StorageBucketConfig bucket, UploadRecord record,
+            UploadStore store, IFileTransferProvider provider, StorageBucketConfig bucket, UploadRecord record,
             StoredObject stored, FileMetadata pointer, string description, TimeProvider time, TimeSpan copyTimeout)
         {
             _store = store;
@@ -275,7 +275,7 @@ namespace BifrostQL.Core.Storage.DirectTransfer
         /// <summary>
         /// Uses the token on the write's transaction, so the row and the use commit together or not at
         /// all. A token another write used first, or the sweep retired, refuses this one before it writes
-        /// anything. The expiry is not judged again: the write began in time (<see cref="DirectUploads"/>).
+        /// anything. The expiry is not judged again: the write began in time (<see cref="TokenUploads"/>).
         /// </summary>
         public async Task ClaimAsync(DbConnection connection, DbTransaction transaction, CancellationToken cancellationToken)
         {

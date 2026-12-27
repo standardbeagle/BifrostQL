@@ -49,7 +49,7 @@ interface UploadTarget {
 }
 
 /**
- * Sends a picked file straight to the store of an `upload:direct` column and
+ * Sends a picked file for a column that declares `upload`, before the write, and
  * resolves with its upload token. Name the token in the write that uses the
  * file, within 15 minutes: {@link fileContentFromToken} for an
  * `insertWithFiles`, or `_fileUpload`'s `uploadToken` for a row that exists. A
@@ -60,7 +60,7 @@ interface UploadTarget {
  *
  * @throws {BifrostGraphQLError} When the server refuses the file (its size or
  *   type, or the caller may not write the column): nothing is sent then.
- * @throws {BifrostUploadError} When the store refuses the bytes.
+ * @throws {BifrostUploadError} When the bytes are refused.
  *
  * @example
  * ```ts

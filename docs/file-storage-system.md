@@ -30,7 +30,7 @@ Available file configuration options:
 - `sizes`: Thumbnail sizes (e.g., "100x100,300x300")
 - `public`: Whether files are publicly accessible (true/false)
 - `path`: Custom storage path
-- `upload`: `direct` sends the bytes straight between the browser and the store (see [Direct transfers](../site/src/content/docs/guides/file-storage.md#direct-transfers))
+- `upload`: `hosted` takes and serves the bytes through the host apart from the write, `presigned` by signed addresses of the store (see [File transfers](../site/src/content/docs/guides/file-storage.md#file-transfers))
 
 ### Storage Bucket Configuration
 
@@ -135,7 +135,7 @@ File metadata is stored as JSON in the database column:
 }
 ```
 
-The pointer never holds an access URL. `_fileDownload` mints a presigned URL on read;
+The pointer never holds an access URL. `_fileDownload` makes one on read (for S3 a presigned URL, unless `disposition` or `upload:hosted` asks for the host's);
 the upload result carries none.
 
 ## Storage Providers

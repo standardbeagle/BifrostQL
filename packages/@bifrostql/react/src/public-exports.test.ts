@@ -46,7 +46,7 @@ describe('public export helpers', () => {
     });
   });
 
-  it('exports the direct upload: uploadFile, fileContentFromToken and its error', () => {
+  it('exports the upload by token: uploadFile, fileContentFromToken and its error', () => {
     expect(typeof publicApi.uploadFile).toBe('function');
     expect(publicApi.fileContentFromToken('t')).toEqual({ uploadToken: 't' });
     expect(new publicApi.BifrostUploadError(403).status).toBe(403);

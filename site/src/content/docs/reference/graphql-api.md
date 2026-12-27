@@ -392,15 +392,15 @@ Example error response for a PostgreSQL foreign-key violation:
 | `CONTENT_TYPE_REQUIRED` | The bucket or column sets an allowed-type list and the upload named no content type. |
 | `DATABASE_ERROR` | A database failure no narrower code describes. The message is fixed text unless `BIFROST_EXPOSE_DB_ERRORS` is set (local debugging only). |
 | `EXCLUSION_VIOLATION` | An exclusion-constraint violation (PostgreSQL SQLSTATE `23P01`): the row conflicts with a stored one under the constraint's operators, such as two overlapping bookings of one room. |
-| `FILE_DIRECT_TRANSFER_UNAVAILABLE` | The column, its storage provider or this host cannot transfer files directly. |
 | `FILE_REFERENCE_NOT_ALLOWED` | A write set a file column to a reference the caller chose, not the one its row already holds. |
 | `FILE_STORAGE_FAILED` | The storage provider failed to store the file, so nothing was written. |
 | `FILE_TOO_LARGE` | The file is larger than the bucket's or the column's `maxsize`. |
+| `FILE_TRANSFER_UNAVAILABLE` | The column, its storage provider or this host cannot make the address that was asked for. |
 | `FILE_UPLOAD_ANONYMOUS` | An upload target was asked for by a caller without a user id, whom a token could not be bound to. |
-| `FILE_UPLOAD_DIRECT_REQUIRED` | A file column declared `upload:direct` was sent the bytes themselves; they go to the address `_fileUploadTarget` answers. |
 | `FILE_UPLOAD_INCOMPLETE` | The upload's file is not in storage yet, or is not the size that was declared. |
 | `FILE_UPLOAD_LIMIT` | The caller holds as many unused upload targets as one caller may. |
 | `FILE_UPLOAD_TOKEN_INVALID` | The upload token cannot be used in this write: unknown, used, expired, or made for another caller, tenant, table or column. One answer for all, so a token says nothing about itself. |
+| `FILE_UPLOAD_TOKEN_REQUIRED` | A write carried the bytes of a file column that declares `upload`; they go to the address `_fileUploadTarget` answers. |
 | `FOREIGN_KEY_VIOLATION` | A foreign-key violation: the row refers to one that does not exist, or the write removes one still referenced. PostgreSQL SQLSTATE `23503`, MySQL errors 1451 and 1452, SQL Server error 547 on a `FOREIGN KEY` or `REFERENCE` constraint, and SQLite extended code 787. |
 | `INVALID_BATCH_ACTION` | A batch action named none of insert, update, delete and upsert, or more than one. The whole batch is refused before any action runs. |
 | `INVALID_FILTER_OPERATOR` | A filter that names an operator outside this vocabulary; the dialect attaches it instead of guessing. Programmatic `QueryModel.TableFilter` callers (protocol adapters) classify on it as retry-with-different-input; a silent fallback to `=` would match the wrong rows. |

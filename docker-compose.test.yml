@@ -179,7 +179,7 @@ services:
       start_period: 180s
       start_interval: 1s
 
-  # The S3-compatible store of the direct-transfer tests (FileTransferTests): each test makes
+  # The S3-compatible store of the file transfer tests (FileTransferTests): each test makes
   # its own bucket and removes it. Credentials are test-only, like the databases'. MinIO withdrew its
   # own images; this archived build is frozen, and pinned by digest. It runs the server itself: the
   # image's entrypoint starts one for setup, which answers as healthy and then stops.

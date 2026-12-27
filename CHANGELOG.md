@@ -71,20 +71,23 @@ apply each breaking or behaviour-change step on the way.
 
 - **Fixed: `docker build` works again.** The image was still built with the .NET 10 SDK, which cannot
   build the .NET 11 target. It is built with SDK 11 now and still runs on .NET 10.
-- **Files can go straight between the browser and the store.** Set `upload:direct` in a column's `file` value and name a
-  store table with `:root { file-upload-store: … }`. `_fileUploadTarget` answers where to `PUT` the bytes (a presigned address
-  for S3, MinIO and R2; a streaming route for the local provider), and `insertWithFiles` or `_fileUpload` then takes the
-  single-use `uploadToken` in place of the content. `_fileDownload(disposition:)` answers an address a browser can open: `ATTACHMENT` saves
-  the file under its name, and `INLINE` shows PNG, JPEG, GIF, WebP and PDF; HTML and SVG are always saved, never shown. In React,
-  `uploadDirect` reports progress, and `useBifrostClient().mutate` takes `forgetWhenAborted`. A table with `operation-id` takes a `_fileUpload` with a token under an operation id. A column
-  without `upload:direct` works as before. The guide lists what the bucket needs: CORS headers and a lifecycle rule. See
-  [Direct transfers](https://standardbeagle.github.io/BifrostQL/guides/file-storage/#direct-transfers). (#172)
-- **Every host now registers ASP.NET Core Data Protection** (`AddDataProtection`), which seals the local provider's download
+- **Files can be sent on their own, before the write that names them.** Set `upload:hosted` in a column's `file` value and name a
+  store table with `:root { file-upload-store: … }`. `_fileUploadTarget` answers where to `PUT` the bytes, an address of BifrostQL that
+  streams them into the column's store (a local folder, S3, MinIO, R2) without holding them, and `insertWithFiles` or `_fileUpload` then takes the
+  single-use `uploadToken` in place of the content. `_fileDownload(disposition:)` answers an address of BifrostQL's that a browser can open: `ATTACHMENT` saves
+  the file under its name, and `INLINE` shows PNG, JPEG, GIF, WebP and PDF; HTML and SVG are always saved, never shown. An `upload:hosted` column
+  never answers an address of its store. In React,
+  `uploadFile` reports progress, and `useBifrostClient().mutate` takes `forgetWhenAborted`. A table with `operation-id` takes a `_fileUpload` with a token under an operation id. A column
+  without `upload` works as before: there, `_fileDownload` without `disposition` still answers S3's own presigned URL. See
+  [File transfers](https://standardbeagle.github.io/BifrostQL/guides/file-storage/#file-transfers). (#172)
+- **`upload:presigned` is an optimization of `upload:hosted`** for a single column: the browser sends to and fetches from S3 itself, by signed addresses. It gives up the
+  one API and a store that only your servers reach, and the bucket needs CORS rules. The guide says what else.
+- **Every host now registers ASP.NET Core Data Protection** (`AddDataProtection`), which seals BifrostQL's download
   addresses. Hosts behind one address must share its keys, and set the same `SetApplicationName`, for those to work on each other.
 - **A file's `accessUrl` lasts seven days at most,** which is the longest S3 accepts, also when `maxurlexpiry` is higher.
 - **A folder listing of the local provider leaves symbolic links out,** to files and to folders, so a link cannot lead it out of
   the bucket or round in a circle, and one that leads nowhere does not fail it.
-- **A custom storage provider** takes direct transfers by implementing `IPresignedTransferProvider` or `IHostedTransferProvider`.
+- **A custom storage provider** takes file transfers by implementing `IPresignedTransferProvider` or `IHostedTransferProvider`.
 
 ## 0.4.60 — 2026-12-26 (column rules, writes on dead connections, fewer packages)
 

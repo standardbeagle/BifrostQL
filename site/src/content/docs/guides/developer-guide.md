@@ -136,6 +136,8 @@ dotnet test --logger "console;verbosity=detailed"
 dotnet test --filter "FullyQualifiedName~GqlObjectQueryEdgeCaseTest"
 ```
 
+Don't add `--blame-hang` to a script or to CI. The tests run on xunit v3, where each test project is a program of its own: the option ends the run, but the process of the hanging test stays behind and keeps its memory, ports and database connections. If you use it by hand, end that process yourself afterwards.
+
 ## VS Code Development
 
 ### Recommended Extensions

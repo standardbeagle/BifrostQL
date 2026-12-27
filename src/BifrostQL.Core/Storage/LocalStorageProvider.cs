@@ -1,4 +1,6 @@
 using System.IO.Enumeration;
+using BifrostQL.Core.Storage.DirectTransfer;
+
 namespace BifrostQL.Core.Storage
 {
     /// <summary>
@@ -70,14 +72,45 @@ namespace BifrostQL.Core.Storage
             string fileKey,
             CancellationToken cancellationToken = default)
         {
-            var fullPath = GetFullFilePath(bucketConfig, fileKey);
-
             // File.Delete is a metadata syscall with no async API; invoke directly.
-            if (File.Exists(fullPath))
-            {
-                File.Delete(fullPath);
-            }
+            Remove(GetFullFilePath(bucketConfig, fileKey));
             return Task.CompletedTask;
+        }
+
+        // The file, and with an upload's last copy the folder made for that upload alone. The folder is
+        // removed only while it is empty, which the file system checks: another write may be copying into it.
+        private static void Remove(string fullPath)
+        {
+            if (File.Exists(fullPath))
+                File.Delete(fullPath);
+            var folder = Path.GetDirectoryName(fullPath)!;
+            if (!UploadToken.IsObjectName(Path.GetFileName(fullPath)) || !UploadToken.IsObjectName(Path.GetFileName(folder)))
+                return;
+            try
+            {
+                Directory.Delete(folder, recursive: false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // In use, or gone already. An empty folder left behind is only untidy.
+            }
+        }
+
+        // A new file in a folder that may not be there, or not any more: Remove takes it away while it is empty.
+        private static FileStream CreateInFolder(string fullPath)
+        {
+            for (var attempt = 1; ; attempt++)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+                try
+                {
+                    return new FileStream(
+                        fullPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 64 * 1024, useAsync: true);
+                }
+                catch (DirectoryNotFoundException) when (attempt < 10)
+                {
+                }
+            }
         }
 
         public Task<bool> ExistsAsync(
@@ -200,14 +233,12 @@ namespace BifrostQL.Core.Storage
             await using var from = await OpenReadAsync(bucketConfig, sourceKey, cancellationToken);
             if (from.Length != source.Size)
                 throw new IOException("The file changed while it was being copied.");
-            Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
             using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(
                 System.Security.Cryptography.HashAlgorithmName.MD5);
             try
             {
                 long written = 0;
-                await using (var to = new FileStream(
-                    destinationPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 64 * 1024, useAsync: true))
+                await using (var to = CreateInFolder(destinationPath))
                 {
                     var buffer = new byte[64 * 1024];
                     int read;
@@ -227,7 +258,7 @@ namespace BifrostQL.Core.Storage
             }
             catch
             {
-                File.Delete(destinationPath);
+                Remove(destinationPath);
                 throw;
             }
         }

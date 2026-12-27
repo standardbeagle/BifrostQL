@@ -459,6 +459,62 @@ public class LocalStorageProviderTests : IDisposable
         Assert.Equal(new[] { "x", "xy.1.partial" }, Directory.GetFiles(Path.Combine(_tempDir, ".bifrost-staging")).Select(Path.GetFileName).Order());
     }
 
+    private const string Upload = "0123456789abcdef0123456789abcdef";
+
+    [Fact]
+    public async Task CopyAsync_ThatFails_LeavesNoFolderOfItsUpload()
+    {
+        await _provider.UploadAsync(TransferConfig, "in/x", new byte[] { 1, 2, 3 });
+
+        // Ended at its first write, with the folder and the file made.
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _provider.CopyAsync(
+            TransferConfig, "in/x", new StoredObject(3, null), $"docs/file/{Upload}/{Upload}", "image/png", new CancellationToken(true)));
+
+        Assert.Empty(Directory.GetFileSystemEntries(Path.Combine(_tempDir, "docs", "file")));
+    }
+
+    [Fact]
+    public async Task DeleteAsync_RemovesAnUploadsFolder_WithItsLastFile_AndNoOther()
+    {
+        var (first, second) = (Upload, Upload.Replace('0', 'f'));
+        foreach (var key in new[] { $"docs/file/{Upload}/{first}", $"docs/file/{Upload}/{second}", $"other/{first}", "docs/plain/x" })
+            await _provider.UploadAsync(TransferConfig, key, new byte[] { 1 });
+
+        await _provider.DeleteAsync(TransferConfig, $"docs/file/{Upload}/{first}");
+        Assert.True(await _provider.ExistsAsync(TransferConfig, $"docs/file/{Upload}/{second}"));
+        await _provider.DeleteAsync(TransferConfig, $"docs/file/{Upload}/{second}");
+        await _provider.DeleteAsync(TransferConfig, $"other/{first}");
+        await _provider.DeleteAsync(TransferConfig, "docs/plain/x");
+
+        Assert.False(Directory.Exists(Path.Combine(_tempDir, "docs", "file", Upload)));
+        foreach (var kept in new[] { "docs/file", "other", "docs/plain" })
+            Assert.True(Directory.Exists(Path.Combine(_tempDir, kept)), kept);
+    }
+
+    [Fact]
+    public async Task CopyAsync_IntoAFolderAnotherWriteIsClearing_Succeeds()
+    {
+        await _provider.UploadAsync(TransferConfig, "in/x", new byte[] { 1, 2, 3 });
+        string NewKey() => $"docs/file/{Upload}/{Guid.NewGuid():N}";
+        using var done = new CancellationTokenSource();
+        var clearing = Task.Run(async () =>
+        {
+            while (!done.IsCancellationRequested)
+                await _provider.DeleteAsync(TransferConfig, NewKey());
+        });
+
+        for (var i = 0; i < 300; i++)
+        {
+            var key = NewKey();
+            await _provider.CopyAsync(TransferConfig, "in/x", new StoredObject(3, null), key, "image/png");
+            Assert.Equal(3, (await _provider.StatAsync(TransferConfig, key))!.Size);
+            await _provider.DeleteAsync(TransferConfig, key);
+        }
+
+        await done.CancelAsync();
+        await clearing;
+    }
+
     [Fact]
     public async Task CopyAsync_OfAFileThatIsNoLongerTheOneMeasured_LeavesNoCopy()
     {

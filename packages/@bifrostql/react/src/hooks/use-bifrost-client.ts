@@ -38,7 +38,7 @@ export interface BifrostClientMutateOptions {
  */
 export interface BifrostClient {
   /**
-   * The provider's endpoint. `uploadDirect` resolves an address the server
+   * The provider's endpoint. `uploadFile` resolves an address the server
    * gave as a path against it; without one, against the page.
    */
   readonly endpoint?: string;

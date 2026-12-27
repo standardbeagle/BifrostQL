@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
-using BifrostQL.Core.Storage.DirectTransfer;
+using BifrostQL.Core.Storage.Transfers;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 
@@ -12,24 +12,24 @@ namespace BifrostQL.Server.Transfers
     /// authentication (compared in constant time) and the expiry is inside the seal. Hosts behind one
     /// address must share those keys and one application name.
     /// </summary>
-    internal sealed class DirectTransferRoutes : IDirectTransferRoutes
+    internal sealed class TransferRoutes : ITransferRoutes
     {
         public const string UploadPath = "/_upload";
         public const string DownloadPath = "/_blob";
         public const string SealParameter = "s";
 
-        /// <summary>Where <see cref="DirectTransferMiddleware"/> leaves the path base its routes are mounted under.</summary>
-        internal const string PathBaseItemKey = "bifrost.direct-transfer-base";
+        /// <summary>Where <see cref="TransferMiddleware"/> leaves the path base its routes are mounted under.</summary>
+        internal const string PathBaseItemKey = "bifrost.transfer-base";
 
         // Longer than any seal of a file key, a name of 255 characters and the names of a table and column.
         private const int MaxSealLength = 8 * 1024;
-        private const string Purpose = "BifrostQL.DirectTransfer.Download.v1";
+        private const string Purpose = "BifrostQL.Transfers.Download.v1";
 
         private readonly IDataProtectionProvider _protection;
         private readonly TimeProvider _time;
         private readonly IHttpContextAccessor? _request;
 
-        public DirectTransferRoutes(IDataProtectionProvider protection, TimeProvider time, IHttpContextAccessor? request)
+        public TransferRoutes(IDataProtectionProvider protection, TimeProvider time, IHttpContextAccessor? request)
         {
             _protection = protection;
             _time = time;

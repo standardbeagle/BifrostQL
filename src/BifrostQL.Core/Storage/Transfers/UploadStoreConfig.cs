@@ -1,10 +1,9 @@
 using BifrostQL.Core.Model;
 
-namespace BifrostQL.Core.Storage.DirectTransfer
+namespace BifrostQL.Core.Storage.Transfers
 {
     /// <summary>
-    /// The model's upload store (<see cref="MetadataKeys.FileStorage.UploadStore"/>) and which columns
-    /// use it. The runtime and <see cref="ModelConfigValidator"/> both read it here.
+    /// The model's upload store (<see cref="MetadataKeys.FileStorage.UploadStore"/>). The runtime and <see cref="ModelConfigValidator"/> both read it here.
     /// </summary>
     internal static class UploadStoreConfig
     {
@@ -20,9 +19,5 @@ namespace BifrostQL.Core.Storage.DirectTransfer
                 return null;
             return ModelTableReference.Find(model.HiddenTables, name) ?? ModelTableReference.Find(model.Tables, name);
         }
-
-        /// <summary>Whether <paramref name="column"/> takes its bytes only by upload token (<c>upload:direct</c>).</summary>
-        public static bool IsDirect(ColumnDto column)
-            => FileColumnConfig.FromMetadata(column.GetMetadataValue(MetadataKeys.FileStorage.File)) is { DirectUpload: true };
     }
 }

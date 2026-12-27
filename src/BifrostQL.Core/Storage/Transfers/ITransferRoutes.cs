@@ -1,10 +1,10 @@
-namespace BifrostQL.Core.Storage.DirectTransfer
+namespace BifrostQL.Core.Storage.Transfers
 {
     /// <summary>
-    /// The host's own transfer routes, for a store that has no address of its own (the local
-    /// provider). Registered by the HTTP server; a host without them refuses such a transfer.
+    /// The host's own transfer routes, which carry every file but an <c>upload:presigned</c> column's.
+    /// Registered by the HTTP server; a host without them refuses such a transfer.
     /// </summary>
-    internal interface IDirectTransferRoutes
+    internal interface ITransferRoutes
     {
         /// <summary>The address that takes the upload <paramref name="routeSecret"/> names.</summary>
         string UploadAddress(string routeSecret);

@@ -1,4 +1,4 @@
-namespace BifrostQL.Core.Storage.DirectTransfer
+namespace BifrostQL.Core.Storage.Transfers
 {
     /// <summary>
     /// How a stored file may be shown to a browser. Only types that cannot run script render in

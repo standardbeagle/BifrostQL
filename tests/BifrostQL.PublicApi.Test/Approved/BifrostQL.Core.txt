@@ -3881,6 +3881,7 @@ namespace BifrostQL.Core.QueryModel
         string RollbackTransactionSql { get; }
         string SkipLockedClause { get; }
         string SkipLockedTableHint { get; }
+        string? StatementRowCountExpression { get; }
         string? StoredRowVersionExpression { get; }
         string? TransactionSettingStatement { get; }
         string? TransactionStartProbe { get; }
@@ -4168,6 +4169,7 @@ namespace BifrostQL.Core.QueryModel
         public virtual string RollbackTransactionSql { get; }
         public virtual string SkipLockedClause { get; }
         public virtual string SkipLockedTableHint { get; }
+        public virtual string? StatementRowCountExpression { get; }
         public virtual string? StoredRowVersionExpression { get; }
         public virtual string? TransactionSettingStatement { get; }
         public virtual string? TransactionStartProbe { get; }
@@ -5663,12 +5665,12 @@ namespace BifrostQL.Core.Storage
         public FileColumnConfig() { }
         public string[]? AcceptMimeTypes { get; set; }
         public string? CustomPath { get; set; }
-        public bool DirectUpload { get; set; }
         public string? FileType { get; set; }
         public bool GenerateThumbnails { get; set; }
         public long? MaxFileSize { get; set; }
         public bool PublicAccess { get; set; }
         public string[]? ThumbnailSizes { get; set; }
+        public BifrostQL.Core.Storage.FileUploadMode Upload { get; set; }
         public string? GetAcceptAttribute() { }
         public static BifrostQL.Core.Storage.FileColumnConfig? FromMetadata(string? metadataValue) { }
     }
@@ -5761,16 +5763,16 @@ namespace BifrostQL.Core.Storage
     {
         public const string ContentTypeNotAllowedCode = "CONTENT_TYPE_NOT_ALLOWED";
         public const string ContentTypeRequiredCode = "CONTENT_TYPE_REQUIRED";
-        public const string DirectTransferUnavailableCode = "FILE_DIRECT_TRANSFER_UNAVAILABLE";
         public const string FileReferenceNotAllowedCode = "FILE_REFERENCE_NOT_ALLOWED";
         public const string FileTooLargeCode = "FILE_TOO_LARGE";
         public const string InvalidStorageKeyCode = "INVALID_STORAGE_KEY";
         public const string StorageFailedCode = "FILE_STORAGE_FAILED";
+        public const string TransferUnavailableCode = "FILE_TRANSFER_UNAVAILABLE";
         public const string UploadAnonymousCode = "FILE_UPLOAD_ANONYMOUS";
-        public const string UploadDirectRequiredCode = "FILE_UPLOAD_DIRECT_REQUIRED";
         public const string UploadIncompleteCode = "FILE_UPLOAD_INCOMPLETE";
         public const string UploadLimitCode = "FILE_UPLOAD_LIMIT";
         public const string UploadTokenInvalidCode = "FILE_UPLOAD_TOKEN_INVALID";
+        public const string UploadTokenRequiredCode = "FILE_UPLOAD_TOKEN_REQUIRED";
         public static BifrostQL.Core.Resolvers.BifrostExecutionError InvalidStorageKey(string message) { }
     }
     public sealed class FileStorageService
@@ -5787,17 +5789,23 @@ namespace BifrostQL.Core.Storage
         public bool IsFileStorageColumn(BifrostQL.Core.Model.IDbTable table, BifrostQL.Core.Model.ColumnDto column, BifrostQL.Core.Model.IDbModel model) { }
         public System.Threading.Tasks.Task<BifrostQL.Core.Storage.FileMetadata> UploadFileAsync(BifrostQL.Core.Model.IDbTable table, BifrostQL.Core.Model.ColumnDto column, BifrostQL.Core.Model.IDbModel model, string recordId, byte[] content, string? originalFileName = null, string? contentType = null, System.Collections.Generic.IReadOnlyDictionary<string, string>? customMetadata = null, System.Threading.CancellationToken cancellationToken = default) { }
     }
-    public interface IDirectTransferProvider : BifrostQL.Core.Storage.IStorageFolderProvider, BifrostQL.Core.Storage.IStorageProvider
+    public enum FileUploadMode
+    {
+        InWrite = 0,
+        Hosted = 1,
+        Presigned = 2,
+    }
+    public interface IFileTransferProvider : BifrostQL.Core.Storage.IStorageFolderProvider, BifrostQL.Core.Storage.IStorageProvider
     {
         System.Threading.Tasks.Task<BifrostQL.Core.Storage.StoredObject> CopyAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string sourceKey, BifrostQL.Core.Storage.StoredObject source, string destinationKey, string contentType, System.Threading.CancellationToken cancellationToken = default);
         System.Threading.Tasks.Task<BifrostQL.Core.Storage.StoredObject?> StatAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, System.Threading.CancellationToken cancellationToken = default);
     }
-    public interface IHostedTransferProvider : BifrostQL.Core.Storage.IDirectTransferProvider, BifrostQL.Core.Storage.IStorageFolderProvider, BifrostQL.Core.Storage.IStorageProvider
+    public interface IHostedTransferProvider : BifrostQL.Core.Storage.IFileTransferProvider, BifrostQL.Core.Storage.IStorageFolderProvider, BifrostQL.Core.Storage.IStorageProvider
     {
         System.Threading.Tasks.Task DiscardPartialAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, System.Threading.CancellationToken cancellationToken = default);
         System.Threading.Tasks.Task<BifrostQL.Core.Storage.ReceiveOutcome> ReceiveAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, System.IO.Stream content, long size, System.Threading.CancellationToken cancellationToken = default);
     }
-    public interface IPresignedTransferProvider : BifrostQL.Core.Storage.IDirectTransferProvider, BifrostQL.Core.Storage.IStorageFolderProvider, BifrostQL.Core.Storage.IStorageProvider
+    public interface IPresignedTransferProvider : BifrostQL.Core.Storage.IFileTransferProvider, BifrostQL.Core.Storage.IStorageFolderProvider, BifrostQL.Core.Storage.IStorageProvider
     {
         System.Threading.Tasks.Task<string> CreateDownloadUrlAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, string? contentDisposition, string? contentType, System.DateTimeOffset expiresAt, System.Threading.CancellationToken cancellationToken = default);
         System.Threading.Tasks.Task<BifrostQL.Core.Storage.PresignedUpload> CreateUploadUrlAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, string contentType, long size, System.DateTimeOffset expiresAt, System.Threading.CancellationToken cancellationToken = default);
@@ -5823,7 +5831,7 @@ namespace BifrostQL.Core.Storage
         public override string Name { get; }
         protected override string ProviderType { get; }
     }
-    public sealed class LocalStorageProvider : BifrostQL.Core.Storage.IDirectTransferProvider, BifrostQL.Core.Storage.IHostedTransferProvider, BifrostQL.Core.Storage.IStorageFolderProvider, BifrostQL.Core.Storage.IStorageProvider
+    public sealed class LocalStorageProvider : BifrostQL.Core.Storage.IFileTransferProvider, BifrostQL.Core.Storage.IHostedTransferProvider, BifrostQL.Core.Storage.IStorageFolderProvider, BifrostQL.Core.Storage.IStorageProvider
     {
         public LocalStorageProvider() { }
         public string ProviderType { get; }

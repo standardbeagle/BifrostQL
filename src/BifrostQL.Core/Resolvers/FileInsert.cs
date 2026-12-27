@@ -2,7 +2,7 @@ using System.Data.Common;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Schema;
 using BifrostQL.Core.Storage;
-using BifrostQL.Core.Storage.DirectTransfer;
+using BifrostQL.Core.Storage.Transfers;
 
 namespace BifrostQL.Core.Resolvers
 {
@@ -22,7 +22,7 @@ namespace BifrostQL.Core.Resolvers
     /// (<see cref="FileStorageService.NewRowPointer"/>), so it can name no earlier object, and
     /// there is no argument through which a caller could send one.</para>
     ///
-    /// <para><b>A file sent straight to storage</b> (<c>uploadToken</c>) goes the same way: its
+    /// <para><b>A file sent before the write</b> (<c>uploadToken</c>) goes the same way: its
     /// upload is measured and its pointer made before the chain runs, it is copied to its own key
     /// where the bytes of another file are stored, and its token is used in the row's transaction
     /// (<see cref="StagedUpload"/>).</para>
@@ -123,7 +123,7 @@ namespace BifrostQL.Core.Resolvers
             {
                 if (file.Token is not null)
                 {
-                    file.Upload = await DirectUploads.For(_storage, bifrost.RequestServices).ResolveAsync(
+                    file.Upload = await TokenUploads.For(_storage, bifrost.RequestServices).ResolveAsync(
                         _model, bifrost.ConnFactory, bifrost.UserContext, _table, file.Column, file.Token, cancellationToken);
                     file.Pointer = file.Upload.Pointer;
                 }

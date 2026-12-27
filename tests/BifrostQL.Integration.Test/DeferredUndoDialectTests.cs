@@ -1,5 +1,6 @@
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
+using BifrostQL.Core.Modules.Cdc;
 using BifrostQL.Core.Modules.Deferred;
 using BifrostQL.Core.Modules.History;
 using BifrostQL.Core.Resolvers;
@@ -340,6 +341,22 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         (await CountAsync("notes", "id = 1 AND body = 'original'")).Should().Be(1);
     }
 
+    [Fact]
+    public async Task Release_AnswersTheHeldEventsItLetGo_AndLetsThemGoOnce()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await ExecAsync("INSERT INTO notes (id, body, version) VALUES (1, 'original', 1)");
+        var changeSet = await WriteAsync(Update("notes", new() { ["id"] = 1, ["body"] = "edited", ["version"] = 1 }));
+        await ExecAsync($"INSERT INTO undo_outbox (aggregate, op, payload, created_at, change_set_id, state) VALUES ('notes', 'update', '{{}}', '2026-07-20', {changeSet}, 'pending_hold')");
+        var release = new DeferredOutboxReleaseEngine(Model, ConnFactory);
+
+        (await release.ReleaseAsync(changeSet, DateTimeOffset.UtcNow)).Should().Be(1);
+        (await release.ReleaseAsync(changeSet, DateTimeOffset.UtcNow)).Should().Be(0);
+
+        (await StateAsync(changeSet)).Should().Be("released");
+        (await ScalarAsync($"SELECT state FROM undo_outbox WHERE change_set_id = {changeSet}")).Should().Be("pending");
+    }
+
     // ---- helpers ----
 
     protected DeferredUndoConflict Conflict(string table, long id, string reason)
@@ -571,7 +588,7 @@ public sealed class PostgresDeferredUndoDialectTests : DeferredUndoDialectTestBa
 /// write to a deferrable table failed with "Deferred change-set store did not return its generated
 /// identity."
 /// </summary>
-public sealed class SqlServerDeferredUndoDialectTests : DeferredUndoDialectTestBase
+public class SqlServerDeferredUndoDialectTests : DeferredUndoDialectTestBase
 {
     private TestDatabase? _db;
 
@@ -594,12 +611,36 @@ public sealed class SqlServerDeferredUndoDialectTests : DeferredUndoDialectTestB
     protected override async Task<IDbConnFactory> CreateDatabaseAsync()
     {
         _db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "undo");
-        return new BifrostQL.SqlServer.SqlServerDbConnFactory(_db.ConnectionString);
+        return CreateFactory(_db.ConnectionString);
     }
+
+    // Taken for the change set's id, the 42 would put the write's deltas under a set that is not there.
+    [Fact]
+    public async Task A_result_a_trigger_returns_is_not_taken_for_the_change_set()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await ExecAsync("CREATE TRIGGER change_sets_talks ON change_sets AFTER INSERT AS SELECT 42");
+
+        var changeSet = await WriteAsync(Insert("clients", new() { ["id"] = 1, ["name"] = "Acme" }));
+
+        (await CountAsync("change_set_deltas", $"change_set_id = {changeSet}")).Should().Be(1);
+        (await UndoAsync(changeSet)).Should().Be(new DeferredUndoResult(changeSet, 1, 0, false));
+    }
+
+    protected virtual IDbConnFactory CreateFactory(string connectionString) => new BifrostQL.SqlServer.SqlServerDbConnFactory(connectionString);
 
     protected override async Task DropDatabaseAsync()
     {
         if (_db is not null)
             await _db.DisposeAsync();
     }
+}
+
+/// <summary>
+/// The same facts where every connection opens with <c>SET NOCOUNT ON</c>: an undo claims, renews
+/// and closes a change set by the rows its UPDATE changed, which the driver then does not report (#206).
+/// </summary>
+public sealed class SqlServerNoCountDeferredUndoDialectTests : SqlServerDeferredUndoDialectTests
+{
+    protected override IDbConnFactory CreateFactory(string connectionString) => new Infrastructure.NoCountSqlServerFactory(connectionString);
 }

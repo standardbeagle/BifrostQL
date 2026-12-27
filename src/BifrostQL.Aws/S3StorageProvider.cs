@@ -5,7 +5,7 @@ using BifrostQL.Core.Storage;
 
 namespace BifrostQL.Aws;
 
-public sealed class S3StorageProvider : IPresignedTransferProvider
+public sealed class S3StorageProvider : IHostedTransferProvider, IPresignedTransferProvider
 {
     private readonly Func<StorageBucketConfig, IAmazonS3> _clientFactory;
 
@@ -233,6 +233,24 @@ public sealed class S3StorageProvider : IPresignedTransferProvider
     public Task<PresignedUpload> CreateUploadUrlAsync(
         StorageBucketConfig bucketConfig, string fileKey, string contentType, long size, DateTimeOffset expiresAt,
         CancellationToken cancellationToken = default)
+        => Task.FromResult(new PresignedUpload(
+            SignPut(bucketConfig, fileKey, contentType, size, expiresAt),
+            new Dictionary<string, string> { ["Content-Type"] = contentType, ["If-None-Match"] = "*" }));
+
+    /// <summary>
+    /// Streams the body into one signed <c>PUT</c> (<see cref="S3StreamedPut"/>). The address is made for
+    /// that request and never leaves the host. The staged object is stored without a type: only the
+    /// copy of it a row names has one.
+    /// </summary>
+    public Task<ReceiveOutcome> ReceiveAsync(
+        StorageBucketConfig bucketConfig, string fileKey, Stream content, long size, CancellationToken cancellationToken = default)
+    {
+        // Judged when the request arrives, so the expiry only has to outlast a difference between clocks.
+        var address = SignPut(bucketConfig, fileKey, contentType: null, size, DateTimeOffset.UtcNow.AddMinutes(15));
+        return S3StreamedPut.SendAsync(address, content, size, cancellationToken);
+    }
+
+    private string SignPut(StorageBucketConfig bucketConfig, string fileKey, string? contentType, long size, DateTimeOffset expiresAt)
     {
         using var client = _clientFactory(bucketConfig);
         var request = new GetPreSignedUrlRequest
@@ -246,10 +264,13 @@ public sealed class S3StorageProvider : IPresignedTransferProvider
         };
         request.Headers.ContentLength = size;
         request.Headers["If-None-Match"] = "*";
-        return Task.FromResult(new PresignedUpload(
-            client.GetPreSignedURL(request),
-            new Dictionary<string, string> { ["Content-Type"] = contentType, ["If-None-Match"] = "*" }));
+        return client.GetPreSignedURL(request);
     }
+
+    /// <summary>Nothing to remove: S3 keeps nothing of a <c>PUT</c> that did not complete.</summary>
+    public Task DiscardPartialAsync(
+        StorageBucketConfig bucketConfig, string fileKey, CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
 
     public Task<string> CreateDownloadUrlAsync(
         StorageBucketConfig bucketConfig, string fileKey, string? contentDisposition, string? contentType, DateTimeOffset expiresAt,

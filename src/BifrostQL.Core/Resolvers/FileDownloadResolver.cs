@@ -121,18 +121,15 @@ namespace BifrostQL.Core.Resolvers
             var effectiveExpiration = _storageService.ClampUrlExpirationMinutes(
                 table, column, model, expirationMinutes);
 
-            // Generate presigned URL for access. The storage target always
+            // The storage target always
             // comes from the column's configuration, never from the
             // row-persisted metadata (see FileStorageService).
             var time = context.RequestServices?.GetService<TimeProvider>() ?? TimeProvider.System;
             var expiresAt = time.GetUtcNow().AddMinutes(effectiveExpiration);
-            var accessUrl = disposition is null
-                ? await _storageService.GetFileUrlAsync(
-                    table, column, model, fileMetadata, effectiveExpiration, expiresAt, context.CancellationToken)
-                : await new Storage.DirectTransfer.DirectDownloads(_storageService).AddressAsync(
-                    context.RequestServices?.GetService<Storage.DirectTransfer.IDirectTransferRoutes>(), endpoint,
-                    table, column, model, fileMetadata, inline: disposition == "INLINE",
-                    context.UserContext, expiresAt, context.CancellationToken);
+            var accessUrl = await new Storage.Transfers.DownloadAddresses(_storageService).AddressAsync(
+                context.RequestServices?.GetService<Storage.Transfers.ITransferRoutes>(), endpoint,
+                table, column, model, fileMetadata, disposition, context.UserContext, effectiveExpiration, expiresAt,
+                context.CancellationToken);
 
             // Return file info
             return new FileDownloadResult

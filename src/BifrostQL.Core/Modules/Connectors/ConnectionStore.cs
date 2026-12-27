@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using BifrostQL.Core.Crypto;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Resolvers;
 
 namespace BifrostQL.Core.Modules.Connectors
 {
@@ -202,7 +203,7 @@ namespace BifrostQL.Core.Modules.Connectors
                 Add(command, name, value);
             Add(command, dialect.ParameterPrefix + "id", id);
             Add(command, dialect.ParameterPrefix + "p_refreshed_from", refreshedFrom.StoredRefreshToken);
-            return await command.ExecuteNonQueryAsync(ct) == 1;
+            return await command.ExecuteCountedWriteAsync(dialect, ct) == 1;
         }
 
         private static ColumnDto? Column(IDbTable table, string name)

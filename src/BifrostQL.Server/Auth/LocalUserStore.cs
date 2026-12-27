@@ -3,6 +3,7 @@ using System.Data.Common;
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
+using BifrostQL.Core.Resolvers;
 using Microsoft.AspNetCore.Identity;
 
 namespace BifrostQL.Server.Auth
@@ -769,7 +770,7 @@ namespace BifrostQL.Server.Auth
                 command.Parameters.Add(expectedParam);
             }
 
-            return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
+            return await command.ExecuteCountedWriteAsync(dialect, cancellationToken).ConfigureAwait(false) > 0;
         }
 
         private async Task<AppIdentity> BuildIdentityAsync(

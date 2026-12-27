@@ -4,7 +4,7 @@ using BifrostQL.Core.Modules;
 using BifrostQL.Core.Modules.Crypto;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Storage;
-using BifrostQL.Core.Storage.DirectTransfer;
+using BifrostQL.Core.Storage.Transfers;
 using BifrostQL.Model;
 using BifrostQL.Sqlite;
 using FluentAssertions;
@@ -87,7 +87,7 @@ public sealed class FileDownloadColumnMaskTests : IAsyncLifetime
                 Transformers = new IFilterTransformer[] { new PolicyFilterTransformer() },
             })
             .AddSingleton(_keys)
-            .AddSingleton<IDirectTransferRoutes>(new Routes())
+            .AddSingleton<ITransferRoutes>(new Routes())
             .BuildServiceProvider();
         var context = new FileResolverTestContext(connFactory, model, new Dictionary<string, object?>
         {
@@ -135,7 +135,7 @@ public sealed class FileDownloadColumnMaskTests : IAsyncLifetime
         => (await DownloadAsync(rule, StoredRow, "ATTACHMENT", new[] { role })).Should().BeOfType<FileDownloadResult>()
             .Which.AccessUrl.Should().Be("/open/doc.txt");
 
-    private sealed class Routes : IDirectTransferRoutes
+    private sealed class Routes : ITransferRoutes
     {
         public string UploadAddress(string secret) => throw new NotSupportedException();
         public string DownloadAddress(SharedFile file, DateTimeOffset expiresAt) => "/open/" + file.FileKey;

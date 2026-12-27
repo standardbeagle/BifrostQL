@@ -107,7 +107,7 @@ namespace BifrostQL.Core.Storage
                     return new FileStream(
                         fullPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 64 * 1024, useAsync: true);
                 }
-                catch (DirectoryNotFoundException) when (attempt < 10)
+                catch (DirectoryNotFoundException) when (attempt < 100)
                 {
                 }
             }
@@ -269,8 +269,8 @@ namespace BifrostQL.Core.Storage
             var fullPath = GetFullFilePath(bucketConfig, fileKey);
             if (File.Exists(fullPath))
                 return ReceiveOutcome.AlreadyStored;
-            // A name of its own, so two uploads to one key never write one file; the rename makes
-            // whichever finishes first the object, whole.
+            // A name of its own, so two uploads to one key never write one file; whichever finishes
+            // first takes the key's.
             var partialPath = $"{fullPath}.{Guid.NewGuid():N}{PartialSuffix}";
             Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
             var moved = false;
@@ -282,13 +282,16 @@ namespace BifrostQL.Core.Storage
                     if (!await CopyExactlyAsync(content, partial, size, cancellationToken))
                         return ReceiveOutcome.WrongSize;
                 }
+                if (!TryTakeName(fullPath))
+                    return ReceiveOutcome.AlreadyStored;
                 try
                 {
-                    File.Move(partialPath, fullPath, overwrite: false);
+                    File.Move(partialPath, fullPath, overwrite: true);
                 }
-                catch (IOException) when (File.Exists(fullPath))
+                catch
                 {
-                    return ReceiveOutcome.AlreadyStored;
+                    File.Delete(fullPath);
+                    throw;
                 }
                 moved = true;
                 return ReceiveOutcome.Stored;
@@ -297,6 +300,25 @@ namespace BifrostQL.Core.Storage
             {
                 if (!moved)
                     File.Delete(partialPath);
+            }
+        }
+
+        /// <summary>
+        /// Puts an empty file under the name, or answers false when one is there. The file system lets
+        /// one caller of any host do that. <c>File.Move</c> without <c>overwrite</c> does not: on Unix it
+        /// looks for the target and then renames over whatever arrived since. Until the rename a reader
+        /// finds an empty file, which is no upload's declared size; a crash there leaves it to the sweep.
+        /// </summary>
+        private static bool TryTakeName(string fullPath)
+        {
+            try
+            {
+                new FileStream(fullPath, FileMode.CreateNew, FileAccess.Write, FileShare.None).Dispose();
+                return true;
+            }
+            catch (IOException) when (File.Exists(fullPath))
+            {
+                return false;
             }
         }
 

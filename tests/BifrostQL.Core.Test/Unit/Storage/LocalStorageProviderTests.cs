@@ -410,6 +410,39 @@ public class LocalStorageProviderTests : IDisposable
         Assert.Single(Directory.GetFiles(_tempDir, "*", SearchOption.AllDirectories));
     }
 
+    [Fact]
+    public async Task ReceiveAsync_StoresOneOfManyFilesThatFinishTogether()
+    {
+        const int Senders = 8;
+        for (var round = 0; round < 400; round++)
+        {
+            var key = $"in/{round}";
+            using var together = new Barrier(Senders);
+            // Each on a thread of its own, ending its body at the same moment as the rest.
+            var outcomes = await Task.WhenAll(Enumerable.Range(1, Senders).Select(sender => Task.Factory.StartNew(
+                () => (Sender: (byte)sender, Outcome: _provider.ReceiveAsync(
+                    TransferConfig, key, new MeetingStream((byte)sender, together), 1).GetAwaiter().GetResult()),
+                CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)));
+
+            var stored = Assert.Single(outcomes, o => o.Outcome == ReceiveOutcome.Stored);
+            Assert.All(outcomes.Where(o => o != stored), o => Assert.Equal(ReceiveOutcome.AlreadyStored, o.Outcome));
+            Assert.Equal(new[] { stored.Sender }, await _provider.DownloadAsync(TransferConfig, key));
+        }
+        Assert.Empty(Directory.GetFiles(Path.Combine(_tempDir, "in"), "*.partial"));
+    }
+
+    /// <summary>One byte, whose end every reader reaches together.</summary>
+    private sealed class MeetingStream(byte value, Barrier together) : MemoryStream(new[] { value })
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var read = Read(buffer.Span);
+            if (read == 0)
+                together.SignalAndWait(TimeSpan.FromSeconds(30));
+            return ValueTask.FromResult(read);
+        }
+    }
+
     private sealed class SlowStream(byte[] bytes) : MemoryStream(bytes)
     {
         private readonly TaskCompletionSource _reading = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -466,7 +499,7 @@ public class LocalStorageProviderTests : IDisposable
     {
         await _provider.UploadAsync(TransferConfig, "in/x", new byte[] { 1, 2, 3 });
 
-        // Ended at its first write, with the folder and the file made.
+        // Ended before its first byte, with the folder and the file made.
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _provider.CopyAsync(
             TransferConfig, "in/x", new StoredObject(3, null), $"docs/file/{Upload}/{Upload}", "image/png", new CancellationToken(true)));
 

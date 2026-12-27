@@ -79,7 +79,8 @@ namespace BifrostQL.Core.Storage
         /// Stores exactly <paramref name="size"/> bytes of <paramref name="content"/> under
         /// <paramref name="fileKey"/>, unless a file is there already: what a write measured must be what
         /// it copies, so a stored file never changes. Of two calls at once one stores its file. Stops
-        /// reading at the first buffer past <paramref name="size"/>. The object appears whole or not at all.
+        /// reading at the first buffer past <paramref name="size"/>. The object is never seen in part, but a
+        /// provider may show an empty one just before it is whole.
         /// </summary>
         Task<ReceiveOutcome> ReceiveAsync(
             StorageBucketConfig bucketConfig, string fileKey, Stream content, long size, CancellationToken cancellationToken = default);

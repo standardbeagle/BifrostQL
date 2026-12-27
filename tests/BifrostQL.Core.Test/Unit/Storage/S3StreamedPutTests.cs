@@ -61,9 +61,10 @@ public class S3StreamedPutTests
     {
         await using var store = new Store((_, stream) =>
             stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n")).AsTask());
-        var body = new Trickle([1, 2, 3]);
+        // .NET sends a body of up to 1 KiB all the same, to keep the connection.
+        var body = new Trickle(new byte[2000]);
 
-        Assert.Equal(ReceiveOutcome.AlreadyStored, await store.Provider.ReceiveAsync(store.Bucket, "docs/x", body, 3));
+        Assert.Equal(ReceiveOutcome.AlreadyStored, await store.Provider.ReceiveAsync(store.Bucket, "docs/x", body, 2000));
         Assert.Equal(0, body.Position);
     }
 

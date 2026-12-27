@@ -76,9 +76,9 @@ namespace BifrostQL.Core.Model
             public const string PointerInputCaller = "caller";
 
             /// <summary>
-            /// Model-level qualified name of the table that records direct uploads
+            /// Model-level qualified name of the table that records uploads by token
             /// (e.g. <c>public.file_uploads</c>). Required once any column's <c>file</c> value sets
-            /// <c>upload:direct</c>; without it model load is refused. The table must exist, be
+            /// <c>upload</c>; without it model load is refused. The table must exist, be
             /// declared <c>visibility: hidden</c>, have <c>token_hash</c> as its primary key and carry
             /// the columns <c>token_hash</c>, <c>tenant</c>, <c>caller</c>, <c>table_name</c>,
             /// <c>column_name</c>, <c>file_key</c>, <c>size</c>, <c>content_type</c>,
@@ -90,8 +90,18 @@ namespace BifrostQL.Core.Model
             /// </summary>
             public const string UploadStore = "file-upload-store";
 
-            /// <summary>The one value the <c>upload</c> setting of <see cref="File"/> takes: the column's bytes go straight to its store.</summary>
-            public const string UploadDirect = "direct";
+            /// <summary>
+            /// A value of the <c>upload</c> setting of <see cref="File"/>: a client sends the column's bytes
+            /// to an address of the BifrostQL host, which streams them into the store, and a write names
+            /// the upload's token. No address of the store ever reaches a client.
+            /// </summary>
+            public const string UploadHosted = "hosted";
+
+            /// <summary>
+            /// The other value of <c>upload</c>, an optimization: as <see cref="UploadHosted"/>, but the client
+            /// is given signed addresses of the store itself, so the bytes do not pass the host.
+            /// </summary>
+            public const string UploadPresigned = "presigned";
 
             /// <summary>
             /// The upload store's column contract, checked at model load. One row is one upload

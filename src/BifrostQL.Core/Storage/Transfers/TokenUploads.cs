@@ -71,14 +71,14 @@ namespace BifrostQL.Core.Storage.Transfers
 
             var token = UploadToken.New();
             var fileKey = StagingPrefix + FinalKeyBase(table, column) + UploadToken.NewObjectName();
-            var upload = ProviderOf(bucket) switch
+            var upload = FileTransfers.Of(_storage, table, column, model)! switch
             {
-                IPresignedTransferProvider presigned => await presigned.CreateUploadUrlAsync(
+                { Presigned: { } presigned } => await presigned.CreateUploadUrlAsync(
                     bucket, fileKey, contentType, size, expiresAt, cancellationToken),
-                IHostedTransferProvider when routes is not null => new PresignedUpload(
+                { Hosted: not null } when routes is not null => new PresignedUpload(
                     routes.UploadAddress(UploadToken.RouteSecretOf(token)),
                     new Dictionary<string, string> { ["Content-Type"] = contentType }),
-                IHostedTransferProvider => throw FileStorageErrors.TransferUnavailable(
+                { Hosted: not null } => throw FileStorageErrors.TransferUnavailable(
                     "This server has no address to send the file to."),
                 _ => throw Unsupported(),
             };
@@ -128,7 +128,7 @@ namespace BifrostQL.Core.Storage.Transfers
             IDbModel model, IDbConnFactory connFactory, IDictionary<string, object?> userContext,
             IDbTable table, ColumnDto column, string token, CancellationToken cancellationToken)
         {
-            if (!UploadToken.IsWellFormed(token) || !UploadStoreConfig.IsDirect(column)
+            if (!UploadToken.IsWellFormed(token) || !FileTransfers.TakesTokens(column)
                 || OwnerOf(model, userContext) is not { } owner)
                 throw FileStorageErrors.UploadTokenInvalid();
             var store = StoreOf(model, connFactory);
@@ -141,7 +141,7 @@ namespace BifrostQL.Core.Storage.Transfers
                 throw FileStorageErrors.UploadTokenInvalid();
 
             var bucket = _storage.CheckLimits(table, column, model, record.Size, record.ContentType);
-            var provider = ProviderOf(bucket) as IFileTransferProvider ?? throw Unsupported();
+            var provider = _storage.ProviderFor(bucket) as IFileTransferProvider ?? throw Unsupported();
             StoredObject? stored;
             try
             {
@@ -211,15 +211,13 @@ namespace BifrostQL.Core.Storage.Transfers
 
         private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;
 
-        private IStorageProvider ProviderOf(StorageBucketConfig bucket) => _storage.ProviderFor(bucket);
-
-        // ModelConfigValidator refuses a direct column without a store, so a miss is a model that skipped it.
+        // ModelConfigValidator refuses such a column without a store, so a miss is a model that skipped it.
         private static UploadStore StoreOf(IDbModel model, IDbConnFactory connFactory)
             => UploadStore.Of(model, connFactory)
                ?? throw FileStorageErrors.TransferUnavailable("This server keeps no record of uploads, so none can be made.");
 
         private static BifrostExecutionError Unsupported()
-            => FileStorageErrors.TransferUnavailable("This column's storage cannot take a file straight from the client.");
+            => FileStorageErrors.TransferUnavailable("This column's storage cannot take uploads the way the column asks for.");
     }
 
     /// <summary>

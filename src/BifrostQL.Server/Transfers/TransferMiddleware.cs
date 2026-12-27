@@ -21,11 +21,16 @@ namespace BifrostQL.Server.Transfers
     /// <param name="MaxUploadsPerCaller">Uploads at once to the targets one caller asked for.</param>
     /// <param name="MaxDownloadsPerCaller">Downloads at once from the addresses one caller with a user id asked for.</param>
     /// <param name="Deadline">How long one request may take from its first byte to its last.</param>
+    /// <param name="Lookup">
+    /// How long one endpoint may take to say whether an upload is its own. Anyone can send an address
+    /// that looks right, and while an endpoint hangs each of them holds a slot for this long.
+    /// </param>
     internal sealed record TransferLimits(
-        int MaxUploads, int MaxDownloads, int MaxUploadsPerCaller, int MaxDownloadsPerCaller, TimeSpan Deadline)
+        int MaxUploads, int MaxDownloads, int MaxUploadsPerCaller, int MaxDownloadsPerCaller, TimeSpan Deadline, TimeSpan Lookup)
     {
         public static readonly TransferLimits Default = new(
-            MaxUploads: 32, MaxDownloads: 64, MaxUploadsPerCaller: 8, MaxDownloadsPerCaller: 32, TimeSpan.FromMinutes(10));
+            MaxUploads: 32, MaxDownloads: 64, MaxUploadsPerCaller: 8, MaxDownloadsPerCaller: 32,
+            Deadline: TimeSpan.FromMinutes(10), Lookup: TimeSpan.FromSeconds(5));
     }
 
     /// <summary>How many of something each key may hold at once; keys that hold nothing take no room.</summary>
@@ -63,9 +68,8 @@ namespace BifrostQL.Server.Transfers
     }
 
     /// <summary>
-    /// The two routes direct transfers use when the store has no address of its own (the local
-    /// provider): <c>PUT /_upload/&lt;secret&gt;</c> takes one file, <c>GET /_blob?s=&lt;seal&gt;</c>
-    /// serves one. Neither takes a session: the address is the permission, given to a caller whose
+    /// The two routes every file goes through but an <c>upload:presigned</c> column's:
+    /// <c>PUT /_upload/&lt;secret&gt;</c> takes one file, <c>GET /_blob?s=&lt;seal&gt;</c> serves one. Neither takes a session: the address is the permission, given to a caller whose
     /// own was checked. They sit ahead of the login gate for that reason, and answer an address that
     /// opens nothing with one 404, whatever the reason. Only a good address is told more: that a body
     /// is the wrong size or type, or its file here already.
@@ -102,7 +106,8 @@ namespace BifrostQL.Server.Transfers
             // Here, when the host starts: a limit of nothing would refuse every transfer as "busy".
             foreach (var most in new[] { limits.MaxUploads, limits.MaxDownloads, limits.MaxUploadsPerCaller, limits.MaxDownloadsPerCaller })
                 ArgumentOutOfRangeException.ThrowIfLessThan(most, 1, nameof(limits));
-            ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(limits.Deadline, TimeSpan.Zero, nameof(limits));
+            foreach (var longest in new[] { limits.Deadline, limits.Lookup })
+                ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(longest, TimeSpan.Zero, nameof(limits));
             _next = next;
             _endpoints = endpoints;
             _routes = routes;
@@ -196,7 +201,7 @@ namespace BifrostQL.Server.Transfers
                 }
                 catch (Exception ex)
                 {
-                    var error = BifrostErrorSink.ServerFault("The transfer failed.", "A direct transfer faulted.",
+                    var error = BifrostErrorSink.ServerFault("The transfer failed.", "A file transfer faulted.",
                         $"{nameof(TransferMiddleware)}.{nameof(InvokeAsync)}", ex);
                     await AnswerAsync(context, HttpStatusCode.InternalServerError, error.Message);
                 }
@@ -280,7 +285,7 @@ namespace BifrostQL.Server.Transfers
 
         // The secret names its record in whichever database issued it; hosts have few endpoints, and
         // one without a store costs nothing. The loaded ones come first, so an upload of theirs does not
-        // wait for one that is still loading. AllAsked is false when an endpoint could not answer.
+        // wait for one that is still loading. AllAsked is false when an endpoint could not answer in time.
         private async Task<(HostedUpload? Upload, bool AllAsked)> FindUploadAsync(string secret, CancellationToken cancellationToken)
         {
             var allAsked = true;
@@ -288,8 +293,10 @@ namespace BifrostQL.Server.Transfers
             {
                 try
                 {
-                    var (model, connFactory) = await LoadAsync(path, cancellationToken);
-                    var upload = await HostedUpload.FindAsync(model, connFactory, _storage, secret, _time.GetUtcNow(), cancellationToken);
+                    using var limit = new CancellationTokenSource(_limits.Lookup, _time);
+                    using var either = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, cancellationToken);
+                    var (model, connFactory) = await LoadAsync(path, either.Token);
+                    var upload = await HostedUpload.FindAsync(model, connFactory, _storage, secret, _time.GetUtcNow(), either.Token);
                     if (_unreachable.TryRemove(path, out _))
                         _logger.LogInformation("Endpoint {Endpoint} can be asked for uploads again.", path);
                     if (upload is not null)
@@ -334,9 +341,8 @@ namespace BifrostQL.Server.Transfers
             if (TokenUploads.FindColumn(model, file.Table, file.Column) is not var (table, column)
                 || model.HiddenTables.Contains(table)
                 || !_storage.IsFileStorageColumn(table, column, model)
-                || _storage.GetBucketConfig(table, column, model) is not { } bucket
-                || _storage.ProviderFor(bucket) is not IHostedTransferProvider provider
-                || await provider.StatAsync(bucket, file.FileKey, cancellationToken) is not { } stored)
+                || FileTransfers.Of(_storage, table, column, model) is not { Hosted: { } provider } transfers
+                || await provider.StatAsync(transfers.Bucket, file.FileKey, cancellationToken) is not { } stored)
             {
                 await AnswerAsync(context, HttpStatusCode.NotFound, NotFound);
                 return;

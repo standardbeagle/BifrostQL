@@ -38,7 +38,7 @@ namespace BifrostQL.Server.Test
             {
                 $":root {{ storage: `bucket:{_bucket};provider:local`; file-upload-store: main.uploads }}",
                 "main.uploads { visibility: hidden }",
-                "main.docs.file { file: `type:document;upload:direct` }",
+                "main.docs.file { file: `type:document;upload:hosted` }",
                 "main.drafts { visibility: hidden }",
                 "main.drafts.file { file: `type:document` }",
             }, new[]
@@ -270,8 +270,8 @@ namespace BifrostQL.Server.Test
             async Task<UploadOwner?> SealedForAsync(object? tenant, object? user)
             {
                 var address = await new DownloadAddresses(new FileStorageService()).AddressAsync(
-                    Routes(), "/graphql", table, table.ColumnLookup["file"], model, new FileMetadata { FileKey = "docs/1" }, inline: true,
-                    new Dictionary<string, object?> { ["tenant_id"] = tenant, ["user_id"] = user }, In5Minutes, default);
+                    Routes(), "/graphql", table, table.ColumnLookup["file"], model, new FileMetadata { FileKey = "docs/1" }, "INLINE",
+                    new Dictionary<string, object?> { ["tenant_id"] = tenant, ["user_id"] = user }, 5, In5Minutes, default);
                 return Routes().Open(address[(address.IndexOf('=') + 1)..])!.Caller;
             }
 
@@ -332,7 +332,7 @@ namespace BifrostQL.Server.Test
         [Theory]
         [InlineData(true)]
         [InlineData(false)]
-        public async Task A_request_waits_for_its_endpoint_no_longer_than_its_deadline_and_the_load_goes_on(bool upload)
+        public async Task A_request_waits_for_its_endpoint_no_longer_than_its_limit_and_the_load_goes_on(bool upload)
         {
             var load = new TaskCompletionSource<Inputs>(TaskCreationOptions.RunContinuationsAsynchronously);
             var endpoints = new PathCache<Inputs>();
@@ -345,9 +345,10 @@ namespace BifrostQL.Server.Test
 
             var late = Request();
             var running = middleware.InvokeAsync(late);
-            _clock.Advance(TransferLimits.Default.Deadline);
+            // Anyone can ask for an upload that is not there; a download's address was made here.
+            _clock.Advance(upload ? TransferLimits.Default.Lookup : TransferLimits.Default.Deadline);
             await running.WaitAsync(TimeSpan.FromSeconds(30));
-            late.Response.StatusCode.Should().Be(408);
+            late.Response.StatusCode.Should().Be(upload ? 503 : 408);
 
             using var hungUp = new CancellationTokenSource();
             var gone = Request();
@@ -466,7 +467,7 @@ namespace BifrostQL.Server.Test
             foreach (var limits in new[]
                 {
                     ok with { MaxUploads = 0 }, ok with { MaxDownloads = 0 }, ok with { MaxUploadsPerCaller = 0 },
-                    ok with { MaxDownloadsPerCaller = -1 }, ok with { Deadline = TimeSpan.Zero },
+                    ok with { MaxDownloadsPerCaller = -1 }, ok with { Deadline = TimeSpan.Zero }, ok with { Lookup = TimeSpan.Zero },
                     ok with { Deadline = Timeout.InfiniteTimeSpan },
                 })
             {

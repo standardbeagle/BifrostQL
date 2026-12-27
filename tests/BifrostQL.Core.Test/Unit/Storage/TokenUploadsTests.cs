@@ -11,7 +11,7 @@ using Xunit;
 
 namespace BifrostQL.Core.Test.Storage;
 
-/// <summary>The parts of a direct upload that need no database: its keys, its copy's time limit, and what its sweep loads.</summary>
+/// <summary>The parts of an upload by token that need no database: its keys, its copy's time limit, and what its sweep loads.</summary>
 public sealed class TokenUploadsTests
 {
     private const string A = "0123456789abcdef0123456789abcdef";

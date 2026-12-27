@@ -9,11 +9,11 @@ namespace BifrostQL.Core.Storage
     public sealed record StoredObject(long Size, string? ETag);
 
     /// <summary>
-    /// A storage provider that can take a file the server never holds (<c>upload:direct</c> columns).
+    /// A storage provider that takes a file apart from the write that names it (<c>upload</c> columns).
     /// A client's upload lands under a staging key; the write that uses it copies it to the key its
-    /// row names. A provider also implements <see cref="IPresignedTransferProvider"/> (the store
-    /// itself accepts signed requests) or <see cref="IHostedTransferProvider"/> (BifrostQL's own
-    /// routes carry the bytes). The folder listing is what finds a copy a crash left behind.
+    /// row names. A provider also implements <see cref="IHostedTransferProvider"/> (BifrostQL's own
+    /// routes carry the bytes) and, where the store itself answers signed requests,
+    /// <see cref="IPresignedTransferProvider"/>. Which one a column uses is its own setting. The folder listing is what finds a copy a crash left behind.
     /// </summary>
     public interface IFileTransferProvider : IStorageProvider, IStorageFolderProvider
     {
@@ -48,7 +48,7 @@ namespace BifrostQL.Core.Storage
         AlreadyStored,
     }
 
-    /// <summary>A provider whose store accepts signed requests straight from a client.</summary>
+    /// <summary>A provider whose store accepts signed requests straight from a client, for columns that opt in (<c>upload:presigned</c>).</summary>
     public interface IPresignedTransferProvider : IFileTransferProvider
     {
         /// <summary>
@@ -72,14 +72,15 @@ namespace BifrostQL.Core.Storage
             CancellationToken cancellationToken = default);
     }
 
-    /// <summary>A provider with no address of its own: BifrostQL's upload route streams into it.</summary>
+    /// <summary>A provider BifrostQL's own upload route streams into.</summary>
     public interface IHostedTransferProvider : IFileTransferProvider
     {
         /// <summary>
         /// Stores exactly <paramref name="size"/> bytes of <paramref name="content"/> under
         /// <paramref name="fileKey"/>, unless a file is there already: what a write measured must be what
         /// it copies, so a stored file never changes. Of two calls at once one stores its file. Stops
-        /// reading at the first buffer past <paramref name="size"/>. The object is never seen in part, but a
+        /// reading at the first buffer past <paramref name="size"/>. Never holds the file in memory or in a
+        /// file of its own outside the store, and reads <paramref name="content"/> once. The object is never seen in part, but a
         /// provider may show an empty one just before it is whole.
         /// </summary>
         Task<ReceiveOutcome> ReceiveAsync(

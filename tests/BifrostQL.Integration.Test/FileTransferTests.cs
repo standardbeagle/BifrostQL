@@ -15,12 +15,15 @@ using BifrostQL.MySql;
 using BifrostQL.Ngsql;
 using BifrostQL.Server;
 using BifrostQL.Server.Auth;
+using BifrostQL.Server.Transfers;
 using BifrostQL.Sqlite;
 using BifrostQL.SqlServer;
 using BifrostQL.TestDb;
 using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
@@ -32,15 +35,19 @@ using Microsoft.Extensions.Time.Testing;
 namespace BifrostQL.Integration.Test;
 
 /// <summary>
-/// Direct transfers (<c>file: upload:direct</c>) over the production registrar: files go to the store
-/// by upload target, rows are written with the token, and downloads come from signed addresses.
-/// Against a folder on disk and against MinIO, with SQLite in-process and the other engines where the
+/// Files apart from the write that names them (<c>file: upload</c>) over the production registrar: sent
+/// to an upload target, written by token, read from an address that needs no session. Through the host
+/// (<c>upload:hosted</c>) into a folder on disk and into MinIO, and by MinIO's own signed addresses
+/// (<c>upload:presigned</c>), with SQLite in-process and the other engines where the
 /// store table's SQL is what is tested. The clock is the test's, so expiry and the sweep need no wait.
 /// </summary>
-public sealed class FileTransferTests
+public sealed partial class FileTransferTests
 {
     private const string Local = "local";
     private const string S3 = "s3";
+
+    /// <summary>S3 again, with the columns' other setting.</summary>
+    private const string Presigned = "s3-presigned";
     private const int Declared = 1000;
 
     // The bucket's prefix. Stores below take and list the keys pointers and records hold, without it.
@@ -87,7 +94,8 @@ public sealed class FileTransferTests
     [SkippableTheory]
     [InlineData(Local)]
     [InlineData(S3)]
-    public async Task A25MiBFile_GoesStraightToTheStore_AndLandsInOneRow(string store)
+    [InlineData(Presigned)]
+    public async Task A25MiBFile_GoesToTheStore_AndLandsInOneRow(string store)
     {
         await using var host = await Host.StartAsync(store);
         var bytes = Content(25 * 1024 * 1024);
@@ -122,6 +130,7 @@ public sealed class FileTransferTests
     [SkippableTheory]
     [InlineData(Local)]
     [InlineData(S3)]
+    [InlineData(Presigned)]
     public async Task Replacing_ARowsFile_ByToken(string store)
     {
         await using var host = await Host.StartAsync(store);
@@ -153,7 +162,8 @@ public sealed class FileTransferTests
     [SkippableTheory]
     [InlineData(Local)]
     [InlineData(S3)]
-    public async Task InlineContent_IsRefused_OnADirectColumn(string store)
+    [InlineData(Presigned)]
+    public async Task InlineContent_IsRefused_OnAColumnOfUploadsByToken(string store)
     {
         await using var host = await Host.StartAsync(store);
         await host.AddDocAsync(Ann, Pdf);
@@ -168,7 +178,7 @@ public sealed class FileTransferTests
         foreach (var error in new[] { insert, replace })
         {
             error.Code.Should().Be("FILE_UPLOAD_TOKEN_REQUIRED");
-            error.Message.Should().Be("This file is sent straight to storage: ask for an upload target first.");
+            error.Message.Should().Be("This file is sent before the write: ask for an upload target first.");
         }
         (await host.SnapshotAsync()).Should().Be(before);
     }
@@ -176,14 +186,19 @@ public sealed class FileTransferTests
     [SkippableTheory]
     [InlineData(Local, "reused")]
     [InlineData(S3, "reused")]
+    [InlineData(Presigned, "reused")]
     [InlineData(Local, "expired")]
     [InlineData(S3, "expired")]
+    [InlineData(Presigned, "expired")]
     [InlineData(Local, "caller")]
     [InlineData(S3, "caller")]
+    [InlineData(Presigned, "caller")]
     [InlineData(Local, "tenant")]
     [InlineData(S3, "tenant")]
+    [InlineData(Presigned, "tenant")]
     [InlineData(Local, "column")]
     [InlineData(S3, "column")]
+    [InlineData(Presigned, "column")]
     [InlineData(Local, "table")]
     [InlineData(Local, "unknown")]
     [InlineData(Local, "malformed")]
@@ -225,6 +240,7 @@ public sealed class FileTransferTests
     [InlineData("sqlserver", Local)]
     [InlineData("mysql", Local)]
     [InlineData("postgres", S3)]
+    [InlineData("postgres", Presigned)]
     public async Task OneToken_InManyWritesAtOnce_MakesOneRow(string engine, string store)
     {
         await using var host = await Host.StartAsync(store, engine);
@@ -242,6 +258,7 @@ public sealed class FileTransferTests
     [SkippableTheory]
     [InlineData(Local)]
     [InlineData(S3)]
+    [InlineData(Presigned)]
     public async Task ARefusedWrite_LeavesTheTokenForAnotherTry(string store)
     {
         await using var host = await Host.StartAsync(store);
@@ -258,6 +275,7 @@ public sealed class FileTransferTests
     [SkippableTheory]
     [InlineData(Local)]
     [InlineData(S3)]
+    [InlineData(Presigned)]
     public async Task AFileThatNeverArrived_IsRefused(string store)
     {
         await using var host = await Host.StartAsync(store);
@@ -271,8 +289,10 @@ public sealed class FileTransferTests
     [SkippableTheory]
     [InlineData(Local, 1)]
     [InlineData(S3, 1)]
+    [InlineData(Presigned, 1)]
     [InlineData(Local, -1)]
     [InlineData(S3, -1)]
+    [InlineData(Presigned, -1)]
     [InlineData(Local, 5_000_000)]
     public async Task ABodyOfAnotherSize_IsRefusedByTheStore(string store, int difference)
     {
@@ -280,7 +300,7 @@ public sealed class FileTransferTests
         var target = await host.TargetAsync(Ann, For());
 
         (await host.PutAsync(target, Content(Declared + difference))).IsSuccessStatusCode.Should().BeFalse();
-        if (store == Local)
+        if (store != Presigned)
         {
             var counted = await host.PutAsync(target, Content(Declared + difference), chunked: true);
             counted.StatusCode.Should().Be(HttpStatusCode.BadRequest, "what arrives is counted, not what is declared");
@@ -294,6 +314,7 @@ public sealed class FileTransferTests
     [SkippableTheory]
     [InlineData(Local)]
     [InlineData(S3)]
+    [InlineData(Presigned)]
     public async Task AnObjectLargerThanDeclared_IsRefusedAtTheWrite_WhateverPutItThere(string store)
     {
         await using var host = await Host.StartAsync(store);
@@ -309,6 +330,7 @@ public sealed class FileTransferTests
     [SkippableTheory]
     [InlineData(Local)]
     [InlineData(S3)]
+    [InlineData(Presigned)]
     public async Task AnotherContentType_IsRefusedByTheStore(string store)
     {
         await using var host = await Host.StartAsync(store);
@@ -319,16 +341,20 @@ public sealed class FileTransferTests
         (await host.Bucket.FilesAsync()).Should().BeEmpty();
     }
 
-    [SkippableFact]
-    public async Task ASentFile_CannotChange_AfterItsRowIsWritten()
+    [SkippableTheory]
+    [InlineData(Local)]
+    [InlineData(S3)]
+    [InlineData(Presigned)]
+    public async Task ASentFile_CannotChange_AfterItsRowIsWritten(string store)
     {
-        await using var host = await Host.StartAsync(S3);
+        await using var host = await Host.StartAsync(store);
         var target = await host.SendAsync(Ann, Pdf);
         Ok(await host.PostAsync(InsertQuery, Ann, Row(target.Token)));
         var key = FileMetadata.FromJson((await host.RowsAsync("SELECT * FROM docs")).Single()["file"]!)!.FileKey;
 
-        // The signed address still works until it expires; it does not reach the row's file.
-        (await host.PutAsync(target, Content(Declared).Reverse().ToArray())).IsSuccessStatusCode.Should().BeTrue();
+        // The store's own address still works until it expires; it does not reach the row's file.
+        (await host.PutAsync(target, Content(Declared).Reverse().ToArray())).StatusCode.Should()
+            .Be(store == Presigned ? HttpStatusCode.OK : HttpStatusCode.NotFound);
 
         (await host.Bucket.FilesAsync())[key].Should().Equal(Pdf);
     }
@@ -336,6 +362,7 @@ public sealed class FileTransferTests
     [SkippableTheory]
     [InlineData(Local)]
     [InlineData(S3)]
+    [InlineData(Presigned)]
     public async Task ASentFile_IsNotReplaced_BySendingToItsAddressAgain(string store)
     {
         await using var host = await Host.StartAsync(store);
@@ -351,7 +378,7 @@ public sealed class FileTransferTests
     [SkippableFact]
     public async Task AnAddressSentToWithoutItsCondition_ReplacesNothing()
     {
-        await using var host = await Host.StartAsync(S3);
+        await using var host = await Host.StartAsync(Presigned);
         var target = await host.SendAsync(Ann, Pdf);
         target.Headers.Should().ContainKey("If-None-Match");
         var bare = target with { Headers = new Dictionary<string, string> { ["Content-Type"] = target.Headers["Content-Type"] } };
@@ -643,10 +670,12 @@ public sealed class FileTransferTests
 
     // ---- the upload route ----------------------------------------------------------------------
 
-    [SkippableFact]
-    public async Task TheUploadRoute_AnswersEverythingElse_WithOne404()
+    [SkippableTheory]
+    [InlineData(Local)]
+    [InlineData(S3)]
+    public async Task TheUploadRoute_AnswersEverythingElse_WithOne404(string store)
     {
-        await using var host = await Host.StartAsync(Local);
+        await using var host = await Host.StartAsync(store);
         var used = await host.SendAsync(Ann, Pdf);
         Ok(await host.PostAsync(InsertQuery, Ann, Row(used.Token)));
         var expired = await host.TargetAsync(Ann, For());
@@ -669,6 +698,7 @@ public sealed class FileTransferTests
     [SkippableTheory]
     [InlineData("sqlite", Local)]
     [InlineData("sqlite", S3)]
+    [InlineData("sqlite", Presigned)]
     [InlineData("postgres", Local)]
     [InlineData("sqlserver", Local)]
     [InlineData("mysql", Local)]
@@ -700,6 +730,7 @@ public sealed class FileTransferTests
     [SkippableTheory]
     [InlineData(Local)]
     [InlineData(S3)]
+    [InlineData(Presigned)]
     public async Task ATableCalledStaged_KeepsItsFilesUnderItsOwnName(string store)
     {
         await using var host = await Host.StartAsync(store);
@@ -800,6 +831,7 @@ public sealed class FileTransferTests
     [SkippableTheory]
     [InlineData(Local)]
     [InlineData(S3)]
+    [InlineData(Presigned)]
     public async Task ADownload_IsSavedUnderItsOriginalName_OrShownWhenItsTypeIsSafe(string store)
     {
         await using var host = await Host.StartAsync(store);
@@ -814,15 +846,17 @@ public sealed class FileTransferTests
         shown.Bytes.Should().Equal(Pdf);
         shown.Disposition.Should().StartWith("inline;");
         shown.ContentType.Should().Be("application/pdf");
-        if (store == Local)
+        if (store != Presigned)
             shown.NoSniff.Should().BeTrue("a presigned address cannot add the header");
     }
 
     [SkippableTheory]
     [InlineData(Local, "text/html")]
     [InlineData(S3, "text/html")]
+    [InlineData(Presigned, "text/html")]
     [InlineData(Local, "image/svg+xml")]
     [InlineData(S3, "image/svg+xml")]
+    [InlineData(Presigned, "image/svg+xml")]
     public async Task ATypeThatCanRunScript_IsNeverShownInPlace(string store, string type)
     {
         await using var host = await Host.StartAsync(store);
@@ -843,7 +877,7 @@ public sealed class FileTransferTests
     [InlineData("application/pdf", "application/pdf")]
     public async Task AStoresPlainAddress_ServesOnlyTypesThatRunNothing_AsThemselves(string type, string served)
     {
-        await using var host = await Host.StartAsync(S3);
+        await using var host = await Host.StartAsync(Presigned);
         var target = await host.SendAsync(Ann, Pdf, column: "any", type: type);
         await host.AddDocAsync(Ann, Pdf, any: target.Token);
 
@@ -853,10 +887,12 @@ public sealed class FileTransferTests
         FileMetadata.FromJson((await host.RowsAsync("SELECT * FROM docs")).Single()["any"]!)!.ContentType.Should().Be(type);
     }
 
-    [SkippableFact]
-    public async Task AFileThatIsNotTheTypeItClaims_IsNotShownInPlace()
+    [SkippableTheory]
+    [InlineData(Local)]
+    [InlineData(S3)]
+    public async Task AFileThatIsNotTheTypeItClaims_IsNotShownInPlace(string store)
     {
-        await using var host = await Host.StartAsync(Local);
+        await using var host = await Host.StartAsync(store);
         await host.AddDocAsync(Ann, "<script>alert(1)</script>"u8.ToArray());
 
         var reply = await host.DownloadAsync(Ann, "1", "INLINE");
@@ -869,7 +905,9 @@ public sealed class FileTransferTests
     [InlineData(Local, "null")]
     [InlineData(Local, "ATTACHMENT")]
     [InlineData(S3, "null")]
+    [InlineData(Presigned, "null")]
     [InlineData(S3, "ATTACHMENT")]
+    [InlineData(Presigned, "ATTACHMENT")]
     public async Task ADownloadsExpiry_IsReadFromTheHostsClock(string store, string disposition)
     {
         await using var host = await Host.StartAsync(store);
@@ -882,14 +920,14 @@ public sealed class FileTransferTests
 
         var expiresAt = file.GetProperty("expiresAt").GetDateTime().ToUniversalTime();
         expiresAt.Should().Be(host.Clock.GetUtcNow().UtcDateTime.AddMinutes(7));
-        if (store == S3)
+        if (store == Presigned)
             SignedExpiryOf(file.GetProperty("accessUrl").GetString()!).Should().BeCloseTo(expiresAt, TimeSpan.FromSeconds(2));
     }
 
     [SkippableFact]
     public async Task AnUploadAddress_ExpiresWhenItsTargetSays_WhateverTheHostsClock()
     {
-        await using var host = await Host.StartAsync(S3);
+        await using var host = await Host.StartAsync(Presigned);
         host.Clock.Advance(TimeSpan.FromHours(3));
 
         var target = await host.TargetAsync(Ann, For());
@@ -907,6 +945,7 @@ public sealed class FileTransferTests
     [SkippableTheory]
     [InlineData(Local)]
     [InlineData(S3)]
+    [InlineData(Presigned)]
     public async Task ACallerWhoCannotReadTheRow_GetsNull(string store)
     {
         await using var host = await Host.StartAsync(store);
@@ -917,10 +956,12 @@ public sealed class FileTransferTests
         reply.GetProperty("_fileDownload").ValueKind.Should().Be(JsonValueKind.Null);
     }
 
-    [SkippableFact]
-    public async Task ALocalAddress_ServesWithoutASession_UntilItExpiresOrIsChanged()
+    [SkippableTheory]
+    [InlineData(Local)]
+    [InlineData(S3)]
+    public async Task AHostsAddress_ServesWithoutASession_UntilItExpiresOrIsChanged(string store)
     {
-        await using var host = await Host.StartAsync(Local);
+        await using var host = await Host.StartAsync(store);
         await host.AddDocAsync(Ann, Pdf);
         var url = await host.AddressAsync(Ann, "1", "INLINE");
 
@@ -980,7 +1021,7 @@ public sealed class FileTransferTests
 
     private sealed class LocalBucket(string provider) : IBucket
     {
-        private readonly string _root = Directory.CreateTempSubdirectory("bifrost-direct-").FullName;
+        private readonly string _root = Directory.CreateTempSubdirectory("bifrost-transfer-").FullName;
         private string Under => Path.Combine(_root, Prefix);
 
         public string Metadata => $"bucket:{_root};prefix:{Prefix};provider:{provider}";
@@ -1063,30 +1104,40 @@ public sealed class FileTransferTests
     private sealed class MinioBucket : IBucket
     {
         private readonly AmazonS3Client _client;
-        private readonly string _endpoint;
-        private readonly string _name = $"direct-{Guid.NewGuid():N}";
+        private readonly string _servedAt;
+        private readonly string _name = $"transfer-{Guid.NewGuid():N}";
 
-        private MinioBucket(string endpoint)
+        private MinioBucket(string endpoint, string? servedAt)
         {
-            _endpoint = endpoint;
+            _servedAt = servedAt ?? endpoint;
             _client = new AmazonS3Client(new AmazonS3Config { ServiceURL = endpoint, ForcePathStyle = true });
         }
 
-        public static async Task<MinioBucket> CreateAsync()
+        /// <summary>Where the tests' MinIO is; skips the test when there is none.</summary>
+        public static string Endpoint()
         {
             var endpoint = Environment.GetEnvironmentVariable(LocalTestServices.MinioVariable);
             Skip.If(string.IsNullOrEmpty(endpoint), $"{LocalTestServices.MinioVariable} environment variable not set");
+            return endpoint!;
+        }
+
+        /// <summary><paramref name="servedAt"/> is where the server finds the store when not at its own address.</summary>
+        public static async Task<MinioBucket> CreateAsync(string? servedAt)
+        {
+            var endpoint = Endpoint();
             // The provider reads its credentials from the SDK's default chain, as a deployment's does.
             Environment.SetEnvironmentVariable("AWS_ACCESS_KEY_ID", "bifrost_ci");
             Environment.SetEnvironmentVariable("AWS_SECRET_ACCESS_KEY", "bifrost_ci_test");
             Environment.SetEnvironmentVariable("AWS_REGION", "us-east-1");
             AwsStorageRegistration.Register();
-            var bucket = new MinioBucket(endpoint!);
+            var bucket = new MinioBucket(endpoint, servedAt);
             await bucket._client.PutBucketAsync(bucket._name);
             return bucket;
         }
 
-        public string Metadata => $"bucket:{_name};prefix:{Prefix};provider:s3;endpoint:{_endpoint};pathstyle:true";
+        public string Metadata => $"bucket:{_name};prefix:{Prefix};provider:s3;endpoint:{_servedAt};pathstyle:true";
+
+        public string Name => _name;
 
         public async Task<SortedDictionary<string, byte[]>> FilesAsync()
         {
@@ -1105,10 +1156,16 @@ public sealed class FileTransferTests
         public Task PutAsync(string key, byte[] bytes)
             => _client.PutObjectAsync(new PutObjectRequest { BucketName = _name, Key = $"{Prefix}/{key}", InputStream = new MemoryStream(bytes) });
 
+        public async Task ClearAsync()
+        {
+            while ((await _client.ListObjectsV2Async(new ListObjectsV2Request { BucketName = _name })).S3Objects is { Count: > 0 } left)
+                foreach (var entry in left)
+                    await _client.DeleteObjectAsync(_name, entry.Key);
+        }
+
         public async ValueTask DisposeAsync()
         {
-            foreach (var key in (await FilesAsync()).Keys)
-                await _client.DeleteObjectAsync(_name, $"{Prefix}/{key}");
+            await ClearAsync();
             await _client.DeleteBucketAsync(_name);
             _client.Dispose();
         }
@@ -1135,6 +1192,8 @@ public sealed class FileTransferTests
         private readonly TestDatabase? _database;
         private readonly string? _sqlitePath;
         private readonly bool _ownsStores;
+        private readonly string _upload;
+        private readonly Options _options;
         private IHost _host = null!;
 
         public IBucket Bucket { get; }
@@ -1142,8 +1201,18 @@ public sealed class FileTransferTests
         public Logs Logs { get; } = new();
         public HttpClient Client { get; private set; } = null!;
 
-        private Host(string engine, string connectionString, TestDatabase? database, string? sqlitePath, IBucket bucket, bool ownsStores = true)
+        /// <summary>
+        /// <paramref name="Sockets"/> runs the server on a real connection instead of in memory,
+        /// <paramref name="StoreAt"/> is where it finds MinIO, and <paramref name="Limits"/> replaces the routes'.
+        /// </summary>
+        public sealed record Options(bool Sockets = false, string? StoreAt = null, TransferLimits? Limits = null);
+
+        private Host(
+            string engine, string connectionString, TestDatabase? database, string? sqlitePath, IBucket bucket, string upload, Options options,
+            bool ownsStores = true)
         {
+            _upload = upload;
+            _options = options;
             _engine = engine;
             _connectionString = connectionString;
             _database = database;
@@ -1153,7 +1222,7 @@ public sealed class FileTransferTests
         }
 
         /// <summary><paramref name="alter"/> changes the tables before the server reads them.</summary>
-        public static async Task<Host> StartAsync(string store, string engine = "sqlite", string? alter = null)
+        public static async Task<Host> StartAsync(string store, string engine = "sqlite", string? alter = null, Options? options = null)
         {
             DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
             DbConnFactoryResolver.Register(BifrostDbProvider.PostgreSql, cs => new PostgresDbConnFactory(cs));
@@ -1165,12 +1234,13 @@ public sealed class FileTransferTests
             {
                 var kind = engine switch { "postgres" => TestEngine.Postgres, "sqlserver" => TestEngine.SqlServer, _ => TestEngine.MySql };
                 Skip.IfNot(TestDatabases.IsConfigured(kind), TestDatabases.NotConfiguredReason(kind));
-                database = await TestDatabases.CreateAsync(kind, "direct_transfer");
+                database = await TestDatabases.CreateAsync(kind, "file_transfer");
             }
             else
-                path = Path.Combine(Path.GetTempPath(), $"bifrost-direct-{Guid.NewGuid():N}.db");
-            IBucket bucket = store == S3 ? await MinioBucket.CreateAsync() : new LocalBucket(store);
-            var host = new Host(engine, database?.ConnectionString ?? $"Data Source={path}", database, path, bucket);
+                path = Path.Combine(Path.GetTempPath(), $"bifrost-transfer-{Guid.NewGuid():N}.db");
+            IBucket bucket = store is S3 or Presigned ? await MinioBucket.CreateAsync(options?.StoreAt) : new LocalBucket(store);
+            var host = new Host(engine, database?.ConnectionString ?? $"Data Source={path}", database, path, bucket,
+                store == Presigned ? "presigned" : "hosted", options ?? new Options());
             if (engine == "sqlite")
                 await host.ExecAsync("PRAGMA journal_mode = WAL;");
             await host.ExecAsync(Ddl(engine));
@@ -1183,7 +1253,7 @@ public sealed class FileTransferTests
         /// <summary>Another server over the same database and store.</summary>
         public async Task<Host> SecondAsync()
         {
-            var second = new Host(_engine, _connectionString, _database, null, Bucket, ownsStores: false);
+            var second = new Host(_engine, _connectionString, _database, null, Bucket, _upload, _options, ownsStores: false);
             await second.StartServerAsync();
             return second;
         }
@@ -1237,7 +1307,7 @@ public sealed class FileTransferTests
         private async Task StartServerAsync()
         {
             var schema = Schema;
-            const string direct = "type:document;maxSize:31457280;upload:direct";
+            var byToken = $"type:document;maxSize:31457280;upload:{_upload}";
             string[] metadata =
             [
                 $":root {{ storage: `{Bucket.Metadata};maxsize:31457280`; file-upload-store: {schema}.uploads; operation-id-store: {schema}.operation_ids }}",
@@ -1245,15 +1315,15 @@ public sealed class FileTransferTests
                 $"{schema}.operation_ids {{ visibility: hidden }}",
                 $"{schema}.docs {{ tenant-filter: account_id; policy-actions: read, create[clerk], update[clerk]; operation-id: optional }}",
                 $"{schema}.recorded_docs {{ operation-id: required }}",
-                $"{schema}.recorded_docs.file {{ file: `{direct}` }}",
-                $"{schema}.staged.document {{ file: `{direct}` }}",
-                $"{schema}.docs.file {{ file: `{direct};accept:application/pdf` }}",
-                $"{schema}.docs.cover {{ file: `{direct};accept:application/pdf` }}",
-                $"{schema}.docs.any {{ file: `{direct}` }}",
-                $"{schema}.other_docs.file {{ file: `{direct}` }}",
+                $"{schema}.recorded_docs.file {{ file: `{byToken}` }}",
+                $"{schema}.staged.document {{ file: `{byToken}` }}",
+                $"{schema}.docs.file {{ file: `{byToken};accept:application/pdf` }}",
+                $"{schema}.docs.cover {{ file: `{byToken};accept:application/pdf` }}",
+                $"{schema}.docs.any {{ file: `{byToken}` }}",
+                $"{schema}.other_docs.file {{ file: `{byToken}` }}",
                 $"{schema}.inline_docs.file {{ file: document }}",
                 $"{schema}.locked_docs {{ policy-actions: read }}",
-                $"{schema}.locked_docs.file {{ file: `{direct}` }}",
+                $"{schema}.locked_docs.file {{ file: `{byToken}` }}",
             ];
             var settings = new Dictionary<string, string?> { ["Bifrost:DisableAuth"] = "true", ["Bifrost:Path"] = "/graphql" };
             for (var i = 0; i < metadata.Length; i++)
@@ -1261,10 +1331,15 @@ public sealed class FileTransferTests
             var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
             _host = await new HostBuilder().ConfigureWebHost(web =>
             {
-                web.UseTestServer();
+                if (_options.Sockets)
+                    web.UseKestrel().UseUrls("http://127.0.0.1:0");
+                else
+                    web.UseTestServer();
                 web.ConfigureServices(services =>
                 {
                     services.AddRouting();
+                    if (_options.Limits is { } limits)
+                        services.AddSingleton(limits);
                     services.AddSingleton<TimeProvider>(Clock);
                     services.AddLogging(l => l.SetMinimumLevel(LogLevel.Debug).AddProvider(Logs));
                     services.AddBifrostQL(options => options
@@ -1292,7 +1367,13 @@ public sealed class FileTransferTests
                     app.UseBifrostQL();
                 });
             }).StartAsync();
-            Client = _host.GetTestClient();
+            Client = _options.Sockets
+                ? new HttpClient(new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(10) })
+                {
+                    BaseAddress = new Uri(_host.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single()),
+                    Timeout = Timeout.InfiniteTimeSpan,
+                }
+                : _host.GetTestClient();
             (await PostAsync("{ __typename }", null)).RootElement.TryGetProperty("errors", out _).Should().BeFalse(
                 string.Join(Environment.NewLine, Logs.Lines));
         }

@@ -377,7 +377,7 @@ public class LocalStorageProviderTests : IDisposable
 
     #endregion
 
-    #region Direct transfers
+    #region Transfers
 
     private StorageBucketConfig TransferConfig => new() { BucketName = _tempDir, ProviderType = "local" };
 
@@ -565,7 +565,7 @@ public class LocalStorageProviderTests : IDisposable
     [Theory]
     [InlineData("../outside")]
     [InlineData("nested/../../outside")]
-    public async Task DirectTransfers_KeepTheTraversalGuard(string key)
+    public async Task Transfers_KeepTheTraversalGuard(string key)
     {
         var config = TransferConfig;
         await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(

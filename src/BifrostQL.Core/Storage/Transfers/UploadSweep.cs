@@ -8,7 +8,7 @@ using Microsoft.Extensions.Logging;
 namespace BifrostQL.Core.Storage.Transfers
 {
     /// <summary>
-    /// Removes what direct uploads leave behind, every ten minutes: files no write used, and what a
+    /// Removes what uploads by token leave behind, every ten minutes: files no write used, and what a
     /// host that died between the store and the database left of a write (see
     /// <see cref="TokenUploads"/>).
     ///
@@ -126,6 +126,7 @@ namespace BifrostQL.Core.Storage.Transfers
             if (!record.Used && !await store.RetireAsync(record.TokenHash, record.FileKey, _time.GetUtcNow(), cancellationToken))
                 return false;
 
+            // By what the provider can do, not by the column's setting: that may have changed since.
             if (provider is IHostedTransferProvider hosted)
                 await hosted.DiscardPartialAsync(bucket, upload.StagingKey, cancellationToken);
             await provider.DeleteAsync(bucket, upload.StagingKey, cancellationToken);

@@ -226,7 +226,8 @@ public class S3StreamedPutTests
         {
             _listener.Stop();
             await _accepting;
-            await Task.WhenAll(_answering);
+            // A sender that never lets go fails the test, not the run.
+            await Task.WhenAll(_answering).WaitAsync(TimeSpan.FromSeconds(30));
         }
     }
 }

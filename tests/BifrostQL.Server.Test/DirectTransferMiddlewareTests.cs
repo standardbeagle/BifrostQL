@@ -9,6 +9,7 @@ using FluentAssertions;
 using GraphQL;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -352,6 +353,53 @@ namespace BifrostQL.Server.Test
                 await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("The database is gone.");
             opened.Should().Be(3);
             (await UploadStore.Of(model, connections)!.CountHeldAsync(new UploadOwner("", "ann"), default)).Should().Be(0);
+        }
+
+        [Fact]
+        public void A_limit_that_lets_nothing_through_is_refused_when_the_host_starts()
+        {
+            var ok = DirectTransferLimits.Default;
+            foreach (var limits in new[]
+                {
+                    ok with { MaxUploads = 0 }, ok with { MaxDownloads = 0 }, ok with { MaxUploadsPerCaller = 0 },
+                    ok with { MaxDownloadsPerCaller = -1 }, ok with { Deadline = TimeSpan.Zero },
+                    ok with { Deadline = Timeout.InfiniteTimeSpan },
+                })
+            {
+                var start = () => Middleware(limits);
+                start.Should().Throw<ArgumentOutOfRangeException>(limits.ToString());
+            }
+        }
+
+        [Fact]
+        public async Task A_file_removed_while_it_is_being_answered_is_not_found()
+        {
+            var address = Routes().DownloadAddress(await StoreAsync("image/png") with { Inline = false }, In5Minutes);
+            var context = new DefaultHttpContext();
+            context.Request.Method = "GET";
+            context.Request.Path = "/_blob";
+            context.Request.QueryString = new QueryString(address[address.IndexOf('?')..]);
+            context.Request.Headers.Range = "bytes=0-9";
+            // The answer's stream is first asked for between the look at the file and its opening.
+            context.Features.Set<IHttpResponseBodyFeature>(new RemovingBody(Path.Combine(_bucket, "docs", "1")));
+
+            await Middleware().InvokeAsync(context);
+
+            context.Response.StatusCode.Should().Be(404);
+            context.Response.ContentType.Should().StartWith("text/plain");
+            context.Response.Headers.Should().NotContainKeys("Content-Disposition", "Content-Range", "Accept-Ranges", "Content-Length");
+        }
+
+        private sealed class RemovingBody(string file) : StreamResponseBodyFeature(new MemoryStream()), IHttpResponseBodyFeature
+        {
+            Stream IHttpResponseBodyFeature.Stream
+            {
+                get
+                {
+                    File.Delete(file);
+                    return Stream;
+                }
+            }
         }
 
         [Fact]

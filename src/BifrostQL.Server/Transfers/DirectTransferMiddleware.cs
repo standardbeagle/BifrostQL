@@ -97,6 +97,10 @@ namespace BifrostQL.Server.Transfers
             RequestDelegate next, PathCache<Inputs> endpoints, DirectTransferRoutes routes,
             DirectTransferLimits limits, ILogger<DirectTransferMiddleware> logger, TimeProvider? time = null)
         {
+            // Here, when the host starts: a limit of nothing would refuse every transfer as "busy".
+            foreach (var most in new[] { limits.MaxUploads, limits.MaxDownloads, limits.MaxUploadsPerCaller, limits.MaxDownloadsPerCaller })
+                ArgumentOutOfRangeException.ThrowIfLessThan(most, 1, nameof(limits));
+            ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(limits.Deadline, TimeSpan.Zero, nameof(limits));
             _next = next;
             _endpoints = endpoints;
             _routes = routes;
@@ -125,7 +129,18 @@ namespace BifrostQL.Server.Transfers
             // A blob address with no seal is a row's (BifrostBlobMiddleware), which has a session.
             if (path.Equals(DirectTransferRoutes.DownloadPath, StringComparison.Ordinal)
                 && context.Request.Query.ContainsKey(DirectTransferRoutes.SealParameter))
-                return RunAsync(context, _downloads, "GET, HEAD", token => ServeAsync(context, token));
+                return RunAsync(context, _downloads, "GET, HEAD", async token =>
+                {
+                    try
+                    {
+                        await ServeAsync(context, token);
+                    }
+                    catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+                    {
+                        // Removed since it was looked at, as when its row was given another file.
+                        await AnswerAsync(context, HttpStatusCode.NotFound, NotFound);
+                    }
+                });
             // The GraphQL endpoint is a branch, whose path base holds its own path too; an address made
             // in it starts with the base these routes are mounted under.
             context.Items[DirectTransferRoutes.PathBaseItemKey] = context.Request.PathBase.Value;
@@ -367,7 +382,8 @@ namespace BifrostQL.Server.Transfers
             response.StatusCode = (int)status;
             response.ContentLength = null;
             response.ContentType = "text/plain; charset=utf-8";
-            response.Headers.Remove("Content-Disposition");
+            foreach (var ofTheFile in new[] { "Content-Disposition", "Content-Range", "Accept-Ranges" })
+                response.Headers.Remove(ofTheFile);
             await response.WriteAsync(message, context.RequestAborted);
         }
     }

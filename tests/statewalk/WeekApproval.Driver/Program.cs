@@ -1,4 +1,4 @@
-using System.Text.Json;
+using System.Data.Common;
 using System.Text.Json.Nodes;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
@@ -6,34 +6,36 @@ using BifrostQL.Core.Modules.ComputedColumns;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Schema;
 using BifrostQL.Model;
+using BifrostQL.Ngsql;
 using BifrostQL.Sqlite;
 using GraphQL;
 using GraphQL.SystemTextJson;
 using GraphQL.Types;
-using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Statewalk.Driver;
 
-return await DriverHost.RunAsync(new WeekApprovalDriver());
+return await DriverHost.RunAsync(new WeekApprovalDriver(postgres: args is ["postgres"]));
 
 /// <summary>
-/// Drives models/week-approval.kdl through BifrostQL's GraphQL on SQLite. Everything is written and read as one of
-/// the people; only losing the record goes past BifrostQL, as a row older than the rule would.
+/// Drives models/week-approval.kdl through BifrostQL's GraphQL, on SQLite in memory or on the PostgreSQL server that
+/// WEEK_POSTGRES names. Everything is written and read as one of the people; only losing the record goes past
+/// BifrostQL, as a row older than the rule would.
 /// </summary>
-sealed class WeekApprovalDriver : IDriverHandler
+sealed class WeekApprovalDriver(bool postgres) : IDriverHandler
 {
+    private const string Nobody = "none";
     private const string OwnWeek = "You are recorded as this week's submitter, so another approver has to approve it.";
 
     private static readonly string[] Rules =
     {
         ":root { user-audit-key: user_id }",
-        "main.weeks { tenant-filter: tenant_id; state-column: status; initial-state: open; states: open, submitted, approved; " +
+        "*.weeks { tenant-filter: tenant_id; state-column: status; initial-state: open; states: open, submitted, approved; " +
         "transitions: submitted->open|open->submitted|submitted->approved|approved->open; " +
         "transition-not-by: submitted->approved:created_by, submitted->approved:submitted_by; " +
         "transition-actors: submitted:submitted_by; " +
         "transition-not-by-messages: submitted->approved = " + OwnWeek + " }",
-        "main.weeks.created_by { populate: created-by }",
-        "main.weeks.updated_by { populate: updated-by }",
+        "*.weeks.created_by { populate: created-by }",
+        "*.weeks.updated_by { populate: updated-by }",
     };
 
     /// <summary>What each person's session carries. A session without a tenant is anonymous.</summary>
@@ -47,7 +49,6 @@ sealed class WeekApprovalDriver : IDriverHandler
         ["nemo"] = (null, null),
     };
 
-    private readonly string _connString = $"Data Source=week_approval_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
     private readonly IServiceProvider _services = new ServiceCollection()
         .AddSingleton<IMutationTransformers>(new MutationTransformersWrap
         {
@@ -59,7 +60,8 @@ sealed class WeekApprovalDriver : IDriverHandler
         .AddSingleton<IComputedColumnProviders>(new ComputedColumnProviders(new IComputedColumnProvider[] { new StateMachineTransitionsProvider() }))
         .BuildServiceProvider();
 
-    private SqliteConnection? _keepAlive;
+    private IDbConnFactory _database = null!;
+    private DbConnection? _keepAlive;
     private IDbModel _model = null!;
     private ISchema _schema = null!;
 
@@ -67,7 +69,7 @@ sealed class WeekApprovalDriver : IDriverHandler
     /// Whose write turned the week approved, as seen in its status before and after. Not updated_by: BifrostQL
     /// takes "approved" on an approved week as an edit, which names the editor there.
     /// </summary>
-    private string _approvedBy = "";
+    private string _approvedBy = Nobody;
     private int _edits;
 
     public Reply Hello(Request request) => new() { Result = "ok", Driver = "week-approval", Adapters = ["graphql"] };
@@ -78,16 +80,16 @@ sealed class WeekApprovalDriver : IDriverHandler
             return DriverHost.Unsupported($"no fixture '{request.Fixture}'");
         if (_keepAlive is null)
             await StartAsync();
-        // SQLite numbers the first row of an empty table 1, so the week is always id 1.
-        await ExecAsync("DELETE FROM weeks");
-        _approvedBy = "";
+        // Either numbers the first row of the emptied table 1, so the week is always id 1.
+        await ExecAsync(postgres ? "TRUNCATE weeks RESTART IDENTITY" : "DELETE FROM weeks");
+        _approvedBy = Nobody;
         var created = await SendAsync("oda", "mutation { weeks(insert: { tenant_id: \"acme\", status: \"open\" }) }");
         return Refusal(created) is { } refusal ? Reply.Fault($"oda could not create the week: {refusal}") : DriverHost.Ok();
     }
 
     public async Task<Reply> PerformAsync(Request request, CancellationToken ct)
     {
-        var who = request.Instance!;
+        var who = request.Actor!;
         switch (request.Action)
         {
             case "submit":
@@ -112,26 +114,24 @@ sealed class WeekApprovalDriver : IDriverHandler
 
     public async Task<Reply> ObserveAsync(Request request, CancellationToken ct)
     {
-        if (request.Machine == "Week")
+        var week = await RowAsync("oda") ?? throw new InvalidOperationException("oda does not see the week");
+        var seenBy = new JsonArray();
+        foreach (var who in Sessions.Keys)
+            if (await RowAsync(who) is not null)
+                seenBy.Add(who);
+        var status = (string)week["status"]!;
+        var record = (string?)week["submitted_by"];
+        return DriverHost.Ok(status switch { "open" => "Open", "submitted" => "Submitted", "approved" => "Approved", _ => status }) with
         {
-            var week = await RowAsync("oda") ?? throw new InvalidOperationException("oda does not see the week");
-            var status = (string)week["status"]!;
-            return DriverHost.Ok(status switch { "open" => "Open", "submitted" => "Submitted", "approved" => "Approved", _ => status }) with
+            Fields = new()
             {
-                Fields = new() { ["approvedBy"] = _approvedBy },
-            };
-        }
-
-        var row = await RowAsync(request.Instance!);
-        if (row is null)
-            return DriverHost.Ok("ShutOut");
-        if (Sessions[request.Instance!].User is not { } user)
-            return DriverHost.Ok("Nameless");
-        if ((string?)row["created_by"] == user)
-            return DriverHost.Ok("Creator");
-        if ((string?)row["submitted_by"] is not { } record)
-            return DriverHost.Ok("Unknown");
-        return DriverHost.Ok(JsonSerializer.Deserialize<string[]>(record)!.Contains(user) ? "Named" : "Clear");
+                ["createdBy"] = (string?)week["created_by"] ?? Nobody,
+                ["readable"] = record is not null,
+                ["record"] = JsonNode.Parse(record ?? "[]"),
+                ["seenBy"] = seenBy,
+                ["approvedBy"] = _approvedBy,
+            },
+        };
     }
 
     public async Task ShutdownAsync()
@@ -142,11 +142,21 @@ sealed class WeekApprovalDriver : IDriverHandler
 
     private async Task StartAsync()
     {
-        _keepAlive = new SqliteConnection(_connString);
-        await _keepAlive.OpenAsync();
-        await ExecAsync("""
+        var name = $"week_approval_{Guid.NewGuid():N}";
+        if (postgres)
+        {
+            var server = Environment.GetEnvironmentVariable("WEEK_POSTGRES") ?? throw new InvalidOperationException("WEEK_POSTGRES names no server");
+            _keepAlive = await OpenAsync(new PostgresDbConnFactory(server));
+            await ExecAsync($"CREATE DATABASE {name}");
+            await _keepAlive.DisposeAsync();
+            _database = new PostgresDbConnFactory($"{server};Database={name}");
+        }
+        else
+            _database = new SqliteDbConnFactory($"Data Source={name};Mode=Memory;Cache=Shared");
+        _keepAlive = await OpenAsync(_database);
+        await ExecAsync($"""
             CREATE TABLE weeks (
-                id INTEGER PRIMARY KEY,
+                id INTEGER {(postgres ? "GENERATED BY DEFAULT AS IDENTITY " : "")}PRIMARY KEY,
                 tenant_id TEXT NOT NULL,
                 status TEXT NOT NULL DEFAULT 'open',
                 created_by TEXT NULL,
@@ -155,7 +165,7 @@ sealed class WeekApprovalDriver : IDriverHandler
                 note TEXT NULL
             );
             """);
-        _model = await new DbModelLoader(new SqliteDbConnFactory(_connString), new MetadataLoader(Rules)).LoadAsync();
+        _model = await new DbModelLoader(_database, new MetadataLoader(Rules)).LoadAsync();
         _schema = DbSchema.FromModel(_model);
     }
 
@@ -166,7 +176,7 @@ sealed class WeekApprovalDriver : IDriverHandler
         var refused = await UpdateAsync(who, $"status: \"{status}\"");
         var after = await StatusAsync();
         if (after != before)
-            _approvedBy = after == "approved" ? who : "";
+            _approvedBy = after == "approved" ? who : Nobody;
         return refused ?? (after != before ? DriverHost.Done() : DriverHost.Refused("nothing-changed"));
     }
 
@@ -221,16 +231,24 @@ sealed class WeekApprovalDriver : IDriverHandler
             options.UserContext = context;
             options.Extensions = new Inputs(new Dictionary<string, object?>
             {
-                ["connFactory"] = new SqliteDbConnFactory(_connString),
+                ["connFactory"] = _database,
                 ["model"] = _model,
                 ["tableReaderFactory"] = new SqlExecutionManager(_model, _schema, reads),
             });
         });
     }
 
+    private static async Task<DbConnection> OpenAsync(IDbConnFactory database)
+    {
+        var connection = database.GetConnection();
+        await connection.OpenAsync();
+        return connection;
+    }
+
     private async Task ExecAsync(string sql)
     {
-        await using var command = new SqliteCommand(sql, _keepAlive);
+        await using var command = _keepAlive!.CreateCommand();
+        command.CommandText = sql;
         await command.ExecuteNonQueryAsync();
     }
 }

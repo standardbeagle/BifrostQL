@@ -12,11 +12,12 @@
   <ItemGroup>
     <PackageReference Include="GraphQL.SystemTextJson" Version="8.8.5" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.16" />
-    <PackageReference Include="Statewalk.DriverKit" Version="1.5.0" />
+    <PackageReference Include="Statewalk.DriverKit" Version="1.8.0" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\BifrostQL.Core\BifrostQL.Core.csproj" />
+    <ProjectReference Include="..\..\..\src\data\BifrostQL.Ngsql\BifrostQL.Ngsql.csproj" />
     <ProjectReference Include="..\..\..\src\data\BifrostQL.Sqlite\BifrostQL.Sqlite.csproj" />
   </ItemGroup>
 

@@ -1,152 +1,111 @@
 // Approving a submitted week with transition-not-by and transition-actors: whoever created the week or
 // ever submitted it may not approve it, and a week whose record is incomplete is approved by nobody.
-//   bash tests/statewalk/week-approval.sh     checks this model and drives BifrostQL through it
 //
-// A guard cannot read the actor, so each person is an instance of Person and acts on the week w1 through
-// effects. A Person's state is what the week's own row says about them. Two writes are not probed, because
-// BifrostQL takes a write of the state the row already has as an edit: every guard on w1 is therefore
-// bound=#true, and week-approval.feature holds the refusals from the wrong week state.
+//   bash tests/statewalk/week-approval.sh     checks this model and drives BifrostQL through it, on SQLite and on PostgreSQL
+//
+// BifrostQL takes a write of the state the row already has as an edit, so such a write is not probed: guards on the week's own
+// state are bound=#true, and week-approval.feature holds the refusals from the wrong state.
 //
 // Not here, still in TransitionActorsTests and StateTransitionDistinctActorTests: how two spellings of
 // one actor compare, unreadable records, an insert straight into submitted, an update of the record alone,
 // batches, and the rules a model load refuses.
 model "week-approval"
 fixture "open-week"     // oda has created week w1; nobody has submitted it
-actor "person" role="person"
+actor "oda" role="user"         // owner
+actor "cole" role="user"        // colleague
+actor "cora" role="user"        // colleague
+actor "kiosk" role="nameless"   // the tenant's shared device: signed in for the tenant without a user id
+actor "otto" role="outsider"    // another tenant: does not see the row
+actor "nemo" role="outsider"    // anonymous
 
 machine "Week" {
     state "Open" initial=#true observe="status is open"
     state "Submitted" observe="status is submitted"
     state "Approved" observe="status is approved"
-    field "approvedBy" type="string" observe="who approved the week; empty unless it is approved"
-    field "offeredTo" type="string" description="the last person approve was offered to for this submission"
-    field "complete" type="int" initial=1 description="1 while the record names everybody who submitted the week"
-    instance "w1"
-
-    action "loseRecord" environment=#true description="the record becomes NULL, as in a row older than the rule" {
-        move from="Open" to="Open"
-        move from="Submitted" to="Submitted"
-        roles "person"
-        set "complete" "0"
-        set "offeredTo" "''"
-        effect machine="Person" from="Clear" to="Unknown"
-        effect machine="Person" from="Named" to="Unknown"
-    }
-}
-
-machine "Person" {
-    state "Creator" observe="the row's created_by is this person"
-    state "Clear" initial=#true observe="the record can be read and does not name this person"
-    state "Named" observe="the record names this person"
-    state "Unknown" observe="the row has no record"
-    state "Nameless" observe="sees the row, signed in for the tenant without a user id"
-    state "ShutOut" observe="does not see the row"
-    field "submitted" type="int" initial=0 description="1 once this person has submitted the week, whatever the record says"
-    instance "oda" initial="Creator"        // owner
-    instance "cole"                         // colleague
-    instance "cora"                         // colleague
-    instance "kiosk" initial="Nameless"     // the tenant's shared device
-    instance "otto" initial="ShutOut"       // another tenant
-    instance "nemo" initial="ShutOut"       // anonymous
+    field "createdBy" ref="actor" observe="the row's created_by"
+    field "readable" type="bool" initial=#true observe="the row has a record"
+    field "record" set-of="actor" observe="the people the record names"
+    field "seenBy" set-of="actor" initial="oda, cole, cora, kiosk" observe="who is shown the week"
+    field "approvedBy" ref="actor" observe="who approved the week; empty unless it is approved"
+    field "offeredTo" ref="actor" description="the last person approve was offered to for this submission"
+    field "submitters" set-of="actor" description="everybody who has submitted the week, whatever the record says"
+    instance "w1" { set "createdBy" "oda"; }
 
     action "submit" {
-        move from="Creator" to="Creator"
-        move from="Clear" to="Named"
-        move from="Named" to="Named"
-        move from="Unknown" to="Unknown"
-        move from="Nameless" to="Nameless" {
-            set "w1.complete" "0"
-            effect machine="Person" from="Clear" to="Unknown"
-            effect machine="Person" from="Named" to="Unknown"
-        }
-        roles "person"
-        requires "w1 is Open" bound=#true
-        set "submitted" "1"
-        effect instance="w1" from="Open" to="Submitted"
+        roles "user" "nameless"
+        requires "self is Open" bound=#true
+        add "submitters" "actor"
+        case "actor is nameless" { to "Submitted"; set "readable" #false; set "record" "none"; }
+        case "readable" { to "Submitted"; add "record" "actor"; }
+        else { to "Submitted"; }
     }
     action "sendBack" {
-        move from="Creator" to="Creator"
-        move from="Clear" to="Clear"
-        move from="Named" to="Named"
-        move from="Unknown" to="Unknown"
-        move from="Nameless" to="Nameless"
-        roles "person"
-        requires "w1 is Submitted" bound=#true
-        set "w1.offeredTo" "''"
-        effect instance="w1" from="Submitted" to="Open"
+        roles "user" "nameless"
+        requires "self is Submitted" bound=#true
+        set "offeredTo" "none"
+        else { to "Open"; }
     }
     action "approve" {
-        move from="Clear" to="Clear"
-        roles "person"
-        requires "w1 is Submitted" bound=#true
-        set "w1.approvedBy" "$instance"
-        set "w1.offeredTo" "''"
-        effect instance="w1" from="Submitted" to="Approved"
+        roles "user"
+        requires "self is Submitted" bound=#true
+        case "readable and actor != createdBy and not actor in record" { to "Approved"; set "approvedBy" "actor"; set "offeredTo" "none"; }
     }
     action "openAgain" {
-        move from="Creator" to="Creator"
-        move from="Clear" to="Clear"
-        move from="Named" to="Named"
-        move from="Unknown" to="Unknown"
-        move from="Nameless" to="Nameless"
-        roles "person"
-        requires "w1 is Approved" bound=#true
-        set "w1.approvedBy" "''"
-        effect instance="w1" from="Approved" to="Open"
+        roles "user" "nameless"
+        requires "self is Approved" bound=#true
+        set "approvedBy" "none"
+        else { to "Open"; }
     }
     action "findApproveOffered" description="reads _availableTransitions; refused when approved is not in it" {
-        move from="Clear" to="Clear"
-        roles "person"
-        requires "w1 is Submitted" bound=#true
-        set "w1.offeredTo" "$instance"
+        roles "user"
+        requires "self is Submitted" bound=#true
+        case "readable and actor != createdBy and not actor in record" { set "offeredTo" "actor"; }
     }
     action "editWithForgedRecord" description="changes the note and sends a record naming somebody else along" {
-        move from="Creator" to="Creator"
-        move from="Clear" to="Clear"
-        move from="Named" to="Named"
-        move from="Unknown" to="Unknown"
-        move from="Nameless" to="Nameless"
-        roles "person"
-        requires "w1 in (Open, Submitted)" bound=#true
+        roles "user" "nameless"
+        requires "self in (Open, Submitted)" bound=#true
+        else
     }
-}
+    action "loseRecord" environment=#true description="the record becomes NULL, as in a row older than the rule" {
+        roles "user"
+        case "self in (Open, Submitted)" { set "readable" #false; set "record" "none"; set "offeredTo" "none"; }
+    }
 
-invariant "creator-never-approves" "w1.approvedBy != 'oda'"
-invariant "submitter-never-approves" "not (w1.approvedBy == 'cole' and cole.submitted == 1) and not (w1.approvedBy == 'cora' and cora.submitted == 1)"
-invariant "incomplete-record-approved-by-nobody" "not (w1 is Approved and w1.complete == 0)"
-invariant "strangers-never-approve" "w1.approvedBy != 'otto' and w1.approvedBy != 'nemo'"
-invariant "nameless-never-approves" "w1.approvedBy != 'kiosk'"
-invariant "offer-follows-the-write" "w1.offeredTo != 'oda' and not (w1.offeredTo == 'cole' and cole.submitted == 1) and not (w1.offeredTo == 'cora' and cora.submitted == 1)"
+    invariant "creator-never-approves" "approvedBy == none or approvedBy != createdBy"
+    invariant "submitter-never-approves" "not approvedBy in submitters"
+    invariant "incomplete-record-approved-by-nobody" "self is Approved => readable and record == submitters"
+    invariant "strangers-never-approve" "not (approvedBy is outsider)"
+    invariant "nameless-never-approves" "not (approvedBy is nameless)"
+    invariant "offer-follows-the-write" "offeredTo == none or offeredTo != createdBy and not offeredTo in submitters"
+}
 
 variant "creator-may-approve" expect="creator-never-approves" description="created_by is not looked at" {
-    add "Person.approve" { move from="Creator" to="Creator"; }
+    change "Week.approve" "case" from="readable and actor != createdBy and not actor in record" to="readable and not actor in record"
 }
 variant "submitter-may-approve" expect="submitter-never-approves" description="the record is not looked at" {
-    add "Person.approve" { move from="Named" to="Named"; }
+    change "Week.approve" "case" from="readable and actor != createdBy and not actor in record" to="readable and actor != createdBy"
 }
 variant "only-the-last-submitter-is-kept" expect="submitter-never-approves" description="a submission replaces the record" {
-    add "Person.submit" { effect machine="Person" from="Named" to="Clear"; }
+    add "Week.submit" { case "readable and not (actor is nameless)" { to "Submitted"; set "record" "actor"; } }
 }
 variant "a-client-may-rewrite-the-record" expect="submitter-never-approves" description="the record is taken from the client" {
-    change "Person.editWithForgedRecord" "move" from="Named" to="Clear"
+    add "Week.editWithForgedRecord" { set "record" "none"; }
 }
 variant "missing-record-lets-through" expect="incomplete-record-approved-by-nobody" description="a missing record reads as an empty one" {
-    add "Person.approve" { move from="Unknown" to="Unknown"; }
+    change "Week.approve" "case" from="readable and actor != createdBy and not actor in record" to="actor != createdBy and not actor in record"
 }
 variant "missing-record-begins-again" expect="incomplete-record-approved-by-nobody" description="a submission starts a new record over a missing one" {
-    change "Person.submit" "move" from="Unknown" to="Named"
-    add "Person.submit" { effect machine="Person" from="Unknown" to="Clear"; }
+    add "Week.submit" { case "not readable and not (actor is nameless)" { to "Submitted"; set "readable" #true; add "record" "actor"; } }
 }
 variant "nameless-submission-is-passed-over" expect="incomplete-record-approved-by-nobody" description="a submission without a user id leaves the record as it was" {
-    remove "Person.submit" "move" from="Nameless"
-    add "Person.submit" { move from="Nameless" to="Nameless" { set "w1.complete" "0"; }; }
+    add "Week.submit" { case "actor is nameless and readable" { to "Submitted"; } }
 }
 variant "nameless-may-approve" expect="nameless-never-approves" description="a caller without a user id is nobody the record names" {
-    add "Person.approve" { move from="Nameless" to="Nameless"; }
+    add "Week.approve" { roles "nameless"; }
 }
 variant "other-tenants-may-approve" expect="strangers-never-approve" description="the week is not limited to its tenant" {
-    add "Person.approve" { move from="ShutOut" to="ShutOut"; }
+    add "Week.approve" { roles "outsider"; }
 }
 variant "offered-to-a-submitter" expect="offer-follows-the-write" description="_availableTransitions does not apply transition-not-by" {
-    add "Person.findApproveOffered" { move from="Named" to="Named"; }
+    change "Week.findApproveOffered" "case" from="readable and actor != createdBy and not actor in record" to="readable and actor != createdBy"
 }

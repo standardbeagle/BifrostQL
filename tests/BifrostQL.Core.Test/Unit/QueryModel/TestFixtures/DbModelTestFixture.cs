@@ -1,7 +1,7 @@
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Model.AppSchema;
 using BifrostQL.Model;
-using Pluralize.NET.Core;
+using BifrostQL.Core.Model.Naming;
 
 namespace BifrostQL.Core.QueryModel.TestFixtures;
 
@@ -298,7 +298,7 @@ public sealed class DbModelTestFixture
             {
                 DbName = _tableName,
                 GraphQlName = _graphQlName ?? _tableName,
-                NormalizedName = new Pluralizer().Singularize(_tableName),
+                NormalizedName = Singularizer.Singularize(_tableName),
                 TableSchema = _schema ?? string.Empty,
                 ColumnLookup = _columns,
                 GraphQlLookup = _columns.Values.ToDictionary(c => c.GraphQlName, c => c),

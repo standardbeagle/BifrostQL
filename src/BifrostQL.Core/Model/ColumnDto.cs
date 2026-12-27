@@ -477,7 +477,7 @@ namespace BifrostQL.Core.Model
             if (column.EndsWith("id", StringComparison.InvariantCultureIgnoreCase))
             {
                 var tableName = column.Substring(0, column.Length - 2).TrimEnd('_', '-');
-                return DbModel.Pluralizer.Singularize(tableName);
+                return Naming.Singularizer.Singularize(tableName);
             }
             return column;
         }

@@ -1,7 +1,6 @@
 ﻿using BifrostQL.Core.Model;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
-using Pluralize.NET.Core;
 using System;
 using System.Collections.Generic;
 using System.Data;

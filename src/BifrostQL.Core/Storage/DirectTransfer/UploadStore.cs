@@ -154,11 +154,11 @@ namespace BifrostQL.Core.Storage.DirectTransfer
         private string ClaimSql(params string[] set) => MutationCommandExecutor.BuildUpdateSql(
             Dialect, _table, TableRef, set.Select(NameOf).ToArray(), Row((Col.TokenHash, "")), $" AND {Quoted(Col.UsedAt)} IS NULL");
 
-        private async Task<int> ExecuteAsync(string sql, Dictionary<string, object?> data, CancellationToken cancellationToken)
+        private async Task ExecuteAsync(string sql, Dictionary<string, object?> data, CancellationToken cancellationToken)
         {
             await using var connection = _connFactory.GetConnection();
             await connection.OpenAsync(cancellationToken);
-            return await MutationCommandExecutor.ExecuteNonQuery(connection, null, sql, data, cancellationToken: cancellationToken);
+            await MutationCommandExecutor.ExecuteNonQuery(connection, null, sql, data, cancellationToken: cancellationToken);
         }
 
         private static readonly string[] ReadColumns =

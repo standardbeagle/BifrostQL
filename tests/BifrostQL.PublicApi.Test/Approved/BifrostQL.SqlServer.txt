@@ -36,6 +36,7 @@ namespace BifrostQL.SqlServer
         public SqlServerDialect() { }
         public override string ChildSetLockTableHint { get; }
         public override string SkipLockedTableHint { get; }
+        public override string? StatementRowCountExpression { get; }
         public override string UpdateLockTableHint { get; }
         public override string UtcNowSql { get; }
         public override string Average(string operand, string? dataType) { }

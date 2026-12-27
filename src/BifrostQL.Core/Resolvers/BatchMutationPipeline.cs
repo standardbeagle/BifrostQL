@@ -1288,7 +1288,7 @@ namespace BifrostQL.Core.Resolvers
                 cmd.Transaction = ctx.Transaction;
                 AddParameters(cmd, updatedData);
                 AddExtraParameters(cmd, additionalFilter.Parameters);
-                var rows = await cmd.ExecuteNonQueryAsync(ctx.Ct);
+                var rows = await cmd.ExecuteCountedWriteAsync(dialect, ctx.Ct);
 
                 // A zero-row update under a concurrency-token guard is a lost update, not a
                 // silent no-op — see DbTableMutateResolver.UpdateObject. Throwing rolls back
@@ -1372,7 +1372,7 @@ namespace BifrostQL.Core.Resolvers
                     cmd.Transaction = ctx.Transaction;
                     AddParameters(cmd, dbData);
                     AddExtraParameters(cmd, additionalFilter.Parameters);
-                    return await cmd.ExecuteNonQueryAsync(ctx.Ct);
+                    return await cmd.ExecuteCountedWriteAsync(dialect, ctx.Ct);
                 }, affectedRows: rows => rows, MutationType.Delete);
                 if (softPending is not null)
                     return new BatchActionOutcome(0, MutationType.Update, dbData, null, softPending);
@@ -1393,7 +1393,7 @@ namespace BifrostQL.Core.Resolvers
                 deleteCmd.Transaction = ctx.Transaction;
                 AddParameters(deleteCmd, predicateData);
                 AddExtraParameters(deleteCmd, additionalFilter.Parameters);
-                return await deleteCmd.ExecuteNonQueryAsync(ctx.Ct);
+                return await deleteCmd.ExecuteCountedWriteAsync(dialect, ctx.Ct);
             }, affectedRows: rows => rows);
             if (deletePending is not null)
                 return new BatchActionOutcome(0, MutationType.Delete, predicateData, null, deletePending);

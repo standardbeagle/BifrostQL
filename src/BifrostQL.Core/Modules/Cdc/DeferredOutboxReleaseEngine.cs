@@ -2,6 +2,7 @@ using System.Data.Common;
 using System.Text.Json;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
+using BifrostQL.Core.Resolvers;
 
 namespace BifrostQL.Core.Modules.Cdc;
 
@@ -194,11 +195,11 @@ public sealed class DeferredOutboxReleaseEngine
             new Dictionary<string, object?>(values) { ["pending"] = DeferredOutboxColumns.Pending, ["pendingHold"] = DeferredOutboxColumns.PendingHold }, ct);
     }
 
-    private static async Task<int> ExecuteAsync(DbConnection connection, DbTransaction transaction, string sql, Dictionary<string, object?> values, CancellationToken ct)
+    private async Task<int> ExecuteAsync(DbConnection connection, DbTransaction transaction, string sql, Dictionary<string, object?> values, CancellationToken ct)
     {
         await using var command = connection.CreateCommand(); command.Transaction = transaction; command.CommandText = sql;
         foreach (var pair in values) Add(command, "@" + pair.Key, pair.Value);
-        return await command.ExecuteNonQueryAsync(ct);
+        return await command.ExecuteCountedWriteAsync(_connections.Dialect, ct);
     }
 
     private static void Add(DbCommand command, string name, object? value)

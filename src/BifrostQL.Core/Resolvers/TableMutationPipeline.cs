@@ -367,9 +367,6 @@ namespace BifrostQL.Core.Resolvers
                 var tableRef = dialect.TableReference(table.TableSchema, table.DbName);
                 var insertInto = MutationCommandExecutor.BuildInsertInto(dialect, table, tableRef, data.Keys);
                 var returning = dialect.ReturningIdentityClauseFor(table.KeyColumns.Select(k => k.ColumnName).ToList());
-                var sql = returning != null
-                    ? $"{insertInto}{returning};"
-                    : $"{insertInto};SELECT {dialect.LastInsertedIdentity} ID;";
 
                 var hookContext = HookContext(table, MutationType.Insert, data, ctx, conn, transaction, dialect, mutationState);
                 await MutationNotifier.RunBeforeCommitHooksAsync(ctx.Services, hookContext);
@@ -382,7 +379,7 @@ namespace BifrostQL.Core.Resolvers
                     ctx.StoredContent?.RowWritten();
                     return;
                 }
-                var (identity, affected) = await MutationCommandExecutor.ExecuteInsert(conn, transaction, sql, data, ctx.CancellationToken);
+                var (identity, affected) = await MutationCommandExecutor.ExecuteInsert(conn, transaction, dialect, insertInto, returning, data, ctx.CancellationToken);
                 // A trigger dropped the row (or the driver reported none): nothing may reference
                 // the stored content, so roll back rather than commit what cannot be confirmed.
                 if (affected == 0 && ctx.StoredContent is not null)
@@ -519,7 +516,7 @@ namespace BifrostQL.Core.Resolvers
                     ctx.StoredContent?.RowWritten();
                     return;
                 }
-                result = await MutationCommandExecutor.ExecuteNonQuery(conn, transaction, sql, updatedData, additionalFilter.Parameters, ctx.CancellationToken);
+                result = await MutationCommandExecutor.ExecuteCountedWrite(conn, transaction, dialect, sql, updatedData, additionalFilter.Parameters, ctx.CancellationToken);
 
                 // A zero-row update under a concurrency-token guard is a lost update:
                 // the token predicate matched no row, so the stored version moved since
@@ -722,7 +719,7 @@ namespace BifrostQL.Core.Resolvers
             await MutationNotifier.RunBeforeCommitHooksAsync(ctx.Services, hookContext);
             if (ApprovalInterceptMutationHook.TryGetDivertMessage(hookContext, out var divertMessage))
                 return new DeleteOutcome(0, divertMessage, MutationType.Update, dbData);
-            var result = await MutationCommandExecutor.ExecuteNonQuery(conn, transaction, sql, dbData, additionalFilter.Parameters, ctx.CancellationToken);
+            var result = await MutationCommandExecutor.ExecuteCountedWrite(conn, transaction, dialect, sql, dbData, additionalFilter.Parameters, ctx.CancellationToken);
             // Soft delete is modeled as an UPDATE; emit an update event (hook skips zero-row).
             await MutationNotifier.RunInTransactionHooksAsync(ctx.Services, hookContext, result, result);
             return new DeleteOutcome(result, null, MutationType.Update, dbData);
@@ -751,7 +748,7 @@ namespace BifrostQL.Core.Resolvers
             await MutationNotifier.RunBeforeCommitHooksAsync(ctx.Services, hookContext);
             if (ApprovalInterceptMutationHook.TryGetDivertMessage(hookContext, out var divertMessage))
                 return new DeleteOutcome(0, divertMessage, MutationType.Delete, deleteData);
-            var result = await MutationCommandExecutor.ExecuteNonQuery(conn, transaction, sql, deleteData, additionalFilter.Parameters, ctx.CancellationToken);
+            var result = await MutationCommandExecutor.ExecuteCountedWrite(conn, transaction, dialect, sql, deleteData, additionalFilter.Parameters, ctx.CancellationToken);
             await MutationNotifier.RunInTransactionHooksAsync(ctx.Services, hookContext, result, result);
             return new DeleteOutcome(result, null, MutationType.Delete, deleteData);
         }

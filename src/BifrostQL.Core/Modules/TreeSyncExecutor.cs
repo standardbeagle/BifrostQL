@@ -791,7 +791,7 @@ public sealed class TreeSyncExecutor
         cmd.CommandText = MutationCommandExecutor.BuildUpdateSql(_dialect, table, tableRef, setData.Keys, keyData, additionalFilter.WhereSuffix);
         AddParameters(cmd, data);
         AddExtraParameters(cmd, additionalFilter.Parameters);
-        return await cmd.ExecuteNonQueryAsync(cancellationToken);
+        return await cmd.ExecuteCountedWriteAsync(_dialect, cancellationToken);
     }
 
     private async Task<int> ExecuteDeleteAsync(DbConnection conn, DbTransaction? transaction, IDbTable table, Dictionary<string, object?> data,
@@ -806,7 +806,7 @@ public sealed class TreeSyncExecutor
         cmd.CommandText = MutationCommandExecutor.BuildDeleteSql(_dialect, table, tableRef, data, additionalFilter.WhereSuffix);
         AddParameters(cmd, data);
         AddExtraParameters(cmd, additionalFilter.Parameters);
-        return await cmd.ExecuteNonQueryAsync(cancellationToken);
+        return await cmd.ExecuteCountedWriteAsync(_dialect, cancellationToken);
     }
 
     // Issues a plain (parameterless) statement on the open connection. Used for

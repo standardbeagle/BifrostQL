@@ -78,6 +78,40 @@ namespace BifrostQL.Core.Resolvers
             return await RunAsync(conn, scope.Transaction, connFactory.Dialect, sql, parameters, timeoutSeconds, maxRows, ct, logger);
         }
 
+        /// <summary>
+        /// Runs one INSERT, UPDATE or DELETE of the host's own and returns the rows it changed, by the
+        /// statement's own count (<see cref="CountedWrite"/>). <see cref="ExecuteAsync"/> runs SQL a
+        /// person wrote, which cannot be extended, and reports the driver's count.
+        /// </summary>
+        internal static async Task<int> ExecuteCountedWriteAsync(
+            IDbConnFactory connFactory,
+            string sql,
+            IReadOnlyDictionary<string, object?>? parameters,
+            int timeoutSeconds,
+            CancellationToken ct)
+        {
+            await using var conn = connFactory.GetConnection();
+            await conn.OpenAsync(ct);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = sql;
+            cmd.CommandTimeout = timeoutSeconds;
+            AddParameters(cmd, parameters);
+            return await cmd.ExecuteCountedWriteAsync(connFactory.Dialect, ct);
+        }
+
+        private static void AddParameters(DbCommand cmd, IReadOnlyDictionary<string, object?>? parameters)
+        {
+            if (parameters is null)
+                return;
+            foreach (var (name, value) in parameters)
+            {
+                var p = cmd.CreateParameter();
+                p.ParameterName = name.StartsWith("@") ? name : $"@{name}";
+                p.Value = value ?? DBNull.Value;
+                cmd.Parameters.Add(p);
+            }
+        }
+
         private static async Task<RawSqlResult> RunAsync(
             DbConnection conn,
             DbTransaction? transaction,
@@ -94,16 +128,7 @@ namespace BifrostQL.Core.Resolvers
             cmd.CommandText = sql;
             cmd.CommandTimeout = timeoutSeconds;
 
-            if (parameters != null)
-            {
-                foreach (var (name, value) in parameters)
-                {
-                    var p = cmd.CreateParameter();
-                    p.ParameterName = name.StartsWith("@") ? name : $"@{name}";
-                    p.Value = value ?? DBNull.Value;
-                    cmd.Parameters.Add(p);
-                }
-            }
+            AddParameters(cmd, parameters);
 
             // Where the provider's RecordsAffected is stale after DDL (SQLite), the count is the
             // change in the connection's own changed-row total across the run.

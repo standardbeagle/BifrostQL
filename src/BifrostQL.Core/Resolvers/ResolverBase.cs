@@ -99,7 +99,8 @@ public abstract class DatabaseResolverBase : ResolverBase
     }
 
     /// <summary>
-    /// Executes a non-query command and returns the number of affected rows.
+    /// Executes a non-query command and returns the number of affected rows: on SQL Server those of
+    /// its last statement (<see cref="QueryModel.ISqlDialect.StatementRowCountExpression"/>).
     /// </summary>
     protected static async ValueTask<int> ExecuteNonQueryAsync(
         IDbConnFactory connFactory,
@@ -114,7 +115,7 @@ public abstract class DatabaseResolverBase : ResolverBase
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = sql;
             AddParameters(cmd, parameters);
-            return await cmd.ExecuteNonQueryAsync(cancellationToken);
+            return await cmd.ExecuteCountedWriteAsync(connFactory.Dialect, cancellationToken);
         }
         catch (OperationCanceledException)
         {

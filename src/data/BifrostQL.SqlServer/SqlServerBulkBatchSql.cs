@@ -91,7 +91,8 @@ internal static class SqlServerBulkBatchSql
         var seq = dialect.EscapeIdentifier(SeqColumn);
 
         var sb = new StringBuilder();
-        sb.Append("SET NOCOUNT ON;\r\nDECLARE @bifrost_affected INT = 0;\r\n");
+        // NOCOUNT stays as the connection has it: the setting would outlive this batch.
+        sb.Append("DECLARE @bifrost_affected INT = 0;\r\n");
         if (ownTransaction)
             sb.Append("BEGIN TRY\r\n").Append(dialect.BeginTransactionSql).Append("\r\n");
         foreach (var group in groups)

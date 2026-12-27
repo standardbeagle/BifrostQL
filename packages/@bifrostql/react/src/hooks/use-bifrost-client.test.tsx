@@ -67,6 +67,17 @@ describe('useBifrostClient', () => {
     ).toThrow('useBifrostClient must be used within a BifrostProvider');
   });
 
+  it('mutate passes its signal to the request', async () => {
+    const t = recording(async () => ({ data: { users: 1 } }));
+    const { wrapper } = setup({ transport: t.transport });
+    const { result } = renderHook(() => useBifrostClient(), { wrapper });
+    const { signal } = new AbortController();
+
+    await result.current.mutate(UPDATE, { detail: { id: 1 } }, { signal });
+
+    expect(t.requests[0].signal).toBe(signal);
+  });
+
   it('query sends text, variables, signal and the config headers, and resolves data', async () => {
     const t = recording(async () => ({
       data: { users: { total: 0, data: [] } },
@@ -161,6 +172,30 @@ describe('useBifrostClient', () => {
     expect(second).toBe(first);
     expect(third).toBe(first);
     expect(fourth).not.toBe(first);
+  });
+
+  it('mutate repeats the key of an aborted call, unless told to forget it', async () => {
+    const t = recording(async ({ signal }) => {
+      signal?.throwIfAborted();
+      return { data: {} };
+    });
+    const { wrapper } = setup({ transport: t.transport });
+    const { result } = renderHook(() => useBifrostClient(), { wrapper });
+    const signal = AbortSignal.abort();
+    const keysOf = async (options: { forgetWhenAborted?: boolean }) => {
+      const from = t.requests.length;
+      await expect(
+        result.current.mutate(UPDATE, {}, { signal, ...options }),
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      await result.current.mutate(UPDATE, {}, options);
+      return t.keys().slice(from);
+    };
+
+    const [kept, repeated] = await keysOf({});
+    expect(repeated).toBe(kept);
+    const [aborted, next] = await keysOf({ forgetWhenAborted: true });
+    expect(next).toMatch(V4);
+    expect(next).not.toBe(aborted);
   });
 
   it('mutate does not repeat a key the server answered with errors', async () => {

@@ -259,6 +259,25 @@ async function onPick(file: File) {
 file against the column's `_dbSchema` `file { maxSize accept }` first, so an oversized pick is
 refused before it is read.
 
+A column that declares [`upload:direct`](/BifrostQL/guides/file-storage/#direct-transfers) takes its file straight to
+storage instead. `uploadDirect` sends it and resolves with a token, and `fileContentFromToken` is the column's value:
+
+```tsx
+const client = useBifrostClient();
+
+async function onPick(file: File, signal: AbortSignal) {
+  const token = await uploadDirect(client, 'invoice_attachments', 'file', file, {
+    signal,
+    onProgress: ({ loaded, total }) => setShare(loaded / total),
+  });
+  attach.mutate({ detail: { invoice_id: 17, name: file.name, file: fileContentFromToken(token) } });
+}
+```
+
+Pass `recordId` when the file replaces the one of a row that exists. A refusal by the server is a `BifrostGraphQLError`
+(`FILE_TOO_LARGE`, `CONTENT_TYPE_NOT_ALLOWED`) and nothing is sent; a refusal by the store is a `BifrostUploadError` with its
+HTTP `status`.
+
 ### Idempotency keys
 
 1. Every call sends an `Idempotency-Key` header with a fresh v4 UUID from `randomUuid()`, so a server that [records operation ids](/BifrostQL/guides/mutations/#operation-ids) applies one intent once.

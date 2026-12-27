@@ -57,13 +57,14 @@ being ignored, so a typo in a size cap or MIME list cannot silently stop applyin
 
 A bare token such as `file: json` only marks the column. When `key:value` segments are
 present, keys are case-insensitive and an unknown key fails model load. Only `maxSize` and
-`accept` are enforced by the upload service; the remaining keys are parsed at load and
+`accept` are enforced by the upload service and `upload` changes how files are sent; the remaining keys are parsed at load and
 validated for type, with no current runtime effect on upload or download.
 
 | Setting (alias) | Type | Default | Valid values / runtime status |
 |---|---|---|---|
 | `maxSize` (`maxfilesize`) | positive integer | none (uses bucket `maxsize`) | **Enforced at upload.** Maximum upload size in bytes. Where both the bucket and the column cap size, the smaller cap wins. |
 | `accept` (`acceptmimetypes`) | comma-separated list | none (bucket `mimetypes` still applies) | **Enforced at upload.** Exact MIME types (case-insensitive) or `type/*` wildcards (such as `image/*`). When set, uploads without `contentType` are refused. |
+| `upload` | `direct` | none | `direct` sends the bytes straight between the browser and the store; the column then refuses them inline. See [Direct transfers](#direct-transfers). Any other value fails model load. |
 | `type` (`filetype`) | string | none | **Not enforced at upload.** Parsed for HTML input hints (`image`, `document`, `video`, `audio`, `archive`). |
 | `thumbnails` (`generatethumbnails`) | boolean switch | `false` | **No runtime effect.** Parsed and validated at load, but no current code path reads it or generates thumbnails. |
 | `sizes` (`thumbnailsizes`) | comma-separated list | none | **No runtime effect.** Parsed at load, but no current code path reads it. |
@@ -202,6 +203,7 @@ type database {
     column: String!
     recordId: String!
     expirationMinutes: Int
+    disposition: FileDisposition
   ): FileDownloadResult
 }
 
@@ -210,11 +212,21 @@ type databaseInput {
     table: String!
     column: String!
     recordId: String!
-    file: Upload!
+    file: Upload
+    uploadToken: String
     filename: String
     contentType: String
     concurrencyToken: String
   ): FileUploadResult
+
+  _fileUploadTarget(
+    table: String!
+    column: String!
+    filename: String
+    contentType: String
+    size: Int!
+    recordId: String
+  ): FileUploadTarget!
 
   _fileDelete(
     table: String!
@@ -244,7 +256,10 @@ type FileDownloadResult {
 }
 ```
 
-Pass `filename` and `contentType` on `_fileUpload`. Without `filename`, `OriginalName` is
+`_fileUpload` takes either `file` or `uploadToken`. `_fileUploadTarget`, `uploadToken` and
+`disposition` belong to [direct transfers](#direct-transfers).
+
+Pass `filename` and `contentType` on `_fileUpload` with a `file`. Without `filename`, `OriginalName` is
 `null` and the generated storage key has no file extension. Without `contentType`, any
 column or bucket that sets `accept` or `mimetypes` refuses the upload.
 
@@ -381,11 +396,15 @@ It returns the new row's key, as `insert` does. `<table>_insert_with_files` has 
 
 ```graphql
 input FileContentInput {
-  content: Upload!
+  content: Upload
+  uploadToken: String
   filename: String
   contentType: String
 }
 ```
+
+Send exactly one of `content` and `uploadToken` (a file already
+[sent straight to the store](#direct-transfers), which carries its own name and type).
 
 - **Where it is offered.** On a table with a column that carries its own `file` tag or `storage`
   value, whenever the [`insert` form](/BifrostQL/guides/mutations/) is offered.
@@ -642,6 +661,189 @@ caller's `expirationMinutes` can only narrow: it is clamped down to the bucket's
 `maxurlexpiry` (default 60 minutes), and a non-positive value is rejected. `_fileUpload` returns no URL at all — fetch one with
 `_fileDownload` after the upload.
 
+## Direct transfers
+
+By default a file's bytes travel inside the GraphQL request, base64-encoded, and the server
+holds them all. With `upload:direct` the browser sends them straight to the store instead
+(S3, MinIO, R2 and the like through `BifrostQL.Aws`), and the server only decides: who may send, how much,
+of what type, and which row it ends up in. The same calls work on the local provider, where a
+BifrostQL route streams the bytes to disk.
+
+### Turn it on
+
+Create a table for pending uploads, hide it, and name it on `:root`:
+
+```sql
+CREATE TABLE file_uploads (
+    token_hash    char(64)     NOT NULL PRIMARY KEY,
+    tenant        varchar(100) NOT NULL,
+    caller        varchar(100) NOT NULL,
+    table_name    varchar(200) NOT NULL,
+    column_name   varchar(200) NOT NULL,
+    file_key      varchar(400) NOT NULL,
+    size          bigint       NOT NULL,
+    content_type  varchar(127) NOT NULL,
+    original_name varchar(255) NULL,
+    created_at    timestamptz  NOT NULL,
+    expires_at    timestamptz  NOT NULL,
+    used_at       timestamptz  NULL
+);
+CREATE INDEX ix_file_uploads_caller ON file_uploads (tenant, caller);
+```
+
+```text
+:root { storage: `bucket:my-app-files;provider:s3;region:us-east-1`; file-upload-store: public.file_uploads }
+public.file_uploads { visibility: hidden }
+public.documents.file { file: `type:document;maxSize:26214400;accept:application/pdf;upload:direct` }
+```
+
+Use `datetime2` on SQL Server, `datetime(6)` on MySQL and `TEXT` on SQLite for the three times,
+and a Unicode type (`nvarchar`) for `original_name` on SQL Server. On MySQL the table must be InnoDB (the
+default), since a token is used up in the transaction that writes the row. The index serves the count of a caller's targets. Model load fails when a column is direct and the store is missing, visible to callers, short of
+a column, or keyed by anything but `token_hash`.
+
+### Send a file
+
+1. **Ask for a target.** The caller must be allowed to create on the table, or with `recordId` to
+   update that row, and to write the column. A caller who may not write the table gets `ACCESS_DENIED` and
+   nothing else: not whether the column takes files, nor whether the row exists. The size and type are checked before anything is signed.
+
+   ```graphql
+   mutation {
+     _fileUploadTarget(
+       table: "documents", column: "file",
+       filename: "brief.pdf", contentType: "application/pdf", size: 24117248
+     ) { uploadUrl method headers uploadToken expiresAt }
+   }
+   ```
+
+2. **Send the bytes** to `uploadUrl` with that `method` and all of those `headers`: a `PUT` with the
+   `Content-Type`, and for a store `If-None-Match: *`. The body must be exactly `size` bytes. No session or token goes with it.
+   `uploadUrl` is a whole address for a store, and a path on the GraphQL endpoint's origin
+   (`/_upload/…`) for the local provider.
+
+3. **Name the token in the write**, as `uploadToken` in place of the content:
+
+   ```graphql
+   mutation {
+     documents(insertWithFiles: { title: "Brief", file: { uploadToken: "…" } })
+   }
+   ```
+
+   or `_fileUpload(table: "documents", column: "file", recordId: "42", uploadToken: "…")` for a row
+   that exists.
+
+An address takes one file. Sending to it again before the write answers `412` and changes nothing. After the write
+the row's file is out of its reach: the local provider answers `404`, and a store takes the bytes, until the address expires, as a
+stray object under `.bifrost-staging/` that no row can name and the lifecycle rule below removes. So a leaked address
+cannot swap a file that was sent. If the answer to your `PUT` was lost, ask for a new target and send again;
+do not read a `412` as success, because the first file need not have been yours. While one request is sending to
+BifrostQL's own route, a second gets `409`.
+
+A target lives 15 minutes; a bucket's `maxurlexpiry` can shorten that. A request that starts in time may
+finish: the address is checked when the `PUT` begins, the token when the write begins. A write that is refused
+(a validation message, say) leaves the token usable until then, so the person can correct the form
+without sending the file again.
+
+A caller needs a user id, and may hold 100 unused targets at once, over all hosts. A target counts until its write uses
+it or the clean-up has removed its file, about an hour after it expired, or later if the store refuses the removal. Past that the answer is `FILE_UPLOAD_LIMIT`. Requests
+sent at the same moment by a caller close to the limit can all be refused; it is never exceeded.
+
+When [operation ids](/BifrostQL/guides/mutations/#operation-ids) are switched on, both writes take one, in the `Idempotency-Key` header: a retry that lost its answer gets the first
+one's result and not `FILE_UPLOAD_TOKEN_INVALID`. A table with `operation-id: required` needs one. Without them, look whether the write was made before you repeat it.
+
+From React:
+
+```tsx
+const client = useBifrostClient();
+const token = await uploadDirect(client, 'documents', 'file', picked, {
+  onProgress: ({ loaded, total }) => setShare(loaded / total),
+  signal,
+});
+await client.mutate(buildInsertWithFilesMutation('documents'), {
+  detail: { title: 'Brief', file: fileContentFromToken(token) },
+});
+```
+
+### Open a file
+
+Pass `disposition` to `_fileDownload`, and `accessUrl` is an address a browser can open without a
+session, for `expirationMinutes`:
+
+```graphql
+{ _fileDownload(table: "documents", column: "file", recordId: "42", disposition: ATTACHMENT) { accessUrl expiresAt } }
+```
+
+- `ATTACHMENT` saves the file under its original name.
+- `INLINE` shows it in place when its type is `image/png`, `image/jpeg`, `image/gif`, `image/webp` or
+  `application/pdf`. Every other type is answered as an attachment of
+  type `application/octet-stream`, so a stored HTML or SVG file never runs on your site.
+
+For S3 this is a presigned URL that fixes both headers. For the local provider it is `/_blob?s=…`, a
+sealed address: any change to it, or its expiry, gives a 404. It works for any file column, direct or not. A caller who
+cannot read the row gets `null`, as without `disposition`. An address lasts seven days at most, whatever `maxurlexpiry` says. The address itself is the permission: whoever holds it
+can open that one file until it expires, so keep `expirationMinutes` short.
+
+### Set up the store
+
+- **CORS.** The browser talks to the bucket, so the bucket must allow your site's origin to `PUT` with the
+  `Content-Type` and `If-None-Match` headers (and to `GET`, if scripts read the files). For the local provider on another
+  origin than the site, call `app.UseCors(…)` before BifrostQL is mounted: its routes answer `OPTIONS` themselves, without CORS headers.
+- **One file per address** rests on the store honouring `If-None-Match: *` on a `PUT`. AWS S3 and MinIO do. A store that ignores it
+  lets whoever holds an address replace the file until the write; the size and the type stay fixed, and a file a row names never changes.
+- **A lifecycle rule** that expires objects under `.bifrost-staging/` after a day (below the bucket's prefix, if you set one). The
+  clean-up cannot find an upload that ends after it ran, nor a copy that the store finishes after the server gave up on it.
+  The rule covers the uploads. A late copy is outside that folder and stays: a stray object of the declared size, which no row
+  names. BifrostQL keeps nothing else under the name; if you do, move it first.
+- **Address.** `endpoint` must be one the browser can reach, not a name only your servers resolve.
+- **Permissions.** The server's credentials need `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject` and,
+  for the clean-up, `s3:ListBucket`.
+- **`nosniff`.** S3 cannot add `X-Content-Type-Options` to a presigned answer. Unsafe types are served as opaque attachments for
+  that reason; keep the bucket on an origin of its own all the same.
+- **Several hosts.** For the local provider, all hosts behind one address must share the folder and
+  their ASP.NET Core Data Protection keys, or one host's download address fails on another. That takes a common key store and the
+  same `SetApplicationName` on each: without a name, the keys are bound to the folder the app runs from.
+- **Clocks.** Expiry is judged by each host's own clock, and the clean-up waits an hour past it. Keep the hosts synchronised.
+- **Links.** The local provider leaves symbolic links out when it lists a folder, and no upload can make one. A link that
+  you put in the storage folder yourself is followed when a key leads through it.
+- **Before you point a column at another bucket,** stop asking for targets and wait until the upload store has no rows for
+  the column. The clean-up looks for files in the bucket the column names now, so a row left over loses its file's trail. Time alone is not
+  enough: the clean-up needs a running host that has loaded the endpoint, and a store that lets it delete.
+
+### What keeps it safe
+
+- **The token** is 256 random bits. The store table holds only a hash, and the address a file is sent to
+  carries a different secret, so neither the table nor a proxy's log can be used to claim an upload.
+- **It is used once.** The write marks the row used inside its own transaction, on the condition that it was
+  not; of two writes at once, one is refused. The token's row is read back to see which, so this does not depend on the row count
+  the database reports. The write of your own row does, as every mutation's: keep `SET NOCOUNT ON` off for BifrostQL's connections to SQL Server.
+- **It fits one place**: the caller, tenant, table and column it was made for. Every other use gets one answer,
+  `FILE_UPLOAD_TOKEN_INVALID`, whatever the reason.
+- **Everything is checked again** when the token is used. Before the file is copied: the caller's policy, for a replacement
+  that the caller sees the row, the column's current limits, and the size of the object the store holds. In the transaction, after the copy:
+  write scope, validation, rules that depend on the row, and the concurrency token. A write refused there removes its copy.
+- **A row never names what a browser can write.** The file is sent to `.bifrost-staging/<table>/<column>/<random>` and copied
+  inside the store to `<table>/<column>/<random>/<random>` for the write, in at most five minutes. The copy is of the very object that was measured, and
+  carries the declared type only when it is one of the `INLINE` types above, else `application/octet-stream`, so the
+  store's own plain address runs nothing either.
+- **A crash of the server loses nothing.** The copy is made before the transaction, and the token's row records which copy the write
+  used, so the worst a crash leaves is a spare object. No committed row is without its file. For the local provider the copy is
+  flushed to disk before the row is written, but the folder entry is the file system's to keep: after a power loss, one that does not journal
+  can miss a file.
+- **The clean-up** runs in the host every 10 minutes. One hour after a target expires it removes the staged object, every copy no row
+  uses and the target's row. It first marks an unused token used, by the same conditional update a write makes, so any number of
+  hosts can run it and it cannot remove a file a write is using. A host looks only at endpoints it has loaded, so after a
+  restart an endpoint's old uploads wait for its first request.
+- **The local provider's routes** (`/_upload/…`, `/_blob?s=…`) take no session. They run at most 32 uploads and
+  64 downloads at once per host, and of those at most 8 and 32 for the addresses of one user of one tenant; past that the answer is `503` with
+  `Retry-After`. (A download address asked for without a user id has only the host's limit.) Each may take 10 minutes (`408`), and an upload is cut off at its declared
+  size. An address that is unknown, changed, used or expired is a plain `404`. A good one can also be told `400` (the body has another size; it
+  does not say which was declared), `409`, `412` and `415` (another type than declared). A `503` also
+  answers an upload address that no endpoint knows while one of them cannot be asked.
+- **What `/_blob` shows in place** starts with the bytes of the type it claims; anything else is an attachment. Pictures come with
+  `Content-Security-Policy: default-src 'none'; sandbox`. A PDF cannot: browsers do not open their viewer in a sandbox. Use `ATTACHMENT` if you do not
+  want people's PDFs opened from your site's address.
+
 ## Virtual folder columns
 
 `file-folder` publishes a storage prefix as a computed column, which lets a row expose the
@@ -736,6 +938,12 @@ Rows marked *(default GraphQL error)* carry `extensions.code` `BIFROST_EXECUTION
 | Missing `contentType` when allow-list is set | `CONTENT_TYPE_REQUIRED` | `Content type is required by the <storage bucket\|column> configuration but was not provided.` |
 | The storage provider failed during `insertWithFiles` | `FILE_STORAGE_FAILED` | `The file could not be stored, so nothing was written.` (the provider's own error is in the server log) |
 | A write sets a file column to a pointer its row does not hold | `FILE_REFERENCE_NOT_ALLOWED` | `'<column>' holds a file, so it takes the file itself ('insertWithFiles' or '_fileUpload'), not a reference to a stored one. A reference is accepted only unchanged, on the row that already holds it.` |
+| Bytes sent inline to an `upload:direct` column | `FILE_UPLOAD_DIRECT_REQUIRED` | `This file is sent straight to storage: ask for an upload target first.` |
+| Upload token unknown, used, expired, or made for another caller, tenant, table or column | `FILE_UPLOAD_TOKEN_INVALID` | `This upload can no longer be used. Send the file again.` |
+| The upload's file is not in the store, or is another size | `FILE_UPLOAD_INCOMPLETE` | `The file was not received in full. Send it again, then save.` |
+| `_fileUploadTarget` by a caller with no user id | `FILE_UPLOAD_ANONYMOUS` | `Sending a file straight to storage needs a caller with a user id.` |
+| The caller holds 100 unused targets | `FILE_UPLOAD_LIMIT` | `You have 100 uploads that no save has used. Save or wait for them to expire, then try again.` |
+| The column or its provider cannot transfer directly | `FILE_DIRECT_TRANSFER_UNAVAILABLE` | Says which. |
 | Empty `content` in `insertWithFiles` | *(default GraphQL error)* | `File content is required` |
 | Record not found or not visible (`_fileUpload`, `_fileDelete`) | *(default GraphQL error)* | `Record not found or not accessible on the requested table.` (On `_fileDownload`, returns `null` when filtered out, empty or masked; throws `ACCESS_DENIED` when a policy denies the table or column.) |
 | Stale `concurrencyToken` | `CONFLICT` | `The concurrency token no longer matches — the row was modified or removed since it was read. Reload and retry.` |

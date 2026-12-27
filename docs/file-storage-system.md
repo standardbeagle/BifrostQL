@@ -30,6 +30,7 @@ Available file configuration options:
 - `sizes`: Thumbnail sizes (e.g., "100x100,300x300")
 - `public`: Whether files are publicly accessible (true/false)
 - `path`: Custom storage path
+- `upload`: `direct` sends the bytes straight between the browser and the store (see [Direct transfers](../site/src/content/docs/guides/file-storage.md#direct-transfers))
 
 ### Storage Bucket Configuration
 

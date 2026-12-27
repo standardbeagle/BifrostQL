@@ -44,7 +44,7 @@ namespace BifrostQL.Core.Schema
             "database", "databaseInput",
             "dbTableSchema", "dbColumnSchema", "dbIndexSchema", "dbJoinSchema", "dbManyToManyJoinSchema", "dbMetadataSchema", "dbFileColumnSchema",
             "AggregateOperations", "RowCapabilities", "GenericTableResult", "GenericColumnMetadata",
-            "DeferredReviewItem", "DeferredUndoConflict", "DeferredUndoResult", "bifrost_save_op", FileStorageSchemaExtensions.FileContentInputName,
+            "DeferredReviewItem", "DeferredUndoConflict", "DeferredUndoResult", "bifrost_save_op", FileStorageSchemaExtensions.FileContentInputName, "FileUploadTarget", "FileDisposition",
             PivotSurface.AggregateEnumName,
             AggregateSurface.MeasureEnumName,
             AggregateSurface.DirectionEnumName,

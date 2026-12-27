@@ -376,4 +376,205 @@ public class LocalStorageProviderTests : IDisposable
     }
 
     #endregion
+
+    #region Direct transfers
+
+    private StorageBucketConfig TransferConfig => new() { BucketName = _tempDir, ProviderType = "local" };
+
+    [Theory]
+    [InlineData(9)]
+    [InlineData(11)]
+    [InlineData(0)]
+    public async Task ReceiveAsync_StoresNothing_WhenTheContentIsAnotherSize(int length)
+    {
+        Assert.Equal(ReceiveOutcome.WrongSize, await _provider.ReceiveAsync(TransferConfig, ".bifrost-staging/x", new MemoryStream(new byte[length]), 10));
+
+        Assert.Empty(Directory.GetFiles(_tempDir, "*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task ReceiveAsync_NeverReplacesAFinishedFile()
+    {
+        var config = TransferConfig;
+        // The second starts while the key is still free and finishes after the first.
+        var slow = new SlowStream(new byte[] { 9, 9, 9 });
+        var second = _provider.ReceiveAsync(config, ".bifrost-staging/x", slow, 3);
+        await slow.Reading;
+        Assert.Equal(ReceiveOutcome.Stored, await _provider.ReceiveAsync(config, ".bifrost-staging/x", new MemoryStream(new byte[] { 1, 2, 3 }), 3));
+        slow.Open();
+
+        Assert.Equal(ReceiveOutcome.AlreadyStored, await second);
+        Assert.Equal(ReceiveOutcome.AlreadyStored, await _provider.ReceiveAsync(config, ".bifrost-staging/x", new MemoryStream(new byte[] { 8, 8, 8 }), 3));
+
+        Assert.Equal(new byte[] { 1, 2, 3 }, await _provider.DownloadAsync(config, ".bifrost-staging/x"));
+        Assert.Single(Directory.GetFiles(_tempDir, "*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task ReceiveAsync_StoresOneOfManyFilesThatFinishTogether()
+    {
+        const int Senders = 8;
+        for (var round = 0; round < 400; round++)
+        {
+            var key = $"in/{round}";
+            using var together = new Barrier(Senders);
+            // Each on a thread of its own, ending its body at the same moment as the rest.
+            var outcomes = await Task.WhenAll(Enumerable.Range(1, Senders).Select(sender => Task.Factory.StartNew(
+                () => (Sender: (byte)sender, Outcome: _provider.ReceiveAsync(
+                    TransferConfig, key, new MeetingStream((byte)sender, together), 1).GetAwaiter().GetResult()),
+                CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)));
+
+            var stored = Assert.Single(outcomes, o => o.Outcome == ReceiveOutcome.Stored);
+            Assert.All(outcomes.Where(o => o != stored), o => Assert.Equal(ReceiveOutcome.AlreadyStored, o.Outcome));
+            Assert.Equal(new[] { stored.Sender }, await _provider.DownloadAsync(TransferConfig, key));
+        }
+        Assert.Empty(Directory.GetFiles(Path.Combine(_tempDir, "in"), "*.partial"));
+    }
+
+    /// <summary>One byte, whose end every reader reaches together.</summary>
+    private sealed class MeetingStream(byte value, Barrier together) : MemoryStream(new[] { value })
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var read = Read(buffer.Span);
+            if (read == 0)
+                together.SignalAndWait(TimeSpan.FromSeconds(30));
+            return ValueTask.FromResult(read);
+        }
+    }
+
+    private sealed class SlowStream(byte[] bytes) : MemoryStream(bytes)
+    {
+        private readonly TaskCompletionSource _reading = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _open = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Reading => _reading.Task;
+        public void Open() => _open.SetResult();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            _reading.TrySetResult();
+            await _open.Task;
+            return Read(buffer.Span);
+        }
+    }
+
+    [Fact]
+    public async Task ListFolderAsync_LeavesLinksOut_WhereverTheyLead()
+    {
+        var outside = Directory.CreateTempSubdirectory("bifrost-outside-").FullName;
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(outside, "secret"), "");
+            var folder = Directory.CreateDirectory(Path.Combine(_tempDir, "docs", "deep")).FullName;
+            await File.WriteAllTextAsync(Path.Combine(folder, "x"), "");
+            Directory.CreateSymbolicLink(Path.Combine(_tempDir, "docs", "link"), outside);
+            File.CreateSymbolicLink(Path.Combine(folder, "file"), Path.Combine(outside, "secret"));
+            File.CreateSymbolicLink(Path.Combine(folder, "nowhere"), Path.Combine(outside, "gone"));
+
+            var keys = (await _provider.ListFolderAsync(TransferConfig, "docs", recursive: true)).Select(e => e.Key);
+
+            Assert.Equal(new[] { "docs/deep", "docs/deep/x" }, keys);
+        }
+        finally
+        {
+            Directory.Delete(outside, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task DiscardPartialAsync_RemovesOnlyWhatInterruptedUploadsToThatKeyLeft()
+    {
+        Directory.CreateDirectory(Path.Combine(_tempDir, ".bifrost-staging"));
+        foreach (var name in new[] { "x", "x.1.partial", "x.2.partial", "xy.1.partial" })
+            await File.WriteAllTextAsync(Path.Combine(_tempDir, ".bifrost-staging", name), "");
+
+        await _provider.DiscardPartialAsync(TransferConfig, ".bifrost-staging/x");
+
+        Assert.Equal(new[] { "x", "xy.1.partial" }, Directory.GetFiles(Path.Combine(_tempDir, ".bifrost-staging")).Select(Path.GetFileName).Order());
+    }
+
+    private const string Upload = "0123456789abcdef0123456789abcdef";
+
+    [Fact]
+    public async Task CopyAsync_ThatFails_LeavesNoFolderOfItsUpload()
+    {
+        await _provider.UploadAsync(TransferConfig, "in/x", new byte[] { 1, 2, 3 });
+
+        // Ended before its first byte, with the folder and the file made.
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _provider.CopyAsync(
+            TransferConfig, "in/x", new StoredObject(3, null), $"docs/file/{Upload}/{Upload}", "image/png", new CancellationToken(true)));
+
+        Assert.Empty(Directory.GetFileSystemEntries(Path.Combine(_tempDir, "docs", "file")));
+    }
+
+    [Fact]
+    public async Task DeleteAsync_RemovesAnUploadsFolder_WithItsLastFile_AndNoOther()
+    {
+        var (first, second) = (Upload, Upload.Replace('0', 'f'));
+        foreach (var key in new[] { $"docs/file/{Upload}/{first}", $"docs/file/{Upload}/{second}", $"other/{first}", "docs/plain/x" })
+            await _provider.UploadAsync(TransferConfig, key, new byte[] { 1 });
+
+        await _provider.DeleteAsync(TransferConfig, $"docs/file/{Upload}/{first}");
+        Assert.True(await _provider.ExistsAsync(TransferConfig, $"docs/file/{Upload}/{second}"));
+        await _provider.DeleteAsync(TransferConfig, $"docs/file/{Upload}/{second}");
+        await _provider.DeleteAsync(TransferConfig, $"other/{first}");
+        await _provider.DeleteAsync(TransferConfig, "docs/plain/x");
+
+        Assert.False(Directory.Exists(Path.Combine(_tempDir, "docs", "file", Upload)));
+        foreach (var kept in new[] { "docs/file", "other", "docs/plain" })
+            Assert.True(Directory.Exists(Path.Combine(_tempDir, kept)), kept);
+    }
+
+    [Fact]
+    public async Task CopyAsync_IntoAFolderAnotherWriteIsClearing_Succeeds()
+    {
+        await _provider.UploadAsync(TransferConfig, "in/x", new byte[] { 1, 2, 3 });
+        string NewKey() => $"docs/file/{Upload}/{Guid.NewGuid():N}";
+        using var done = new CancellationTokenSource();
+        var clearing = Task.Run(async () =>
+        {
+            while (!done.IsCancellationRequested)
+                await _provider.DeleteAsync(TransferConfig, NewKey());
+        });
+
+        for (var i = 0; i < 300; i++)
+        {
+            var key = NewKey();
+            await _provider.CopyAsync(TransferConfig, "in/x", new StoredObject(3, null), key, "image/png");
+            Assert.Equal(3, (await _provider.StatAsync(TransferConfig, key))!.Size);
+            await _provider.DeleteAsync(TransferConfig, key);
+        }
+
+        await done.CancelAsync();
+        await clearing;
+    }
+
+    [Fact]
+    public async Task CopyAsync_OfAFileThatIsNoLongerTheOneMeasured_LeavesNoCopy()
+    {
+        var config = TransferConfig;
+        await _provider.UploadAsync(config, ".bifrost-staging/x", new byte[] { 1, 2, 3 });
+
+        await Assert.ThrowsAsync<IOException>(
+            () => _provider.CopyAsync(config, ".bifrost-staging/x", new StoredObject(2, null), "docs/x", "image/png"));
+
+        Assert.Null(await _provider.StatAsync(config, "docs/x"));
+    }
+
+    [Theory]
+    [InlineData("../outside")]
+    [InlineData("nested/../../outside")]
+    public async Task DirectTransfers_KeepTheTraversalGuard(string key)
+    {
+        var config = TransferConfig;
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(
+            () => _provider.ReceiveAsync(config, key, new MemoryStream(new byte[1]), 1));
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(
+            () => _provider.CopyAsync(config, "x", new StoredObject(1, null), key, "image/png"));
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(async () => await _provider.StatAsync(config, key));
+        await Assert.ThrowsAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(() => _provider.DiscardPartialAsync(config, key));
+    }
+
+    #endregion
 }

@@ -231,6 +231,24 @@ namespace BifrostQL.Core.Model
             public const string PointerInput = "file-pointer-input";
             public const string PointerInputCaller = "caller";
             public const string Storage = "file-storage";
+            public const string UploadDirect = "direct";
+            public const string UploadStore = "file-upload-store";
+            public static readonly System.Collections.Generic.IReadOnlyList<string> UploadColumns;
+            public static class UploadColumn
+            {
+                public const string Caller = "caller";
+                public const string Column = "column_name";
+                public const string ContentType = "content_type";
+                public const string CreatedAt = "created_at";
+                public const string ExpiresAt = "expires_at";
+                public const string FileKey = "file_key";
+                public const string OriginalName = "original_name";
+                public const string Size = "size";
+                public const string Table = "table_name";
+                public const string Tenant = "tenant";
+                public const string TokenHash = "token_hash";
+                public const string UsedAt = "used_at";
+            }
         }
         public static class FilteredUpdate
         {

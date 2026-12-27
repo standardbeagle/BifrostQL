@@ -36,6 +36,9 @@ Table mutation fields return scalar values, not row objects. The field's GraphQL
 - **Sync (`sync`)**: root primary-key value (generated key on insert, submitted single-column key on update; `null` for an empty input or a composite-key non-insert)
 - **Filtered set-update (`updateWhere`)**: affected-row count
 
+A count is of the rows the statement itself matched. On SQL Server, `SET NOCOUNT ON` and rows a trigger writes
+do not change it; behind an `INSTEAD OF` trigger it stays the matched rows, whatever the trigger does with them.
+
 ## Insert
 
 Pass field values through the table's `insert` argument. Auto-increment and computed columns are excluded from the insert input type. The mutation returns the inserted identity value when the dialect can report one.

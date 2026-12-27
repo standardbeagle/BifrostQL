@@ -71,6 +71,14 @@ apply each breaking or behaviour-change step on the way.
 
 - **Fixed: `docker build` works again.** The image was still built with the .NET 10 SDK, which cannot
   build the .NET 11 target. It is built with SDK 11 now and still runs on .NET 10.
+- **Fixed: on SQL Server, an edit made on an outdated copy could be reported as saved when it was not.** It happened with
+  `SET NOCOUNT ON` in force (also as the server's `user options`) or a trigger that writes rows without it, because both change the
+  row count the driver reports. The newer value in the table was kept, but the person was not told. In a `<table>_batch` with one
+  such row, the other rows were saved, where the whole batch should have been refused. Both are refused with `CONFLICT` again.
+  Under `NOCOUNT`, saved objects, local sign-in, connection tokens and deferred undo also took their own
+  writes for failed ones. BifrostQL now reads the count itself (`@@ROWCOUNT`), in the same round trip, and does not change the
+  connection's `NOCOUNT` setting. A dialect of your own keeps the driver's count unless it overrides
+  `ISqlDialect.StatementRowCountExpression`. (#206)
 - **Files can go straight between the browser and the store.** Set `upload:direct` in a column's `file` value and name a
   store table with `:root { file-upload-store: … }`. `_fileUploadTarget` answers where to `PUT` the bytes (a presigned address
   for S3, MinIO and R2; a streaming route for the local provider), and `insertWithFiles` or `_fileUpload` then takes the

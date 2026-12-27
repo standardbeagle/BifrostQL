@@ -82,8 +82,8 @@ apply each breaking or behaviour-change step on the way.
 - **Every host now registers ASP.NET Core Data Protection** (`AddDataProtection`), which seals the local provider's download
   addresses. Hosts behind one address must share its keys, and set the same `SetApplicationName`, for those to work on each other.
 - **A file's `accessUrl` lasts seven days at most,** which is the longest S3 accepts, also when `maxurlexpiry` is higher.
-- **A recursive folder listing of the local provider does not enter symbolic links,** so a link cannot lead it out of the bucket
-  or round in a circle.
+- **A folder listing of the local provider leaves symbolic links out,** to files and to folders, so a link cannot lead it out of
+  the bucket or round in a circle, and one that leads nowhere does not fail it.
 - **A custom storage provider** takes direct transfers by implementing `IPresignedTransferProvider` or `IHostedTransferProvider`.
 
 ## 0.4.60 — 2026-12-26 (column rules, writes on dead connections, fewer packages)

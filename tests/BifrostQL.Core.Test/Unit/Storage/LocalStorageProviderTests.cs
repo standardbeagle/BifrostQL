@@ -460,7 +460,7 @@ public class LocalStorageProviderTests : IDisposable
     }
 
     [Fact]
-    public async Task ListFolderAsync_ListsALinkedFolder_ButNeverEntersIt()
+    public async Task ListFolderAsync_LeavesLinksOut_WhereverTheyLead()
     {
         var outside = Directory.CreateTempSubdirectory("bifrost-outside-").FullName;
         try
@@ -469,10 +469,12 @@ public class LocalStorageProviderTests : IDisposable
             var folder = Directory.CreateDirectory(Path.Combine(_tempDir, "docs", "deep")).FullName;
             await File.WriteAllTextAsync(Path.Combine(folder, "x"), "");
             Directory.CreateSymbolicLink(Path.Combine(_tempDir, "docs", "link"), outside);
+            File.CreateSymbolicLink(Path.Combine(folder, "file"), Path.Combine(outside, "secret"));
+            File.CreateSymbolicLink(Path.Combine(folder, "nowhere"), Path.Combine(outside, "gone"));
 
             var keys = (await _provider.ListFolderAsync(TransferConfig, "docs", recursive: true)).Select(e => e.Key);
 
-            Assert.Equal(new[] { "docs/deep", "docs/link", "docs/deep/x" }, keys);
+            Assert.Equal(new[] { "docs/deep", "docs/deep/x" }, keys);
         }
         finally
         {

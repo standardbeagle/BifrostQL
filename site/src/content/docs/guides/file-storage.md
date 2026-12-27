@@ -803,7 +803,7 @@ can open that one file until it expires, so keep `expirationMinutes` short.
   their ASP.NET Core Data Protection keys, or one host's download address fails on another. That takes a common key store and the
   same `SetApplicationName` on each: without a name, the keys are bound to the folder the app runs from.
 - **Clocks.** Expiry is judged by each host's own clock, and the clean-up waits an hour past it. Keep the hosts synchronised.
-- **Links.** The local provider never follows a symbolic link while listing a folder, and no upload can make one. A link that
+- **Links.** The local provider leaves symbolic links out when it lists a folder, and no upload can make one. A link that
   you put in the storage folder yourself is followed when a key leads through it.
 - **Before you point a column at another bucket,** wait until its pending uploads are gone (an hour and a half). The clean-up
   looks for them in the bucket the column names now.

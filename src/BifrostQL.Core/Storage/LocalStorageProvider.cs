@@ -202,16 +202,20 @@ namespace BifrostQL.Core.Storage
                 entries.OrderBy(e => e.IsFolder ? 0 : 1).ThenBy(e => e.Key, StringComparer.OrdinalIgnoreCase).ToArray());
         }
 
-        // Lists a link but never enters one: BifrostQL makes none, and one an operator made may lead out
-        // of the bucket or back into it.
+        // Leaves links out, to files and folders alike: BifrostQL makes none, and one an operator made may
+        // lead out of the bucket, back into it or nowhere.
         private static IEnumerable<string> Enumerate(string directory, bool folders, bool recursive)
             => new FileSystemEnumerable<string>(
                 directory, (ref FileSystemEntry entry) => entry.ToFullPath(),
                 new EnumerationOptions { RecurseSubdirectories = recursive, AttributesToSkip = 0, IgnoreInaccessible = false })
             {
-                ShouldIncludePredicate = (ref FileSystemEntry entry) => entry.IsDirectory == folders,
-                ShouldRecursePredicate = (ref FileSystemEntry entry) => (entry.Attributes & FileAttributes.ReparsePoint) == 0,
+                ShouldIncludePredicate = (ref FileSystemEntry entry) => entry.IsDirectory == folders && !IsLink(ref entry),
+                ShouldRecursePredicate = (ref FileSystemEntry entry) => !IsLink(ref entry),
             };
+
+        // Windows marks more than links as reparse points, a deduplicated file for one.
+        private static bool IsLink(ref FileSystemEntry entry)
+            => (entry.Attributes & FileAttributes.ReparsePoint) != 0 && entry.ToFileSystemInfo().LinkTarget is not null;
 
         /// <summary>
         /// The object's length. It has no entity tag and needs none: <see cref="ReceiveAsync"/> never

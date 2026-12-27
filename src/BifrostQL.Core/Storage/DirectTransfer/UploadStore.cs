@@ -73,15 +73,18 @@ namespace BifrostQL.Core.Storage.DirectTransfer
             return rows.Count == 1 ? rows[0] : null;
         }
 
-        /// <summary>How many unused uploads <paramref name="owner"/> holds, expired ones the sweep has not reached included.</summary>
-        public async Task<long> CountUnusedAsync(UploadOwner owner, CancellationToken cancellationToken)
+        /// <summary>
+        /// How many uploads of <paramref name="owner"/> may still hold a file no row names: all but
+        /// those a write used, until the sweep has removed the file and then the record.
+        /// </summary>
+        public async Task<long> CountHeldAsync(UploadOwner owner, CancellationToken cancellationToken)
         {
-            var open = new Predicate(this).Where(Col.Tenant, "=", owner.Tenant).Where(Col.Caller, "=", owner.Caller).Unused();
+            var held = new Predicate(this).Where(Col.Tenant, "=", owner.Tenant).Where(Col.Caller, "=", owner.Caller).UnusedOrRetired();
             await using var connection = _connFactory.GetConnection();
             await connection.OpenAsync(cancellationToken);
             await using var command = connection.CreateCommand();
-            command.CommandText = $"SELECT COUNT(*) FROM {TableRef} WHERE {open.Sql}";
-            DbParameterBinder.AddExtraParameters(command, open.Parameters);
+            command.CommandText = $"SELECT COUNT(*) FROM {TableRef} WHERE {held.Sql}";
+            DbParameterBinder.AddExtraParameters(command, held.Parameters);
             return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
         }
 
@@ -203,17 +206,31 @@ namespace BifrostQL.Core.Storage.DirectTransfer
 
             public Predicate Where(string column, string op, object value)
             {
-                var (dialect, type) = (store.Dialect, store._table.ColumnLookup[column].ParameterDataType);
-                var parameter = _parameters.AddParameter(value);
-                _terms.Add(DbParameterBinder.ComparisonColumn(dialect, store.Quoted(column), type, value) +
-                    $" {op} " + DbParameterBinder.ComparisonPlaceholder(dialect, parameter.Name, type, value));
+                _terms.Add(Compared(column, op, value));
                 return this;
             }
 
             public Predicate Unused()
             {
-                _terms.Add($"{store.Quoted(Col.UsedAt)} IS NULL");
+                _terms.Add(IsUnused);
                 return this;
+            }
+
+            // A write's claim gives the record the key of its copy; a sweep's leaves the staging key.
+            public Predicate UnusedOrRetired()
+            {
+                _terms.Add($"({IsUnused} OR {Compared(Col.FileKey, "LIKE", DirectUploads.StagingPrefix + "%")})");
+                return this;
+            }
+
+            private string IsUnused => $"{store.Quoted(Col.UsedAt)} IS NULL";
+
+            private string Compared(string column, string op, object value)
+            {
+                var (dialect, type) = (store.Dialect, store._table.ColumnLookup[column].ParameterDataType);
+                var parameter = _parameters.AddParameter(value);
+                return DbParameterBinder.ComparisonColumn(dialect, store.Quoted(column), type, value) +
+                    $" {op} " + DbParameterBinder.ComparisonPlaceholder(dialect, parameter.Name, type, value);
             }
         }
     }

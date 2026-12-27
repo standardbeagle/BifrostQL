@@ -329,7 +329,7 @@ namespace BifrostQL.Server.Test
             else
                 await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("The database is gone.");
             opened.Should().Be(3);
-            (await UploadStore.Of(model, connections)!.CountUnusedAsync(new UploadOwner("", "ann"), default)).Should().Be(0);
+            (await UploadStore.Of(model, connections)!.CountHeldAsync(new UploadOwner("", "ann"), default)).Should().Be(0);
         }
 
         [Fact]

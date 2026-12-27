@@ -31,13 +31,13 @@ namespace BifrostQL.Core.Storage.DirectTransfer
         public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(15);
 
         /// <summary>
-        /// The most unused uploads one caller may hold, expired ones included until the sweep has
-        /// removed their files. A form's files and a few retries fit; a caller that only ever asks is
+        /// The most uploads one caller may hold that no write used, expired ones included until the sweep
+        /// has removed their files, however often that fails. A form's files and a few retries fit; a caller that only ever asks is
         /// stopped before it fills the store.
         /// </summary>
         public const int MaxOpenPerCaller = 100;
 
-        private const string StagingPrefix = FileMetadata.StagingSegment + "/";
+        internal const string StagingPrefix = FileMetadata.StagingSegment + "/";
 
         private readonly FileStorageService _storage;
         private readonly TimeProvider _time;
@@ -91,7 +91,7 @@ namespace BifrostQL.Core.Storage.DirectTransfer
                 // Counted after the insert: of any number of requests on any number of hosts, the last one
                 // recorded counts all the others, so no more than the limit are ever answered. Requests that
                 // meet at the limit may all be refused.
-                if (await store.CountUnusedAsync(owner, cancellationToken) > MaxOpenPerCaller)
+                if (await store.CountHeldAsync(owner, cancellationToken) > MaxOpenPerCaller)
                     throw FileStorageErrors.UploadLimit(MaxOpenPerCaller);
             }
             catch

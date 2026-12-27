@@ -533,6 +533,31 @@ public sealed class DirectTransferTests
     [InlineData("postgres")]
     [InlineData("sqlserver")]
     [InlineData("mysql")]
+    public async Task AnUploadCounts_UntilItsFileIsGone(string engine)
+    {
+        var store = new HeldProvider(afterMeasuring: false) { RefusesDeletes = true };
+        store.Release.SetResult();
+        await using var host = await Host.StartAsync(store.Name, engine);
+        // A used one, whose record outlives its write, does not count.
+        await host.AddDocAsync(Ann, Pdf);
+        for (var i = 0; i < 100; i++)
+            await host.TargetAsync(Ann, For());
+
+        host.Clock.Advance(TimeSpan.FromHours(2));
+        await host.WaitAsync(async () => (await host.RowsAsync("SELECT COUNT(*) AS n FROM uploads WHERE used_at IS NULL"))[0]["n"] == "0");
+        Error(await host.PostAsync(TargetQuery, Ann, For())).Code.Should().Be(
+            "FILE_UPLOAD_LIMIT", "the sweep has ended the tokens and cannot remove the files");
+
+        store.RefusesDeletes = false;
+        await host.SweepUntilEmptyAsync();
+        await host.TargetAsync(Ann, For());
+    }
+
+    [SkippableTheory]
+    [InlineData("sqlite")]
+    [InlineData("postgres")]
+    [InlineData("sqlserver")]
+    [InlineData("mysql")]
     public async Task ACallerAskingManyTimesAtOnce_OnTwoHosts_StillHoldsAtMostAHundred(string engine)
     {
         await using var host = await Host.StartAsync(Local, engine);
@@ -934,6 +959,9 @@ public sealed class DirectTransferTests
 
         public int Copies => _copies;
 
+        /// <summary>A store that keeps every file it is asked to remove.</summary>
+        public volatile bool RefusesDeletes;
+
         public string Name { get; } = $"held-{Guid.NewGuid():N}";
         public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -968,7 +996,8 @@ public sealed class DirectTransferTests
         public Task<string> UploadAsync(StorageBucketConfig b, string key, byte[] content, string? type = null, CancellationToken ct = default) => _inner.UploadAsync(b, key, content, type, ct);
         public Task<byte[]> DownloadAsync(StorageBucketConfig b, string key, CancellationToken ct = default) => _inner.DownloadAsync(b, key, ct);
         public Task<Stream> OpenReadAsync(StorageBucketConfig b, string key, CancellationToken ct = default) => _inner.OpenReadAsync(b, key, ct);
-        public Task DeleteAsync(StorageBucketConfig b, string key, CancellationToken ct = default) => _inner.DeleteAsync(b, key, ct);
+        public Task DeleteAsync(StorageBucketConfig b, string key, CancellationToken ct = default)
+            => RefusesDeletes ? throw new IOException("Read-only file system") : _inner.DeleteAsync(b, key, ct);
         public Task<bool> ExistsAsync(StorageBucketConfig b, string key, CancellationToken ct = default) => _inner.ExistsAsync(b, key, ct);
         public Task<string> GetPresignedUrlAsync(StorageBucketConfig b, string key, int minutes = 15, bool forUpload = false) => _inner.GetPresignedUrlAsync(b, key, minutes, forUpload);
         public Task<IReadOnlyList<FileFolderEntry>> ListFolderAsync(StorageBucketConfig b, string key, bool recursive = false, CancellationToken ct = default) => _inner.ListFolderAsync(b, key, recursive, ct);

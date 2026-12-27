@@ -39,6 +39,10 @@ Table mutation fields return scalar values, not row objects. The field's GraphQL
 A count is of the rows the statement itself matched. On SQL Server, `SET NOCOUNT ON` and rows a trigger writes
 do not change it; behind an `INSTEAD OF` trigger it stays the matched rows, whatever the trigger does with them.
 
+A row the database drops without an error (a unique index with `IGNORE_DUP_KEY`, a trigger) is not counted and raises
+no event, except that a [set-based batch](/BifrostQL/reference/bulk-batch-performance/) on PostgreSQL or MySQL still
+raises one for a row a trigger dropped. A `save` or `sync` that puts other rows under such a row fails and saves nothing.
+
 ## Insert
 
 Pass field values through the table's `insert` argument. Auto-increment and computed columns are excluded from the insert input type. The mutation returns the inserted identity value when the dialect can report one.

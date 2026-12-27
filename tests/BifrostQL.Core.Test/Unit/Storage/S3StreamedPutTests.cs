@@ -47,7 +47,10 @@ public class S3StreamedPutTests
             request.Body = await ReadToEndAsync(stream);
         });
 
-        var outcome = await store.Provider.ReceiveAsync(store.Bucket, "docs/x", new Trickle(new byte[sent]), declared);
+        // This store never answers: a request it took for complete would wait for good.
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        var outcome = await store.Provider.ReceiveAsync(store.Bucket, "docs/x", new Trickle(new byte[sent]), declared, limit.Token);
 
         Assert.Equal(ReceiveOutcome.WrongSize, outcome);
         await store.DisposeAsync();

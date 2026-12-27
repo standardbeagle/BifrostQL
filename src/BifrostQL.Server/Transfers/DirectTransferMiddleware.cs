@@ -90,6 +90,8 @@ namespace BifrostQL.Server.Transfers
         private readonly Slots _uploads;
         private readonly Slots _downloads;
         private readonly Shares<string> _running = new(1);
+        // The endpoints that did not answer when last asked for an upload.
+        private readonly ConcurrentDictionary<string, bool> _unreachable = new(StringComparer.Ordinal);
         private readonly Shares<UploadOwner> _uploaders;
         private readonly Shares<UploadOwner> _downloaders;
 
@@ -216,7 +218,14 @@ namespace BifrostQL.Server.Transfers
         private async Task ReceiveAsync(HttpContext context, string? path, CancellationToken cancellationToken)
         {
             var secret = path is { Length: > 1 } ? path[1..] : null;
-            var upload = UploadToken.IsWellFormed(secret) ? await FindUploadAsync(secret!, cancellationToken) : null;
+            var (upload, allAsked) = UploadToken.IsWellFormed(secret) ? await FindUploadAsync(secret!, cancellationToken) : (null, true);
+            if (upload is null && !allAsked)
+            {
+                // Not a 404: the upload may be the one that could not be looked up.
+                context.Response.Headers.RetryAfter = "5";
+                await AnswerAsync(context, HttpStatusCode.ServiceUnavailable, "The upload could not be looked up. Try again in a moment.");
+                return;
+            }
             if (upload is null)
             {
                 await AnswerAsync(context, HttpStatusCode.NotFound, NotFound);
@@ -270,26 +279,32 @@ namespace BifrostQL.Server.Transfers
             => AnswerAsync(context, HttpStatusCode.BadRequest, "The body is not the size the upload target was asked for.");
 
         // The secret names its record in whichever database issued it; hosts have few endpoints, and
-        // one without a store costs nothing.
-        private async Task<HostedUpload?> FindUploadAsync(string secret, CancellationToken cancellationToken)
+        // one without a store costs nothing. The loaded ones come first, so an upload of theirs does not
+        // wait for one that is still loading. AllAsked is false when an endpoint could not answer.
+        private async Task<(HostedUpload? Upload, bool AllAsked)> FindUploadAsync(string secret, CancellationToken cancellationToken)
         {
-            Exception? failed = null;
-            foreach (var path in _endpoints.Paths)
+            var allAsked = true;
+            foreach (var path in _endpoints.Paths.OrderByDescending(p => _endpoints.TryGetLoaded(p, out _)))
             {
                 try
                 {
                     var (model, connFactory) = await LoadAsync(path, cancellationToken);
-                    if (await HostedUpload.FindAsync(model, connFactory, _storage, secret, _time.GetUtcNow(), cancellationToken) is { } upload)
-                        return upload;
+                    var upload = await HostedUpload.FindAsync(model, connFactory, _storage, secret, _time.GetUtcNow(), cancellationToken);
+                    if (_unreachable.TryRemove(path, out _))
+                        _logger.LogInformation("Endpoint {Endpoint} can be asked for uploads again.", path);
+                    if (upload is not null)
+                        return (upload, true);
                 }
                 catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
                 {
-                    _logger.LogWarning(ex, "Endpoint {Endpoint} could not be asked for an upload.", path);
-                    failed = ex;
+                    allAsked = false;
+                    // Anyone can send such a request, so the log gets a line when an endpoint stops
+                    // answering and not one for each.
+                    _logger.Log(_unreachable.TryAdd(path, true) ? LogLevel.Warning : LogLevel.Debug, ex,
+                        "Endpoint {Endpoint} could not be asked for an upload.", path);
                 }
             }
-            // Not a 404: the upload may be the one that could not be looked up.
-            return failed is null ? null : throw new InvalidOperationException("An endpoint could not be asked for an upload.", failed);
+            return (null, allAsked);
         }
 
         // The load is every caller's: this one stops waiting for it, and it goes on.

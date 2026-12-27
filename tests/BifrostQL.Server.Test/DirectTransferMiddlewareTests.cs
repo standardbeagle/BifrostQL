@@ -362,6 +362,69 @@ namespace BifrostQL.Server.Test
             served.Response.StatusCode.Should().Be(upload ? 204 : 200, "the only place is free and the load was not given up");
         }
 
+        [Fact]
+        public async Task An_upload_does_not_wait_for_an_endpoint_that_is_not_its_own()
+        {
+            var endpoints = new PathCache<Inputs>();
+            endpoints.AddLoader("/a-loading", () => new TaskCompletionSource<Inputs>().Task);
+            endpoints.AddLoader("/b-down", () => Task.FromException<Inputs>(new IOException("The database is down.")));
+            endpoints.AddLoader("/graphql", () => Endpoints.GetValueAsync("/graphql"));
+            await endpoints.GetValueAsync("/graphql");
+            var context = Put(await OpenUploadAsync(), new MemoryStream(new byte[Size]));
+
+            await Middleware(endpoints: endpoints).InvokeAsync(context).WaitAsync(TimeSpan.FromSeconds(30));
+
+            context.Response.StatusCode.Should().Be(204);
+        }
+
+        [Fact]
+        public async Task An_upload_that_may_be_an_unreachable_endpoints_is_to_be_tried_again_and_logged_once()
+        {
+            var down = true;
+            var endpoints = new PathCache<Inputs>();
+            endpoints.AddLoader("/down", () => down
+                ? Task.FromException<Inputs>(new IOException("The database is down."))
+                : Endpoints.GetValueAsync("/graphql"));
+            endpoints.AddLoader("/graphql", () => Endpoints.GetValueAsync("/graphql"));
+            var log = new LineLog();
+            var middleware = Middleware(endpoints: endpoints, logger: log);
+            var secret = UploadToken.New();
+            async Task<HttpResponse> SendAsync()
+            {
+                var context = Put("/_upload/" + secret, new MemoryStream(new byte[Size]));
+                await middleware.InvokeAsync(context);
+                return context.Response;
+            }
+
+            for (var i = 0; i < 3; i++)
+            {
+                var response = await SendAsync();
+                response.StatusCode.Should().Be(503);
+                response.Headers.RetryAfter.ToString().Should().Be("5");
+            }
+            log.Lines.Should().ContainSingle(l => l.Level > LogLevel.Debug).Which.Level.Should().Be(LogLevel.Warning);
+
+            down = false;
+            (await SendAsync()).StatusCode.Should().Be(404);
+            down = true;
+            endpoints.Reset("/down");
+            (await SendAsync()).StatusCode.Should().Be(503);
+            log.Lines.Count(l => l.Level == LogLevel.Warning).Should().Be(2, "it went away a second time");
+            log.Lines.Should().NotContain(l => l.Text.Contains(secret));
+        }
+
+        private sealed class LineLog : ILogger<DirectTransferMiddleware>
+        {
+            public List<(LogLevel Level, string Text)> Lines { get; } = new();
+
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel level, EventId id, TState state, Exception? exception, Func<TState, Exception?, string> format)
+                => Lines.Add((level, $"{format(state, exception)} {exception}"));
+        }
+
         [Theory]
         [InlineData(true)] // the caller hung up
         [InlineData(false)] // the database went away

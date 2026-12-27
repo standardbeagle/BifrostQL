@@ -614,6 +614,19 @@ public class SqlServerDeferredUndoDialectTests : DeferredUndoDialectTestBase
         return CreateFactory(_db.ConnectionString);
     }
 
+    // Taken for the change set's id, the 42 would put the write's deltas under a set that is not there.
+    [SkippableFact]
+    public async Task A_result_a_trigger_returns_is_not_taken_for_the_change_set()
+    {
+        Skip.IfNot(Available, "test database environment variable not set");
+        await ExecAsync("CREATE TRIGGER change_sets_talks ON change_sets AFTER INSERT AS SELECT 42");
+
+        var changeSet = await WriteAsync(Insert("clients", new() { ["id"] = 1, ["name"] = "Acme" }));
+
+        (await CountAsync("change_set_deltas", $"change_set_id = {changeSet}")).Should().Be(1);
+        (await UndoAsync(changeSet)).Should().Be(new DeferredUndoResult(changeSet, 1, 0, false));
+    }
+
     protected virtual IDbConnFactory CreateFactory(string connectionString) => new BifrostQL.SqlServer.SqlServerDbConnFactory(connectionString);
 
     protected override async Task DropDatabaseAsync()

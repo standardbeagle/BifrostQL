@@ -1,5 +1,8 @@
+using System.Globalization;
 using System.Text.Json;
+using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
+using BifrostQL.Core.Resolvers;
 using BifrostQL.Integration.Test.Infrastructure;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
@@ -244,6 +247,124 @@ public sealed class SqlServerRowCountTests
         (await host.ScalarAsync("SELECT name FROM pairs WHERE b = 1")).Should().Be("a");
     }
 
+    // The driver throws on reading a decimal that .NET's cannot hold, and nothing here needs it read.
+    private const string UnreadableResult = "SELECT CAST(REPLICATE('9', 38) AS DECIMAL(38, 0)) FROM (VALUES (1), (2)) t(n);";
+
+    [SkippableTheory, InlineData(0), InlineData(2)]
+    public async Task A_result_a_trigger_returns_need_not_be_readable(int threshold)
+    {
+        await using (var pairs = await StartAsync(Setup.Plain, threshold, extra: $"CREATE TRIGGER pairs_talks ON pairs AFTER UPDATE, DELETE AS {UnreadableResult}"))
+        {
+            (await CountAsync(pairs, 1)).Should().Be(1);
+            (await AnswerAsync(pairs, "pairs_batch", """(actions: [{ update: { a: 1, b: 1, name: "y" } }, { delete: { a: 1, b: 2 } }])""")).Should().Be(2);
+        }
+        await using var people = await StartAsync(Setup.Plain, threshold, extra: $"CREATE TRIGGER people_talks ON people AFTER INSERT AS {UnreadableResult}");
+        (await AnswerAsync(people, "people", """(insert: { name: "x" })""")).Should().Be(100);
+        (await AnswerAsync(people, "people_batch", """(actions: [{ insert: { name: "y" } }, { insert: { name: "z" } }])""")).Should().Be(2);
+    }
+
+    // The error comes after the first row of a set nobody reads.
+    [SkippableFact]
+    public async Task An_error_inside_a_result_a_trigger_returns_fails_the_write()
+    {
+        await using var host = await StartAsync(Setup.Plain, extra: "CREATE TRIGGER pairs_breaks ON pairs AFTER UPDATE AS SELECT 1 / n FROM (VALUES (1), (0)) t(n);");
+        var reply = await host.PostAsync("""mutation { pairs(update: { a: 1, b: 1, name: "x" }) }""");
+        reply.RootElement.TryGetProperty("errors", out _).Should().BeTrue();
+        (await host.ScalarAsync("SELECT name FROM pairs WHERE b = 1")).Should().Be("a");
+    }
+
+    private const string TalkingOwners = "CREATE TRIGGER owners_talks ON owners AFTER INSERT AS SELECT 42;";
+
+    [SkippableFact]
+    public async Task A_batch_insert_hands_hooks_the_key_the_row_got()
+    {
+        var seen = new Recorder();
+        await using var host = await StartAsync(Setup.Plain, seen: seen, extra: TalkingOwners);
+        (await AnswerAsync(host, "owners_batch", """(actions: [{ insert: { name: "x" } }, { insert: { name: "y" } }])""")).Should().Be(2);
+        seen.InsertedKeys.Should().Equal("100", "101");
+    }
+
+    // Owner 42 is another person's, so a check of that row refuses the write.
+    [SkippableFact]
+    public async Task A_batch_insert_is_judged_by_the_row_it_wrote()
+    {
+        await using var host = await StartAsync(Setup.Plain, extra: TalkingOwners, scopeOwners: true);
+        (await AnswerAsync(host, "owners_batch", """(actions: [{ insert: { name: "x", person: "u-1" } }, { insert: { name: "y", person: "u-1" } }])""")).Should().Be(2);
+        var refused = await host.PostAsync("""mutation { owners_batch(actions: [{ insert: { name: "z", person: "u-2" } }]) }""");
+        refused.RootElement.TryGetProperty("errors", out _).Should().BeTrue("control: the scope is in force");
+    }
+
+    [SkippableTheory, InlineData(0), InlineData(2)]
+    public async Task A_row_the_database_drops_from_a_batch_is_not_counted_and_raises_no_event(int threshold)
+    {
+        var seen = new Recorder();
+        await using var host = await StartAsync(Setup.Plain, threshold, seen, committedOnly: threshold > 0);
+        (await AnswerAsync(host, "codes_batch", """(actions: [{ insert: { code: "taken" } }, { insert: { code: "free" } }])""")).Should().Be(1);
+        (await host.ScalarAsync("SELECT COUNT(*) FROM codes")).Should().Be(2);
+        seen.Committed.Should().Equal("codes Insert 1");
+        seen.CommittedCodes.Should().Equal("free");
+        if (threshold == 0)
+            seen.InTransaction.Should().Equal("codes Insert 0", "codes Insert 1");
+    }
+
+    [SkippableFact]
+    public async Task A_saved_tree_puts_children_under_the_parent_it_wrote()
+    {
+        await using var host = await StartAsync(Setup.Plain, extra: TalkingOwners);
+        (await AnswerAsync(host, "owners", """(sync: { name: "x", pets: [{ name: "p" }, { name: "q" }] })""")).Should().Be(100);
+        (await host.ScalarAsync("SELECT COUNT(*) FROM pets WHERE owner_id = 100")).Should().Be(2);
+        (await host.ScalarAsync("SELECT COUNT(*) FROM pets")).Should().Be(3, "the third is the one owner 42 had");
+    }
+
+    // The first drops the row and says so. The second says one row and gives no key.
+    [SkippableTheory]
+    [InlineData("CREATE UNIQUE INDEX owners_names ON owners(name) WITH (IGNORE_DUP_KEY = ON);")]
+    [InlineData("CREATE TRIGGER owners_drops ON owners INSTEAD OF INSERT AS SET NOCOUNT ON;")]
+    public async Task A_saved_tree_whose_parent_was_not_stored_fails_and_changes_nothing(string drops)
+    {
+        await using var host = await StartAsync(Setup.Plain, extra: drops);
+        var reply = await host.PostAsync("""mutation { owners(sync: { name: "taken", pets: [{ name: "p" }] }) }""");
+        (await host.ScalarAsync("SELECT COUNT(*) FROM pets")).Should().Be(1);
+        (await host.ScalarAsync("SELECT COUNT(*) FROM owners")).Should().Be(1);
+        reply.RootElement.TryGetProperty("errors", out var errors).Should().BeTrue();
+        errors[0].GetProperty("message").GetString().Should().Contain("nothing was saved");
+    }
+
+    [SkippableFact]
+    public async Task A_saved_tree_does_not_link_to_a_key_the_caller_chose_for_a_dropped_parent()
+    {
+        await using var host = await StartAsync(Setup.Plain, extra: "CREATE UNIQUE INDEX authors_names ON authors(name) WITH (IGNORE_DUP_KEY = ON);");
+        var reply = await host.PostAsync("""mutation { authors(sync: { id: 5, name: "a", books: [{ id: 2, title: "x", version: 1 }] }) }""");
+        reply.RootElement.TryGetProperty("errors", out var errors).Should().BeTrue();
+        errors[0].GetProperty("message").GetString().Should().Contain("nothing was saved");
+        (await host.ScalarAsync("SELECT COUNT(*) FROM books")).Should().Be(1);
+    }
+
+    [SkippableFact]
+    public async Task A_saved_tree_goes_on_without_a_childless_row_the_database_dropped()
+    {
+        var seen = new Recorder();
+        await using var host = await StartAsync(Setup.Plain, seen: seen, extra: "CREATE UNIQUE INDEX pets_names ON pets(name) WITH (IGNORE_DUP_KEY = ON);");
+        PostgresGraphQlHost.AssertNoErrors(await host.PostAsync("""mutation { owners(sync: { name: "x", pets: [{ name: "rex" }, { name: "p" }] }) }"""));
+        (await host.ScalarAsync("SELECT COUNT(*) FROM pets")).Should().Be(2);
+        seen.InTransaction.Should().Equal("owners Insert 1", "pets Insert 0", "pets Insert 1");
+    }
+
+    /// <summary>A host's own resolver gets the driver's count of whatever SQL it runs.</summary>
+    private abstract class HostResolver : DatabaseResolverBase
+    {
+        public static ValueTask<int> RunAsync(IDbConnFactory factory, string sql) => ExecuteNonQueryAsync(factory, sql, new());
+    }
+
+    [SkippableTheory]
+    [InlineData("UPDATE pairs SET name = N'x'; UPDATE contacts SET name = N'x' WHERE id = 1;", 3)]
+    [InlineData("UPDATE pairs SET name = N'x'; RETURN", 2)]
+    public async Task A_resolver_of_a_host_is_told_what_the_driver_counts(string sql, int expected)
+    {
+        await using var host = await StartAsync(Setup.Plain);
+        (await HostResolver.RunAsync(new BifrostQL.SqlServer.SqlServerDbConnFactory(host.ConnectionString), sql)).Should().Be(expected);
+    }
+
     private static Task<int> CountAsync(SqlServerGraphQlHost host, int b) =>
         AnswerAsync(host, "pairs", $$"""(update: { a: 1, b: {{b}}, name: "x" })""");
 
@@ -281,17 +402,25 @@ public sealed class SqlServerRowCountTests
         public List<string> InTransaction { get; } = new();
         public List<string> Committed { get; } = new();
         public List<bool> NoCount { get; } = new();
+        public List<string?> InsertedKeys { get; } = new();
+        public List<object?> CommittedCodes { get; } = new();
 
         public async ValueTask AfterWriteInTransactionAsync(MutationObserverContext context)
         {
             await Record(InTransaction, context);
+            if (context.MutationType == MutationType.Insert)
+                InsertedKeys.Add(Convert.ToString(context.Result, CultureInfo.InvariantCulture));
             await using var command = context.Connection!.CreateCommand();
             command.Transaction = context.Transaction;
             command.CommandText = "SELECT @@OPTIONS & 512";
             NoCount.Add((int)(await command.ExecuteScalarAsync())! != 0);
         }
 
-        public ValueTask OnMutationAsync(MutationObserverContext context) => Record(Committed, context);
+        public ValueTask OnMutationAsync(MutationObserverContext context)
+        {
+            CommittedCodes.Add(context.Data.TryGetValue("code", out var code) ? code : null);
+            return Record(Committed, context);
+        }
 
         private static ValueTask Record(List<string> to, MutationObserverContext context)
         {
@@ -300,7 +429,7 @@ public sealed class SqlServerRowCountTests
         }
     }
 
-    private static async Task<SqlServerGraphQlHost> StartAsync(Setup setup, int threshold = 0, Recorder? seen = null, string? extra = null)
+    private static async Task<SqlServerGraphQlHost> StartAsync(Setup setup, int threshold = 0, Recorder? seen = null, string? extra = null, bool committedOnly = false, bool scopeOwners = false)
     {
         Skip.IfNot(SqlServerGraphQlHost.IsConfigured, SqlServerGraphQlHost.SkipReason);
         var batches = new List<string>
@@ -313,6 +442,10 @@ public sealed class SqlServerRowCountTests
             CREATE TABLE tickets (id INT PRIMARY KEY, status NVARCHAR(20) NOT NULL);
             CREATE TABLE authors (id INT PRIMARY KEY, name NVARCHAR(20) NOT NULL);
             CREATE TABLE books (id INT PRIMARY KEY, author_id INT NOT NULL REFERENCES authors(id), title NVARCHAR(20) NOT NULL, version INT NOT NULL);
+            CREATE TABLE owners (id INT IDENTITY(100, 1) PRIMARY KEY, name NVARCHAR(20) NOT NULL, person NVARCHAR(20) NULL);
+            CREATE TABLE pets (id INT IDENTITY(100, 1) PRIMARY KEY, owner_id INT NULL REFERENCES owners(id), name NVARCHAR(20) NOT NULL);
+            CREATE TABLE codes (id INT IDENTITY(100, 1) PRIMARY KEY, code NVARCHAR(20) NOT NULL);
+            CREATE UNIQUE INDEX codes_once ON codes(code) WITH (IGNORE_DUP_KEY = ON);
             CREATE TABLE audit (entry NVARCHAR(20) NOT NULL);
             CREATE TABLE audit_log (audit_id INT IDENTITY PRIMARY KEY, action NVARCHAR(100) NOT NULL, entity_type NVARCHAR(100) NOT NULL,
                 entity_id NVARCHAR(100) NULL, actor_user_id NVARCHAR(100) NULL, tenant_id NVARCHAR(100) NULL,
@@ -327,6 +460,12 @@ public sealed class SqlServerRowCountTests
             INSERT INTO tickets VALUES (1, N'open');
             INSERT INTO authors VALUES (1, N'a');
             INSERT INTO books VALUES (1, 1, N'b', 1);
+            INSERT INTO codes VALUES (N'taken');
+            SET IDENTITY_INSERT owners ON;
+            INSERT INTO owners (id, name, person) VALUES (42, N'taken', N'u-2');
+            SET IDENTITY_INSERT owners OFF;
+            DBCC CHECKIDENT ('owners', RESEED, 100) WITH NO_INFOMSGS;
+            INSERT INTO pets VALUES (42, N'rex');
             """,
         };
         // Neither body says SET NOCOUNT ON, so what it writes is counted too.
@@ -337,7 +476,7 @@ public sealed class SqlServerRowCountTests
             _ => null,
         };
         if (body is not null)
-            foreach (var table in new[] { "contacts", "pairs", "people", "docs", "tickets", "authors", "books", "audit_log", "operation_ids" })
+            foreach (var table in new[] { "contacts", "pairs", "people", "docs", "tickets", "authors", "books", "owners", "pets", "codes", "audit_log", "operation_ids" })
                 batches.Add($"CREATE TRIGGER {table}_audit ON {table} AFTER INSERT, UPDATE, DELETE AS {body}");
         if (extra is not null)
             batches.Add(extra);
@@ -348,13 +487,21 @@ public sealed class SqlServerRowCountTests
                 "dbo.operation_ids { visibility: hidden }",
                 $"dbo.contacts {{ concurrency-token: version; bulk-batch-threshold: {threshold} }}",
                 $"dbo.pairs {{ filtered-update: enabled; bulk-batch-threshold: {threshold} }}",
-                "dbo.people { operation-id: optional }",
+                $"dbo.people {{ operation-id: optional; bulk-batch-threshold: {threshold} }}",
+                $"dbo.codes {{ bulk-batch-threshold: {threshold} }}",
+                scopeOwners ? "dbo.owners { policy-write-scope: person = {user_id} }" : "dbo.owners { bulk-batch-threshold: 0 }",
                 "dbo.docs { soft-delete: deleted_at }",
                 "dbo.books { concurrency-token: version }",
                 "dbo.tickets { state-column: status; initial-state: open; states: open,closed; transitions: open->closed@ticket.closed; state-audit: in-transaction }",
             },
             noCount: setup == Setup.NoCount,
-            services: seen is null ? null : services => services.AddSingleton<IInTransactionMutationHook>(seen).AddSingleton<IMutationObserver>(seen),
+            services: seen is null ? null : services =>
+            {
+                services.AddSingleton<IMutationObserver>(seen);
+                // A hook that wants every row keeps a batch from being written as a set.
+                if (!committedOnly)
+                    services.AddSingleton<IInTransactionMutationHook>(seen);
+            },
             user: "u-1");
     }
 }

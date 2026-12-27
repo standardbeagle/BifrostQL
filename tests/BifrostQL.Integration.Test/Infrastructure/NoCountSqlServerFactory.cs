@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Data;
 using System.Data.Common;
 using BifrostQL.Core.Model;
@@ -14,15 +13,12 @@ namespace BifrostQL.Integration.Test.Infrastructure;
 /// </summary>
 internal sealed class NoCountSqlServerFactory : IDbConnFactory
 {
-    private static readonly ConcurrentDictionary<string, bool> Marked = new();
     private readonly SqlServerDbConnFactory _inner;
 
-    private NoCountSqlServerFactory(string connectionString) => _inner = new SqlServerDbConnFactory(connectionString);
+    /// <summary>Runs before each connection is handed out: where a test lets another writer in.</summary>
+    public Action? BeforeConnection { get; set; }
 
-    public static void Mark(string connectionString) => Marked[connectionString] = true;
-
-    public static IDbConnFactory For(string connectionString)
-        => Marked.ContainsKey(connectionString) ? new NoCountSqlServerFactory(connectionString) : new SqlServerDbConnFactory(connectionString);
+    public NoCountSqlServerFactory(string connectionString) => _inner = new SqlServerDbConnFactory(connectionString);
 
     public ISqlDialect Dialect => _inner.Dialect;
     public ISchemaReader SchemaReader => _inner.SchemaReader;
@@ -33,6 +29,7 @@ internal sealed class NoCountSqlServerFactory : IDbConnFactory
 
     public DbConnection GetConnection()
     {
+        BeforeConnection?.Invoke();
         var connection = _inner.GetConnection();
         connection.StateChange += (_, change) =>
         {

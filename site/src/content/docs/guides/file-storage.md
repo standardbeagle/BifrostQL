@@ -733,7 +733,9 @@ a column, or keyed by anything but `token_hash`.
    or `_fileUpload(table: "documents", column: "file", recordId: "42", uploadToken: "…")` for a row
    that exists.
 
-An address takes one file. Sending to it again answers `412` and changes nothing, so a leaked address
+An address takes one file. Sending to it again before the write answers `412` and changes nothing. After the write
+the row's file is out of its reach: the local provider answers `404`, and a store takes the bytes, until the address expires, as a
+stray object under `.bifrost-staging/` that no row can name and the lifecycle rule below removes. So a leaked address
 cannot swap a file that was sent. If the answer to your `PUT` was lost, ask for a new target and send again;
 do not read a `412` as success, because the first file need not have been yours. While one request is sending to
 BifrostQL's own route, a second gets `409`.
@@ -744,12 +746,11 @@ finish: the address is checked when the `PUT` begins, the token when the write b
 without sending the file again.
 
 A caller needs a user id, and may hold 100 unused targets at once, over all hosts. A target counts until its write uses
-it or the clean-up removes it, about an hour after it expired. Past that the answer is `FILE_UPLOAD_LIMIT`. Requests
+it or the clean-up has removed its file, about an hour after it expired, or later if the store refuses the removal. Past that the answer is `FILE_UPLOAD_LIMIT`. Requests
 sent at the same moment by a caller close to the limit can all be refused; it is never exceeded.
 
-Both writes take an operation id, in the `Idempotency-Key` header: a retry that lost its answer gets the first
-one's result and not `FILE_UPLOAD_TOKEN_INVALID`. A table with `operation-id: required` needs one, see
-[Operation ids](/BifrostQL/guides/mutations/#operation-ids).
+When [operation ids](/BifrostQL/guides/mutations/#operation-ids) are switched on, both writes take one, in the `Idempotency-Key` header: a retry that lost its answer gets the first
+one's result and not `FILE_UPLOAD_TOKEN_INVALID`. A table with `operation-id: required` needs one. Without them, look whether the write was made before you repeat it.
 
 From React:
 
@@ -805,20 +806,22 @@ can open that one file until it expires, so keep `expirationMinutes` short.
 - **Clocks.** Expiry is judged by each host's own clock, and the clean-up waits an hour past it. Keep the hosts synchronised.
 - **Links.** The local provider leaves symbolic links out when it lists a folder, and no upload can make one. A link that
   you put in the storage folder yourself is followed when a key leads through it.
-- **Before you point a column at another bucket,** wait until its pending uploads are gone (an hour and a half). The clean-up
-  looks for them in the bucket the column names now.
+- **Before you point a column at another bucket,** stop asking for targets and wait until the upload store has no rows for
+  the column. The clean-up looks for files in the bucket the column names now, so a row left over loses its file's trail. Time alone is not
+  enough: the clean-up needs a running host that has loaded the endpoint, and a store that lets it delete.
 
 ### What keeps it safe
 
 - **The token** is 256 random bits. The store table holds only a hash, and the address a file is sent to
   carries a different secret, so neither the table nor a proxy's log can be used to claim an upload.
 - **It is used once.** The write marks the row used inside its own transaction, on the condition that it was
-  not; of two writes at once, one is refused. The row is read back to see which, so `SET NOCOUNT ON` or an audit trigger on the table
-  does no harm.
+  not; of two writes at once, one is refused. The token's row is read back to see which, so this does not depend on the row count
+  the database reports. The write of your own row does, as every mutation's: keep `SET NOCOUNT ON` off for BifrostQL's connections to SQL Server.
 - **It fits one place**: the caller, tenant, table and column it was made for. Every other use gets one answer,
   `FILE_UPLOAD_TOKEN_INVALID`, whatever the reason.
-- **Everything is checked again** when the token is used, before the file is copied: policy, write scope, validation, the column's
-  current limits, and the size of the object the store holds.
+- **Everything is checked again** when the token is used. Before the file is copied: the caller's policy, for a replacement
+  that the caller sees the row, the column's current limits, and the size of the object the store holds. In the transaction, after the copy:
+  write scope, validation, rules that depend on the row, and the concurrency token. A write refused there removes its copy.
 - **A row never names what a browser can write.** The file is sent to `.bifrost-staging/<table>/<column>/<random>` and copied
   inside the store to `<table>/<column>/<random>/<random>` for the write, in at most five minutes. The copy is of the very object that was measured, and
   carries the declared type only when it is one of the `INLINE` types above, else `application/octet-stream`, so the
@@ -832,10 +835,11 @@ can open that one file until it expires, so keep `expirationMinutes` short.
   hosts can run it and it cannot remove a file a write is using. A host looks only at endpoints it has loaded, so after a
   restart an endpoint's old uploads wait for its first request.
 - **The local provider's routes** (`/_upload/…`, `/_blob?s=…`) take no session. They run at most 32 uploads and
-  64 downloads at once per host, and of those at most 8 and 32 for one caller's addresses; past that the answer is `503` with
+  64 downloads at once per host, and of those at most 8 and 32 for the addresses of one user of one tenant; past that the answer is `503` with
   `Retry-After`. (A download address asked for without a user id has only the host's limit.) Each may take 10 minutes (`408`), and an upload is cut off at its declared
   size. An address that is unknown, changed, used or expired is a plain `404`. A good one can also be told `400` (the body has another size; it
-  does not say which was declared), `409`, `412` and `415` (another type than declared).
+  does not say which was declared), `409`, `412` and `415` (another type than declared). A `503` also
+  answers an upload address that no endpoint knows while one of them cannot be asked.
 - **What `/_blob` shows in place** starts with the bytes of the type it claims; anything else is an attachment. Pictures come with
   `Content-Security-Policy: default-src 'none'; sandbox`. A PDF cannot: browsers do not open their viewer in a sandbox. Use `ATTACHMENT` if you do not
   want people's PDFs opened from your site's address.

@@ -30,7 +30,7 @@ their fixes are in the full changelog.
   for S3, MinIO and R2; a streaming route for the local provider), and `insertWithFiles` or `_fileUpload` then takes the
   single-use `uploadToken` in place of the content. `_fileDownload(disposition:)` answers an address a browser can open: `ATTACHMENT` saves
   the file under its name, and `INLINE` shows PNG, JPEG, GIF, WebP and PDF; HTML and SVG are always saved, never shown. In React,
-  `uploadDirect` reports progress. A table with `operation-id` takes a `_fileUpload` with a token under an operation id. A column
+  `uploadDirect` reports progress, and `useBifrostClient().mutate` takes `forgetWhenAborted`. A table with `operation-id` takes a `_fileUpload` with a token under an operation id. A column
   without `upload:direct` works as before. The guide lists what the bucket needs: CORS headers and a lifecycle rule. See
   [Direct transfers](/BifrostQL/guides/file-storage/#direct-transfers). (#172)
 - **Every host now registers ASP.NET Core Data Protection** (`AddDataProtection`), which seals the local provider's download

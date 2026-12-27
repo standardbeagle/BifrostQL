@@ -174,6 +174,30 @@ describe('useBifrostClient', () => {
     expect(fourth).not.toBe(first);
   });
 
+  it('mutate repeats the key of an aborted call, unless told to forget it', async () => {
+    const t = recording(async ({ signal }) => {
+      signal?.throwIfAborted();
+      return { data: {} };
+    });
+    const { wrapper } = setup({ transport: t.transport });
+    const { result } = renderHook(() => useBifrostClient(), { wrapper });
+    const signal = AbortSignal.abort();
+    const keysOf = async (options: { forgetWhenAborted?: boolean }) => {
+      const from = t.requests.length;
+      await expect(
+        result.current.mutate(UPDATE, {}, { signal, ...options }),
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      await result.current.mutate(UPDATE, {}, options);
+      return t.keys().slice(from);
+    };
+
+    const [kept, repeated] = await keysOf({});
+    expect(repeated).toBe(kept);
+    const [aborted, next] = await keysOf({ forgetWhenAborted: true });
+    expect(next).toMatch(V4);
+    expect(next).not.toBe(aborted);
+  });
+
   it('mutate does not repeat a key the server answered with errors', async () => {
     let call = 0;
     const t = recording(async () => {

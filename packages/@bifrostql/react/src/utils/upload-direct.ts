@@ -94,7 +94,7 @@ export async function uploadDirect(
       size: file.size,
       recordId,
     },
-    { signal },
+    { signal, forgetWhenAborted: true },
   );
   signal?.throwIfAborted();
   await send(target, client.endpoint, file, onProgress, signal);

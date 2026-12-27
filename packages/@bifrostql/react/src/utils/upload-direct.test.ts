@@ -168,6 +168,18 @@ describe('uploadDirect', () => {
     expect(requests).not.toHaveBeenCalled();
   });
 
+  it('does not leave an aborted request for a target to be retried', async () => {
+    const client = clientFor('/_upload/a');
+    const upload = uploadDirect(client, 'docs', 'file', file);
+    await whenSent;
+    FakeRequest.last.answer(204);
+    await upload;
+
+    expect(client.mutate.mock.calls[0][2]).toMatchObject({
+      forgetWhenAborted: true,
+    });
+  });
+
   it('sends nothing when the server refuses the target', async () => {
     const client = clientFor('');
     client.mutate.mockRejectedValue(new Error('FILE_TOO_LARGE'));

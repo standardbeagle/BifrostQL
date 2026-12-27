@@ -24,6 +24,12 @@ export interface BifrostClientMutateOptions {
   invalidateQueries?: readonly string[];
   /** Aborts the request. The server may have made the write already. */
   signal?: AbortSignal;
+  /**
+   * Forgets the key of a call its `signal` aborted, so the next call with the
+   * same text and variables is a new write and not a retry of this one. For a
+   * write that may be made twice, such as asking for an upload target.
+   */
+  forgetWhenAborted?: boolean;
 }
 
 /**
@@ -51,7 +57,8 @@ export interface BifrostClient {
    * failed, or the status was not 2xx) leaves its key behind, and the next
    * call with the same text and variables (the retry) sends it again, so a
    * server that records operation ids applies the write once. A GraphQL
-   * answer to the retry forgets the key.
+   * answer to the retry forgets the key, and `forgetWhenAborted` that of a
+   * call its caller aborted.
    */
   mutate<T = unknown>(
     text: string,
@@ -135,7 +142,10 @@ export function useBifrostClient(): BifrostClient {
           return data;
         } catch (error) {
           if (identity !== undefined) {
-            if (isGraphQLAnswer(error)) unanswered.current.delete(identity);
+            const forget =
+              isGraphQLAnswer(error) ||
+              (options.forgetWhenAborted && options.signal?.aborted);
+            if (forget) unanswered.current.delete(identity);
             else unanswered.current.set(identity, key);
           }
           throw error;

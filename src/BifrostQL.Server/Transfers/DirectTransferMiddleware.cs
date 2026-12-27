@@ -278,7 +278,7 @@ namespace BifrostQL.Server.Transfers
             {
                 try
                 {
-                    var (model, connFactory) = await LoadAsync(path);
+                    var (model, connFactory) = await LoadAsync(path, cancellationToken);
                     if (await HostedUpload.FindAsync(model, connFactory, _storage, secret, _time.GetUtcNow(), cancellationToken) is { } upload)
                         return upload;
                 }
@@ -292,9 +292,10 @@ namespace BifrostQL.Server.Transfers
             return failed is null ? null : throw new InvalidOperationException("An endpoint could not be asked for an upload.", failed);
         }
 
-        private async Task<(IDbModel, IDbConnFactory)> LoadAsync(string path)
+        // The load is every caller's: this one stops waiting for it, and it goes on.
+        private async Task<(IDbModel, IDbConnFactory)> LoadAsync(string path, CancellationToken cancellationToken)
         {
-            var inputs = await _endpoints.GetValueAsync(path);
+            var inputs = await _endpoints.GetValueAsync(path).WaitAsync(cancellationToken);
             return (IntentEndpointResolver.GetRequired<IDbModel>(inputs, "model", path),
                 IntentEndpointResolver.GetRequired<IDbConnFactory>(inputs, "connFactory", path));
         }
@@ -314,7 +315,7 @@ namespace BifrostQL.Server.Transfers
                 await RefuseBusyAsync(context);
                 return;
             }
-            var (model, _) = await LoadAsync(endpoint);
+            var (model, _) = await LoadAsync(endpoint, cancellationToken);
             if (DirectUploads.FindColumn(model, file.Table, file.Column) is not var (table, column)
                 || model.HiddenTables.Contains(table)
                 || !_storage.IsFileStorageColumn(table, column, model)

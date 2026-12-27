@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
@@ -58,9 +59,10 @@ namespace BifrostQL.Server.Test
             Directory.Delete(_bucket, recursive: true);
         }
 
-        private DirectTransferMiddleware Middleware(DirectTransferLimits? limits = null) => new(
-            _ => Task.CompletedTask, Endpoints, Routes(), limits ?? DirectTransferLimits.Default,
-            NullLogger<DirectTransferMiddleware>.Instance, _clock);
+        private DirectTransferMiddleware Middleware(
+            DirectTransferLimits? limits = null, PathCache<Inputs>? endpoints = null, ILogger<DirectTransferMiddleware>? logger = null) => new(
+            _ => Task.CompletedTask, endpoints ?? Endpoints, Routes(), limits ?? DirectTransferLimits.Default,
+            logger ?? NullLogger<DirectTransferMiddleware>.Instance, _clock);
 
         private DirectTransferRoutes Routes(IDataProtectionProvider? keys = null) => new(keys ?? _keys, _clock, request: null);
 
@@ -91,15 +93,21 @@ namespace BifrostQL.Server.Test
 
         private async Task<HttpResponse> GetAsync(string address, string? range = null)
         {
+            var context = Get(address);
+            context.Request.Headers.Range = range;
+            await Middleware().InvokeAsync(context);
+            return context.Response;
+        }
+
+        private static DefaultHttpContext Get(string address)
+        {
             var context = new DefaultHttpContext();
             var query = address.IndexOf('?');
             context.Request.Method = "GET";
             context.Request.Path = address[..query];
             context.Request.QueryString = new QueryString(address[query..]);
-            context.Request.Headers.Range = range;
             context.Response.Body = new MemoryStream();
-            await Middleware().InvokeAsync(context);
-            return context.Response;
+            return context;
         }
 
         private DateTimeOffset In5Minutes => _clock.GetUtcNow().AddMinutes(5);
@@ -319,6 +327,39 @@ namespace BifrostQL.Server.Test
             var again = Put(address, new MemoryStream(new byte[Size]));
             await middleware.InvokeAsync(again);
             again.Response.StatusCode.Should().Be(204, "the place is free and the address still good");
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task A_request_waits_for_its_endpoint_no_longer_than_its_deadline_and_the_load_goes_on(bool upload)
+        {
+            var load = new TaskCompletionSource<Inputs>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var endpoints = new PathCache<Inputs>();
+            endpoints.AddLoader("/graphql", () => load.Task);
+            var middleware = Middleware(DirectTransferLimits.Default with { MaxUploads = 1, MaxDownloads = 1 }, endpoints);
+            var address = upload
+                ? await OpenUploadAsync()
+                : Routes().DownloadAddress(await StoreAsync("image/png"), _clock.GetUtcNow().AddHours(1));
+            HttpContext Request() => upload ? Put(address, new MemoryStream(new byte[Size])) : Get(address);
+
+            var late = Request();
+            var running = middleware.InvokeAsync(late);
+            _clock.Advance(DirectTransferLimits.Default.Deadline);
+            await running.WaitAsync(TimeSpan.FromSeconds(30));
+            late.Response.StatusCode.Should().Be(408);
+
+            using var hungUp = new CancellationTokenSource();
+            var gone = Request();
+            gone.RequestAborted = hungUp.Token;
+            running = middleware.InvokeAsync(gone);
+            await hungUp.CancelAsync();
+            await running.WaitAsync(TimeSpan.FromSeconds(30));
+
+            load.SetResult(await Endpoints.GetValueAsync("/graphql"));
+            var served = Request();
+            await middleware.InvokeAsync(served);
+            served.Response.StatusCode.Should().Be(upload ? 204 : 200, "the only place is free and the load was not given up");
         }
 
         [Theory]

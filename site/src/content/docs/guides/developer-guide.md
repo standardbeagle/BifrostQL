@@ -11,7 +11,7 @@ Build with `dotnet build BifrostQL.sln`, test with `scripts/test-epic.sh`, and r
 
 - .NET 11 SDK (pinned in `global.json`) and the .NET 9 and 10 runtimes (the libraries target `net9.0`, `net10.0` and `net11.0`; test projects default to `net10.0`)
 - pnpm 11.1.1 for JavaScript workspaces
-- Docker (for the SQL Server, PostgreSQL, and MySQL test containers in `docker-compose.test.yml`)
+- Docker (for the SQL Server, PostgreSQL, MySQL, and MinIO test containers in `docker-compose.test.yml`)
 - Visual Studio 2022, VS Code, or JetBrains Rider
 
 ### Clone and Build
@@ -104,7 +104,7 @@ The repository defines two test tiers:
 
 With [tman](https://github.com/standardbeagle/tman) and [testwalk](https://github.com/standardbeagle/testwalk) installed, `tman test` runs the epic tier supervised and judges it from its test reports. Add a project path to run one project, or `--tier <name>` for another tier in `testwalk.kdl`. `tman test-release` runs the release tier the same way.
 
-Both scripts start `docker-compose.test.yml` (loopback ports `51433` for SQL Server, `55440` for PostgreSQL, and `53306` for MySQL) and run `scripts/build-ui-spa.sh` before invoking `dotnet test`. Outside CI, `BifrostQL.Integration.Test` reads the local container connection strings from `tests/BifrostQL.Integration.Test/local-databases.runsettings`.
+Both scripts start `docker-compose.test.yml` (loopback ports `51433` for SQL Server, `55440` for PostgreSQL, `53306` for MySQL, and `59000` for MinIO) and run `scripts/build-ui-spa.sh` before invoking `dotnet test`. Outside CI, `BifrostQL.Integration.Test` reads the local container connection strings from `tests/BifrostQL.Integration.Test/local-databases.runsettings`.
 
 ### Test databases
 

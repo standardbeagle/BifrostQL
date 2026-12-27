@@ -15,6 +15,21 @@ public class FileColumnConfigTests
         Assert.Equal("image", config.FileType);
     }
 
+    [Theory]
+    [InlineData("type:document", false)]
+    [InlineData("type:document;upload:direct", true)]
+    [InlineData("type:document;upload:DIRECT", true)]
+    public void FromMetadata_ReadsUploadDirect(string value, bool direct)
+        => Assert.Equal(direct, FileColumnConfig.FromMetadata(value)!.DirectUpload);
+
+    [Fact]
+    public void FromMetadata_WithAnotherUploadValue_IsRefused()
+    {
+        // A typo must not leave the column taking files through the server.
+        var error = Assert.Throws<InvalidOperationException>(() => FileColumnConfig.FromMetadata("type:document;upload:dircet"));
+        Assert.Contains("'upload' must be 'direct'; got 'dircet'.", error.Message);
+    }
+
     [Fact]
     public void FromMetadata_WithMaxSize_ParsesMaxFileSize()
     {

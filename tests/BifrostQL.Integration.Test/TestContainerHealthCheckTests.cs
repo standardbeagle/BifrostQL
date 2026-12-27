@@ -11,7 +11,7 @@ namespace BifrostQL.Integration.Test;
 /// </summary>
 public sealed partial class TestContainerHealthCheckTests
 {
-    private static readonly string[] Services = ["sqlserver", "postgres", "mysql"];
+    private static readonly string[] Services = ["sqlserver", "postgres", "mysql", "minio"];
 
     [Fact]
     public void Every_test_database_is_probed_every_30_seconds_once_healthy_and_every_second_while_starting()

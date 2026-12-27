@@ -219,6 +219,7 @@ namespace BifrostQL.Core.Resolvers
             {
                 query.FieldFor("_fileDownload").Resolver = this;
                 mut.FieldFor("_fileUpload").Resolver = this;
+                mut.FieldFor("_fileUploadTarget").Resolver = this;
                 mut.FieldFor("_fileDelete").Resolver = this;
             }
 
@@ -421,6 +422,7 @@ namespace BifrostQL.Core.Resolvers
             {
                 map[(queryType, "_fileDownload")] = new FileDownloadResolver(fileStorageService);
                 map[(mutationType, "_fileUpload")] = new FileUploadResolver(fileStorageService);
+                map[(mutationType, "_fileUploadTarget")] = new FileUploadTargetResolver(fileStorageService);
                 map[(mutationType, "_fileDelete")] = new FileDeleteResolver(fileStorageService);
             }
 

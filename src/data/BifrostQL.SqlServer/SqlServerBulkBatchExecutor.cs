@@ -126,7 +126,7 @@ public sealed class SqlServerBulkBatchExecutor : IBulkBatchExecutor
         try
         {
             // The total comes last, after whatever result sets the table's triggers return.
-            return CountedWrite.ToCount((await CountedWrite.ReadLastRowAsync(dml, columns: 1, ct))[0]);
+            return CountedWrite.ToCount((await CountedWrite.ReadLastRowAsync(dml, ct, CountedWrite.CountColumn))[0]);
         }
         catch (SqlException ex) when (ex.Number == int.Parse(SqlServerBulkBatchSql.ConflictErrorNumber)
                                      && ex.Errors[0].Message == SqlServerBulkBatchSql.ConflictErrorMessage)

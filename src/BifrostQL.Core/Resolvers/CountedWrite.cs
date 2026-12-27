@@ -25,35 +25,36 @@ namespace BifrostQL.Core.Resolvers
                 return await command.ExecuteNonQueryAsync(cancellationToken);
 
             // On its own line, so a statement that ends in a comment does not swallow it.
-            command.CommandText = $"{command.CommandText.TrimEnd(';', ' ', '\r', '\n')}\n;SELECT {rowCount};";
-            var last = await ReadLastRowAsync(command, columns: 1, cancellationToken);
-            return ToCount(last[0]);
+            command.CommandText = $"{command.CommandText.TrimEnd(';', ' ', '\r', '\n')}\n;SELECT {rowCount} {CountColumn};";
+            return ToCount((await ReadLastRowAsync(command, cancellationToken, CountColumn))[0]);
         }
 
+        /// <summary>Names the count, so that its result set is told from one a trigger returns.</summary>
+        internal const string CountColumn = "bifrost_row_count";
+
         /// <summary>
-        /// The first <paramref name="columns"/> values of the last row the command returns: that of
-        /// the SELECT that ends it, since a trigger's result sets come before it. Everything is read,
-        /// because the driver raises an error of the statement or its triggers only on reaching it.
+        /// The row of the SELECT that ends the command, told by its <paramref name="columns"/>. A
+        /// trigger's result sets come before it. Their values stay unread, since the driver throws on
+        /// one that no CLR type holds, but they are passed through: the driver raises an error of the
+        /// statement or its triggers only on reaching it.
         /// </summary>
-        internal static async Task<object[]> ReadLastRowAsync(DbCommand command, int columns, CancellationToken cancellationToken)
+        internal static async Task<object[]> ReadLastRowAsync(DbCommand command, CancellationToken cancellationToken, params string[] columns)
         {
             object[]? last = null;
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             do
             {
-                last = null;
+                if (!Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).SequenceEqual(columns))
+                    continue;
                 while (await reader.ReadAsync(cancellationToken))
                 {
-                    // A trigger's result set can be narrower; it is never the last one.
-                    last = new object[Math.Min(columns, reader.FieldCount)];
+                    last = new object[columns.Length];
                     for (var i = 0; i < last.Length; i++)
                         last[i] = reader.GetValue(i);
                 }
             } while (await reader.NextResultAsync(cancellationToken));
 
-            return last is not null && last.Length == columns
-                ? last
-                : throw new InvalidOperationException("The database did not report how many rows the write changed.");
+            return last ?? throw new InvalidOperationException("The database did not report how many rows the write changed.");
         }
 
         internal static int ToCount(object value) => Convert.ToInt32(value, CultureInfo.InvariantCulture);

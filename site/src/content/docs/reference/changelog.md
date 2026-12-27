@@ -41,7 +41,9 @@ their fixes are in the full changelog.
   so can a trigger, on every database. `<table>_batch`, `sync` and `save` do not count such a row and raise no event for it, like
   a single insert. A `sync` or `save` that puts other rows under a row that was dropped, or that came back without a key, now
   fails and saves nothing. On SQL Server, a batch with inserts into a table with an `IGNORE_DUP_KEY` index is written row by row, which is slower. On
-  PostgreSQL and MySQL a batch large enough for `bulk-batch-threshold` still raises events for a row a trigger dropped, as before. (#206)
+  PostgreSQL and MySQL a batch large enough for `bulk-batch-threshold` still raises events for a row a trigger dropped, as before.
+  Also as before, inserts that share one statement on PostgreSQL are refused whole when a trigger drops one of them: the
+  `<table>_batch`, `sync` or `save` fails and saves nothing. (#206)
 - **Changed: on SQLite, the local sign-in store no longer counts rows that your own triggers write** when it decides whether a change was
   made. (#206)
 - **Files can go straight between the browser and the store.** Set `upload:direct` in a column's `file` value and name a

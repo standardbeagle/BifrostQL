@@ -42,6 +42,8 @@ do not change it; behind an `INSTEAD OF` trigger it stays the matched rows, what
 A row the database drops without an error (a unique index with `IGNORE_DUP_KEY`, a trigger) is not counted and raises
 no event, except that a [set-based batch](/BifrostQL/reference/bulk-batch-performance/) on PostgreSQL or MySQL still
 raises one for a row a trigger dropped. A `save` or `sync` that puts other rows under such a row fails and saves nothing.
+On PostgreSQL, inserts of a `<table>_batch`, `save` or `sync` that share one statement are refused whole when a trigger
+drops one of them: the mutation fails and saves nothing.
 
 ## Insert
 

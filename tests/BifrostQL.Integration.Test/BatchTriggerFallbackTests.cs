@@ -78,7 +78,7 @@ public sealed class BatchTriggerFallbackTests
     }
 
     [SkippableFact]
-    public async Task A_row_a_trigger_drops_is_not_counted_and_no_child_is_saved_under_it()
+    public async Task Postgres_a_shared_insert_a_trigger_drops_a_row_of_is_refused_whole()
     {
         Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await PostgresGraphQlHost.StartAsync("dropped rows",
@@ -95,8 +95,8 @@ public sealed class BatchTriggerFallbackTests
             new[] { "public.owners { bulk-batch-threshold: 0 }" });
 
         var batch = await host.PostAsync("""mutation { owners_batch(actions: [{ insert: { name: "drop" } }, { insert: { name: "keep" } }]) }""");
-        PostgresGraphQlHost.AssertNoErrors(batch);
-        batch.RootElement.GetProperty("data").GetProperty("owners_batch").GetInt32().Should().Be(1);
+        PostgresGraphQlHost.FirstError(batch).GetProperty("message").GetString().Should().Contain("a trigger dropped one");
+        (await host.CountAsync("SELECT count(*) FROM owners")).Should().Be(0);
 
         PostgresGraphQlHost.FirstError(await host.PostAsync("""mutation { owners(sync: { name: "drop", pets: [{ name: "p" }] }) }"""));
         (await host.CountAsync("SELECT count(*) FROM pets")).Should().Be(0);

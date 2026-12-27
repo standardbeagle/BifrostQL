@@ -96,12 +96,7 @@ describe('uploadFile', () => {
   });
 
   it("sends a server path to the endpoint's origin, not the page's", async () => {
-    const upload = uploadFile(
-      clientFor('/_upload/abc'),
-      'docs',
-      'file',
-      file,
-    );
+    const upload = uploadFile(clientFor('/_upload/abc'), 'docs', 'file', file);
     await whenSent;
     FakeRequest.last.answer(204);
     await upload;

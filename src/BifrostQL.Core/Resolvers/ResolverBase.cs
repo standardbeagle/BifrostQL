@@ -99,8 +99,9 @@ public abstract class DatabaseResolverBase : ResolverBase
     }
 
     /// <summary>
-    /// Executes a non-query command and returns the number of affected rows: on SQL Server those of
-    /// its last statement (<see cref="QueryModel.ISqlDialect.StatementRowCountExpression"/>).
+    /// Executes a non-query command, of one statement or several, and returns the row count the
+    /// driver reports. On SQL Server that is -1 under <c>SET NOCOUNT ON</c> and includes the rows a
+    /// trigger writes, so do not let it decide whether a row was changed.
     /// </summary>
     protected static async ValueTask<int> ExecuteNonQueryAsync(
         IDbConnFactory connFactory,
@@ -115,7 +116,7 @@ public abstract class DatabaseResolverBase : ResolverBase
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = sql;
             AddParameters(cmd, parameters);
-            return await cmd.ExecuteCountedWriteAsync(connFactory.Dialect, cancellationToken);
+            return await cmd.ExecuteNonQueryAsync(cancellationToken);
         }
         catch (OperationCanceledException)
         {

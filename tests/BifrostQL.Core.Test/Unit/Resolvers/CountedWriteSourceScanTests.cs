@@ -21,6 +21,7 @@ public sealed class CountedWriteSourceScanTests
         "BifrostQL.Core/Resolvers/CountedWrite.cs", // the seam: every dialect but SQL Server
         "BifrostQL.Core/Resolvers/MutationCommandExecutor.cs", // an insert's own reader, on those dialects
         "BifrostQL.Core/Resolvers/RawSqlExecutor.cs", // reports a person's own SQL as the driver does
+        "BifrostQL.Core/Resolvers/ResolverBase.cs", // a host's own SQL, any number of statements
         "BifrostQL.Core/Resolvers/BulkBatch/StagedBulkBatchExecutorBase.cs", // PostgreSQL, MySQL and SQLite only
         "BifrostQL.Server/Hooks/HookDatabase.cs", // PostgreSQL only
     };

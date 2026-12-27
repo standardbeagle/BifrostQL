@@ -9,8 +9,9 @@
 		<Nullable>enable</Nullable>
 		<RootNamespace>BifrostQL.Server</RootNamespace>
 		<PackageId>BifrostQL.Oidc</PackageId>
-		<PackageVersion>0.4.11</PackageVersion>
-		<Version>0.4.11</Version>
+		<!-- It uses internals of BifrostQL.Server: see Directory.Build.targets. -->
+		<PackageVersion>0.5.0</PackageVersion>
+		<Version>0.5.0</Version>
 		<Authors>Andy Brummer</Authors>
 		<Company>Standard Beagle Studio</Company>
 		<Description>OpenID Connect login and JWT bearer tokens for a BifrostQL server.</Description>

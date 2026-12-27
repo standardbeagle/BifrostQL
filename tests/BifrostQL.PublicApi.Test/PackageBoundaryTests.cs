@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Xunit;
 
 namespace BifrostQL.PublicApi.Test;
@@ -35,6 +36,27 @@ public sealed class PackageBoundaryTests
     {
         Assert.Contains(References(package), name => name.StartsWith(client, StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void TheRelease_PublishesEveryPackage()
+    {
+        var root = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(ThisFile())!, "..", ".."));
+        var packages = Directory
+            .EnumerateFiles(Path.Combine(root, "src"), "*.csproj", SearchOption.AllDirectories)
+            .Where(project => File.ReadAllText(project) is var text
+                && (text.Contains("<PackageId>", StringComparison.Ordinal) || text.Contains("<IsPackable>true<", StringComparison.Ordinal)))
+            .Select(project => Path.GetRelativePath(root, Path.GetDirectoryName(project)!).Replace('\\', '/'));
+
+        var published = File.ReadLines(Path.Combine(root, ".github", "workflows", "dotnet.yml"))
+            .SkipWhile(line => line.Trim() != "PACKAGES: >-")
+            .Skip(1)
+            .Select(line => line.Trim())
+            .TakeWhile(line => line.StartsWith("src/", StringComparison.Ordinal));
+
+        Assert.Equal(packages.Order(StringComparer.Ordinal), published.Order(StringComparer.Ordinal));
+    }
+
+    private static string ThisFile([CallerFilePath] string path = "") => path;
 
     private static string[] References(string package) =>
         [.. Assembly.Load(package).GetReferencedAssemblies().Select(reference => reference.Name!)];

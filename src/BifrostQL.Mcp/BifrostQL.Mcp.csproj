@@ -8,8 +8,9 @@
 		<ImplicitUsings>enable</ImplicitUsings>
 		<Nullable>enable</Nullable>
 		<PackageId>BifrostQL.Mcp</PackageId>
-		<PackageVersion>0.4.11</PackageVersion>
-		<Version>0.4.11</Version>
+		<!-- It uses internals of BifrostQL.Server: see Directory.Build.targets. -->
+		<PackageVersion>0.5.0</PackageVersion>
+		<Version>0.5.0</Version>
 		<Authors>Andy Brummer</Authors>
 		<Company>Standard Beagle Studio</Company>
 		<Description>Model Context Protocol (MCP) server adapter for BifrostQL: exposes database schema tools and resources to AI agents.</Description>
@@ -19,7 +20,16 @@
 		<PackageTags>GraphQL MCP ModelContextProtocol AI agents</PackageTags>
 		<PackageLicenseExpression>MIT</PackageLicenseExpression>
 		<Copyright>Copyright © Standard Beagle Studio LLC.</Copyright>
+		<IsPackable>true</IsPackable>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<IncludeSymbols>True</IncludeSymbols>
+		<SymbolPackageFormat>snupkg</SymbolPackageFormat>
+		<DebugType>embedded</DebugType>
 	</PropertyGroup>
+
+	<ItemGroup>
+		<None Include="README.md" Pack="true" PackagePath="/" />
+	</ItemGroup>
 
 	<ItemGroup>
 		<PackageReference Include="ModelContextProtocol" Version="2.4.1" />

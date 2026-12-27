@@ -18,8 +18,13 @@
     <RepositoryType>git</RepositoryType>
     <PackageTags>GraphQL SQLServer CLI tool</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
     <Copyright>Copyright (c) Standard Beagle Studio LLC.</Copyright>
   </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="BifrostQL.Tool.Test" />

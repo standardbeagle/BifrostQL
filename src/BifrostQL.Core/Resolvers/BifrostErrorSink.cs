@@ -94,7 +94,7 @@ namespace BifrostQL.Core.Resolvers
         {
             Logger?.LogDebug(
                 "Client-visible lookup miss at {Site}; sanitized off the wire. Detail: {Detail}",
-                site, detail);
+                site, OneLine(detail));
             return new BifrostExecutionError(wireMessage);
         }
 
@@ -123,9 +123,18 @@ namespace BifrostQL.Core.Resolvers
         {
             Logger?.LogDebug(
                 "Client-visible error at {Site}; sanitized off the wire. Detail: {Detail}",
-                site, detail);
+                site, OneLine(detail));
             return new BifrostExecutionError(wireMessage) { ErrorCode = errorCode };
         }
+
+        // A detail quotes names the client chose; a line break in one would forge a log line. The
+        // server's LogText does the same for its own sites, out of this assembly's reach.
+        private static string OneLine(string detail)
+            => detail.Any(NeedsEscape)
+                ? string.Concat(detail.Select(c => NeedsEscape(c) ? $"\\u{(int)c:x4}" : c.ToString()))
+                : detail;
+
+        private static bool NeedsEscape(char c) => char.IsControl(c) || c is '\u2028' or '\u2029';
 
         /// <summary>
         /// Same log/sanitize pair for a fault the SERVER caused (its database unreachable, a

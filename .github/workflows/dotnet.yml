@@ -81,6 +81,19 @@ jobs:
           done
           docker logs bifrost-pg
           exit 1
+      - name: Start MinIO (loopback only)
+        # The S3-compatible store of the direct-transfer tests; the same image as docker-compose.test.yml.
+        run: |
+          docker run -d --name bifrost-minio -p 127.0.0.1:9000:9000 \
+            -e MINIO_ROOT_USER=bifrost_ci -e MINIO_ROOT_PASSWORD=bifrost_ci_test \
+            --entrypoint minio bitnamilegacy/minio:2025.7.23-debian-12-r5@sha256:6dabb4a2088c9a79908de3bc05f4586c23ad2182c8908e7e3acbf61c1467fb20 \
+            server /bitnami/minio/data
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:9000/minio/health/ready && exit 0
+            sleep 1
+          done
+          docker logs bifrost-minio
+          exit 1
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         with:
@@ -181,6 +194,7 @@ jobs:
           BIFROST_TEST_SQLSERVER: "Server=localhost,1433;Database=master;User Id=sa;Password=Bifrost!CI!Test1234;TrustServerCertificate=True;Encrypt=False"
           BIFROST_TEST_POSTGRES: "Host=localhost;Port=5432;Database=bifrost_ci;Username=postgres;Password=bifrost_ci_test"
           BIFROST_TEST_MYSQL: "Server=localhost;Port=3306;Database=bifrost_ci;User Id=root;Password=bifrost_ci_test;AllowPublicKeyRetrieval=True;SslMode=Preferred;AllowLoadLocalInfile=true"
+          BIFROST_TEST_MINIO: "http://127.0.0.1:9000"
         run: dotnet test tests/BifrostQL.Integration.Test/BifrostQL.Integration.Test.csproj --no-build --verbosity normal --configuration Release
       - name: Test Dba (Performance pane, all engines)
         # Includes the Postgres top-queries facts, which need the preloaded
@@ -250,6 +264,19 @@ jobs:
           done
           docker logs bifrost-pg
           exit 1
+      - name: Start MinIO (loopback only)
+        # The S3-compatible store of the direct-transfer tests; the same image as docker-compose.test.yml.
+        run: |
+          docker run -d --name bifrost-minio -p 127.0.0.1:9000:9000 \
+            -e MINIO_ROOT_USER=bifrost_ci -e MINIO_ROOT_PASSWORD=bifrost_ci_test \
+            --entrypoint minio bitnamilegacy/minio:2025.7.23-debian-12-r5@sha256:6dabb4a2088c9a79908de3bc05f4586c23ad2182c8908e7e3acbf61c1467fb20 \
+            server /bitnami/minio/data
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:9000/minio/health/ready && exit 0
+            sleep 1
+          done
+          docker logs bifrost-minio
+          exit 1
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         with:
@@ -302,6 +329,7 @@ jobs:
           BIFROST_TEST_SQLSERVER: "Server=localhost,1433;Database=master;User Id=sa;Password=Bifrost!CI!Test1234;TrustServerCertificate=True;Encrypt=False"
           BIFROST_TEST_POSTGRES: "Host=localhost;Port=5432;Database=bifrost_ci;Username=postgres;Password=bifrost_ci_test"
           BIFROST_TEST_MYSQL: "Server=localhost;Port=3306;Database=bifrost_ci;User Id=root;Password=bifrost_ci_test;AllowPublicKeyRetrieval=True;SslMode=Preferred;AllowLoadLocalInfile=true"
+          BIFROST_TEST_MINIO: "http://127.0.0.1:9000"
         run: dotnet test BifrostQL.sln --no-build --verbosity normal --configuration Release -p:ReleaseTests=true
 
   pack-publish:

@@ -4,6 +4,7 @@ using BifrostQL.Core.Modules;
 using BifrostQL.Core.Modules.Crypto;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Storage;
+using BifrostQL.Core.Storage.DirectTransfer;
 using BifrostQL.Model;
 using BifrostQL.Sqlite;
 using FluentAssertions;
@@ -70,7 +71,10 @@ public sealed class FileDownloadColumnMaskTests : IAsyncLifetime
             Directory.Delete(_bucketDir, recursive: true);
     }
 
-    private async Task<object?> DownloadAsync(string rule, string recordId, params string[] roles)
+    private Task<object?> DownloadAsync(string rule, string recordId, params string[] roles)
+        => DownloadAsync(rule, recordId, disposition: null, roles);
+
+    private async Task<object?> DownloadAsync(string rule, string recordId, string? disposition, string[] roles)
     {
         var connFactory = new SqliteDbConnFactory(_connectionString);
         var model = await new DbModelLoader(connFactory, new MetadataLoader(rule.Split('\n'))).LoadAsync();
@@ -83,12 +87,14 @@ public sealed class FileDownloadColumnMaskTests : IAsyncLifetime
                 Transformers = new IFilterTransformer[] { new PolicyFilterTransformer() },
             })
             .AddSingleton(_keys)
+            .AddSingleton<IDirectTransferRoutes>(new Routes())
             .BuildServiceProvider();
         var context = new FileResolverTestContext(connFactory, model, new Dictionary<string, object?>
         {
             ["table"] = "documents",
             ["column"] = "file_data",
             ["recordId"] = recordId,
+            ["disposition"] = disposition,
         }, services);
         context.UserContext["user_id"] = "u1";
         context.UserContext["roles"] = roles;
@@ -106,7 +112,10 @@ public sealed class FileDownloadColumnMaskTests : IAsyncLifetime
     [InlineData(DenyModeNull, CorruptRow)]
     [InlineData(DenyModeNull, AbsentRow)]
     public async Task A_masked_file_column_answers_null_whatever_the_row_holds(string rule, string recordId)
-        => (await DownloadAsync(rule, recordId, "contractor")).Should().BeNull();
+    {
+        foreach (var disposition in new[] { null, "INLINE", "ATTACHMENT" })
+            (await DownloadAsync(rule, recordId, disposition, new[] { "contractor" })).Should().BeNull();
+    }
 
     [Theory]
     [InlineData(ReadRequires, Grant)]
@@ -117,6 +126,19 @@ public sealed class FileDownloadColumnMaskTests : IAsyncLifetime
 
         file.FileKey.Should().Be("doc.txt");
         file.AccessUrl.Should().NotBeNullOrEmpty();
+    }
+
+    [Theory]
+    [InlineData(ReadRequires, Grant)]
+    [InlineData(DenyModeNull, "staff")]
+    public async Task A_caller_who_may_read_the_column_gets_an_address_to_open(string rule, string role)
+        => (await DownloadAsync(rule, StoredRow, "ATTACHMENT", new[] { role })).Should().BeOfType<FileDownloadResult>()
+            .Which.AccessUrl.Should().Be("/open/doc.txt");
+
+    private sealed class Routes : IDirectTransferRoutes
+    {
+        public string UploadAddress(string secret) => throw new NotSupportedException();
+        public string DownloadAddress(SharedFile file, DateTimeOffset expiresAt) => "/open/" + file.FileKey;
     }
 
     [Fact]

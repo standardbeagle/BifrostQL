@@ -151,7 +151,8 @@ public sealed class RecordingIntegrationTests
     /// <summary>
     /// A server event carries the time its statement finished, not the time the recorder read it:
     /// on a slow server a read lags by seconds, and the api event that sent the statement then
-    /// never pairs. A 5 s sample interval makes the lag certain: marker B runs right after a read.
+    /// never pairs. Marker 2 runs right after a read, so the next read comes about one sample interval
+    /// (2.5 s) later: well past the 1 s the check allows.
     /// </summary>
     [Theory]
     [InlineData(BifrostDbProvider.SqlServer)]
@@ -163,7 +164,7 @@ public sealed class RecordingIntegrationTests
         await using var db = await DbaTestDb.CreateAsync(engine, "dba-rec-time");
         await using var registry = new DbaRecorderRegistry();
         var session = await SessionAsync(db, registry, TestHostTag());
-        var started = await registry.StartAsync(session, Start(sampleMs: 5000), CancellationToken.None);
+        var started = await registry.StartAsync(session, Start(sampleMs: 2500), CancellationToken.None);
         started.ServerCapture.Status.Should().NotBe(DbaStatus.Unavailable, started.ServerCapture.Unavailable?.Sentence);
 
         var tag = "dba-time-" + Guid.NewGuid().ToString("N")[..12];

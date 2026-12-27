@@ -76,6 +76,77 @@ namespace BifrostQL.Core.Model
             public const string PointerInputCaller = "caller";
 
             /// <summary>
+            /// Model-level qualified name of the table that records direct uploads
+            /// (e.g. <c>public.file_uploads</c>). Required once any column's <c>file</c> value sets
+            /// <c>upload:direct</c>; without it model load is refused. The table must exist, be
+            /// declared <c>visibility: hidden</c>, have <c>token_hash</c> as its primary key and carry
+            /// the columns <c>token_hash</c>, <c>tenant</c>, <c>caller</c>, <c>table_name</c>,
+            /// <c>column_name</c>, <c>file_key</c>, <c>size</c>, <c>content_type</c>,
+            /// <c>original_name</c>, <c>created_at</c>, <c>expires_at</c> and <c>used_at</c>.
+            /// <para>
+            /// The column list is <see cref="UploadColumns"/>. The store is hidden because its rows
+            /// name every tenant's pending files.
+            /// </para>
+            /// </summary>
+            public const string UploadStore = "file-upload-store";
+
+            /// <summary>The one value the <c>upload</c> setting of <see cref="File"/> takes: the column's bytes go straight to its store.</summary>
+            public const string UploadDirect = "direct";
+
+            /// <summary>
+            /// The upload store's column contract, checked at model load. One row is one upload
+            /// token: made by <c>_fileUploadTarget</c>, claimed once by the write that uses it, and
+            /// deleted with whatever it left in storage once it has expired.
+            /// </summary>
+            public static class UploadColumn
+            {
+                /// <summary>Lowercase hex SHA-256 that identifies the token; the primary key. The token itself is never stored.</summary>
+                public const string TokenHash = "token_hash";
+                /// <summary>The caller's tenant, empty when the deployment has none.</summary>
+                public const string Tenant = "tenant";
+                /// <summary>The caller's user id. Never empty.</summary>
+                public const string Caller = "caller";
+                /// <summary>The table the file is for, qualified (<c>schema.name</c>).</summary>
+                public const string Table = "table_name";
+                /// <summary>The file column the file is for.</summary>
+                public const string Column = "column_name";
+                /// <summary>
+                /// The storage key the bytes were sent to; once the token is used, the key of the
+                /// object the written row names.
+                /// </summary>
+                public const string FileKey = "file_key";
+                /// <summary>The declared size in bytes.</summary>
+                public const string Size = "size";
+                /// <summary>The declared content type.</summary>
+                public const string ContentType = "content_type";
+                /// <summary>The file's name as the caller gave it; null when it gave none.</summary>
+                public const string OriginalName = "original_name";
+                /// <summary>When the token was made (UTC).</summary>
+                public const string CreatedAt = "created_at";
+                /// <summary>When the token stops working (UTC).</summary>
+                public const string ExpiresAt = "expires_at";
+                /// <summary>When the token was used (UTC); null while it is unused.</summary>
+                public const string UsedAt = "used_at";
+            }
+
+            /// <summary>Every column of the upload store, in <see cref="UploadColumn"/> order.</summary>
+            public static readonly IReadOnlyList<string> UploadColumns = new[]
+            {
+                UploadColumn.TokenHash,
+                UploadColumn.Tenant,
+                UploadColumn.Caller,
+                UploadColumn.Table,
+                UploadColumn.Column,
+                UploadColumn.FileKey,
+                UploadColumn.Size,
+                UploadColumn.ContentType,
+                UploadColumn.OriginalName,
+                UploadColumn.CreatedAt,
+                UploadColumn.ExpiresAt,
+                UploadColumn.UsedAt,
+            };
+
+            /// <summary>
             /// Table-level virtual folder columns for CMS/DAM-style file listings.
             /// Format: <c>field:JSON:local:folder=assets/{Id},depends=Id</c>.
             /// </summary>

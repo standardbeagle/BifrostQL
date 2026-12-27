@@ -133,4 +133,16 @@ public class FileAccessUrlTests
 
         Assert.Equal(10, provider.LastExpirationMinutes);
     }
+
+    [Fact]
+    public async Task GetFileUrlAsync_NeverOutlivesSevenDays_WhateverTheBucketAllows()
+    {
+        var (service, table, column, model, provider) = Build("maxurlexpiry:100000");
+        var metadata = await service.UploadFileAsync(
+            table, column, model, "1", new byte[] { 1 }, "a.txt", "text/plain");
+
+        await service.GetFileUrlAsync(table, column, model, metadata, 100000);
+
+        Assert.Equal(7 * 24 * 60, provider.LastExpirationMinutes);
+    }
 }

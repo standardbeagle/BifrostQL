@@ -28,7 +28,7 @@ connection string it only checks that each rule parses.
 `column` keys in a `schema.table.column` rule.
 
 <!-- generated:begin key-count -->
-Model load accepts **199** built-in keys: 56 at model scope, 117 at table scope and 48 at column scope (a key can be valid at more than one scope).
+Model load accepts **200** built-in keys: 57 at model scope, 117 at table scope and 48 at column scope (a key can be valid at more than one scope).
 <!-- generated:end key-count -->
 
 ## Keys by feature
@@ -190,6 +190,7 @@ Model load accepts **199** built-in keys: 56 at model scope, 117 at table scope 
 | `file-name-column` | column | Accepted by model load but has no effect: nothing in BifrostQL reads it. |
 | `file-pointer-input` | column | Column-level: `caller` lets a write set the file column to any file reference, for a host that imports or copies rows through the API. Unset, a write may only clear the column or send back the reference the row already holds. |
 | `file-storage` | column | Accepted by model load but has no effect: nothing in BifrostQL reads it. Mark a file column with `file`. |
+| `file-upload-store` | model | Model-level qualified name of the table that records direct uploads (e.g. `public.file_uploads`). Required once any column's `file` value sets `upload:direct`; without it model load is refused. The table must exist, be declared `visibility: hidden`, have `token_hash` as its primary key and carry the columns `token_hash`, `tenant`, `caller`, `table_name`, `column_name`, `file_key`, `size`, `content_type`, `original_name`, `created_at`, `expires_at` and `used_at`. |
 | `max-size` | column | Accepted by model load but has no effect: nothing in BifrostQL reads it. Set the size limit as `maxSize` inside the `file` value. |
 
 ### Filtered update

@@ -96,14 +96,33 @@ namespace BifrostQL.Core.Storage
                 ? "" 
                 : Path.GetExtension(originalFileName);
             
-            var safeTable = SanitizeForPath(tableName);
+            var safeTable = TableSegment(tableName);
             var safeColumn = SanitizeForPath(columnName);
             var safeRecordId = SanitizeForPath(recordId);
             
             return $"{safeTable}/{safeColumn}/{safeRecordId}_{timestamp}_{random}{extension}";
         }
 
-        private static string SanitizeForPath(string input)
+        /// <summary>
+        /// The first segment of every key a stored row may name: the table's name, unless that is
+        /// <see cref="StagingSegment"/> itself, so a bucket rule or a sweep over the staging folder
+        /// can never meet a row's file. A trailing dot or space is ignored in the comparison because
+        /// Windows drops it from a folder's name.
+        /// </summary>
+        internal static string TableSegment(string tableName)
+        {
+            var segment = SanitizeForPath(tableName);
+            return segment.TrimEnd(' ', '.').Equals(StagingSegment, StringComparison.OrdinalIgnoreCase) ? "_" + segment : segment;
+        }
+
+        /// <summary>
+        /// The folder uploads wait in until a write uses them. The guide has a bucket expire everything
+        /// under it, so it is a name no table, folder or other application has by accident. It holds no
+        /// LIKE wildcard: the upload store counts by it.
+        /// </summary>
+        internal const string StagingSegment = ".bifrost-staging";
+
+        internal static string SanitizeForPath(string input)
         {
             if (string.IsNullOrEmpty(input))
                 return "_";

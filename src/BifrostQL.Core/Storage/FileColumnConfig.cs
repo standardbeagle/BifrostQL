@@ -44,6 +44,12 @@ namespace BifrostQL.Core.Storage
         public string? CustomPath { get; set; }
 
         /// <summary>
+        /// Whether the column's bytes go straight between the client and its store
+        /// (<c>upload:direct</c>): a write names an upload token, never the bytes.
+        /// </summary>
+        public bool DirectUpload { get; set; }
+
+        /// <summary>
         /// Parses file column configuration from metadata value
         /// </summary>
         public static FileColumnConfig? FromMetadata(string? metadataValue)
@@ -99,6 +105,12 @@ namespace BifrostQL.Core.Storage
                     case "path":
                     case "custompath":
                         config.CustomPath = value;
+                        break;
+                    case "upload":
+                        if (!string.Equals(value, Model.MetadataKeys.FileStorage.UploadDirect, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidOperationException(
+                                $"'upload' must be '{Model.MetadataKeys.FileStorage.UploadDirect}'; got '{value}'.");
+                        config.DirectUpload = true;
                         break;
                     default:
                         // Same fail-open hazard as the storage parser: a misspelled

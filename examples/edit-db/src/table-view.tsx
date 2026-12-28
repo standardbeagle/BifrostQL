@@ -6,7 +6,7 @@ import { useDeltaMutation } from './hooks/useDeltaMutation';
 import { useTableMutation } from './hooks/useTableMutation';
 import { useToast } from './hooks/useToast';
 import { useRowCopyText } from './hooks/useRowCopyText';
-import { tableSegmentOf, useNavigate, useNavigationBlocker, useSearchParams } from './hooks/usePath';
+import { tableSegmentOf, useNavigate, useNavigationBlocker, useSearchParams } from './lib/router';
 import { useGoToRecordShortcut } from './hooks/useGoToRecordShortcut';
 import { GoToRecordDialog } from './components/go-to-record-dialog';
 import { useReportUnsavedEdits } from './hooks/useUnsavedEdits';

@@ -69,6 +69,9 @@ importers:
       '@bifrostql/react':
         specifier: workspace:*
         version: link:../../packages/@bifrostql/react
+      '@standardbeagle/virtual-router':
+        specifier: ^1.5.0
+        version: 1.5.0(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       '@tanstack/react-form':
         specifier: ^1.33.6
         version: 1.33.6(@types/react@18.3.33)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
@@ -179,8 +182,8 @@ importers:
         specifier: workspace:*
         version: link:../edit-db
       '@standardbeagle/virtual-router':
-        specifier: ^1.2.0
-        version: 1.2.0(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+        specifier: ^1.5.0
+        version: 1.5.0(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       react:
         specifier: ^18.3.1
         version: 18.3.1
@@ -2817,6 +2820,22 @@ packages:
       next: '>=13'
       react: ^18.2.0
       react-dom: ^18.2.0
+      react-router-dom: '>=6'
+    peerDependenciesMeta:
+      '@tanstack/react-router':
+        optional: true
+      next:
+        optional: true
+      react-router-dom:
+        optional: true
+
+  '@standardbeagle/virtual-router@1.5.0':
+    resolution: {integrity: sha512-QMosUIcdwkNUTQXapiiZ8Q29Qpx3lcF7uer3WRLjXmU0HGmGNv9pDdsCjPr6ytMlZs7xG0FBdLy85MCnX6hs3Q==}
+    peerDependencies:
+      '@tanstack/react-router': '>=1'
+      next: '>=13'
+      react: ^18.2.0 || ^19.0.0
+      react-dom: ^18.2.0 || ^19.0.0
       react-router-dom: '>=6'
     peerDependenciesMeta:
       '@tanstack/react-router':
@@ -7375,6 +7394,12 @@ snapshots:
   '@standard-schema/utils@0.3.0': {}
 
   '@standardbeagle/virtual-router@1.2.0(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
+    dependencies:
+      react: 18.3.1
+      react-dom: 18.3.1(react@18.3.1)
+      redux-actions: 3.0.3
+
+  '@standardbeagle/virtual-router@1.5.0(react-dom@18.3.1(react@18.3.1))(react@18.3.1)':
     dependencies:
       react: 18.3.1
       react-dom: 18.3.1(react@18.3.1)

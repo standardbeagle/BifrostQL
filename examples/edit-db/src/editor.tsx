@@ -1,7 +1,8 @@
 import { useMemo } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MainFrame } from './main-frame';
-import { PathProvider } from './hooks/usePath';
+import { PathProvider } from './lib/router';
+import { NavigationGuard } from './components/navigation-guard';
 import { SchemaProvider } from './hooks/useSchema';
 import { type GraphQLFetcher, EditorDataProvider } from './common/fetcher';
 import { EditorConfigProvider, type DefaultSort, type SaveFileRequest } from './hooks/useEditorConfig';
@@ -18,11 +19,15 @@ import './globals.css';
 interface EditorProps {
     /** GraphQL endpoint URL. Either uri or fetcher is required. */
     uri?: string;
-    /** Initial internal editor route, read once on mount ('/' or '/<table>'). Not the host's mount prefix. Defaults to '/' */
+    /**
+     * Initial internal editor route, read once on mount ('/' or '/<table>'). Not the host's mount prefix.
+     * Defaults to '/'. Inside a host's @standardbeagle/virtual-router PathProvider the editor joins the
+     * host's router, and uiPath applies only when the host is at the editor's root.
+     */
     uiPath?: string;
     /** Custom GraphQL fetcher implementation for advanced use cases */
     fetcher?: GraphQLFetcher;
-    /** Callback invoked when navigation occurs */
+    /** Called with the editor's location (path, query and hash) whenever it changes */
     onLocate?: (location: string) => void;
     /**
      * Show per-table statistics (row-count bars, column/FK counts) in the table
@@ -161,10 +166,14 @@ export function Editor({
                 <EditorConfigProvider config={config}>
                     <ToastProvider>
                         <UnsavedEditsProvider onChange={onUnsavedChange}>
-                            <PathProvider path={uiPath || "/"}>
+                            {/* Inside a host's PathProvider the editor joins the host's router (one history, and
+                                the host's navigations ask before staged edits are lost); on its own it keeps its
+                                own, starting at uiPath. */}
+                            <PathProvider path={uiPath || "/"} join>
                                 <SchemaProvider>
                                     <MainFrame onLocate={onLocate} />
                                 </SchemaProvider>
+                                <NavigationGuard />
                             </PathProvider>
                         </UnsavedEditsProvider>
                     </ToastProvider>

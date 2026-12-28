@@ -57,6 +57,7 @@ vi.mock('./hooks/useDataTable', () => ({
 }));
 
 import { TableView, markedRowId } from './table-view';
+import { PathProvider } from './lib/router';
 
 function makeColumn(overrides: Partial<Column> = {}): Column {
     return {
@@ -98,7 +99,7 @@ const rowA = { id: 1, name: 'Alpha', note: 'note-a', doc: 'hello A' };
 const rowB = { id: 2, name: 'Beta', note: 'note-b', doc: 'hello B' };
 
 function ui() {
-    return <TableView table={table} />;
+    return <PathProvider path="/"><TableView table={table} /></PathProvider>;
 }
 
 function renderGrid() {

@@ -33,6 +33,7 @@ vi.mock('./hooks/useDataTable', () => ({
 }));
 
 import { TableView } from './table-view';
+import { PathProvider } from './lib/router';
 
 const column = (name: string, over: Partial<Column> = {}): Column => ({
     dbName: name, graphQlName: name, name, label: name, paramType: 'String!', dbType: 'text',
@@ -54,7 +55,9 @@ function renderView() {
     return render(
         <QueryClientProvider client={client}>
             <FetcherProvider value={{ query: fetcherQuery } as unknown as GraphQLFetcher}>
-                <TableView table={categories} />
+                <PathProvider path="/">
+                    <TableView table={categories} />
+                </PathProvider>
             </FetcherProvider>
         </QueryClientProvider>,
     );

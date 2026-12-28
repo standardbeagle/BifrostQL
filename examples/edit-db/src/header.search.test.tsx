@@ -9,7 +9,7 @@ import type { Column, Table } from './types/schema';
 const navigate = vi.fn();
 let search = new URLSearchParams();
 let routeTable = 'products';
-vi.mock('./hooks/usePath', () => ({
+vi.mock('./lib/router', () => ({
     useParams: () => ({ table: routeTable }),
     useNavigate: () => navigate,
     useSearchParams: () => ({ search }),

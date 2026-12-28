@@ -14,7 +14,7 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
-| v0.4.61 | 2026-12-27 | pending |
+| v0.4.61 | 2026-12-27 | 0.4.1245 |
 | v0.4.60 | 2026-12-26 | 0.4.1192 |
 | v0.4.59 | 2026-12-26 | 0.4.1163 |
 | v0.4.58 | 2026-12-26 | 0.4.1153 |
@@ -70,9 +70,22 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+### Changed
+
+- **edit-db routes with `@standardbeagle/virtual-router` 1.5**, the package its router was extracted
+  into in 2024, instead of its own copy (`examples/edit-db/src/hooks/usePath.tsx`, removed). The package is
+  now a dependency of `@standardbeagle/edit-db`. An editor inside a host's virtual-router `PathProvider`
+  joins the host's router: one history, and a host navigation away from staged grid edits asks first.
+
+### Fixed
+
+- **edit-db's Back reaches the page the editor opened on.** The first navigation dropped the start page
+  from history, so Back greyed out after one move. Forward on the newest page no longer jumps to the
+  oldest, and back to a page reached by a relative link (`7`, `../..`) returns to its full path.
+
 ## 0.4.61 — 2026-12-27 (file transfers through BifrostQL, SQL Server row counts and dead connections)
 
-Tag `v0.4.61` · NuGet pending.
+Tag `v0.4.61` · NuGet `0.4.1245`.
 
 - **Fixed, SQL Server only: a write right after the server dropped its connections** (a restart, a failover, a lost link)
   could go wrong in two ways that 0.4.60 did not cover. An upsert could fail with `DATABASE_ERROR`; nothing was saved, and

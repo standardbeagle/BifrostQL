@@ -32,6 +32,19 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
     protected abstract bool Available { get; }
     protected abstract string TableSchema { get; }
     protected abstract string CreateTablesDdl { get; }
+
+    /// <summary>
+    /// <c>typed</c> (id, the dialect's temporal, exact-numeric, uuid, binary and boolean
+    /// columns, version) and the SQL that seeds row 1, for the resumed-undo facts.
+    /// </summary>
+    protected abstract string TypedTableDdl { get; }
+    protected abstract string TypedSeedSql { get; }
+
+    /// <summary>A predicate true only of row 1 exactly as <see cref="TypedSeedSql"/> seeded it.</summary>
+    protected abstract string TypedSeedPredicate { get; }
+
+    /// <summary>An update of row 1 (with its token) that changes every typed column.</summary>
+    protected abstract Dictionary<string, object?> TypedUpdate { get; }
     /// <summary>Creates the scratch database and returns a connection factory for it.</summary>
     protected abstract Task<IDbConnFactory> CreateDatabaseAsync();
     protected abstract Task DropDatabaseAsync();
@@ -41,7 +54,7 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         if (!Available) return;
         _created = true;
         ConnFactory = await CreateDatabaseAsync();
-        foreach (var statement in CreateTablesDdl.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        foreach (var statement in (CreateTablesDdl + ";" + TypedTableDdl).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             await ExecAsync(statement);
 
         string Deferrable(string table) =>
@@ -51,7 +64,7 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
             Deferrable("clients"),
             // A client someone has since marked locked is closed to every write, the undo's included.
             $"{TableSchema}.clients {{ policy-write-when: name <> 'locked'; policy-write-when-code: client_locked }}",
-            Deferrable("projects"), Deferrable("entries"), Deferrable("readings"),
+            Deferrable("projects"), Deferrable("entries"), Deferrable("readings"), Deferrable("typed"),
             $"{TableSchema}.receipts {{ deferrable: enabled; undo-window: 1h; concurrency-token: version; history: enabled; tenant-filter: account_id; " +
                 "storage: `bucket:receipts;provider:local` }",
             $"{TableSchema}.receipts.attachment {{ file: document }}",
@@ -357,6 +370,72 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         (await ScalarAsync($"SELECT state FROM undo_outbox WHERE change_set_id = {changeSet}")).Should().Be("pending");
     }
 
+    // ---- A resumed undo recognises a restore it already applied, whatever the column types ----
+
+    /// <summary>
+    /// The undo restores the deleted row, then the runner dies before it settles the set
+    /// (a fault after the restore committed). A resume after the claim lease asks whether each
+    /// inverse is already applied by comparing the stored row with the recorded before image.
+    /// Every typed column must compare equal to its recorded value, or the resume re-runs the
+    /// restore, hits the row it already put back and reports a false conflict.
+    /// </summary>
+    [SkippableFact]
+    public async Task ResumedUndo_OfADelete_RecognisesTheRestoredRow_OfEveryColumnType()
+    {
+        Skip.IfNot(Available, "test database environment variable not set");
+        await ExecAsync(TypedSeedSql);
+        var changeSet = await WriteAsync(new MutationIntent
+        {
+            Table = "typed", Action = MutationIntentAction.Delete,
+            Data = new Dictionary<string, object?> { ["id"] = 1 }, UserContext = new Dictionary<string, object?>(),
+        });
+
+        await CrashAfterTheInverseThenResumeAsync(changeSet);
+
+        (await CountAsync("typed", TypedSeedPredicate)).Should().Be(1, "the restore put back the seeded value of every column");
+    }
+
+    [SkippableFact]
+    public async Task ResumedUndo_OfAnUpdate_RecognisesTheRestoredRow_OfEveryColumnType()
+    {
+        Skip.IfNot(Available, "test database environment variable not set");
+        await ExecAsync(TypedSeedSql);
+        var changeSet = await WriteAsync(Update("typed", TypedUpdate));
+
+        await CrashAfterTheInverseThenResumeAsync(changeSet);
+
+        (await CountAsync("typed", TypedSeedPredicate)).Should().Be(1, "the restore put back the seeded value of every column");
+    }
+
+    private async Task CrashAfterTheInverseThenResumeAsync(long changeSet)
+    {
+        var now = DateTimeOffset.UtcNow;
+        Func<Task> crashed = () => UndoAsync(changeSet, new CrashAfterWriteExecutor(Mutations), () => now);
+        (await crashed.Should().ThrowAsync<BifrostExecutionError>()).Which.ErrorCode
+            .Should().Be(BifrostExecutionError.ConnectionFailedCode);
+        (await StateAsync(changeSet)).Should().Be("undoing", "the runner died before it settled the set");
+
+        var later = now + TimeSpan.FromMinutes(6); // past the 5-minute claim lease
+        var resumed = await UndoAsync(changeSet, clock: () => later);
+
+        resumed.Should().Be(new DeferredUndoResult(changeSet, 1, 0, false),
+            "the restore was already applied: {0}", string.Join(", ", resumed.Conflicts));
+        (await StateAsync(changeSet)).Should().Be("undone");
+    }
+
+    /// <summary>Runs each write, then fails as if the connection dropped after it committed.</summary>
+    private sealed class CrashAfterWriteExecutor(IMutationIntentExecutor inner) : IMutationIntentExecutor
+    {
+        public async Task<MutationIntentResult> ExecuteAsync(MutationIntent intent, CancellationToken cancellationToken = default)
+        {
+            await inner.ExecuteAsync(intent, cancellationToken);
+            throw new BifrostExecutionError("The connection dropped.") { ErrorCode = BifrostExecutionError.ConnectionFailedCode };
+        }
+
+        public Task<MutationBatchIntentResult> ExecuteBatchAsync(MutationBatchIntent intent, CancellationToken cancellationToken = default)
+            => inner.ExecuteBatchAsync(intent, cancellationToken);
+    }
+
     // ---- helpers ----
 
     protected DeferredUndoConflict Conflict(string table, long id, string reason)
@@ -483,6 +562,21 @@ public sealed class SqliteDeferredUndoDialectTests : DeferredUndoDialectTestBase
         CREATE TABLE change_set_deltas (id INTEGER PRIMARY KEY, change_set_id INTEGER NOT NULL, "table" TEXT NOT NULL, pk TEXT NOT NULL, op TEXT NOT NULL, inverse_op TEXT NOT NULL, before_image TEXT NULL, after_image TEXT NULL, created_at TEXT NOT NULL)
         """;
 
+    protected override string TypedTableDdl =>
+        "CREATE TABLE typed (id INTEGER PRIMARY KEY, ts TEXT NOT NULL, amount NUMERIC NOT NULL, uid TEXT NOT NULL, blob BLOB NOT NULL, flag INTEGER NOT NULL, version INTEGER NOT NULL DEFAULT 1)";
+
+    protected override string TypedSeedSql =>
+        "INSERT INTO typed (id, ts, amount, uid, blob, flag) VALUES (1, '2026-01-02 03:04:05.123', 12.50, 'd3b07384-d9a0-4c5b-9b0e-3a8b5f0e9c11', X'0102FF', 1)";
+
+    protected override string TypedSeedPredicate =>
+        "id = 1 AND ts = '2026-01-02 03:04:05.123' AND amount = 12.5 AND uid = 'd3b07384-d9a0-4c5b-9b0e-3a8b5f0e9c11' AND blob = X'0102FF' AND flag = 1";
+
+    protected override Dictionary<string, object?> TypedUpdate => new()
+    {
+        ["id"] = 1, ["version"] = 1, ["ts"] = "2027-05-06 07:08:09", ["amount"] = 99.95m,
+        ["uid"] = "0f8fad5b-d9cb-469f-a165-70867728950e", ["blob"] = new byte[] { 9, 8, 7 }, ["flag"] = 0,
+    };
+
     private readonly string _connectionString = $"Data Source=bifrost_undo_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
 
     protected override async Task<IDbConnFactory> CreateDatabaseAsync()
@@ -518,6 +612,23 @@ public sealed class PostgresDeferredUndoDialectTests : DeferredUndoDialectTestBa
         CREATE TABLE change_sets (id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, state TEXT NOT NULL, undo_window_expires_at TIMESTAMPTZ NOT NULL, requester TEXT, tenant TEXT, tables TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL, applied_at TIMESTAMPTZ, reversed_at TIMESTAMPTZ);
         CREATE TABLE change_set_deltas (id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, change_set_id BIGINT NOT NULL, "table" TEXT NOT NULL, pk TEXT NOT NULL, op TEXT NOT NULL, inverse_op TEXT NOT NULL, before_image TEXT, after_image TEXT, created_at TIMESTAMPTZ NOT NULL)
         """;
+
+    protected override string TypedTableDdl =>
+        "CREATE TABLE typed (id INT PRIMARY KEY, ts TIMESTAMP NOT NULL, tstz TIMESTAMPTZ NOT NULL, amount NUMERIC(10,2) NOT NULL, uid UUID NOT NULL, blob BYTEA NOT NULL, flag BOOLEAN NOT NULL, version INT NOT NULL DEFAULT 1)";
+
+    protected override string TypedSeedSql =>
+        "INSERT INTO typed (id, ts, tstz, amount, uid, blob, flag) VALUES (1, '2026-01-02 03:04:05.123456', '2026-01-02 03:04:05.5+02', 12.50, 'd3b07384-d9a0-4c5b-9b0e-3a8b5f0e9c11', '\\x0102ff', true)";
+
+    protected override string TypedSeedPredicate =>
+        "id = 1 AND ts = '2026-01-02 03:04:05.123456' AND tstz = '2026-01-02 03:04:05.5+02' AND amount = 12.50 " +
+        "AND uid = 'd3b07384-d9a0-4c5b-9b0e-3a8b5f0e9c11' AND blob = '\\x0102ff'::bytea AND flag";
+
+    protected override Dictionary<string, object?> TypedUpdate => new()
+    {
+        ["id"] = 1, ["version"] = 1, ["ts"] = new DateTime(2027, 5, 6, 7, 8, 9, 123, DateTimeKind.Unspecified),
+        ["tstz"] = new DateTimeOffset(2027, 5, 6, 7, 8, 9, TimeSpan.Zero), ["amount"] = 99.95m,
+        ["uid"] = Guid.Parse("0f8fad5b-d9cb-469f-a165-70867728950e"), ["blob"] = new byte[] { 9, 8, 7 }, ["flag"] = false,
+    };
 
     [SkippableFact]
     public async Task Undo_OfARowATriggerRefuses_IsAConflictWithTheDeclaredCode_AndTheRestIsUndone()
@@ -607,6 +718,23 @@ public class SqlServerDeferredUndoDialectTests : DeferredUndoDialectTestBase
         CREATE TABLE change_sets (id BIGINT IDENTITY(1,1) PRIMARY KEY, state NVARCHAR(32) NOT NULL, undo_window_expires_at DATETIME2 NOT NULL, requester NVARCHAR(256) NULL, tenant NVARCHAR(128) NULL, tables NVARCHAR(MAX) NOT NULL, created_at DATETIME2 NOT NULL, applied_at DATETIME2 NULL, reversed_at DATETIME2 NULL);
         CREATE TABLE change_set_deltas (id BIGINT IDENTITY(1,1) PRIMARY KEY, change_set_id BIGINT NOT NULL, [table] NVARCHAR(256) NOT NULL, pk NVARCHAR(MAX) NOT NULL, op NVARCHAR(16) NOT NULL, inverse_op NVARCHAR(16) NOT NULL, before_image NVARCHAR(MAX) NULL, after_image NVARCHAR(MAX) NULL, created_at DATETIME2 NOT NULL)
         """;
+
+    protected override string TypedTableDdl =>
+        "CREATE TABLE typed (id INT PRIMARY KEY, ts DATETIME2(7) NOT NULL, tstz DATETIMEOFFSET NOT NULL, amount DECIMAL(10,2) NOT NULL, uid UNIQUEIDENTIFIER NOT NULL, blob VARBINARY(16) NOT NULL, flag BIT NOT NULL, version INT NOT NULL DEFAULT 1)";
+
+    protected override string TypedSeedSql =>
+        "INSERT INTO typed (id, ts, tstz, amount, uid, blob, flag) VALUES (1, '2026-01-02T03:04:05.1234567', '2026-01-02T03:04:05.5+02:00', 12.50, 'D3B07384-D9A0-4C5B-9B0E-3A8B5F0E9C11', 0x0102FF, 1)";
+
+    protected override string TypedSeedPredicate =>
+        "id = 1 AND ts = '2026-01-02T03:04:05.1234567' AND tstz = '2026-01-02T03:04:05.5+02:00' AND amount = 12.50 " +
+        "AND uid = 'D3B07384-D9A0-4C5B-9B0E-3A8B5F0E9C11' AND blob = 0x0102FF AND flag = 1";
+
+    protected override Dictionary<string, object?> TypedUpdate => new()
+    {
+        ["id"] = 1, ["version"] = 1, ["ts"] = new DateTime(2027, 5, 6, 7, 8, 9, 123, DateTimeKind.Unspecified),
+        ["tstz"] = new DateTimeOffset(2027, 5, 6, 7, 8, 9, TimeSpan.FromHours(-5)), ["amount"] = 99.95m,
+        ["uid"] = Guid.Parse("0f8fad5b-d9cb-469f-a165-70867728950e"), ["blob"] = new byte[] { 9, 8, 7 }, ["flag"] = false,
+    };
 
     protected override async Task<IDbConnFactory> CreateDatabaseAsync()
     {

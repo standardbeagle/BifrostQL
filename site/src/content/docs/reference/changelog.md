@@ -23,6 +23,10 @@ their fixes are in the full changelog.
 
 ## Unreleased
 
+## 0.4.61 — 2026-12-27 (file transfers through BifrostQL, SQL Server row counts and dead connections)
+
+Tag `v0.4.61` · NuGet pending.
+
 - **Fixed, SQL Server only: a write right after the server dropped its connections** (a restart, a failover, a lost link)
   could go wrong in two ways that 0.4.60 did not cover. An upsert could fail with `DATABASE_ERROR`; nothing was saved, and
   sending it again worked. A large batch was saved once, but your mutation transformers ran twice for each of its rows, which matters

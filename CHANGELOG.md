@@ -14,6 +14,7 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
+| v0.4.61 | 2026-12-27 | pending |
 | v0.4.60 | 2026-12-26 | 0.4.1192 |
 | v0.4.59 | 2026-12-26 | 0.4.1163 |
 | v0.4.58 | 2026-12-26 | 0.4.1153 |
@@ -69,6 +70,14 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+## 0.4.61 — 2026-12-27 (file transfers through BifrostQL, SQL Server row counts and dead connections)
+
+Tag `v0.4.61` · NuGet pending.
+
+- **Fixed, SQL Server only: a write right after the server dropped its connections** (a restart, a failover, a lost link)
+  could go wrong in two ways that 0.4.60 did not cover. An upsert could fail with `DATABASE_ERROR`; nothing was saved, and
+  sending it again worked. A large batch was saved once, but your mutation transformers ran twice for each of its rows, which matters
+  if one of them acts outside the database. Both now start on a new connection, and the transformers run once.
 - **Fixed: `docker build` works again.** The image was still built with the .NET 10 SDK, which cannot
   build the .NET 11 target. It is built with SDK 11 now and still runs on .NET 10.
 - **Fixed: on SQL Server, an edit made on an outdated copy could be reported as saved when it was not.** It happened with

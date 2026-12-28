@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Routing
+- **The editor routes with `@standardbeagle/virtual-router`** (now a dependency, external in the bundle like
+  `@bifrostql/react`), not its own copy of it. `uiPath` and `onLocate` work as before; `onLocate` still
+  receives the whole location, query included.
+- **Inside a host's virtual-router `PathProvider`, the editor joins the host's router** instead of keeping a
+  second one the host could not see. There is one history: the host's back and forward move the editor,
+  and the editor's Back is the host's. A host navigation away from the editor asks first while grid edits
+  are staged (the same "Discard unsaved changes?" the editor's own links ask), and the editor's
+  navigations ask the host's blockers. `uiPath` applies when the host is at the editor's root. A host with
+  no PathProvider, or another router, sees no change.
+- **Back reaches the page the editor opened on.** The first navigation dropped it from history, so Back
+  greyed out after one move. Forward on the newest page no longer jumps to the oldest, and back to a page
+  reached by a relative link returns to its full path.
+
 ### Breaking changes
 - **The data layer is `@bifrostql/react`** (issue #88). `@bifrostql/react` is now a dependency (installed with the editor, and external in the bundle so an app that also uses it gets one copy). Every editor request goes through its client: with `uri` its own HTTP POST, with `fetcher` your fetcher as its transport. What a host sees:
   - `GraphQLRequestError` now extends `@bifrostql/react`'s `BifrostGraphQLError`: `instanceof` either class holds, `name` is still `'GraphQLRequestError'`, `errors`, `data` and the `; `-joined message are unchanged, and `code` and `fieldErrors` are new. `GraphQLError` is react's `GraphQLErrorEntry` (`extensions.code` typed as a string); `errors` is now a readonly array.

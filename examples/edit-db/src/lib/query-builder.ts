@@ -627,7 +627,7 @@ export function pickIndexedSortColumn(
 export function buildPkEqVariables(idRoute: string, table: Table): Record<string, unknown> {
     const pkTypes = getPkTypes(table);
     if (pkTypes.length <= 1) {
-        // The router captures `:id` still percent-encoded (usePath matchPath does
+        // The router captures `:id` still percent-encoded (lib/router useParams does
         // not decode segments), so a single-PK route value containing a space,
         // "%", or "/" arrives escaped. Decode it here — exactly as parsePkRoute
         // does for the composite path — before coercing, otherwise a String PK

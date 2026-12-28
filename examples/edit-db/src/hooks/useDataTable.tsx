@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate, useSearchParams } from "./usePath";
+import { Link, useNavigate, useSearchParams } from "../lib/router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSchema } from "./useSchema";
 import { useEditorConfig, type DefaultSort } from "./useEditorConfig";

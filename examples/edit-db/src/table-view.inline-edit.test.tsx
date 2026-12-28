@@ -46,8 +46,9 @@ vi.mock('./hooks/useDataTable', () => ({
 }));
 
 import { TableView } from './table-view';
-import { Link, PathProvider, usePath } from './hooks/usePath';
+import { Link, PathProvider, usePath } from './lib/router';
 import { UnsavedEditsProvider } from './hooks/useUnsavedEdits';
+import { NavigationGuard } from './components/navigation-guard';
 
 const column = (over: Partial<Column>): Column => ({
     dbName: 'c', graphQlName: 'c', name: 'c', label: 'C', paramType: 'String!', dbType: 'nvarchar',
@@ -76,6 +77,8 @@ function renderAt(path: string, onUnsavedChange?: (dirty: boolean) => void) {
             <FetcherProvider value={{ query: fetcherQuery } as unknown as GraphQLFetcher}>
                 <UnsavedEditsProvider onChange={onUnsavedChange}>
                     <PathProvider path={path}>
+                        {/* The editor asks before a held navigation; the router itself renders nothing. */}
+                        <NavigationGuard />
                         <Link to="/customers">Customers</Link>
                         <Link to="/docs?sort=name">Sort docs</Link>
                         <Where />

@@ -5,7 +5,7 @@ import { useEditorConfig } from './hooks/useEditorConfig';
 import { QUICK_SEARCH_INPUT_ATTR } from './hooks/useFilterChipSources';
 import { NARROW_QUERY, useMediaQuery } from './hooks/useMediaQuery';
 import { pickDefaultSearchColumn, quickSearchRefusal, quickSearchUrl } from './lib/search-column';
-import { useNavigate, useNavigation, useParams, useSearchParams } from './hooks/usePath';
+import { useNavigate, useNavigation, useParams, useSearchParams } from './lib/router';
 import { Table, Column } from './types/schema';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';

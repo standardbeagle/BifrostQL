@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@bifrostql/react": "workspace:*",
+    "@standardbeagle/virtual-router": "^1.5.0",
     "@tanstack/react-form": "^1.33.6",
     "@tanstack/react-query": "^5.108.10",
     "@tanstack/react-table": "^9.3.8",

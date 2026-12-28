@@ -177,6 +177,7 @@ public class S3StreamedPutTests
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly Func<Request, NetworkStream, Task> _answer;
+        private readonly CancellationTokenSource _stop = new();
         private readonly Task _accepting;
         private readonly List<Task> _answering = [];
 
@@ -201,9 +202,9 @@ public class S3StreamedPutTests
             try
             {
                 while (true)
-                    _answering.Add(AnswerAsync(await _listener.AcceptTcpClientAsync()));
+                    _answering.Add(AnswerAsync(await _listener.AcceptTcpClientAsync(_stop.Token)));
             }
-            catch (Exception ex) when (ex is SocketException or ObjectDisposedException) { }
+            catch (OperationCanceledException) { }
         }
 
         private async Task AnswerAsync(TcpClient client)
@@ -227,8 +228,10 @@ public class S3StreamedPutTests
 
         public async ValueTask DisposeAsync()
         {
-            _listener.Stop();
+            // Stopped first, the listener would refuse an accept that the loop is just about to start.
+            await _stop.CancelAsync();
             await _accepting;
+            _listener.Stop();
             // A sender that never lets go fails the test, not the run.
             await Task.WhenAll(_answering).WaitAsync(TimeSpan.FromSeconds(30));
         }

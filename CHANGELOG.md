@@ -82,6 +82,10 @@ apply each breaking or behaviour-change step on the way.
 - **edit-db's Back reaches the page the editor opened on.** The first navigation dropped the start page
   from history, so Back greyed out after one move. Forward on the newest page no longer jumps to the
   oldest, and back to a page reached by a relative link (`7`, `../..`) returns to its full path.
+- **`_eq` and `_in` on an encrypted column with a `blind-index` work through GraphQL.** `/graphql`, the binary
+  WebSocket and GraphQL frontends refused every such filter with `ACCESS_DENIED`, although field encryption was
+  configured; only the other protocol adapters found the rows. GraphQL requests now use the host's registered
+  `IQueryTransformerService`, so a host that replaced that service sees its own used there too.
 
 ## 0.4.61 — 2026-12-27 (file transfers through BifrostQL, SQL Server row counts and dead connections)
 

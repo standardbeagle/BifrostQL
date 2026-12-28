@@ -69,6 +69,10 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **Fixed, SQL Server only: a write right after the server dropped its connections** (a restart, a failover, a lost link)
+  could go wrong in two ways that 0.4.60 did not cover. An upsert could fail with `DATABASE_ERROR`; nothing was saved, and
+  sending it again worked. A large batch was saved once, but your mutation transformers ran twice for each of its rows, which matters
+  if one of them acts outside the database. Both now start on a new connection, and the transformers run once.
 - **Fixed: `docker build` works again.** The image was still built with the .NET 10 SDK, which cannot
   build the .NET 11 target. It is built with SDK 11 now and still runs on .NET 10.
 - **Fixed: on SQL Server, an edit made on an outdated copy could be reported as saved when it was not.** It happened with

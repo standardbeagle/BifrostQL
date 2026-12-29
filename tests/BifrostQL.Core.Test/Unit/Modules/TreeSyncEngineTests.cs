@@ -78,6 +78,46 @@ public class TreeSyncEngineTests
         Assert.Contains(ops, o => o.OperationType == TreeSyncOperationType.Update);
     }
 
+    public static readonly TheoryData<string, object, object, bool> Tokens = new()
+    {
+        // column type, submitted, stored, same version
+        { "int", 7, 7L, true },
+        { "int", 6, 7L, false },
+        { "datetime2", "2026-01-02T03:04:05.12", new DateTime(2026, 1, 2, 3, 4, 5, 120), true },
+        { "datetime2", "2026-01-02T03:04:05.12Z", new DateTime(2026, 1, 2, 3, 4, 5, 120, DateTimeKind.Utc), true },
+        { "datetime2", "2026-01-02T03:04:05.121", new DateTime(2026, 1, 2, 3, 4, 5, 120), false },
+        { "datetime2", "2026-01-02T03:04:05.12", "2026-01-02 03:04:05.120", true },
+        { "datetime2", "not a time", new DateTime(2026, 1, 2), false },
+        { "datetimeoffset", "2026-01-02T05:04:05+02:00", new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero), true },
+        { "varbinary", "AAAAAAAAB9E=", new byte[] { 0, 0, 0, 0, 0, 0, 7, 0xD1 }, true },
+        { "varbinary", "AAAAAAAAB9I=", new byte[] { 0, 0, 0, 0, 0, 0, 7, 0xD1 }, false },
+    };
+
+    /// <summary>A sent token rides every update; alone, it is an update only when it is not the stored one.</summary>
+    [Theory]
+    [MemberData(nameof(Tokens))]
+    public void ComputeOperations_ConcurrencyToken(string type, object submitted, object stored, bool same)
+    {
+        var model = DbModelTestFixture.Create()
+            .WithTable("Orders", t => t
+                .WithColumn("id", "int", isPrimaryKey: true)
+                .WithColumn("title", "nvarchar")
+                .WithColumn("version", type)
+                .WithMetadata(MetadataKeys.Concurrency.Token, "version"))
+            .Build();
+        var engine = new TreeSyncEngine(model);
+        var table = model.GetTableFromDbName("Orders");
+        var existing = new Dictionary<string, object?> { ["id"] = 1, ["title"] = "old", ["version"] = stored };
+
+        var alone = engine.ComputeOperations(table, new() { ["id"] = 1, ["title"] = "old", ["version"] = submitted }, existing);
+        var withChange = engine.ComputeOperations(table, new() { ["id"] = 1, ["title"] = "new", ["version"] = submitted }, existing);
+        var without = engine.ComputeOperations(table, new() { ["id"] = 1, ["title"] = "new" }, existing);
+
+        Assert.Equal(same ? 0 : 1, alone.Count);
+        Assert.Equal(submitted, Assert.Single(withChange).Data["version"]);
+        Assert.False(Assert.Single(without).Data.ContainsKey("version"));
+    }
+
     [Fact]
     public void ComputeOperations_NewRootRecord_InfersInsert()
     {

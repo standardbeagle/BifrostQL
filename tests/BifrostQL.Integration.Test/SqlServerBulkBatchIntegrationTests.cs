@@ -55,6 +55,8 @@ public sealed class SqlServerBulkBatchIntegrationTests : IAsyncLifetime
                 status NVARCHAR(50) NOT NULL,
                 total INT NOT NULL
             );
+            CREATE TABLE minutes (id SMALLDATETIME NOT NULL PRIMARY KEY, status NVARCHAR(50) NOT NULL);
+            CREATE TABLE moments (id DATETIME NOT NULL PRIMARY KEY, status NVARCHAR(50) NOT NULL);
             """);
     }
 
@@ -94,7 +96,7 @@ public sealed class SqlServerBulkBatchIntegrationTests : IAsyncLifetime
     {
         var loader = new DbModelLoader(_connFactory, new MetadataLoader(metadataRules ?? Array.Empty<string>()));
         var model = await loader.LoadAsync();
-        foreach (var table in new[] { "orders", "versioned", "coded" })
+        foreach (var table in new[] { "orders", "versioned", "coded", "minutes", "moments" })
             model.GetTableFromDbName(table).Metadata[MetadataKeys.Batch.BulkThreshold] = bulkThreshold;
         return model;
     }
@@ -378,6 +380,34 @@ public sealed class SqlServerBulkBatchIntegrationTests : IAsyncLifetime
         slow.State.Should().Equal(first.StartsWith("delete", StringComparison.Ordinal)
             ? new[] { "other|kept|3" }
             : new[] { "abc|second|2", "other|kept|3" });
+        fast.State.Should().Equal(slow.State);
+        fast.Total.Should().Be(slow.Total);
+    }
+
+    /// <summary>
+    /// The column rounds the two keys to the one stored date-time: smalldatetime to the minute, datetime
+    /// to 1/300 of a second. The batch must end as the actions one by one, the second one winning.
+    /// </summary>
+    [Theory]
+    [InlineData("minutes", "2026-01-02T12:00:59", "2026-01-02T12:01:10", "2026-01-02T12:01:00")]
+    [InlineData("minutes", "2026-01-02T12:01:10", "2026-01-02T12:00:59", "2026-01-02T12:01:00")]
+    [InlineData("moments", "2026-01-02T12:00:59.999", "2026-01-02T12:01:00.001", "2026-01-02T12:01:00")]
+    [InlineData("moments", "2026-01-02T12:01:00.001", "2026-01-02T12:00:59.999", "2026-01-02T12:01:00")]
+    public async Task TwoDateTimesTheColumnRoundsToOne_ApplyInOrder_OnBothPaths(string table, string first, string second, string stored)
+    {
+        Assert.SkipWhen(_masterConnString is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        var mutation = $"mutation {{ {table}_batch(actions: [{{ update: {{ id: \"{first}\", status: \"first\" }} }}, {{ update: {{ id: \"{second}\", status: \"second\" }} }}]) }}";
+
+        async Task<(int Total, List<string> State)> RunAsync(string threshold)
+        {
+            await ExecuteSqlAsync($"DELETE FROM {table}; INSERT INTO {table} (id, status) VALUES ('{stored}', 'new');");
+            return (BatchTotal(await ExecuteAsync(await LoadModelAsync(threshold), mutation), $"{table}_batch"), await DumpAsync(table));
+        }
+
+        var fast = await RunAsync("1");
+        var slow = await RunAsync("0");
+
+        slow.State.Should().ContainSingle().Which.Should().EndWith("|second");
         fast.State.Should().Equal(slow.State);
         fast.Total.Should().Be(slow.Total);
     }

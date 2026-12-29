@@ -9,6 +9,11 @@ their client libraries only when it uses them. It also drops .NET 9.
 An app that uses none of the four targets .NET 10 or 11, recompiles, and checks the
 [database drivers](#database-drivers).
 
+This page covers what 0.5 itself changes. From a version before 0.4.61 you also get the changes of the
+versions between, listed in the [changelog](/BifrostQL/reference/changelog/). The one to plan for: every host
+now registers ASP.NET Core Data Protection, which seals the addresses of file downloads. Several hosts
+behind one address must [share its keys](/BifrostQL/guides/file-storage/#set-up-the-host-and-the-store).
+
 ## Steps
 
 1. Target `net10.0` or `net11.0`. The packages no longer hold a `net9.0` build.

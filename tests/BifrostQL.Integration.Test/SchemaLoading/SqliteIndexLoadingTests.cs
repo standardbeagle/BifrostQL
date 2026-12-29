@@ -22,7 +22,7 @@ public class SqliteIndexLoadingTests : IAsyncLifetime
     private SqliteConnection? _keepAliveConnection;
     private IDbModel? _model;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _connectionString = $"Data Source=bifrost_idx_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
         _keepAliveConnection = new SqliteConnection(_connectionString);
@@ -54,7 +54,7 @@ public class SqliteIndexLoadingTests : IAsyncLifetime
         _model = await loader.LoadAsync();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_keepAliveConnection != null)
             await _keepAliveConnection.DisposeAsync();

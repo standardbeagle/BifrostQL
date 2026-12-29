@@ -46,7 +46,7 @@ public sealed class EnumValuesWriteValidationTests : IAsyncLifetime
         "main.tickets.grade { enum-values: 1, 2 }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(_connString);
         await _keepAlive.OpenAsync();
@@ -64,7 +64,7 @@ public sealed class EnumValuesWriteValidationTests : IAsyncLifetime
             """);
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task Exec(string sql)
     {

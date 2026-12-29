@@ -61,7 +61,7 @@ public sealed class BifrostWorkflowExecutorTests : IAsyncLifetime
         "main.tickets { policy-actions: read,update }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _connectionString = $"Data Source=bifrost_workflow_exec_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
         _keepAlive = new SqliteConnection(_connectionString);
@@ -124,7 +124,7 @@ public sealed class BifrostWorkflowExecutorTests : IAsyncLifetime
             .Metadata[MetadataKeys.Policy.RowScope] = "tenant_id = {tenant_id}";
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _keepAlive.DisposeAsync();
     }

@@ -28,7 +28,7 @@ namespace BifrostQL.Server.Test.Grpc
             "INSERT INTO order_lines(order_id, line_no, qty) VALUES (10,1,7),(10,2,9),(20,1,3)",
         };
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
         {
             _harness = await GrpcRealDbHarness.StartAsync(
                 nameof(GrpcDispatchTests), MetadataRules, SeedSql,
@@ -36,7 +36,7 @@ namespace BifrostQL.Server.Test.Grpc
             _client = new GrpcWireTestClient(_harness.Invoker, _harness.Contract);
         }
 
-        public async Task DisposeAsync() => await _harness.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _harness.DisposeAsync();
 
         private static global::Grpc.Core.Metadata User() => GrpcRealDbHarness.Identity("u1", roles: "member");
 

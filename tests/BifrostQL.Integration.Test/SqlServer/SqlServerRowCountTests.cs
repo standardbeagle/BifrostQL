@@ -22,7 +22,7 @@ public sealed class SqlServerRowCountTests
 
     public static TheoryData<Setup> Setups => new() { Setup.Plain, Setup.NoCount, Setup.TriggerCopiesRows, Setup.TriggerAlwaysWrites };
 
-    [SkippableTheory, MemberData(nameof(Setups))]
+    [Theory, MemberData(nameof(Setups))]
     public async Task An_update_with_a_stale_token_is_a_conflict(Setup setup)
     {
         await using var host = await StartAsync(setup);
@@ -30,7 +30,7 @@ public sealed class SqlServerRowCountTests
     }
 
     // Only an update enforces the token. A delete takes it as one more column to match.
-    [SkippableTheory, MemberData(nameof(Setups))]
+    [Theory, MemberData(nameof(Setups))]
     public async Task A_delete_answers_the_rows_it_deleted(Setup setup)
     {
         await using var host = await StartAsync(setup);
@@ -41,21 +41,21 @@ public sealed class SqlServerRowCountTests
         (await NamesAsync(host)).Should().Equal("b");
     }
 
-    [SkippableTheory, MemberData(nameof(Setups))]
+    [Theory, MemberData(nameof(Setups))]
     public async Task A_batch_written_per_row_with_a_stale_token_is_a_conflict(Setup setup)
     {
         await using var host = await StartAsync(setup);
         await ConflictsAsync(host, $$"""mutation { contacts_batch(actions: [{ update: { id: 1, name: "x", {{Current}} } }, { update: { id: 2, name: "y", {{Stale}} } }]) }""");
     }
 
-    [SkippableTheory, MemberData(nameof(Setups))]
+    [Theory, MemberData(nameof(Setups))]
     public async Task A_batch_written_as_a_set_with_a_stale_token_is_a_conflict(Setup setup)
     {
         await using var host = await StartAsync(setup, threshold: 2);
         await ConflictsAsync(host, $$"""mutation { contacts_batch(actions: [{ update: { id: 1, name: "x", {{Current}} } }, { update: { id: 2, name: "y", {{Stale}} } }]) }""");
     }
 
-    [SkippableTheory, MemberData(nameof(Setups))]
+    [Theory, MemberData(nameof(Setups))]
     public async Task An_update_that_changes_its_row_succeeds(Setup setup)
     {
         await using var host = await StartAsync(setup);
@@ -64,21 +64,21 @@ public sealed class SqlServerRowCountTests
     }
 
     // The field answers the count where the key has several columns.
-    [SkippableTheory, MemberData(nameof(Setups))]
+    [Theory, MemberData(nameof(Setups))]
     public async Task An_update_answers_one_for_its_row(Setup setup)
     {
         await using var host = await StartAsync(setup);
         (await CountAsync(host, 1)).Should().Be(1);
     }
 
-    [SkippableTheory, MemberData(nameof(Setups))]
+    [Theory, MemberData(nameof(Setups))]
     public async Task An_update_answers_zero_for_no_row(Setup setup)
     {
         await using var host = await StartAsync(setup);
         (await CountAsync(host, 7)).Should().Be(0);
     }
 
-    [SkippableTheory, MemberData(nameof(Setups))]
+    [Theory, MemberData(nameof(Setups))]
     public async Task A_batch_answers_the_rows_it_changed(Setup setup)
     {
         const string actions = """(actions: [{ update: { a: 1, b: 1, name: "x" } }, { update: { a: 1, b: 7, name: "x" } }, { delete: { a: 1, b: 2 } }, { delete: { a: 1, b: 8 } }])""";
@@ -88,7 +88,7 @@ public sealed class SqlServerRowCountTests
             (await AnswerAsync(asSet, "pairs_batch", actions)).Should().Be(2);
     }
 
-    [SkippableTheory, MemberData(nameof(Setups))]
+    [Theory, MemberData(nameof(Setups))]
     public async Task A_filtered_update_answers_the_rows_it_changed(Setup setup)
     {
         await using var host = await StartAsync(setup);
@@ -96,7 +96,7 @@ public sealed class SqlServerRowCountTests
         (await AnswerAsync(host, "pairs", """(updateWhere: { set: { name: "y" }, where: { a: { _eq: 7 } } })""")).Should().Be(0);
     }
 
-    [SkippableTheory, MemberData(nameof(Setups))]
+    [Theory, MemberData(nameof(Setups))]
     public async Task A_soft_delete_answers_the_rows_it_marked(Setup setup)
     {
         await using var host = await StartAsync(setup);
@@ -106,7 +106,7 @@ public sealed class SqlServerRowCountTests
         (await host.ScalarAsync("SELECT COUNT(*) FROM docs WHERE deleted_at IS NULL")).Should().Be(1);
     }
 
-    [SkippableTheory, MemberData(nameof(Setups))]
+    [Theory, MemberData(nameof(Setups))]
     public async Task A_batch_answers_the_rows_it_marked(Setup setup)
     {
         const string actions = "(actions: [{ delete: { id: 1 } }, { delete: { id: 7 } }])";
@@ -116,7 +116,7 @@ public sealed class SqlServerRowCountTests
             (await AnswerAsync(asSet, "docs_batch", actions)).Should().Be(1);
     }
 
-    [SkippableTheory, MemberData(nameof(Setups))]
+    [Theory, MemberData(nameof(Setups))]
     public async Task A_saved_tree_with_a_stale_token_is_a_conflict_and_changes_nothing(Setup setup)
     {
         await using var host = await StartAsync(setup);
@@ -125,7 +125,7 @@ public sealed class SqlServerRowCountTests
         AssertConflict(stale);
     }
 
-    [SkippableTheory, MemberData(nameof(Setups))]
+    [Theory, MemberData(nameof(Setups))]
     public async Task A_saved_tree_tells_hooks_of_the_rows_it_deleted(Setup setup)
     {
         var seen = new Recorder();
@@ -135,7 +135,7 @@ public sealed class SqlServerRowCountTests
         seen.InTransaction.Should().BeEquivalentTo("authors Update 1", "books Delete 1");
     }
 
-    [SkippableTheory, MemberData(nameof(Setups))]
+    [Theory, MemberData(nameof(Setups))]
     public async Task Hooks_hear_the_count_and_observers_only_of_a_changed_row(Setup setup)
     {
         var seen = new Recorder();
@@ -155,7 +155,7 @@ public sealed class SqlServerRowCountTests
         seen.NoCount.Should().AllBeEquivalentTo(setup == Setup.NoCount, "control: the setup is in force on the write's connection, and stays so");
     }
 
-    [SkippableTheory, MemberData(nameof(Setups))]
+    [Theory, MemberData(nameof(Setups))]
     public async Task An_insert_answers_its_generated_key(Setup setup)
     {
         await using var host = await StartAsync(setup);
@@ -163,7 +163,7 @@ public sealed class SqlServerRowCountTests
         (await AnswerAsync(host, "people", """(insert: { name: "y" })""")).Should().Be(101);
     }
 
-    [SkippableTheory, MemberData(nameof(Setups))]
+    [Theory, MemberData(nameof(Setups))]
     public async Task A_state_transition_leaves_its_audit_row(Setup setup)
     {
         await using var host = await StartAsync(setup);
@@ -172,7 +172,7 @@ public sealed class SqlServerRowCountTests
         (await host.ScalarAsync("SELECT COUNT(*) FROM audit_log")).Should().Be(1);
     }
 
-    [SkippableTheory, MemberData(nameof(Setups))]
+    [Theory, MemberData(nameof(Setups))]
     public async Task A_write_with_an_operation_id_is_recorded_and_runs_once(Setup setup)
     {
         await using var host = await StartAsync(setup);
@@ -183,7 +183,7 @@ public sealed class SqlServerRowCountTests
         (await host.ScalarAsync("SELECT COUNT(*) FROM operation_ids WHERE result IS NOT NULL")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_result_set_a_trigger_returns_is_not_taken_for_the_count()
     {
         await using var host = await StartAsync(Setup.Plain, extra: "CREATE TRIGGER pairs_talks ON pairs AFTER UPDATE, DELETE AS SELECT 42; SELECT 43, N'x' WHERE 1 = 0;");
@@ -192,7 +192,7 @@ public sealed class SqlServerRowCountTests
         (await AnswerAsync(host, "pairs", "(delete: { a: 1, b: 1 })")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_result_set_a_trigger_returns_is_not_taken_for_the_count_of_a_set()
     {
         await using var host = await StartAsync(Setup.Plain, threshold: 2, extra: "CREATE TRIGGER contacts_talks ON contacts AFTER UPDATE AS SELECT 42;");
@@ -201,7 +201,7 @@ public sealed class SqlServerRowCountTests
     }
 
     // 512 is NOCOUNT's bit. The server's connections and this one are of one pool.
-    [SkippableTheory, MemberData(nameof(Setups))]
+    [Theory, MemberData(nameof(Setups))]
     public async Task The_next_user_of_a_pooled_connection_finds_the_default_setting(Setup setup)
     {
         await using var host = await StartAsync(setup, threshold: 2);
@@ -215,7 +215,7 @@ public sealed class SqlServerRowCountTests
     }
 
     // RAISERROR of a trigger that does not roll back arrives after the statement's own results.
-    [SkippableFact]
+    [Fact]
     public async Task An_error_a_trigger_raises_fails_the_write()
     {
         await using var host = await StartAsync(Setup.Plain,
@@ -226,7 +226,7 @@ public sealed class SqlServerRowCountTests
     }
 
     // The statement's count is of the rows it matched, whatever the trigger then writes.
-    [SkippableTheory, InlineData(false), InlineData(true)]
+    [Theory, InlineData(false), InlineData(true)]
     public async Task An_instead_of_trigger_does_not_change_the_count(bool noCount)
     {
         await using var host = await StartAsync(noCount ? Setup.NoCount : Setup.Plain, extra: """
@@ -239,7 +239,7 @@ public sealed class SqlServerRowCountTests
         (await CountAsync(host, 7)).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task An_instead_of_trigger_that_drops_the_row_leaves_the_count()
     {
         await using var host = await StartAsync(Setup.Plain, extra: "CREATE TRIGGER pairs_drops ON pairs INSTEAD OF UPDATE AS SET NOCOUNT ON;");
@@ -250,7 +250,7 @@ public sealed class SqlServerRowCountTests
     // The driver throws on reading a decimal that .NET's cannot hold, and nothing here needs it read.
     private const string UnreadableResult = "SELECT CAST(REPLICATE('9', 38) AS DECIMAL(38, 0)) FROM (VALUES (1), (2)) t(n);";
 
-    [SkippableTheory, InlineData(0), InlineData(2)]
+    [Theory, InlineData(0), InlineData(2)]
     public async Task A_result_a_trigger_returns_need_not_be_readable(int threshold)
     {
         await using (var pairs = await StartAsync(Setup.Plain, threshold, extra: $"CREATE TRIGGER pairs_talks ON pairs AFTER UPDATE, DELETE AS {UnreadableResult}"))
@@ -264,7 +264,7 @@ public sealed class SqlServerRowCountTests
     }
 
     // The error comes after the first row of a set nobody reads.
-    [SkippableFact]
+    [Fact]
     public async Task An_error_inside_a_result_a_trigger_returns_fails_the_write()
     {
         await using var host = await StartAsync(Setup.Plain, extra: "CREATE TRIGGER pairs_breaks ON pairs AFTER UPDATE AS SELECT 1 / n FROM (VALUES (1), (0)) t(n);");
@@ -275,7 +275,7 @@ public sealed class SqlServerRowCountTests
 
     private const string TalkingOwners = "CREATE TRIGGER owners_talks ON owners AFTER INSERT AS SELECT 42;";
 
-    [SkippableFact]
+    [Fact]
     public async Task A_batch_insert_hands_hooks_the_key_the_row_got()
     {
         var seen = new Recorder();
@@ -285,7 +285,7 @@ public sealed class SqlServerRowCountTests
     }
 
     // Owner 42 is another person's, so a check of that row refuses the write.
-    [SkippableFact]
+    [Fact]
     public async Task A_batch_insert_is_judged_by_the_row_it_wrote()
     {
         await using var host = await StartAsync(Setup.Plain, extra: TalkingOwners, scopeOwners: true);
@@ -294,7 +294,7 @@ public sealed class SqlServerRowCountTests
         refused.RootElement.TryGetProperty("errors", out _).Should().BeTrue("control: the scope is in force");
     }
 
-    [SkippableTheory, InlineData(0), InlineData(2)]
+    [Theory, InlineData(0), InlineData(2)]
     public async Task A_row_the_database_drops_from_a_batch_is_not_counted_and_raises_no_event(int threshold)
     {
         var seen = new Recorder();
@@ -307,7 +307,7 @@ public sealed class SqlServerRowCountTests
             seen.InTransaction.Should().Equal("codes Insert 0", "codes Insert 1");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_saved_tree_puts_children_under_the_parent_it_wrote()
     {
         await using var host = await StartAsync(Setup.Plain, extra: TalkingOwners);
@@ -317,7 +317,7 @@ public sealed class SqlServerRowCountTests
     }
 
     // The first drops the row and says so. The second says one row and gives no key.
-    [SkippableTheory]
+    [Theory]
     [InlineData("CREATE UNIQUE INDEX owners_names ON owners(name) WITH (IGNORE_DUP_KEY = ON);")]
     [InlineData("CREATE TRIGGER owners_drops ON owners INSTEAD OF INSERT AS SET NOCOUNT ON;")]
     public async Task A_saved_tree_whose_parent_was_not_stored_fails_and_changes_nothing(string drops)
@@ -330,7 +330,7 @@ public sealed class SqlServerRowCountTests
         errors[0].GetProperty("message").GetString().Should().Contain("nothing was saved");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_saved_tree_does_not_link_to_a_key_the_caller_chose_for_a_dropped_parent()
     {
         await using var host = await StartAsync(Setup.Plain, extra: "CREATE UNIQUE INDEX authors_names ON authors(name) WITH (IGNORE_DUP_KEY = ON);");
@@ -340,7 +340,7 @@ public sealed class SqlServerRowCountTests
         (await host.ScalarAsync("SELECT COUNT(*) FROM books")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_saved_tree_goes_on_without_a_childless_row_the_database_dropped()
     {
         var seen = new Recorder();
@@ -356,7 +356,7 @@ public sealed class SqlServerRowCountTests
         public static ValueTask<int> RunAsync(IDbConnFactory factory, string sql) => ExecuteNonQueryAsync(factory, sql, new());
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("UPDATE pairs SET name = N'x'; UPDATE contacts SET name = N'x' WHERE id = 1;", 3)]
     [InlineData("UPDATE pairs SET name = N'x'; RETURN", 2)]
     public async Task A_resolver_of_a_host_is_told_what_the_driver_counts(string sql, int expected)
@@ -431,7 +431,7 @@ public sealed class SqlServerRowCountTests
 
     private static async Task<SqlServerGraphQlHost> StartAsync(Setup setup, int threshold = 0, Recorder? seen = null, string? extra = null, bool committedOnly = false, bool scopeOwners = false)
     {
-        Skip.IfNot(SqlServerGraphQlHost.IsConfigured, SqlServerGraphQlHost.SkipReason);
+        Assert.SkipUnless(SqlServerGraphQlHost.IsConfigured, SqlServerGraphQlHost.SkipReason);
         var batches = new List<string>
         {
             """

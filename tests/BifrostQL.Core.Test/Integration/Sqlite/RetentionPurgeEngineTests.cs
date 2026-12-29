@@ -45,7 +45,7 @@ public sealed class RetentionPurgeEngineTests : IAsyncLifetime
         "*.metrics { ttl: 1d after ts }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -102,7 +102,7 @@ public sealed class RetentionPurgeEngineTests : IAsyncLifetime
             """);
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task Exec(string sql)
     {

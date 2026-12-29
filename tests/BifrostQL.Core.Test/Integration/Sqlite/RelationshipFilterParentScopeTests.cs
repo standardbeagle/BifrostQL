@@ -39,7 +39,7 @@ public sealed class RelationshipFilterParentScopeTests : IAsyncLifetime
     private SqliteConnection _keepAlive = null!;
     private IDbModel _model = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -96,7 +96,7 @@ public sealed class RelationshipFilterParentScopeTests : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     /// <summary>
     /// Both tenants own a post titled "shared-title". Tenant 1 filtering comments
@@ -231,7 +231,7 @@ public sealed class MultiHopRelationshipFilterScopeTests : IAsyncLifetime
     private SqliteConnection _keepAlive = null!;
     private IDbModel _model = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -324,7 +324,7 @@ public sealed class MultiHopRelationshipFilterScopeTests : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     /// <summary>
     /// Two hops, tenant scoping only on the SECOND traversed table. Both tenants

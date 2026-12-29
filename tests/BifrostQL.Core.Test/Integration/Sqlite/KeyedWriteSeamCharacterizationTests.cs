@@ -83,7 +83,7 @@ public sealed class KeyedWriteSeamCharacterizationTests : IAsyncLifetime
         "*.vault { tenant-filter: tenant_id; concurrency-token: version; filtered-update: enabled }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -147,7 +147,7 @@ public sealed class KeyedWriteSeamCharacterizationTests : IAsyncLifetime
         await Exec("INSERT INTO vault(id, body, version, tenant_id) VALUES (1,'mine',5,1),(9,'theirs',7,2)");
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     /// <summary>
     /// The sanitized CONFLICT wire text, spelled out here rather than read from the

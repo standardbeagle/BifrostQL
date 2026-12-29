@@ -30,7 +30,7 @@ public sealed class MySqlNestedPageOrderTests : FullIntegrationTestBase, IAsyncL
 
     private TestDatabase? _db;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!TestDatabases.IsConfigured(TestEngine.MySql))
             return;
@@ -46,21 +46,21 @@ public sealed class MySqlNestedPageOrderTests : FullIntegrationTestBase, IAsyncL
             "INSERT INTO kids VALUES " + string.Join(", ", Children.Select(c => $"({c.Id}, {c.Parent}, {c.Id})"))));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await base.CleanupAsync();
         if (_db is not null)
             await _db.DisposeAsync();
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("sort: [seq_asc]", false, 0, -1)]
     [InlineData("sort: [seq_desc]", true, 0, -1)]
     [InlineData("sort: [seq_asc], limit: 5", false, 0, 5)]
     [InlineData("sort: [seq_desc], offset: 0, limit: 2", true, 0, 2)]
     public async Task EachParentsPage_IsInItsSortOrder(string arguments, bool descending, int offset, int limit)
     {
-        Skip.If(_db is null, "BIFROST_TEST_MYSQL not set");
+        Assert.SkipWhen(_db is null, "BIFROST_TEST_MYSQL not set");
 
         var result = await ExecuteQueryAsync(
             $"{{ parents(sort: [id_asc]) {{ data {{ id kids({arguments}) {{ total data {{ id }} }} }} }} }}");

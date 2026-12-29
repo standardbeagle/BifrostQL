@@ -136,6 +136,8 @@ dotnet test --logger "console;verbosity=detailed"
 dotnet test --filter "FullyQualifiedName~GqlObjectQueryEdgeCaseTest"
 ```
 
+A test that hangs for 10 minutes fails the run, which names it and writes a mini dump of the test process to `TestResults` (`VSTestBlameHang*` in `Directory.Build.props`). Keep a dump type other than `none`: the tests run on xunit v3, where each test project is a program of its own, and without a dump the run ends but the hanging program stays behind with its memory, ports and database connections.
+
 ## VS Code Development
 
 ### Recommended Extensions

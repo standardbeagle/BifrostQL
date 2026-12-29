@@ -154,9 +154,9 @@ public sealed class SshTunnelManagerTests : IAsyncLifetime
         await act.Should().NotThrowAsync();
     }
 
-    public Task InitializeAsync() => Task.CompletedTask;
+    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
 
-    public async Task DisposeAsync() => await _manager.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _manager.DisposeAsync();
 }
 
 /// <summary>

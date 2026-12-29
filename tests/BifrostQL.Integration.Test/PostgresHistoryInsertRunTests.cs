@@ -129,7 +129,7 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
     private PostgresGraphQlHost? _host;
     private NpgsqlStatements? _statements;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync("history_runs", Ddl, Metadata, services: s =>
@@ -140,18 +140,18 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
         _statements = new NpgsqlStatements(new NpgsqlConnectionStringBuilder(_host.ConnectionString).Database!);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         _statements?.Dispose();
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("")]
     [InlineData("_operationId: \"op-1\", ")]
     public async Task A_run_takes_one_statement_of_each_kind_and_one_probe_per_parent(string id)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var rows = string.Join(",", Enumerable.Range(0, 300).Select(i =>
             $"{{ insert: {{ project_id: {1 + i % 2}, title: \"t{i}\" }} }}"));
 
@@ -171,10 +171,10 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
     }
 
     /// <summary>The oracle is the single-row insert field, which this path never touches.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task A_run_leaves_the_trail_single_inserts_leave()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         string[] rows =
         {
             "{ project_id: 1, title: \"x\" }",
@@ -198,10 +198,10 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
     /// Each insert moves the earlier rows down, so after the run the first row holds 3. Its image is
     /// what it held when it was written, 1, as it is for single inserts.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task A_later_rows_trigger_does_not_reach_an_earlier_image()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await AsMia("""
             mutation { ranked_batch(actions: [{ insert: { id: 1 } }, { insert: { id: 2 } }, { insert: { id: 3 } }]) }
@@ -217,10 +217,10 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
     /// The price's own trigger clears its flag and the withdrawal's sets it again, so the row reads
     /// back as it was inserted. Written alone, the price's image holds the cleared flag.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task A_row_changed_and_changed_back_leaves_the_trail_single_inserts_leave()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         string[] rows = { "{ id: 1, item: 7, kind: \"price\" }", "{ id: 2, item: 7, kind: \"withdrawal\" }" };
         foreach (var row in rows)
             PostgresGraphQlHost.AssertNoErrors(await AsMia($$"""mutation { prices(insert: {{row}}) }"""));
@@ -235,13 +235,13 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
     }
 
     /// <summary>The first row's trigger gives its locker to another tenant, so the third may not name it.</summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("handovers")]
     [InlineData("plain_handovers")]
     [InlineData("hooked_handovers")]
     public async Task A_parent_moved_by_an_earlier_row_refuses_a_later_one(string table)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await AsMia($$"""
             mutation { {{table}}_batch(actions: [
@@ -257,13 +257,13 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM lockers WHERE account_id = 'acct-a'")).Should().Be(2);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("handovers")]
     [InlineData("plain_handovers")]
     [InlineData("hooked_handovers")]
     public async Task A_parent_moved_by_the_last_row_is_accepted(string table)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await AsMia($$"""
             mutation { {{table}}_batch(actions: [
@@ -274,10 +274,10 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
     }
 
     /// <summary>The number a row takes is stored by the trigger of the row before it.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task A_threshold_of_zero_writes_the_rows_of_a_recorded_table_one_by_one()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await AsMia("""
             mutation { numbered_batch(actions: [{ insert: { id: 1 } }, { insert: { id: 2 } }, { insert: { id: 3 } }]) }
@@ -287,10 +287,10 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
             .Select(r => $"{r["id"]}:{r["no"]}:{r["recorded"]}").Should().Equal("1:1:1", "2:2:2", "3:3:3");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_composite_key_names_its_row()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await AsMia("""
             mutation { pairs_batch(actions: [
@@ -307,10 +307,10 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
     }
 
     /// <summary>The per-row writer cannot read back a row under the key the caller gave, and refuses it.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task A_row_stored_under_another_key_is_refused_as_a_single_insert_is()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await AsMia("""
             mutation { rekeyed_batch(actions: [{ insert: { id: 1, note: "a" } }, { insert: { id: 2, note: "b" } }]) }
@@ -321,14 +321,14 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM change_history")).Should().Be(0);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("", "{ project_id: 1, title: \"a\" }", "CONFLICT")]
     [InlineData("_operationId: \"op-1\", ", "{ project_id: 1, title: \"a\" }", "CONFLICT")]
     [InlineData("", "{ project_id: 9, title: \"b\" }", "ACCESS_DENIED")]
     [InlineData("", "{ project_id: 1, title: \"unrecordable\" }", null)]
     public async Task A_refused_row_is_named_and_nothing_is_kept(string id, string refused, string? code)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await AsMia($$"""
             mutation { entries_batch({{id}}actions: [
@@ -344,10 +344,10 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM operation_ids")).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_trail_of_edits_only_records_no_insert()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await AsMia("""
             mutation { edits_only_batch(actions: [
@@ -360,10 +360,10 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
     }
 
     /// <summary>A host's before-commit hook may judge a row by those written before it.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task A_host_hook_still_sees_the_earlier_rows()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await AsMia("""
             mutation { hooked_batch(actions: [{ insert: { id: 1 } }, { insert: { id: 2 } }, { insert: { id: 3 } }]) }
@@ -373,10 +373,10 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
         (await _host!.CountAsync("SELECT count(*) FROM change_history")).Should().Be(3);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_hosts_own_history_writer_is_called_after_each_row()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await AsMia("""
             mutation { own_writer_batch(actions: [{ insert: { id: 1 } }, { insert: { id: 2 } }, { insert: { id: 3 } }]) }
@@ -386,12 +386,12 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
     }
 
     /// <summary>A child may name a parent written earlier in the same batch, so this table keeps the per-row order.</summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("folders", 2)]
     [InlineData("plain_folders", 0)]
     public async Task A_row_may_name_a_parent_inserted_before_it(string table, int recorded)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await AsMia("""
             mutation { TABLE_batch(actions: [{ insert: { id: 1 } }, { insert: { id: 2, parent_id: 1 } }]) }
@@ -402,10 +402,10 @@ public sealed class PostgresHistoryInsertRunTests : IAsyncLifetime
     }
 
     /// <summary>The first booking's trigger closes the slot, so the second names a closed one.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task A_parent_closed_by_an_earlier_row_refuses_the_next()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await AsMia("""
             mutation { bookings_batch(actions: [{ insert: { id: 1, slot_id: 1 } }, { insert: { id: 2, slot_id: 1 } }]) }

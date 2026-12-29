@@ -32,7 +32,7 @@ public sealed class SaveForeignKeyWiringTests : IAsyncLifetime
     private SqliteConnection _keepAlive = null!;
     private IDbModel _model = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -71,7 +71,7 @@ public sealed class SaveForeignKeyWiringTests : IAsyncLifetime
             new SqliteDbConnFactory(ConnString), new MetadataLoader(Array.Empty<string>())).LoadAsync();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task Exec(string sql)
     {

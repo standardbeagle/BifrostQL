@@ -41,7 +41,7 @@ public abstract class CombinedTestBase<TDatabase> : IClassFixture<DatabaseFixtur
         return query;
     }
 
-    [SkippableFact]
+    [Fact]
     public void FilterSortPaginate_DataGridScenario()
     {
         // Simulate: show Electronics products, sorted by price desc, page 1 of 2
@@ -70,7 +70,7 @@ public abstract class CombinedTestBase<TDatabase> : IClassFixture<DatabaseFixtur
         prices.Should().BeInDescendingOrder();
     }
 
-    [SkippableFact]
+    [Fact]
     public void FilterSortPaginate_Page2()
     {
         // Get page 2 of the same query
@@ -110,7 +110,7 @@ public abstract class CombinedTestBase<TDatabase> : IClassFixture<DatabaseFixtur
         firstPage2Price.Should().BeLessThanOrEqualTo(lastPage1Price);
     }
 
-    [SkippableFact]
+    [Fact]
     public void ComplexFilter_MultiSort_Paginate()
     {
         // Orders with Total > 200, sorted by Status asc then Total desc, page 1
@@ -137,7 +137,7 @@ public abstract class CombinedTestBase<TDatabase> : IClassFixture<DatabaseFixtur
         totalCount.Should().BeGreaterThan(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public void FilterWithJoin_CustomerOrdersFiltered()
     {
         Fixture.EnsureAvailable();
@@ -186,7 +186,7 @@ public abstract class CombinedTestBase<TDatabase> : IClassFixture<DatabaseFixtur
         results[joinKey].data.All(row => row[statusIndex]?.ToString() == "Shipped").Should().BeTrue();
     }
 
-    [SkippableFact]
+    [Fact]
     public void EmptyFilterResult_WithPagination()
     {
         // Filter that returns no results

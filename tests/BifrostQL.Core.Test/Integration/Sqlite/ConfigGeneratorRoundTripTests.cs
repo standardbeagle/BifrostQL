@@ -18,7 +18,7 @@ public sealed class ConfigGeneratorRoundTripTests : IAsyncLifetime
     private const string ConnString = "Data Source=bifrost_config_generator_round_trip;Mode=Memory;Cache=Shared";
     private SqliteConnection _keepAlive = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -31,7 +31,7 @@ public sealed class ConfigGeneratorRoundTripTests : IAsyncLifetime
         await Exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL, created_at DATETIME NULL)");
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     [Fact]
     public async Task GeneratedActorPopulators_LoadThroughTheRuntimeValidator()

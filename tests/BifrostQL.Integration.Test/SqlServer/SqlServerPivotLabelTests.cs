@@ -23,13 +23,13 @@ public sealed class SqlServerPivotLabelTests : IClassFixture<SqlServerPivotLabel
     {
         public TestDatabase? Database { get; private set; }
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
         {
             if (TestDatabases.IsConfigured(TestEngine.SqlServer))
                 Database = await TestDatabases.CreateAsync(TestEngine.SqlServer, "pivot_label");
         }
 
-        public async Task DisposeAsync()
+        public async ValueTask DisposeAsync()
         {
             if (Database is not null)
                 await Database.DisposeAsync();
@@ -42,13 +42,13 @@ public sealed class SqlServerPivotLabelTests : IClassFixture<SqlServerPivotLabel
 
     private static readonly Guid First = Guid.Parse("6f9619ff-8b86-d011-b42d-00c04fc964ff");
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("flag")]
     [InlineData("token")]
     [InlineData("label")]
     public async Task Pivot_cells_match_their_values_for_each_pivot_column_type(string pivotColumn)
     {
-        Skip.IfNot(_scratch.Database is not null, TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        Assert.SkipUnless(_scratch.Database is not null, TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
         var connString = _scratch.Database!.ConnectionString;
 
         var table = $"bq_pivot_{Guid.NewGuid():N}";
@@ -95,13 +95,13 @@ public sealed class SqlServerPivotLabelTests : IClassFixture<SqlServerPivotLabel
     /// longer than 128 characters was error 103 and an empty one error 1038. A bound
     /// parameter has neither limit. "short" is the control column in every case.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData(129)]
     [InlineData(0)]
     [InlineData(128)]
     public async Task Pivot_label_that_cannot_be_an_identifier_keeps_its_cell(int labelLength)
     {
-        Skip.IfNot(_scratch.Database is not null, TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        Assert.SkipUnless(_scratch.Database is not null, TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
         var connString = _scratch.Database!.ConnectionString;
 
         var label = new string('x', labelLength);
@@ -140,12 +140,12 @@ public sealed class SqlServerPivotLabelTests : IClassFixture<SqlServerPivotLabel
     /// the NULL arm is <c>IS NULL</c>, so each cell counts its own rows. A whitespace-only
     /// label is the control.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("_null_ ", true)]
     [InlineData("   ", false)]
     public async Task Pivot_labels_that_differ_only_by_trailing_spaces_keep_their_cells(string literal, bool collides)
     {
-        Skip.IfNot(_scratch.Database is not null, TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        Assert.SkipUnless(_scratch.Database is not null, TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
         var connString = _scratch.Database!.ConnectionString;
 
         var table = $"bq_pivot_{Guid.NewGuid():N}";
@@ -190,10 +190,10 @@ public sealed class SqlServerPivotLabelTests : IClassFixture<SqlServerPivotLabel
     /// accent-sensitive column survive discovery's DISTINCT as two values but named one
     /// output column twice (error 8156). The cross-tab names no column by label.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task Pivot_labels_that_collide_only_under_an_accent_insensitive_collation_keep_their_cells()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
 
         await using var db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "pivot_ai",
             new TestDatabaseOptions { CreateClause = "COLLATE Latin1_General_CI_AI" });
@@ -230,7 +230,7 @@ public sealed class SqlServerPivotLabelTests : IClassFixture<SqlServerPivotLabel
     /// own cell: the cross-tab matches each bound parameter under the column's collation and
     /// never compares labels in .NET.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("cafe", "café")]
     [InlineData("ｶﾀ", "カタ")]
     [InlineData("かた", "カタ")]
@@ -239,7 +239,7 @@ public sealed class SqlServerPivotLabelTests : IClassFixture<SqlServerPivotLabel
     [InlineData("co\u00ADop", "coop")]
     public async Task Pivot_labels_equal_only_under_collation_folding_keep_their_cells(string first, string second)
     {
-        Skip.IfNot(_scratch.Database is not null, TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        Assert.SkipUnless(_scratch.Database is not null, TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
         var connString = _scratch.Database!.ConnectionString;
 
         var table = $"bq_pivot_{Guid.NewGuid():N}";

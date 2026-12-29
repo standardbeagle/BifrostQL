@@ -31,7 +31,7 @@ public sealed class BearerHostTests : IAsyncLifetime
         new(Encoding.UTF8.GetBytes("bearer-host-tests-signing-key-0123456789abcdef"));
     private string _dbPath = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _dbPath = Path.Combine(Path.GetTempPath(), $"bearer-host-{Guid.NewGuid():N}.db");
         DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
@@ -42,11 +42,11 @@ public sealed class BearerHostTests : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync();
     }
 
-    public Task DisposeAsync()
+    public ValueTask DisposeAsync()
     {
         SqliteConnection.ClearAllPools();
         if (File.Exists(_dbPath)) File.Delete(_dbPath);
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
     [Theory]

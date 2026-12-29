@@ -14,7 +14,6 @@ using GraphQL.Types;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
-using Xunit.Abstractions;
 using RootExecutionNode = GraphQL.Execution.RootExecutionNode;
 
 namespace BifrostQL.UI.Tests;

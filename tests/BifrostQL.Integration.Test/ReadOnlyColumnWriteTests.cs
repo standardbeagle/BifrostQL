@@ -60,18 +60,18 @@ public sealed class ReadOnlyColumnWriteTests
         """,
     };
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_ReadOnlyColumn_IsRefusedAsReadOnly_OnEveryRowForm()
     {
-        Skip.IfNot(SqlServerGraphQlHost.IsConfigured, SqlServerGraphQlHost.SkipReason);
+        Assert.SkipUnless(SqlServerGraphQlHost.IsConfigured, SqlServerGraphQlHost.SkipReason);
         await using var host = await SqlServerGraphQlHost.StartAsync("readonly_column", SqlBatches, Metadata("dbo", pascal: true));
         await AssertReadOnlyOnEveryRowFormAsync(SqlNames, (q, v) => v is null ? host.PostAsync(q) : host.PostWithVariablesAsync(q, v));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_HiddenColumns_AnswerLikeANameThatDoesNotExist()
     {
-        Skip.IfNot(SqlServerGraphQlHost.IsConfigured, SqlServerGraphQlHost.SkipReason);
+        Assert.SkipUnless(SqlServerGraphQlHost.IsConfigured, SqlServerGraphQlHost.SkipReason);
         await using var host = await SqlServerGraphQlHost.StartAsync("readonly_column", SqlBatches, Metadata("dbo", pascal: true));
         await AssertHiddenAnswerLikeNonexistentAsync(SqlNames, (q, v) => v is null ? host.PostAsync(q) : host.PostWithVariablesAsync(q, v));
     }
@@ -96,18 +96,18 @@ public sealed class ReadOnlyColumnWriteTests
         INSERT INTO vault (id, code, note) VALUES (1, 7, 'n');
         """;
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_ReadOnlyColumn_IsRefusedAsReadOnly_OnEveryRowForm()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await PostgresGraphQlHost.StartAsync("readonly_column", PgDdl, Metadata("public", pascal: false));
         await AssertReadOnlyOnEveryRowFormAsync(SnakeNames, (q, v) => v is null ? host.PostAsync(q) : host.PostWithVariablesAsync(q, v));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_HiddenColumns_AnswerLikeANameThatDoesNotExist()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await PostgresGraphQlHost.StartAsync("readonly_column", PgDdl, Metadata("public", pascal: false));
         await AssertHiddenAnswerLikeNonexistentAsync(SnakeNames, (q, v) => v is null ? host.PostAsync(q) : host.PostWithVariablesAsync(q, v));
     }

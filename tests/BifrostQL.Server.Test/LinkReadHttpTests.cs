@@ -54,7 +54,7 @@ public sealed class LinkReadHttpTests : IAsyncLifetime
     private readonly LogCapture _logs = new();
     private WebApplication _app = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         Directory.CreateDirectory(_bucketDir);
         Directory.CreateDirectory(_spaDir);
@@ -70,7 +70,7 @@ public sealed class LinkReadHttpTests : IAsyncLifetime
         _app = await StartAsync(_dbPath, _bucketDir, _spaDir, _logs, linkOptions: null);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _app.DisposeAsync();
         SqliteConnection.ClearAllPools();

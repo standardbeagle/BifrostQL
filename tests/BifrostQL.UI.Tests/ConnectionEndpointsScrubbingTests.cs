@@ -37,7 +37,7 @@ public sealed class ConnectionEndpointsScrubbingTests : IAsyncLifetime
     static ConnectionEndpointsScrubbingTests()
         => DbConnFactoryResolver.Register(BifrostDbProvider.MySql, cs => new MySqlDbConnFactory(cs));
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -51,7 +51,7 @@ public sealed class ConnectionEndpointsScrubbingTests : IAsyncLifetime
         _client = new HttpClient { BaseAddress = new Uri(address) };
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         _client.Dispose();
         if (_app is not null)

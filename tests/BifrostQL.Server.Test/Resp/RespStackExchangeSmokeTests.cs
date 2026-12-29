@@ -39,7 +39,7 @@ namespace BifrostQL.Server.Test.Resp
         private ConnectionMultiplexer _mux = null!;
         private IDatabase _db = null!;
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
         {
             var store = new FakeRespCredentialStore()
                 .Add(LoginUser, LoginSecret, RespTcpServerHarness.TenantPrincipal("user-a", "tenant-a"));
@@ -60,7 +60,7 @@ namespace BifrostQL.Server.Test.Resp
             _db = _mux.GetDatabase();
         }
 
-        public async Task DisposeAsync()
+        public async ValueTask DisposeAsync()
         {
             if (_mux is not null) await _mux.DisposeAsync();
             await _server.DisposeAsync();

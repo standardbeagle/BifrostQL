@@ -41,7 +41,7 @@ public sealed class BatchActionIndexTests : IAsyncLifetime
         "main.tags { batch-duplicate-policy: reject }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -63,7 +63,7 @@ public sealed class BatchActionIndexTests : IAsyncLifetime
         await Exec("INSERT INTO tags(id, label) VALUES (1, 'one'), (2, 'two')");
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     [Fact]
     public async Task UniqueViolation_OnTheThirdInsert_NamesIt()

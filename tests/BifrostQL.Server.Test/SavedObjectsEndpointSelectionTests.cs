@@ -33,7 +33,7 @@ public sealed class SavedObjectsEndpointSelectionTests : IAsyncLifetime
     private readonly string _savedObjectsDir = Path.Combine(Path.GetTempPath(), $"so-endpoint-store-{Guid.NewGuid():N}");
     private IHost? _host;
 
-    public Task InitializeAsync()
+    public ValueTask InitializeAsync()
     {
         DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
         using var conn = new SqliteConnection($"Data Source={_dbPath}");
@@ -41,10 +41,10 @@ public sealed class SavedObjectsEndpointSelectionTests : IAsyncLifetime
         using var cmd = conn.CreateCommand();
         cmd.CommandText = "CREATE TABLE widgets (id INTEGER PRIMARY KEY, name TEXT NULL);";
         cmd.ExecuteNonQuery();
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null)
         {

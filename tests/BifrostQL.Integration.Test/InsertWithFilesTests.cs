@@ -69,7 +69,7 @@ public sealed class InsertWithFilesTests
 
     // ---- the create --------------------------------------------------------------------------
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Sqlite)]
     [InlineData(Postgres)]
     public async Task ACallerWhoMayOnlyCreate_InsertsTheRowWithItsFile_AndReadsBackTheBytes(string engine)
@@ -106,7 +106,7 @@ public sealed class InsertWithFilesTests
         (await host.RowsAsync("SELECT op FROM __outbox")).Should().ContainSingle().Which["op"].Should().Be("insert");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Sqlite)]
     [InlineData(Postgres)]
     public async Task NothingIsVisibleToASecondConnection_WhileTheFileIsStored(string engine)
@@ -121,7 +121,7 @@ public sealed class InsertWithFilesTests
         (await host.CountAsync("invoice_attachments")).Should().Be(1);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Sqlite, null)]
     [InlineData(Postgres, null)]
     [InlineData(Sqlite, "key-1")]
@@ -149,7 +149,7 @@ public sealed class InsertWithFilesTests
         open.Should().Be(0);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Sqlite)]
     [InlineData(Postgres)]
     public async Task UpdateStaysDenied_ByEveryForm(string engine)
@@ -216,7 +216,7 @@ public sealed class InsertWithFilesTests
         }
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Refusals))]
     public async Task ARefusedInsert_LeavesNoRowAndOnlyTheFilesThatWereThere(string engine, string refusal)
     {
@@ -326,7 +326,7 @@ public sealed class InsertWithFilesTests
 
     // ---- the write's neighbours ---------------------------------------------------------------
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Sqlite)]
     [InlineData(Postgres)]
     public async Task ARowATriggerDrops_IsRefused_AndItsFileRemoved(string engine)
@@ -364,7 +364,7 @@ public sealed class InsertWithFilesTests
         (await host.RowsAsync("SELECT file FROM gated_docs")).Single()["file"].Should().Contain(stored);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Sqlite)]
     [InlineData(Postgres)]
     public async Task ARetryWithTheSameIdempotencyKey_AnswersTheFirstRow_AndStoresNothingMore(string engine)
@@ -391,7 +391,7 @@ public sealed class InsertWithFilesTests
         host.Hook.Stores.Should().Be(stores, "a recorded id is answered before anything is stored");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Sqlite)]
     [InlineData(Postgres)]
     public async Task ARequestThatLosesTheIdempotencyKeyWhileItStores_AnswersTheWinner_AndRemovesItsOwnFile(string engine)
@@ -502,7 +502,7 @@ public sealed class InsertWithFilesTests
             string connectionString;
             if (engine == Postgres)
             {
-                Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+                Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
                 var database = await TestDatabases.CreateAsync(TestEngine.Postgres, "insert_files");
                 connectionString = database.ConnectionString;
                 DbConnFactoryResolver.Register(BifrostDbProvider.PostgreSql, cs => new PostgresDbConnFactory(cs));

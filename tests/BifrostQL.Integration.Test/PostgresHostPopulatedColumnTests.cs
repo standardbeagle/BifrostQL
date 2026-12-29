@@ -28,7 +28,7 @@ public sealed class PostgresHostPopulatedColumnTests : IAsyncLifetime
 
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
@@ -36,15 +36,15 @@ public sealed class PostgresHostPopulatedColumnTests : IAsyncLifetime
             bifrost: options => options.AddMutationTransformers(new IMutationTransformer[] { new StampPerson() }));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task InsertWithoutAHostPopulatedColumn_ReachesTheTransformer_ThatStampsIt()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync("""mutation { time_entries(insert: { minutes: 30 }) }""", "7");
 
@@ -52,10 +52,10 @@ public sealed class PostgresHostPopulatedColumnTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM time_entries WHERE person_id = 7 AND minutes = 30")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task InsertWithoutAHostPopulatedColumn_NoTransformerStampsIt_TheConstraintRefusesTheRow()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync("""mutation { unstamped(insert: { minutes: 30 }) }""", "7");
 

@@ -39,7 +39,7 @@ public sealed class ChatConnectorRowCeilingTests : IAsyncLifetime
         "main.links { chat-connector: media; chat-media-column: url }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(_connString);
         await _keepAlive.OpenAsync();
@@ -68,7 +68,7 @@ public sealed class ChatConnectorRowCeilingTests : IAsyncLifetime
             new QueryTransformerService(new FilterTransformersWrap { Transformers = Array.Empty<IFilterTransformer>() }));
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task Exec(string sql)
     {

@@ -13,11 +13,11 @@ namespace BifrostQL.Dba.Test;
 /// </summary>
 public sealed class DbaTestDbTests
 {
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task The_standard_fixture_seeds_and_probes(BifrostDbProvider engine)
     {
-        Skip.IfNot(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? null : DbaTestDb.NotConfiguredReason(engine));
+        Assert.SkipUnless(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? "" : DbaTestDb.NotConfiguredReason(engine));
         await using var db = await DbaTestDb.CreateAsync(engine, "dba-fixture");
 
         Convert.ToInt64(await db.ScalarAsync("SELECT COUNT(*) FROM orders"), CultureInfo.InvariantCulture).Should().Be(DbaTestDb.OrderRows);

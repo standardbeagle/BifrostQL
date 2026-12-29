@@ -28,7 +28,7 @@ namespace BifrostQL.Server.Test
         private readonly string _bucket = Path.Join(Path.GetTempPath(), $"bifrost-blob-files-{Guid.NewGuid():N}");
         private S3ListingRealDbHarness _harness = null!;
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
         {
             Directory.CreateDirectory(Path.Join(_bucket, "people", "photo"));
             await File.WriteAllBytesAsync(Path.Join(_bucket, "people", "photo", "1.png"), Png);
@@ -53,7 +53,7 @@ namespace BifrostQL.Server.Test
             });
         }
 
-        public async Task DisposeAsync()
+        public async ValueTask DisposeAsync()
         {
             await _harness.DisposeAsync();
             if (Directory.Exists(_bucket))

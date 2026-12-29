@@ -31,7 +31,7 @@ public sealed class PostgresDenialFirstTests : IAsyncLifetime
 
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
@@ -39,15 +39,15 @@ public sealed class PostgresDenialFirstTests : IAsyncLifetime
             bifrost: options => options.AddMutationTransformers(new IMutationTransformer[] { new GuardedRefusal() }));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task DeniedKeyOnlyUpdate_AnswersTheTransformersRefusal_NotNoUpdateColumns()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync("""mutation { guarded(update: { id: 1 }) }""");
 
@@ -55,10 +55,10 @@ public sealed class PostgresDenialFirstTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM guarded WHERE name = 'seed'")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task DeniedUpdateOfAKeylessView_AnswersTheTransformersRefusal_NotZero()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync("""mutation { guarded_view(update: { name: "changed" }) }""");
 
@@ -66,10 +66,10 @@ public sealed class PostgresDenialFirstTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM guarded WHERE name = 'seed'")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task DeniedDeleteNamingNoColumn_AnswersTheTransformersRefusal_NotZero()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync("""mutation { guarded_view(delete: { }) }""");
 
@@ -77,20 +77,20 @@ public sealed class PostgresDenialFirstTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM guarded")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task DeniedBatchUpdateNamingOnlyTheKey_AnswersTheTransformersRefusal()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync("""mutation { guarded_batch(actions: [{ update: { id: 1 } }]) }""");
 
         AssertRefused(reply);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task DeniedEmptyUpsert_AnswersTheTransformersRefusal_NotZero()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync("""mutation { guarded_loose(upsert: { }) }""");
 
@@ -98,10 +98,10 @@ public sealed class PostgresDenialFirstTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM guarded")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task DeniedKeyOnlyUpsertOfAnExistingRow_AnswersTheTransformersRefusal_NotZero()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync("""mutation { guarded_loose(upsert: { id: 1 }) }""");
 
@@ -109,30 +109,30 @@ public sealed class PostgresDenialFirstTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM guarded WHERE name = 'seed'")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task DeniedBatchKeyOnlyUpsertOfAnExistingRow_AnswersTheTransformersRefusal()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync("""mutation { guarded_loose_batch(actions: [{ upsert: { id: 1 } }]) }""");
 
         AssertRefused(reply);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task DeniedBatchEmptyUpsert_AnswersTheTransformersRefusal()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync("""mutation { guarded_loose_batch(actions: [{ upsert: { } }]) }""");
 
         AssertRefused(reply);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AllowedKeyOnlyUpsertOfAnExistingRow_StillAnswersZero()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync("""mutation { open_loose(upsert: { id: 1 }) }""");
 
@@ -140,10 +140,10 @@ public sealed class PostgresDenialFirstTests : IAsyncLifetime
         reply.RootElement.GetProperty("data").GetProperty("open_loose").GetInt32().Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AllowedKeyOnlyUpdate_StillAnswersNoUpdateColumns()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync("""mutation { open_rows(update: { id: 1 }) }""");
 

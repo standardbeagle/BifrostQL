@@ -54,7 +54,7 @@ public sealed class PostgresConstraintMessagesTests : IAsyncLifetime
 
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
@@ -62,15 +62,15 @@ public sealed class PostgresConstraintMessagesTests : IAsyncLifetime
             services: s => s.AddBifrostDatabaseErrorMapper<NameMapper>());
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Unique_AnswersTheSentence_UnderItsField()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var error = PostgresGraphQlHost.FirstError(await _host!.PostAsync(
             """mutation { clients(insert: { id: 3, name: "New", email: "ops@acme.test" }) }"""));
@@ -78,10 +78,10 @@ public sealed class PostgresConstraintMessagesTests : IAsyncLifetime
         AssertWorded(error, EmailTaken, BifrostExecutionError.ConflictCode, "clients_email_unique", "email");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ForeignKey_OnDelete_AnswersTheSentence_WithNoColumns()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var error = PostgresGraphQlHost.FirstError(await _host!.PostAsync("""mutation { clients(delete: { id: 1 }) }"""));
 
@@ -89,10 +89,10 @@ public sealed class PostgresConstraintMessagesTests : IAsyncLifetime
         error.GetProperty("extensions").TryGetProperty("columns", out _).Should().BeFalse();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Check_AnswersTheSentence_UnderItsField()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var error = PostgresGraphQlHost.FirstError(await _host!.PostAsync(
             """mutation { projects(insert: { id: 11, client_id: 2, budget: -5 }) }"""));
@@ -100,10 +100,10 @@ public sealed class PostgresConstraintMessagesTests : IAsyncLifetime
         AssertWorded(error, BudgetPositive, BifrostExecutionError.CheckViolationCode, "projects_budget_positive", "budget");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Exclusion_AnswersTheSentence_UnderTheGraphQlFieldName()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var error = PostgresGraphQlHost.FirstError(await _host!.PostAsync(
             """mutation { rooms(insert: { id: 2, room_no: 101 }) }"""));
@@ -112,10 +112,10 @@ public sealed class PostgresConstraintMessagesTests : IAsyncLifetime
         error.GetRawText().Should().NotContain("room-no", "the wire names the GraphQL field, not the database column");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task UnlistedConstraint_NamesItsKeyColumn_WithTheDefaultSentence()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var error = PostgresGraphQlHost.FirstError(await _host!.PostAsync(
             """mutation { clients(insert: { id: 4, name: "Other", email: "o@o.test", code: "A1" }) }"""));
@@ -126,10 +126,10 @@ public sealed class PostgresConstraintMessagesTests : IAsyncLifetime
             .Should().Equal("code");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task HostMapper_WinsOverTheListedSentence()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var error = PostgresGraphQlHost.FirstError(await _host!.PostAsync(
             """mutation { clients(insert: { id: 5, name: "Acme", email: "fresh@acme.test" }) }"""));
@@ -139,10 +139,10 @@ public sealed class PostgresConstraintMessagesTests : IAsyncLifetime
         error.GetProperty("extensions").TryGetProperty("columns", out _).Should().BeFalse();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task InABatch_TheSentenceCarriesItsFieldsAndTheActionIndex()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var error = PostgresGraphQlHost.FirstError(await _host!.PostAsync(
             """

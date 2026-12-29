@@ -62,23 +62,23 @@ public sealed class PostgresWriteScopeInsertRunTests : IAsyncLifetime
     private PostgresGraphQlHost? _host;
     private NpgsqlStatements? _statements;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync("scope_runs", Ddl, Metadata);
         _statements = new NpgsqlStatements(new NpgsqlConnectionStringBuilder(_host.ConnectionString).Database!);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         _statements?.Dispose();
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_run_with_history_takes_one_insert_and_one_scope_check()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var rows = Enumerable.Range(0, 300).Select(i => i % 3 == 0
             ? $"person_id: \"mia\", project_id: 9, note: \"n{i}\""
             : $"person_id: \"zoe\", project_id: {i % 3}, note: \"n{i}\"");
@@ -92,10 +92,10 @@ public sealed class PostgresWriteScopeInsertRunTests : IAsyncLifetime
         _statements.Count("SELECT", "\"entries\"").Should().Be(2, "one scope check and one read-back for the history");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_run_without_history_takes_one_insert()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await Batch("plain", Enumerable.Repeat("project_id: 1", 200).ToArray()));
 
@@ -104,10 +104,10 @@ public sealed class PostgresWriteScopeInsertRunTests : IAsyncLifetime
         _statements.Count("SELECT", "\"plain\"").Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_threshold_of_zero_writes_the_rows_one_by_one()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await Batch("single", "project_id: 1", "project_id: 2"));
 
@@ -115,10 +115,10 @@ public sealed class PostgresWriteScopeInsertRunTests : IAsyncLifetime
     }
 
     /// <summary>More scoped values than one statement of the check before the run takes.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task Every_distinct_value_is_checked()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         await ExecuteAsync("INSERT INTO members SELECT n, 'mia', true FROM generate_series(100, 219) n");
         var rows = Enumerable.Range(100, 120).Select(n => $"project_id: {n}").ToArray();
 
@@ -129,10 +129,10 @@ public sealed class PostgresWriteScopeInsertRunTests : IAsyncLifetime
         await AssertRefusedAsync(await Batch("plain", rows), 117, "plain", expectedRows: 120);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_composite_key_is_checked_by_all_its_parts()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         const string id = "7a0c5c0e-3d0b-4c39-9d0a-5a3f7f3f1b01";
 
         PostgresGraphQlHost.AssertNoErrors(await Batch("pairs",
@@ -142,24 +142,24 @@ public sealed class PostgresWriteScopeInsertRunTests : IAsyncLifetime
     }
 
     /// <summary>A composite key must be written in full, and stored as written, for a batch as for a single insert.</summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("lines", "project_id: 1", "project_id: 1")]
     [InlineData("numbered", "project_id: 1, line_no: 2", "project_id: 1, line_no: 3")]
     public async Task A_composite_key_the_caller_did_not_write_is_refused(string table, string row, string next)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         await AssertRefusedAsync(await Batch(table, row), 0, table);
         await AssertRefusedAsync(await Batch(table, row, next), 0, table);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("project_id: 9")]
     [InlineData("project_id: 3")]
     [InlineData("project_id: 4")]
     public async Task A_row_out_of_scope_is_named_and_nothing_is_kept(string outOfScope)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await Batch("entries",
             "person_id: \"zoe\", project_id: 1", $"person_id: \"zoe\", {outOfScope}", "person_id: \"mia\", project_id: 9");
@@ -172,12 +172,12 @@ public sealed class PostgresWriteScopeInsertRunTests : IAsyncLifetime
     /// A later row's trigger makes the caller a manager of the earlier row's project, so one check
     /// after the whole run would find every row in scope.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("person_id: \"zoe\", project_id: 5")]
     [InlineData("person_id: \"zoe\", project_id: 1, note: \"move to 5\"")]
     public async Task A_membership_a_later_row_grants_does_not_admit_an_earlier_row(string earlier)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await Batch("entries", earlier, "person_id: \"mia\", project_id: 9, note: \"grant 5\"");
 
@@ -185,10 +185,10 @@ public sealed class PostgresWriteScopeInsertRunTests : IAsyncLifetime
         (await _host!.CountAsync("SELECT count(*) FROM members WHERE project_id = 5")).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_membership_an_earlier_row_grants_admits_a_later_row()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await Batch("entries",
             "person_id: \"mia\", project_id: 9, note: \"grant 5\"", "person_id: \"zoe\", project_id: 5"));
@@ -198,12 +198,12 @@ public sealed class PostgresWriteScopeInsertRunTests : IAsyncLifetime
     }
 
     /// <summary>The earlier row was in scope when it was written; what a later row does is no refusal of it.</summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("revoke 1")]
     [InlineData("move earlier")]
     public async Task What_a_later_row_changes_does_not_refuse_an_earlier_row(string later)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await Batch("entries",
             "person_id: \"zoe\", project_id: 1", $"person_id: \"mia\", project_id: 9, note: \"{later}\""));
@@ -211,10 +211,10 @@ public sealed class PostgresWriteScopeInsertRunTests : IAsyncLifetime
         (await _host!.CountAsync("SELECT count(*) FROM entries")).Should().Be(2);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_scoped_column_the_database_fills_is_judged_as_stored()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await Batch("entries", "minutes: 5", "minutes: 6"));
         (await _host!.CountAsync("SELECT count(*) FROM entries WHERE project_id = 1 AND person_id = 'zoe'")).Should().Be(2);
@@ -223,10 +223,10 @@ public sealed class PostgresWriteScopeInsertRunTests : IAsyncLifetime
             await Batch("entries", "minutes: 7", "person_id: \"zoe\", project_id: null"), 1, "entries", expectedRows: 2);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task An_exempt_caller_is_not_checked()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await BatchAs("entries.any", "entries",
             "person_id: \"zoe\", project_id: 9", "person_id: \"zoe\", project_id: 8"));

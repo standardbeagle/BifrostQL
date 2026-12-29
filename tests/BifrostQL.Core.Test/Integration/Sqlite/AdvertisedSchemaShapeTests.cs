@@ -29,7 +29,7 @@ public sealed class AdvertisedSchemaShapeTests : IAsyncLifetime
     private ISchema _schema = null!;
     private SqliteDbConnFactory _factory = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -62,7 +62,7 @@ public sealed class AdvertisedSchemaShapeTests : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     [Fact]
     public void GeneratedSdl_AdvertisesNoDynamicJoinContainers()

@@ -32,7 +32,7 @@ public abstract class SortingTestBase<TDatabase> : IClassFixture<DatabaseFixture
         };
     }
 
-    [SkippableFact]
+    [Fact]
     public void SortAscending_ByName()
     {
         var query = BuildQuery("Categories", sort: new List<string> { "Name_asc" });
@@ -45,7 +45,7 @@ public abstract class SortingTestBase<TDatabase> : IClassFixture<DatabaseFixture
         names.Should().BeInAscendingOrder();
     }
 
-    [SkippableFact]
+    [Fact]
     public void SortDescending_ByName()
     {
         var query = BuildQuery("Categories", sort: new List<string> { "Name_desc" });
@@ -58,7 +58,7 @@ public abstract class SortingTestBase<TDatabase> : IClassFixture<DatabaseFixture
         names.Should().BeInDescendingOrder();
     }
 
-    [SkippableFact]
+    [Fact]
     public void SortAscending_ByPrice()
     {
         var query = BuildQuery("Products", sort: new List<string> { "Price_asc" });
@@ -71,7 +71,7 @@ public abstract class SortingTestBase<TDatabase> : IClassFixture<DatabaseFixture
         prices.Should().BeInAscendingOrder();
     }
 
-    [SkippableFact]
+    [Fact]
     public void SortDescending_ByPrice()
     {
         var query = BuildQuery("Products", sort: new List<string> { "Price_desc" });
@@ -84,7 +84,7 @@ public abstract class SortingTestBase<TDatabase> : IClassFixture<DatabaseFixture
         prices.Should().BeInDescendingOrder();
     }
 
-    [SkippableFact]
+    [Fact]
     public void SortAscending_ById()
     {
         var query = BuildQuery("Products", sort: new List<string> { "Id_asc" });
@@ -97,7 +97,7 @@ public abstract class SortingTestBase<TDatabase> : IClassFixture<DatabaseFixture
         ids.Should().BeInAscendingOrder();
     }
 
-    [SkippableFact]
+    [Fact]
     public void SortWithPagination_MaintainsOrder()
     {
         // Sort all products by price ascending, then take page 2
@@ -119,7 +119,7 @@ public abstract class SortingTestBase<TDatabase> : IClassFixture<DatabaseFixture
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public void MultiColumnSort()
     {
         // Sort by CategoryId asc, then Price desc

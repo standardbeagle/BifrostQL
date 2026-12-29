@@ -36,7 +36,7 @@ public sealed class TreeWriteSetBasedTests : IAsyncLifetime
     private readonly ConcurrentQueue<string> _chainRuns = new();
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
@@ -50,15 +50,15 @@ public sealed class TreeWriteSetBasedTests : IAsyncLifetime
             bifrost: options => options.AddMutationTransformers(new IMutationTransformer[] { new StampOwner(_chainRuns) }));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Save_WritesEachLevelInOneInsert_AndLinksChildrenToTheirOwnParents()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync($$"""mutation { projects(save: { name: "p", tasks: [{{Tasks(20, 3)}}] }) }""", "1");
 
@@ -67,10 +67,10 @@ public sealed class TreeWriteSetBasedTests : IAsyncLifetime
         _chainRuns.Count(u => u == "1").Should().Be(81, "the chain runs once per node");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Sync_OfANewTree_WritesEachLevelInOneInsert()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync($$"""mutation { projects(sync: { name: "p", tasks: [{{Tasks(5, 2)}}] }) }""", "2");
 
@@ -78,10 +78,10 @@ public sealed class TreeWriteSetBasedTests : IAsyncLifetime
         await AssertTreeAsync(owner: 2, tasks: 5, stepsPerTask: 2);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Tree_OfMoreNodesThanBatchMaxSize_IsRefused_AndWritesNothing()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync($$"""mutation { projects(save: { name: "p", tasks: [{{Tasks(100, 0)}}] }) }""", "3");
 

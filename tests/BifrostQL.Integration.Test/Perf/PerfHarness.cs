@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using BifrostQL.Integration.Test.Infrastructure;
 using System.Data;
 using System.Data.Common;
@@ -24,9 +25,10 @@ namespace BifrostQL.Integration.Test.Perf;
 /// only when <c>BIFROST_PERF=1</c>, so the epic and release tiers never pay for the seeding
 /// and never flake on a slow machine.
 /// </summary>
-public sealed class PerfFactAttribute : SkippableFactAttribute
+public sealed class PerfFactAttribute : FactAttribute
 {
-    public PerfFactAttribute()
+    public PerfFactAttribute([CallerFilePath] string? sourceFilePath = null, [CallerLineNumber] int sourceLineNumber = -1)
+        : base(sourceFilePath, sourceLineNumber)
     {
         if (Environment.GetEnvironmentVariable("BIFROST_PERF") != "1")
             Skip = "Measurement only: set BIFROST_PERF=1 to run.";

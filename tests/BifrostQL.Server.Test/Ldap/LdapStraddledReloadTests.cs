@@ -19,7 +19,7 @@ namespace BifrostQL.Server.Test.Ldap
         private StaleReadHost _host = null!;
         private LdapSearchExecutor _search = null!;
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
         {
             _host = await StaleReadHost.StartAsync(nameof(LdapStraddledReloadTests), new[]
             {
@@ -35,7 +35,7 @@ namespace BifrostQL.Server.Test.Ldap
                 new LdapWireOptions { PagedResultsCookieSecret = "straddle-test-cookie-secret", Endpoint = StaleReadHost.EndpointPath });
         }
 
-        public async Task DisposeAsync() => await _host.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _host.DisposeAsync();
 
         private Task<LdapSearchOutcome> SearchAsync()
         {

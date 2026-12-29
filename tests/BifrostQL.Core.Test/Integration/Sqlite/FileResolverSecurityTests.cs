@@ -41,7 +41,7 @@ public sealed class FileResolverSecurityTests : IAsyncLifetime
         "*.attachments { tenant-filter: tenant_id; soft-delete: deleted_at }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _connectionString = $"Data Source=bifrost_file_security_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
         _keepAlive = new SqliteConnection(_connectionString);
@@ -89,7 +89,7 @@ public sealed class FileResolverSecurityTests : IAsyncLifetime
         Directory.CreateDirectory(_bucketDir);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _keepAlive.DisposeAsync();
         if (Directory.Exists(_bucketDir))

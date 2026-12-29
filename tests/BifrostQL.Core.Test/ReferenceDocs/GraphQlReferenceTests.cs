@@ -90,7 +90,7 @@ public sealed partial class GraphQlReferenceTests : IAsyncLifetime
     private IDbModel _model = null!;
     private ISchema _schema = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -103,7 +103,7 @@ public sealed partial class GraphQlReferenceTests : IAsyncLifetime
         _schema.Initialize();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     [Fact]
     public void GraphQlApiPage_MatchesTheSchemaGenerator()

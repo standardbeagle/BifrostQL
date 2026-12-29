@@ -17,11 +17,11 @@ public class SqlServerSchemaLoadingTests : IAsyncLifetime
     private TestDatabase? _db;
     private IDbModel? _loadedModel;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!TestDatabases.IsConfigured(TestEngine.SqlServer))
         {
-            Skip.If(true, TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+            Assert.SkipWhen(true, TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
             return;
         }
 
@@ -40,7 +40,7 @@ public class SqlServerSchemaLoadingTests : IAsyncLifetime
         _loadedModel = await loader.LoadAsync();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_db is not null) await _db.DisposeAsync();
     }
@@ -143,13 +143,13 @@ CREATE TABLE TestSchema.CustomSchemaTable (
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public void LoadedModel_ShouldNotBeNull()
     {
         _loadedModel.Should().NotBeNull();
     }
 
-    [SkippableFact]
+    [Fact]
     public void LoadedModel_ShouldContainAllTables()
     {
         var tableNames = _loadedModel!.Tables.Select(t => t.DbName).ToList();
@@ -167,7 +167,7 @@ CREATE TABLE TestSchema.CustomSchemaTable (
         tableNames.Should().Contain("CustomSchemaTable");
     }
 
-    [SkippableFact]
+    [Fact]
     public void DataTypesTable_ShouldHaveCorrectColumns()
     {
         var table = _loadedModel!.Tables.First(t => t.DbName == "DataTypes");
@@ -192,7 +192,7 @@ CREATE TABLE TestSchema.CustomSchemaTable (
         decimalCol.EffectiveDataType.Should().Be("decimal");
     }
 
-    [SkippableFact]
+    [Fact]
     public void CompositePKTable_ShouldHaveCompositePrimaryKey()
     {
         var table = _loadedModel!.Tables.First(t => t.DbName == "CompositePK");
@@ -203,7 +203,7 @@ CREATE TABLE TestSchema.CustomSchemaTable (
         pkColumns.Select(c => c.ColumnName).Should().Contain("UserId");
     }
 
-    [SkippableFact]
+    [Fact]
     public void OrderItemsTable_ShouldHaveForeignKeyToOrders()
     {
         var orderItemsTable = _loadedModel!.Tables.First(t => t.DbName == "OrderItems");
@@ -217,7 +217,7 @@ CREATE TABLE TestSchema.CustomSchemaTable (
         link.ParentTable.DbName.Should().Be("Orders");
     }
 
-    [SkippableFact]
+    [Fact]
     public void SelfReferencingTable_ShouldHaveSelfJoin()
     {
         var table = _loadedModel!.Tables.First(t => t.DbName == "SelfReferencing");
@@ -231,7 +231,7 @@ CREATE TABLE TestSchema.CustomSchemaTable (
         link.ChildTable.DbName.Should().Be("SelfReferencing");
     }
 
-    [SkippableFact]
+    [Fact]
     public void NullabilityTest_ShouldCorrectlyIdentifyNullableColumns()
     {
         var table = _loadedModel!.Tables.First(t => t.DbName == "NullabilityTest");
@@ -244,7 +244,7 @@ CREATE TABLE TestSchema.CustomSchemaTable (
         table.Columns.First(c => c.ColumnName == "OptionalDecimal").IsNullable.Should().BeTrue();
     }
 
-    [SkippableFact]
+    [Fact]
     public void CustomSchemaTable_ShouldBeLoadedWithSchemaQualification()
     {
         // Schema qualifier lives on TableSchema; DbName is the raw table name.
@@ -254,7 +254,7 @@ CREATE TABLE TestSchema.CustomSchemaTable (
         table.Should().NotBeNull();
     }
 
-    [SkippableFact]
+    [Fact]
     public void IdentityColumns_ShouldBeMarkedCorrectly()
     {
         var dataTypesTable = _loadedModel!.Tables.First(t => t.DbName == "DataTypes");
@@ -268,7 +268,7 @@ CREATE TABLE TestSchema.CustomSchemaTable (
         compositePKTable.Columns.Should().NotContain(c => c.IsIdentity);
     }
 
-    [SkippableFact]
+    [Fact]
     public void OrdersTable_ShouldHaveMultiLinkToOrderItems()
     {
         var ordersTable = _loadedModel!.Tables.First(t => t.DbName == "Orders");
@@ -280,7 +280,7 @@ CREATE TABLE TestSchema.CustomSchemaTable (
         link.ParentTable.DbName.Should().Be("Orders");
     }
 
-    [SkippableFact]
+    [Fact]
     public void AllTables_ShouldHaveKeyColumns()
     {
         foreach (var table in _loadedModel!.Tables)

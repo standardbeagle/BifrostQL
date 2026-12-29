@@ -41,7 +41,7 @@ public sealed class PostgresRetentionKeyTypeTests : IAsyncLifetime
     private IDbConnFactory _connFactory = null!;
     private PathCache<Inputs> _pathCache = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (Master is null) return;
         _db = await TestDatabases.CreateAsync(TestEngine.Postgres, "ret_key");
@@ -66,15 +66,15 @@ public sealed class PostgresRetentionKeyTypeTests : IAsyncLifetime
         })));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_db is not null) await _db.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task PurgeOnce_UuidBigintAndTextKeys_DeletesEachExpiredRow_KeepsEachLiveRow()
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reader = new QueryIntentExecutor(_pathCache, new QueryTransformerService(new FilterTransformersWrap
         {

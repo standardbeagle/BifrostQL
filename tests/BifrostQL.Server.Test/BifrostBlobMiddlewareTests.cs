@@ -35,12 +35,12 @@ namespace BifrostQL.Server.Test
 
         private S3ListingRealDbHarness _harness = null!;
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
         {
             _harness = await S3ListingRealDbHarness.StartAsync(nameof(BifrostBlobMiddlewareTests), MetadataRules, SeedSql());
         }
 
-        public async Task DisposeAsync() => await _harness.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _harness.DisposeAsync();
 
         private static readonly string[] MetadataRules =
         {

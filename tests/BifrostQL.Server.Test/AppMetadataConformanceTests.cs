@@ -40,7 +40,7 @@ public sealed class AppMetadataConformanceTests : IAsyncLifetime
     private SqliteConnection _keepAlive = null!;
     private IHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(_connString);
         await _keepAlive.OpenAsync();
@@ -49,7 +49,7 @@ public sealed class AppMetadataConformanceTests : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null)
         {

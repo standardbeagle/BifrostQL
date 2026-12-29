@@ -52,7 +52,7 @@ public sealed class MutationAdditionalFilterIntegrationTests : IAsyncLifetime
 
     private const string RowScopeExpression = "tenant_id = {tenant_id}";
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _connectionString = $"Data Source=bifrost_addfilter_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
         _keepAlive = new SqliteConnection(_connectionString);
@@ -88,7 +88,7 @@ public sealed class MutationAdditionalFilterIntegrationTests : IAsyncLifetime
         _schema = DbSchema.FromModel(_model);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _keepAlive.DisposeAsync();
     }

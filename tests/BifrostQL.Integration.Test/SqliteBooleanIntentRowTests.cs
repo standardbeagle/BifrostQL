@@ -25,7 +25,7 @@ public sealed class SqliteBooleanIntentRowTests : IAsyncLifetime
     private string ConnectionString => $"Data Source={_path};Pooling=False";
     private PathCache<Inputs> _pathCache = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         await using (var conn = new SqliteConnection(ConnectionString))
         {
@@ -50,11 +50,11 @@ public sealed class SqliteBooleanIntentRowTests : IAsyncLifetime
         })));
     }
 
-    public Task DisposeAsync()
+    public ValueTask DisposeAsync()
     {
         SqliteConnection.ClearAllPools();
         File.Delete(_path);
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
     [Fact]

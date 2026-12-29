@@ -28,7 +28,7 @@ public sealed class UpsertPrimaryKeyArgumentTests : IAsyncLifetime
     private SqliteConnection _keepAlive = null!;
     private IDbModel _model = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -49,7 +49,7 @@ public sealed class UpsertPrimaryKeyArgumentTests : IAsyncLifetime
         _model = await new DbModelLoader(factory, new MetadataLoader(Array.Empty<string>())).LoadAsync();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     [Fact]
     public async Task Upsert_MissingRow_InsertsUnderPrimaryKeyArgument_NotTheInputKey()

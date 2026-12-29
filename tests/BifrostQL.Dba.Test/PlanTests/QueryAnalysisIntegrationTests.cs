@@ -10,7 +10,6 @@ using BifrostQL.Dba.Session;
 using BifrostQL.UI.NativeBridge;
 using FluentAssertions;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace BifrostQL.Dba.Test.PlanTests;
 
@@ -28,7 +27,7 @@ public sealed class QueryAnalysisIntegrationTests(StandardDbaTestDbs databases, 
     private const string CustomerLookup = "SELECT id, total FROM orders WHERE customer_id = 1";
 
     private static void SkipUnlessConfigured(BifrostDbProvider engine) =>
-        Skip.IfNot(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? null : DbaTestDb.NotConfiguredReason(engine));
+        Assert.SkipUnless(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? "" : DbaTestDb.NotConfiguredReason(engine));
 
     private static DbaPlan PlanOf(JsonElement result)
     {
@@ -37,7 +36,7 @@ public sealed class QueryAnalysisIntegrationTests(StandardDbaTestDbs databases, 
         return JsonSerializer.Deserialize<DbaPlan>(data.GetProperty("plan").GetRawText(), new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Estimated_plan_of_a_customer_lookup_reads_a_customer_index(BifrostDbProvider engine)
     {
@@ -63,7 +62,7 @@ public sealed class QueryAnalysisIntegrationTests(StandardDbaTestDbs databases, 
             PlanFixtures.CostsSumToWhole(plan);
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Explaining_two_statements_is_refused_and_runs_neither(BifrostDbProvider engine)
     {
@@ -80,7 +79,7 @@ public sealed class QueryAnalysisIntegrationTests(StandardDbaTestDbs databases, 
         Convert.ToInt64(await db.ScalarAsync("SELECT COUNT(*) FROM orders"), CultureInfo.InvariantCulture).Should().Be(DbaTestDb.OrderRows);
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Actual_plan_of_an_update_needs_the_confirmation_and_rolls_back(BifrostDbProvider engine)
     {
@@ -121,7 +120,7 @@ public sealed class QueryAnalysisIntegrationTests(StandardDbaTestDbs databases, 
     }
 
     // SQLite has no actual plans; the update fact pins its card.
-    [SkippableTheory]
+    [Theory]
     [InlineData(BifrostDbProvider.SqlServer)]
     [InlineData(BifrostDbProvider.PostgreSql)]
     [InlineData(BifrostDbProvider.MySql)]
@@ -139,7 +138,7 @@ public sealed class QueryAnalysisIntegrationTests(StandardDbaTestDbs databases, 
         PlanFixtures.Nodes(plan).Should().Contain(n => n.ActualRows == 40);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(BifrostDbProvider.SqlServer)]
     [InlineData(BifrostDbProvider.PostgreSql)]
     [InlineData(BifrostDbProvider.MySql)]
@@ -237,7 +236,7 @@ public sealed class QueryAnalysisIntegrationTests(StandardDbaTestDbs databases, 
             "the plan reads orders: {0}", Outline(plan.Data.Plan));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_Store_ranks_this_databases_queries_and_lists_each_plan_with_a_runtime_series()
     {
         SkipUnlessConfigured(BifrostDbProvider.SqlServer);

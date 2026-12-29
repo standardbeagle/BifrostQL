@@ -92,11 +92,11 @@ namespace BifrostQL.Server.Test.Resp
         private static string Label(string json) =>
             JsonDocument.Parse(json).RootElement.GetProperty("label").GetString()!;
 
-        [SkippableTheory]
+        [Theory]
         [MemberData(nameof(Engines))]
         public async Task Scan_visits_every_typed_key_once_and_each_key_reads_back(TestEngine engine)
         {
-            Skip.IfNot(TestDatabases.IsConfigured(engine), TestDatabases.NotConfiguredReason(engine));
+            Assert.SkipUnless(TestDatabases.IsConfigured(engine), TestDatabases.NotConfiguredReason(engine));
             await using var db = await RespEngineDbHarness.StartAsync(engine, "resp typed scan", Seed(engine));
             var harness = db;
 
@@ -138,10 +138,10 @@ namespace BifrostQL.Server.Test.Resp
         // MySQL reports DATETIME(6) as "datetime" and TIMESTAMP(6) as "timestamp", and its driver
         // hands both back as DateTime. Sub-second keys inside one second, a composite datetime
         // key, and a hand-written canonical key, read through SCAN, GET, HGET, MGET and EXISTS.
-        [SkippableFact]
+        [Fact]
         public async Task MySql_datetime_keys_scan_once_each_and_read_back()
         {
-            Skip.IfNot(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
+            Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
             await using var harness = await RespEngineDbHarness.StartAsync(TestEngine.MySql, "resp mysql datetime", new[]
             {
                 "CREATE TABLE events (at DATETIME(6) NOT NULL PRIMARY KEY, label VARCHAR(20) NOT NULL)",
@@ -173,10 +173,10 @@ namespace BifrostQL.Server.Test.Resp
         // A MySQL BIGINT UNSIGNED key above long.MaxValue: the key segment parsed as a long and was
         // refused ("not valid for key segment"), so the row was unreachable through every read
         // command and through SCAN's own keys.
-        [SkippableFact]
+        [Fact]
         public async Task MySql_bigint_unsigned_key_above_long_max_reads_back()
         {
-            Skip.IfNot(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
+            Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
             await using var harness = await RespEngineDbHarness.StartAsync(TestEngine.MySql, "resp mysql unsigned", new[]
             {
                 "CREATE TABLE big (k BIGINT UNSIGNED NOT NULL PRIMARY KEY, label VARCHAR(20) NOT NULL)",
@@ -217,11 +217,11 @@ namespace BifrostQL.Server.Test.Resp
         // Item 2: a key spelled differently from the stored value but equal to the engine (a GUID
         // in upper case) reads the same row through GET, MGET, EXISTS and HGET. MGET/EXISTS batch,
         // so this pins that the batch path agrees with the single-key path for these types.
-        [SkippableTheory]
+        [Theory]
         [MemberData(nameof(Engines))]
         public async Task A_key_the_engine_equates_reads_alike_on_every_read_command(TestEngine engine)
         {
-            Skip.IfNot(TestDatabases.IsConfigured(engine), TestDatabases.NotConfiguredReason(engine));
+            Assert.SkipUnless(TestDatabases.IsConfigured(engine), TestDatabases.NotConfiguredReason(engine));
             await using var db = await RespEngineDbHarness.StartAsync(engine, "resp typed equate", Seed(engine));
             var harness = db;
 

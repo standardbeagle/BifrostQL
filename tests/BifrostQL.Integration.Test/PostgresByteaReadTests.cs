@@ -19,21 +19,21 @@ public sealed class PostgresByteaReadTests : IAsyncLifetime
 
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync("bytea_read", Ddl, Array.Empty<string>());
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task GraphQl_reads_bytea_as_base64()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         using var reply = await _host!.PostAsync("{ blobs(sort: [id_asc]) { data { id data } } }");
         PostgresGraphQlHost.AssertNoErrors(reply);
 
@@ -47,10 +47,10 @@ public sealed class PostgresByteaReadTests : IAsyncLifetime
             Convert.ToBase64String(Enumerable.Repeat((byte)0xAB, 100).ToArray()));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_bytea_value_read_back_writes_the_same_bytes()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         using var reply = await _host!.PostAsync("{ blobs(filter: { id: { _eq: 1 } }) { data { data } } }");
         var read = reply.RootElement.GetProperty("data").GetProperty("blobs").GetProperty("data")[0].GetProperty("data").GetString();
 

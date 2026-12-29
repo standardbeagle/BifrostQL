@@ -34,7 +34,7 @@ public sealed class DeferredDeltaStoreReadTests : IAsyncLifetime
         ":root { history-table: main.__history }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -48,7 +48,7 @@ public sealed class DeferredDeltaStoreReadTests : IAsyncLifetime
         await Exec($"INSERT INTO change_set_deltas VALUES (70, 7, 'main.widgets', '{{\"id\":1}}', 'update', 'restore', '{{\"name\":\"{Image}\"}}', NULL, '2026-07-20T00:00:00Z')");
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task Exec(string sql)
     {

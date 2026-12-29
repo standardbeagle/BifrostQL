@@ -22,7 +22,7 @@ public sealed class OutboxHeldOrderingTests : IAsyncLifetime
     private IDbModel _model = null!;
     private SqliteDbConnFactory _factory = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -53,7 +53,7 @@ public sealed class OutboxHeldOrderingTests : IAsyncLifetime
         })).LoadAsync();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     [Fact]
     public async Task HeldRow_BlocksLaterRowsOfItsKey_AndReleaseDeliversThemInIdOrder()

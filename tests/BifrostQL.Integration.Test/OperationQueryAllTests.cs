@@ -29,7 +29,7 @@ public sealed class OperationQueryAllTests : IAsyncLifetime
     private readonly ConcurrentQueue<string> _sql = new();
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
@@ -42,15 +42,15 @@ public sealed class OperationQueryAllTests : IAsyncLifetime
                 .AddQueryObservers(new IQueryObserver[] { new SqlRecorder(_sql) }));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task QueryAll_ReadsEveryRow_PastTheRowCeiling_InOneStatement()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync("""mutation { readAll }""", "1", "reader");
 
@@ -64,10 +64,10 @@ public sealed class OperationQueryAllTests : IAsyncLifetime
         read.Should().NotContainEquivalentOf("LIMIT");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task QueryAsync_StillStopsAtTheCeiling()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync("""mutation { readWindow }""", "1", "reader");
 

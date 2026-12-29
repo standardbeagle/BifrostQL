@@ -45,20 +45,20 @@ public sealed class ApiTokenUserContextArgsTests : IAsyncLifetime
 
     private ApiTokenHost _host = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (TestDatabases.IsConfigured(TestEngine.Postgres))
             _host = await ApiTokenHost.StartAsync(Ddl, Root);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null)
             await _host.DisposeAsync();
     }
 
     private static void SkipUnlessConfigured()
-        => Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        => Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
     private async Task<(HttpStatusCode Status, JsonDocument Body)> NotesAsync(
         string? bearer = null, string? account = null, (string Subject, string Email)? session = null)
@@ -85,7 +85,7 @@ public sealed class ApiTokenUserContextArgsTests : IAsyncLifetime
             .Select(r => r.GetProperty("body").GetString()!).ToList();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_token_request_whose_header_selects_another_persons_membership_is_401()
     {
         SkipUnlessConfigured();
@@ -116,7 +116,7 @@ public sealed class ApiTokenUserContextArgsTests : IAsyncLifetime
         (await NotesAsync(bearer: token, account: "acct-none")).Status.Should().Be(HttpStatusCode.Unauthorized);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_claim_argument_reads_the_token_callers_claims_in_the_probe()
     {
         SkipUnlessConfigured();

@@ -35,7 +35,7 @@ public sealed class TransportOperationIdParityTests : IAsyncLifetime
     private IHost _host = null!;
     private uint _requestId;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _dbPath = Path.Combine(Path.GetTempPath(), $"transport-operation-id-{Guid.NewGuid():N}.db");
         DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
@@ -88,7 +88,7 @@ public sealed class TransportOperationIdParityTests : IAsyncLifetime
         }).StartAsync();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _host.StopAsync();
         _host.Dispose();

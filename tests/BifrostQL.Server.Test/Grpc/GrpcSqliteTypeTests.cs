@@ -27,14 +27,14 @@ namespace BifrostQL.Server.Test.Grpc
             "INSERT INTO kinds (id) VALUES (3)",
         };
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
         {
             _harness = await GrpcRealDbHarness.StartAsync(nameof(GrpcSqliteTypeTests), new[] { "*.kinds { grpc-write: enabled }" }, SeedSql,
                 new GrpcWireOptions { EnableWrites = true });
             _client = new GrpcWireTestClient(_harness.Invoker, _harness.Contract);
         }
 
-        public async Task DisposeAsync() => await _harness.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _harness.DisposeAsync();
 
         private static Metadata User() => GrpcRealDbHarness.Identity("u1", roles: "member");
 

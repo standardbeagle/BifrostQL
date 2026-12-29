@@ -3,7 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using BifrostQL.Integration.Test.Perf;
 using FluentAssertions;
-using Xunit.Abstractions;
+using Xunit;
 
 namespace BifrostQL.Integration.Test;
 

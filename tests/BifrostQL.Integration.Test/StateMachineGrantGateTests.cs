@@ -31,22 +31,22 @@ public sealed class StateMachineGrantGateTests : IAsyncLifetime
 
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync("transition_grants", Ddl, Metadata,
             services: s => s.AddBifrostGrantResolver<ApproverGrants>());
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_caller_holding_the_qualifier_as_a_resolved_grant_takes_the_transition()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await _host!.PostAsync(Approve, "approver"));
 
@@ -54,10 +54,10 @@ public sealed class StateMachineGrantGateTests : IAsyncLifetime
         (await StatusOf(2)).Should().Be("submitted");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_caller_holding_neither_is_refused_with_the_generic_message()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         // This caller does hold a resolved grant, only not the one the edge names.
         var reply = await _host!.PostAsync(Approve, "clerk", "staff");
@@ -67,24 +67,24 @@ public sealed class StateMachineGrantGateTests : IAsyncLifetime
         (await StatusOf(1)).Should().Be("submitted");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("orders.approve")]
     [InlineData("ops")]
     public async Task A_role_holder_and_the_admin_role_still_take_it(string role)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await _host!.PostAsync(Approve, "someone", role));
 
         (await StatusOf(1)).Should().Be("approved");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("approver", true)]
     [InlineData("clerk", false)]
     public async Task Available_transitions_offer_the_edge_to_the_grant_holder_only(string user, bool offered)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync("{ orders(_primaryKey: [\"1\"]) { data { _availableTransitions } } }", user);
 

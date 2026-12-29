@@ -15,10 +15,10 @@ namespace BifrostQL.Server.Test.Grpc
     /// </summary>
     public sealed class GrpcMySqlTypeTests
     {
-        [SkippableFact]
+        [Fact]
         public async Task MySql_row_maps_timestamp_unsigned_and_bool_to_wire_types_that_hold_their_values()
         {
-            Skip.IfNot(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
+            Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
             await using var harness = await RespEngineDbHarness.StartAsync(TestEngine.MySql, "grpc mysql types", new[]
             {
                 "CREATE TABLE typed (id BIGINT UNSIGNED NOT NULL PRIMARY KEY, ts TIMESTAMP(6) NULL, su SMALLINT UNSIGNED NULL, " +
@@ -62,10 +62,10 @@ namespace BifrostQL.Server.Test.Grpc
         /// MySQL reports DOUBLE as data type <c>double</c>, a name the mapper did not know, so the
         /// column was a proto <c>string</c> carrying decimal text. It shares the name with SQLite's DOUBLE.
         /// </summary>
-        [SkippableFact]
+        [Fact]
         public async Task MySql_double_is_proto_double()
         {
-            Skip.IfNot(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
+            Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
             await using var harness = await RespEngineDbHarness.StartAsync(TestEngine.MySql, "grpc mysql double", new[]
             {
                 "CREATE TABLE measures (id INT NOT NULL PRIMARY KEY, dbl DOUBLE NULL)",

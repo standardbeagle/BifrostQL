@@ -56,7 +56,7 @@ public sealed class ExploreChatConnectorTests : IAsyncLifetime
         "main.orders.internal_notes { visibility: hidden }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -125,7 +125,7 @@ public sealed class ExploreChatConnectorTests : IAsyncLifetime
         _connector = new ExploreChatConnector(_reads);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _provider.DisposeAsync();
         await _keepAlive.DisposeAsync();

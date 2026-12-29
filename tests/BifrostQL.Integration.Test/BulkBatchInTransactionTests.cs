@@ -32,7 +32,7 @@ public abstract class BulkBatchInTransactionTestBase : IAsyncLifetime
     private const string Ddl = "CREATE TABLE items (id INT NOT NULL PRIMARY KEY, label VARCHAR(50) NOT NULL)";
     private const string Seed = "INSERT INTO items (id, label) VALUES (1,'a'),(2,'b'),(3,'c'),(4,'d'),(5,'e')";
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (MasterConnectionString is null) return;
         _db = await TestDatabases.CreateAsync(Engine, "bulktx");
@@ -42,7 +42,7 @@ public abstract class BulkBatchInTransactionTestBase : IAsyncLifetime
         await ExecAsync(conn, null, Seed);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_db is not null) await _db.DisposeAsync();
     }
@@ -108,10 +108,10 @@ public abstract class BulkBatchInTransactionTestBase : IAsyncLifetime
     /// <summary>The scratch database's name (MySQL's schema).</summary>
     protected string DatabaseName => _db?.Name ?? "";
 
-    [SkippableFact]
+    [Fact]
     public async Task InTransaction_AppliesTheBatch_AndCommitsOnlyWithTheCaller()
     {
-        Skip.If(MasterConnectionString is null, "database not configured");
+        Assert.SkipWhen(MasterConnectionString is null, "database not configured");
         var executor = _connFactory.BulkBatchExecutor!;
 
         await using var conn = await OpenAsync();
@@ -132,10 +132,10 @@ public abstract class BulkBatchInTransactionTestBase : IAsyncLifetime
         (await StateAsync()).Should().Be("1=u,2=u,3=u,5=e,10=new");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task InTransaction_TheCallersRollbackUndoesTheWholeBatch()
     {
-        Skip.If(MasterConnectionString is null, "database not configured");
+        Assert.SkipWhen(MasterConnectionString is null, "database not configured");
         var executor = _connFactory.BulkBatchExecutor!;
 
         await using (var conn = await OpenAsync())
@@ -151,10 +151,10 @@ public abstract class BulkBatchInTransactionTestBase : IAsyncLifetime
         (await StateAsync()).Should().Be(Seeded, "no statement of the batch committed on its own");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task InTransaction_AStagingFailure_LeavesTheTransactionUsable()
     {
-        Skip.If(MasterConnectionString is null, "database not configured");
+        Assert.SkipWhen(MasterConnectionString is null, "database not configured");
         var executor = _connFactory.BulkBatchExecutor!;
 
         await using var conn = await OpenAsync();

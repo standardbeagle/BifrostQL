@@ -175,7 +175,7 @@ public sealed class PostgresLeastPrivilegeSchemaTests : IAsyncLifetime
 
     private bool Available => _master is not null;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _master = TestDatabases.MasterConnectionString(TestEngine.Postgres);
         if (_master is null) return;
@@ -200,7 +200,7 @@ public sealed class PostgresLeastPrivilegeSchemaTests : IAsyncLifetime
         await ExecAsync(_ownerConn, "INSERT INTO time_entries (person_id, note) VALUES (1, 'first')");
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_master is null) return;
         if (_db is not null)
@@ -218,10 +218,10 @@ public sealed class PostgresLeastPrivilegeSchemaTests : IAsyncLifetime
             await _db.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AppLogin_SeesThePrimaryKeysItsTablesDeclare()
     {
-        Skip.If(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
+        Assert.SkipWhen(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
 
         var app = await ReadSchemaAsync(_appConn);
 
@@ -233,10 +233,10 @@ public sealed class PostgresLeastPrivilegeSchemaTests : IAsyncLifetime
         KeyColumns(app, "public", "week_cells").Should().BeEquivalentTo("week", "person_id", "day");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AppLogin_ListsACompositeKeyInDeclaredOrder()
     {
-        Skip.If(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
+        Assert.SkipWhen(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
 
         var app = await ReadSchemaAsync(_appConn);
 
@@ -246,10 +246,10 @@ public sealed class PostgresLeastPrivilegeSchemaTests : IAsyncLifetime
             .Should().Equal(new[] { "week", "person_id", "day" }, "the listing follows conkey, not the table's column order");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AppLogin_SeesForeignKeys_WithColumnsPairedByPosition()
     {
-        Skip.If(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
+        Assert.SkipWhen(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
 
         var app = await ReadSchemaAsync(_appConn);
 
@@ -266,10 +266,10 @@ public sealed class PostgresLeastPrivilegeSchemaTests : IAsyncLifetime
             "a read-only table's foreign keys still shape its query surface");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AppLogin_SeesNoConstraintOnATableItWasNeverGranted()
     {
-        Skip.If(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
+        Assert.SkipWhen(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
 
         var app = await ReadSchemaAsync(_appConn);
 
@@ -279,10 +279,10 @@ public sealed class PostgresLeastPrivilegeSchemaTests : IAsyncLifetime
             "neither its key nor its unique index belongs to a table outside the model");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AppLogin_DoesNotTreatTheGrantedHalfOfACompositeKeyAsTheKey()
     {
-        Skip.If(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
+        Assert.SkipWhen(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
 
         var app = await ReadSchemaAsync(_appConn);
 
@@ -290,10 +290,10 @@ public sealed class PostgresLeastPrivilegeSchemaTests : IAsyncLifetime
             "column b is hidden, and a WHERE on a alone would rewrite every row sharing it");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AppLogin_DoesNotTreatTheGrantedHalfOfAUniqueIndexAsUnique()
     {
-        Skip.If(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
+        Assert.SkipWhen(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
 
         var owner = await ReadSchemaAsync(_ownerConn);
         var app = await ReadSchemaAsync(_appConn);
@@ -306,10 +306,10 @@ public sealed class PostgresLeastPrivilegeSchemaTests : IAsyncLifetime
             .IsUnique.Should().BeFalse();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AppLogin_ListsAUniqueIndexInKeyOrder()
     {
-        Skip.If(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
+        Assert.SkipWhen(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
 
         var app = await ReadSchemaAsync(_appConn);
 
@@ -319,10 +319,10 @@ public sealed class PostgresLeastPrivilegeSchemaTests : IAsyncLifetime
             .Should().Equal(new[] { "id", "z", "x", "y" }, "the listing follows indkey, not the table's column order");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AppLogin_ReadsTheSameConstraintsAndColumnsAsTheOwner_OnFullyGrantedTables()
     {
-        Skip.If(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
+        Assert.SkipWhen(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
 
         var owner = await ReadSchemaAsync(_ownerConn);
         var app = await ReadSchemaAsync(_appConn);
@@ -337,10 +337,10 @@ public sealed class PostgresLeastPrivilegeSchemaTests : IAsyncLifetime
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task OwnerLogin_ReadsExactlyWhatInformationSchemaReports()
     {
-        Skip.If(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
+        Assert.SkipWhen(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
 
         var read = await ReadSchemaAsync(_ownerConn);
 
@@ -366,10 +366,10 @@ public sealed class PostgresLeastPrivilegeSchemaTests : IAsyncLifetime
         actualForeignKeys.Should().Equal(expectedForeignKeys, "same foreign keys, same order, same column pairing");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ConstraintNameSharedAcrossTables_DoesNotLabelAnotherTablesColumnAsAKey()
     {
-        Skip.If(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
+        Assert.SkipWhen(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
 
         // Constraint names are per table. The information_schema join matched on the name alone,
         // so a check named like another table's primary key made its column read as a key.
@@ -381,10 +381,10 @@ public sealed class PostgresLeastPrivilegeSchemaTests : IAsyncLifetime
         KeyColumns(read, "public", "shared_b").Should().Equal("id");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AppLogin_UpdatesARow_ThroughTheLoadedModel()
     {
-        Skip.If(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
+        Assert.SkipWhen(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
 
         var result = await ExecuteAsync("mutation { time_entries(update: { id: 1, note: \"edited\" }) }");
 
@@ -392,10 +392,10 @@ public sealed class PostgresLeastPrivilegeSchemaTests : IAsyncLifetime
         (await ScalarAsync("SELECT note FROM time_entries WHERE id = 1")).Should().Be("edited");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AppLogin_UpsertsBothWays_ThroughTheLoadedModel()
     {
-        Skip.If(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
+        Assert.SkipWhen(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
 
         var result = await ExecuteAsync("""
             mutation {
@@ -411,10 +411,10 @@ public sealed class PostgresLeastPrivilegeSchemaTests : IAsyncLifetime
         (await ScalarAsync("SELECT note FROM time_entries WHERE id = 50")).Should().Be("fresh");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AppLogin_WalksTheForeignKeyChain_ThroughTheLoadedModel()
     {
-        Skip.If(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
+        Assert.SkipWhen(!Available, "BIFROST_TEST_POSTGRES environment variable not set");
 
         var result = await ExecuteAsync("{ time_entries { data { note people { email organizations { name } } } } }");
 

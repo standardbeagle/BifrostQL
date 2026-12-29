@@ -62,7 +62,7 @@ public sealed class ApprovalInterceptHookTests : IAsyncLifetime
         "main.pending_changes { policy-actions: read; state-column: state; initial-state: pending; states: pending, approved, rejected, expired; transitions: pending->approved|pending->rejected|pending->expired }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -138,7 +138,7 @@ public sealed class ApprovalInterceptHookTests : IAsyncLifetime
             new SqliteDbConnFactory(ConnString), new MetadataLoader(Rules)).LoadAsync();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task Exec(string sql)
     {

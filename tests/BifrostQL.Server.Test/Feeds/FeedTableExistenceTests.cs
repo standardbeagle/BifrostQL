@@ -45,10 +45,10 @@ namespace BifrostQL.Server.Test.Feeds
         private S3ListingRealDbHarness _harness = null!;
         private readonly FakeLogger<FeedMiddleware> _log = new();
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
             => _harness = await S3ListingRealDbHarness.StartAsync(nameof(FeedTableExistenceTests), MetadataRules, SeedSql);
 
-        public async Task DisposeAsync() => await _harness.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _harness.DisposeAsync();
 
         [Theory]
         [InlineData("GET", ".rss", "")]

@@ -46,7 +46,7 @@ public sealed class EavMetaColumnSecurityTests : IAsyncLifetime
     /// <summary>The plaintext behind the seeded encrypted attribute value.</summary>
     private const string SecretValue = "123-45-6789";
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -89,7 +89,7 @@ public sealed class EavMetaColumnSecurityTests : IAsyncLifetime
 
     private string Ciphertext { get; set; } = "";
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task Exec(string sql)
     {

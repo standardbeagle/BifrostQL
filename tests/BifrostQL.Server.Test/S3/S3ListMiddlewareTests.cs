@@ -44,10 +44,10 @@ namespace BifrostQL.Server.Test.S3
                 UploadedAt = new DateTime(2026, 07, 16, 8, 30, 00, DateTimeKind.Utc),
             }.ToJson().Replace("'", "''");
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
             => _harness = await S3ListingRealDbHarness.StartAsync(nameof(S3ListMiddlewareTests), MetadataRules, SeedSql());
 
-        public async Task DisposeAsync() => await _harness.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _harness.DisposeAsync();
 
         private S3Middleware Build()
         {

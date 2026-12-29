@@ -45,14 +45,14 @@ public sealed class TangledGraphFrontDoorTests
         return XDocument.Load(reader);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(ScenarioEngine.SqlServer)]
     [InlineData(ScenarioEngine.Postgres)]
     [InlineData(ScenarioEngine.MySql)]
     [InlineData(ScenarioEngine.Sqlite)]
     public async Task Feeds_of_hostile_posts_stay_valid_xml_and_carry_exactly_the_callers_visible_posts(ScenarioEngine engine)
     {
-        Skip.IfNot(TangledDb.IsAvailable(engine), engine == ScenarioEngine.Sqlite ? "" : TangledDb.NotAvailableReason(engine));
+        Assert.SkipUnless(TangledDb.IsAvailable(engine), engine == ScenarioEngine.Sqlite ? "" : TangledDb.NotAvailableReason(engine));
         await using var host = await TangledHost.StartAsync(engine, "tangled feeds");
         var s = host.Seed;
         var route = host.Db.HasSchemas ? $"/{host.Db.DefaultSchema}.posts" : "/posts";
@@ -153,14 +153,14 @@ public sealed class TangledGraphFrontDoorTests
         return rows;
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(ScenarioEngine.SqlServer)]
     [InlineData(ScenarioEngine.Postgres)]
     [InlineData(ScenarioEngine.MySql)]
     [InlineData(ScenarioEngine.Sqlite)]
     public async Task Pgwire_joins_resolve_the_right_same_named_table_and_agree_with_graphql(ScenarioEngine engine)
     {
-        Skip.IfNot(TangledDb.IsAvailable(engine), engine == ScenarioEngine.Sqlite ? "" : TangledDb.NotAvailableReason(engine));
+        Assert.SkipUnless(TangledDb.IsAvailable(engine), engine == ScenarioEngine.Sqlite ? "" : TangledDb.NotAvailableReason(engine));
         await using var host = await TangledHost.StartAsync(engine, "tangled pgwire", services => services.AddSingleton<IPgCredentialStore, Logins>());
         var s = host.Seed;
         var d = host.Db.DefaultSchema;

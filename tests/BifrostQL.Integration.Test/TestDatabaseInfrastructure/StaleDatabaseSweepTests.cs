@@ -22,12 +22,12 @@ public sealed class StaleDatabaseSweepTests
     private static bool OwnerAlive(int pid, DateTime created)
         => pid == Environment.ProcessId || (pid != DeadPid && StaleDatabasePolicy.IsOwnerAlive(pid, created));
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task Sweep_DropsDeadAndExpiredDatabases_AndLeavesLiveForeignAndLegacyOnes(TestEngine engine)
     {
         var master = TestDatabases.MasterConnectionString(engine);
-        Skip.If(master is null, TestDatabases.NotConfiguredReason(engine));
+        Assert.SkipWhen(master is null, TestDatabases.NotConfiguredReason(engine));
         // This process's own once-per-engine sweep (run by the first CreateAsync, maybe from a
         // parallel test) would race this one for the crafted databases; let it finish first.
         await using (await TestDatabases.CreateAsync(engine, "sweep settle"))
@@ -74,11 +74,11 @@ public sealed class StaleDatabaseSweepTests
         }
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task List_ReportsTheServerAgeOfANonEmptyDatabase(TestEngine engine)
     {
-        Skip.IfNot(TestDatabases.IsConfigured(engine), TestDatabases.NotConfiguredReason(engine));
+        Assert.SkipUnless(TestDatabases.IsConfigured(engine), TestDatabases.NotConfiguredReason(engine));
         await using var db = await TestDatabases.CreateAsync(engine, "sweep list age");
         await db.ExecuteAsync("CREATE TABLE t (id INT PRIMARY KEY)");
 
@@ -95,11 +95,11 @@ public sealed class StaleDatabaseSweepTests
     /// database dropped between its pg_database row and the stat failed the whole listing with
     /// 58P01 (seen on net11, 2026-12-04). The churn uses a foreign prefix so no sweep touches it.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task List_SurvivesDatabasesDroppedWhileListing_Postgres()
     {
         var master = TestDatabases.MasterConnectionString(TestEngine.Postgres);
-        Skip.If(master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         using var stop = new CancellationTokenSource();
         var churned = new List<string>();

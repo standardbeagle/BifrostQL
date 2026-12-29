@@ -28,7 +28,7 @@ public sealed class RetentionMultiEndpointPurgeTests : IAsyncLifetime
     private const string Expired = "2000-01-01 00:00:00";
     private const string Fresh = "2100-01-01 00:00:00";
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -42,7 +42,7 @@ public sealed class RetentionMultiEndpointPurgeTests : IAsyncLifetime
         await Exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)");
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task Exec(string sql)
     {

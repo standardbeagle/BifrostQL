@@ -28,7 +28,7 @@ public sealed class SqlServerDateTimeParameterTests : IAsyncLifetime
     private IDbConnFactory _connFactory = null!;
     private PathCache<Inputs> _pathCache = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (Master is null) return;
         _db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "datetime_param");
@@ -49,32 +49,32 @@ public sealed class SqlServerDateTimeParameterTests : IAsyncLifetime
         })));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_db is not null)
             await _db.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task EqFilter_OnADatetime2Column_FindsTheRow()
     {
-        Skip.IfNot(Master is not null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipUnless(Master is not null, "BIFROST_TEST_SQLSERVER not set");
 
         (await CountWhereAsync("at", At)).Should().Be(1, "the column holds exactly the value the filter names");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task EqFilter_OnALegacyDatetimeColumn_StillFindsTheRow()
     {
-        Skip.IfNot(Master is not null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipUnless(Master is not null, "BIFROST_TEST_SQLSERVER not set");
 
         (await CountWhereAsync("legacy", At)).Should().Be(1, "a datetime column rounds the stored value; the comparison must round the parameter the same way");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task UpdateByCompositeKey_WithADatetime2KeyColumn_UpdatesTheRow()
     {
-        Skip.IfNot(Master is not null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipUnless(Master is not null, "BIFROST_TEST_SQLSERVER not set");
         var writer = new MutationIntentExecutor(_pathCache, new MutationTransformersWrap { Transformers = Array.Empty<IMutationTransformer>() });
 
         var result = await writer.ExecuteAsync(new MutationIntent
@@ -89,10 +89,10 @@ public sealed class SqlServerDateTimeParameterTests : IAsyncLifetime
         result.AffectedRows.Should().Be(1, "the key names the row exactly");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Insert_IntoADatetime2Column_KeepsEveryFractionalDigit()
     {
-        Skip.IfNot(Master is not null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipUnless(Master is not null, "BIFROST_TEST_SQLSERVER not set");
         var writer = new MutationIntentExecutor(_pathCache, new MutationTransformersWrap { Transformers = Array.Empty<IMutationTransformer>() });
         var precise = new DateTime(2001, 2, 3, 4, 5, 6, DateTimeKind.Unspecified).AddTicks(1234567);
 
@@ -115,19 +115,19 @@ public sealed class SqlServerDateTimeParameterTests : IAsyncLifetime
     // GraphQL or OData client sends that text back. SQL Server converts text to datetime /
     // smalldatetime only with three fraction digits or fewer, so the write and the filter failed
     // with "Conversion failed when converting date and/or time from character string".
-    [SkippableFact]
+    [Fact]
     public async Task EqFilter_WithTheSevenDigitTextAReadReturns_OnLegacyDatetimeColumns_FindsTheRow()
     {
-        Skip.IfNot(Master is not null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipUnless(Master is not null, "BIFROST_TEST_SQLSERVER not set");
 
         (await CountWhereAsync("legacy", "2000-01-02T03:04:05.1230000")).Should().Be(1, "datetime holds .123 (stored as .1233...), and the text rounds the same way");
         (await CountWhereAsync("small", "2000-01-02T03:04:00.0000000")).Should().Be(1, "smalldatetime holds the minute the text names");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Insert_TheSevenDigitTextAReadReturns_IntoLegacyDatetimeColumns_RoundsToTheColumn()
     {
-        Skip.IfNot(Master is not null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipUnless(Master is not null, "BIFROST_TEST_SQLSERVER not set");
         var writer = new MutationIntentExecutor(_pathCache, new MutationTransformersWrap { Transformers = Array.Empty<IMutationTransformer>() });
 
         await writer.ExecuteAsync(new MutationIntent

@@ -35,21 +35,21 @@ public sealed class PostgresUuidGroupKeyTests : IAsyncLifetime
 
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync("uuid_group_key", Ddl, []);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task GroupedByAUuidForeignKey_AnswersEachKeyAsText_BesideItsSum()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         using var reply = await _host!.PostAsync(
             "{ time_entriesAggregate(groupBy: [person_id], orderBy: [{ measure: sum, column: minutes, direction: desc }]) { person_id _count _sum { minutes } } }");
@@ -63,10 +63,10 @@ public sealed class PostgresUuidGroupKeyTests : IAsyncLifetime
             "{\"person_id\":null,\"_count\":1,\"_sum\":{\"minutes\":5}}]}");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task GroupedByAUuidAndADate_OnAViewWithAFilter_AnswersBothKeys()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         using var reply = await _host!.PostAsync(
             $"{{ person_day_minutesAggregate(filter: {{ person_id: {{ _eq: \"{PersonOne}\" }} }}, groupBy: [person_id, spent_date], orderBy: [{{ measure: sum, column: minutes, direction: desc }}]) {{ person_id spent_date _sum {{ minutes }} }} }}");
@@ -78,10 +78,10 @@ public sealed class PostgresUuidGroupKeyTests : IAsyncLifetime
             $"{{\"person_id\":\"{PersonOne}\",\"spent_date\":\"2026-12-08\",\"_sum\":{{\"minutes\":30}}}}]}}");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AGroupKeyAnswersTheTextARowReadOfTheSameColumnGives()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         using var rows = await _host!.PostAsync("{ time_entries(filter: { id: { _eq: 1 } }) { data { person_id } } }");
         using var groups = await _host!.PostAsync(

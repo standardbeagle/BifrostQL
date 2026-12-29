@@ -18,10 +18,10 @@ namespace BifrostQL.Server.Test;
 /// </summary>
 public sealed class OutboxWakeChannelTests
 {
-    [SkippableFact]
+    [Fact]
     public async Task ACommittedRow_WakesTheDispatcher_BeforeItsIdlePoll()
     {
-        Skip.If(TestDatabases.MasterConnectionString(TestEngine.Postgres) is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(TestDatabases.MasterConnectionString(TestEngine.Postgres) is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         await using var database = await TestDatabases.CreateAsync(TestEngine.Postgres, "outbox_wake");
         await ExecAsync(database.ConnectionString,
             """

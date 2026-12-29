@@ -36,7 +36,7 @@ public sealed class DataToolsIntegrationTests : IClassFixture<DataToolsIntegrati
 
     public DataToolsIntegrationTests(Databases databases) => _databases = databases;
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Column_search_finds_email_across_300_tables_and_honours_the_family_filter_and_the_window(BifrostDbProvider engine)
     {
@@ -95,7 +95,7 @@ public sealed class DataToolsIntegrationTests : IClassFixture<DataToolsIntegrati
         productId.Data!.Rows.Should().ContainSingle(h => h.Table == "sales").Which.FkTo.Should().Be(new DbaColumnRef(DataToolsSeed.Schema(db), "products", "id"));
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Orphans_reports_the_inferred_link_value_17_and_skips_enforced_constraints(BifrostDbProvider engine)
     {
@@ -121,7 +121,7 @@ public sealed class DataToolsIntegrationTests : IClassFixture<DataToolsIntegrati
             ordersToCustomers.Skipped.Should().NotBeNull("the database enforces it");
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Duplicates_reports_the_email_group_with_its_two_keys(BifrostDbProvider engine)
     {
@@ -151,7 +151,7 @@ public sealed class DataToolsIntegrationTests : IClassFixture<DataToolsIntegrati
         window.Data.TotalGroups.Should().Be(2);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(BifrostDbProvider.SqlServer, "xml")]
     [InlineData(BifrostDbProvider.PostgreSql, "json")]
     public async Task Duplicates_on_a_type_the_engine_cannot_group_says_so_in_words(BifrostDbProvider engine, string type)
@@ -177,7 +177,7 @@ public sealed class DataToolsIntegrationTests : IClassFixture<DataToolsIntegrati
         titles.Data!.TotalGroups.Should().Be(1);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(BifrostDbProvider.SqlServer, "float")]
     [InlineData(BifrostDbProvider.PostgreSql, "double precision")]
     [InlineData(BifrostDbProvider.MySql, "double")]
@@ -202,7 +202,7 @@ public sealed class DataToolsIntegrationTests : IClassFixture<DataToolsIntegrati
         v.Stddev.Should().BeNull();
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(BifrostDbProvider.SqlServer, "decimal(38,0)")]
     [InlineData(BifrostDbProvider.PostgreSql, "numeric(40,0)")]
     [InlineData(BifrostDbProvider.MySql, "decimal(65,0)")]
@@ -228,7 +228,7 @@ public sealed class DataToolsIntegrationTests : IClassFixture<DataToolsIntegrati
         v.P50.Should().Be(1e37);
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Profile_gives_exact_null_counts_and_per_family_statistics(BifrostDbProvider engine)
     {
@@ -265,7 +265,7 @@ public sealed class DataToolsIntegrationTests : IClassFixture<DataToolsIntegrati
         data.MaxLength.Should().Be(DataToolsSeed.PdfHex.Length / 2);
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task View_diff_marks_the_deleted_row_and_the_hidden_column_and_its_sql_differs_by_the_soft_delete_predicate(BifrostDbProvider engine)
     {
@@ -296,7 +296,7 @@ public sealed class DataToolsIntegrationTests : IClassFixture<DataToolsIntegrati
         d.Sql.Api.Should().NotContain(session.Dialect.EscapeIdentifier("secret"));
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task View_diff_of_a_tenant_table_without_a_tenant_reports_the_rule_not_an_error(BifrostDbProvider engine)
     {

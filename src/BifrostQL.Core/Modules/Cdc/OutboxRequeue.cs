@@ -123,8 +123,7 @@ namespace BifrostQL.Core.Modules.Cdc
             }
 
             var sql = $"UPDATE {dialect.TableReference(outbox.TableSchema, outbox.DbName)} SET {set} WHERE {string.Join(" AND ", where)};";
-            await using var conn = connFactory.GetConnection();
-            await conn.OpenAsync(cancellationToken);
+            await using var conn = await WriteConnection.OpenAsync(connFactory, cancellationToken);
             return await MutationCommandExecutor.ExecuteCountedWrite(conn, null, dialect, sql, values, cancellationToken: cancellationToken);
         }
     }

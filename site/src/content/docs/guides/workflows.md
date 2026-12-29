@@ -72,7 +72,7 @@ Templates in the form `{{ inputs.name }}` and `{{ steps.output.column }}` are re
 | Type | Required payload fields | Optional payload fields | Output |
 |---|---|---|---|
 | `query` | `table`, `id` (`table` validated at load; `id` required at runtime) | `required` (`bool`, default `false`) | Row dictionary or `null` |
-| `mutation` | `table`, `values` | `action` (`"insert"` or `"update"`, default `"update"`) | Resolved `values` dictionary |
+| `mutation` | `table`, `values` | `action` (`"insert"` or `"update"`, default `"update"`), `required` (`bool`, default `false`, for an update) | Resolved `values` dictionary |
 | `transition` | `table`, `id`, `stateColumn`, `from`, `to` (`table`, `from`, `to` validated at load; `id`, `stateColumn` required at runtime) | — | Copy of the row with `stateColumn` set to `to` |
 | `policy-check` | `table`, `action` | `allowed` (`bool`) | `true` |
 | `audit` | `action`, `entityType`, `entityId` | `summary`, `tenantId`, `actorUserId`, `createdAt` | Inserted `audit_log` dictionary |
@@ -99,6 +99,8 @@ Reads one row by primary key through `IWorkflowDataExecutor.QuerySingleAsync`. I
 ### `mutation`
 
 Inserts or updates a row through the generated GraphQL mutation pipeline. `action` accepts `"insert"` or `"update"` (case-insensitive) and defaults to `"update"` when omitted; any other value fails with `step_failed`.
+
+An update that finds no row, because the key does not exist or the caller may not write it, passes and the run goes on. Set `"required": true` when the row must be there: the step then fails with code `not_found`, and nothing the run wrote is kept.
 
 ```json
 {
@@ -321,7 +323,7 @@ record RecordPaymentRequest(int InvoiceId, long AmountCents);
 |---|---|---|---|
 | `workflow_not_found` | `Workflow was not found.` | `null` | `name` is not registered. Passing a null or whitespace name throws `ArgumentException`. |
 | `invalid_input` | `Invalid workflow input.` | `null` | A key listed in `inputs.required` is missing or `null`. |
-| `not_found` | `Workflow row was not found.` | Failing step | A `query` step with `"required": true` returned no row, or a `transition` step found no row or a different state than `from`. |
+| `not_found` | `Workflow row was not found.` | Failing step | A `query` step with `"required": true` returned no row, an update step with `"required": true` changed none, or a `transition` step found no row or a different state than `from`. |
 | `conflict` | `Workflow step failed.` | Failing step | An executor call threw a `BifrostExecutionError` with code `CONFLICT` or a database unique-key violation. |
 | `step_failed` | `Workflow step failed.` | Failing step | Any other step failure: missing runtime payload field, unsupported `mutation` action, `"allowed": false` on `policy-check`, invalid `branch` condition, failed `parallel` child step, malformed template, or executor exception. |
 

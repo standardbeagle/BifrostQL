@@ -88,9 +88,18 @@ namespace BifrostQL.Server
             string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken)
             => MutateAsync(table, "insert", values, userContext, cancellationToken);
 
-        public Task UpdateAsync(
+        public async Task<int> UpdateAsync(
             string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
-            => MutateAsync(table, "update", values, userContext, cancellationToken);
+        {
+            ArgumentNullException.ThrowIfNull(userContext);
+            var count = new WorkflowUpdateCount();
+            var countedContext = UserContexts.Copy(userContext);
+            countedContext[WorkflowUpdateCount.ContextKey] = count;
+            var value = await MutateAsync(table, "update", values, countedContext, cancellationToken);
+            // A replayed operation id answers what the first run recorded, 0 for no row, and runs no update.
+            return count.Rows
+                ?? (Convert.ToString(value, CultureInfo.InvariantCulture) is null or "" or "0" ? 0 : 1);
+        }
 
         /// <summary>
         /// Sends only the key and the state column, with a <see cref="WorkflowTransitionGuard"/> in a
@@ -197,9 +206,9 @@ namespace BifrostQL.Server
                 string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken)
                 => InsertAsync(table, values, userContext, cancellationToken);
 
-            public Task UpdateAsync(
+            public Task<int> UpdateAsync(
                 string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
-                => WriteAsync(userContext, context => _executor.MutateAsync(table, "update", values, context, cancellationToken), cancellationToken);
+                => WriteAsync(userContext, context => _executor.UpdateAsync(table, values, context, cancellationToken), cancellationToken);
 
             public async Task<int> DeleteAsync(
                 string table, object key, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)

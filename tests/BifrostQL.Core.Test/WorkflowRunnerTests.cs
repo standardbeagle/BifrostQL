@@ -333,8 +333,8 @@ public class WorkflowRunnerTests
         public Task InsertAsync(string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
             => Task.CompletedTask;
 
-        public Task UpdateAsync(string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
+        public Task<int> UpdateAsync(string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
+            => Task.FromResult(1);
 
         public Task TransitionAsync(WorkflowTransition transition, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
             => Task.CompletedTask;
@@ -385,8 +385,8 @@ public class WorkflowRunnerTests
             return Task.CompletedTask;
         }
 
-        public Task UpdateAsync(string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
+        public Task<int> UpdateAsync(string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
+            => Task.FromResult(1);
 
         public Task TransitionAsync(WorkflowTransition transition, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
             => Task.CompletedTask;
@@ -425,7 +425,7 @@ public class WorkflowRunnerTests
             return Task.CompletedTask;
         }
 
-        public Task UpdateAsync(string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
+        public Task<int> UpdateAsync(string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
         {
             Tokens.Add(cancellationToken);
             var dictionary = ToDictionary(values);
@@ -434,7 +434,7 @@ public class WorkflowRunnerTests
             if (dictionary.TryGetValue("member_id", out var id))
                 Rows[(table, id?.ToString() ?? string.Empty)] = dictionary;
 
-            return Task.CompletedTask;
+            return Task.FromResult(1);
         }
 
         public Task TransitionAsync(WorkflowTransition transition, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)

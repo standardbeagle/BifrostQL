@@ -72,9 +72,9 @@ public sealed class DeferredOutboxReleaseEngine
         if (changes is null)
             return 0;
 
-        await using var connection = _connections.GetConnection();
-        await connection.OpenAsync(cancellationToken);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        var (connection, transaction) = await WriteConnection.BeginAsync(_connections, cancellationToken);
+        await using var closing = connection;
+        await using var ending = transaction;
         try
         {
             var candidates = await SelectExpiredAsync(connection, transaction, changes, now, cancellationToken);
@@ -97,9 +97,9 @@ public sealed class DeferredOutboxReleaseEngine
         var outbox = HoldingOutbox();
         var changes = ModelTableReference.Find(_model, MetadataKeys.Deferred.ChangeSet.Table);
         if (changes is null) return 0;
-        await using var connection = _connections.GetConnection();
-        await connection.OpenAsync(cancellationToken);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        var (connection, transaction) = await WriteConnection.BeginAsync(_connections, cancellationToken);
+        await using var closing = connection;
+        await using var ending = transaction;
         var d = _connections.Dialect;
         var update = $"UPDATE {d.TableReference(changes.TableSchema, changes.DbName)} SET {d.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.State)}=@released, {d.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.AppliedAt)}=@now WHERE {d.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.Id)}=@id AND {d.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.State)}=@held";
         if (await ExecuteAsync(connection, transaction, update, new() { ["released"] = "released", ["now"] = now, ["id"] = changeSetId, ["held"] = "held" }, cancellationToken) != 1) { await transaction.RollbackAsync(CancellationToken.None); return 0; }

@@ -184,10 +184,11 @@ namespace BifrostQL.Server.Auth.ApiTokens
         }
 
         /// <summary>The row whose digest is <paramref name="hash"/>, or null.</summary>
-        public async Task<ApiTokenRow?> FindAsync(byte[] hash, CancellationToken cancellationToken)
+        public Task<ApiTokenRow?> FindAsync(byte[] hash, CancellationToken cancellationToken)
+            => ReadAsync(connection => FindAsync(connection, hash, cancellationToken), cancellationToken);
+
+        private async Task<ApiTokenRow?> FindAsync(DbConnection connection, byte[] hash, CancellationToken cancellationToken)
         {
-            await using var connection = _connFactory.GetConnection();
-            await connection.OpenAsync(cancellationToken);
             await using var command = connection.CreateCommand();
             command.CommandText = _lookupSql;
             Add(command, "hash", _hashIsText ? Convert.ToHexStringLower(hash) : hash);
@@ -229,11 +230,14 @@ namespace BifrostQL.Server.Auth.ApiTokens
                     return false;
                 typed = number;
             }
-            await using var connection = _connFactory.GetConnection();
-            await connection.OpenAsync(cancellationToken);
+            return await ReadAsync(connection => IsLiveAsync(connection, typed, now, cancellationToken), cancellationToken);
+        }
+
+        private async Task<bool> IsLiveAsync(DbConnection connection, object id, DateTimeOffset now, CancellationToken cancellationToken)
+        {
             await using var command = connection.CreateCommand();
             command.CommandText = _liveSql;
-            Add(command, "id", typed);
+            Add(command, "id", id);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             if (!await reader.ReadAsync(cancellationToken))
                 return false;
@@ -242,13 +246,20 @@ namespace BifrostQL.Server.Auth.ApiTokens
             return revoked is null && (expires is null || expires > now);
         }
 
+        // Every request that carries a token reads, so the read itself proves the connection: one round trip.
+        private async Task<T> ReadAsync<T>(Func<DbConnection, Task<T>> read, CancellationToken cancellationToken)
+        {
+            var (connection, value) = await WriteConnection.OpenAsync(_connFactory, read, cancellationToken);
+            await connection.DisposeAsync();
+            return value;
+        }
+
         /// <summary>Stamps <c>last_used_at</c> when the row's stamp is older than <see cref="LastUsedResolution"/>.</summary>
         public async Task TouchAsync(ApiTokenRow row, DateTimeOffset now, CancellationToken cancellationToken)
         {
             if (row.LastUsedAt is { } last && now - last < LastUsedResolution)
                 return;
-            await using var connection = _connFactory.GetConnection();
-            await connection.OpenAsync(cancellationToken);
+            await using var connection = await WriteConnection.OpenAsync(_connFactory, cancellationToken);
             await using var command = connection.CreateCommand();
             command.CommandText = _touchSql;
             Add(command, "now", now.UtcDateTime);

@@ -112,6 +112,7 @@ internal sealed class ApiTokenHost : IAsyncDisposable
     public FakeProvider Provider { get; }
     public LogSink Logs { get; }
     public IServiceProvider Services => _host.Services;
+    public TestDatabase Database => _database;
 
     /// <summary>
     /// Starts the host. <paramref name="extraDdl"/> runs after the shared schema (to replace the

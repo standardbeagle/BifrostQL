@@ -79,6 +79,11 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A workflow update that changes no row can fail its step.** An update step whose row was missing, or out of the
+  caller's reach, reported success and the run committed its other steps. `"required": true` on the step now fails
+  the run with `not_found`, as it does on a query step. Without it nothing changes.
+  `IWorkflowDataExecutor.UpdateAsync` returns the number of rows changed (`Task<int>` instead of `Task`): code that calls it
+  compiles as before, and a host's own implementation must return the count.
 - **A workflow runs without an HTTP request.** Every step of a workflow that a hosted service or a timer started, the
   built-in scheduler's included, failed because the executor looked for its GraphQL endpoint in the current request. It now
   uses the only registered endpoint. A host with several names one in `Workflows:Endpoint`; without it such a run

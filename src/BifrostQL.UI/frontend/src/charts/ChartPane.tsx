@@ -12,7 +12,8 @@ import { ChartPreview } from "./ChartPreview";
 import { buildChartTotalsQuery, chartIsTotalOnly, chartNeedsTotals, chartProblem, finishChartData, mapChartRows, readTotals, withTotals } from "./chart-run";
 import { ChartDataTable, type ChartRowAction } from "./ChartDataTable";
 import { DrillBreadcrumb } from "./DrillBreadcrumb";
-import { canDrillDown, currentLevel, dateLevelsBelow, drilledDefinition, drillLevels, drillThroughFilters, pointFilter, pointForDrill, type DrillPath } from "./drill-model";
+import { canDrillDown, currentLevel, dateLevelsBelow, drilledDefinition, drillLevels, drillThroughFilters, pointFilter, pointForDrill } from "./drill-model";
+import { useDrillPath } from "./use-drill-path";
 import { usePaneReturn } from "../PaneDeck";
 import { useDialogs } from "../lib/dialogs";
 import { useDraftGuard } from "../lib/draft-guard";
@@ -135,11 +136,7 @@ export function ChartPane({ fetcher, initialDefinition, initialName, onInitialDe
   // New chart, Open saved chart and a chart handed in by another pane replace the one being built: they ask first when it is unsaved (A-20's sibling).
   const [initialDesign] = useState(() => ({ definition, chartName }));
   const draft = useDraftGuard({ definition, chartName }, initialDesign, "chart design", confirm, "The chart");
-  // Where the chart is drilled to, kept with the definition it belongs to: any
-  // edit to the chart starts it at the top level again.
-  const [drill, setDrill] = useState<{ of: ChartDefinitionV2; path: DrillPath }>({ of: definition, path: [] });
-  const drillPath = drill.of === definition ? drill.path : [];
-  const setDrillPath = (path: DrillPath) => setDrill({ of: definition, path });
+  const [drillPath, setDrillPath] = useDrillPath(definition);
   // The chart as it runs at the current drill level.
   const shown = useMemo(() => drilledDefinition(definition, drillPath), [definition, drillPath]);
   // What the chart still needs; while it needs anything there is no preview.

@@ -213,6 +213,13 @@ describe("DashboardPane", () => {
     await screen.findByTestId("dashboard-sankey");
     expect(screen.getByLabelText("Saved chart for Search to purchase flow")).toBeTruthy();
 
+    // The tile queries once for its new chart. Its drill path was a new empty
+    // array on every render, so each answer asked again 150 ms later, for good.
+    const chartQueries = () => live.query.mock.calls.filter(([query]) => query.includes("search_conversionsAggregate")).length;
+    const settled = chartQueries();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(chartQueries()).toBe(settled);
+
     fireEvent.click(screen.getByRole("button", { name: "Save dashboard" }));
     await waitFor(() => expect(store.put).toHaveBeenCalled());
     const storedDefinition = store.put.mock.calls[store.put.mock.calls.length - 1][0].definition as DashboardDefinition;

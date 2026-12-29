@@ -50,7 +50,7 @@ public sealed class DeferredReviewQueue
         AppIdentity identity, long? changeSetId, CancellationToken ct)
     {
         var result = new List<DeferredReviewItem>();
-        await using var connection = _connections.GetConnection(); await connection.OpenAsync(ct);
+        await using var connection = await WriteConnection.OpenAsync(_connections, ct);
         await using var command = connection.CreateCommand();
         var table = RequireChangeSets(); var d = _connections.Dialect;
         var tenantColumn = d.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.Tenant);
@@ -98,7 +98,7 @@ public sealed class DeferredReviewQueue
     }
 
     private async Task<bool> StateIsAsync(long id, string state, CancellationToken ct)
-    { await using var c = _connections.GetConnection(); await c.OpenAsync(ct); await using var cmd = c.CreateCommand(); var t = RequireChangeSets(); var d = _connections.Dialect; cmd.CommandText = $"SELECT {d.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.State)} FROM {d.TableReference(t.TableSchema,t.DbName)} WHERE {d.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.Id)}=@id"; Add(cmd,"@id",id); return string.Equals(Convert.ToString(await cmd.ExecuteScalarAsync(ct)),state,StringComparison.OrdinalIgnoreCase); }
+    { await using var c = await WriteConnection.OpenAsync(_connections, ct); await using var cmd = c.CreateCommand(); var t = RequireChangeSets(); var d = _connections.Dialect; cmd.CommandText = $"SELECT {d.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.State)} FROM {d.TableReference(t.TableSchema,t.DbName)} WHERE {d.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.Id)}=@id"; Add(cmd,"@id",id); return string.Equals(Convert.ToString(await cmd.ExecuteScalarAsync(ct)),state,StringComparison.OrdinalIgnoreCase); }
     private IDbTable RequireChangeSets() => RequireTable(MetadataKeys.Deferred.ChangeSet.Table);
     private IDbTable RequireTable(string name) => ModelTableReference.Find(_model, name) ?? throw new BifrostExecutionError("Deferred review configuration is unavailable.");
     private static void Add(DbCommand command,string name,object? value) { var p=command.CreateParameter(); p.ParameterName=name; p.Value=value ?? DBNull.Value; command.Parameters.Add(p); }

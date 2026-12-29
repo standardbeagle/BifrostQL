@@ -673,9 +673,10 @@ meanwhile (a restart, a failover, a killed session). Before a write's own work s
 waits for the server's answer on the connection it drew. If the connection proves dead, the
 transaction starts on a new one, and the caller sees nothing of it. This covers every mutation form
 (`insert`, `update`, `delete`, `upsert`, `updateWhere`, `_batch`, `delta`, `save`, `sync`), server
-operations and workflow transactions, with or without an operation id. The approval mutations
-(`approve`, `reject`) and the undo of [deferred effects](/BifrostQL/guides/deferred-effects/) are not covered:
-they answer an error, and the caller sends them again.
+operations and workflow transactions, with or without an operation id. It also covers the approval
+mutations (`approve`, `reject`), the review and undo of
+[deferred effects](/BifrostQL/guides/deferred-effects/), [inbound hooks](/BifrostQL/guides/inbound-hooks/), and the lookup
+of API tokens and connection secrets.
 
 Only the start is repeated. A dead connection never makes your hooks, transformers or operation code
 run twice. Two other rules can run a transformer again for the same row, so one that acts outside the

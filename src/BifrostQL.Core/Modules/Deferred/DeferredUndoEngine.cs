@@ -343,8 +343,7 @@ public sealed class DeferredUndoEngine
     private async Task<ChangeSet> LoadChangeSetAsync(long id, string? tenant, CancellationToken cancellationToken)
     {
         var table = FindTable(MetadataKeys.Deferred.ChangeSet.Table);
-        await using var connection = _connections.GetConnection();
-        await connection.OpenAsync(cancellationToken);
+        await using var connection = await WriteConnection.OpenAsync(_connections, cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = $"SELECT {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.State)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.UndoWindowExpiresAt)} FROM {_connections.Dialect.TableReference(table.TableSchema, table.DbName)} WHERE {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.Id)} = @id AND {TenantPredicate(command, tenant)}";
         Add(command, "@id", id);
@@ -361,8 +360,7 @@ public sealed class DeferredUndoEngine
     {
         var table = FindTable(MetadataKeys.Deferred.ChangeSetDelta.Table);
         var rows = new List<Delta>();
-        await using var connection = _connections.GetConnection();
-        await connection.OpenAsync(cancellationToken);
+        await using var connection = await WriteConnection.OpenAsync(_connections, cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = $"SELECT {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.Table)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.Pk)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.Op)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.InverseOp)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.BeforeImage)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.AfterImage)} FROM {_connections.Dialect.TableReference(table.TableSchema, table.DbName)} WHERE {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.ChangeSetId)} = @id ORDER BY {_connections.Dialect.EscapeIdentifier("id")} DESC";
         Add(command, "@id", changeSetId);
@@ -375,8 +373,7 @@ public sealed class DeferredUndoEngine
     private async Task SetStateAsync(long id, string state, DateTimeOffset claim, CancellationToken cancellationToken)
     {
         var table = FindTable(MetadataKeys.Deferred.ChangeSet.Table);
-        await using var connection = _connections.GetConnection();
-        await connection.OpenAsync(cancellationToken);
+        await using var connection = await WriteConnection.OpenAsync(_connections, cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = $"UPDATE {_connections.Dialect.TableReference(table.TableSchema, table.DbName)} SET {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.State)} = @state, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.ReversedAt)} = @at WHERE {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.Id)} = @id AND {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.State)}=@undoing AND {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.ReversedAt)}=@claim";
         Add(command, "@state", state); Add(command, "@at", _clock()); Add(command, "@id", id); Add(command, "@undoing", Undoing); Add(command, "@claim", claim);
@@ -388,8 +385,7 @@ public sealed class DeferredUndoEngine
         DateTimeOffset claim, CancellationToken cancellationToken)
     {
         var table = FindTable(MetadataKeys.Deferred.ChangeSet.Table);
-        await using var connection = _connections.GetConnection();
-        await connection.OpenAsync(cancellationToken);
+        await using var connection = await WriteConnection.OpenAsync(_connections, cancellationToken);
         await using var command = connection.CreateCommand();
         var expiryGuard = !allowExpiredHeld && string.Equals(expectedState, Held, StringComparison.OrdinalIgnoreCase)
             ? $" AND {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.UndoWindowExpiresAt)}>@now"
@@ -411,8 +407,7 @@ public sealed class DeferredUndoEngine
         var table = FindTable(MetadataKeys.Deferred.ChangeSet.Table);
         var d = _connections.Dialect;
         var reversedAt = d.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.ReversedAt);
-        await using var connection = _connections.GetConnection();
-        await connection.OpenAsync(cancellationToken);
+        await using var connection = await WriteConnection.OpenAsync(_connections, cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = $"UPDATE {d.TableReference(table.TableSchema, table.DbName)} SET {reversedAt}=@claim WHERE {d.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.Id)}=@id AND {TenantPredicate(command, tenant)} AND {d.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.State)}=@undoing AND ({reversedAt} IS NULL OR {reversedAt}<@staleBefore)";
         Add(command, "@claim", claim); Add(command, "@id", id); Add(command, "@undoing", Undoing); Add(command, "@staleBefore", claim - ClaimLease);
@@ -431,8 +426,7 @@ public sealed class DeferredUndoEngine
         var table = FindTable(MetadataKeys.Deferred.ChangeSet.Table);
         var d = _connections.Dialect;
         var reversedAt = d.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.ReversedAt);
-        await using var connection = _connections.GetConnection();
-        await connection.OpenAsync(cancellationToken);
+        await using var connection = await WriteConnection.OpenAsync(_connections, cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = $"UPDATE {d.TableReference(table.TableSchema, table.DbName)} SET {reversedAt}=@renewed WHERE {d.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.Id)}=@id AND {d.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.State)}=@undoing AND {reversedAt}=@claim";
         Add(command, "@renewed", renewed); Add(command, "@id", id); Add(command, "@undoing", Undoing); Add(command, "@claim", claim);
@@ -460,8 +454,7 @@ public sealed class DeferredUndoEngine
         var table = FindTable(delta.Table);
         var key = DeserializeObject(delta.Pk, "primary key");
         var d = _connections.Dialect;
-        await using var connection = _connections.GetConnection();
-        await connection.OpenAsync(cancellationToken);
+        await using var connection = await WriteConnection.OpenAsync(_connections, cancellationToken);
         await using var command = connection.CreateCommand();
         var predicates = new List<string>();
         foreach (var column in table.KeyColumns)
@@ -521,8 +514,7 @@ public sealed class DeferredUndoEngine
                 || !string.Equals(link.ParentTable.TableSchema, table.TableSchema, StringComparison.OrdinalIgnoreCase)
                 || !string.Equals(link.ParentTable.DbName, table.DbName, StringComparison.OrdinalIgnoreCase))
                 continue;
-            await using var connection = _connections.GetConnection();
-            await connection.OpenAsync(cancellationToken);
+            await using var connection = await WriteConnection.OpenAsync(_connections, cancellationToken);
             await using var command = connection.CreateCommand();
             var predicates = new List<string>();
             var nullReference = false;
@@ -555,9 +547,9 @@ public sealed class DeferredUndoEngine
             return;
         var d = _connections.Dialect;
         var table = d.TableReference(outbox.TableSchema, outbox.DbName);
-        await using var connection = _connections.GetConnection();
-        await connection.OpenAsync(cancellationToken);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        var (connection, transaction) = await WriteConnection.BeginAsync(_connections, cancellationToken);
+        await using var closing = connection;
+        await using var ending = transaction;
         var columns = new[] { MetadataKeys.Cdc.ColAggregate, MetadataKeys.Cdc.ColOp, MetadataKeys.Cdc.ColPayload, MetadataKeys.Cdc.ColTenant, MetadataKeys.Cdc.ColCreatedAt, MetadataKeys.Cdc.ColAttempts, MetadataKeys.Cdc.ColDead, DeferredOutboxColumns.State, DeferredOutboxColumns.ChangeSetId };
         await using (var compensate = connection.CreateCommand())
         {

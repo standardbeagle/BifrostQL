@@ -92,3 +92,45 @@ jobs:
 
       - name: Test the hook lifecycle models
         run: pnpm test:models --events none
+
+  edit-db-react-18:
+    name: Build and test edit-db on React 18.2
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11.1.1
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      # The lowest React in edit-db's peer range; the workspace develops on 19. An override, because
+      # the linked @bifrostql/react and @types/react-dom's own @types/react must be on 18.2 too.
+      - name: Install with React 18.2
+        run: |
+          sed -i '/^overrides:/a\  react: 18.2.0\n  react-dom: 18.2.0\n  "@types/react": ~18.2.0\n  "@types/react-dom": ~18.2.0' pnpm-workspace.yaml
+          pnpm install --no-frozen-lockfile --filter "@standardbeagle/edit-db..."
+
+      - name: Build edit-db's workspace packages
+        run: pnpm --sort --filter "@standardbeagle/edit-db^..." build
+
+      - name: Build edit-db
+        run: pnpm --dir examples/edit-db build
+
+      # edit-db's tests include its hook lifecycle model, which statewalk runs.
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install statewalk
+        run: dotnet tool install -g Statewalk --version 1.2.0
+
+      - name: Test edit-db
+        run: pnpm --dir examples/edit-db test

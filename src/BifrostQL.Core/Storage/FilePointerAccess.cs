@@ -181,6 +181,9 @@ internal static class FilePointerAccess
                 // separator, and the default NumberStyles.Number would read "1,5" as 15.
                 "Int" or "Short" or "Byte" or "BigInt" => long.Parse(token, NumberStyles.Integer, CultureInfo.InvariantCulture),
                 "Decimal" => decimal.Parse(token, NumberStyles.Float, CultureInfo.InvariantCulture),
+                // A token that names no zone stays so: DateTimeOffset would read it in the host's.
+                "DateTime" when DateTime.Parse(token, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind)
+                    is { Kind: DateTimeKind.Unspecified } time => time,
                 "DateTime" or "DateTimeOffset" => DateTimeOffset.Parse(token, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
                 // An unsupported token type is the transformer's error to report, with the
                 // one message every write path shares; pass the value through untouched.

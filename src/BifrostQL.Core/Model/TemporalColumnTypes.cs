@@ -36,6 +36,16 @@ internal static class TemporalColumnTypes
         => Timestamp.Contains(StringNormalizer.NormalizeType(dataType));
 
     /// <summary>
+    /// The current UTC time as a column of <paramref name="dataType"/> stores it. A column that keeps no
+    /// zone gets a time that names none: PostgreSQL turns a time marked UTC into the session's zone on
+    /// its way into a plain <c>timestamp</c>, and SQLite would store the zone as part of the text.
+    /// </summary>
+    public static DateTime UtcNow(string? dataType)
+        => StringNormalizer.NormalizeType(dataType) is "timestamptz" or "timestamp with time zone" or "datetimeoffset"
+            ? DateTime.UtcNow
+            : DateTime.SpecifyKind(DateTime.UtcNow, DateTimeKind.Unspecified);
+
+    /// <summary>
     /// True when <paramref name="dataType"/> holds a point in time on every dialect: every
     /// <see cref="Timestamp"/> member except bare <see cref="AmbiguousTimestamp"/>.
     /// </summary>

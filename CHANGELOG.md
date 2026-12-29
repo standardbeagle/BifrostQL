@@ -14,6 +14,7 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
+| v0.4.62 | 2026-12-29 | pending |
 | v0.4.61 | 2026-12-27 | 0.4.1245 |
 | v0.4.60 | 2026-12-26 | 0.4.1192 |
 | v0.4.59 | 2026-12-26 | 0.4.1163 |
@@ -70,6 +71,10 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+## 0.4.62 — 2026-12-29 (webhooks and logins after a database restart, workflows without a request, concurrency tokens)
+
+Tag `v0.4.62` · NuGet pending.
+
 ### Changed
 
 - **edit-db routes with `@standardbeagle/virtual-router` 1.5**, the package its router was extracted
@@ -79,6 +84,11 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A date-time `concurrency-token` works on PostgreSQL and SQLite.** PostgreSQL refused every update of such a table. On
+  SQLite a token stored with a space answered `CONFLICT` when it was sent back, and so did every token BifrostQL had
+  written itself, unless the host ran in UTC. A new token is now stored without a zone in a column that keeps
+  none, and rows that hold an older one still update. A file mutation's date-time `concurrencyToken` is no longer read in
+  the host's time zone.
 - **A workflow update that changes no row can fail its step.** An update step whose row was missing, or out of the
   caller's reach, reported success and the run committed its other steps. `"required": true` on the step now fails
   the run with `not_found`, as it does on a query step. Without it nothing changes.

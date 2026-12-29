@@ -599,12 +599,13 @@ namespace BifrostQL.Core.QueryModel
                     throw new BifrostExecutionError(
                         "Mutation additional filter only supports equality, inequality or IN comparisons.");
 
-                // The column's collation, when the filter knows its table: a scope value holding a
-                // character the collation ignores must not match the value without it.
-                var collation = Table is not null && Table.ColumnLookup.TryGetValue(ColumnName, out var scoped)
-                    ? scoped.Collation : null;
+                // The column's type and collation, when the filter knows its table, as a read's filter
+                // passes them: PostgreSQL compares no uuid or timestamp with uncast text, and a scope value
+                // holding a character the collation ignores must not match the value without it.
+                var scoped = Table is not null && Table.ColumnLookup.TryGetValue(ColumnName, out var found) ? found : null;
                 return GetSingleFilterParameterized(
-                    dialect, parameters, table: null, field: ColumnName, op: Next.RelationName, value: Next.Value, columnCollation: collation);
+                    dialect, parameters, table: null, field: ColumnName, op: Next.RelationName, value: Next.Value,
+                    columnType: scoped?.ParameterDataType, columnCollation: scoped?.Collation);
             }
 
             throw new BifrostExecutionError(

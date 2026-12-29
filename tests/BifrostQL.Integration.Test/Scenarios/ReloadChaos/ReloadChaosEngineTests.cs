@@ -57,12 +57,11 @@ public sealed class ReloadChaosEngineTests
         // Barrier: the listener turned every notification into a reload request.
         await host.Reloads.WaitForRequestsAsync(requested + 21).WaitAsync(Bound);
         host.Policy.Release();
-        var looseHash = await WaitForHashChangeAsync(host, tightHash);
-        looseHash.Should().NotBe(openHash, "the tenant filter is still on");
-        // The queued reload is done once a trigger made after it answers.
-        (await host.ReloadViaHttpAsync()).Status.Should().Be(HttpStatusCode.OK);
-        (host.Policy.Loads - loads).Should().Be(3,
-            "twenty-one notifications ran the parked reload and one queued behind it; the settling trigger ran the third");
+        await host.Reloads.WaitForCompletedAsync(requested + 21).WaitAsync(Bound);
+        var looseHash = await host.CurrentSchemaHashAsync();
+        looseHash.Should().NotBe(tightHash).And.NotBe(openHash, "the tenant filter is still on");
+        (host.Policy.Loads - loads).Should().Be(2,
+            "twenty-one notifications ran the parked reload and one coalesced reload queued behind it");
         (await drift.AskEveryDoorAsync()).Select(a => Oracle.Check(a, ChaosHost.Drift, Oracle.Tight with { SecretDenied = false }))
             .Where(f => f is not null).Should().BeEmpty();
         host.UnexpectedErrors().Should().BeEmpty();

@@ -317,6 +317,41 @@ public sealed class WorkflowExecutorTransactionTests : IAsyncLifetime
         (await PaymentsAsync()).Should().Be(0);
     }
 
+    /// <summary>
+    /// An update that finds no row (no such membership, or another tenant's) passes, as it always did,
+    /// unless the step says the row is required; then the run fails and takes back its other writes.
+    /// </summary>
+    [Theory]
+    [InlineData(99, "", true)]
+    [InlineData(99, ", \"required\": false", true)]
+    [InlineData(99, ", \"required\": true", false)]
+    [InlineData(2, ", \"required\": true", false)]
+    [InlineData(1, ", \"required\": true", true)]
+    public async Task Runner_AnUpdateStepThatRequiresItsRow(int membershipId, string required, bool succeeds)
+    {
+        var (executor, user, provider) = BuildExecutor("member", 1);
+        await using var _ = provider;
+        var workflow = new WorkflowDefinition
+        {
+            Name = "renew",
+            Trigger = new WorkflowTrigger { Type = "manual" },
+            Steps = new[]
+            {
+                new WorkflowStep { Name = "pay", Type = "mutation", Payload = Json("""{ "table": "payments", "action": "insert", "values": { "tenant_id": 1, "membership_id": 1, "amount": 99 } }""") },
+                new WorkflowStep { Name = "renew", Type = "mutation", Payload = Json($$"""{ "table": "memberships", "values": { "membership_id": {{membershipId}}, "status": "active" }{{required}} }""") },
+            },
+        };
+
+        var result = await new WorkflowRunner(new Dictionary<string, WorkflowDefinition>(), executor)
+            .RunAsync(workflow, new Dictionary<string, object?>(), user);
+
+        result.Succeeded.Should().Be(succeeds);
+        (await PaymentsAsync()).Should().Be(succeeds ? 1 : 0);
+        (await RenewedAsync()).Should().Be(membershipId == 1 ? 1 : 0);
+        if (!succeeds)
+            result.Error.Should().Be(new WorkflowRunError("not_found", "Workflow row was not found.", "renew"));
+    }
+
     [Fact]
     public async Task RunInTransaction_DeleteReturnsTheCount_AndRollsBackWithTheRest()
     {

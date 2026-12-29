@@ -162,8 +162,7 @@ public sealed class ApprovalDecisionService
         CancellationToken cancellationToken)
     {
         if (deciderContext is null) throw new ArgumentNullException(nameof(deciderContext));
-        await using var connection = _connections.GetConnection();
-        await connection.OpenAsync(cancellationToken);
+        await using var connection = await WriteConnection.OpenAsync(_connections, cancellationToken);
         var table = RequireStore();
         var dialect = _connections.Dialect;
         await using var command = connection.CreateCommand();
@@ -218,8 +217,7 @@ public sealed class ApprovalDecisionService
         CancellationToken cancellationToken)
     {
         var store = RequireStore();
-        await using var connection = _connections.GetConnection();
-        await connection.OpenAsync(cancellationToken);
+        await using var connection = await WriteConnection.OpenAsync(_connections, cancellationToken);
         var affected = await PendingChangeStore.TransitionFromPendingAsync(
             connection, null, _connections.Dialect, store, id, state, decider, reason, cancellationToken);
         if (affected != 1)

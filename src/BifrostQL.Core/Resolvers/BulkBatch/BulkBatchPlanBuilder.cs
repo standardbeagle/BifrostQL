@@ -156,6 +156,11 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                     error.ActionIndex = action.Index;
                     throw error;
                 }
+                if (transformContext.StoredRowRead)
+                {
+                    logger?.LogDebug("Bulk batch fast path skipped for {Table}: a row was judged by what the database stores, which an earlier row may change", table.DbName);
+                    return null;
+                }
                 if (ReferenceEquals(staged, StagedRowParts.Unshareable))
                 {
                     logger?.LogDebug("Bulk batch fast path skipped for {Table}: a transformer rewrote a row's concurrency token", table.DbName);
@@ -266,6 +271,8 @@ namespace BifrostQL.Core.Resolvers.BulkBatch
                 keys.Add(key);
                 var probe = await ctx.Transformers.TransformAsync(
                     table, MutationType.Update, new Dictionary<string, object?>(key, StringComparer.OrdinalIgnoreCase), transformContext);
+                if (transformContext.StoredRowRead)
+                    return null;
                 // The write scope's own condition is asked of the run (WriteScopeGuard.WriteRunScope).
                 var rowScope = transformContext.WriteRunScope is { Binds: true } run ? run.PriorScope : probe.AdditionalFilter;
                 var renderedRow = MutationCommandExecutor.RenderAdditionalFilter(rowScope, dialect);

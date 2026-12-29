@@ -1,4 +1,5 @@
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Resolvers;
 
 namespace BifrostQL.Server.Connectors
 {
@@ -17,9 +18,9 @@ namespace BifrostQL.Server.Connectors
             var d = factory.Dialect;
             var dot = function.IndexOf('.');
             var name = dot > 0 ? d.TableReference(function[..dot], function[(dot + 1)..]) : d.EscapeIdentifier(function);
-            await using var connection = factory.GetConnection();
-            await connection.OpenAsync(ct);
-            await using var transaction = await connection.BeginTransactionAsync(ct);
+            var (connection, transaction) = await WriteConnection.BeginAsync(factory, ct);
+            await using var openConnection = connection;
+            await using var openTransaction = transaction;
             await using var command = connection.CreateCommand();
             command.Transaction = transaction;
             command.CommandText = $"SELECT {name}({d.ParameterPrefix}connection)";

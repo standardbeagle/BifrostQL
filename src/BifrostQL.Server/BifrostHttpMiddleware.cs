@@ -286,6 +286,10 @@ namespace BifrostQL.Server
             : base($"No BifrostQL endpoint registered for pathBase='{pathBase}' path='{path}'.")
         {
         }
+
+        public UnknownBifrostEndpointException(string message) : base(message)
+        {
+        }
     }
 
     public class BifrostDocumentExecutor : IDocumentExecuter
@@ -296,17 +300,20 @@ namespace BifrostQL.Server
             _documentExecutor = documentExecutor ?? throw new ArgumentNullException(nameof(documentExecutor));
         }
 
+        /// <summary>The endpoint of a document that runs outside a request; null selects the only one.</summary>
+        internal string? EndpointWithoutRequest { get; init; }
+
         public async Task<ExecutionResult> ExecuteAsync(ExecutionOptions options)
         {
             var services = options.RequestServices!;
-            var context = services.GetRequiredService<IHttpContextAccessor>().HttpContext;
+            var context = services.GetService<IHttpContextAccessor>()?.HttpContext;
             var extensionsLoader = services.GetRequiredService<PathCache<Inputs>>();
             // app.Map() strips the matched prefix from Path and moves it to PathBase, so the
             // endpoint is looked up by PathBase before Path (ResolveExtensionsAsync).
             var userContext = options.UserContext as IDictionary<string, object?> ?? new Dictionary<string, object?>();
             var (setup, error) = await BifrostExecutionPipeline.PrepareAsync(
                 services, context,
-                () => ResolveExtensionsAsync(extensionsLoader, context),
+                () => ResolveExtensionsAsync(extensionsLoader, context, EndpointWithoutRequest),
                 userContext,
                 context?.TraceIdentifier ?? Guid.NewGuid().ToString("N"));
             if (setup is null)
@@ -323,10 +330,26 @@ namespace BifrostQL.Server
             return await _documentExecutor.ExecuteAsync(options);
         }
 
-        internal static async Task<Inputs> ResolveExtensionsAsync(PathCache<Inputs> cache, HttpContext? context)
+        /// <summary>
+        /// The endpoint a document runs on: the one the request's path names, or, outside a request,
+        /// <paramref name="endpointWithoutRequest"/>. Without either, the only registered one; among
+        /// several nothing is guessed (<see cref="UnknownBifrostEndpointException"/>).
+        /// </summary>
+        internal static async Task<Inputs> ResolveExtensionsAsync(
+            PathCache<Inputs> cache, HttpContext? context, string? endpointWithoutRequest = null)
         {
-            if (context?.Request == null)
-                throw new ArgumentNullException("context", "HttpContext.Request is null");
+            if (context is null)
+            {
+                if (NormalizePathKey(endpointWithoutRequest) is { Length: > 0 } named)
+                    return cache.HasPath(named)
+                        ? await cache.GetValueAsync(named)
+                        : throw new UnknownBifrostEndpointException(
+                            $"Workflows:Endpoint '{endpointWithoutRequest}' is not a registered GraphQL endpoint.");
+                if (cache.Count > 1)
+                    throw new UnknownBifrostEndpointException(
+                        $"{cache.Count} GraphQL endpoints are registered and no request names one; set Workflows:Endpoint to the one that workflows started without a request use.");
+                return await FirstEndpointAsync(cache);
+            }
 
             // When using app.Map(), the matched path moves to PathBase and Path becomes the remainder.
             // Try PathBase first (where app.Map puts the endpoint path), then Path, then first registered.
@@ -349,9 +372,12 @@ namespace BifrostQL.Server
             if (cache.Count > 1)
                 throw new UnknownBifrostEndpointException(pathBase, path);
 
-            return await cache.GetFirstValueAsync()
-                ?? throw new InvalidOperationException("No BifrostQL schemas are configured. Set a connection string first.");
+            return await FirstEndpointAsync(cache);
         }
+
+        private static async Task<Inputs> FirstEndpointAsync(PathCache<Inputs> cache)
+            => await cache.GetFirstValueAsync()
+                ?? throw new InvalidOperationException("No BifrostQL schemas are configured. Set a connection string first.");
 
         /// <summary>
         /// Normalizes a request path to the lowercase key form under which endpoint loaders

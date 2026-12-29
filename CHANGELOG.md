@@ -79,6 +79,15 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A workflow update that changes no row can fail its step.** An update step whose row was missing, or out of the
+  caller's reach, reported success and the run committed its other steps. `"required": true` on the step now fails
+  the run with `not_found`, as it does on a query step. Without it nothing changes.
+  `IWorkflowDataExecutor.UpdateAsync` returns the number of rows changed (`Task<int>` instead of `Task`): code that calls it
+  compiles as before, and a host's own implementation must return the count.
+- **A workflow runs without an HTTP request.** Every step of a workflow that a hosted service or a timer started, the
+  built-in scheduler's included, failed because the executor looked for its GraphQL endpoint in the current request. It now
+  uses the only registered endpoint. A host with several names one in `Workflows:Endpoint`; without it such a run
+  fails and writes nothing. A run within a request is unchanged.
 - **A tree `sync` accepts the current concurrency token.** The sync dropped every unchanged column, the token too, and then
   refused the update for not carrying one. A current token is now applied, a stale one answers `CONFLICT`, a
   missing one is still refused, and an unchanged token alone writes nothing. A SQL Server `rowversion` token is now a
@@ -88,6 +97,8 @@ apply each breaking or behaviour-change step on the way.
   lost the event. They now start on a new connection, as every mutation does, and the event is stored once. The same holds for
   `approve` and `reject`, the review, release and undo of deferred changes, the lookup of API tokens, and the
   reading and refreshing of connection secrets. (#177)
+- **A password login, a hosted upload and an outbox requeue no longer fail on a connection the database has ended.**
+  Neither does a password change or a provider's `OnConnectedFunction`. Each starts on a new connection, once.
 - **A dashboard chart tile queries once for the chart it was given.** Binding a tile to another saved chart left it
   repeating its aggregate about six times a second for as long as the dashboard was open, and redrawing its bars each
   time, so a click on a bar was often lost.

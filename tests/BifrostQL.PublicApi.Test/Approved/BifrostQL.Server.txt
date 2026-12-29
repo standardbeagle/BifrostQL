@@ -830,12 +830,12 @@ namespace BifrostQL.Server
     }
     public sealed class BifrostWorkflowExecutor : BifrostQL.Core.Workflows.ITransactionalWorkflowExecutor, BifrostQL.Core.Workflows.IWorkflowDataExecutor, BifrostQL.Server.IBifrostWorkflowExecutor
     {
-        public BifrostWorkflowExecutor(GraphQL.IDocumentExecuter documentExecuter, BifrostQL.Core.Schema.PathCache<GraphQL.Inputs> extensionsLoader, System.IServiceProvider services) { }
+        public BifrostWorkflowExecutor(GraphQL.IDocumentExecuter documentExecuter, BifrostQL.Core.Schema.PathCache<GraphQL.Inputs> extensionsLoader, System.IServiceProvider services, string? endpoint = null) { }
         public System.Threading.Tasks.Task InsertAsync(string table, object values, System.Collections.Generic.IDictionary<string, object?> userContext, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.Task<System.Collections.Generic.IDictionary<string, object?>?> QuerySingleAsync(string table, object id, System.Collections.Generic.IDictionary<string, object?> userContext, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.Task<T> RunInTransactionAsync<T>(System.Func<BifrostQL.Core.Workflows.IWorkflowTransaction, System.Threading.Tasks.Task<T>> work, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.Task TransitionAsync(BifrostQL.Core.Workflows.WorkflowTransition transition, System.Collections.Generic.IDictionary<string, object?> userContext, System.Threading.CancellationToken cancellationToken = default) { }
-        public System.Threading.Tasks.Task UpdateAsync(string table, object values, System.Collections.Generic.IDictionary<string, object?> userContext, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<int> UpdateAsync(string table, object values, System.Collections.Generic.IDictionary<string, object?> userContext, System.Threading.CancellationToken cancellationToken = default) { }
     }
     public static class BinaryErrorCode
     {

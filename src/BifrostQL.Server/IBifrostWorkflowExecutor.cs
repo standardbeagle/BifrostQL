@@ -39,14 +39,25 @@ namespace BifrostQL.Server
         private readonly BifrostDocumentExecutor _executor;
         private readonly PathCache<Inputs> _extensionsLoader;
         private readonly IServiceProvider _services;
+        private readonly string? _endpoint;
 
+        /// <param name="documentExecuter">Runs the GraphQL documents.</param>
+        /// <param name="extensionsLoader">The registered GraphQL endpoints.</param>
+        /// <param name="services">The services the pipeline runs with.</param>
+        /// <param name="endpoint">
+        /// The path of the endpoint that calls made outside an HTTP request use; null selects the only
+        /// registered one. A call within a request uses the request's endpoint.
+        /// </param>
         public BifrostWorkflowExecutor(
             IDocumentExecuter documentExecuter,
             PathCache<Inputs> extensionsLoader,
-            IServiceProvider services)
+            IServiceProvider services,
+            string? endpoint = null)
         {
+            _endpoint = endpoint;
             _executor = new BifrostDocumentExecutor(
-                documentExecuter ?? throw new ArgumentNullException(nameof(documentExecuter)));
+                documentExecuter ?? throw new ArgumentNullException(nameof(documentExecuter)))
+            { EndpointWithoutRequest = endpoint };
             _extensionsLoader = extensionsLoader ?? throw new ArgumentNullException(nameof(extensionsLoader));
             _services = services ?? throw new ArgumentNullException(nameof(services));
         }
@@ -77,9 +88,18 @@ namespace BifrostQL.Server
             string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken)
             => MutateAsync(table, "insert", values, userContext, cancellationToken);
 
-        public Task UpdateAsync(
+        public async Task<int> UpdateAsync(
             string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
-            => MutateAsync(table, "update", values, userContext, cancellationToken);
+        {
+            ArgumentNullException.ThrowIfNull(userContext);
+            var count = new WorkflowUpdateCount();
+            var countedContext = UserContexts.Copy(userContext);
+            countedContext[WorkflowUpdateCount.ContextKey] = count;
+            var value = await MutateAsync(table, "update", values, countedContext, cancellationToken);
+            // A replayed operation id answers what the first run recorded, 0 for no row, and runs no update.
+            return count.Rows
+                ?? (Convert.ToString(value, CultureInfo.InvariantCulture) is null or "" or "0" ? 0 : 1);
+        }
 
         /// <summary>
         /// Sends only the key and the state column, with a <see cref="WorkflowTransitionGuard"/> in a
@@ -186,9 +206,9 @@ namespace BifrostQL.Server
                 string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken)
                 => InsertAsync(table, values, userContext, cancellationToken);
 
-            public Task UpdateAsync(
+            public Task<int> UpdateAsync(
                 string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
-                => WriteAsync(userContext, context => _executor.MutateAsync(table, "update", values, context, cancellationToken), cancellationToken);
+                => WriteAsync(userContext, context => _executor.UpdateAsync(table, values, context, cancellationToken), cancellationToken);
 
             public async Task<int> DeleteAsync(
                 string table, object key, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
@@ -299,7 +319,7 @@ namespace BifrostQL.Server
 
         /// <summary>
         /// Resolves a database table name to its model definition through the SAME endpoint
-        /// resolution the document executor runs for this request. A first-endpoint pick here
+        /// resolution the document executor runs for this call. A first-endpoint pick here
         /// resolved tables against endpoint one while the document ran against the request's
         /// endpoint; on a multi-endpoint host with no matching path both now refuse
         /// (<see cref="UnknownBifrostEndpointException"/>) instead of guessing.
@@ -313,8 +333,8 @@ namespace BifrostQL.Server
 
         private async Task<Inputs> ResolveEndpointAsync()
         {
-            var httpContext = _services.GetRequiredService<Microsoft.AspNetCore.Http.IHttpContextAccessor>().HttpContext;
-            return await BifrostDocumentExecutor.ResolveExtensionsAsync(_extensionsLoader, httpContext);
+            var httpContext = _services.GetService<Microsoft.AspNetCore.Http.IHttpContextAccessor>()?.HttpContext;
+            return await BifrostDocumentExecutor.ResolveExtensionsAsync(_extensionsLoader, httpContext, _endpoint);
         }
 
         private static Dictionary<string, object?> ToFieldMap(object values, IDbTable table)

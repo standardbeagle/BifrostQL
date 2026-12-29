@@ -5,7 +5,8 @@ import { ChartPreview } from "../charts/ChartPreview";
 import { aggregateCapabilitiesFor, chartGroupFields, measureLabel, parseChartDefinition, type ChartData, type ChartDefinition, type ChartDrillFilter } from "../charts/chart-model";
 import { ChartDataTable, type ChartRowAction } from "../charts/ChartDataTable";
 import { DrillBreadcrumb } from "../charts/DrillBreadcrumb";
-import { andFilters, canDrillDown, currentLevel, drilledDefinition, drillLevels, drillThroughFilters, pointFilter, pointForDrill, pointSpokenName, type DrillPath } from "../charts/drill-model";
+import { andFilters, canDrillDown, currentLevel, drilledDefinition, drillLevels, drillThroughFilters, pointFilter, pointForDrill, pointSpokenName } from "../charts/drill-model";
+import { useDrillPath } from "../charts/use-drill-path";
 import { groupKeyLabel } from "../lib/group-key";
 import { tableFilterTypeName } from "../lib/visual-filter";
 import { isTemporalColumn } from "../lib/filter-value";
@@ -497,9 +498,7 @@ function gridFiltersFor(filters: readonly ActiveFilter[], table: string, self: s
 function ChartTile({ id, title, fetcher, definition, refreshSeconds, contextKey, table }: { id: string; title: string; fetcher: GraphQLFetcher; definition: ChartDefinition; refreshSeconds?: number; contextKey: string; table?: PaneTable }) {
   const { filters, select, crossFilter, onDrill } = useContext(DashboardFilters);
   // Drill state is the tile's own: a drill never filters the other tiles (Power BI's default).
-  const [drill, setDrill] = useState<{ of: ChartDefinition; path: DrillPath }>({ of: definition, path: [] });
-  const path = drill.of === definition ? drill.path : [];
-  const setPath = (next: DrillPath) => setDrill({ of: definition, path: next });
+  const [path, setPath] = useDrillPath(definition);
   const [drillMode, setDrillMode] = useState(false);
   const [showData, setShowData] = useState(false);
   // Ctrl/Cmd held on the click a visual reports (visuals pass only the filter).

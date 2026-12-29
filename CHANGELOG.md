@@ -14,6 +14,7 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
+| v0.4.62 | 2026-12-29 | pending |
 | v0.4.61 | 2026-12-27 | 0.4.1245 |
 | v0.4.60 | 2026-12-26 | 0.4.1192 |
 | v0.4.59 | 2026-12-26 | 0.4.1163 |
@@ -69,6 +70,10 @@ To upgrade across several builds, read every section from your build up to the t
 apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
+
+## 0.4.62 — 2026-12-29 (webhooks and logins after a database restart, workflows without a request, concurrency tokens)
+
+Tag `v0.4.62` · NuGet pending.
 
 ### Changed
 

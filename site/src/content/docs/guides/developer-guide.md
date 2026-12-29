@@ -108,6 +108,8 @@ The repository defines two test tiers:
 
 With [tman](https://github.com/standardbeagle/tman) and [testwalk](https://github.com/standardbeagle/testwalk) installed, `tman test` runs the epic tier supervised and judges it from its test reports. Add a project path to run one project, or `--tier <name>` for another tier in `testwalk.kdl`. `tman test-release` runs the release tier the same way.
 
+The test tiers use project references. `./scripts/pack-proof.sh` checks the NuGet packages themselves: it packs them into a local feed, then builds and runs small apps from that feed on .NET 10 and 11. Run it before a release and after a change to which package holds what.
+
 Both scripts start `docker-compose.test.yml` (loopback ports `51433` for SQL Server, `55440` for PostgreSQL, `53306` for MySQL, and `59000` for MinIO) and run `scripts/build-ui-spa.sh` before invoking `dotnet test`. Outside CI, `BifrostQL.Integration.Test` reads the local container connection strings from `tests/BifrostQL.Integration.Test/local-databases.runsettings`.
 
 ### Test databases

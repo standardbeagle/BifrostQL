@@ -2,6 +2,7 @@ using BifrostQL.Core.Auth;
 using BifrostQL.Core.Utils;
 using System.Globalization;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules.Deferred;
 using BifrostQL.Core.Resolvers;
 
 namespace BifrostQL.Core.Modules;
@@ -259,6 +260,12 @@ public sealed class TreeSyncEngine
                 data[predicate.Column.ColumnName] = predicate.Value;
         }
 
+        // The tree inputs take a database-managed token (SQL Server rowversion) for a row that
+        // exists; a new row gets its own from the database, which refuses a sent one.
+        if (table.GetMetadataValue(MetadataKeys.Concurrency.Token)?.Trim() is { } token
+            && table.ColumnLookup.TryGetValue(token, out var tokenColumn) && tokenColumn.IsComputed)
+            data.Remove(tokenColumn.ColumnName);
+
         var op = new TreeSyncOperation
         {
             Table = table,
@@ -394,11 +401,18 @@ public sealed class TreeSyncEngine
             data.TryGetValue(k.ColumnName, out var val) && val != null);
     }
 
+    /// <summary>
+    /// The submitted non-key columns that differ from the stored row. A submitted concurrency token goes
+    /// with any of them although it does not differ: it says which version the caller read, and the write
+    /// is refused without it. Alone it is a change only when it is not the stored one, so that a
+    /// stale token is answered as a conflict and a current one writes nothing.
+    /// </summary>
     private static Dictionary<string, object?> FindChangedColumns(
         IDbTable table,
         Dictionary<string, object?> submitted,
         Dictionary<string, object?> existing)
     {
+        var token = table.GetMetadataValue(MetadataKeys.Concurrency.Token)?.Trim();
         var changed = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
         foreach (var kvp in submitted)
         {
@@ -407,10 +421,33 @@ public sealed class TreeSyncEngine
                 continue;
 
             existing.TryGetValue(kvp.Key, out var existingVal);
-            if (!ValuesEqual(kvp.Value, existingVal))
+            var isToken = string.Equals(kvp.Key, token, StringComparison.OrdinalIgnoreCase);
+            if (!(isToken ? SameVersion(kvp.Value, existingVal) : ValuesEqual(kvp.Value, existingVal)))
                 changed[kvp.Key] = kvp.Value;
         }
+        if (changed.Count > 0 && token != null && submitted.TryGetValue(token, out var version))
+            changed[token] = version;
         return changed;
+    }
+
+    /// <summary>
+    /// Whether a submitted concurrency token is the stored one: <see cref="ValuesEqual"/>, and also a
+    /// binary row version sent as the base64 text, or a date-time sent as the ISO text, that a read answers with.
+    /// </summary>
+    private static bool SameVersion(object? submitted, object? existing)
+    {
+        if (ValuesEqual(submitted, existing))
+            return true;
+        if (existing is byte[] stored)
+            return submitted is byte[] sent
+                ? sent.AsSpan().SequenceEqual(stored)
+                : submitted is string text && text == Convert.ToBase64String(stored);
+        return IsTime(submitted) && IsTime(existing)
+            && DeferredTimestamp.ReadUtc(submitted!) == DeferredTimestamp.ReadUtc(existing!);
+
+        static bool IsTime(object? value) => value is DateTime or DateTimeOffset
+            || (value is string text && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal, out _));
     }
 
     /// <summary>

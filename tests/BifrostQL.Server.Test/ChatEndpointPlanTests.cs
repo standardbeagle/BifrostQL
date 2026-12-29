@@ -27,7 +27,7 @@ namespace BifrostQL.Server.Test
 
         private readonly ChatEndpointHost _h = new();
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
         {
             await _h.InitializeAsync();
             await _h.ExecAsync(
@@ -42,7 +42,7 @@ namespace BifrostQL.Server.Test
                 """);
         }
 
-        public async Task DisposeAsync() => await _h.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _h.DisposeAsync();
 
         private static readonly string[] PlanMetadata =
         {

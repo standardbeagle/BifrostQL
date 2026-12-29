@@ -18,7 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ConfirmDialog } from '@/components/confirm-dialog';
-import { Link } from '../hooks/usePath';
+import { Link } from '../lib/router';
 import { formatColumnValue } from '../lib/format-value';
 
 const M2M_ROW_LIMIT = 200;

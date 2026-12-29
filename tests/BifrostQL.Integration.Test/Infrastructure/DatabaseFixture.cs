@@ -12,7 +12,7 @@ public sealed class DatabaseFixture<TDatabase> : IAsyncLifetime
     public bool IsAvailable { get; private set; }
     public string? SkipReason { get; private set; }
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         Database = new TDatabase();
         try
@@ -29,10 +29,10 @@ public sealed class DatabaseFixture<TDatabase> : IAsyncLifetime
 
     public void EnsureAvailable()
     {
-        Xunit.Skip.IfNot(IsAvailable, SkipReason ?? $"{typeof(TDatabase).Name} is not available");
+        Assert.SkipUnless(IsAvailable, SkipReason ?? $"{typeof(TDatabase).Name} is not available");
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (IsAvailable)
             await Database.DisposeAsync();

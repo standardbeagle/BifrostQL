@@ -29,14 +29,14 @@ public sealed class McpStdioEndpointSelectionTests : IAsyncLifetime
     private readonly string _otherDb = Path.Combine(Path.GetTempPath(), $"mcp-stdio-b-{Guid.NewGuid():N}.db");
     private IHost? _host;
 
-    public Task InitializeAsync()
+    public ValueTask InitializeAsync()
     {
         DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
         CreateTable(_graphqlDb, "CREATE TABLE widgets (id INTEGER PRIMARY KEY, name TEXT NULL);");
         CreateTable(_otherDb,
             "CREATE TABLE gadgets (id INTEGER PRIMARY KEY, name TEXT NULL); " +
             "INSERT INTO gadgets (id, name) VALUES (1, 'sprocket');");
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
     private static void CreateTable(string path, string sql)
@@ -48,7 +48,7 @@ public sealed class McpStdioEndpointSelectionTests : IAsyncLifetime
         cmd.ExecuteNonQuery();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null)
         {

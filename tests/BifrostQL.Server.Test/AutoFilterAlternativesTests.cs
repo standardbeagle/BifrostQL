@@ -27,9 +27,9 @@ namespace BifrostQL.Server.Test
 
         private ODataRealDbHarness _db = null!;
 
-        public async Task InitializeAsync() => _db = await ODataRealDbHarness.StartAsync("autofilter-or", Rules, Seed);
+        public async ValueTask InitializeAsync() => _db = await ODataRealDbHarness.StartAsync("autofilter-or", Rules, Seed);
 
-        public async Task DisposeAsync() => await _db.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _db.DisposeAsync();
 
         /// <summary>Person 1, who manages project 20.</summary>
         private static Dictionary<string, object?> Manager(object? managed = null) => new()

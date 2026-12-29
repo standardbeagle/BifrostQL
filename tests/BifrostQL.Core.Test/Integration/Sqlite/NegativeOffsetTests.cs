@@ -26,7 +26,7 @@ public sealed class NegativeOffsetTests : IAsyncLifetime
     private SqliteConnection _keepAlive = null!;
     private IDbModel _model = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -53,7 +53,7 @@ public sealed class NegativeOffsetTests : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task<List<int>> NestedPostIdsAsync(string args)
     {

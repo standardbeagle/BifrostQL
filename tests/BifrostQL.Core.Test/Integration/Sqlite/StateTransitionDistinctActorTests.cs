@@ -33,7 +33,7 @@ public sealed class StateTransitionDistinctActorTests : IAsyncLifetime
         "main.claims.created_by { populate: created-by }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -49,7 +49,7 @@ public sealed class StateTransitionDistinctActorTests : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     [Fact]
     public async Task Author_MayNotTakeTheTransition_ButAnotherHolderOfTheRoleMay()

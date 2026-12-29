@@ -25,7 +25,7 @@ public sealed class SqlServerRealParameterTests : IAsyncLifetime
     private TestDatabase? _db;
     private PathCache<Inputs> _pathCache = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (Master is null) return;
         _db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "real_param");
@@ -50,32 +50,32 @@ public sealed class SqlServerRealParameterTests : IAsyncLifetime
         })));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_db is not null)
             await _db.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task EqFilter_WithTheShortestTextOfTheStoredReal_FindsTheRow()
     {
-        Skip.IfNot(Master is not null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipUnless(Master is not null, "BIFROST_TEST_SQLSERVER not set");
 
         (await IdsWhereAsync("_eq", ReadBack)).Should().Equal(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task InFilter_WithTheShortestTextOfEachStoredReal_FindsEveryRow()
     {
-        Skip.IfNot(Master is not null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipUnless(Master is not null, "BIFROST_TEST_SQLSERVER not set");
 
         (await IdsWhereAsync("_in", new List<object?> { -3.4028235E+38, ReadBack })).Should().Equal(1, 3);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task EqFilter_WithAValueNoRealHolds_FindsNothing()
     {
-        Skip.IfNot(Master is not null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipUnless(Master is not null, "BIFROST_TEST_SQLSERVER not set");
 
         // Control: the narrowing compares at the column's precision, it does not match loosely.
         (await IdsWhereAsync("_eq", 1.25)).Should().BeEmpty();

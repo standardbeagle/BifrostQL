@@ -23,7 +23,7 @@ public sealed class ColumnReadMaskLoaderPathTests : IAsyncLifetime
     private string _connectionString = null!;
     private SqliteConnection _keepAlive = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _connectionString = $"Data Source=bifrost_s4b_loader_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
         _keepAlive = new SqliteConnection(_connectionString);
@@ -40,7 +40,7 @@ public sealed class ColumnReadMaskLoaderPathTests : IAsyncLifetime
         await ddl.ExecuteNonQueryAsync();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     [Fact]
     public async Task Loader_ModelCarryingReadGrantKeys_LoadsAndCollects()

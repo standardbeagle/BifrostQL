@@ -1,7 +1,7 @@
 import { useState, useMemo, useCallback, useEffect, useRef, type ReactNode } from 'react';
 import { TableView } from './table-view';
 import { DetailPanel } from './components/detail-panel';
-import { Link, useParams } from './hooks/usePath';
+import { Link, useParams } from './lib/router';
 import { useSchema } from './hooks/useSchema';
 import { useColumnNavRegister } from './hooks/useColumnNav';
 import { Table } from './types/schema';

@@ -49,7 +49,7 @@ namespace BifrostQL.Server.Test
         private ProfileModelCache _profileCache = null!;
         private BifrostProfileRegistry _profileRegistry = null!;
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
         {
             _connectionString = $"Data Source=bifrost_binary_authz_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
             _keepAlive = new SqliteConnection(_connectionString);
@@ -78,7 +78,7 @@ namespace BifrostQL.Server.Test
                 loader, read, Array.Empty<string>(), additionalMetadata: null, registry: _profileRegistry);
         }
 
-        public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
         private ServiceProvider BuildProvider(string loaderPath = EndpointPath, string? secondLoaderPath = null)
         {

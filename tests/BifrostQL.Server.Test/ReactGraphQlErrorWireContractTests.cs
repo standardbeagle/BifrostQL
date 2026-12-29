@@ -32,7 +32,7 @@ public sealed class ReactGraphQlErrorWireContractTests : IAsyncLifetime
     private IHost _host = null!;
     private HttpClient _client = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _dbPath = Path.Combine(Path.GetTempPath(), $"react-error-contract-{Guid.NewGuid():N}.db");
         DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
@@ -68,13 +68,13 @@ public sealed class ReactGraphQlErrorWireContractTests : IAsyncLifetime
         _client = _host.GetTestClient();
     }
 
-    public Task DisposeAsync()
+    public ValueTask DisposeAsync()
     {
         _client.Dispose();
         _host.Dispose();
         SqliteConnection.ClearAllPools();
         if (File.Exists(_dbPath)) File.Delete(_dbPath);
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
     [Theory]

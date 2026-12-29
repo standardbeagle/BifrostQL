@@ -153,10 +153,13 @@ connection is dead before its work starts:
 
 | Database | First round trip | Taken as dead |
 |----------|------------------|---------------|
-| SQL Server | The driver's own begin | The driver closed the connection. SqlClient also checks a pooled connection when it opens it, and usually replaces a dead one itself. |
+| SQL Server | The driver's own begin | An error of severity 20 or more, which ends the session, or the driver closed the connection. SqlClient also checks a pooled connection when it opens it, and usually replaces a dead one itself. |
 | PostgreSQL | `SHOW transaction_isolation`, because Npgsql sends `BEGIN` only with the first command | SQLSTATE class `08`, `57P01` to `57P03`, a socket error, or the driver closed the connection |
 | MySQL | The driver's own begin | The driver closed the connection. MySqlConnector also resets a pooled connection when it opens it (`ConnectionReset`, on by default), and then replaces a dead one itself. |
 | SQLite | None: there is no server | Never |
+
+A large batch stages its rows before its transaction begins. Where the table names the driver's own begin, such a batch
+runs `SELECT 1` first instead.
 
 Before the second attempt BifrostQL clears the driver's pool (`IDbConnFactory.ClearPool`), because
 the pool's other idle connections are usually dead too. Connections in use are not cut off.
@@ -267,6 +270,11 @@ If your driver's `BeginTransaction` returns before the server has answered, as N
 write that draws a [dead pooled connection](#dead-pooled-connections) fails. Implement
 `IDbConnFactory.ClearPool` as well if your driver pools connections. The default does nothing, and the
 one retry may then draw another dead connection.
+
+If your driver's row count is not the statement's own (on SQL Server `SET NOCOUNT ON` hides it and a
+trigger's writes add to it), override `StatementRowCountExpression` with the expression that reads it in
+the next statement, as SQL Server's `@@ROWCOUNT` does. The default is null: the count is what
+`ExecuteNonQueryAsync` returns.
 
 `ISqlDialect` has no upsert-generation member (upserts are dispatched at the resolver layer).
 

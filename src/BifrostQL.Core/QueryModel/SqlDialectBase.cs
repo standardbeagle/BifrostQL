@@ -298,6 +298,9 @@ public abstract class SqlDialectBase : ISqlDialect
     public virtual string? ChangedRowCountSql => null;
 
     /// <inheritdoc />
+    public virtual string? StatementRowCountExpression => null;
+
+    /// <inheritdoc />
     public virtual bool RequiresTextCast(string dataType) => false;
 
     /// <inheritdoc />

@@ -16,6 +16,11 @@ public sealed class SqlServerDialect : SqlDialectBase
     private static readonly RawSqlValidator RawSqlValidator = new(RawSqlLexicon.SqlServer);
 
     /// <inheritdoc />
+    /// <remarks>SQL Server: <c>@@ROWCOUNT</c>, which <c>NOCOUNT</c> does not touch and a trigger's
+    /// statements do not change for the statement that fired it.</remarks>
+    public override string? StatementRowCountExpression => "@@ROWCOUNT";
+
+    /// <inheritdoc />
     /// <remarks>SQL Server: an inline or multi-statement table-valued function. SQL Server forbids side effects in a function, so it cannot write.</remarks>
     public override string? TableFunctionSelect(string schema, string functionName, IReadOnlyList<string> parameterReferences)
         => SelectFromTableFunction(schema, functionName, parameterReferences);

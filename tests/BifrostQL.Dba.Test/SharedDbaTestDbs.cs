@@ -28,7 +28,7 @@ public abstract class SharedDbaTestDbs<T> : IAsyncLifetime
     /// <summary>The engine's database, seeded by the first test that asks; skips when the engine is not configured.</summary>
     public Task<T> GetAsync(BifrostDbProvider engine)
     {
-        Skip.IfNot(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? null : DbaTestDb.NotConfiguredReason(engine));
+        Assert.SkipUnless(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? "" : DbaTestDb.NotConfiguredReason(engine));
         return _seeded.GetOrAdd(engine, e => new Lazy<Task<T>>(() => CreateInClassScope(e))).Value;
     }
 
@@ -46,9 +46,9 @@ public abstract class SharedDbaTestDbs<T> : IAsyncLifetime
         return await SeedAsync(db);
     }
 
-    public Task InitializeAsync() => Task.CompletedTask;
+    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         foreach (var db in _databases)
             await db.DisposeAsync();

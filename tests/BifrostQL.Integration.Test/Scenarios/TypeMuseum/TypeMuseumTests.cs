@@ -48,7 +48,7 @@ public abstract partial class TypeMuseumTests<TEngine>(MuseumFixture<TEngine> fi
     protected void SkipIfBroken(string door)
     {
         var bug = BrokenBy(door);
-        Skip.If(bug is not null, $"BUG: {bug?.Description}");
+        Assert.SkipWhen(bug is not null, $"BUG: {bug?.Description}");
     }
 
     /// <summary>The theory's one row for an engine with no known bug: xUnit fails a theory with no data.</summary>
@@ -61,13 +61,13 @@ public abstract partial class TypeMuseumTests<TEngine>(MuseumFixture<TEngine> fi
     /// Each known bug, asserted: the facts it names re-run with its own exclusions lifted, so they
     /// fail while it reproduces. Skipped as "BUG: ..." unless TYPEMUSEUM_RUN_BUGS=1.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(KnownBugIds))]
     public async Task KnownBug(string id)
     {
-        Skip.If(id == NoKnownBug, $"{Engine.Name} has no known bug");
+        Assert.SkipWhen(id == NoKnownBug, $"{Engine.Name} has no known bug");
         var bug =Engine.KnownBugs.Single(b => b.Id == id);
-        Skip.IfNot(Environment.GetEnvironmentVariable("TYPEMUSEUM_RUN_BUGS") == "1", $"BUG: {bug.Description}");
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("TYPEMUSEUM_RUN_BUGS") == "1", $"BUG: {bug.Description}");
         SkipUnlessReady();
         _onlyBug = id;
         try
@@ -76,7 +76,7 @@ public abstract partial class TypeMuseumTests<TEngine>(MuseumFixture<TEngine> fi
             foreach (var fact in bug.Facts)
             {
                 try { await RunFactAsync(fact); }
-                catch (Exception ex) when (ex is not SkipException) { failures.Add($"{fact}: {MuseumGraphQl.Shorten(ex.Message)}"); }
+                catch (Exception ex) when (ex is not Xunit.Sdk.SkipException) { failures.Add($"{fact}: {MuseumGraphQl.Shorten(ex.Message)}"); }
             }
             failures.Should().BeEmpty($"{bug.Description} must be fixed:\n" + string.Join("\n", failures));
         }
@@ -110,7 +110,7 @@ public abstract partial class TypeMuseumTests<TEngine>(MuseumFixture<TEngine> fi
 
     protected void SkipUnlessReady()
     {
-        Skip.IfNot(Engine.Available, Engine.SkipReason);
+        Assert.SkipUnless(Engine.Available, Engine.SkipReason);
         Fixture.Ready.Should().BeTrue("the museum fixture must have built the database and host");
     }
 
@@ -126,7 +126,7 @@ public abstract partial class TypeMuseumTests<TEngine>(MuseumFixture<TEngine> fi
 
     // ---- the write path ------------------------------------------------------------------------
 
-    [SkippableFact]
+    [Fact]
     public async Task GraphQlInsert_StoresEveryExhibitExactly()
     {
         SkipUnlessReady();
@@ -152,7 +152,7 @@ public abstract partial class TypeMuseumTests<TEngine>(MuseumFixture<TEngine> fi
 
     // ---- each front door reads back what the oracle sees --------------------------------------
 
-    [SkippableFact]
+    [Fact]
     public async Task GraphQl_ReadsEveryExhibitBack()
     {
         SkipUnlessReady();
@@ -160,7 +160,7 @@ public abstract partial class TypeMuseumTests<TEngine>(MuseumFixture<TEngine> fi
         AssertAgrees(await OracleAsync(), await Doors.GraphQlAsync("artifacts", Columns, IdKey), KnownBad("graphql"));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task BinaryWebSocket_ReadsEveryExhibitBack()
     {
         SkipUnlessReady();
@@ -168,7 +168,7 @@ public abstract partial class TypeMuseumTests<TEngine>(MuseumFixture<TEngine> fi
         AssertAgrees(await OracleAsync(), await Doors.WebSocketAsync("artifacts", Columns, IdKey), KnownBad("binary-ws"));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task OData_ReadsEveryExhibitBack()
     {
         SkipUnlessReady();
@@ -176,7 +176,7 @@ public abstract partial class TypeMuseumTests<TEngine>(MuseumFixture<TEngine> fi
         AssertAgrees(await OracleAsync(), await Doors.ODataAsync("artifacts", Columns, IdKey), KnownBad("odata"));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Mcp_ReadsEveryExhibitBack()
     {
         SkipUnlessReady();
@@ -185,7 +185,7 @@ public abstract partial class TypeMuseumTests<TEngine>(MuseumFixture<TEngine> fi
         AssertAgrees(await OracleAsync(), await Doors.McpAsync(mcp, "artifacts", Columns, IdKey), KnownBad("mcp"));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task PgwireText_ReadsEveryExhibitBack()
     {
         SkipUnlessReady();
@@ -193,7 +193,7 @@ public abstract partial class TypeMuseumTests<TEngine>(MuseumFixture<TEngine> fi
         AssertAgrees(await OracleAsync(), await Doors.PgTextAsync("artifacts", Columns, IdKey), KnownBad("pgwire-text"));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task PgwireBinaryFormat_IsRefusedWithFeatureNotSupported()
     {
         SkipUnlessReady();
@@ -208,7 +208,7 @@ public abstract partial class TypeMuseumTests<TEngine>(MuseumFixture<TEngine> fi
         rows.Should().ContainSingle().Which["c_int"].Should().Be(int.MaxValue.ToString(CultureInfo.InvariantCulture));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Resp_GetMgetAndScanAgreeWithTheOracle()
     {
         SkipUnlessReady();
@@ -237,7 +237,7 @@ public abstract partial class TypeMuseumTests<TEngine>(MuseumFixture<TEngine> fi
         AssertAgrees(oracle, scan, KnownBad("resp"));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Grpc_ListAndGetAgreeWithTheOracle()
     {
         SkipUnlessReady();

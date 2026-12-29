@@ -30,13 +30,15 @@ public sealed class OutboxConcurrentDispatcherTests
     // hosts deliver.
     private const int Keys = 150;
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(TestEngine.Postgres)]
     [InlineData(TestEngine.SqlServer)]
     [InlineData(TestEngine.MySql)]
-    public async Task TwoDispatchers_DeliverEachRowOnce_AndEachKeyInIdOrder(TestEngine engine)
+    // A host renews its claim by the rows its UPDATE changed, which NOCOUNT hides (#206).
+    [InlineData(TestEngine.SqlServer, true)]
+    public async Task TwoDispatchers_DeliverEachRowOnce_AndEachKeyInIdOrder(TestEngine engine, bool noCount = false)
     {
-        Skip.IfNot(TestDatabases.IsConfigured(engine), TestDatabases.NotConfiguredReason(engine));
+        Assert.SkipUnless(TestDatabases.IsConfigured(engine), TestDatabases.NotConfiguredReason(engine));
         await using var db = await TestDatabases.CreateAsync(engine, "outbox_two_hosts");
         foreach (var statement in Ddl(engine))
             await db.ExecuteAsync(statement);
@@ -62,7 +64,7 @@ public sealed class OutboxConcurrentDispatcherTests
         using var cts = new CancellationTokenSource();
         var hosts = new[] { "a", "b" }.Select(async host =>
         {
-            var factory = Factory(engine, db.ConnectionString);
+            var factory = noCount ? new Infrastructure.NoCountSqlServerFactory(db.ConnectionString) : Factory(engine, db.ConnectionString);
             var model = await new DbModelLoader(factory, new MetadataLoader(new[]
             {
                 $"{schema}.widgets {{ emit-events: insert,update }}",
@@ -104,7 +106,7 @@ public sealed class OutboxConcurrentDispatcherTests
         all.Select(d => d.Host).Distinct().Should().HaveCount(2, "control: both hosts drained at the same time");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(TestEngine.SqlServer)]
     [InlineData(TestEngine.Postgres)]
     [InlineData(TestEngine.MySql)]
@@ -118,7 +120,7 @@ public sealed class OutboxConcurrentDispatcherTests
         // U locks of its own window, the other host did the same, and one pass died as the
         // deadlock victim (1205), surfacing as "drain pass failed". A pass that throws here is
         // that failure; the claim must skip the rows another host holds, never wait on them.
-        Skip.IfNot(TestDatabases.IsConfigured(engine), TestDatabases.NotConfiguredReason(engine));
+        Assert.SkipUnless(TestDatabases.IsConfigured(engine), TestDatabases.NotConfiguredReason(engine));
         await using var db = await TestDatabases.CreateAsync(engine, "outbox_claim_loop");
         foreach (var statement in Ddl(engine))
             await db.ExecuteAsync(statement);

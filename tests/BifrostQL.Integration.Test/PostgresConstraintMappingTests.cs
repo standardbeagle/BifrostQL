@@ -30,7 +30,7 @@ public sealed class PostgresConstraintMappingTests : IAsyncLifetime
     private readonly ConcurrentQueue<DatabaseConstraintViolation> _asked = new();
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
@@ -41,15 +41,15 @@ public sealed class PostgresConstraintMappingTests : IAsyncLifetime
             bifrost: options => options.AddOperation<AddProject>());
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task MappedUniqueViolation_AnswersTheHostsCodeAndMessage()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync("""mutation { projects(insert: { name: "Alpha" }) }""");
 
@@ -58,10 +58,10 @@ public sealed class PostgresConstraintMappingTests : IAsyncLifetime
             new DatabaseConstraintViolation(DatabaseConstraintKind.Unique, "projects_name_unique", "public", "projects"));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task MappedUniqueViolation_AnswersEveryLosingConcurrentInsert()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var replies = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ =>
             _host!.PostAsync("""mutation { projects(insert: { name: "Raced" }) }""")));
@@ -72,10 +72,10 @@ public sealed class PostgresConstraintMappingTests : IAsyncLifetime
         (await _host!.CountAsync("SELECT count(*) FROM projects WHERE name = 'Raced'")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task MappedViolation_InABatch_AnswersTheHostsCode()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync(
             """mutation { projects_batch(actions: [{ insert: { name: "Beta" } }, { insert: { name: "Alpha" } }]) }""");
@@ -86,10 +86,10 @@ public sealed class PostgresConstraintMappingTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM projects WHERE name = 'Beta'")).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task UnmappedViolation_KeepsBifrostsAnswer()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var unique = PostgresGraphQlHost.FirstError(
             await _host!.PostAsync("""mutation { projects(insert: { name: "Gamma", code: "A1" }) }"""));
@@ -106,10 +106,10 @@ public sealed class PostgresConstraintMappingTests : IAsyncLifetime
             new DatabaseConstraintViolation(DatabaseConstraintKind.Check, "projects_budget_positive", "public", "projects"));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task MappedViolation_InsideAnOperation_FailsTheOperation_WithTheHostsCode()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync("""mutation { addProject(name: "Alpha", then: "Epsilon") }""", "u-1", "writer");
 

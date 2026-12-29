@@ -39,7 +39,7 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
     // and before the listener's own handler (subscribed later) sees it.
     private Action? _duringPublish;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _cache = new PathCache<Inputs>();
         _cache.AddLoader(Path, async () =>
@@ -70,7 +70,7 @@ public sealed class SchemaReloadChannelListenerTests : IAsyncLifetime
         await _cache.GetValueAsync(Path);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _listener.StopAsync(CancellationToken.None);
         _listener.Dispose();

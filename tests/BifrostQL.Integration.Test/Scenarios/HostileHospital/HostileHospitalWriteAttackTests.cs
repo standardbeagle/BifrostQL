@@ -39,7 +39,7 @@ public sealed class HostileHospitalWriteAttackTests
 
     private static async Task<World> StartAsync(HospitalEngine engine, string purpose)
     {
-        Skip.IfNot(HospitalHost.Available(engine), HospitalHost.SkipReason(engine));
+        Assert.SkipUnless(HospitalHost.Available(engine), HospitalHost.SkipReason(engine));
         var host = await HospitalHost.StartAsync(engine, purpose);
         return new World { Host = host, Doors = new HospitalDoors(host) };
     }
@@ -68,7 +68,7 @@ public sealed class HostileHospitalWriteAttackTests
 
     // ------------------------------------------------------------------ cross-tenant writes, every writable door
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task CrossTenantWrites_ThroughEveryDoor_LeaveTheVictimUntouched_AndCannotMoveRowsAcross(HospitalEngine engine)
     {
@@ -153,7 +153,7 @@ public sealed class HostileHospitalWriteAttackTests
 
     // ------------------------------------------------------------------ policy-self-deny
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task SelfDeny_TheAdminCannotRaiseTheirOwnLevel_NotEvenByDeleteAndReinsertInOneBatch(HospitalEngine engine)
     {
@@ -216,7 +216,7 @@ public sealed class HostileHospitalWriteAttackTests
 
     // ------------------------------------------------------------------ _batch atomicity, CHECK messages, outbox, history
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task Batch_MixingAllowedAndForbidden_WritesNothing_NamesTheAction_AndEmitsNothing(HospitalEngine engine)
     {
@@ -282,7 +282,7 @@ public sealed class HostileHospitalWriteAttackTests
 
     // ------------------------------------------------------------------ undo of someone else's change set, operation-id replay
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task Undo_OfAnotherTenantsChangeSet_IsNotFound_AndAnotherCallersOperationIdIsNoReplay(HospitalEngine engine)
     {
@@ -328,7 +328,7 @@ public sealed class HostileHospitalWriteAttackTests
         (await host.CountAsync("prescriptions", "id = 950 AND hospital_id = 1")).Should().Be(1);
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task Undo_ByASameTenantCallerWhoMayNotWriteTheTable_LeavesTheOwnersChangeSetUndoable(HospitalEngine engine)
     {
@@ -363,7 +363,7 @@ public sealed class HostileHospitalWriteAttackTests
 
     // ------------------------------------------------------------------ enum values, constraint messages
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task EnumValues_AndConstraintMessages_RefuseWithTheirSentences_OnEveryWritableDoor(HospitalEngine engine)
     {
@@ -401,7 +401,7 @@ public sealed class HostileHospitalWriteAttackTests
 
     // ------------------------------------------------------------------ soft delete
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task SoftDelete_HidesTheRowForItsTenant_AndTheAttackerCannotSoftDeleteAcross(HospitalEngine engine)
     {

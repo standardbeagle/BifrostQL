@@ -19,7 +19,7 @@ public sealed class ProfileOverlayGuardTests : IAsyncLifetime
     private const string ConnString = "Data Source=bifrost_profile_overlay_guard_test;Mode=Memory;Cache=Shared";
     private SqliteConnection _keepAlive = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -32,7 +32,7 @@ public sealed class ProfileOverlayGuardTests : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private static async Task<IReadOnlyList<string>> WideningAsync(string[] baseRules, string[] overlay)
     {

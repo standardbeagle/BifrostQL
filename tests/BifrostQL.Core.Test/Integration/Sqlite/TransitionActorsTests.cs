@@ -42,7 +42,7 @@ public sealed class TransitionActorsTests : IAsyncLifetime
         "main.weeks.created_by { populate: created-by }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(_connString);
         await _keepAlive.OpenAsync();
@@ -58,7 +58,7 @@ public sealed class TransitionActorsTests : IAsyncLifetime
             """);
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     // ---- X-20: who moved the row into the from state ----
 

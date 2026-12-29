@@ -22,10 +22,10 @@ namespace BifrostQL.Integration.Test.SchemaReaders;
 /// </summary>
 public sealed class ColumnDefaultAndComputedReaderTests
 {
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_reader_reports_defaults_and_generated_columns()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         await using var db = await TestDatabases.CreateAsync(TestEngine.Postgres, "dflt");
         await using var conn = new NpgsqlConnection(db.ConnectionString);
@@ -48,10 +48,10 @@ public sealed class ColumnDefaultAndComputedReaderTests
         AssertFlags(cols);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task MySql_reader_reports_defaults_and_generated_columns()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
 
         await using var db = await TestDatabases.CreateAsync(TestEngine.MySql, "dflt");
         await using var conn = new MySqlConnection(db.ConnectionString);
@@ -73,10 +73,10 @@ public sealed class ColumnDefaultAndComputedReaderTests
         AssertFlags(cols);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_reader_reports_defaults_and_computed_columns()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
 
         // A schema of its own inside the test's own database: the reader must report the
         // schema-qualified table, not only dbo.
@@ -106,13 +106,13 @@ public sealed class ColumnDefaultAndComputedReaderTests
         cols["row_ver"].IsComputed.Should().BeTrue("a rowversion is engine-assigned on every write, so it is never a write input");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_reader_reads_identity_of_a_table_whose_name_needs_quoting()
     {
         // OBJECT_ID('schema.report.v2') reads the dotted name as db.schema.table and
         // returns NULL, so an unquoted lookup reported IS_IDENTITY as NULL and the
         // whole model load threw converting it.
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
 
         const string schema = "bq_quote";
         await using var db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "quote");

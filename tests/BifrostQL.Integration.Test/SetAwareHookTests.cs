@@ -48,7 +48,7 @@ public sealed class SetAwareHookTests : IAsyncLifetime
 
     private sealed record SetCall(string User, string Table, IReadOnlyList<MutationType> Types, IReadOnlyList<int> Keys, IReadOnlyList<int> Ns);
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
@@ -68,15 +68,15 @@ public sealed class SetAwareHookTests : IAsyncLifetime
                 .AddMutationTransformers(new IMutationTransformer[] { new StampOwner() }));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SetAwareHook_IsCalledOnce_WithEveryRowKeyAndState_OfAnOperationsDelta()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync("""mutation { deltaInto(table: "entries", count: 25) }""", "11", "clerk");
 
@@ -99,10 +99,10 @@ public sealed class SetAwareHookTests : IAsyncLifetime
         (await _host.CountAsync($"SELECT count(*) FROM activity WHERE owner_id = {HookThrowsFor}")).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SetAwareHook_GetsOneRow_OnASingleRowWrite()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync("""mutation { entries(insert: { n: 5 }) }""", "12");
 
@@ -114,10 +114,10 @@ public sealed class SetAwareHookTests : IAsyncLifetime
             .Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SetAwareHook_GetsTheRowsKey_OnASingleRowUpdate()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await _host!.PostAsync("""mutation { entries(insert: { n: 1 }) }""", "15"));
         var second = await _host.PostAsync("""mutation { entries(insert: { n: 2 }) }""", "15");
@@ -131,10 +131,10 @@ public sealed class SetAwareHookTests : IAsyncLifetime
         update.Keys.Should().Equal(new[] { key }, "an update's key is the row's key, not its affected-row count");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task HookedTable_KeepsTheBulkPath_WhenItsHooksAreSetAware()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var actions = string.Join(", ", Enumerable.Range(1, 50).Select(n => $"{{ insert: {{ n: {n} }} }}"));
         var reply = await _host!.PostAsync($$"""mutation { entries_batch(actions: [{{actions}}]) }""", "14");
@@ -148,10 +148,10 @@ public sealed class SetAwareHookTests : IAsyncLifetime
             .Should().Be(1, "50 inserts on a table whose only hook is set-aware are one INSERT");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SetAwareHook_IsCalledOncePerLevel_OfASave()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var entries = string.Join(", ", Enumerable.Range(1, 10).Select(n => $"{{ n: {n} }}"));
         var reply = await _host!.PostAsync($$"""mutation { notebooks(save: { n: 0, entries: [{{entries}}] }) }""", "16");
@@ -168,10 +168,10 @@ public sealed class SetAwareHookTests : IAsyncLifetime
             .Should().Be(4, "each level and its activity rows are one INSERT apiece");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task PerRowHook_KeepsItsPerRowCalls()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync("""mutation { deltaInto(table: "items", count: 25) }""", "13", "clerk");
 

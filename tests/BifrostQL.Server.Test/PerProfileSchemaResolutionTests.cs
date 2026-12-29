@@ -46,7 +46,7 @@ public sealed class PerProfileSchemaResolutionTests : IAsyncLifetime
     private ProfileModelCache _profileCache = null!;
     private BifrostProfileRegistry _profileRegistry = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _connectionString = $"Data Source=bifrost_per_profile_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
         _keepAlive = new SqliteConnection(_connectionString);
@@ -90,7 +90,7 @@ public sealed class PerProfileSchemaResolutionTests : IAsyncLifetime
             loader, read, Array.Empty<string>(), additionalMetadata: null, registry: _profileRegistry);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _keepAlive.DisposeAsync();
     }

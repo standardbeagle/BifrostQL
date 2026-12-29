@@ -3,7 +3,6 @@ using BifrostQL.SqlServer;
 using FluentAssertions;
 using Microsoft.Data.SqlClient;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace BifrostQL.Integration.Test.SchemaReaders;
 
@@ -29,10 +28,10 @@ public sealed class SqlServerSchemaReaderPageSplitTests
 
     public SqlServerSchemaReaderPageSplitTests(ITestOutputHelper output) => _output = output;
 
-    [SkippableFact]
+    [Fact]
     public async Task Every_read_returns_every_table_nobody_touched_while_other_sessions_create_tables()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
 
         await using var db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "reader page splits");
         await using (var setup = new SqlConnection(db.ConnectionString))

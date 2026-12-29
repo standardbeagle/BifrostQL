@@ -18,7 +18,7 @@ public class SqliteFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetim
     private string? _connectionString;
     private SqliteConnection? _keepAliveConnection;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _connectionString = $"Data Source=bifrost_full_test_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
         _keepAliveConnection = new SqliteConnection(_connectionString);
@@ -28,7 +28,7 @@ public class SqliteFullIntegrationTests : FullIntegrationTestBase, IAsyncLifetim
         await base.InitializeAsync(factory, CreateSchemaAsync, SeedDataAsync);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await base.CleanupAsync();
 

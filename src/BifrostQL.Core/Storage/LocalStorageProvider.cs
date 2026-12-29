@@ -1,10 +1,13 @@
+using System.IO.Enumeration;
+using BifrostQL.Core.Storage.Transfers;
+
 namespace BifrostQL.Core.Storage
 {
     /// <summary>
     /// Local filesystem storage provider for file storage.
     /// Stores files in a directory structure on the local filesystem.
     /// </summary>
-    public sealed class LocalStorageProvider : IStorageProvider, IStorageFolderProvider
+    public sealed class LocalStorageProvider : IHostedTransferProvider
     {
         public string ProviderType => "local";
 
@@ -69,14 +72,48 @@ namespace BifrostQL.Core.Storage
             string fileKey,
             CancellationToken cancellationToken = default)
         {
-            var fullPath = GetFullFilePath(bucketConfig, fileKey);
-
             // File.Delete is a metadata syscall with no async API; invoke directly.
-            if (File.Exists(fullPath))
-            {
-                File.Delete(fullPath);
-            }
+            Remove(GetFullFilePath(bucketConfig, fileKey));
             return Task.CompletedTask;
+        }
+
+        // The file, and with an upload's last copy the folder made for that upload alone. The folder is
+        // removed only while it is empty, which the file system checks: another write may be copying into it.
+        private static void Remove(string fullPath)
+        {
+            if (File.Exists(fullPath))
+                File.Delete(fullPath);
+            var folder = Path.GetDirectoryName(fullPath)!;
+            if (!UploadToken.IsObjectName(Path.GetFileName(fullPath)) || !UploadToken.IsObjectName(Path.GetFileName(folder)))
+                return;
+            try
+            {
+                Directory.Delete(folder, recursive: false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // In use, or gone already. An empty folder left behind is only untidy.
+            }
+        }
+
+        // A new file in a folder that may not be there, or not any more: Remove takes it away while it is empty.
+        // Losing that race shows as any of three IOExceptions: the folder is missing, the file is missing (the
+        // folder was back before .NET looked which of the two to name), or making the folder failed because it
+        // was there and then was not. A file that has the name already is no lost race.
+        private static FileStream CreateInFolder(string fullPath)
+        {
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+                    return new FileStream(
+                        fullPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 64 * 1024, useAsync: true);
+                }
+                catch (IOException) when (attempt < 100 && !File.Exists(fullPath))
+                {
+                }
+            }
         }
 
         public Task<bool> ExistsAsync(
@@ -125,10 +162,9 @@ namespace BifrostQL.Core.Storage
             if (!Directory.Exists(fullPath))
                 return Task.FromResult<IReadOnlyList<FileFolderEntry>>(Array.Empty<FileFolderEntry>());
 
-            var search = recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
             var entries = new List<FileFolderEntry>();
 
-            foreach (var directory in Directory.EnumerateDirectories(fullPath, "*", search))
+            foreach (var directory in Enumerate(fullPath, folders: true, recursive))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var info = new DirectoryInfo(directory);
@@ -147,7 +183,7 @@ namespace BifrostQL.Core.Storage
                 });
             }
 
-            foreach (var file in Directory.EnumerateFiles(fullPath, "*", search))
+            foreach (var file in Enumerate(fullPath, folders: false, recursive))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var info = new FileInfo(file);
@@ -167,6 +203,163 @@ namespace BifrostQL.Core.Storage
 
             return Task.FromResult<IReadOnlyList<FileFolderEntry>>(
                 entries.OrderBy(e => e.IsFolder ? 0 : 1).ThenBy(e => e.Key, StringComparer.OrdinalIgnoreCase).ToArray());
+        }
+
+        // Leaves links out, to files and folders alike: BifrostQL makes none, and one an operator made may
+        // lead out of the bucket, back into it or nowhere.
+        private static IEnumerable<string> Enumerate(string directory, bool folders, bool recursive)
+            => new FileSystemEnumerable<string>(
+                directory, (ref FileSystemEntry entry) => entry.ToFullPath(),
+                new EnumerationOptions { RecurseSubdirectories = recursive, AttributesToSkip = 0, IgnoreInaccessible = false })
+            {
+                ShouldIncludePredicate = (ref FileSystemEntry entry) => entry.IsDirectory == folders && !IsLink(ref entry),
+                ShouldRecursePredicate = (ref FileSystemEntry entry) => !IsLink(ref entry),
+            };
+
+        // Windows marks more than links as reparse points, a deduplicated file for one.
+        private static bool IsLink(ref FileSystemEntry entry)
+            => (entry.Attributes & FileAttributes.ReparsePoint) != 0 && entry.ToFileSystemInfo().LinkTarget is not null;
+
+        /// <summary>
+        /// The object's length. It has no entity tag and needs none: <see cref="ReceiveAsync"/> never
+        /// replaces a file, so what is measured is what a copy reads.
+        /// </summary>
+        public Task<StoredObject?> StatAsync(
+            StorageBucketConfig bucketConfig, string fileKey, CancellationToken cancellationToken = default)
+        {
+            var file = new FileInfo(GetFullFilePath(bucketConfig, fileKey));
+            return Task.FromResult(file.Exists ? new StoredObject(file.Length, ETag: null) : null);
+        }
+
+        /// <summary>Copies through a hash, so the copy's entity tag is the MD5 every other stored file records.</summary>
+        public async Task<StoredObject> CopyAsync(
+            StorageBucketConfig bucketConfig, string sourceKey, StoredObject source, string destinationKey,
+            string contentType, CancellationToken cancellationToken = default)
+        {
+            var destinationPath = GetFullFilePath(bucketConfig, destinationKey);
+            await using var from = await OpenReadAsync(bucketConfig, sourceKey, cancellationToken);
+            if (from.Length != source.Size)
+                throw new IOException("The file changed while it was being copied.");
+            using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(
+                System.Security.Cryptography.HashAlgorithmName.MD5);
+            try
+            {
+                long written = 0;
+                await using (var to = CreateInFolder(destinationPath))
+                {
+                    var buffer = new byte[64 * 1024];
+                    int read;
+                    while ((read = await from.ReadAsync(buffer, cancellationToken)) > 0)
+                    {
+                        hash.AppendData(buffer, 0, read);
+                        await to.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+                        written += read;
+                    }
+                    // On the disk before the row that names it is committed.
+                    await to.FlushAsync(cancellationToken);
+                    to.Flush(flushToDisk: true);
+                }
+                if (written != source.Size)
+                    throw new IOException("The file changed while it was being copied.");
+                return new StoredObject(written, Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant());
+            }
+            catch
+            {
+                Remove(destinationPath);
+                throw;
+            }
+        }
+
+        public async Task<ReceiveOutcome> ReceiveAsync(
+            StorageBucketConfig bucketConfig, string fileKey, Stream content, long size, CancellationToken cancellationToken = default)
+        {
+            var fullPath = GetFullFilePath(bucketConfig, fileKey);
+            if (File.Exists(fullPath))
+                return ReceiveOutcome.AlreadyStored;
+            // A name of its own, so two uploads to one key never write one file; whichever finishes
+            // first takes the key's.
+            var partialPath = $"{fullPath}.{Guid.NewGuid():N}{PartialSuffix}";
+            Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+            var moved = false;
+            try
+            {
+                await using (var partial = new FileStream(
+                    partialPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 64 * 1024, useAsync: true))
+                {
+                    if (!await CopyExactlyAsync(content, partial, size, cancellationToken))
+                        return ReceiveOutcome.WrongSize;
+                }
+                if (!TryTakeName(fullPath))
+                    return ReceiveOutcome.AlreadyStored;
+                try
+                {
+                    File.Move(partialPath, fullPath, overwrite: true);
+                }
+                catch
+                {
+                    File.Delete(fullPath);
+                    throw;
+                }
+                moved = true;
+                return ReceiveOutcome.Stored;
+            }
+            finally
+            {
+                if (!moved)
+                    File.Delete(partialPath);
+            }
+        }
+
+        /// <summary>
+        /// Puts an empty file under the name, or answers false when one is there. The file system lets
+        /// one caller of any host do that. <c>File.Move</c> without <c>overwrite</c> does not: on Unix it
+        /// looks for the target and then renames over whatever arrived since. Until the rename a reader
+        /// finds an empty file, which is no upload's declared size; a crash there leaves it to the sweep.
+        /// </summary>
+        private static bool TryTakeName(string fullPath)
+        {
+            try
+            {
+                new FileStream(fullPath, FileMode.CreateNew, FileAccess.Write, FileShare.None).Dispose();
+                return true;
+            }
+            catch (IOException) when (File.Exists(fullPath))
+            {
+                return false;
+            }
+        }
+
+        public Task DiscardPartialAsync(
+            StorageBucketConfig bucketConfig, string fileKey, CancellationToken cancellationToken = default)
+        {
+            var fullPath = GetFullFilePath(bucketConfig, fileKey);
+            var directory = Path.GetDirectoryName(fullPath)!;
+            if (Directory.Exists(directory))
+            {
+                foreach (var partial in Directory.EnumerateFiles(directory, $"{Path.GetFileName(fullPath)}.*{PartialSuffix}"))
+                    File.Delete(partial);
+            }
+            return Task.CompletedTask;
+        }
+
+        private const string PartialSuffix = ".partial";
+
+        // True when the content is exactly 'size' bytes. Counts what arrives, never what a header
+        // declared, and stops at the first byte too many without writing it.
+        private static async Task<bool> CopyExactlyAsync(Stream content, Stream destination, long size, CancellationToken cancellationToken)
+        {
+            var buffer = new byte[64 * 1024];
+            var remaining = size;
+            while (true)
+            {
+                var read = await content.ReadAsync(buffer, cancellationToken);
+                if (read == 0)
+                    return remaining == 0;
+                if (read > remaining)
+                    return false;
+                await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+                remaining -= read;
+            }
         }
 
         private static string GetFullFolderPath(StorageBucketConfig bucketConfig, string folderKey)
@@ -242,17 +435,22 @@ namespace BifrostQL.Core.Storage
                 ? basePath
                 : basePath + Path.DirectorySeparatorChar;
 
-            if (!string.Equals(fullPath, basePath, StringComparison.OrdinalIgnoreCase)
-                && !fullPath.StartsWith(normalizedBase, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(fullPath, basePath, PathComparison)
+                && !fullPath.StartsWith(normalizedBase, PathComparison))
                 throw FileStorageErrors.InvalidStorageKey("Storage key resolves outside the storage bucket.");
         }
+
+        // Two folders whose names differ only in case are two folders on Linux.
+        private static StringComparison PathComparison { get; } = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
 
         private static string ToStorageKey(StorageBucketConfig bucketConfig, string fullPath)
         {
             var basePath = Path.GetFullPath(bucketConfig.BucketName);
             var relative = Path.GetRelativePath(basePath, fullPath).Replace(Path.DirectorySeparatorChar, '/');
             var prefix = bucketConfig.PathPrefix?.Trim('/').Replace('\\', '/');
-            return !string.IsNullOrWhiteSpace(prefix) && relative.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase)
+            return !string.IsNullOrWhiteSpace(prefix) && relative.StartsWith(prefix + "/", PathComparison)
                 ? relative[(prefix.Length + 1)..]
                 : relative;
         }

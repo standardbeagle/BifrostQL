@@ -36,7 +36,7 @@ public sealed class WriteTransactionContextTests : IAsyncLifetime
     private const string ConnString = "Data Source=bifrost_write_tx_context_test;Mode=Memory;Cache=Shared";
     private SqliteConnection _keepAlive = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -47,7 +47,7 @@ public sealed class WriteTransactionContextTests : IAsyncLifetime
         await Exec("INSERT INTO widgets(id, name) VALUES (1, 'one'), (2, 'two')");
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task Exec(string sql)
     {

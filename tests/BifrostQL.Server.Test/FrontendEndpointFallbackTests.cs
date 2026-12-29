@@ -26,7 +26,7 @@ public sealed class FrontendEndpointFallbackTests : IAsyncLifetime
     private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"frontend-fallback-{Guid.NewGuid():N}.db");
     private IHost? _host;
 
-    public Task InitializeAsync()
+    public ValueTask InitializeAsync()
     {
         DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
         using var conn = new SqliteConnection($"Data Source={_dbPath}");
@@ -34,10 +34,10 @@ public sealed class FrontendEndpointFallbackTests : IAsyncLifetime
         using var cmd = conn.CreateCommand();
         cmd.CommandText = "CREATE TABLE widgets (id INTEGER PRIMARY KEY, name TEXT NULL);";
         cmd.ExecuteNonQuery();
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null)
         {

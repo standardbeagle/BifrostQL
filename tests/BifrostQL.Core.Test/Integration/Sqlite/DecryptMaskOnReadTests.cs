@@ -30,7 +30,7 @@ public sealed class DecryptMaskOnReadTests : IAsyncLifetime
     private IDbModel _model = null!;
     private EnvelopeKeyManager _manager = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -52,7 +52,7 @@ public sealed class DecryptMaskOnReadTests : IAsyncLifetime
         (await InsertAsync("mutation { secrets(insert: { ssn: \"123-45-6789\" }) }")).Errors.Should().BeNullOrEmpty();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task Exec(string sql)
     {

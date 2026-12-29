@@ -48,7 +48,7 @@ public sealed class WritePathTableIdentityTests : IAsyncLifetime
     private RecordingStorageProvider _storage = null!;
     private FileStorageService _storageService = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         // The keep-alive holds the two attached shared-cache databases open for the
         // fixture's lifetime; every pooled connection attaches the same names.
@@ -111,7 +111,7 @@ public sealed class WritePathTableIdentityTests : IAsyncLifetime
         _storageService = new FileStorageService(providerFactory);
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private static async Task Exec(SqliteConnection conn, string sql)
     {

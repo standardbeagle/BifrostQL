@@ -20,7 +20,7 @@ public sealed class PostgresMutationFormsTests : IAsyncLifetime
 
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
@@ -29,15 +29,15 @@ public sealed class PostgresMutationFormsTests : IAsyncLifetime
             bifrost: options => options.AddOperation<PurgeOrder>());
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task UnlistedSave_FailsValidation_AndWritesNothing()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var save = await _host!.PostAsync("""mutation { orders(save: { total: 77 }) }""", "1");
         var delete = await _host.PostAsync("""mutation { orders(delete: { id: 1 }) }""", "1");
@@ -54,10 +54,10 @@ public sealed class PostgresMutationFormsTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM orders WHERE total = 79")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task OperationWrites_AreUnaffected()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync("""mutation { purgeOrder }""", "1", "clerk");
 

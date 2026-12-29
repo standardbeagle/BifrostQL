@@ -10,7 +10,8 @@ namespace BifrostQL.TestDb;
 /// command step, fleet-run, an IDE) can no longer count on them being up. Before the first test of an assembly
 /// that registers <see cref="OutcomeTrackingTestFramework"/>, every engine whose <c>BIFROST_TEST_*</c> string
 /// points at this machine and does not answer is started with <c>docker compose up -d --wait</c>; one that answers
-/// is left alone (an <c>up</c> could recreate it under another worktree's run).
+/// is left alone (an <c>up</c> could recreate it under another worktree's run), but the run waits until it takes a
+/// login: docker opens the port as soon as the container starts, seconds before the server inside can answer.
 /// <para>
 /// Never in CI (<c>CI</c> or <c>GITHUB_ACTIONS</c> set: CI runs its own service containers) and never when
 /// <c>BIFROST_TEST_SERVICES=off</c>. A failure to start is reported and the run goes on: the tests that need the
@@ -22,8 +23,14 @@ public static class LocalTestServices
     public const string ComposeFile = "docker-compose.test.yml";
     public const string SwitchVariable = "BIFROST_TEST_SERVICES";
 
+    /// <summary>The address of the S3-compatible store (<c>http://host:port</c>); its credentials are the compose file's.</summary>
+    public const string MinioVariable = "BIFROST_TEST_MINIO";
+
     /// <summary>How long one <c>up --wait</c> may take: SQL Server's first start on a cold runner is the slowest.</summary>
     public static readonly TimeSpan UpTimeout = TimeSpan.FromMinutes(4);
+
+    /// <summary>How long an engine whose port is open may take to accept a login.</summary>
+    public static readonly TimeSpan ReadyTimeout = TimeSpan.FromMinutes(1);
 
     /// <summary>The compose service that serves <paramref name="engine"/> in <see cref="ComposeFile"/>.</summary>
     public static string ServiceOf(TestEngine engine) => engine switch
@@ -35,21 +42,52 @@ public static class LocalTestServices
     };
 
     /// <summary>
-    /// The compose services to start: one per engine configured on a loopback address whose port does not answer
+    /// The compose services to start: one per engine, and the S3-compatible store, configured on a loopback address whose port does not answer
     /// (<paramref name="answers"/>). Empty in CI or when switched off.
     /// </summary>
     public static IReadOnlyList<string> Needed(Func<string, string?> environment, Func<int, bool> answers)
     {
-        if (environment("CI") is { Length: > 0 } || environment("GITHUB_ACTIONS") is { Length: > 0 }) return [];
-        if (string.Equals(environment(SwitchVariable), "off", StringComparison.OrdinalIgnoreCase)) return [];
-        var services = new List<string>();
-        foreach (var engine in Enum.GetValues<TestEngine>())
-        {
-            if (environment(TestDatabases.EnvironmentVariable(engine)) is not { Length: > 0 } cs) continue;
-            if (LoopbackPort(engine, cs) is not { } port || answers(port)) continue;
-            services.Add(ServiceOf(engine));
-        }
+        if (Off(environment)) return [];
+        var services = LocalEngines(environment).Where(e => !answers(e.Port)).Select(e => ServiceOf(e.Engine)).ToList();
+        if (Uri.TryCreate(environment(MinioVariable), UriKind.Absolute, out var minio) && minio.IsLoopback && !answers(minio.Port))
+            services.Add("minio");
         return services;
+    }
+
+    /// <summary>The engines configured on this machine whose port is open, so nothing starts them. Empty in CI or when switched off.</summary>
+    public static IReadOnlyList<TestEngine> AlreadyUp(Func<string, string?> environment, Func<int, bool> answers)
+        => Off(environment) ? [] : LocalEngines(environment).Where(e => answers(e.Port)).Select(e => e.Engine).ToList();
+
+    private static bool Off(Func<string, string?> environment)
+        => environment("CI") is { Length: > 0 } || environment("GITHUB_ACTIONS") is { Length: > 0 }
+            || string.Equals(environment(SwitchVariable), "off", StringComparison.OrdinalIgnoreCase);
+
+    private static IEnumerable<(TestEngine Engine, int Port)> LocalEngines(Func<string, string?> environment)
+    {
+        foreach (var engine in Enum.GetValues<TestEngine>())
+            if (environment(TestDatabases.EnvironmentVariable(engine)) is { Length: > 0 } cs && LoopbackPort(engine, cs) is { } port)
+                yield return (engine, port);
+    }
+
+    /// <summary>
+    /// Calls <paramref name="open"/> until it succeeds (null) or <paramref name="timeout"/> has passed (its last error).
+    /// </summary>
+    public static async Task<Exception?> WaitUntilOpensAsync(Func<Task> open, TimeSpan timeout, TimeSpan pause)
+    {
+        var clock = Stopwatch.StartNew();
+        while (true)
+        {
+            try
+            {
+                await open();
+                return null;
+            }
+            catch (Exception error)
+            {
+                if (clock.Elapsed + pause >= timeout) return error;
+            }
+            await Task.Delay(pause);
+        }
     }
 
     /// <summary>The port of a connection string whose server is this machine, or null for any other server.</summary>
@@ -119,7 +157,11 @@ public static class LocalTestServices
         {
             if (_done) return;
             _done = true;
-            var services = Needed(Environment.GetEnvironmentVariable, Answers);
+            // One look at each port decides both lists, so an engine is either started or waited for.
+            var open = new Dictionary<int, bool>();
+            bool Open(int port) => open.TryGetValue(port, out var known) ? known : open[port] = Answers(port);
+            var services = Needed(Environment.GetEnvironmentVariable, Open);
+            await Task.WhenAll(AlreadyUp(Environment.GetEnvironmentVariable, Open).Select(engine => WaitUntilReadyAsync(engine, say)));
             if (services.Count == 0) return;
             if (FindComposeFile(AppContext.BaseDirectory) is not { } file)
             {
@@ -137,6 +179,17 @@ public static class LocalTestServices
         {
             Once.Release();
         }
+    }
+
+    private static async Task WaitUntilReadyAsync(TestEngine engine, Action<string> say)
+    {
+        var error = await WaitUntilOpensAsync(async () =>
+        {
+            await using var conn = TestDatabases.OpenMasterUnpooled(engine);
+            await conn.OpenAsync();
+        }, ReadyTimeout, TimeSpan.FromMilliseconds(250));
+        if (error is not null)
+            say($"BifrostQL.TestDb: {ServiceOf(engine)} has its port open but took no login for {ReadyTimeout.TotalSeconds:0} s: {error.Message}");
     }
 
     private static async Task<(int Code, string Output)> RunAsync(string program, IReadOnlyList<string> args)

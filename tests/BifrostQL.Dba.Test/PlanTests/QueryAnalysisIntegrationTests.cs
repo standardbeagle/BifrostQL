@@ -10,7 +10,6 @@ using BifrostQL.Dba.Session;
 using BifrostQL.UI.NativeBridge;
 using FluentAssertions;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace BifrostQL.Dba.Test.PlanTests;
 
@@ -28,7 +27,7 @@ public sealed class QueryAnalysisIntegrationTests(StandardDbaTestDbs databases, 
     private const string CustomerLookup = "SELECT id, total FROM orders WHERE customer_id = 1";
 
     private static void SkipUnlessConfigured(BifrostDbProvider engine) =>
-        Skip.IfNot(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? null : DbaTestDb.NotConfiguredReason(engine));
+        Assert.SkipUnless(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? "" : DbaTestDb.NotConfiguredReason(engine));
 
     private static DbaPlan PlanOf(JsonElement result)
     {
@@ -37,7 +36,7 @@ public sealed class QueryAnalysisIntegrationTests(StandardDbaTestDbs databases, 
         return JsonSerializer.Deserialize<DbaPlan>(data.GetProperty("plan").GetRawText(), new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Estimated_plan_of_a_customer_lookup_reads_a_customer_index(BifrostDbProvider engine)
     {
@@ -63,7 +62,7 @@ public sealed class QueryAnalysisIntegrationTests(StandardDbaTestDbs databases, 
             PlanFixtures.CostsSumToWhole(plan);
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Explaining_two_statements_is_refused_and_runs_neither(BifrostDbProvider engine)
     {
@@ -80,7 +79,7 @@ public sealed class QueryAnalysisIntegrationTests(StandardDbaTestDbs databases, 
         Convert.ToInt64(await db.ScalarAsync("SELECT COUNT(*) FROM orders"), CultureInfo.InvariantCulture).Should().Be(DbaTestDb.OrderRows);
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Actual_plan_of_an_update_needs_the_confirmation_and_rolls_back(BifrostDbProvider engine)
     {
@@ -121,7 +120,7 @@ public sealed class QueryAnalysisIntegrationTests(StandardDbaTestDbs databases, 
     }
 
     // SQLite has no actual plans; the update fact pins its card.
-    [SkippableTheory]
+    [Theory]
     [InlineData(BifrostDbProvider.SqlServer)]
     [InlineData(BifrostDbProvider.PostgreSql)]
     [InlineData(BifrostDbProvider.MySql)]
@@ -139,7 +138,7 @@ public sealed class QueryAnalysisIntegrationTests(StandardDbaTestDbs databases, 
         PlanFixtures.Nodes(plan).Should().Contain(n => n.ActualRows == 40);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(BifrostDbProvider.SqlServer)]
     [InlineData(BifrostDbProvider.PostgreSql)]
     [InlineData(BifrostDbProvider.MySql)]
@@ -202,15 +201,20 @@ public sealed class QueryAnalysisIntegrationTests(StandardDbaTestDbs databases, 
             // A long-lived shared server fills performance_schema_digests_size: new statements
             // go to the overflow row, and the list carries the note and the remedy the pane
             // shows. The test never applies it: the digest table is server-wide and other test
-            // classes read it in parallel. The marker is found in the overflow row instead, and
+            // classes read it in parallel. A statement is found in the overflow row instead, and
             // only the per-digest detail and plan checks, which need its own digest, are left out.
-            top.Partial.Should().Contain(p => p.Sentence.StartsWith(MySqlQueryStats.TableFullSentence, StringComparison.Ordinal)
+            // It has to be a new one: the table may have filled after the marker ran, and then the
+            // marker has a digest of its own that goes on counting its runs. The list is read again
+            // for the same reason: the first one may be from before the table filled.
+            var whenFull = await session.Provider.QueryStats.TopQueriesAsync(session, Request("cache", "executions"), CancellationToken.None);
+            whenFull.Partial.Should().Contain(p => p.Sentence.StartsWith(MySqlQueryStats.TableFullSentence, StringComparison.Ordinal)
                 && p.Remedy == MySqlQueryStats.TableFullRemedy);
+            var newSql = $"SELECT COUNT(*) AS {marker}_when_full FROM orders WHERE customer_id = 3";
             var overflowBefore = Convert.ToInt64(await db.ScalarAsync(OverflowCountSql), CultureInfo.InvariantCulture);
             for (var i = 0; i < 5; i++)
-                await db.ScalarAsync(markerSql);
+                await db.ScalarAsync(newSql);
             (Convert.ToInt64(await db.ScalarAsync(OverflowCountSql), CultureInfo.InvariantCulture) - overflowBefore)
-                .Should().BeGreaterThanOrEqualTo(5, "the marker's runs are counted in the overflow row");
+                .Should().BeGreaterThanOrEqualTo(5, "a new statement's runs are counted in the overflow row");
             output.WriteLine("MySQL digest table full: the marker's detail and plan checks need its own digest and were not run.");
             return;
         }
@@ -237,7 +241,7 @@ public sealed class QueryAnalysisIntegrationTests(StandardDbaTestDbs databases, 
             "the plan reads orders: {0}", Outline(plan.Data.Plan));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_Store_ranks_this_databases_queries_and_lists_each_plan_with_a_runtime_series()
     {
         SkipUnlessConfigured(BifrostDbProvider.SqlServer);

@@ -66,11 +66,11 @@ namespace BifrostQL.Core.Resolvers
         public IReadOnlyDictionary<string, object?>? InitialMutationState { get; init; }
 
         /// <summary>
-        /// Content already stored outside the database for the row this insert writes (a file
-        /// column's bytes); told how far the insert got, so it knows whether a row may name it.
+        /// Content already stored outside the database for the row this insert or update writes (a
+        /// file column's bytes); told how far the write got, so it knows whether a row may name it.
         /// Null for every other write.
         /// </summary>
-        public IInsertContent? InsertContent { get; init; }
+        public IStoredContent? StoredContent { get; init; }
 
         /// <summary>Allows the deferred undo seam to target a soft-deleted row while preserving every other mutation transformer.</summary>
         public bool RestoreSoftDeleted { get; init; }
@@ -88,13 +88,20 @@ namespace BifrostQL.Core.Resolvers
         public CancellationToken CancellationToken { get; init; }
     }
 
-    /// <summary>Content stored outside the database with an inserted row (<see cref="MutationPipelineContext.InsertContent"/>).</summary>
-    internal interface IInsertContent
+    /// <summary>Content stored outside the database for a written row (<see cref="MutationPipelineContext.StoredContent"/>).</summary>
+    internal interface IStoredContent
     {
-        /// <summary>The insert (or its pending change) is written; only the commit is left.</summary>
+        /// <summary>
+        /// Runs first in the write's transaction, before the transformer chain: what it writes
+        /// commits with the row or not at all, and a throw refuses the write. A write tried again in
+        /// a fresh transaction calls it again.
+        /// </summary>
+        Task ClaimAsync(DbConnection connection, DbTransaction transaction, CancellationToken cancellationToken);
+
+        /// <summary>The write (or its pending change) is made; only the commit is left.</summary>
         void RowWritten();
 
-        /// <summary>The insert (or the pending change the approval gate made of it) committed, so something references the content.</summary>
+        /// <summary>The write (or the pending change the approval gate made of it) committed, so something references the content.</summary>
         void Committed();
     }
 
@@ -308,6 +315,12 @@ namespace BifrostQL.Core.Resolvers
                 await notify();
         }
 
+        /// <summary>Tells the write's stored content that a committed row references it.</summary>
+        private static ValueTask StoredContentCommittedAsync(MutationPipelineContext ctx)
+            => ctx.StoredContent is { } stored
+                ? AfterCommitAsync(ctx, () => { stored.Committed(); return ValueTask.CompletedTask; })
+                : ValueTask.CompletedTask;
+
         /// <summary>
         /// Executes an insert and returns ONLY the generated identity. Callers that report a
         /// row count (protocol adapters) use <see cref="InsertWithAffectedRowsAsync"/>: a trigger
@@ -336,6 +349,9 @@ namespace BifrostQL.Core.Resolvers
             string? pendingApproval = null;
             await RunInTransactionAsync(ctx, async (conn, transaction) =>
             {
+                if (ctx.StoredContent is { } content)
+                    await content.ClaimAsync(conn, transaction, ctx.CancellationToken);
+
                 // Mutation transformers (e.g. the authorization policy engine) gate
                 // the insert before any SQL is built; non-empty Errors abort it.
                 var mutationState = NewWriteState(ctx);
@@ -351,9 +367,6 @@ namespace BifrostQL.Core.Resolvers
                 var tableRef = dialect.TableReference(table.TableSchema, table.DbName);
                 var insertInto = MutationCommandExecutor.BuildInsertInto(dialect, table, tableRef, data.Keys);
                 var returning = dialect.ReturningIdentityClauseFor(table.KeyColumns.Select(k => k.ColumnName).ToList());
-                var sql = returning != null
-                    ? $"{insertInto}{returning};"
-                    : $"{insertInto};SELECT {dialect.LastInsertedIdentity} ID;";
 
                 var hookContext = HookContext(table, MutationType.Insert, data, ctx, conn, transaction, dialect, mutationState);
                 await MutationNotifier.RunBeforeCommitHooksAsync(ctx.Services, hookContext);
@@ -363,13 +376,13 @@ namespace BifrostQL.Core.Resolvers
                 if (ApprovalInterceptMutationHook.TryGetDivertMessage(hookContext, out var divertMessage))
                 {
                     pendingApproval = divertMessage;
-                    ctx.InsertContent?.RowWritten();
+                    ctx.StoredContent?.RowWritten();
                     return;
                 }
-                var (identity, affected) = await MutationCommandExecutor.ExecuteInsert(conn, transaction, sql, data, ctx.CancellationToken);
+                var (identity, affected) = await MutationCommandExecutor.ExecuteInsert(conn, transaction, dialect, insertInto, returning, data, ctx.CancellationToken);
                 // A trigger dropped the row (or the driver reported none): nothing may reference
                 // the stored content, so roll back rather than commit what cannot be confirmed.
-                if (affected == 0 && ctx.InsertContent is not null)
+                if (affected == 0 && ctx.StoredContent is not null)
                     throw new BifrostExecutionError("The database did not create the row, so its file was not kept.");
                 // policy-write-scope judges the row as the database stored it (defaults and AFTER
                 // INSERT triggers included), before any hook or event can see it.
@@ -380,10 +393,9 @@ namespace BifrostQL.Core.Resolvers
                 // event can name the generated identity (result) returned by the insert.
                 // The hooks skip AffectedRows == 0, so a trigger-dropped row emits no event.
                 await MutationNotifier.RunInTransactionHooksAsync(ctx.Services, hookContext, result, affectedRows);
-                ctx.InsertContent?.RowWritten();
+                ctx.StoredContent?.RowWritten();
             });
-            if (ctx.InsertContent is { } stored)
-                await AfterCommitAsync(ctx, () => { stored.Committed(); return ValueTask.CompletedTask; });
+            await StoredContentCommittedAsync(ctx);
             // Thrown AFTER the commit so the enqueued pending row survives; never
             // reported as success-as-applied.
             if (pendingApproval is not null)
@@ -439,6 +451,9 @@ namespace BifrostQL.Core.Resolvers
             var writable = true;
             await RunInTransactionAsync(ctx, async (conn, transaction) =>
             {
+                if (ctx.StoredContent is { } content)
+                    await content.ClaimAsync(conn, transaction, ctx.CancellationToken);
+
                 // No key, a partial key (it would widen the WHERE from one row to every row
                 // sharing the supplied key columns, and the state-machine load reads by the
                 // same predicate) or nothing to SET: the chain answers first, then the shape.
@@ -498,9 +513,10 @@ namespace BifrostQL.Core.Resolvers
                 if (ApprovalInterceptMutationHook.TryGetDivertMessage(hookContext, out var divertMessage))
                 {
                     pendingApproval = divertMessage;
+                    ctx.StoredContent?.RowWritten();
                     return;
                 }
-                result = await MutationCommandExecutor.ExecuteNonQuery(conn, transaction, sql, updatedData, additionalFilter.Parameters, ctx.CancellationToken);
+                result = await MutationCommandExecutor.ExecuteCountedWrite(conn, transaction, dialect, sql, updatedData, additionalFilter.Parameters, ctx.CancellationToken);
 
                 // A zero-row update under a concurrency-token guard is a lost update:
                 // the token predicate matched no row, so the stored version moved since
@@ -511,6 +527,11 @@ namespace BifrostQL.Core.Resolvers
                 MutationCommandExecutor.EnsureAffectedRows(
                     result, transformResult.ConflictOnNoRows, inferredTarget: false,
                     $"{table.TableSchema}.{table.DbName}");
+
+                // No row took the stored content (scoped away, or gone), so nothing it claimed may
+                // commit: the caller can try again.
+                if (result == 0 && ctx.StoredContent is not null)
+                    throw new BifrostExecutionError("Record not found or not accessible on the requested table.");
 
                 // After the write and the conflict check: emit the event only if a row
                 // actually changed (the hooks skip AffectedRows == 0), so an out-of-scope
@@ -524,7 +545,9 @@ namespace BifrostQL.Core.Resolvers
                 // caller never touched, and whose from/to states it is not allowed to see.
                 if (result > 0)
                     stateTransition = transformResult.StateTransition;
+                ctx.StoredContent?.RowWritten();
             });
+            await StoredContentCommittedAsync(ctx);
             if (!writable)
                 return (0, 0);
             if (pendingApproval is not null)
@@ -696,7 +719,7 @@ namespace BifrostQL.Core.Resolvers
             await MutationNotifier.RunBeforeCommitHooksAsync(ctx.Services, hookContext);
             if (ApprovalInterceptMutationHook.TryGetDivertMessage(hookContext, out var divertMessage))
                 return new DeleteOutcome(0, divertMessage, MutationType.Update, dbData);
-            var result = await MutationCommandExecutor.ExecuteNonQuery(conn, transaction, sql, dbData, additionalFilter.Parameters, ctx.CancellationToken);
+            var result = await MutationCommandExecutor.ExecuteCountedWrite(conn, transaction, dialect, sql, dbData, additionalFilter.Parameters, ctx.CancellationToken);
             // Soft delete is modeled as an UPDATE; emit an update event (hook skips zero-row).
             await MutationNotifier.RunInTransactionHooksAsync(ctx.Services, hookContext, result, result);
             return new DeleteOutcome(result, null, MutationType.Update, dbData);
@@ -725,7 +748,7 @@ namespace BifrostQL.Core.Resolvers
             await MutationNotifier.RunBeforeCommitHooksAsync(ctx.Services, hookContext);
             if (ApprovalInterceptMutationHook.TryGetDivertMessage(hookContext, out var divertMessage))
                 return new DeleteOutcome(0, divertMessage, MutationType.Delete, deleteData);
-            var result = await MutationCommandExecutor.ExecuteNonQuery(conn, transaction, sql, deleteData, additionalFilter.Parameters, ctx.CancellationToken);
+            var result = await MutationCommandExecutor.ExecuteCountedWrite(conn, transaction, dialect, sql, deleteData, additionalFilter.Parameters, ctx.CancellationToken);
             await MutationNotifier.RunInTransactionHooksAsync(ctx.Services, hookContext, result, result);
             return new DeleteOutcome(result, null, MutationType.Delete, deleteData);
         }

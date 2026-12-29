@@ -18,7 +18,7 @@ public sealed class MySqlNativeEnumSchemaTests : IAsyncLifetime
     private TestDatabase? _db;
     private IDbModel? _model;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!TestDatabases.IsConfigured(TestEngine.MySql))
             return;
@@ -42,7 +42,7 @@ public sealed class MySqlNativeEnumSchemaTests : IAsyncLifetime
         _model = await loader.LoadAsync();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_db is not null) await _db.DisposeAsync();
     }
@@ -51,28 +51,28 @@ public sealed class MySqlNativeEnumSchemaTests : IAsyncLifetime
         => _model!.Tables.Single(t => t.DbName.Equals("Orders", StringComparison.OrdinalIgnoreCase)).Columns
             .Single(c => c.ColumnName == name);
 
-    [SkippableFact]
+    [Fact]
     public void An_enum_column_publishes_its_members_in_declared_order()
     {
-        Skip.If(_model is null, TestDatabases.NotConfiguredReason(TestEngine.MySql));
+        Assert.SkipWhen(_model is null, TestDatabases.NotConfiguredReason(TestEngine.MySql));
 
         ValidationRules.ForColumn(Column("Status")).EnumValues.Should().Equal("pending", "it's shipped", "a, b", " lead");
         ValidationRules.ForColumn(Column("Path")).EnumValues.Should().Equal("C:\\temp", "x");
     }
 
-    [SkippableFact]
+    [Fact]
     public void A_set_column_and_a_text_column_publish_no_values()
     {
-        Skip.If(_model is null, TestDatabases.NotConfiguredReason(TestEngine.MySql));
+        Assert.SkipWhen(_model is null, TestDatabases.NotConfiguredReason(TestEngine.MySql));
 
         ValidationRules.ForColumn(Column("Tags")).EnumValues.Should().BeNull("a SET holds several members, not one");
         ValidationRules.ForColumn(Column("Note")).EnumValues.Should().BeNull();
     }
 
-    [SkippableFact]
+    [Fact]
     public void An_enum_values_rule_wins_over_the_native_members()
     {
-        Skip.If(_model is null, TestDatabases.NotConfiguredReason(TestEngine.MySql));
+        Assert.SkipWhen(_model is null, TestDatabases.NotConfiguredReason(TestEngine.MySql));
 
         ValidationRules.ForColumn(Column("Overridden")).EnumValues.Should().Equal("one", "three");
         Column("Overridden").NativeEnumValues.Should().Equal("one", "two", "three");

@@ -2,6 +2,7 @@ using System.Data.Common;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Schema;
 using BifrostQL.Core.Storage;
+using BifrostQL.Core.Storage.Transfers;
 
 namespace BifrostQL.Core.Resolvers
 {
@@ -20,8 +21,13 @@ namespace BifrostQL.Core.Resolvers
     /// other: each key holds a fresh GUID and nothing the caller sent
     /// (<see cref="FileStorageService.NewRowPointer"/>), so it can name no earlier object, and
     /// there is no argument through which a caller could send one.</para>
+    ///
+    /// <para><b>A file sent before the write</b> (<c>uploadToken</c>) goes the same way: its
+    /// upload is measured and its pointer made before the chain runs, it is copied to its own key
+    /// where the bytes of another file are stored, and its token is used in the row's transaction
+    /// (<see cref="StagedUpload"/>).</para>
     /// </summary>
-    internal sealed class FileInsert : IInsertContent
+    internal sealed class FileInsert : IStoredContent
     {
         private readonly IDbTable _table;
         private readonly IDbModel _model;
@@ -41,16 +47,24 @@ namespace BifrostQL.Core.Resolvers
             _input = input;
         }
 
-        private sealed record SentFile(string Field, ColumnDto Column, byte[] Content, string? Name, string? ContentType)
+        private sealed record SentFile(string Field, ColumnDto Column, byte[]? Content, string? Token, string? Name, string? ContentType)
         {
             public FileMetadata? Pointer { get; set; }
+
+            /// <summary>The upload <see cref="Token"/> names; null for a file sent as content.</summary>
+            public StagedUpload? Upload { get; set; }
         }
 
         /// <summary>
         /// The row to insert: what the caller sent, with a pointer in each file column that was
-        /// sent a file. Empty until <see cref="MakePointers"/>.
+        /// sent a file. Empty until <see cref="MakePointersAsync"/>.
         /// </summary>
         public Dictionary<string, object?> Data { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        private const string UploadTokenField = "uploadToken";
+
+        /// <summary>Why a write with a token takes no name or type of its own.</summary>
+        internal const string NamedAtTarget = "An uploaded file's name and content type are the ones its upload target was asked for with.";
 
         /// <summary>Reads which fields hold files. It reads no content: the caller is not yet authorized.</summary>
         public static FileInsert Bind(
@@ -65,40 +79,63 @@ namespace BifrostQL.Core.Resolvers
                     continue;
                 // The schema types the field FileContentInput, so anything else (a pointer's text
                 // above all) is refused before execution; this refuses it whatever the schema says.
-                if (value is not IReadOnlyDictionary<string, object?> file || file.GetValueOrDefault("content") is not byte[] content)
+                if (value is not IReadOnlyDictionary<string, object?> file)
                     throw new BifrostExecutionError($"'{column.GraphQlName}' takes a file's content.");
-                insert._files.Add(new SentFile(
-                    field, column, content, file.GetValueOrDefault("filename") as string, file.GetValueOrDefault("contentType") as string));
+                var content = file.GetValueOrDefault("content") as byte[];
+                var token = file.GetValueOrDefault(UploadTokenField) as string;
+                if (content is null == token is null)
+                    throw new BifrostExecutionError($"'{column.GraphQlName}' takes a file's content or its uploadToken, one of the two.");
+                var name = file.GetValueOrDefault("filename") as string;
+                var contentType = file.GetValueOrDefault("contentType") as string;
+                if (token is not null && (name is not null || contentType is not null))
+                    throw new BifrostExecutionError(NamedAtTarget);
+                insert._files.Add(new SentFile(field, column, content, token, name, contentType));
             }
             return insert;
         }
 
-        /// <summary>Holds every file to its column's limits, so a bad second file never stores the first.</summary>
+        /// <summary>
+        /// Holds every file sent as content to its column's limits, so a bad second file never stores
+        /// the first. An upload is held to them where it is measured (<see cref="MakePointersAsync"/>).
+        /// </summary>
         public void CheckFiles()
         {
             foreach (var file in _files)
             {
+                if (file.Content is null)
+                    continue;
+                FileStorageService.RefuseInlineContent(file.Column);
                 if (file.Content.Length == 0)
                     throw new BifrostExecutionError("File content is required");
                 _storage.CheckLimits(_table, file.Column, _model, file.Content.Length, file.ContentType);
             }
         }
 
-        /// <summary>Makes each file's pointer (which hashes its bytes) and fills <see cref="Data"/>.</summary>
-        public void MakePointers()
+        /// <summary>
+        /// Makes each file's pointer (which hashes its bytes, or finds and measures its upload) and
+        /// fills <see cref="Data"/>.
+        /// </summary>
+        public async Task MakePointersAsync(IBifrostContext bifrost, CancellationToken cancellationToken)
         {
             foreach (var (field, value) in _input)
                 Data[field] = value;
             foreach (var file in _files)
             {
-                file.Pointer = _storage.NewRowPointer(_table, file.Column, _model, file.Content, file.Name, file.ContentType);
+                if (file.Token is not null)
+                {
+                    file.Upload = await TokenUploads.For(_storage, bifrost.RequestServices).ResolveAsync(
+                        _model, bifrost.ConnFactory, bifrost.UserContext, _table, file.Column, file.Token, cancellationToken);
+                    file.Pointer = file.Upload.Pointer;
+                }
+                else
+                    file.Pointer = _storage.NewRowPointer(_table, file.Column, _model, file.Content!, file.Name, file.ContentType);
                 Data[file.Field] = file.Pointer;
             }
         }
 
         /// <summary>
         /// The input an operation id's fingerprint covers: as the caller sent it, with each file's
-        /// bytes as their hash. The pointers differ on every attempt, so they cannot be in it.
+        /// bytes, or its upload token, as their hash. The pointers differ on every attempt, so they cannot be in it.
         /// </summary>
         public Dictionary<string, object?> FingerprintInput()
         {
@@ -108,7 +145,12 @@ namespace BifrostQL.Core.Resolvers
             foreach (var file in _files)
                 input[file.Field] = ((IReadOnlyDictionary<string, object?>)input[file.Field]!).ToDictionary(
                     kv => kv.Key,
-                    kv => kv.Value is byte[] bytes ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)) : kv.Value,
+                    kv => kv.Value switch
+                    {
+                        byte[] bytes => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)),
+                        string token when kv.Key == UploadTokenField => UploadToken.HashOf(token),
+                        var other => other,
+                    },
                     StringComparer.Ordinal);
             return input;
         }
@@ -129,6 +171,12 @@ namespace BifrostQL.Core.Resolvers
                     await RemoveStoredAsync();
                 throw;
             }
+            finally
+            {
+                if (_committed)
+                    foreach (var upload in Uploads)
+                        await upload.DropStagedAsync();
+            }
             // Another request with the same operation id won the claim: this one answers its row.
             if (!_committed)
                 await RemoveStoredAsync();
@@ -143,10 +191,16 @@ namespace BifrostQL.Core.Resolvers
             foreach (var file in _files)
             {
                 var pointer = file.Pointer ?? throw new InvalidOperationException("A file has no pointer yet.");
-                _started.Add((file.Column, pointer));
+                if (file.Upload is null)
+                    _started.Add((file.Column, pointer));
                 try
                 {
-                    await _storage.StoreAsync(_table, file.Column, _model, pointer, file.Content, timeout.Token);
+                    if (file.Upload is not null)
+                    {
+                        await file.Upload.CopyAsync(timeout.Token);
+                        continue;
+                    }
+                    await _storage.StoreAsync(_table, file.Column, _model, pointer, file.Content!, timeout.Token);
                 }
                 // A timeout, ours or the provider's, is a cancellation too; only the request's is passed on.
                 catch (Exception ex) when (ex is not BifrostExecutionError
@@ -156,6 +210,15 @@ namespace BifrostQL.Core.Resolvers
                 }
             }
         }
+
+        /// <summary>Uses every upload's token on the row's transaction.</summary>
+        public async Task ClaimAsync(DbConnection connection, DbTransaction transaction, CancellationToken cancellationToken)
+        {
+            foreach (var upload in Uploads)
+                await upload.ClaimAsync(connection, transaction, cancellationToken);
+        }
+
+        private IEnumerable<StagedUpload> Uploads => _files.Select(f => f.Upload).OfType<StagedUpload>();
 
         public void RowWritten() => _rowWritten = true;
 
@@ -191,6 +254,8 @@ namespace BifrostQL.Core.Resolvers
         // A file no row names wastes space; a row whose file is gone has lost it. Keep the file.
         private void KeepStored(Exception failure)
         {
+            foreach (var upload in Uploads)
+                upload.KeepCopy(failure);
             foreach (var (column, pointer) in _started)
                 BifrostErrorSink.Handled(nameof(FileInsert),
                     $"The commit of a new {Describe(column)} was interrupted, so its file {pointer.FileKey} was kept; " +
@@ -199,6 +264,8 @@ namespace BifrostQL.Core.Resolvers
 
         private async Task RemoveStoredAsync()
         {
+            foreach (var upload in Uploads)
+                await upload.DropCopyAsync();
             foreach (var (column, pointer) in _started)
             {
                 try

@@ -1,12 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, fireEvent } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import { render as renderBare, fireEvent } from '@testing-library/react';
+import type { ReactElement, ReactNode } from 'react';
 import { getMultiJoinRows, getSingleJoinRow, clampPageIndex, getJoinedRowPkValue, getJoinedRowLabel, reconcileColumnFiltersFromUrl, resolveConfiguredSort, getTableColumns, relationHeaderLabel } from './useDataTable';
 import type { SchemaContextValue } from '../types/schema';
 import { serializeColumnFilters } from '../lib/query-builder';
 import { encodeRouteParts } from '../lib/row-id';
+import { PathProvider } from '../lib/router';
 import type { ColumnFiltersState } from '@tanstack/react-table';
 import type { Column, Join, Table } from '../types/schema';
+
+/** Foreign-key cells link through the router, so every cell renders inside one, as in the Editor. */
+const render = (cell: ReactElement) => renderBare(cell, { wrapper: ({ children }) => <PathProvider path="/">{children}</PathProvider> });
 
 // The FK cell's hover preview reads through the editor's fetcher; the cell's own
 // text is what these facts are about, so the preview renders its trigger only.

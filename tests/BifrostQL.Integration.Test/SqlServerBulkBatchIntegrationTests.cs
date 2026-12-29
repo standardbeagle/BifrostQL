@@ -28,7 +28,7 @@ public sealed class SqlServerBulkBatchIntegrationTests : IAsyncLifetime
     private string _connString = null!;
     private SqlServerDbConnFactory _connFactory = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _masterConnString = TestDatabases.MasterConnectionString(TestEngine.SqlServer);
         if (_masterConnString is null)
@@ -58,7 +58,7 @@ public sealed class SqlServerBulkBatchIntegrationTests : IAsyncLifetime
             """);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_db is not null)
             await _db.DisposeAsync();
@@ -163,10 +163,10 @@ public sealed class SqlServerBulkBatchIntegrationTests : IAsyncLifetime
                 (1, 1, 'new', 10.0), (2, 1, 'new', 20.0), (3, 1, 'old', 30.0);
             """);
 
-    [SkippableFact]
+    [Fact]
     public async Task MixedBatch_FastAndSlowPaths_ProduceIdenticalOutcomes()
     {
-        Skip.If(_masterConnString is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        Assert.SkipWhen(_masterConnString is null, "BIFROST_TEST_SQLSERVER environment variable not set");
 
         await SeedOrdersAsync();
         var fastResult = await ExecuteAsync(await LoadModelAsync(bulkThreshold: "1"), MixedBatchMutation);
@@ -193,13 +193,13 @@ public sealed class SqlServerBulkBatchIntegrationTests : IAsyncLifetime
     /// 51000 is the number the conflict check itself throws. A trigger that used it was answered
     /// as a stale concurrency token, on a batch large enough for this path only.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData(51000, 1)]
     [InlineData(51000, 0)]
     [InlineData(51001, 1)]
     public async Task ATriggersThrow_AnswersItsOwnSentence_AndNamesTheRow(int number, int threshold)
     {
-        Skip.IfNot(SqlServerGraphQlHost.IsConfigured, SqlServerGraphQlHost.SkipReason);
+        Assert.SkipUnless(SqlServerGraphQlHost.IsConfigured, SqlServerGraphQlHost.SkipReason);
         await using var host = await SqlServerGraphQlHost.StartAsync("bulk trigger throw", new[]
         {
             "CREATE TABLE entries (id INT PRIMARY KEY, note NVARCHAR(50) NULL)",
@@ -234,10 +234,10 @@ public sealed class SqlServerBulkBatchIntegrationTests : IAsyncLifetime
         }
         """;
 
-    [SkippableFact]
+    [Fact]
     public async Task InsertDeleteInsert_ReusingTheFreedKey_ProducesIdenticalOutcomes()
     {
-        Skip.If(_masterConnString is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        Assert.SkipWhen(_masterConnString is null, "BIFROST_TEST_SQLSERVER environment variable not set");
 
         await SeedOrdersAsync();
         var fastResult = await ExecuteAsync(await LoadModelAsync(bulkThreshold: "1"), InsertDeleteInsertMutation);
@@ -262,10 +262,10 @@ public sealed class SqlServerBulkBatchIntegrationTests : IAsyncLifetime
         "dbo.orders { policy-actions: read,create,update,delete }",
     };
 
-    [SkippableFact]
+    [Fact]
     public async Task OutOfScopeRow_IsSilentlyUntouched_OnBothPaths()
     {
-        Skip.If(_masterConnString is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        Assert.SkipWhen(_masterConnString is null, "BIFROST_TEST_SQLSERVER environment variable not set");
 
         var user = new Dictionary<string, object?>
         {
@@ -313,10 +313,10 @@ public sealed class SqlServerBulkBatchIntegrationTests : IAsyncLifetime
         "dbo.versioned { concurrency-token: version }",
     };
 
-    [SkippableFact]
+    [Fact]
     public async Task StaleConcurrencyToken_RollsBackWholeBatch_OnBothPaths()
     {
-        Skip.If(_masterConnString is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        Assert.SkipWhen(_masterConnString is null, "BIFROST_TEST_SQLSERVER environment variable not set");
 
         // Both updates carry version 1 (homogeneous filter → the fast path engages),
         // but row 2 was bumped out-of-band, so its guarded update matches nothing.
@@ -357,13 +357,13 @@ public sealed class SqlServerBulkBatchIntegrationTests : IAsyncLifetime
     /// writes that row once, with whichever staged row the engine picks. In document order the
     /// second one wins. The MySQL and PostgreSQL twin is in <see cref="StagedBulkBatchIntegrationTestBase"/>.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("update: { id: \"abc\", status: \"first\", total: 1 }", "update: { id: \"ABC\", status: \"second\", total: 2 }")]
     [InlineData("update: { id: \"ABC\", status: \"first\", total: 1 }", "update: { id: \"abc\", status: \"second\", total: 2 }")]
     [InlineData("delete: { id: \"abc\" }", "delete: { id: \"ABC\" }")]
     public async Task TwoSpellingsOfOneKey_ApplyInOrder_OnBothPaths(string first, string second)
     {
-        Skip.If(_masterConnString is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        Assert.SkipWhen(_masterConnString is null, "BIFROST_TEST_SQLSERVER environment variable not set");
         var mutation = $"mutation {{ coded_batch(actions: [{{ {first} }}, {{ {second} }}, {{ update: {{ id: \"other\", status: \"kept\", total: 3 }} }}]) }}";
 
         async Task<(int Total, List<string> State)> RunAsync(string threshold)

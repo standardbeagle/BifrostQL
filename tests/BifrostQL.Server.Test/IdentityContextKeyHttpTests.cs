@@ -34,7 +34,7 @@ public sealed class IdentityContextKeyHttpTests : IAsyncLifetime
     private IHost? _host;
     private IDictionary<string, object?>? _hostAuthContext;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _dbPath = Path.Combine(Path.GetTempPath(), $"identity-keys-{Guid.NewGuid():N}.db");
         DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
@@ -43,7 +43,7 @@ public sealed class IdentityContextKeyHttpTests : IAsyncLifetime
             "INSERT INTO notes (id, org, body) VALUES (1, 'acme', 'acme-note'), (2, 'globex', 'globex-note');");
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         _host?.Dispose();
         SqliteConnection.ClearAllPools();

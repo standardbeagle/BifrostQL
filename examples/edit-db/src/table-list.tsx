@@ -1,4 +1,4 @@
-import { Link, usePath } from './hooks/usePath';
+import { Link, usePath } from './lib/router';
 import { useSchema } from './hooks/useSchema';
 import { Table as SchemaTable } from './types/schema';
 import { Loader2, Search, X, ChevronRight, ChevronDown, ChevronLeft, MoreVertical, Download } from 'lucide-react';

@@ -77,7 +77,7 @@ public abstract partial class TypeMuseumTests<TEngine>
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task EveryType_FiltersLikeTheOracle_ThroughGraphQlAndOData()
     {
         SkipUnlessReady();

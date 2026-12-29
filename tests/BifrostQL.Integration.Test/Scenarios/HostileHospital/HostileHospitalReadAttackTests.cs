@@ -28,7 +28,7 @@ public sealed class HostileHospitalReadAttackTests
 
     private async Task<HospitalDoors> DoorsAsync(HospitalEngine engine)
     {
-        Skip.IfNot(HospitalHost.Available(engine), HospitalHost.SkipReason(engine));
+        Assert.SkipUnless(HospitalHost.Available(engine), HospitalHost.SkipReason(engine));
         return (await _hosts.GetAsync(engine)).Doors;
     }
 
@@ -44,7 +44,7 @@ public sealed class HostileHospitalReadAttackTests
 
     // ------------------------------------------------------------------ GraphQL
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task GraphQl_ById_ByFilter_AndByOrTricks_NeverCrossTheTenant(HospitalEngine engine)
     {
@@ -67,7 +67,7 @@ public sealed class HostileHospitalReadAttackTests
             .Should().Equal(101);
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task GraphQl_NestedLinks_AndAgg_IgnoreThePoisonedCrossTenantRows(HospitalEngine engine)
     {
@@ -103,7 +103,7 @@ public sealed class HostileHospitalReadAttackTests
         HospitalOracle.CanonValue(mine.GetProperty("labs")).Should().Be("2");
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task GraphQl_AggregateRoot_AndPivot_CountOnlyTheCallersRows(HospitalEngine engine)
     {
@@ -145,7 +145,7 @@ public sealed class HostileHospitalReadAttackTests
         cells.Should().Be(total, "the pivot cells add up to the attacker's own encounters: " + rows.GetRawText());
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task GraphQl_Can_AnswersFromTheWriteScope_AndTheSelfRule(HospitalEngine engine)
     {
@@ -169,7 +169,7 @@ public sealed class HostileHospitalReadAttackTests
             .Should().Equal("1:True", "2:True", "3:True", "4:True", "5:True");
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task GraphQl_PagingTricks_WalkOnlyTheCallersRows(HospitalEngine engine)
     {
@@ -193,7 +193,7 @@ public sealed class HostileHospitalReadAttackTests
             Ids(negative, "patients").Should().BeSubsetOf(AttackerPatients, "a negative window never widens the scope");
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task GraphQl_AliasesCannotStealTheJoinsCorrelationColumns(HospitalEngine engine)
     {
@@ -247,7 +247,7 @@ public sealed class HostileHospitalReadAttackTests
         }
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task MaskedSsn_IsNull_AndIsNoFilterOrSortOracle_OnEveryDoorThatFilters(HospitalEngine engine)
     {
@@ -292,7 +292,7 @@ public sealed class HostileHospitalReadAttackTests
 
     // ------------------------------------------------------------------ pgwire
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task Pgwire_ByKey_Join_AndOrTricks_StayInsideTheTenant(HospitalEngine engine)
     {
@@ -327,12 +327,12 @@ public sealed class HostileHospitalReadAttackTests
         stacked.Should().BeEmpty();
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task OneNameInTwoSchemas_ResolvesOverWhatTheCallerMayRead(HospitalEngine engine)
     {
         var doors = await DoorsAsync(engine);
-        Skip.IfNot(doors.Host.Schema.HasSchemas, "MySQL and SQLite hold the notes as clinical_notes and billing_notes: no shared name");
+        Assert.SkipUnless(doors.Host.Schema.HasSchemas, "MySQL and SQLite hold the notes as clinical_notes and billing_notes: no shared name");
         using var scope = new AssertionScope();
 
         // The doctor reads both notes tables: the bare name is ambiguous.
@@ -365,7 +365,7 @@ public sealed class HostileHospitalReadAttackTests
 
     // ------------------------------------------------------------------ RESP
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task Resp_KeyReads_AndScanCursorReplay_NeverCrossThePrincipal(HospitalEngine engine)
     {
@@ -400,7 +400,7 @@ public sealed class HostileHospitalReadAttackTests
 
     // ------------------------------------------------------------------ gRPC
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task Grpc_Get_Filter_AndPageTokenReplay_NeverCrossThePrincipal(HospitalEngine engine)
     {
@@ -429,7 +429,7 @@ public sealed class HostileHospitalReadAttackTests
         page2.Should().HaveCount(2, "control: the token works for its own principal");
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task Grpc_IntegerColumns_TakeIntegerFilterLiterals_OnEveryEngine(HospitalEngine engine)
     {
@@ -447,7 +447,7 @@ public sealed class HostileHospitalReadAttackTests
 
     // ------------------------------------------------------------------ OData
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task OData_KeyFilterExpand_AndNextLinkReplay_NeverCrossThePrincipal(HospitalEngine engine)
     {
@@ -492,7 +492,7 @@ public sealed class HostileHospitalReadAttackTests
 
     // ------------------------------------------------------------------ MCP
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task Mcp_RowContext_Aggregate_AndCursorReplay_NeverCrossThePrincipal(HospitalEngine engine)
     {

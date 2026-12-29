@@ -41,7 +41,7 @@ public sealed class MutationDeleteAuditSecurityTests : IAsyncLifetime
         "main.Gadgets.updated_at { populate: updated-on }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _connectionString = $"Data Source=bifrost_delaudit_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
         _keepAlive = new SqliteConnection(_connectionString);
@@ -81,7 +81,7 @@ public sealed class MutationDeleteAuditSecurityTests : IAsyncLifetime
         _schema = DbSchema.FromModel(_model);
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task<ExecutionResult> ExecuteAsync(string query)
     {

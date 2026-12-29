@@ -38,7 +38,7 @@ namespace BifrostQL.Server.Test
         private SqliteConnection _keepAlive = null!;
         private IHost? _host;
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
         {
             _keepAlive = new SqliteConnection(_connString);
             await _keepAlive.OpenAsync();
@@ -46,7 +46,7 @@ namespace BifrostQL.Server.Test
             await Exec("CREATE TABLE ledger (id INTEGER PRIMARY KEY, amount REAL)");
         }
 
-        public async Task DisposeAsync()
+        public async ValueTask DisposeAsync()
         {
             if (_host is not null)
             {

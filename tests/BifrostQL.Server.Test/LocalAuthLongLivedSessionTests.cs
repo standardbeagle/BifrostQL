@@ -40,7 +40,7 @@ namespace BifrostQL.Server.Test
 
         private string ConnectionString => $"Data Source={_dbPath}";
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
         {
             DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
             await using var conn = new SqliteConnection(ConnectionString);
@@ -60,7 +60,7 @@ namespace BifrostQL.Server.Test
             await cmd.ExecuteNonQueryAsync();
         }
 
-        public async Task DisposeAsync()
+        public async ValueTask DisposeAsync()
         {
             if (_app is not null)
                 await _app.DisposeAsync();

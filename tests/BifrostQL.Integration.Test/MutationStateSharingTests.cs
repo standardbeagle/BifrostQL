@@ -29,7 +29,7 @@ public sealed class MutationStateSharingTests : IAsyncLifetime
     private readonly ConcurrentQueue<string> _log = new();
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
@@ -40,15 +40,15 @@ public sealed class MutationStateSharingTests : IAsyncLifetime
                 .AddMutationTransformers(new IMutationTransformer[] { new RowLoadingTransformer(_log) }));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task TransformerState_ReachesTheInTransactionHook_OfTheSameWrite()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync(
             """mutation { a: items(update: { id: 1, name: "uno" }) b: items(update: { id: 2, name: "dos" }) }""");
@@ -59,10 +59,10 @@ public sealed class MutationStateSharingTests : IAsyncLifetime
             "transform:2:empty", "hook:2:same-row");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task TransformerState_IsPerAction_InABatch()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync(
             """mutation { items_batch(actions: [{ update: { id: 1, name: "uno" } }, { update: { id: 2, name: "dos" } }]) }""");
@@ -73,10 +73,10 @@ public sealed class MutationStateSharingTests : IAsyncLifetime
             "transform:2:empty", "hook:2:same-row");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task OperationState_ReachesTheHooks_OfItsWrite()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync("""mutation { renameWithSeed(id: 1, name: "uno") }""", "u-1", "writer");
 

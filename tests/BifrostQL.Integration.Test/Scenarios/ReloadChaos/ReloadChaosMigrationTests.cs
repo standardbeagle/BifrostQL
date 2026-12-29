@@ -22,11 +22,11 @@ public sealed class ReloadChaosMigrationTests
 {
     public static TheoryData<ChaosEngine> Engines => ReloadChaosTests.Engines;
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task Every_migration_reaches_every_front_door_after_its_reload(ChaosEngine engine)
     {
-        Skip.IfNot(ChaosDatabase.IsAvailable(engine), ChaosDatabase.UnavailableReason(engine));
+        Assert.SkipUnless(ChaosDatabase.IsAvailable(engine), ChaosDatabase.UnavailableReason(engine));
         await using var db = await ChaosDatabase.CreateAsync(engine, "reload chaos migrations");
         await using var host = await ChaosHost.StartAsync(db);
         await using var ash = await PlayerSession.OpenAsync(host, ChaosHost.Ash);
@@ -164,11 +164,11 @@ public sealed class ReloadChaosMigrationTests
     /// pgwire read of it fails in the database. That failure is a statement error, never a
     /// session error: the same connection runs the next statement.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task A_pgwire_statement_failing_in_the_database_leaves_the_session_usable(ChaosEngine engine)
     {
-        Skip.IfNot(ChaosDatabase.IsAvailable(engine), ChaosDatabase.UnavailableReason(engine));
+        Assert.SkipUnless(ChaosDatabase.IsAvailable(engine), ChaosDatabase.UnavailableReason(engine));
         await using var db = await ChaosDatabase.CreateAsync(engine, "reload chaos pg db error");
         await using var host = await ChaosHost.StartAsync(db);
         await db.ExecuteAllAsync(GameWorld.Migrations.AddMood(engine));

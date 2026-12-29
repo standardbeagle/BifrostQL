@@ -20,7 +20,7 @@ public sealed class FtsPostgresIndexTests : IAsyncLifetime
     private TestDatabase? _db;
     private string? _connectionString;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!TestDatabases.IsConfigured(TestEngine.Postgres))
             return;
@@ -39,16 +39,16 @@ ANALYZE articles;", conn);
         await ddl.ExecuteNonQueryAsync();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_db is not null)
             await _db.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Search_with_a_language_uses_the_documented_gin_index()
     {
-        Skip.If(_connectionString == null, "BIFROST_TEST_POSTGRES environment variable not set");
+        Assert.SkipWhen(_connectionString == null, "BIFROST_TEST_POSTGRES environment variable not set");
 
         var parameters = new SqlParameterCollection();
         var predicate = PostgresDialect.Instance.SearchPredicate(new FtsPredicateRequest(

@@ -33,7 +33,7 @@ namespace BifrostQL.Server.Test.Grpc
         private GrpcRealDbHarness _harness = null!;
         private GrpcWireTestClient _client = null!;
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
         {
             if (!TestDatabases.IsConfigured(TestEngine.Postgres))
                 return;
@@ -42,14 +42,14 @@ namespace BifrostQL.Server.Test.Grpc
             _client = new GrpcWireTestClient(_harness.Invoker, _harness.Contract);
         }
 
-        public async Task DisposeAsync()
+        public async ValueTask DisposeAsync()
         {
             if (_harness is not null)
                 await _harness.DisposeAsync();
         }
 
         private static void SkipUnlessConfigured()
-            => Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+            => Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         private static Metadata User() => GrpcRealDbHarness.Identity("u1", roles: "member");
 
@@ -57,7 +57,7 @@ namespace BifrostQL.Server.Test.Grpc
             => GrpcProtoTypeMapper.ProtoToken(_harness.Contract.Messages.Single(m => m.Name == message)
                 .Fields.Single(f => f.Name == field).Scalar!.Value);
 
-        [SkippableFact]
+        [Fact]
         public void Each_postgres_column_maps_to_the_proto_type_that_holds_it()
         {
             SkipUnlessConfigured();
@@ -75,7 +75,7 @@ namespace BifrostQL.Server.Test.Grpc
             Token("GettypedRequest", "id").Should().Be("int32");
         }
 
-        [SkippableFact]
+        [Fact]
         public async Task Get_and_List_carry_each_value_in_its_proto_type_and_a_null_as_absent()
         {
             SkipUnlessConfigured();
@@ -108,7 +108,7 @@ namespace BifrostQL.Server.Test.Grpc
             nulls.Keys.Should().BeEquivalentTo(new[] { "id" });
         }
 
-        [SkippableFact]
+        [Fact]
         public async Task Filters_take_typed_literals_and_refuse_a_string_for_an_integer()
         {
             SkipUnlessConfigured();
@@ -128,7 +128,7 @@ namespace BifrostQL.Server.Test.Grpc
             (await asText.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
         }
 
-        [SkippableFact]
+        [Fact]
         public async Task Insert_update_and_delete_write_each_typed_value()
         {
             SkipUnlessConfigured();

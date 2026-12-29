@@ -5,7 +5,7 @@ import { operatorPhrase } from '../lib/filter-operators';
 import { parseQuickSearch, scopeChipParts } from '../lib/filter-chips';
 import { rowIdentityText } from '../lib/drill-stack';
 import type { Table } from '../types/schema';
-import { useNavigate } from './usePath';
+import { useNavigate } from '../lib/router';
 import { useRowLabel } from './useRowLabel';
 import { useSchema } from './useSchema';
 

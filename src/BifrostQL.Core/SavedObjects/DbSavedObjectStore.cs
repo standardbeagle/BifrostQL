@@ -225,8 +225,7 @@ public sealed class DbSavedObjectStore : ISavedObjectStore
             ["definition"] = obj.Definition.GetRawText(),
             ["expected"] = obj.Version,
         };
-        var result = await RawSqlExecutor.ExecuteAsync(_connFactory, sql, parameters, _timeoutSeconds, maxRows: 0, cancellationToken);
-        if (result.RowsAffected == 0)
+        if (await RawSqlExecutor.ExecuteCountedWriteAsync(_connFactory, sql, parameters, _timeoutSeconds, cancellationToken) == 0)
         {
             // The row moved under us between the read and the write.
             var current = await GetAsync(owner, obj.Type, obj.Id, cancellationToken);

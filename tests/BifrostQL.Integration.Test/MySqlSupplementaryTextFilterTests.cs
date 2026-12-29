@@ -24,7 +24,7 @@ public sealed class MySqlSupplementaryTextFilterTests : IAsyncLifetime
     private TestDatabase? _db;
     private PathCache<Inputs> _pathCache = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!TestDatabases.IsConfigured(TestEngine.MySql)) return;
         _db = await TestDatabases.CreateAsync(TestEngine.MySql, "supplementary text");
@@ -47,7 +47,7 @@ public sealed class MySqlSupplementaryTextFilterTests : IAsyncLifetime
         })));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_db is not null)
         {
@@ -56,13 +56,13 @@ public sealed class MySqlSupplementaryTextFilterTests : IAsyncLifetime
         }
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("general")]
     [InlineData("unicode")]
     [InlineData("german")]
     public async Task AnEmoji_MatchesOnlyItself_AndCaseStaysInsensitive(string column)
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
         var model = (IDbModel)(await _pathCache.GetValueAsync(EndpointPath))["model"]!;
         model.GetTableFromDbName("notes").ColumnLookup[column].Collation.Should().StartWith("utf8mb4_", "the schema reader reads it");
 

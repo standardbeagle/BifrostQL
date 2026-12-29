@@ -44,10 +44,10 @@ public sealed class PermissionDeniedClassificationTests
         error.Message.Should().NotContain(Table, "the database's text names the object; it is not forwarded");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_select_only_role_writing_is_permission_denied()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         await using var db = await TestDatabases.CreateAsync(TestEngine.Postgres, "permission denied");
         await using var connection = new NpgsqlConnection(db.ConnectionString);
         await connection.OpenAsync();
@@ -70,10 +70,10 @@ public sealed class PermissionDeniedClassificationTests
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_select_only_user_writing_is_permission_denied()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
         await using var db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "permission denied");
         await using var connection = new SqlConnection(db.ConnectionString);
         await connection.OpenAsync();
@@ -88,10 +88,10 @@ public sealed class PermissionDeniedClassificationTests
         await Exec(connection, "REVERT");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task MySql_select_only_user_writing_is_permission_denied()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
         await using var db = await TestDatabases.CreateAsync(TestEngine.MySql, "permission denied");
         await using var admin = new MySqlConnection(db.ConnectionString);
         await admin.OpenAsync();
@@ -138,11 +138,11 @@ public sealed class PermissionDeniedClassificationTests
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_an_ordinary_syntax_error_stays_a_database_error()
     {
         // Control: classification is by the privilege code, not by every 42xxx refusal.
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         await using var db = await TestDatabases.CreateAsync(TestEngine.Postgres, "permission denied");
         await using var connection = new NpgsqlConnection(db.ConnectionString);
         await connection.OpenAsync();

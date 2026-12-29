@@ -15,13 +15,13 @@ public class SqlServerFullIntegrationTests : FullIntegrationTestBase, IAsyncLife
 {
     private TestDatabase? _db;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!TestDatabases.IsConfigured(TestEngine.SqlServer))
         {
             // Skip the entire SQL Server suite when no server is available
             // (mirrors the MySQL/Postgres conventions for env-gated suites).
-            Skip.If(true, "BIFROST_TEST_SQLSERVER environment variable not set");
+            Assert.SkipWhen(true, "BIFROST_TEST_SQLSERVER environment variable not set");
             return;
         }
 
@@ -30,7 +30,7 @@ public class SqlServerFullIntegrationTests : FullIntegrationTestBase, IAsyncLife
         await base.InitializeAsync(factory, CreateSchemaAsync, SeedDataAsync);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await base.CleanupAsync();
         if (_db is not null)
@@ -132,7 +132,7 @@ INSERT INTO OrderItems (OrderId, ProductId, Quantity, UnitPrice) VALUES (3, 4, 1
 
     #region Basic Queries
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_AllProducts_ShouldReturnAllProducts()
     {
         var query = @"
@@ -156,7 +156,7 @@ INSERT INTO OrderItems (OrderId, ProductId, Quantity, UnitPrice) VALUES (3, 4, 1
         products.Should().HaveCount(5);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_SingleProduct_ShouldReturnCorrectProduct()
     {
         var query = @"
@@ -184,7 +184,7 @@ INSERT INTO OrderItems (OrderId, ProductId, Quantity, UnitPrice) VALUES (3, 4, 1
 
     #region Filtering
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_FilterByPrice_ShouldReturnMatchingProducts()
     {
         var query = @"
@@ -207,7 +207,7 @@ INSERT INTO OrderItems (OrderId, ProductId, Quantity, UnitPrice) VALUES (3, 4, 1
         products!.All(p => decimal.Parse(p["price"].ToString()!) < 50).Should().BeTrue();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_FilterByMultipleConditions_ShouldReturnMatchingProducts()
     {
         var query = @"
@@ -240,7 +240,7 @@ INSERT INTO OrderItems (OrderId, ProductId, Quantity, UnitPrice) VALUES (3, 4, 1
 
     #region Sorting
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_SortByPrice_ShouldReturnSortedProducts()
     {
         // `sort` is a list of `<table>SortEnum` values (e.g. `price_asc`),
@@ -265,7 +265,7 @@ INSERT INTO OrderItems (OrderId, ProductId, Quantity, UnitPrice) VALUES (3, 4, 1
         prices.Should().BeInAscendingOrder();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_SortByNameDescending_ShouldReturnSortedProducts()
     {
         var query = @"
@@ -291,7 +291,7 @@ INSERT INTO OrderItems (OrderId, ProductId, Quantity, UnitPrice) VALUES (3, 4, 1
 
     #region Pagination
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_WithLimit_ShouldReturnLimitedResults()
     {
         var query = @"
@@ -313,7 +313,7 @@ INSERT INTO OrderItems (OrderId, ProductId, Quantity, UnitPrice) VALUES (3, 4, 1
         products.Should().HaveCount(2);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_WithOffsetAndLimit_ShouldReturnCorrectPage()
     {
         var query = @"
@@ -340,7 +340,7 @@ INSERT INTO OrderItems (OrderId, ProductId, Quantity, UnitPrice) VALUES (3, 4, 1
 
     #region Joins - Single Links
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_ProductWithCategory_ShouldReturnJoinedData()
     {
         // Single-link FK joins (forward FK) use the parent table's GraphQL
@@ -370,7 +370,7 @@ INSERT INTO OrderItems (OrderId, ProductId, Quantity, UnitPrice) VALUES (3, 4, 1
         category!["name"].ToString().Should().Be("Electronics");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_OrderWithCustomer_ShouldReturnJoinedData()
     {
         var query = @"
@@ -402,7 +402,7 @@ INSERT INTO OrderItems (OrderId, ProductId, Quantity, UnitPrice) VALUES (3, 4, 1
 
     #region Joins - Multi Links
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_CategoryWithProducts_ShouldReturnOneToMany()
     {
         var query = @"
@@ -435,7 +435,7 @@ INSERT INTO OrderItems (OrderId, ProductId, Quantity, UnitPrice) VALUES (3, 4, 1
         products.Should().HaveCountGreaterThan(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Aggregate_NestedJoinCount_ShouldReturnTotal()
     {
         // RED: verifies `_agg(value: { products: productId } operation: count)`
@@ -467,7 +467,7 @@ INSERT INTO OrderItems (OrderId, ProductId, Quantity, UnitPrice) VALUES (3, 4, 1
         double.Parse(byId[3]["_agg"].ToString()!).Should().Be(1, "Clothing has 1 seeded product");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Aggregate_ToOneFirstHop_RowsSharingTheParentEachCountItOnce()
     {
         // Laptop, Mouse and Keyboard all belong to category 1. A to-one first hop is keyed
@@ -492,7 +492,7 @@ INSERT INTO OrderItems (OrderId, ProductId, Quantity, UnitPrice) VALUES (3, 4, 1
         products!.Select(p => double.Parse(p["_agg"].ToString()!)).Should().OnlyContain(n => n == 1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Aggregate_NestedJoinSum_ShouldReturnTotalPrice()
     {
         // Sum prices per category: Electronics 999.99+29.99+79.99=1109.97,
@@ -516,7 +516,7 @@ INSERT INTO OrderItems (OrderId, ProductId, Quantity, UnitPrice) VALUES (3, 4, 1
         double.Parse(byId[3]["_agg"].ToString()!).Should().BeApproximately(19.99, 0.01);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Aggregate_NestedJoinAvg_ShouldReturnMeanPrice()
     {
         // Avg prices: Electronics 1109.97/3 = 369.99, Books 49.99, Clothing 19.99.
@@ -539,7 +539,7 @@ INSERT INTO OrderItems (OrderId, ProductId, Quantity, UnitPrice) VALUES (3, 4, 1
         double.Parse(byId[3]["_agg"].ToString()!).Should().BeApproximately(19.99, 0.01);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Aggregate_NestedJoinMin_ShouldReturnMinPrice()
     {
         // Min prices: Electronics (Mouse 29.99), Books 49.99, Clothing 19.99.
@@ -562,7 +562,7 @@ INSERT INTO OrderItems (OrderId, ProductId, Quantity, UnitPrice) VALUES (3, 4, 1
         double.Parse(byId[3]["_agg"].ToString()!).Should().BeApproximately(19.99, 0.01);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Aggregate_NestedJoinMax_ShouldReturnMaxPrice()
     {
         // Max prices: Electronics 999.99 (Laptop), Books 49.99, Clothing 19.99.
@@ -585,7 +585,7 @@ INSERT INTO OrderItems (OrderId, ProductId, Quantity, UnitPrice) VALUES (3, 4, 1
         double.Parse(byId[3]["_agg"].ToString()!).Should().BeApproximately(19.99, 0.01);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_OrderWithItems_ShouldReturnNestedData()
     {
         var query = @"
@@ -624,7 +624,7 @@ INSERT INTO OrderItems (OrderId, ProductId, Quantity, UnitPrice) VALUES (3, 4, 1
 
     #region Mutations - Insert
 
-    [SkippableFact]
+    [Fact]
     public async Task Mutation_InsertProduct_ShouldCreateNewRecord()
     {
         var mutation = @"
@@ -668,7 +668,7 @@ INSERT INTO OrderItems (OrderId, ProductId, Quantity, UnitPrice) VALUES (3, 4, 1
 
     #region Mutations - Update
 
-    [SkippableFact]
+    [Fact]
     public async Task Mutation_UpdateProduct_ShouldModifyRecord()
     {
         // Update input type repeats every non-null column as required (schema
@@ -714,7 +714,7 @@ INSERT INTO OrderItems (OrderId, ProductId, Quantity, UnitPrice) VALUES (3, 4, 1
 
     #region Mutations - Delete
 
-    [SkippableFact]
+    [Fact]
     public async Task Mutation_DeleteProduct_ShouldRemoveRecord()
     {
         // Product 5 ("Keyboard") is seeded but has no OrderItem reference,
@@ -752,7 +752,7 @@ INSERT INTO OrderItems (OrderId, ProductId, Quantity, UnitPrice) VALUES (3, 4, 1
 
     #region Complex Queries
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_ComplexFilterSortJoin_ShouldReturnCorrectData()
     {
         var query = @"

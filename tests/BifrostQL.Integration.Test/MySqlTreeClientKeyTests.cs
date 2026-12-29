@@ -18,7 +18,7 @@ public sealed class MySqlTreeClientKeyTests : FullIntegrationTestBase, IAsyncLif
 
     private TestDatabase? _db;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!TestDatabases.IsConfigured(TestEngine.MySql))
             return;
@@ -36,17 +36,17 @@ public sealed class MySqlTreeClientKeyTests : FullIntegrationTestBase, IAsyncLif
             """), _ => Task.CompletedTask);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await base.CleanupAsync();
         if (_db is not null)
             await _db.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Save_LinksEachLevelToTheKeyTheCallerGave()
     {
-        Skip.If(_db is null, "BIFROST_TEST_MYSQL not set");
+        Assert.SkipWhen(_db is null, "BIFROST_TEST_MYSQL not set");
 
         await RunAsync($"mutation {{ docs(save: {{ _op: insert, id: \"{Doc}\", name: \"d\", details: [{{ name: \"x\", detail_lines: [{{ name: \"l\" }}] }}] }}) }}");
 

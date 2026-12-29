@@ -24,7 +24,7 @@ public abstract class MuseumFixture<TEngine> : IAsyncLifetime where TEngine : Mu
     /// <summary>(row, column) values GraphQL has no wire spelling for, written by SQL by design.</summary>
     public HashSet<(int Row, string Column)> Unsendable { get; } = new();
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!Engine.Available) return;
         ConnectionString = await Engine.CreateDatabaseAsync();
@@ -39,7 +39,7 @@ public abstract class MuseumFixture<TEngine> : IAsyncLifetime where TEngine : Mu
         Ready = true;
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         GraphQl?.Dispose();
         if (Host is not null) await Host.DisposeAsync();

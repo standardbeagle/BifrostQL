@@ -31,7 +31,7 @@ public sealed class StateTransitionAuditWireContextTests : IAsyncLifetime
     private string _dbPath = null!;
     private IHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _dbPath = Path.Combine(Path.GetTempPath(), $"transition-audit-{Guid.NewGuid():N}.db");
         DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
@@ -43,7 +43,7 @@ public sealed class StateTransitionAuditWireContextTests : IAsyncLifetime
             "INSERT INTO tickets (id, org, status) VALUES (1, 'acme', 'open');");
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         _host?.Dispose();
         SqliteConnection.ClearAllPools();

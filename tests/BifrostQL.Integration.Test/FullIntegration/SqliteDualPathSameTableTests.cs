@@ -24,7 +24,7 @@ public class SqliteDualPathSameTableTests : FullIntegrationTestBase, IAsyncLifet
 {
     private SqliteConnection? _keepAliveConnection;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         var connectionString = "Data Source=bifrost_dualpath_test;Mode=Memory;Cache=Shared";
         _keepAliveConnection = new SqliteConnection(connectionString);
@@ -34,7 +34,7 @@ public class SqliteDualPathSameTableTests : FullIntegrationTestBase, IAsyncLifet
         await base.InitializeAsync(factory, CreateSchemaAsync, SeedDataAsync);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await base.CleanupAsync();
         if (_keepAliveConnection != null)

@@ -27,14 +27,14 @@ public sealed class PostgresNativeEnumAndMatviewSchemaTests : IAsyncLifetime
 
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync("native_enum_matview", Ddl,
             new[] { "public.orders.overridden { enum-values: sad, happy }" });
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
@@ -53,10 +53,10 @@ public sealed class PostgresNativeEnumAndMatviewSchemaTests : IAsyncLifetime
             ? null
             : column.GetProperty("enumValues").EnumerateArray().Select(v => v.GetString()!).ToArray();
 
-    [SkippableFact]
+    [Fact]
     public async Task An_enum_column_publishes_its_labels_in_declared_order()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var columns = await ColumnsAsync("orders");
 
         Values(columns["status"]).Should().Equal("pending", "it's shipped", "delivered");
@@ -64,17 +64,17 @@ public sealed class PostgresNativeEnumAndMatviewSchemaTests : IAsyncLifetime
         Values(columns["note"]).Should().BeNull("control: a text column has no values");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task An_enum_values_rule_wins_over_the_native_labels()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         Values((await ColumnsAsync("orders"))["overridden"]).Should().Equal("sad", "happy");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_write_outside_the_labels_is_refused_with_the_values_it_accepts()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var reply = await _host!.PostAsync("""mutation { orders(insert: { id: 3, status: "lost" }) }""");
 
         var error = PostgresGraphQlHost.FirstError(reply);
@@ -89,10 +89,10 @@ public sealed class PostgresNativeEnumAndMatviewSchemaTests : IAsyncLifetime
         PostgresGraphQlHost.AssertNoErrors(await _host.PostAsync("""mutation { orders(insert: { id: 3, status: "it's shipped" }) }"""));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_materialized_view_is_in_the_model_with_its_columns_and_reads()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var columns = await ColumnsAsync("order_summary");
 
         columns.Keys.Should().Equal("status", "order_count", "last_note");
@@ -120,10 +120,10 @@ public sealed class PostgresNativeEnumAndMatviewSchemaTests : IAsyncLifetime
             .Select(r => $"{r.GetProperty("status").GetString()}:{r.GetProperty("order_count").GetInt32()}").ToList();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_materialized_view_offers_no_write()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var reply = await _host!.PostAsync("{ _dbSchema { dbName allowedActions } }");
         PostgresGraphQlHost.AssertNoErrors(reply);
         var actions = reply.RootElement.GetProperty("data").GetProperty("_dbSchema").EnumerateArray()

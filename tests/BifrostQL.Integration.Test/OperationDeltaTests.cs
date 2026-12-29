@@ -62,7 +62,7 @@ public sealed class OperationDeltaTests : IAsyncLifetime
     private readonly ConcurrentQueue<(string User, bool SawConnection, string? Operation)> _chainRuns = new();
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
@@ -80,15 +80,15 @@ public sealed class OperationDeltaTests : IAsyncLifetime
                 .AddMutationTransformers(new IMutationTransformer[] { new StampOwner_RefuseThirteen(_chainRuns) }));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Delta_WritesItsInsertedRowsInOneInsert_InTheOperationsTransaction()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         // 300 is past the default batch-max-size (100) and bulk-batch-threshold (50).
         foreach (var (user, count) in new[] { ("7", 1), ("8", 300) })
@@ -109,10 +109,10 @@ public sealed class OperationDeltaTests : IAsyncLifetime
             "the rows were written in the operation's transaction, which the throw rolled back");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Delta_RefusesWhole_WhenATransformerRefusesOneRow()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync("""mutation { insertRows(count: 25) }""", "9", "clerk");
 
@@ -121,10 +121,10 @@ public sealed class OperationDeltaTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM write_statements WHERE owner_id = 9")).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Delta_WritesItsUpdatedAndDeletedRowsSetBased_InTheOperationsTransaction()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         // 120 updates and 60 deletes: past bulk-batch-threshold (50), on a table no hook or
         // write-transaction transformer applies to.
@@ -145,10 +145,10 @@ public sealed class OperationDeltaTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM write_statements WHERE owner_id = 21")).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Delta_WhoseStagingFails_WritesPerRow_OnTheSameTransaction()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         // The event trigger refuses the staging clone of dated (the only table with a staged
         // __c_d column), so staging fails after the operation has already written row 61. It

@@ -338,7 +338,7 @@ namespace BifrostQL.AdapterConformance
             }
         }
 
-        public virtual async Task InitializeAsync()
+        public virtual async ValueTask InitializeAsync()
         {
             _keepAlive = new SqliteConnection(_connString);
             await _keepAlive.OpenAsync();
@@ -398,7 +398,7 @@ namespace BifrostQL.AdapterConformance
             Host = await BuildHostAsync();
         }
 
-        public virtual async Task DisposeAsync()
+        public virtual async ValueTask DisposeAsync()
         {
             if (Host is not null)
             {
@@ -1279,11 +1279,11 @@ namespace BifrostQL.AdapterConformance
         /// write, reaches the wire as <c>OPERATION_ID_REUSED</c>: never replayed, never run. The
         /// text names no table, and the second write changes nothing.
         /// </summary>
-        [SkippableFact]
+        [Fact]
         public async Task Reused_operation_id_surfaces_the_named_code()
         {
             if (!AdapterSupportsMutations || !AdapterSupportsOperationIdRefusal) return;
-            Skip.IfNot(AdapterCarriesOperationId, NoOperationIdOnWire);
+            Assert.SkipUnless(AdapterCarriesOperationId, NoOperationIdOnWire);
 
             await ExecuteMutationAsync(LedgerUpdate("recorded", "op-reused", TenantPrincipal("user-a", "tenant-a")));
             (await DbScalarAsync("SELECT name FROM ledger WHERE id = 1"))
@@ -1303,11 +1303,11 @@ namespace BifrostQL.AdapterConformance
         /// changed behind the adapter's back between the two calls, so a retry that wrote again
         /// would overwrite that change. This is the guarantee the id exists for (#89).
         /// </summary>
-        [SkippableFact]
+        [Fact]
         public async Task Retried_operation_id_replays_the_recorded_result_without_writing_again()
         {
             if (!AdapterSupportsMutations || !AdapterSupportsOperationIdRefusal) return;
-            Skip.IfNot(AdapterCarriesOperationId, NoOperationIdOnWire);
+            Assert.SkipUnless(AdapterCarriesOperationId, NoOperationIdOnWire);
 
             var first = await ExecuteMutationAsync(LedgerUpdate("recorded", "op-retried", TenantPrincipal("user-a", "tenant-a")));
             (await DbScalarAsync("SELECT name FROM ledger WHERE id = 1"))
@@ -1333,11 +1333,11 @@ namespace BifrostQL.AdapterConformance
         /// A blank operation id is the caller's to fix: refused as an invalid value, never reported
         /// as an internal fault the client would retry, and nothing is written.
         /// </summary>
-        [SkippableFact]
+        [Fact]
         public async Task Blank_operation_id_surfaces_as_an_invalid_value()
         {
             if (!AdapterSupportsMutations || !AdapterSupportsOperationIdRefusal) return;
-            Skip.IfNot(AdapterCarriesOperationId, NoOperationIdOnWire);
+            Assert.SkipUnless(AdapterCarriesOperationId, NoOperationIdOnWire);
 
             var error = await Assert.ThrowsAnyAsync<Exception>(() => ExecuteMutationAsync(
                 LedgerUpdate("blank", " ", TenantPrincipal("user-a", "tenant-a"))));
@@ -1352,12 +1352,12 @@ namespace BifrostQL.AdapterConformance
         /// An operation id on a write that cannot record one (<c>sync:</c>) reaches the wire as
         /// <c>OPERATION_ID_UNSUPPORTED</c> rather than running unrecorded.
         /// </summary>
-        [SkippableFact]
+        [Fact]
         public async Task Unsupported_operation_id_surfaces_the_named_code()
         {
             if (!AdapterSupportsMutations || !AdapterSupportsOperationIdRefusal) return;
-            Skip.IfNot(AdapterCarriesOperationId, NoOperationIdOnWire);
-            Skip.IfNot(AdapterSupportsUnrecordableWrite, NoUnrecordableWriteOnWire);
+            Assert.SkipUnless(AdapterCarriesOperationId, NoOperationIdOnWire);
+            Assert.SkipUnless(AdapterSupportsUnrecordableWrite, NoUnrecordableWriteOnWire);
 
             var error = await Assert.ThrowsAnyAsync<Exception>(() => ExecuteUnrecordableMutationAsync(
                 LedgerUpdate("unrecordable", "op-unsupported", TenantPrincipal("user-a", "tenant-a"))));
@@ -1371,12 +1371,12 @@ namespace BifrostQL.AdapterConformance
         /// An operation id from a caller without a user id reaches the wire as
         /// <c>OPERATION_ID_ANONYMOUS</c>: such callers would share one id space.
         /// </summary>
-        [SkippableFact]
+        [Fact]
         public async Task Anonymous_operation_id_surfaces_the_named_code()
         {
             if (!AdapterSupportsMutations || !AdapterSupportsOperationIdRefusal) return;
-            Skip.IfNot(AdapterCarriesOperationId, NoOperationIdOnWire);
-            Skip.IfNot(AdapterAdmitsAnonymousWrites, NoAnonymousWriteOnWire);
+            Assert.SkipUnless(AdapterCarriesOperationId, NoOperationIdOnWire);
+            Assert.SkipUnless(AdapterAdmitsAnonymousWrites, NoAnonymousWriteOnWire);
 
             // An unauthenticated request: an authenticated principal without a subject is refused
             // earlier, by the identity projection, so it never reaches the operation-id check.

@@ -21,13 +21,13 @@ public sealed class OutcomeTrackingFrameworkScopeTests : IClassFixture<OutcomeTr
         _collectionProbe = collectionProbe;
     }
 
-    public Task InitializeAsync()
+    public ValueTask InitializeAsync()
     {
         _initializeScope = TestOutcomeTracker.Active!.CurrentScope;
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
-    public Task DisposeAsync() => Task.CompletedTask;
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     [Fact]
     public void TheFrameworkIsRegistered()
@@ -40,9 +40,10 @@ public sealed class OutcomeTrackingFrameworkScopeTests : IClassFixture<OutcomeTr
         var scope = TestOutcomeTracker.Active!.CurrentScope;
 
         scope.Kind.Should().Be(TestScopeKind.Test);
-        scope.Test!.DisplayName.Should().Contain(nameof(ATestBody_RunsInItsOwnTestScope));
-        scope.ClassKey.Should().EndWith("/" + typeof(OutcomeTrackingFrameworkScopeTests).FullName);
-        _initializeScope.Should().BeSameAs(scope, "IAsyncLifetime.InitializeAsync runs inside the test's scope");
+        scope.DisplayName.Should().Contain(nameof(ATestBody_RunsInItsOwnTestScope));
+        scope.TestKey.Should().Be(TestContext.Current.Test!.UniqueID);
+        scope.ClassKey.Should().Be(TestContext.Current.TestClass!.UniqueID);
+        _initializeScope.Should().Be(scope, "IAsyncLifetime.InitializeAsync runs inside the test's scope");
     }
 
     [Fact]
@@ -50,7 +51,7 @@ public sealed class OutcomeTrackingFrameworkScopeTests : IClassFixture<OutcomeTr
     {
         _classProbe.Scope.Kind.Should().Be(TestScopeKind.Class);
         _classProbe.Scope.ClassKey.Should().Be(TestOutcomeTracker.Active!.CurrentScope.ClassKey);
-        _classProbe.Scope.Test.Should().BeNull();
+        _classProbe.Scope.TestKey.Should().BeNull();
     }
 
     [Fact]

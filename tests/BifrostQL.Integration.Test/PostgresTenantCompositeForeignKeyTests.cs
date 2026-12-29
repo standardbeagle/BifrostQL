@@ -47,13 +47,13 @@ public sealed class PostgresTenantCompositeForeignKeyTests : IAsyncLifetime
 
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync("tenant_composite_fk", Ddl, Metadata);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
@@ -64,10 +64,10 @@ public sealed class PostgresTenantCompositeForeignKeyTests : IAsyncLifetime
         return body;
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task PartialUpdate_ToASameTenantTask_FillsTheStoredProjectAndSucceeds()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await AsTenantA("""mutation { time_entries(update: { id: 10, task_id: 2 }) }""");
 
@@ -75,10 +75,10 @@ public sealed class PostgresTenantCompositeForeignKeyTests : IAsyncLifetime
         (await _host!.CountAsync("SELECT count(*) FROM time_entries WHERE id = 10 AND project_id = 1 AND task_id = 2")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task PartialUpdate_WhoseMergedReferenceIsAnotherTenantsTask_IsRefused()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await AsTenantA("""mutation { time_entries(update: { id: 10, task_id: 3 }) }""");
 
@@ -86,10 +86,10 @@ public sealed class PostgresTenantCompositeForeignKeyTests : IAsyncLifetime
         (await _host!.CountAsync("SELECT count(*) FROM time_entries WHERE id = 10 AND task_id = 1")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task PartialUpdate_ToAMissingTask_AnswersLikeAnotherTenantsTask()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var missing = await AsTenantA("""mutation { time_entries(update: { id: 10, task_id: 99 }) }""");
         var foreign = await AsTenantA("""mutation { time_entries(update: { id: 10, task_id: 3 }) }""");
@@ -98,10 +98,10 @@ public sealed class PostgresTenantCompositeForeignKeyTests : IAsyncLifetime
         PostgresGraphQlHost.FirstError(missing).GetRawText().Should().Be(PostgresGraphQlHost.FirstError(foreign).GetRawText());
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task PartialUpdate_OfAnotherTenantsRow_AnswersLikeAMissingRow()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         // #20's stored project is 1, and (1,3) is tenant B's: reading the stored row unscoped
         // would refuse with the reference message and tell the caller #20 exists.
@@ -113,10 +113,10 @@ public sealed class PostgresTenantCompositeForeignKeyTests : IAsyncLifetime
         (await _host!.CountAsync("SELECT count(*) FROM time_entries WHERE id = 20 AND task_id = 3")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task PartialUpdate_OverAStoredNullMember_ReferencesNothingAndSucceeds()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await AsTenantA("""mutation { time_entries(update: { id: 30, task_id: 3 }) }""");
 

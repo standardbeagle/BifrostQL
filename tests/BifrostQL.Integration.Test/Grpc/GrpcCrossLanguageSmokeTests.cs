@@ -72,10 +72,10 @@ namespace BifrostQL.Integration.Test.Grpc
             row!["name"].Should().Be("first");
         }
 
-        [SkippableFact]
+        [Fact]
         public async Task Cross_language_smoke_via_grpcurl_lists_the_service_over_a_real_socket()
         {
-            Skip.IfNot(GrpcurlAvailable(), "grpcurl not on PATH — cross-language smoke skipped (install github.com/fullstorydev/grpcurl to run).");
+            Assert.SkipUnless(GrpcurlAvailable(), "grpcurl not on PATH — cross-language smoke skipped (install github.com/fullstorydev/grpcurl to run).");
 
             await using var host = await RealKestrelHost.StartAsync(MetadataRules, SeedSql);
 

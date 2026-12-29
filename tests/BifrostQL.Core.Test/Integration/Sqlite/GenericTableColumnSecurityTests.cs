@@ -44,7 +44,7 @@ public sealed class GenericTableColumnSecurityTests : IAsyncLifetime
         "main.people.ssn { encrypt: aes-256-gcm; key-ref: config:pii; mask: last4; unmask-role: compliance }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -74,7 +74,7 @@ public sealed class GenericTableColumnSecurityTests : IAsyncLifetime
         insert.Errors.Should().BeNullOrEmpty();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task Exec(string sql)
     {

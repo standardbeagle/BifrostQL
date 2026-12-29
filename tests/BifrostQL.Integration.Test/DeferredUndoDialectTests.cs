@@ -1,5 +1,6 @@
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
+using BifrostQL.Core.Modules.Cdc;
 using BifrostQL.Core.Modules.Deferred;
 using BifrostQL.Core.Modules.History;
 using BifrostQL.Core.Resolvers;
@@ -31,16 +32,29 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
     protected abstract bool Available { get; }
     protected abstract string TableSchema { get; }
     protected abstract string CreateTablesDdl { get; }
+
+    /// <summary>
+    /// <c>typed</c> (id, the dialect's temporal, exact-numeric, uuid, binary and boolean
+    /// columns, version) and the SQL that seeds row 1, for the resumed-undo facts.
+    /// </summary>
+    protected abstract string TypedTableDdl { get; }
+    protected abstract string TypedSeedSql { get; }
+
+    /// <summary>A predicate true only of row 1 exactly as <see cref="TypedSeedSql"/> seeded it.</summary>
+    protected abstract string TypedSeedPredicate { get; }
+
+    /// <summary>An update of row 1 (with its token) that changes every typed column.</summary>
+    protected abstract Dictionary<string, object?> TypedUpdate { get; }
     /// <summary>Creates the scratch database and returns a connection factory for it.</summary>
     protected abstract Task<IDbConnFactory> CreateDatabaseAsync();
     protected abstract Task DropDatabaseAsync();
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!Available) return;
         _created = true;
         ConnFactory = await CreateDatabaseAsync();
-        foreach (var statement in CreateTablesDdl.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        foreach (var statement in (CreateTablesDdl + ";" + TypedTableDdl).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             await ExecAsync(statement);
 
         string Deferrable(string table) =>
@@ -50,7 +64,7 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
             Deferrable("clients"),
             // A client someone has since marked locked is closed to every write, the undo's included.
             $"{TableSchema}.clients {{ policy-write-when: name <> 'locked'; policy-write-when-code: client_locked }}",
-            Deferrable("projects"), Deferrable("entries"), Deferrable("readings"),
+            Deferrable("projects"), Deferrable("entries"), Deferrable("readings"), Deferrable("typed"),
             $"{TableSchema}.receipts {{ deferrable: enabled; undo-window: 1h; concurrency-token: version; history: enabled; tenant-filter: account_id; " +
                 "storage: `bucket:receipts;provider:local` }",
             $"{TableSchema}.receipts.attachment {{ file: document }}",
@@ -88,7 +102,7 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
     /// <summary>The executor with the policy transformer, as every host registers it.</summary>
     protected IMutationIntentExecutor PolicedMutations { get; private set; } = null!;
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_services is not null)
             await _services.DisposeAsync();
@@ -98,10 +112,10 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
 
     // ---- Undo matches a row by key + concurrency token, so NULL columns cannot fake a conflict ----
 
-    [SkippableFact]
+    [Fact]
     public async Task UndoInsert_OfRowsWithNullColumns_DeletesThem()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         // One change set, two rows: one with every nullable column NULL, one with none.
         var changeSet = await BatchAsync("clients",
             Insert(new() { ["id"] = 1, ["name"] = "Acme", ["note"] = null, ["region"] = null }),
@@ -114,10 +128,10 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         (await StateAsync(changeSet)).Should().Be("undone");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task UndoInsert_OfARowEditedSince_StillConflictsThroughTheToken()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         var changeSet = await WriteAsync(Insert("clients", new() { ["id"] = 1, ["name"] = "Acme", ["note"] = null, ["region"] = null }));
         await WriteAsync(Update("clients", new() { ["id"] = 1, ["note"] = "edited", ["version"] = 1 }));
 
@@ -128,10 +142,10 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         (await StateAsync(changeSet)).Should().Be("partial");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task UndoUpdate_RestoresNullColumns()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         await ExecAsync("INSERT INTO clients (id, name, note, region, version) VALUES (1, 'Acme', NULL, NULL, 1)");
         var changeSet = await WriteAsync(Update("clients", new() { ["id"] = 1, ["note"] = "set", ["region"] = "east", ["version"] = 1 }));
 
@@ -140,10 +154,10 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         (await CountAsync("clients", "id = 1 AND note IS NULL AND region IS NULL AND name = 'Acme'")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task UndoDelete_RestoresARowWithNullColumns()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         await ExecAsync("INSERT INTO clients (id, name, note, region, version) VALUES (1, 'Acme', NULL, NULL, 1)");
         var changeSet = await WriteAsync(new MutationIntent
         {
@@ -158,10 +172,10 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
     }
 
     /// <summary>The undo writes back the file reference the row held, which no caller may.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task Undo_RestoresAFileReference_OfAClearedColumnAndOfADeletedRow()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         const string pointer = """{"FileKey":"clients/attachment/1.pdf"}""";
         await ExecAsync($"INSERT INTO clients (id, name, attachment, version) VALUES (1, 'Acme', '{pointer}', 1), (2, 'Globex', '{pointer}', 1)");
         var cleared = await WriteAsync(Update("clients", new() { ["id"] = 1, ["attachment"] = null, ["version"] = 1 }));
@@ -179,10 +193,10 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
     }
 
     /// <summary>The undo's own tenant and policy check reads the captured values, not the wrapper that marks a file reference.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task Undo_OnATenantTableWithItsOwnStorage_RestoresTheDeletedRowAndItsFile()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         const string pointer = """{"FileKey":"receipts/attachment/1.pdf"}""";
         await ExecAsync($"INSERT INTO receipts (id, account_id, name, attachment, version) VALUES (1, 'acme', 'taxi', '{pointer}', 1)");
         var acme = new Dictionary<string, object?> { ["tenant_id"] = "acme", ["user_id"] = "ann" };
@@ -202,10 +216,10 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
 
     // ---- A database refusal is a conflict row with its reason, and the undo goes on ----
 
-    [SkippableFact]
+    [Fact]
     public async Task UndoDelete_OfAProjectWhoseClientIsGone_IsAForeignKeyConflict_AndTheRestIsUndone()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         await ExecAsync("INSERT INTO clients (id, name) VALUES (1, 'Acme'), (2, 'Globex')");
         await ExecAsync("INSERT INTO projects (id, client_id, name) VALUES (1, 1, 'p1'), (2, 2, 'p2')");
         // Project 1 is deleted last, so its restore replays first and is refused first.
@@ -220,10 +234,10 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         (await StateAsync(changeSet)).Should().Be("partial");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task UndoInsert_OfAClientThatNowHasProjects_IsAForeignKeyConflict_AndTheRestIsUndone()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         // Client 1 is imported last, so its delete replays first.
         var changeSet = await BatchAsync("clients",
             Insert(new() { ["id"] = 2, ["name"] = "Globex" }),
@@ -239,10 +253,10 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         (await StateAsync(changeSet)).Should().Be("partial");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Undo_OfARowClosedSince_IsAConflictWithTheDeclaredCode_AndTheRestIsUndone()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         await ExecAsync("INSERT INTO clients (id, name, note, version) VALUES (1, 'Acme', 'a', 1), (2, 'Globex', 'b', 1)");
         // Client 1 is written last, so its inverse replays first and is refused first.
         var changeSet = await BatchAsync("clients",
@@ -260,10 +274,10 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
 
     // ---- Undoing an insert never cascades through rows written since ----
 
-    [SkippableFact]
+    [Fact]
     public async Task UndoInsert_OfAProjectWithEntriesTrackedSince_IsRefused_AndKeepsTheEntries()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         // entries.project_id is ON DELETE CASCADE: deleting the project deletes the entries.
         var changeSet = await BatchAsync("projects",
             Insert(new() { ["id"] = 2, ["name"] = "untouched" }),
@@ -279,10 +293,10 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         (await StateAsync(changeSet)).Should().Be("partial");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task UndoInsert_OfAParentAndTheChildItImportedWithIt_UndoesBoth_ButNotOneAddedSince()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         // Project 2 references project 1 and came in the same change set: its delete replays
         // first, so project 1 is unreferenced by the time its own delete runs.
         var together = await BatchAsync("projects",
@@ -309,10 +323,10 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
     /// and ended the set <c>partial</c>, so the editor's own undo was then refused
     /// (HostileHospital's billing clerk). Control: the editor's undo afterwards works.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task Undo_ByACallerWhoMayNotWriteTheTable_IsRefusedWhole_AndTheEditorsUndoStillWorks()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         await ExecAsync("INSERT INTO notes (id, body, version) VALUES (1, 'original', 1)");
         var changeSet = await WriteAsync(Update("notes", new() { ["id"] = 1, ["body"] = "edited", ["version"] = 1 }));
         await ExecAsync($"INSERT INTO undo_outbox (aggregate, op, payload, created_at, change_set_id, state) VALUES ('notes', 'update', '{{}}', '2026-07-20', {changeSet}, 'pending_hold')");
@@ -340,6 +354,88 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
         (await CountAsync("notes", "id = 1 AND body = 'original'")).Should().Be(1);
     }
 
+    [Fact]
+    public async Task Release_AnswersTheHeldEventsItLetGo_AndLetsThemGoOnce()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await ExecAsync("INSERT INTO notes (id, body, version) VALUES (1, 'original', 1)");
+        var changeSet = await WriteAsync(Update("notes", new() { ["id"] = 1, ["body"] = "edited", ["version"] = 1 }));
+        await ExecAsync($"INSERT INTO undo_outbox (aggregate, op, payload, created_at, change_set_id, state) VALUES ('notes', 'update', '{{}}', '2026-07-20', {changeSet}, 'pending_hold')");
+        var release = new DeferredOutboxReleaseEngine(Model, ConnFactory);
+
+        (await release.ReleaseAsync(changeSet, DateTimeOffset.UtcNow)).Should().Be(1);
+        (await release.ReleaseAsync(changeSet, DateTimeOffset.UtcNow)).Should().Be(0);
+
+        (await StateAsync(changeSet)).Should().Be("released");
+        (await ScalarAsync($"SELECT state FROM undo_outbox WHERE change_set_id = {changeSet}")).Should().Be("pending");
+    }
+
+    // ---- A resumed undo recognises a restore it already applied, whatever the column types ----
+
+    /// <summary>
+    /// The undo restores the deleted row, then the runner dies before it settles the set
+    /// (a fault after the restore committed). A resume after the claim lease asks whether each
+    /// inverse is already applied by comparing the stored row with the recorded before image.
+    /// Every typed column must compare equal to its recorded value, or the resume re-runs the
+    /// restore, hits the row it already put back and reports a false conflict.
+    /// </summary>
+    [Fact]
+    public async Task ResumedUndo_OfADelete_RecognisesTheRestoredRow_OfEveryColumnType()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await ExecAsync(TypedSeedSql);
+        var changeSet = await WriteAsync(new MutationIntent
+        {
+            Table = "typed", Action = MutationIntentAction.Delete,
+            Data = new Dictionary<string, object?> { ["id"] = 1 }, UserContext = new Dictionary<string, object?>(),
+        });
+
+        await CrashAfterTheInverseThenResumeAsync(changeSet);
+
+        (await CountAsync("typed", TypedSeedPredicate)).Should().Be(1, "the restore put back the seeded value of every column");
+    }
+
+    [Fact]
+    public async Task ResumedUndo_OfAnUpdate_RecognisesTheRestoredRow_OfEveryColumnType()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await ExecAsync(TypedSeedSql);
+        var changeSet = await WriteAsync(Update("typed", TypedUpdate));
+
+        await CrashAfterTheInverseThenResumeAsync(changeSet);
+
+        (await CountAsync("typed", TypedSeedPredicate)).Should().Be(1, "the restore put back the seeded value of every column");
+    }
+
+    private async Task CrashAfterTheInverseThenResumeAsync(long changeSet)
+    {
+        var now = DateTimeOffset.UtcNow;
+        Func<Task> crashed = () => UndoAsync(changeSet, new CrashAfterWriteExecutor(Mutations), () => now);
+        (await crashed.Should().ThrowAsync<BifrostExecutionError>()).Which.ErrorCode
+            .Should().Be(BifrostExecutionError.ConnectionFailedCode);
+        (await StateAsync(changeSet)).Should().Be("undoing", "the runner died before it settled the set");
+
+        var later = now + TimeSpan.FromMinutes(6); // past the 5-minute claim lease
+        var resumed = await UndoAsync(changeSet, clock: () => later);
+
+        resumed.Should().Be(new DeferredUndoResult(changeSet, 1, 0, false),
+            "the restore was already applied: {0}", string.Join(", ", resumed.Conflicts));
+        (await StateAsync(changeSet)).Should().Be("undone");
+    }
+
+    /// <summary>Runs each write, then fails as if the connection dropped after it committed.</summary>
+    private sealed class CrashAfterWriteExecutor(IMutationIntentExecutor inner) : IMutationIntentExecutor
+    {
+        public async Task<MutationIntentResult> ExecuteAsync(MutationIntent intent, CancellationToken cancellationToken = default)
+        {
+            await inner.ExecuteAsync(intent, cancellationToken);
+            throw new BifrostExecutionError("The connection dropped.") { ErrorCode = BifrostExecutionError.ConnectionFailedCode };
+        }
+
+        public Task<MutationBatchIntentResult> ExecuteBatchAsync(MutationBatchIntent intent, CancellationToken cancellationToken = default)
+            => inner.ExecuteBatchAsync(intent, cancellationToken);
+    }
+
     // ---- helpers ----
 
     protected DeferredUndoConflict Conflict(string table, long id, string reason)
@@ -361,10 +457,10 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
     /// scale, so the resume replayed the inverse against the bumped concurrency token and
     /// reported a false CONFLICT (found by the TypeMuseum scenario on every engine).
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task ResumedUndo_SkipsARowAlreadyReversed_WhoseValuesAreDatetimeAndDecimal()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         await ExecAsync("INSERT INTO readings (id, taken, amount, version) VALUES (1, '2024-10-27 02:30:00.123456', 1234567.8901, 1)");
         var changeSet = await WriteAsync(Update("readings", new() { ["id"] = 1, ["taken"] = "2030-01-02T03:04:05", ["amount"] = 2.5m, ["version"] = 1 }));
 
@@ -466,6 +562,21 @@ public sealed class SqliteDeferredUndoDialectTests : DeferredUndoDialectTestBase
         CREATE TABLE change_set_deltas (id INTEGER PRIMARY KEY, change_set_id INTEGER NOT NULL, "table" TEXT NOT NULL, pk TEXT NOT NULL, op TEXT NOT NULL, inverse_op TEXT NOT NULL, before_image TEXT NULL, after_image TEXT NULL, created_at TEXT NOT NULL)
         """;
 
+    protected override string TypedTableDdl =>
+        "CREATE TABLE typed (id INTEGER PRIMARY KEY, ts TEXT NOT NULL, amount NUMERIC NOT NULL, uid TEXT NOT NULL, blob BLOB NOT NULL, flag INTEGER NOT NULL, version INTEGER NOT NULL DEFAULT 1)";
+
+    protected override string TypedSeedSql =>
+        "INSERT INTO typed (id, ts, amount, uid, blob, flag) VALUES (1, '2026-01-02 03:04:05.123', 12.50, 'd3b07384-d9a0-4c5b-9b0e-3a8b5f0e9c11', X'0102FF', 1)";
+
+    protected override string TypedSeedPredicate =>
+        "id = 1 AND ts = '2026-01-02 03:04:05.123' AND amount = 12.5 AND uid = 'd3b07384-d9a0-4c5b-9b0e-3a8b5f0e9c11' AND blob = X'0102FF' AND flag = 1";
+
+    protected override Dictionary<string, object?> TypedUpdate => new()
+    {
+        ["id"] = 1, ["version"] = 1, ["ts"] = "2027-05-06 07:08:09", ["amount"] = 99.95m,
+        ["uid"] = "0f8fad5b-d9cb-469f-a165-70867728950e", ["blob"] = new byte[] { 9, 8, 7 }, ["flag"] = 0,
+    };
+
     private readonly string _connectionString = $"Data Source=bifrost_undo_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
 
     protected override async Task<IDbConnFactory> CreateDatabaseAsync()
@@ -502,10 +613,27 @@ public sealed class PostgresDeferredUndoDialectTests : DeferredUndoDialectTestBa
         CREATE TABLE change_set_deltas (id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, change_set_id BIGINT NOT NULL, "table" TEXT NOT NULL, pk TEXT NOT NULL, op TEXT NOT NULL, inverse_op TEXT NOT NULL, before_image TEXT, after_image TEXT, created_at TIMESTAMPTZ NOT NULL)
         """;
 
-    [SkippableFact]
+    protected override string TypedTableDdl =>
+        "CREATE TABLE typed (id INT PRIMARY KEY, ts TIMESTAMP NOT NULL, tstz TIMESTAMPTZ NOT NULL, amount NUMERIC(10,2) NOT NULL, uid UUID NOT NULL, blob BYTEA NOT NULL, flag BOOLEAN NOT NULL, version INT NOT NULL DEFAULT 1)";
+
+    protected override string TypedSeedSql =>
+        "INSERT INTO typed (id, ts, tstz, amount, uid, blob, flag) VALUES (1, '2026-01-02 03:04:05.123456', '2026-01-02 03:04:05.5+02', 12.50, 'd3b07384-d9a0-4c5b-9b0e-3a8b5f0e9c11', '\\x0102ff', true)";
+
+    protected override string TypedSeedPredicate =>
+        "id = 1 AND ts = '2026-01-02 03:04:05.123456' AND tstz = '2026-01-02 03:04:05.5+02' AND amount = 12.50 " +
+        "AND uid = 'd3b07384-d9a0-4c5b-9b0e-3a8b5f0e9c11' AND blob = '\\x0102ff'::bytea AND flag";
+
+    protected override Dictionary<string, object?> TypedUpdate => new()
+    {
+        ["id"] = 1, ["version"] = 1, ["ts"] = new DateTime(2027, 5, 6, 7, 8, 9, 123, DateTimeKind.Unspecified),
+        ["tstz"] = new DateTimeOffset(2027, 5, 6, 7, 8, 9, TimeSpan.Zero), ["amount"] = 99.95m,
+        ["uid"] = Guid.Parse("0f8fad5b-d9cb-469f-a165-70867728950e"), ["blob"] = new byte[] { 9, 8, 7 }, ["flag"] = false,
+    };
+
+    [Fact]
     public async Task Undo_OfARowATriggerRefuses_IsAConflictWithTheDeclaredCode_AndTheRestIsUndone()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         await ExecAsync("INSERT INTO projects (id, name, version) VALUES (1, 'Site', 1)");
         await ExecAsync("INSERT INTO entries (id, project_id, minutes, version) VALUES (1, 1, 10, 1), (2, 1, 20, 1)");
         // Entry 1 is written last, so its inverse replays first and is refused first.
@@ -530,10 +658,10 @@ public sealed class PostgresDeferredUndoDialectTests : DeferredUndoDialectTestBa
     }
 
     /// <summary>Enough rows to share statements: the undo of the batch puts every one of them back.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task Undo_OfABatchThatSharedStatements_RestoresEveryRow()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         await ExecAsync("INSERT INTO projects (id, name, version) VALUES (1, 'Site', 1)");
         await ExecAsync("INSERT INTO entries (id, project_id, minutes, version) SELECT i, 1, i, i FROM generate_series(1, 90) i");
         var before = await ScalarAsync("SELECT string_agg(concat_ws('/', id, project_id, minutes, note), ',' ORDER BY id) FROM entries");
@@ -571,7 +699,7 @@ public sealed class PostgresDeferredUndoDialectTests : DeferredUndoDialectTestBa
 /// write to a deferrable table failed with "Deferred change-set store did not return its generated
 /// identity."
 /// </summary>
-public sealed class SqlServerDeferredUndoDialectTests : DeferredUndoDialectTestBase
+public class SqlServerDeferredUndoDialectTests : DeferredUndoDialectTestBase
 {
     private TestDatabase? _db;
 
@@ -591,15 +719,56 @@ public sealed class SqlServerDeferredUndoDialectTests : DeferredUndoDialectTestB
         CREATE TABLE change_set_deltas (id BIGINT IDENTITY(1,1) PRIMARY KEY, change_set_id BIGINT NOT NULL, [table] NVARCHAR(256) NOT NULL, pk NVARCHAR(MAX) NOT NULL, op NVARCHAR(16) NOT NULL, inverse_op NVARCHAR(16) NOT NULL, before_image NVARCHAR(MAX) NULL, after_image NVARCHAR(MAX) NULL, created_at DATETIME2 NOT NULL)
         """;
 
+    protected override string TypedTableDdl =>
+        "CREATE TABLE typed (id INT PRIMARY KEY, ts DATETIME2(7) NOT NULL, tstz DATETIMEOFFSET NOT NULL, amount DECIMAL(10,2) NOT NULL, uid UNIQUEIDENTIFIER NOT NULL, blob VARBINARY(16) NOT NULL, flag BIT NOT NULL, version INT NOT NULL DEFAULT 1)";
+
+    protected override string TypedSeedSql =>
+        "INSERT INTO typed (id, ts, tstz, amount, uid, blob, flag) VALUES (1, '2026-01-02T03:04:05.1234567', '2026-01-02T03:04:05.5+02:00', 12.50, 'D3B07384-D9A0-4C5B-9B0E-3A8B5F0E9C11', 0x0102FF, 1)";
+
+    protected override string TypedSeedPredicate =>
+        "id = 1 AND ts = '2026-01-02T03:04:05.1234567' AND tstz = '2026-01-02T03:04:05.5+02:00' AND amount = 12.50 " +
+        "AND uid = 'D3B07384-D9A0-4C5B-9B0E-3A8B5F0E9C11' AND blob = 0x0102FF AND flag = 1";
+
+    protected override Dictionary<string, object?> TypedUpdate => new()
+    {
+        ["id"] = 1, ["version"] = 1, ["ts"] = new DateTime(2027, 5, 6, 7, 8, 9, 123, DateTimeKind.Unspecified),
+        ["tstz"] = new DateTimeOffset(2027, 5, 6, 7, 8, 9, TimeSpan.FromHours(-5)), ["amount"] = 99.95m,
+        ["uid"] = Guid.Parse("0f8fad5b-d9cb-469f-a165-70867728950e"), ["blob"] = new byte[] { 9, 8, 7 }, ["flag"] = false,
+    };
+
     protected override async Task<IDbConnFactory> CreateDatabaseAsync()
     {
         _db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "undo");
-        return new BifrostQL.SqlServer.SqlServerDbConnFactory(_db.ConnectionString);
+        return CreateFactory(_db.ConnectionString);
     }
+
+    // Taken for the change set's id, the 42 would put the write's deltas under a set that is not there.
+    [Fact]
+    public async Task A_result_a_trigger_returns_is_not_taken_for_the_change_set()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await ExecAsync("CREATE TRIGGER change_sets_talks ON change_sets AFTER INSERT AS SELECT 42");
+
+        var changeSet = await WriteAsync(Insert("clients", new() { ["id"] = 1, ["name"] = "Acme" }));
+
+        (await CountAsync("change_set_deltas", $"change_set_id = {changeSet}")).Should().Be(1);
+        (await UndoAsync(changeSet)).Should().Be(new DeferredUndoResult(changeSet, 1, 0, false));
+    }
+
+    protected virtual IDbConnFactory CreateFactory(string connectionString) => new BifrostQL.SqlServer.SqlServerDbConnFactory(connectionString);
 
     protected override async Task DropDatabaseAsync()
     {
         if (_db is not null)
             await _db.DisposeAsync();
     }
+}
+
+/// <summary>
+/// The same facts where every connection opens with <c>SET NOCOUNT ON</c>: an undo claims, renews
+/// and closes a change set by the rows its UPDATE changed, which the driver then does not report (#206).
+/// </summary>
+public sealed class SqlServerNoCountDeferredUndoDialectTests : SqlServerDeferredUndoDialectTests
+{
+    protected override IDbConnFactory CreateFactory(string connectionString) => new Infrastructure.NoCountSqlServerFactory(connectionString);
 }

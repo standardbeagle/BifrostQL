@@ -14,6 +14,7 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
+| v0.4.61 | 2026-12-27 | 0.4.1245 |
 | v0.4.60 | 2026-12-26 | 0.4.1192 |
 | v0.4.59 | 2026-12-26 | 0.4.1163 |
 | v0.4.58 | 2026-12-26 | 0.4.1153 |
@@ -78,8 +79,75 @@ apply each breaking or behaviour-change step on the way.
   connection string keywords and defaults. See [Database drivers](site/src/content/docs/guides/upgrade-to-0-5.md#database-drivers).
 - **New on NuGet:** `BifrostQL.Mcp` (MCP server) and `BifrostQL.Aws` (S3 file storage).
 - **Fixed: `bifrost doctor` recognises a refused port and an unknown host** as a server it cannot reach.
+
+### Changed
+
+- **edit-db routes with `@standardbeagle/virtual-router` 1.5**, the package its router was extracted
+  into in 2024, instead of its own copy (`examples/edit-db/src/hooks/usePath.tsx`, removed). The package is
+  now a dependency of `@standardbeagle/edit-db`. An editor inside a host's virtual-router `PathProvider`
+  joins the host's router: one history, and a host navigation away from staged grid edits asks first.
+
+### Fixed
+
+- **A dashboard chart tile queries once for the chart it was given.** Binding a tile to another saved chart left it
+  repeating its aggregate about six times a second for as long as the dashboard was open, and redrawing its bars each
+  time, so a click on a bar was often lost.
+- **edit-db's Back reaches the page the editor opened on.** The first navigation dropped the start page
+  from history, so Back greyed out after one move. Forward on the newest page no longer jumps to the
+  oldest, and back to a page reached by a relative link (`7`, `../..`) returns to its full path.
+- **`_eq` and `_in` on an encrypted column with a `blind-index` work through GraphQL.** `/graphql`, the binary
+  WebSocket and GraphQL frontends refused every such filter with `ACCESS_DENIED`, although field encryption was
+  configured; only the other protocol adapters found the rows. GraphQL requests now use the host's registered
+  `IQueryTransformerService`, so a host that replaced that service sees its own used there too.
+
+## 0.4.61 — 2026-12-27 (file transfers through BifrostQL, SQL Server row counts and dead connections)
+
+Tag `v0.4.61` · NuGet `0.4.1245`.
+
+- **Fixed, SQL Server only: a write right after the server dropped its connections** (a restart, a failover, a lost link)
+  could go wrong in two ways that 0.4.60 did not cover. An upsert could fail with `DATABASE_ERROR`; nothing was saved, and
+  sending it again worked. A large batch was saved once, but your mutation transformers ran twice for each of its rows, which matters
+  if one of them acts outside the database. Both now start on a new connection, and the transformers run once.
 - **Fixed: `docker build` works again.** The image was still built with the .NET 10 SDK, which cannot
   build the .NET 11 target. It is built with SDK 11 now and still runs on .NET 10.
+- **Fixed: on SQL Server, an edit made on an outdated copy could be reported as saved when it was not.** It happened with
+  `SET NOCOUNT ON` in force (also as the server's `user options`) or a trigger that writes rows without it, because both change the
+  row count the driver reports. The newer value in the table was kept, but the person was not told. In a `<table>_batch` with one
+  such row, the other rows were saved, where the whole batch should have been refused. Both are refused with `CONFLICT` again.
+  Under `NOCOUNT`, saved objects, local sign-in, connection tokens and deferred undo also took their own
+  writes for failed ones. BifrostQL now reads the count itself (`@@ROWCOUNT`), in the same round trip, and does not change the
+  connection's `NOCOUNT` setting. A dialect of your own keeps the driver's count unless it overrides
+  `ISqlDialect.StatementRowCountExpression`. (#206)
+- **Fixed: on SQL Server, new rows could be saved under the wrong parent.** When a trigger on the parent's table returned a
+  result set, `sync` and `save` took the first value in it for the new parent's key, and stored the children under
+  that record. `<table>_batch` told events and access checks the same wrong key, and deferred undo filed its changes under it. Check
+  such tables for children under a wrong parent: the upgrade does not move them. (#206)
+- **Changed: a row the database drops without an error is not reported as added.** A unique index with `IGNORE_DUP_KEY` does that, and
+  so can a trigger, on every database. `<table>_batch`, `sync` and `save` do not count such a row and raise no event for it, like
+  a single insert. A `sync` or `save` that puts other rows under a row that was dropped, or that came back without a key, now
+  fails and saves nothing. On SQL Server, a batch with inserts into a table with an `IGNORE_DUP_KEY` index is written row by row, which is slower. On
+  PostgreSQL and MySQL a batch large enough for `bulk-batch-threshold` still raises events for a row a trigger dropped, as before.
+  Also as before, inserts that share one statement on PostgreSQL are refused whole when a trigger drops one of them: the
+  `<table>_batch`, `sync` or `save` fails and saves nothing. (#206)
+- **Changed: on SQLite, the local sign-in store no longer counts rows that your own triggers write** when it decides whether a change was
+  made. (#206)
+- **Files can be sent on their own, before the write that names them.** Set `upload:hosted` in a column's `file` value and name a
+  store table with `:root { file-upload-store: … }`. `_fileUploadTarget` answers where to `PUT` the bytes, an address of BifrostQL that
+  streams them into the column's store (a local folder, S3, MinIO, R2) without holding them, and `insertWithFiles` or `_fileUpload` then takes the
+  single-use `uploadToken` in place of the content. `_fileDownload(disposition:)` answers an address of BifrostQL's that a browser can open: `ATTACHMENT` saves
+  the file under its name, and `INLINE` shows PNG, JPEG, GIF, WebP and PDF; HTML and SVG are always saved, never shown. An `upload:hosted` column
+  never answers an address of its store. In React,
+  `uploadFile` reports progress, and `useBifrostClient().mutate` takes `forgetWhenAborted`. A table with `operation-id` takes a `_fileUpload` with a token under an operation id. A column
+  without `upload` works as before: there, `_fileDownload` without `disposition` still answers S3's own presigned URL. See
+  [File transfers](https://standardbeagle.github.io/BifrostQL/guides/file-storage/#file-transfers). (#172)
+- **`upload:presigned` is an optimization of `upload:hosted`** for a single column: the browser sends to and fetches from S3 itself, by signed addresses. It gives up the
+  one API and a store that only your servers reach, and the bucket needs CORS rules. The guide says what else.
+- **Every host now registers ASP.NET Core Data Protection** (`AddDataProtection`), which seals BifrostQL's download
+  addresses. Hosts behind one address must share its keys, and set the same `SetApplicationName`, for those to work on each other.
+- **A file's `accessUrl` lasts seven days at most,** which is the longest S3 accepts, also when `maxurlexpiry` is higher.
+- **A folder listing of the local provider leaves symbolic links out,** to files and to folders, so a link cannot lead it out of
+  the bucket or round in a circle, and one that leads nowhere does not fail it.
+- **A custom storage provider** takes file transfers by implementing `IPresignedTransferProvider` or `IHostedTransferProvider`.
 
 ## 0.4.60 — 2026-12-26 (column rules, writes on dead connections, fewer packages)
 

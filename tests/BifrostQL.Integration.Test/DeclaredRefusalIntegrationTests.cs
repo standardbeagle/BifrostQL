@@ -123,10 +123,10 @@ public sealed class DeclaredRefusalIntegrationTests
         return error;
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await PostgresGraphQlHost.StartAsync("declared refusals", PgDdl, new[]
         {
             ":root { db-refusal: 23514 prefix booking_refused: | P0001 prefix Locked: -> week_locked }",
@@ -140,10 +140,10 @@ public sealed class DeclaredRefusalIntegrationTests
         (await host.CountAsync("SELECT count(*) FROM bookings")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer()
     {
-        Skip.IfNot(SqlServerGraphQlHost.IsConfigured, SqlServerGraphQlHost.SkipReason);
+        Assert.SkipUnless(SqlServerGraphQlHost.IsConfigured, SqlServerGraphQlHost.SkipReason);
         await using var host = await SqlServerGraphQlHost.StartAsync("declared refusals", SqlBatches, new[]
         {
             ":root { db-refusal: 51000 prefix booking_refused: | 50000 prefix Locked: -> week_locked }",
@@ -156,10 +156,10 @@ public sealed class DeclaredRefusalIntegrationTests
         await AssertConstraintRules(Post);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task MySql_AUniqueConstraint()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
         await using var db = await TestDatabases.CreateAsync(TestEngine.MySql, "declared refusals");
         await db.ExecuteAsync(
             """

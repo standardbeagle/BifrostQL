@@ -8,6 +8,10 @@ the call-site update it requires.
 
 ## Unreleased
 
+### Added
+
+- `uploadFile(client, table, column, file, { recordId, onProgress, signal })` sends the file of a column that declares `upload` and resolves with its upload token; `fileContentFromToken(token)` is the file column's value for `insertWithFiles`. A refusal of the bytes rejects with `BifrostUploadError` (`status`). `useBifrostClient()` now also carries the provider's `endpoint`, and its `mutate` takes a `signal`. Needs a BifrostQL server from this release.
+
 ### Fixed
 
 - `useBifrostInfinite` keys its cache on the first page's variables too: a new filter read through `buildVariables` refetches instead of keeping the previous filter's pages.

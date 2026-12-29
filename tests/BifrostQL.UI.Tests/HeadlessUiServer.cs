@@ -36,7 +36,7 @@ public sealed class HeadlessUiServer : IAsyncLifetime
     // that exit is retried on a fresh port; any other early exit fails the run.
     private const int MaxStartAttempts = 5;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         var uiDll = ResolveUiAssembly();
         WebRoot = Path.Combine(Path.GetDirectoryName(uiDll)!, "wwwroot");
@@ -87,11 +87,11 @@ public sealed class HeadlessUiServer : IAsyncLifetime
         => _process is { HasExited: true }
            && Snapshot().Contains($"Port {Port} is already in use", StringComparison.Ordinal);
 
-    public Task DisposeAsync()
+    public ValueTask DisposeAsync()
     {
         Client?.Dispose();
         StopProcess();
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
     private void StopProcess()

@@ -62,6 +62,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="BifrostQL.Server.Test" />
+    <InternalsVisibleTo Include="BifrostQL.Integration.Test" />
 		<InternalsVisibleTo Include="BifrostQL.Benchmarks" />
     <!-- The MCP adapter is a first-party protocol front door: it must catch the
          shared auth factory's UnmappedOidcIssuerException to fail closed and

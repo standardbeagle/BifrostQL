@@ -18,7 +18,7 @@ public class SqliteSchemaLoadingTests : IAsyncLifetime
     private SqliteConnection? _keepAliveConnection;
     private IDbModel? _loadedModel;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         // Per-test-instance unique DB name avoids "table already exists" when
         // xunit instantiates the fixture for each test against the shared cache.
@@ -36,7 +36,7 @@ public class SqliteSchemaLoadingTests : IAsyncLifetime
         _loadedModel = await loader.LoadAsync();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_keepAliveConnection != null)
         {

@@ -29,7 +29,7 @@ public abstract class TangledGraphOrRelationshipTests
     {
         get
         {
-            Skip.If(_fixture.Host is null, _fixture.SkipReason);
+            Assert.SkipWhen(_fixture.Host is null, _fixture.SkipReason ?? "");
             return _fixture.Host!;
         }
     }
@@ -46,7 +46,7 @@ public abstract class TangledGraphOrRelationshipTests
     private User? UserVisibleTo(int id, string tenant) => S.Users.FirstOrDefault(u => u.Id == id && u.Tenant == tenant);
     private Post? PostVisibleTo(int? id, string tenant) => id is null ? null : S.Posts.FirstOrDefault(p => p.Id == id && Visible(p, tenant));
 
-    [SkippableFact]
+    [Fact]
     public async Task Or_of_an_own_column_and_a_to_one_link_returns_the_union()
     {
         const string title = "école reply three";
@@ -60,7 +60,7 @@ public abstract class TangledGraphOrRelationshipTests
         ids.Should().Equal(byTitle.Union(byAuthor).OrderBy(i => i), $"[{Engine}] the OR is a union, not the AND the join form gave");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_parent_of_another_tenant_never_satisfies_the_or_branch()
     {
         // Zeta's post 31 replies to acme post 2. Zeta cannot see post 2, so "a reply to post 2"
@@ -82,7 +82,7 @@ public abstract class TangledGraphOrRelationshipTests
             "fixture: a zeta row whose parent is acme's");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_soft_deleted_parent_never_satisfies_the_or_branch()
     {
         var deleted = S.Posts.Single(p => p.DeletedAt is not null && p.Tenant == Acme && p.Id == 6);
@@ -95,7 +95,7 @@ public abstract class TangledGraphOrRelationshipTests
         ids.Should().BeEmpty($"[{Engine}] the parent sub-query carries the parent's soft-delete scope");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task And_of_an_or_with_a_link_and_a_second_link_matches_the_seed()
     {
         // and: [ { or: [own, users] }, posts ] — the OR's link is a predicate, the AND's a join.
@@ -112,7 +112,7 @@ public abstract class TangledGraphOrRelationshipTests
         ids.Should().Equal(expected, $"[{Engine}] nested AND/OR over two links");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Or_of_an_and_holding_a_link_matches_the_seed()
     {
         // or: [ { and: [own, users] }, own2 ] — the link sits two levels under the OR.
@@ -127,7 +127,7 @@ public abstract class TangledGraphOrRelationshipTests
         ids.Should().Equal(expected, $"[{Engine}] a link inside an AND inside an OR");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Or_over_a_two_hop_link_matches_the_seed()
     {
         // team_members → teams → orgs, ORed with an own column.
@@ -147,7 +147,7 @@ public abstract class TangledGraphOrRelationshipTests
         TangledAssert.Ids(data.GetProperty("team_members")).Should().Equal(expected, $"[{Engine}] OR over a two-hop link");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Or_over_a_composite_key_link_is_refused_with_a_clear_error()
     {
         var reply = await Host.GqlAsync(
@@ -157,7 +157,7 @@ public abstract class TangledGraphOrRelationshipTests
         errors[0].GetProperty("message").GetString().Should().Contain("composite", $"[{Engine}] the refusal names the cause");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Or_over_a_to_many_link_is_refused_by_the_filter_schema()
     {
         // users → posts is one-to-many: the filter input has no field for it, so the request

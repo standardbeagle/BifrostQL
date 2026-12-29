@@ -197,6 +197,7 @@ namespace BifrostQL.Core.Model
             ValidateEavConfigs(model, errors);
             ValidateCdcOutbox(model, errors);
             ValidateOperationIdStore(model, errors);
+            ValidateFileUploadStore(model, errors);
             ValidateCdcSubscription(model, errors);
             ValidateHistoryTargets(model, errors);
             ValidateDeferredStores(model, errors);
@@ -1478,6 +1479,63 @@ namespace BifrostQL.Core.Model
                     $"  :root [{MetadataKeys.OperationId.Store}]: store table '{storeName}' needs a primary key or " +
                     $"unique index over exactly ({string.Join(", ", OwnerKeyColumns)}); without it two concurrent " +
                     "writes under one id both commit.");
+        }
+
+        /// <summary>
+        /// Fail-fast validation for uploads by token. Once a column's <c>file</c> value sets
+        /// <c>upload</c>, the store naming <see cref="MetadataKeys.FileStorage.UploadStore"/>
+        /// must exist, be hidden, carry every contract column and have the token hash as its whole
+        /// primary key: the key is what makes one token one row, so a claim changes one row or none.
+        /// A store named with no such column is checked too, so a typo is not found on the day the
+        /// first column opts in.
+        /// </summary>
+        private static void ValidateFileUploadStore(IDbModel model, List<string> errors)
+        {
+            var byToken = 0;
+            var storage = new FileStorageService();
+            foreach (var (table, column) in model.Tables.SelectMany(t => t.Columns.Select(c => (t, c))))
+            {
+                try
+                {
+                    if (!Storage.Transfers.FileTransfers.TakesTokens(column))
+                        continue;
+                    byToken++;
+                    if (Storage.Transfers.FileTransfers.ModeOf(column) == FileUploadMode.Presigned
+                        && storage.GetBucketConfig(table, column, model) is { ProviderType: var provider }
+                        && string.Equals(provider, "local", StringComparison.OrdinalIgnoreCase))
+                        errors.Add(Problem(table, MetadataKeys.FileStorage.File,
+                            $"{column.ColumnName}: {column.GetMetadataValue(MetadataKeys.FileStorage.File)}",
+                            $"the local provider has no signed addresses; set 'upload:{MetadataKeys.FileStorage.UploadHosted}'"));
+                }
+                catch (InvalidOperationException) { } // Reported by the storage validation.
+            }
+
+            const string key = MetadataKeys.FileStorage.UploadStore;
+            var storeName = model.GetMetadataValue(key);
+            if (string.IsNullOrWhiteSpace(storeName))
+            {
+                if (byToken > 0)
+                    errors.Add($"  :root [{key}]: {byToken} column(s) set 'upload' but no upload store is configured.");
+                return;
+            }
+
+            var store = Storage.Transfers.UploadStoreConfig.FindStore(model);
+            if (store is null)
+            {
+                errors.Add($"  :root [{key}]: '{storeName}' does not name an existing table.");
+                return;
+            }
+            if (!model.HiddenTables.Contains(store))
+                errors.Add($"  :root [{key}]: store table '{storeName}' must be " +
+                    $"'{MetadataKeys.Ui.Visibility}: {MetadataKeys.Ui.Hidden}'; it names every tenant's pending files.");
+            var missing = MetadataKeys.FileStorage.UploadColumns.Where(c => !DbColumnExists(store, c)).ToArray();
+            if (missing.Length > 0)
+                errors.Add($"  :root [{key}]: store table '{storeName}' is missing required column(s): " +
+                    $"{string.Join(", ", missing)}. The store contract is: {string.Join(", ", MetadataKeys.FileStorage.UploadColumns)}.");
+            else if (store.KeyColumns.Select(c => c.DbName).ToArray() is not [var only]
+                     || !string.Equals(only, MetadataKeys.FileStorage.UploadColumn.TokenHash, StringComparison.OrdinalIgnoreCase))
+                errors.Add($"  :root [{key}]: store table '{storeName}' needs " +
+                    $"'{MetadataKeys.FileStorage.UploadColumn.TokenHash}' as its primary key.");
         }
 
         private static readonly string[] OwnerKeyColumns =

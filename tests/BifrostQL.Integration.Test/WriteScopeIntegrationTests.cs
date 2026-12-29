@@ -114,10 +114,10 @@ public sealed class WriteScopeIntegrationTests
         return await Host.StartPostgresAsync(PgDdl, Metadata("public"));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_InScopeWrites_Succeed_ByEachTerm()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = (await PgAsync())!;
 
         await host.OkAsync("mutation { time_entries(update: { id: 1, note: \"own\" }) }", Ann);
@@ -130,10 +130,10 @@ public sealed class WriteScopeIntegrationTests
             .Should().Be("own,managed-person,cat-member-project,new-for-bob");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_OutOfScopeWrites_AreAccessDenied_AndWriteNothing()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = (await PgAsync())!;
 
         await host.DeniedAsync("mutation { time_entries(update: { id: 4, note: \"x\" }) }", Ann);
@@ -148,10 +148,10 @@ public sealed class WriteScopeIntegrationTests
         body.RootElement.TryGetProperty("errors", out _).Should().BeFalse(body.RootElement.GetRawText());
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_AnOutOfScopeAction_RollsBackTheWholeBatch()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = (await PgAsync())!;
 
         await host.DeniedAsync(
@@ -160,10 +160,10 @@ public sealed class WriteScopeIntegrationTests
         (await host.ScalarAsync("SELECT note FROM time_entries WHERE id = 1")).Should().Be("ann-own", "the in-scope action rolled back");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_AnUpdate_MayNotMoveARowOutOfScope()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = (await PgAsync())!;
 
         await host.DeniedAsync("mutation { time_entries(update: { id: 1, person_id: 3 }) }", Ann);
@@ -174,10 +174,10 @@ public sealed class WriteScopeIntegrationTests
         (await host.ScalarAsync("SELECT person_id FROM time_entries WHERE id = 1")).Should().Be(2);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_AMembershipRowWrittenEarlierInTheSameBatch_Counts()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = (await PgAsync())!;
 
         // Control first: cat's row on project 31 alone is outside ann's scope.
@@ -192,10 +192,10 @@ public sealed class WriteScopeIntegrationTests
         (await host.ScalarAsync("SELECT count(*) FROM project_people WHERE project_id = 30")).Should().Be(2L);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_AMembershipRowWrittenEarlierInTheSameSave_Counts()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = (await PgAsync())!;
 
         await host.OkAsync(
@@ -211,10 +211,10 @@ public sealed class WriteScopeIntegrationTests
         (await host.ScalarAsync("SELECT count(*) FROM project_people WHERE project_id = 41")).Should().Be(0L, "the save rolled back");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_AnExemptGrant_Bypasses()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = (await PgAsync())!;
 
         await host.OkAsync("mutation { time_entries(update: { id: 4, note: \"by-eve\" }) }", Eve);
@@ -224,20 +224,20 @@ public sealed class WriteScopeIntegrationTests
         await host.DeniedAsync("mutation { time_entries(update: { id: 4, note: \"by-dan\" }) }", Dan);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_AMissingKey_FailsClosed()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = (await PgAsync())!;
 
         await host.DeniedAsync("mutation { memos(insert: { person_id: 1, body: \"x\" }) }", Ann, MissingKey);
         (await host.ScalarAsync("SELECT count(*) FROM memos")).Should().Be(0L);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_AnEmptyArrayKey_MatchesNothing()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = (await PgAsync())!;
 
         await host.DeniedAsync("mutation { reviews(insert: { person_id: 2, body: \"by-dan\" }) }", Dan);
@@ -246,10 +246,10 @@ public sealed class WriteScopeIntegrationTests
         (await host.ScalarAsync("SELECT string_agg(body, ',') FROM reviews")).Should().Be("by-ann");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_OnAStateMachineAndTokenTable_OutOfScopeIsAccessDenied_AndAStaleTokenStillConflicts()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = (await PgAsync())!;
 
         // Cat's week: a legal transition on a row out of write scope.
@@ -272,10 +272,10 @@ public sealed class WriteScopeIntegrationTests
         (await host.ScalarAsync("SELECT status FROM weeks WHERE id = 2")).Should().Be("submitted");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_ARowAnotherTenantOwns_ReadsLikeNoRow_NotLikeARefusal()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = (await PgAsync())!;
 
         // Same tenant, out of write scope: refused.
@@ -290,10 +290,10 @@ public sealed class WriteScopeIntegrationTests
         (await host.ScalarAsync("SELECT string_agg(body, ',' ORDER BY id) FROM chores")).Should().Be("same-tenant,other-tenant");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_AnInsertPutInScopeByADefaultKeyAndAnAfterInsertTrigger_Succeeds_OnEveryInsertPath()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = (await PgAsync())!;
         // The key column is not an identity column (its default is an expression), so only the
         // RETURNING key names the new row.
@@ -303,18 +303,18 @@ public sealed class WriteScopeIntegrationTests
         await AssertProjectInsertsAreJudgedAsWritten(host);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_Can_AgreesWithTheWrite_InScope_OutOfScope_Exempt_Nested_AndFailsClosed()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = (await PgAsync())!;
         await AssertCanAgreesWithTheWrite(host, annManages: 2);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_CanCreate_AgreesWithTheInsert_BeforeTheRowExists()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = (await PgAsync())!;
         await AssertCanCreateAgreesWithTheInsert(host);
 
@@ -327,10 +327,10 @@ public sealed class WriteScopeIntegrationTests
         await host.DeniedAsync("mutation { chores(insert: { id: 11, person_id: 3, body: \"x\" }) }", Ann);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_TheMutationIntentExecutor_IsScopedToo()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = (await PgAsync())!;
         await AssertIntentWritesAreScoped(host);
     }
@@ -382,10 +382,10 @@ public sealed class WriteScopeIntegrationTests
 
     private static Task<Host> SqlAsync() => Host.StartSqlServerAsync(SqlDdl, Metadata("dbo"));
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_InScope_Succeeds_OutOfScope_IsDenied_AndTheBatchRollsBack()
     {
-        Skip.If(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        Assert.SkipWhen(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
         await using var host = await SqlAsync();
 
         await host.OkAsync("mutation { time_entries(update: { id: 2, note: \"managed-person\" }) }", Ann);
@@ -402,10 +402,10 @@ public sealed class WriteScopeIntegrationTests
             .Should().Be("ann-own,managed-person,managed-project,cat-member-project,new");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_AnUpdate_MayNotMoveARowOutOfScope()
     {
-        Skip.If(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        Assert.SkipWhen(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
         await using var host = await SqlAsync();
 
         await host.DeniedAsync("mutation { time_entries(update: { id: 1, person_id: 3 }) }", Ann);
@@ -414,10 +414,10 @@ public sealed class WriteScopeIntegrationTests
         (await host.ScalarAsync("SELECT person_id FROM dbo.time_entries WHERE id = 1")).Should().Be(2);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_AMembershipRowWrittenEarlierInTheSameBatch_Counts()
     {
-        Skip.If(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        Assert.SkipWhen(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
         await using var host = await SqlAsync();
 
         await host.DeniedAsync(
@@ -434,10 +434,10 @@ public sealed class WriteScopeIntegrationTests
         (await host.ScalarAsync("SELECT body FROM dbo.task_notes WHERE project_id = 40")).Should().Be("kickoff");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_ExemptGrant_Bypasses_AndAMissingKeyFailsClosed()
     {
-        Skip.If(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        Assert.SkipWhen(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
         await using var host = await SqlAsync();
 
         await host.OkAsync("mutation { time_entries(update: { id: 4, note: \"by-eve\" }) }", Eve);
@@ -448,34 +448,34 @@ public sealed class WriteScopeIntegrationTests
         (await host.ScalarAsync("SELECT COUNT(*) FROM dbo.memos")).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_AnInsertPutInScopeByAnIdentityKeyAndAnAfterInsertTrigger_Succeeds_OnEveryInsertPath()
     {
-        Skip.If(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        Assert.SkipWhen(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
         await using var host = await SqlAsync();
         await AssertProjectInsertsAreJudgedAsWritten(host);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_Can_AgreesWithTheWrite_InScope_OutOfScope_Exempt_Nested_AndFailsClosed()
     {
-        Skip.If(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        Assert.SkipWhen(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
         await using var host = await SqlAsync();
         await AssertCanAgreesWithTheWrite(host, annManages: 1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_CanCreate_AgreesWithTheInsert_BeforeTheRowExists()
     {
-        Skip.If(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        Assert.SkipWhen(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
         await using var host = await SqlAsync();
         await AssertCanCreateAgreesWithTheInsert(host);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_TheMutationIntentExecutor_IsScopedToo()
     {
-        Skip.If(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        Assert.SkipWhen(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
         await using var host = await SqlAsync();
         await AssertIntentWritesAreScoped(host);
     }

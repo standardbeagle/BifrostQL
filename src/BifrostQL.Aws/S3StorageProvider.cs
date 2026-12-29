@@ -5,7 +5,7 @@ using BifrostQL.Core.Storage;
 
 namespace BifrostQL.Aws;
 
-public sealed class S3StorageProvider : IStorageProvider, IStorageFolderProvider
+public sealed class S3StorageProvider : IHostedTransferProvider, IPresignedTransferProvider
 {
     private readonly Func<StorageBucketConfig, IAmazonS3> _clientFactory;
 
@@ -177,10 +177,125 @@ public sealed class S3StorageProvider : IStorageProvider, IStorageFolderProvider
             Key = key,
             Verb = forUpload ? HttpVerb.PUT : HttpVerb.GET,
             Expires = DateTime.UtcNow.AddMinutes(expirationMinutes),
+            Protocol = ProtocolOf(bucketConfig),
         };
 
         return Task.FromResult(client.GetPreSignedURL(request));
     }
+
+    public async Task<StoredObject?> StatAsync(
+        StorageBucketConfig bucketConfig, string fileKey, CancellationToken cancellationToken = default)
+    {
+        using var client = _clientFactory(bucketConfig);
+        try
+        {
+            var head = await client.GetObjectMetadataAsync(
+                bucketConfig.BucketName, NormalizeKey(bucketConfig.GetFullPath(fileKey)), cancellationToken);
+            return new StoredObject(head.ContentLength, head.ETag?.Trim('"'));
+        }
+        catch (AmazonS3Exception ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// A server-side copy: S3 refuses it when the source's entity tag is no longer the measured one,
+    /// so the copy is the object whose size was checked, whatever a still valid upload URL sends
+    /// meanwhile. The metadata is replaced, so no header the uploader set follows it. A store that
+    /// reports no entity tag is refused: nothing would hold the copy to the measured object.
+    /// </summary>
+    public async Task<StoredObject> CopyAsync(
+        StorageBucketConfig bucketConfig, string sourceKey, StoredObject source, string destinationKey,
+        string contentType, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrEmpty(source.ETag))
+            throw new InvalidOperationException("The store reported no entity tag for the upload, so a copy cannot be held to it.");
+        using var client = _clientFactory(bucketConfig);
+        var response = await client.CopyObjectAsync(new CopyObjectRequest
+        {
+            SourceBucket = bucketConfig.BucketName,
+            SourceKey = NormalizeKey(bucketConfig.GetFullPath(sourceKey)),
+            DestinationBucket = bucketConfig.BucketName,
+            DestinationKey = NormalizeKey(bucketConfig.GetFullPath(destinationKey)),
+            ETagToMatch = $"\"{source.ETag}\"",
+            MetadataDirective = S3MetadataDirective.REPLACE,
+            ContentType = contentType,
+        }, cancellationToken);
+        return new StoredObject(source.Size, response.ETag?.Trim('"') ?? source.ETag);
+    }
+
+    /// <summary>
+    /// The signature covers <c>If-None-Match: *</c>, which has S3, R2 and MinIO refuse (412) to replace
+    /// an object already there. Once the staged object is gone the address works again until it
+    /// expires; what it stores then is a file no row can name.
+    /// </summary>
+    public Task<PresignedUpload> CreateUploadUrlAsync(
+        StorageBucketConfig bucketConfig, string fileKey, string contentType, long size, DateTimeOffset expiresAt,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(new PresignedUpload(
+            SignPut(bucketConfig, fileKey, contentType, size, expiresAt),
+            new Dictionary<string, string> { ["Content-Type"] = contentType, ["If-None-Match"] = "*" }));
+
+    /// <summary>
+    /// Streams the body into one signed <c>PUT</c> (<see cref="S3StreamedPut"/>). The address is made for
+    /// that request and never leaves the host. The staged object is stored without a type: only the
+    /// copy of it a row names has one.
+    /// </summary>
+    public Task<ReceiveOutcome> ReceiveAsync(
+        StorageBucketConfig bucketConfig, string fileKey, Stream content, long size, CancellationToken cancellationToken = default)
+    {
+        // Judged when the request arrives, so the expiry only has to outlast a difference between clocks.
+        var address = SignPut(bucketConfig, fileKey, contentType: null, size, DateTimeOffset.UtcNow.AddMinutes(15));
+        return S3StreamedPut.SendAsync(address, content, size, cancellationToken);
+    }
+
+    private string SignPut(StorageBucketConfig bucketConfig, string fileKey, string? contentType, long size, DateTimeOffset expiresAt)
+    {
+        using var client = _clientFactory(bucketConfig);
+        var request = new GetPreSignedUrlRequest
+        {
+            BucketName = bucketConfig.BucketName,
+            Key = NormalizeKey(bucketConfig.GetFullPath(fileKey)),
+            Verb = HttpVerb.PUT,
+            Expires = expiresAt.UtcDateTime,
+            Protocol = ProtocolOf(bucketConfig),
+            ContentType = contentType,
+        };
+        request.Headers.ContentLength = size;
+        request.Headers["If-None-Match"] = "*";
+        return client.GetPreSignedURL(request);
+    }
+
+    /// <summary>Nothing to remove: S3 keeps nothing of a <c>PUT</c> that did not complete.</summary>
+    public Task DiscardPartialAsync(
+        StorageBucketConfig bucketConfig, string fileKey, CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
+
+    public Task<string> CreateDownloadUrlAsync(
+        StorageBucketConfig bucketConfig, string fileKey, string? contentDisposition, string? contentType, DateTimeOffset expiresAt,
+        CancellationToken cancellationToken = default)
+    {
+        using var client = _clientFactory(bucketConfig);
+        return Task.FromResult(client.GetPreSignedURL(new GetPreSignedUrlRequest
+        {
+            BucketName = bucketConfig.BucketName,
+            Key = NormalizeKey(bucketConfig.GetFullPath(fileKey)),
+            Verb = HttpVerb.GET,
+            Expires = expiresAt.UtcDateTime,
+            Protocol = ProtocolOf(bucketConfig),
+            ResponseHeaderOverrides = new ResponseHeaderOverrides
+            {
+                ContentDisposition = contentDisposition,
+                ContentType = contentType,
+            },
+        }));
+    }
+
+    // The SDK signs an https address unless told otherwise, which a store served over plain http
+    // (a local MinIO) does not answer.
+    private static Protocol ProtocolOf(StorageBucketConfig config)
+        => config.EndpointUrl?.StartsWith("http://", StringComparison.OrdinalIgnoreCase) == true ? Protocol.HTTP : Protocol.HTTPS;
 
     public async Task<IReadOnlyList<FileFolderEntry>> ListFolderAsync(
         StorageBucketConfig bucketConfig,
@@ -203,7 +318,7 @@ public sealed class S3StorageProvider : IStorageProvider, IStorageFolderProvider
                 ContinuationToken = continuationToken,
             }, cancellationToken);
 
-            foreach (var commonPrefix in response.CommonPrefixes)
+            foreach (var commonPrefix in response.CommonPrefixes ?? [])
             {
                 entries.Add(new FileFolderEntry
                 {
@@ -214,7 +329,7 @@ public sealed class S3StorageProvider : IStorageProvider, IStorageFolderProvider
                 });
             }
 
-            foreach (var s3Object in response.S3Objects)
+            foreach (var s3Object in response.S3Objects ?? [])
             {
                 if (string.Equals(s3Object.Key, prefix, StringComparison.Ordinal))
                     continue;

@@ -74,11 +74,11 @@ namespace BifrostQL.Server.Test.S3
                 UploadedAt = new DateTime(2026, 07, 16, 8, 30, 00, DateTimeKind.Utc),
             }.ToJson().Replace("'", "''");
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
             => _harness = await S3ListingRealDbHarness.StartAsync(
                 nameof(S3ErrorMappingParityTests), MetadataRules, SeedSql());
 
-        public async Task DisposeAsync() => await _harness.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _harness.DisposeAsync();
 
         // ---- condition A: a caller with NO tenant claim on a tenant-filtered bucket ---------
 

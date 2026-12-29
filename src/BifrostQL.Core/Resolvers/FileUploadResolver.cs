@@ -1,6 +1,9 @@
+using System.Globalization;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules.Approval;
 using BifrostQL.Core.Storage;
+using BifrostQL.Core.Modules.OperationId;
+using BifrostQL.Core.Storage.Transfers;
 using GraphQL;
 
 namespace BifrostQL.Core.Resolvers
@@ -29,6 +32,7 @@ namespace BifrostQL.Core.Resolvers
             var columnName = context.GetArgument<string>("column");
             var recordId = context.GetArgument<string>("recordId");
             var fileContent = context.GetArgument<byte[]>("file");
+            var uploadToken = context.GetArgument<string?>("uploadToken");
             var fileName = context.GetArgument<string>("filename");
             var contentType = context.GetArgument<string>("contentType");
             // The optimistic-concurrency token the row was read at, for a table that
@@ -41,15 +45,19 @@ namespace BifrostQL.Core.Resolvers
                 throw new BifrostExecutionError("Column name is required");
             if (string.IsNullOrWhiteSpace(recordId))
                 throw new BifrostExecutionError("Record ID is required");
-            if (fileContent == null || fileContent.Length == 0)
+            if (uploadToken is not null && fileContent is not null)
+                throw new BifrostExecutionError("Send the file or its uploadToken, not both.");
+            if (uploadToken is not null && (fileName is not null || contentType is not null))
+                throw new BifrostExecutionError(FileInsert.NamedAtTarget);
+            if (uploadToken is null && (fileContent == null || fileContent.Length == 0))
                 throw new BifrostExecutionError("File content is required");
 
             // Resolve table and column. Client-name rule (M11-w): schema-qualified
             // resolves exactly, a bare name resolves only when unique across
             // schemas; ambiguity and unknown are the same sanitized miss. Positive
             // resolve: the throwing lookup's message embeds the caller-supplied
-            // table name, which must never reach the wire (finding M31); the same
-            // rule drops the name from the column-miss message.
+            // table name, which must never reach the wire (finding M31). A column miss
+            // below does name the column: the caller sent it, and it is of a table the caller sees.
             if (!model.TryGetTableFromClientName(tableName, out var table))
                 throw BifrostErrorSink.LookupMiss(
                     "The requested table was not found.",
@@ -68,6 +76,9 @@ namespace BifrostQL.Core.Resolvers
             // never the same scalar broadcast across every key column).
             var keyData = FileRecordKey.BuildKeyData(table, model.TypeMapper, recordId);
 
+            if (uploadToken is not null)
+                return await UseUploadAsync(context, bifrost, table, column, keyData, uploadToken, concurrencyToken);
+
             // Confirm the row is visible to this caller BEFORE spending the upload,
             // through the same read chain a normal read applies. This is a cheap
             // pre-check, not the write gate: the pipeline below is the gate.
@@ -83,7 +94,7 @@ namespace BifrostQL.Core.Resolvers
             // veto cannot have overwritten the row's existing content in place
             // (protocol-adapter-security invariant 8a).
             var fileMetadata = await _storageService.UploadFileAsync(
-                table, column, model, recordId, fileContent, fileName, contentType,
+                table, column, model, recordId, fileContent!, fileName, contentType,
                 cancellationToken: context.CancellationToken);
 
             int affectedRows;
@@ -126,17 +137,118 @@ namespace BifrostQL.Core.Resolvers
             // committed the new reference). See docs: orphaned objects from superseded
             // uploads are reclaimed by storage GC, not by this request path.
 
-            // Return file metadata
-            return new FileUploadResult
-            {
-                Success = true,
-                FileKey = fileMetadata.FileKey,
-                OriginalName = fileMetadata.OriginalName,
-                ContentType = fileMetadata.ContentType,
-                Size = fileMetadata.Size,
-                UploadedAt = fileMetadata.UploadedAt
-            };
+            return Result(fileMetadata);
         }
+
+        /// <summary>
+        /// Points the row at a file the store already has: the token is checked for this caller and
+        /// column, the file measured and copied to a key of its own, and the token used in the
+        /// transaction that writes the row. With an operation id (the request's
+        /// <see cref="OperationIdConfig.Header"/>) the result is recorded in that transaction, and a
+        /// retry answers it.
+        /// </summary>
+        private async Task<FileUploadResult> UseUploadAsync(
+            IBifrostFieldContext context, BifrostContextAdapter bifrost, IDbTable table, ColumnDto column,
+            Dictionary<string, object?> keyData, string uploadToken, string? concurrencyToken)
+        {
+            var (model, connFactory) = (bifrost.Model, bifrost.ConnFactory);
+            var field = OperationIdExecution.FieldOf(context);
+            var operationId = OperationIdExecution.Resolve(context, table);
+
+            // Before anything is read or copied: the policy's own answer. The write asks it again.
+            Authorize();
+            if (await ReplayAsync() is { } answered)
+                return answered;
+            var (rowVisible, _) = await FilePointerAccess.ReadPointerAsync(bifrost, table, column, keyData, context.CancellationToken);
+            // Here and below: a request with the same id that overlapped this one may have committed
+            // since, and the row be gone from the caller's sight after that.
+            if (!rowVisible)
+                return await ReplayAsync()
+                    ?? throw new BifrostExecutionError("Record not found or not accessible on the requested table.");
+            try
+            {
+                var upload = await TokenUploads.For(_storageService, context.RequestServices).ResolveAsync(
+                    model, connFactory, context.UserContext, table, column, uploadToken, context.CancellationToken);
+                return Read(await upload.WriteAsync(
+                    content => operationId is null ? WriteAsync(content, null) : RecordAsync(scope => WriteAsync(content, scope)),
+                    context.CancellationToken));
+
+                async Task<object?> WriteAsync(IStoredContent content, OperationWriteScope? scope)
+                {
+                    await FilePointerAccess.WritePointerAsync(
+                        context, bifrost, table, column, keyData, upload.Pointer, concurrencyToken, content, scope);
+                    return Written(upload.Pointer);
+                }
+            }
+            // That request used the upload first, and may have removed its file while this one measured
+            // or copied it.
+            catch (BifrostExecutionError ex) when (ex.ErrorCode is FileStorageErrors.UploadTokenInvalidCode
+                or FileStorageErrors.UploadIncompleteCode or FileStorageErrors.StorageFailedCode)
+            {
+                if (await ReplayAsync() is { } replayed)
+                    return replayed;
+                throw;
+            }
+
+            void Authorize() => OperationIdExecution.AuthorizeReplay(
+                table, model.TypeMapper, MutationAction.Update,
+                new Dictionary<string, object?>(keyData, StringComparer.OrdinalIgnoreCase) { [column.ColumnName] = "" }, null, context.UserContext);
+
+            // The recorded answer of this operation id, or null when it has none.
+            async Task<FileUploadResult?> ReplayAsync()
+                => operationId is not null && await OperationIdExecution.IsRecordedAsync(
+                    model, connFactory, context.UserContext, operationId, field, context.CancellationToken)
+                    ? Read(await RecordAsync(_ => throw RecordGone()))
+                    : null;
+
+            Task<object?> RecordAsync(Func<OperationWriteScope, Task<object?>> write) => OperationIdExecution.ExecuteAsync(
+                model, connFactory, context.UserContext, operationId!, field,
+                OperationFingerprint.Of(table, "_fileUpload", keyData, new Dictionary<string, object?>
+                {
+                    ["column"] = column.DbName,
+                    ["uploadToken"] = UploadToken.HashOf(uploadToken),
+                    ["concurrencyToken"] = concurrencyToken,
+                }),
+                Authorize, write, context.CancellationToken);
+
+            static BifrostExecutionError RecordGone()
+                => new("This operation id's record was removed while it was read. Send the write again.");
+        }
+
+        // What an operation id records of a write, and the answer read back from it: the same for the
+        // write and for its replay.
+        private static Dictionary<string, object?> Written(FileMetadata file) => new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["fileKey"] = file.FileKey,
+            ["originalName"] = file.OriginalName,
+            ["contentType"] = file.ContentType,
+            ["size"] = file.Size,
+            ["uploadedAt"] = file.UploadedAt.ToString("O", CultureInfo.InvariantCulture),
+        };
+
+        private static FileUploadResult Read(object? recorded)
+        {
+            var written = (IDictionary<string, object?>)recorded!;
+            return Result(new FileMetadata
+            {
+                FileKey = (string)written["fileKey"]!,
+                OriginalName = written["originalName"] as string,
+                ContentType = written["contentType"] as string,
+                Size = Convert.ToInt64(written["size"], CultureInfo.InvariantCulture),
+                UploadedAt = DateTime.Parse(
+                    (string)written["uploadedAt"]!, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+            });
+        }
+
+        private static FileUploadResult Result(FileMetadata fileMetadata) => new()
+        {
+            Success = true,
+            FileKey = fileMetadata.FileKey,
+            OriginalName = fileMetadata.OriginalName,
+            ContentType = fileMetadata.ContentType,
+            Size = fileMetadata.Size,
+            UploadedAt = fileMetadata.UploadedAt,
+        };
 
         /// <summary>
         /// Best-effort cleanup of an object that was just uploaded but whose

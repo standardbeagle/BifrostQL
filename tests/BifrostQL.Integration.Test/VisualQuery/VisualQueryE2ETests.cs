@@ -36,7 +36,7 @@ public abstract class VisualQueryE2EBase<TDatabase> : IClassFixture<DatabaseFixt
     private static VisualFilter Leaf(string table, string column, string op, object? value) =>
         new(VisualFilterOp.Leaf, null, new VisualCriterion(table, column, op, value));
 
-    [SkippableFact]
+    [Fact]
     public void Equality_ReturnsMatchingRow()
     {
         var spec = new VisualQuerySpec(
@@ -52,7 +52,7 @@ public abstract class VisualQueryE2EBase<TDatabase> : IClassFixture<DatabaseFixt
         rows[0]["Name"]!.ToString().Should().Be("Laptop");
     }
 
-    [SkippableFact]
+    [Fact]
     public void GreaterThan_WithDescendingSort_OrdersAndFilters()
     {
         // 5 products cost more than 100: Laptop, Phone, Tablet, Headphones, Lawn Mower.
@@ -69,7 +69,7 @@ public abstract class VisualQueryE2EBase<TDatabase> : IClassFixture<DatabaseFixt
         rows[0]["Name"]!.ToString().Should().Be("Laptop"); // most expensive first
     }
 
-    [SkippableFact]
+    [Fact]
     public void InnerJoin_FiltersOnParentTable()
     {
         // Products in the "Electronics" category — 4 of them.
@@ -87,7 +87,7 @@ public abstract class VisualQueryE2EBase<TDatabase> : IClassFixture<DatabaseFixt
             .Should().BeEquivalentTo("Laptop", "Phone", "Tablet", "Headphones");
     }
 
-    [SkippableFact]
+    [Fact]
     public void In_MatchesAnyOfList()
     {
         var spec = new VisualQuerySpec(
@@ -103,7 +103,7 @@ public abstract class VisualQueryE2EBase<TDatabase> : IClassFixture<DatabaseFixt
         rows.Select(r => r["City"]!.ToString()).Should().OnlyContain(c => c == "New York" || c == "Chicago");
     }
 
-    [SkippableFact]
+    [Fact]
     public void Contains_EmitsWorkingLikePattern()
     {
         // Every seeded customer email is at example.com.
@@ -120,7 +120,7 @@ public abstract class VisualQueryE2EBase<TDatabase> : IClassFixture<DatabaseFixt
         rows.Should().OnlyContain(r => r["Email"]!.ToString()!.Contains("@example.com"));
     }
 
-    [SkippableFact]
+    [Fact]
     public void Between_BoundsAreInclusive()
     {
         var spec = new VisualQuerySpec(
@@ -136,7 +136,7 @@ public abstract class VisualQueryE2EBase<TDatabase> : IClassFixture<DatabaseFixt
         rows.Should().OnlyContain(r => Convert.ToDecimal(r["Price"]) >= 40m && Convert.ToDecimal(r["Price"]) <= 50m);
     }
 
-    [SkippableFact]
+    [Fact]
     public void Null_FiltersIsNotNull()
     {
         // Every customer has a City in the seed, so IS NOT NULL returns all.
@@ -152,7 +152,7 @@ public abstract class VisualQueryE2EBase<TDatabase> : IClassFixture<DatabaseFixt
         rows.Should().HaveCount(TestSchema.Counts.Customers);
     }
 
-    [SkippableFact]
+    [Fact]
     public void RowLimit_CapsResults()
     {
         var spec = new VisualQuerySpec(
@@ -167,7 +167,7 @@ public abstract class VisualQueryE2EBase<TDatabase> : IClassFixture<DatabaseFixt
         rows.Should().HaveCount(5);
     }
 
-    [SkippableFact]
+    [Fact]
     public void NestedAndOr_ExecutesGroupedLogic()
     {
         // Electronics products that are either cheap (< 200) OR named 'Laptop':

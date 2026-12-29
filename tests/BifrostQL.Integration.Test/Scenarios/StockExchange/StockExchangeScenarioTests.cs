@@ -4,7 +4,7 @@ using System.Text.Json;
 using BifrostQL.Core.Resolvers;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
-using Xunit.Abstractions;
+using Xunit;
 
 namespace BifrostQL.Integration.Test.Scenarios.StockExchange;
 
@@ -27,7 +27,7 @@ public sealed class StockExchangeScenarioTests(ITestOutputHelper output)
     private const int MigrationRound = 3;
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(ExchangeEngine.SqlServer, 4, 20261204)]
     [InlineData(ExchangeEngine.Postgres, 4, 20261205)]
     [InlineData(ExchangeEngine.MySql, 4, 20261206)]
@@ -36,7 +36,7 @@ public sealed class StockExchangeScenarioTests(ITestOutputHelper output)
     public async Task Traders_trade_through_poisoned_batches_a_migration_and_two_cdc_dispatchers(
         ExchangeEngine engine, int traderCount, int seed)
     {
-        Skip.IfNot(ExchangeDatabase.IsConfigured(engine), ExchangeDatabase.IsConfigured(engine) ? "" : ExchangeDatabase.NotConfiguredReason(engine));
+        Assert.SkipUnless(ExchangeDatabase.IsConfigured(engine), ExchangeDatabase.IsConfigured(engine) ? "" : ExchangeDatabase.NotConfiguredReason(engine));
         var clock = System.Diagnostics.Stopwatch.StartNew();
         await using var db = await ExchangeDatabase.CreateAsync(engine, "stock exchange scenario");
         foreach (var statement in ExchangeSchema.Ddl(engine).Concat(ExchangeOracle.SeedSql(traderCount)))
@@ -112,13 +112,13 @@ public sealed class StockExchangeScenarioTests(ITestOutputHelper output)
     /// <c>schema-reload-channel</c> is PostgreSQL's alone: on the other engines model load refuses
     /// it: a host configured with it starts, but its model never loads and every request is refused.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData(ExchangeEngine.SqlServer)]
     [InlineData(ExchangeEngine.MySql)]
     [InlineData(ExchangeEngine.Sqlite)]
     public async Task The_notify_channel_is_refused_off_postgres(ExchangeEngine engine)
     {
-        Skip.IfNot(ExchangeDatabase.IsConfigured(engine), ExchangeDatabase.IsConfigured(engine) ? "" : ExchangeDatabase.NotConfiguredReason(engine));
+        Assert.SkipUnless(ExchangeDatabase.IsConfigured(engine), ExchangeDatabase.IsConfigured(engine) ? "" : ExchangeDatabase.NotConfiguredReason(engine));
         await using var db = await ExchangeDatabase.CreateAsync(engine, "stock exchange channel refusal");
         foreach (var statement in ExchangeSchema.Ddl(engine))
             await db.ExecuteAsync(statement);

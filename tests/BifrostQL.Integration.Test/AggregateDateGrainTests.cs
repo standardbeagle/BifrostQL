@@ -49,10 +49,10 @@ public sealed class AggregateDateGrainTests
         $"INSERT INTO orders (id, tenant_id, customer_id, product, amount, placed_at, placed_on) VALUES " +
         $"({r.Id}, {r.Tenant}, {r.Customer}, '{r.Product}', {r.Amount}, '{r.At}', '{r.At[..10]}')");
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_buckets_orders_and_counts_distinct()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
         await using var db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "aggregate date grain");
         var factory = new BifrostQL.SqlServer.SqlServerDbConnFactory(db.ConnectionString);
         await Exec(factory, Ddl("DATETIME2", "NVARCHAR(20)", "DECIMAL(10,2)"));
@@ -66,10 +66,10 @@ public sealed class AggregateDateGrainTests
         years.Should().Equal(("2024-01-01T00:00", 1));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_buckets_orders_and_counts_distinct()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         await using var db = await TestDatabases.CreateAsync(TestEngine.Postgres, "aggregate date grain");
         var factory = new BifrostQL.Ngsql.PostgresDbConnFactory(db.ConnectionString);
         await Exec(factory, Ddl("TIMESTAMP", "VARCHAR(20)", "NUMERIC(10,2)"));
@@ -93,10 +93,10 @@ public sealed class AggregateDateGrainTests
         years.Should().Equal(("2024-01-01T00:00", 1));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task MySql_buckets_orders_and_counts_distinct()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
         await using var db = await TestDatabases.CreateAsync(TestEngine.MySql, "aggregate date grain");
         var factory = new BifrostQL.MySql.MySqlDbConnFactory(db.ConnectionString);
         await Exec(factory, Ddl("DATETIME", "VARCHAR(20)", "DECIMAL(10,2)"));

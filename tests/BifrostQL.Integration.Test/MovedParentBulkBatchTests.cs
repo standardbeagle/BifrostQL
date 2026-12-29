@@ -42,7 +42,7 @@ public abstract class MovedParentBulkBatchTestBase : IAsyncLifetime
     private IHost? _host;
     private HttpClient _client = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!TestDatabases.IsConfigured(Engine)) return;
         _db = await TestDatabases.CreateAsync(Engine, "moved_parent");
@@ -102,7 +102,7 @@ public abstract class MovedParentBulkBatchTestBase : IAsyncLifetime
         _client = _host.GetTestClient();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null)
         {
@@ -113,10 +113,10 @@ public abstract class MovedParentBulkBatchTestBase : IAsyncLifetime
         if (_db is not null) await _db.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_row_that_names_a_parent_an_earlier_row_moved_is_refused()
     {
-        Skip.If(_host is null, "database not configured");
+        Assert.SkipWhen(_host is null, "database not configured");
 
         var reply = await PostAsync("""
             mutation { handovers_batch(actions: [
@@ -133,10 +133,10 @@ public abstract class MovedParentBulkBatchTestBase : IAsyncLifetime
         (await CountAsync("SELECT COUNT(*) FROM lockers WHERE tenant_id = 'a'")).Should().Be(3);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_parent_no_later_row_names_may_move()
     {
-        Skip.If(_host is null, "database not configured");
+        Assert.SkipWhen(_host is null, "database not configured");
 
         PostgresGraphQlHost.AssertNoErrors(await PostAsync("""
             mutation { handovers_batch(actions: [
@@ -148,10 +148,10 @@ public abstract class MovedParentBulkBatchTestBase : IAsyncLifetime
         (await CountAsync("SELECT COUNT(*) FROM lockers WHERE tenant_id = 'b'")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Parents_that_stay_are_written_set_based()
     {
-        Skip.If(_host is null, "database not configured");
+        Assert.SkipWhen(_host is null, "database not configured");
 
         PostgresGraphQlHost.AssertNoErrors(await PostAsync("""
             mutation { handovers_batch(actions: [
@@ -164,10 +164,10 @@ public abstract class MovedParentBulkBatchTestBase : IAsyncLifetime
     }
 
     /// <summary>The database, not Bifrost, refuses the value when the parent is looked up by it.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task A_malformed_reference_names_its_action()
     {
-        Skip.If(_host is null, "database not configured");
+        Assert.SkipWhen(_host is null, "database not configured");
 
         var reply = await PostAsync($$"""
             mutation { placements_batch(actions: [

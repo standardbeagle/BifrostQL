@@ -1,5 +1,6 @@
 using System.Text;
 using BifrostQL.Core.QueryModel;
+using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Resolvers.BulkBatch;
 
 namespace BifrostQL.SqlServer;
@@ -67,6 +68,13 @@ internal static class SqlServerBulkBatchSql
     }
 
     /// <summary>
+    /// Whether the target has a unique index that drops a duplicate row instead of refusing it
+    /// (<c>IGNORE_DUP_KEY</c>), as 0 or 1. An INSERT … SELECT does not say which rows it dropped.
+    /// </summary>
+    internal static string BuildDropsDuplicatesSelect(string tableRef)
+        => $"SELECT COUNT(*) FROM (SELECT TOP 1 1 n FROM sys.indexes WHERE object_id = OBJECT_ID(N'{tableRef.Replace("'", "''")}') AND ignore_dup_key = 1) d;";
+
+    /// <summary>
     /// The whole batch application as ONE command: every group's set-based statement, the
     /// conflict check, and the commit run inside an inline SQL transaction
     /// (<see cref="ISqlDialect.BeginTransactionSql"/> … COMMIT) wrapped in TRY/CATCH with
@@ -91,7 +99,8 @@ internal static class SqlServerBulkBatchSql
         var seq = dialect.EscapeIdentifier(SeqColumn);
 
         var sb = new StringBuilder();
-        sb.Append("SET NOCOUNT ON;\r\nDECLARE @bifrost_affected INT = 0;\r\n");
+        // NOCOUNT stays as the connection has it: the setting would outlive this batch.
+        sb.Append("DECLARE @bifrost_affected INT = 0;\r\n");
         if (ownTransaction)
             sb.Append("BEGIN TRY\r\n").Append(dialect.BeginTransactionSql).Append("\r\n");
         foreach (var group in groups)
@@ -108,7 +117,7 @@ internal static class SqlServerBulkBatchSql
             sb.Append(dialect.CommitTransactionSql).Append("\r\nEND TRY\r\nBEGIN CATCH\r\n");
             sb.Append("IF @@TRANCOUNT > 0 ").Append(dialect.RollbackTransactionSql).Append("\r\nTHROW;\r\nEND CATCH;\r\n");
         }
-        sb.Append("SELECT @bifrost_affected;");
+        sb.Append("SELECT @bifrost_affected ").Append(CountedWrite.CountColumn).Append(';');
         return sb.ToString();
     }
 

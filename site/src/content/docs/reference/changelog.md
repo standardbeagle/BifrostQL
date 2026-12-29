@@ -25,7 +25,7 @@ their fixes are in the full changelog.
 
 ## 0.4.62 — 2026-12-29 (webhooks and logins after a database restart, workflows without a request, concurrency tokens)
 
-Tag `v0.4.62` · NuGet pending.
+Tag `v0.4.62` · NuGet `0.4.1293`.
 
 ### Changed
 

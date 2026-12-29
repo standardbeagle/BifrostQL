@@ -79,6 +79,10 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A workflow runs without an HTTP request.** Every step of a workflow that a hosted service or a timer started, the
+  built-in scheduler's included, failed because the executor looked for its GraphQL endpoint in the current request. It now
+  uses the only registered endpoint. A host with several names one in `Workflows:Endpoint`; without it such a run
+  fails and writes nothing. A run within a request is unchanged.
 - **A tree `sync` accepts the current concurrency token.** The sync dropped every unchanged column, the token too, and then
   refused the update for not carrying one. A current token is now applied, a stale one answers `CONFLICT`, a
   missing one is still refused, and an unchanged token alone writes nothing. A SQL Server `rowversion` token is now a

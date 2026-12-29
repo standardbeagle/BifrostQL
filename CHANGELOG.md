@@ -71,6 +71,15 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+### Fixed
+
+- **A custom mutation transformer that reads through the write's connection without declaring it sees the batch's
+  earlier rows again.** Since 0.4.57 on a table with change history, and earlier on others, a rule that counted rows of the written table ("at most five open orders"), and did
+  not answer `true` from `RequiresWriteTransaction`, was asked about every row of a shared statement before any was
+  written, so all of them passed. BifrostQL now notices the first read of `MutationTransformContext.Connection` or
+  `Transaction` and judges and writes that row and the ones after it one by one. Declaring the read is still the cheaper
+  way ([bulk batch performance](https://standardbeagle.github.io/BifrostQL/reference/bulk-batch-performance/)).
+
 ## 0.4.62 — 2026-12-29 (webhooks and logins after a database restart, workflows without a request, concurrency tokens)
 
 Tag `v0.4.62` · NuGet `0.4.1293`.

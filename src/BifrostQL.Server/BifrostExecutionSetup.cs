@@ -181,8 +181,7 @@ namespace BifrostQL.Server
 
             // Always filter transformers/observers by the active profile: the empty default
             // profile drops every opt-in module, while security and data-integrity modules stay.
-            var transformerService = new QueryTransformerService(
-                BifrostProfileRegistry.FilterBy(services.GetRequiredService<IFilterTransformers>(), activeProfile));
+            var transformerService = services.GetRequiredService<IQueryTransformerService>().ForProfile(activeProfile);
             var observers = services.GetService<IQueryObservers>();
             if (observers != null)
                 observers = BifrostProfileRegistry.FilterBy(observers, activeProfile);

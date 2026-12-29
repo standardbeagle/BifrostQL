@@ -15,7 +15,7 @@
     "name": "BifrostQL",
     "sub": "standardbeagle"
   },
-  "posterAt": 5,
+  "posterAt": 20,
   "setup": {
     "upstream": "./upstream.mjs",
     "waitFor": "http://127.0.0.1:5351/",
@@ -29,6 +29,14 @@
   },
   "segments": [
     {
+      "id": "hook",
+      "type": "coldopen",
+      "from": "film",
+      "at": "mark:hook-0.2",
+      "dur": 2.5,
+      "push": 1.05
+    },
+    {
       "id": "film",
       "type": "browser",
       "raw": true,
@@ -41,14 +49,15 @@
       "id": "card-outro",
       "type": "card",
       "dur": 5,
-      "kicker": "BifrostQL \u00b7 open source \u00b7 .NET",
-      "title": "Your database, ready to edit.",
-      "sub": "The BifrostQL desktop app opens any SQL Server, PostgreSQL, MySQL or SQLite database as an editor, with query and form builders.",
+      "kicker": "BifrostQL · open source · .NET",
+      "title": "Your database, ready to work.",
+      "sub": "In a clone of github.com/standardbeagle/bifrostql:",
       "cta": {
-        "cmd": "bifrostui \"Server=\u2026;Database=Larkspur\"",
-        "url": "github.com/standardbeagle/bifrostql",
+        "cmd": "./scripts/build-ui-spa.sh && dotnet run --project src/BifrostQL.UI",
+        "url": "dev.standardbeagle.com/BifrostQL/guides/desktop-app",
         "typed": false
-      }
+      },
+      "footer": "SQL Server · PostgreSQL · MySQL · SQLite"
     }
   ],
   "narration": {
@@ -63,48 +72,164 @@
     "segments": [
       {
         "id": "n1",
-        "text": "This is a SQL Server database, open in the BifrostQL desktop app and ready to edit."
-      },
-      {
-        "id": "n1b",
-        "text": "Two lines of metadata name the columns. Every order shows its customer by name, and money reads with two decimals and thousands separators."
+        "text": "Point BifrostQL's desktop app at the SQL database you already have, and it becomes a workbench. One saved server, one click."
       },
       {
         "id": "n2",
-        "text": "Edit order one in place, and save. SQL Server reads back Shipped."
+        "text": "Connected, with row counts. Nobody wrote a single screen of this."
       },
       {
         "id": "n3",
-        "text": "Another app sets it to Delivered. Refresh reads the rows again, with no reload."
+        "text": "In SQL Server, order one just says customer eight, and a total with four decimals."
       },
       {
         "id": "n4",
-        "text": "Drill from Ashgrove School to its orders, then to order one's lines."
-      },
-      {
-        "id": "n4b",
-        "text": "The breadcrumb names each step, Ashgrove School included, and one click goes back."
+        "text": "The grid follows the foreign key to Ashgrove School. The column type formats the money."
       },
       {
         "id": "n5",
-        "text": "The query builder finds the join from the foreign key. Tick the columns, and run it."
-      },
-      {
-        "id": "n5b",
-        "text": "All sixty orders, each with its customer."
+        "text": "Label rules rename headings. And every screen runs on the GraphQL API that BifrostQL builds from this schema."
       },
       {
         "id": "n6",
-        "text": "The form builder turns the orders table into a form, with the same labels."
-      },
-      {
-        "id": "n6b",
-        "text": "Run it, and order one opens as a form: Ashgrove School's order, now Delivered, its total as money, and its lines below."
+        "text": "Ashgrove's order was packed. Double-click, type Shipped, and save all."
       },
       {
         "id": "n7",
+        "text": "Same query in SQL Server: Shipped."
+      },
+      {
+        "id": "n8",
+        "text": "Click Customer. It sorts by the name you see, not the hidden ID."
+      },
+      {
+        "id": "n9",
+        "text": "Shift-click Total for a second key. The server sorts all sixty orders."
+      },
+      {
+        "id": "n10",
+        "text": "So, what's still open? Search Status for Open: a removable chip, and fourteen orders. Hold that question."
+      },
+      {
+        "id": "n11",
+        "text": "Control G, one, Enter: straight back to order one."
+      },
+      {
+        "id": "n12",
+        "text": "Order one has two lines. Open them alongside, with a breadcrumb back."
+      },
+      {
+        "id": "n13",
+        "text": "Control K searches the whole database. Type Ashgrove, and open the row it found."
+      },
+      {
+        "id": "n13b",
+        "text": "Select it, and its orders open right beneath."
+      },
+      {
+        "id": "n14",
+        "text": "The ER diagram draws every table and foreign key from the schema."
+      },
+      {
+        "id": "n15",
+        "text": "Pick a table, and it focuses on its neighbours."
+      },
+      {
+        "id": "n16",
+        "text": "That same foreign key joins tables. In the query builder, add Sales Order and Customer."
+      },
+      {
+        "id": "n17",
+        "text": "The join is already there, inferred from the foreign key. Nobody typed it."
+      },
+      {
+        "id": "n18",
+        "text": "Tick three columns and run it. The rows come back joined."
+      },
+      {
+        "id": "n18a",
+        "text": "There's Ashgrove School's order: Shipped, five hundred and seventy-five."
+      },
+      {
+        "id": "n18b",
+        "text": "And underneath, the SQL it wrote, join included."
+      },
+      {
+        "id": "n19",
+        "text": "Rather type? The SQL console runs a whole script. This one has a typo on line two."
+      },
+      {
+        "id": "n19b",
+        "text": "A mistake comes back in plain words: statement two, line two, and SQL Server's own message."
+      },
+      {
+        "id": "n20",
+        "text": "Form builder: pick Sales Order, and a form is generated from its columns."
+      },
+      {
+        "id": "n21",
+        "text": "Name it, save it, and run it: order one, with its two lines, ready for data entry."
+      },
+      {
+        "id": "n22",
+        "text": "Back to the question. Visualize the orders: revenue by status, from a live aggregate query."
+      },
+      {
+        "id": "n23",
+        "text": "Save it by name, and a second one by channel."
+      },
+      {
+        "id": "n24",
+        "text": "Back to those fourteen open orders: which channel holds the most open value? Pivot channel down, status across, totals summed on the server."
+      },
+      {
+        "id": "n24b",
+        "text": "Trade: 4,124.69 in orders still open."
+      },
+      {
+        "id": "n25",
+        "text": "A report on the same orders gives each status a heading and a subtotal: fourteen open."
+      },
+      {
+        "id": "n27",
+        "text": "Pin both charts to a dashboard, and point a count tile at Sales Order: sixty orders. Every tile re-runs its query live."
+      },
+      {
+        "id": "n27b",
+        "text": "Click the Open bar, and the other tiles follow: fourteen orders."
+      },
+      {
+        "id": "n27c",
+        "text": "And for whoever looks after the server, a Performance pane: index health, slow queries, and a live monitor."
+      },
+      {
+        "id": "n28",
+        "text": "Now a second window, in the light theme, on a login that can only read."
+      },
+      {
+        "id": "n29",
+        "text": "The app asked SQL Server what this login may do. Add is greyed out, and a note says why."
+      },
+      {
+        "id": "n30",
+        "text": "Try an UPDATE anyway, setting order one back to Open."
+      },
+      {
+        "id": "n30b",
+        "text": "Permission denied, in plain words."
+      },
+      {
+        "id": "n30c",
+        "text": "Read it back: order one is still Shipped. The owner's edit stuck. The reader's didn't."
+      },
+      {
+        "id": "n32",
+        "text": "Your schema. Your permissions."
+      },
+      {
+        "id": "n33",
         "at": "card-outro+0.35",
-        "text": "Open your database. <#0.25#> Start editing.",
+        "text": "Your database. <#0.25#> Ready to work.",
         "minimax": {
           "vol": 1.3
         }

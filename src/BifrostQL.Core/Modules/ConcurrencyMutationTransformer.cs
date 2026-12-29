@@ -1,3 +1,4 @@
+using System.Globalization;
 using BifrostQL.Core.Utils;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
@@ -37,10 +38,6 @@ public sealed class ConcurrencyMutationTransformer : MetadataMutationTransformer
     {
         "Int", "Short", "Byte", "BigInt", "Decimal",
     };
-    private static readonly HashSet<string> DateTimeTypes = new(StringComparer.Ordinal)
-    {
-        "DateTime", "DateTimeOffset",
-    };
 
     public ConcurrencyMutationTransformer() : base(MetadataKey, priority: 60) { }
 
@@ -74,7 +71,8 @@ public sealed class ConcurrencyMutationTransformer : MetadataMutationTransformer
         if (context.Model.TypeMapper.IsRowVersion(column.EffectiveDataType))
             return GuardRowVersion(table, mutationType, data, columnName, column, tokenKey, clientVersion);
 
-        if (!TryBump(context.Model.TypeMapper.GetGraphQlType(column.EffectiveDataType), clientVersion, out var bumped, out var reason))
+        var graphQlType = context.Model.TypeMapper.GetGraphQlType(column.EffectiveDataType);
+        if (!TryBump(column.EffectiveDataType, graphQlType, clientVersion, out var bumped, out var reason))
             return Rejected(
                 $"The concurrency token '{column.GraphQlName}' {reason}.",
                 $"Unbumpable concurrency token '{columnName}' on table '{table.TableSchema}.{table.DbName}': {reason}.",
@@ -89,10 +87,40 @@ public sealed class ConcurrencyMutationTransformer : MetadataMutationTransformer
             Data = next,
             AdditionalFilter = context.StagedVersion?.TryTake(column, clientVersion) == true
                 ? null
-                : TableFilterFactory.Equals(table, columnName, clientVersion),
+                : graphQlType == "DateTime"
+                    ? DateTimeGuard(table, columnName, clientVersion)
+                    : TableFilterFactory.Equals(table, columnName, clientVersion),
             ConflictOnNoRows = true,
         };
     }
+
+    /// <summary>
+    /// The check for a date-time that keeps no zone. A token that names none is compared as a time, not
+    /// as text, because SQLite stores text and answers a read with a <c>T</c> where the row may
+    /// hold a space. A token with a zone comes from a SQLite row holding one, which every new token held
+    /// once: a read answers it in the host's zone, so it is matched as the UTC text of the same instant.
+    /// </summary>
+    private static TableFilter DateTimeGuard(IDbTable table, string columnName, object clientVersion)
+    {
+        if (clientVersion is string text && DateTime.TryParseExact(
+                text, ZonelessFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var time))
+            return TableFilterFactory.Equals(table, columnName, time);
+        DateTimeOffset? instant = clientVersion switch
+        {
+            DateTimeOffset offset => offset,
+            string zoned when DateTimeOffset.TryParseExact(
+                zoned, ZonedFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed) => parsed,
+            _ => null,
+        };
+        if (instant is not { } at)
+            return TableFilterFactory.Equals(table, columnName, clientVersion);
+        var spellings = ZonedFormats.Select(f => (object?)at.ToUniversalTime().ToString(f, CultureInfo.InvariantCulture));
+        return TableFilterFactory.In(table, columnName,
+            (clientVersion is string sent ? spellings.Append(sent) : spellings).ToList());
+    }
+
+    private static readonly string[] ZonelessFormats = { "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF", "yyyy-MM-dd HH:mm:ss.FFFFFFF" };
+    private static readonly string[] ZonedFormats = { "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFzzz", "yyyy-MM-dd HH:mm:ss.FFFFFFFzzz" };
 
     /// <summary>
     /// A database-managed row version (SQL Server <c>rowversion</c>): the engine advances
@@ -147,7 +175,7 @@ public sealed class ConcurrencyMutationTransformer : MetadataMutationTransformer
     /// Computes the next token: a numeric token increments, a datetime token restamps
     /// to now. Any other type is unsupported (DB-managed tokens are rejected upstream).
     /// </summary>
-    private static bool TryBump(string graphQlType, object clientVersion, out object? bumped, out string reason)
+    private static bool TryBump(string dataType, string graphQlType, object clientVersion, out object? bumped, out string reason)
     {
         if (NumericTypes.Contains(graphQlType))
         {
@@ -169,9 +197,11 @@ public sealed class ConcurrencyMutationTransformer : MetadataMutationTransformer
             reason = "";
             return true;
         }
-        if (DateTimeTypes.Contains(graphQlType))
+        // By the column's type too: PostgreSQL's timestamps are String in GraphQL. A date does not advance.
+        if (graphQlType is "DateTime" or "DateTimeOffset"
+            || (TemporalColumnTypes.IsTimestamp(dataType) && StringNormalizer.NormalizeType(dataType) != "date"))
         {
-            bumped = DateTimeOffset.UtcNow;
+            bumped = TemporalColumnTypes.UtcNow(dataType);
             reason = "";
             return true;
         }

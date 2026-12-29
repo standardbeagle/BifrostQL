@@ -257,7 +257,19 @@ public sealed class MutationTransformContext
     private readonly DbTransaction? _transaction;
 
     /// <summary>The write's SQL dialect; set whenever <see cref="Connection"/> is.</summary>
-    public ISqlDialect? Dialect { get; init; }
+    public ISqlDialect? Dialect
+    {
+        get
+        {
+            // Missing where the connection is: a transformer may ask for either first.
+            if (_dialect is null)
+                NoteUndeclaredRead();
+            return _dialect;
+        }
+        init => _dialect = value;
+    }
+
+    private readonly ISqlDialect? _dialect;
 
     /// <summary>The write's cancellation token, for commands a transformer issues.</summary>
     public CancellationToken CancellationToken { get; init; }
@@ -352,7 +364,7 @@ public sealed class MutationTransformContext
             Operation = Operation,
             Connection = write?.Connection ?? _connection,
             Transaction = write is { } w ? w.Transaction : _transaction,
-            Dialect = write?.Dialect ?? Dialect,
+            Dialect = write?.Dialect ?? _dialect,
             CancellationToken = write?.CancellationToken ?? CancellationToken,
             _verifiedReferences = _verifiedReferences,
             _acceptedReferences = _acceptedReferences,
@@ -474,7 +486,8 @@ public sealed class MutationTransformContext
     /// Called by the wrap before each transformer, and with null after it: while a host's
     /// transformer that does not declare <see cref="IMutationTransformer.RequiresWriteTransaction"/>
     /// runs in a phase that judges rows together, its read of <see cref="Connection"/> or
-    /// <see cref="Transaction"/> counts as one of a stored row (<see cref="NoteStoredRowRead"/>).
+    /// <see cref="Transaction"/>, or a missing <see cref="Dialect"/>, counts as one of a stored
+    /// row (<see cref="NoteStoredRowRead"/>).
     /// The engine's own transformers are known to need no such watch.
     /// </summary>
     internal void WatchReadsOf(IMutationTransformer? transformer, IDbTable table)

@@ -121,7 +121,17 @@ namespace BifrostQL.Core.Resolvers
             var planInTransaction = bulkExecutor is not null && BulkBatch.BulkBatchPlanBuilder.PlansInTransaction(table, ctx);
             if (bulkExecutor is not null && !planInTransaction)
             {
-                var built = await BulkBatch.BulkBatchPlanBuilder.TryBuildAsync(table, actions, ctx, transformContext);
+                BulkBatch.BulkBatchPlanBuilder.BuiltBulkBatch? built = null;
+                var planContext = transformContext.WithStoredRowTracking();
+                try
+                {
+                    built = await BulkBatch.BulkBatchPlanBuilder.TryBuildAsync(table, actions, ctx, planContext);
+                }
+                catch (Exception ex) when (IsAnswerToAStoredRowRead(ex, planContext))
+                {
+                    // Its transformer looked for a connection that is not open yet: the per-row
+                    // loop below asks it again, inside the transaction.
+                }
                 if (built is not null)
                 {
                     int? bulkTotal;
@@ -288,10 +298,15 @@ namespace BifrostQL.Core.Resolvers
                         var rows = actions.Skip(i).Take(run).ToList();
                         var runContext = checksRunFirst
                             ? execContext with { TransformContext = execContext.TransformContext.WithVerifiedReferences() }
-                            : execContext;
-                        outcomes.AddRange(runsAreUndoable
+                            : execContext with { TransformContext = execContext.TransformContext.WithStoredRowTracking() };
+                        var runOutcomes = runsAreUndoable
                             ? await ExecuteUndoableInsertRun(execContext, runContext, rows, recordsHistory)
-                            : await ExecuteInsertRun(runContext, rows, recordsHistory: false) ?? throw ParentMoved());
+                            : await ExecuteInsertRun(runContext, rows, recordsHistory: false) ?? throw ParentMoved();
+                        outcomes.AddRange(runOutcomes);
+                        // A run ends before the first row judged by what the database stores. That
+                        // row and the ones after it are judged and written one by one.
+                        run = runOutcomes.Count;
+                        insertsShareAStatement &= !runContext.TransformContext.StoredRowRead;
                     }
                     else
                     {
@@ -363,7 +378,7 @@ namespace BifrostQL.Core.Resolvers
                 {
                     built = await BulkBatch.BulkBatchPlanBuilder.TryBuildAsync(table, rows, ctx, checks);
                 }
-                catch (BifrostExecutionError ex) when (!CausedByDatabase(ex))
+                catch (Exception ex) when (ex is BifrostExecutionError && !CausedByDatabase(ex) || IsAnswerToAStoredRowRead(ex, checks))
                 {
                     return null;
                 }
@@ -756,6 +771,9 @@ namespace BifrostQL.Core.Resolvers
         /// A table with a write scope is checked as a run (<see cref="WriteScopeGuard.InsertRunCheck"/>).
         /// Null when it cannot be recorded (a trigger changed a row), when its scope is not plain, or
         /// when a trigger moved a parent a row was accepted for: the run is then the caller's to undo.
+        /// The run ends before the first row whose transformer read what the database stores
+        /// (<see cref="MutationTransformContext.StoredRowRead"/>), which this run has yet to write: it
+        /// answers with one outcome for each row before that one, and the rest are the caller's to write.
         /// </summary>
         private static async Task<List<BatchActionOutcome>?> ExecuteInsertRun(
             BatchExecutionContext ctx, IReadOnlyList<BatchAction> rows, bool recordsHistory)
@@ -765,11 +783,21 @@ namespace BifrostQL.Core.Resolvers
             var scopeChecks = new List<(IReadOnlyDictionary<string, object?> Data, WriteScopeGuard.InsertedRowCheck? Check)>();
             foreach (var row in rows)
             {
-                await AtAction(row.Index, async () =>
+                var judged = await AtAction(row.Index, async () =>
                 {
                     var rowContext = WithFreshMutationState(ctx);
-                    var transformResult = await ctx.MutationTransformers.TransformAsync(
-                        ctx.Table, MutationType.Insert, row.Data, rowContext.TransformContext);
+                    MutationTransformResult transformResult;
+                    try
+                    {
+                        transformResult = await ctx.MutationTransformers.TransformAsync(
+                            ctx.Table, MutationType.Insert, row.Data, rowContext.TransformContext);
+                    }
+                    catch (Exception ex) when (IsAnswerToAStoredRowRead(ex, ctx.TransformContext))
+                    {
+                        return false;
+                    }
+                    if (ctx.TransformContext.StoredRowRead)
+                        return false;
                     transformResult.ThrowIfDenied();
                     var hookContext = HookContext(rowContext, MutationType.Insert, transformResult.Data);
                     await MutationNotifier.RunBeforeCommitHooksAsync(ctx.TransformContext.Services, hookContext);
@@ -782,7 +810,11 @@ namespace BifrostQL.Core.Resolvers
                     }
                     return true;
                 });
+                if (!judged)
+                    break;
             }
+            if (written.Count == 0)
+                return outcomes;
 
             // One check stands for the run only when every row carries it.
             if (scopeChecks.Any(c => c.Check is null) && scopeChecks.Any(c => c.Check is not null))
@@ -961,6 +993,14 @@ namespace BifrostQL.Core.Resolvers
 
         private static BifrostExecutionError AsBifrostError(Exception ex)
             => ex as BifrostExecutionError ?? BifrostExecutionError.FromDatabaseException(ex);
+
+        /// <summary>
+        /// True when a transformer that read what the database stores refused a row by throwing, in a
+        /// phase that has written none of the batch's rows. Not for a statement the database refused,
+        /// which may have ended the transaction.
+        /// </summary>
+        private static bool IsAnswerToAStoredRowRead(Exception ex, MutationTransformContext context)
+            => context.StoredRowRead && ex is not OperationCanceledException && !CausedByDatabase(ex);
 
         /// <summary>True when a driver error lies behind <paramref name="error"/>, so a transaction it ran in may be aborted.</summary>
         private static bool CausedByDatabase(Exception? error)

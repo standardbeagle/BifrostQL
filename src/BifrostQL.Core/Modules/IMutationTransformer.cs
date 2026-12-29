@@ -185,6 +185,9 @@ public interface IMutationTransformer
     /// Must use the same predicate the transformer's own body uses to decide whether it
     /// reads (the hook-applicability rule in AGENTS.md). Defaults to false: a transformer
     /// that never touches <see cref="MutationTransformContext.Connection"/> needs nothing.
+    /// <para>A transformer that reads through the context without declaring it still sees the
+    /// batch's earlier rows: from the first such read on, the rows are judged and written one by
+    /// one. Declaring it saves the judgement that is thrown away.</para>
     /// </summary>
     bool RequiresWriteTransaction(IDbTable table) => false;
 
@@ -222,7 +225,17 @@ public sealed class MutationTransformContext
     /// <see cref="IMutationTransformer.RequiresWriteTransaction"/> for the table, and a
     /// context a caller constructs by hand.
     /// </summary>
-    public DbConnection? Connection { get; init; }
+    public DbConnection? Connection
+    {
+        get
+        {
+            NoteUndeclaredRead();
+            return _connection;
+        }
+        init => _connection = value;
+    }
+
+    private readonly DbConnection? _connection;
 
     /// <summary>
     /// The ADO.NET transaction of the write, set on every command a transformer issues on
@@ -231,7 +244,17 @@ public sealed class MutationTransformContext
     /// connection, so commands run on the connection's ambient transaction and there is
     /// no <see cref="DbTransaction"/> object to pass.
     /// </summary>
-    public DbTransaction? Transaction { get; init; }
+    public DbTransaction? Transaction
+    {
+        get
+        {
+            NoteUndeclaredRead();
+            return _transaction;
+        }
+        init => _transaction = value;
+    }
+
+    private readonly DbTransaction? _transaction;
 
     /// <summary>The write's SQL dialect; set whenever <see cref="Connection"/> is.</summary>
     public ISqlDialect? Dialect { get; init; }
@@ -327,8 +350,8 @@ public sealed class MutationTransformContext
             RestoreHardDeleted = RestoreHardDeleted,
             RecordsOperationId = RecordsOperationId,
             Operation = Operation,
-            Connection = write?.Connection ?? Connection,
-            Transaction = write is { } w ? w.Transaction : Transaction,
+            Connection = write?.Connection ?? _connection,
+            Transaction = write is { } w ? w.Transaction : _transaction,
             Dialect = write?.Dialect ?? Dialect,
             CancellationToken = write?.CancellationToken ?? CancellationToken,
             _verifiedReferences = _verifiedReferences,
@@ -414,6 +437,17 @@ public sealed class MutationTransformContext
         return copy;
     }
 
+    /// <summary>
+    /// This context for a phase that judges several rows before it writes any, telling afterwards
+    /// whether an answer rests on a stored row (<see cref="StoredRowRead"/>).
+    /// </summary>
+    internal MutationTransformContext WithStoredRowTracking()
+    {
+        var copy = With();
+        copy._storedRowRead = new System.Runtime.CompilerServices.StrongBox<bool>();
+        return copy;
+    }
+
     // Shared by every context the phase's rows are judged with. Null on every other path.
     private System.Runtime.CompilerServices.StrongBox<bool>? _storedRowRead;
 
@@ -426,6 +460,27 @@ public sealed class MutationTransformContext
         if (_storedRowRead is { } read)
             read.Value = true;
     }
+
+    // Set by the wrap while a host's transformer runs that did not declare its reads for the table.
+    private bool _readIsUndeclared;
+
+    private void NoteUndeclaredRead()
+    {
+        if (_readIsUndeclared)
+            NoteStoredRowRead();
+    }
+
+    /// <summary>
+    /// Called by the wrap before each transformer, and with null after it: while a host's
+    /// transformer that does not declare <see cref="IMutationTransformer.RequiresWriteTransaction"/>
+    /// runs in a phase that judges rows together, its read of <see cref="Connection"/> or
+    /// <see cref="Transaction"/> counts as one of a stored row (<see cref="NoteStoredRowRead"/>).
+    /// The engine's own transformers are known to need no such watch.
+    /// </summary>
+    internal void WatchReadsOf(IMutationTransformer? transformer, IDbTable table)
+        => _readIsUndeclared = transformer is not null && _storedRowRead is not null
+            && transformer.GetType().Assembly != typeof(IMutationTransformer).Assembly
+            && !transformer.RequiresWriteTransaction(table);
 
     /// <summary>
     /// Whether an answer of this phase may differ once the batch's earlier rows are written
@@ -612,11 +667,20 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         context.RequestedAction = mutationType;
         foreach (var transformer in _transformers)
         {
-            if (!transformer.AppliesTo(table, currentType, context))
-                continue;
+            MutationTransformResult result;
+            context.WatchReadsOf(transformer, table);
+            try
+            {
+                if (!transformer.AppliesTo(table, currentType, context))
+                    continue;
 
-            context.PriorScope = combinedFilter;
-            var result = await transformer.TransformAsync(table, currentType, currentData, context);
+                context.PriorScope = combinedFilter;
+                result = await transformer.TransformAsync(table, currentType, currentData, context);
+            }
+            finally
+            {
+                context.WatchReadsOf(null, table);
+            }
 
             if (result.Errors.Length > 0)
             {

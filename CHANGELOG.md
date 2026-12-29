@@ -79,6 +79,11 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **An inbound webhook is no longer lost when the database has just restarted.** Inbound hooks opened their own
+  connection and failed when the pool handed them one the server had ended; a sender that does not retry
+  lost the event. They now start on a new connection, as every mutation does, and the event is stored once. The same holds for
+  `approve` and `reject`, the review, release and undo of deferred changes, the lookup of API tokens, and the
+  reading and refreshing of connection secrets. (#177)
 - **A dashboard chart tile queries once for the chart it was given.** Binding a tile to another saved chart left it
   repeating its aggregate about six times a second for as long as the dashboard was open, and redrawing its bars each
   time, so a click on a bar was often lost.

@@ -20,6 +20,12 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
 
+    /* The linked packages' types name React 19's; read them with this app's 18. */
+    "paths": {
+      "react": ["./node_modules/@types/react"],
+      "react/*": ["./node_modules/@types/react/*"]
+    },
+
     "types": ["vitest/globals", "@testing-library/jest-dom"]
   },
   "include": ["src"],

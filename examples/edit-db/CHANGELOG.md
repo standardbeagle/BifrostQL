@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### React 19
+- **The editor runs on React 19 as well as React 18.** The peer range is `^18.2.0 || ^19.0.0` (was `^18.3.1`).
+  Nothing changes for an app on React 18.
+
 ### Routing
 - **The editor routes with `@standardbeagle/virtual-router`** (now a dependency, external in the bundle like
   `@bifrostql/react`), not its own copy of it. `uiPath` and `onLocate` work as before; `onLocate` still

@@ -8,6 +8,11 @@ import os from 'node:os';
 // host on port 5000.
 export default defineConfig({
   plugins: [react()],
+  resolve: {
+    // The linked @bifrostql packages develop on React 19, this app stays on 18:
+    // one React, and one React Query built on it, for the app and the packages.
+    dedupe: ['react', 'react-dom', '@tanstack/react-query'],
+  },
   build: {
     outDir: '../wwwroot',
     emptyOutDir: true,

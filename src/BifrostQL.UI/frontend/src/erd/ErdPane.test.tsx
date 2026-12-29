@@ -313,6 +313,8 @@ describe('ErdPane initialFilter (Open in ERD)', () => {
 
     render(<ErdPane fetcher={fetcher as never} onOpenTable={vi.fn()} initialFilter="orders" onInitialFilterConsumed={onConsumed} />);
     await screen.findByTitle('Open orders in editor');
+    // The request is consumed in an effect after the render that shows the graph.
+    await waitFor(() => expect(onConsumed).toHaveBeenCalled());
 
     const select = screen.getByLabelText(/Table/) as HTMLSelectElement;
     expect(select.value).toBe('orders');
@@ -325,6 +327,8 @@ describe('ErdPane initialFilter (Open in ERD)', () => {
 
     render(<ErdPane fetcher={fetcher as never} onOpenTable={vi.fn()} initialFilter="no_such" onInitialFilterConsumed={onConsumed} />);
     await screen.findByTitle('Open orders in editor');
+    // The request is consumed in an effect after the render that shows the graph.
+    await waitFor(() => expect(onConsumed).toHaveBeenCalled());
 
     const select = screen.getByLabelText(/Table/) as HTMLSelectElement;
     expect(select.value).toBe('');

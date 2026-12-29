@@ -48,3 +48,13 @@ overrides:
   # brings domutils 4; svgo imports css-what itself, so it needs its own pin.
   'svgo>css-select': ^7.0.0
   'svgo>css-what': ^8.1.0
+# The router's types import react without declaring @types/react, so with React 18
+# and 19 in the workspace they read whichever pnpm hoisted. Bind them to the
+# importing package's version.
+packageExtensions:
+  '@standardbeagle/virtual-router':
+    peerDependencies:
+      '@types/react': '*'
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true

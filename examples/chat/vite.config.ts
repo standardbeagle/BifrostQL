@@ -10,6 +10,11 @@ const bifrostUrl = process.env.BIFROST_URL ?? 'http://localhost:5077';
 
 export default defineConfig({
   plugins: [react()],
+  resolve: {
+    // The linked @bifrostql/react develops on React 19, this app stays on 18:
+    // one React for both.
+    dedupe: ['react', 'react-dom'],
+  },
   server: {
     proxy: {
       '/graphql': { target: bifrostUrl, changeOrigin: true },

@@ -25,7 +25,8 @@ function controlsOf(toolbar: HTMLElement): HTMLElement[] {
 }
 
 export interface RovingToolbar<T extends HTMLElement> {
-    ref: React.RefObject<T>;
+    /** The ref object of the app's React types: `RefObject<T>` on 18, `RefObject<T | null>` on 19. */
+    ref: Extract<React.Ref<T>, { current: unknown }>;
     /** Spread onto the toolbar element, which carries role="toolbar" and an aria-label itself. */
     toolbarProps: {
         onFocus: React.FocusEventHandler<T>;

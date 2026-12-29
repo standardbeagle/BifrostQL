@@ -17,7 +17,9 @@ export function useSearchTerm(
 ): SearchTerm {
   const [debouncedSearch, setDebouncedSearch] = useState(initialTerm);
   const [isSearchPending, setIsSearchPending] = useState(false);
-  const searchDebounceTimerRef = useRef<ReturnType<typeof setTimeout>>();
+  const searchDebounceTimerRef = useRef<
+    ReturnType<typeof setTimeout> | undefined
+  >(undefined);
 
   const setSearch = useCallback(
     (value: string) => {

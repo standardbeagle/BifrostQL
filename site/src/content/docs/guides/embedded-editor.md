@@ -9,7 +9,7 @@ The same navigator used by the [BifrostQL desktop app](/BifrostQL/guides/desktop
 
 Requirements:
 
-- React 18 (`^18.3.1`) and `@tanstack/react-query` (`^5.0.0` peer dependency).
+- React 18 or 19 (`^18.2.0 || ^19.0.0`) and `@tanstack/react-query` (`^5.0.0` peer dependency).
 - A reachable BifrostQL GraphQL endpoint exposing `_dbSchema` (same origin, or configured with CORS for cross-origin requests).
 
 ```bash

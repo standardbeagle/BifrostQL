@@ -79,6 +79,10 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A workflow runs without an HTTP request.** Every step of a workflow that a hosted service or a timer started, the
+  built-in scheduler's included, failed because the executor looked for its GraphQL endpoint in the current request. It now
+  uses the only registered endpoint. A host with several names one in `Workflows:Endpoint`; without it such a run
+  fails and writes nothing. A run within a request is unchanged.
 - **A dashboard chart tile queries once for the chart it was given.** Binding a tile to another saved chart left it
   repeating its aggregate about six times a second for as long as the dashboard was open, and redrawing its bars each
   time, so a click on a bar was often lost.

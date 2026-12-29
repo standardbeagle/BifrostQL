@@ -84,6 +84,10 @@ apply each breaking or behaviour-change step on the way.
   the run with `not_found`, as it does on a query step. Without it nothing changes.
   `IWorkflowDataExecutor.UpdateAsync` returns the number of rows changed (`Task<int>` instead of `Task`): code that calls it
   compiles as before, and a host's own implementation must return the count.
+- **A tree `sync` accepts the current concurrency token.** The sync dropped every unchanged column, the token too, and then
+  refused the update for not carrying one. A current token is now applied, a stale one answers `CONFLICT`, a
+  missing one is still refused, and an unchanged token alone writes nothing. A SQL Server `rowversion` token is now a
+  field of the `sync` and `save` inputs; without it a table versioned that way could not be updated by either. (#215)
 - **An inbound webhook is no longer lost when the database has just restarted.** Inbound hooks opened their own
   connection and failed when the pool handed them one the server had ended; a sender that does not retry
   lost the event. They now start on a new connection, as every mutation does, and the event is stored once. The same holds for

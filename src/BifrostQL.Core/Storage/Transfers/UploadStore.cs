@@ -80,8 +80,7 @@ namespace BifrostQL.Core.Storage.Transfers
         public async Task<long> CountHeldAsync(UploadOwner owner, CancellationToken cancellationToken)
         {
             var held = new Predicate(this).Where(Col.Tenant, "=", owner.Tenant).Where(Col.Caller, "=", owner.Caller).UnusedOrRetired();
-            await using var connection = _connFactory.GetConnection();
-            await connection.OpenAsync(cancellationToken);
+            await using var connection = await WriteConnection.OpenAsync(_connFactory, cancellationToken);
             await using var command = connection.CreateCommand();
             command.CommandText = $"SELECT COUNT(*) FROM {TableRef} WHERE {held.Sql}";
             DbParameterBinder.AddExtraParameters(command, held.Parameters);
@@ -112,8 +111,7 @@ namespace BifrostQL.Core.Storage.Transfers
         /// </summary>
         public async Task<bool> RetireAsync(string tokenHash, string stagingKey, DateTimeOffset now, CancellationToken cancellationToken)
         {
-            await using var connection = _connFactory.GetConnection();
-            await connection.OpenAsync(cancellationToken);
+            await using var connection = await WriteConnection.OpenAsync(_connFactory, cancellationToken);
             await MutationCommandExecutor.ExecuteNonQuery(
                 connection, null, ClaimSql(Col.UsedAt), Row((Col.TokenHash, tokenHash), (Col.UsedAt, now.UtcDateTime)),
                 cancellationToken: cancellationToken);
@@ -156,8 +154,7 @@ namespace BifrostQL.Core.Storage.Transfers
 
         private async Task ExecuteAsync(string sql, Dictionary<string, object?> data, CancellationToken cancellationToken)
         {
-            await using var connection = _connFactory.GetConnection();
-            await connection.OpenAsync(cancellationToken);
+            await using var connection = await WriteConnection.OpenAsync(_connFactory, cancellationToken);
             await MutationCommandExecutor.ExecuteNonQuery(connection, null, sql, data, cancellationToken: cancellationToken);
         }
 
@@ -169,8 +166,7 @@ namespace BifrostQL.Core.Storage.Transfers
 
         private async Task<IReadOnlyList<UploadRecord>> ReadAsync(Predicate which, int limit, CancellationToken cancellationToken)
         {
-            await using var connection = _connFactory.GetConnection();
-            await connection.OpenAsync(cancellationToken);
+            await using var connection = await WriteConnection.OpenAsync(_connFactory, cancellationToken);
             return await ReadAsync(connection, null, which, limit, cancellationToken);
         }
 

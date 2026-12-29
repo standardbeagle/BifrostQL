@@ -230,7 +230,7 @@ export function FormBuilderPane({
   // While the runner covers the builder, the builder is inert: it stayed in the
   // accessibility tree and the tab order behind the overlay, so a screen
   // reader read both forms and Tab walked into hidden controls (UI-041).
-  const behindRunner = runningDef && fetcher ? { inert: "", "aria-hidden": true } : {};
+  const behindRunner = runningDef && fetcher ? { inert: true, "aria-hidden": true } : {};
   return (
     <div style={styles.root}>
       {dialogs}

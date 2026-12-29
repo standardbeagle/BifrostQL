@@ -5,17 +5,23 @@
 //
 //   1. Connect: the start screen; one click on the saved server "Larkspur".
 //   2. Browse and edit: the raw row in SQL Server beside the grid (what the
-//      foreign key and the MONEY type did to it), an in-place edit read back
-//      from SQL, a foreign-key sort, a quick-search filter chip, and Ctrl+G to one record.
+//      foreign key and the MONEY type did to it), the edit form, an in-place
+//      edit read back from SQL, two sort keys, a filter chip, grouping with a
+//      sum, Export, and Ctrl+G to one record.
 //   3. Relationships: order 1's lines in a side column, Ctrl+K to a customer's
-//      row, and its orders nested beneath it.
-//   4. Build: the query builder's inferred join, the SQL console's plain
-//      error, and a generated form, run on real rows.
-//   5. Insight: a chart, a pivot, a dashboard whose tiles
-//      filter each other, and the Performance pane's index health.
-//   6. Trust: a second bifrostui on a SELECT-only login: read-only grid, a
+//      row, its orders nested beneath it, and the ER diagram.
+//   4. Build: the query builder's inferred join and its SQL, the SQL console's
+//      plain error, a query plan, and a generated form, run on real rows.
+//   5. Insight: two charts, a pivot, a grouped report, and a dashboard whose
+//      tiles filter each other.
+//   6. Look after it: index health, the index advisor, the live monitor and a
+//      column profile.
+//   7. Change it: a new table, created in the console, is in the list with a
+//      grid and a form after a schema reload; then the Metadata pane.
+//   8. Trust: a second bifrostui on a SELECT-only login: read-only grid, a
 //      refused UPDATE in plain words, in the light theme.
 //
+// Neither UI gets any metadata: the film's claim is that none is needed.
 // Everything on screen is real: two bifrostui --headless processes on the
 // Larkspur database (one per login); every click, save and Run is a real
 // request; the SQL is real. The take throws when a claim does not hold.
@@ -141,7 +147,7 @@ export default async function run(d) {
   await saved.evaluate((b) => b.scrollIntoView({block: 'center'}));
   await d.stage();
   const n1 = line('n1');
-  await n1.at("I've already saved");
+  await n1.at("So let's open");
   await d.label(saved, 'saved server · one click', {tone: 'good'});
   await n1.done;
   await d.clearLabels();
@@ -158,7 +164,7 @@ export default async function run(d) {
   await d.frame([tables], {pad: 30, ms: 500, max: 1.8});
   chapter('1 · Connect');
   await d.label(tables.getByRole('link', {name: /^Order Line/}), `connected in ${secs(connectMs)} · row counts`, {tone: 'good'});
-  await n2.at('Nobody built');
+  await n2.at('This is the part');
   await d.clearLabels();
   await d.unfocus({ms: 600});
   await n2.done;
@@ -170,7 +176,7 @@ export default async function run(d) {
   await n2b.done;
 
   const heads = (await side.locator('thead th').allInnerTexts()).map((h) => h.trim());
-  must(heads.includes('Customer') && heads.includes('Ordered'), `headings are the metadata labels (${heads.join('|')})`);
+  must(st.db.labels === undefined && heads.includes('Customer ID') && heads.includes('Order Date'), `headings come from the column names, with no metadata (${heads.join('|')})`);
   must((await cell(ORDER, 'customerId').innerText()).trim() === o.n, `order ${ORDER}'s customer shows as ${o.n}`);
   must((await cell(ORDER, 'total').innerText()).trim() === money(o.t), `order ${ORDER}'s total reads as money (${o.t})`);
 
@@ -188,7 +194,7 @@ export default async function run(d) {
     }
     await d.stage();
   });
-  await n3.at("here's order one");
+  await n3.at('straight out');
   await runOnce();
   const rawRow = (await cf().evaluate(() => window.consoleLast)).rows?.[0];
   must(rawRow && String(rawRow.CustomerId) === String(o.c) && /\.\d{4}$/.test(String(rawRow.Total)), `SQL holds customer ${o.c} and a 4-place total (${JSON.stringify(rawRow)})`);
@@ -210,13 +216,28 @@ export default async function run(d) {
   const n5 = line('n5');
   await d.clearLabels();
   await scrollGrid(cell(ORDER, 'status'), true);
-  await d.frame([side.locator('thead th').filter({hasText: /^Customer/}).first(), side.locator('thead th').filter({hasText: /^Ordered/}).first()], {pad: 50, ms: 500, max: 1.8});
-  await n5.at('labelling rule');
-  await d.label(side.locator('thead th').filter({hasText: /^Customer/}).first(), 'label rule: CustomerId → Customer', {tone: 'info'});
-  await n5.at('behind it all');
-  await d.clearLabels();
-  await d.unfocus({ms: 700});
+  await rowBy('orderId', ORDER).hover();
+  await d.click(rowBy('orderId', ORDER).locator('td[data-col-id="_actions"]').getByRole('button', {name: /edit/i}).first(), {after: 300});
+  const form = side.getByRole('dialog');
+  await form.getByText(`Sales Order: ${ORDER}`).waitFor({timeout: 10000});
+  await park(d);
+  await d.frame([form], {pad: 20, ms: 500, max: 1.6});
+  const field = (l) => form.getByLabel(l).first();
+  await n5.at('a list you can');
+  await d.label(field(/^Customer ID/), 'foreign key → a list', {tone: 'info'});
+  await n5.at('the date has');
+  await d.label(field(/^Order Date/), 'DATE → a calendar', {tone: 'info'});
+  await n5.at('the status knows');
+  await d.label(field(/^Status/), 'NVARCHAR(20) → 20 letters', {tone: 'info'});
+  d.mark('probe-edit');
   await n5.done;
+  await d.clearLabels();
+  const n5b = line('n5b');
+  await d.click(form.getByRole('button', {name: 'Cancel'}), {after: 200});
+  await form.waitFor({state: 'hidden', timeout: 5000});
+  await park(d);
+  await d.unfocus({ms: 600});
+  await n5b.done;
 
   const n6 = line('n6');
   await d.frame([cell(ORDER, 'orderId'), cell(ORDER, 'status'), cell(ORDER, 'total')], {pad: 40, ms: 500, max: 1.8});
@@ -253,8 +274,8 @@ export default async function run(d) {
   });
   const n8 = line('n8');
   await d.frame([side.locator('thead').first(), side.locator('tbody tr').nth(5)], {pad: 30, ms: 500, max: 1.3});
-  await n8.at('click the Customer');
-  await d.click(head('Customer').getByRole('button', {name: 'Customer', exact: true}), {after: 0});
+  await n8.at('sort these');
+  await d.click(head('Customer ID').getByRole('button', {name: 'Customer ID', exact: true}), {after: 0});
   await park(d); // a resting pointer on a heading opens its column card over the rows
   await side.waitForFunction(() => /sort=customerId/i.test(location.search), null, {timeout: 10000});
   await d.sleep(700);
@@ -262,6 +283,21 @@ export default async function run(d) {
   must(firstNames[0] && firstNames[0] <= firstNames[firstNames.length - 1], `the FK column sorts by its label (${firstNames.join('|')})`);
   await park(d);
   await n8.done;
+  const n9 = line('n9');
+  await n9.at('click Total');
+  await d.page.keyboard.down('Shift');
+  await d.click(head('Total').getByRole('button', {name: 'Total', exact: true}), {after: 0});
+  await d.page.keyboard.up('Shift');
+  await park(d);
+  await head('Total').getByTestId('sort-rank').waitFor({timeout: 10000});
+  must((await head('Total').getByTestId('sort-rank').innerText()).trim() === '2', 'Total is the second sort key');
+  await d.sleep(600);
+  const sorted = await ids();
+  const want = (await rows(`SELECT TOP ${sorted.length} o.OrderId AS i FROM dbo.SalesOrder o JOIN dbo.Customer c ON c.CustomerId = o.CustomerId ORDER BY c.Name, o.Total, o.OrderId`)).map((r) => Number(r.i));
+  must(JSON.stringify(sorted) === JSON.stringify(want), `the server sorts by customer name, then total (${sorted} vs ${want})`);
+  await park(d);
+  await d.frame([head('Customer ID'), head('Total')], {pad: 40, ms: 500, max: 1.8});
+  await n9.done;
   const n10 = line('n10');
   const tools = side.getByRole('region', {name: 'Table tools'});
   const colPick = tools.locator('[data-slot="select-trigger"]').first();
@@ -283,6 +319,39 @@ export default async function run(d) {
   await n10.done;
   // Clear the chip off camera-time: it is the next beat's first action.
   await d.click(chips.getByRole('button', {name: /^Remove filter/}).first(), {after: 150});
+  await park(d);
+
+  const n10b = line('n10b');
+  await d.unfocus({ms: 300});
+  const choose = async (name, option) => {
+    await d.click(side.getByRole('combobox', {name}), {after: 300});
+    await d.click(side.getByRole('option', {name: option, exact: true}), {after: 300});
+  };
+  await n10b.at('group the orders');
+  await choose('Group grid by column', 'Status');
+  await side.getByText('3 groups').waitFor({timeout: 10000});
+  await n10b.at('add up');
+  await choose('Group sum column', 'Sum Total');
+  const [{t: openSum}] = await rows(`SELECT CAST(SUM(Total) AS DECIMAL(12,2)) AS t FROM dbo.SalesOrder WHERE Status = 'Open'`);
+  const openMoney = side.getByText(money(openSum), {exact: true}).first();
+  await openMoney.waitFor({timeout: 10000});
+  await park(d);
+  await d.frame([side.getByText('Grouped by Status'), side.getByText('3 groups'), openMoney], {pad: 50, ms: 600, max: 1.8});
+  d.mark('probe-group');
+  await n10b.done;
+  const n10c = line('n10c');
+  await d.unfocus({ms: 300});
+  await choose('Group grid by column', 'No grouping');
+  await park(d);
+  await n10c.at("there's a button");
+  await d.click(side.getByRole('button', {name: 'Export', exact: true}), {after: 200});
+  const csv = side.getByRole('menuitem', {name: 'CSV'});
+  await csv.waitFor({timeout: 5000});
+  await d.frame([side.getByRole('button', {name: 'Export', exact: true, includeHidden: true}), csv], {pad: 90, ms: 500, max: 1.8});
+  d.mark('probe-export');
+  await n10c.done;
+  await d.page.keyboard.press('Escape');
+  await csv.waitFor({state: 'hidden', timeout: 5000});
   await park(d);
 
   const n11 = line('n11');
@@ -358,6 +427,24 @@ export default async function run(d) {
   must(nestedBox && nestedBox.height >= rowH * 3, `the nested detail grid shows its header and rows (${JSON.stringify(nestedBox)})`);
   await d.frame([custRow, grids.nth(1)], {pad: 30, ms: 600, max: 1.3});
   await n13b.done;
+  const n14 = line('n14');
+  await d.unfocus({ms: 300});
+  await pane('ER diagram');
+  const erd = side.locator('.erd-canvas');
+  await erd.waitFor({timeout: 15000});
+  for (const t of ['Customer', 'Sales Order', 'Order Line', 'Product']) await erd.getByText(t, {exact: true}).first().waitFor({timeout: 15000});
+  await park(d);
+  await d.frame([erd], {pad: 10, ms: 600, max: 1.2});
+  d.mark('probe-erd');
+  await n14.done;
+  const n15 = line('n15');
+  const erdTools = side.getByRole('group', {name: 'Diagram tools'});
+  await n15.at('pick one table');
+  await pick(erdTools.getByRole('combobox').first(), {label: 'Customer'}, 900);
+  await park(d);
+  await d.frame([erdTools, erd.locator('.react-flow__node').nth(0), erd.locator('.react-flow__node').nth(1)], {pad: 30, ms: 600, max: 1.6});
+  d.mark('probe-erd-hop');
+  await n15.done;
 
   // ===== 4. Build ========================================================================
   chapter('4 · Build');
@@ -402,6 +489,17 @@ export default async function run(d) {
   await d.label(ashRow, `order ${ORDER} · joined to its customer`, {tone: 'good'});
   await n18a.done;
   await d.clearLabels();
+  const n18b = line('n18b');
+  const genSql = side.locator('.qbe').getByText(/\bJOIN\b/).first();
+  if (!(await genSql.isVisible().catch(() => false))) await d.click(side.locator('.qbe').getByRole('button', {name: 'View SQL'}), {after: 300});
+  await genSql.waitFor({timeout: 15000});
+  await park(d);
+  await d.frame([await textBox(genSql)], {pad: 40, ms: 600, max: 2.0});
+  await d.label(await textBox(genSql), 'the SQL it wrote', {tone: 'good'});
+  d.mark('probe-qbe-run');
+  await n18b.done;
+  await d.clearLabels();
+  await d.sleep(500);
   const n19 = line('n19');
   await pane('SQL');
   const editor = side.locator('.sql-console .cm-content');
@@ -421,6 +519,22 @@ export default async function run(d) {
   await d.frame([await textBox(sqlErr), await textBox(nmeMsg)], {pad: 60, ms: 600, max: 2.0});
   d.mark('probe-sql');
   await d.say('n19b');
+  const n19c = line('n19c');
+  await d.unfocus({ms: 300});
+  await d.click(editor, {after: 80, sfx: false});
+  await d.page.keyboard.press('ControlOrMeta+A');
+  await d.page.keyboard.insertText('SELECT c.Name, SUM(o.Total) AS Spent\n  FROM dbo.SalesOrder o\n  JOIN dbo.Customer c ON c.CustomerId = o.CustomerId\n GROUP BY c.Name');
+  await n19c.at('ask it to explain');
+  await d.click(side.locator('.sql-console').getByRole('button', {name: 'Explain', exact: true}), {after: 300});
+  const plan = side.getByRole('dialog', {name: /Estimated plan/});
+  await plan.locator('.react-flow__node').nth(3).waitFor({timeout: 20000});
+  await park(d);
+  await d.sleep(500);
+  await d.frame([plan.locator('.react-flow__node').first(), plan.locator('.react-flow__node').last()], {pad: 70, ms: 700, max: 1.8});
+  d.mark('probe-plan');
+  await n19c.done;
+  await d.unfocus({ms: 300});
+  await d.click(plan.getByRole('button', {name: 'Close', exact: true}), {after: 200});
 
   const n20 = line('n20');
   await d.unfocus({ms: 400});
@@ -450,7 +564,7 @@ export default async function run(d) {
   const lineRegion = side.getByRole('region', {name: 'Order Line'}).last();
   for (const l of lines) await lineRegion.getByRole('cell', {name: l.n, exact: true}).waitFor({timeout: 15000});
   await park(d);
-  await d.frame([side.getByRole('heading', {name: 'Order desk'}).last(), side.getByRole('combobox', {name: 'Customer'}).last()], {pad: 30, ms: 500, max: 1.8});
+  await d.frame([side.getByRole('heading', {name: 'Order desk'}).last(), side.getByRole('combobox', {name: /^Customer/}).last()], {pad: 30, ms: 500, max: 1.8});
   await n21.at('its two lines');
   await lineRegion.scrollIntoViewIfNeeded();
   await d.sleep(300);
@@ -537,6 +651,32 @@ export default async function run(d) {
   await d.say('n24b');
   await d.clearLabels();
 
+  const n25 = line('n25');
+  await cut(async () => {
+    await pane('Reports');
+    await side.getByRole('button', {name: 'New report'}).evaluate((b) => b.click());
+    const rep = side.getByRole('form', {name: 'Report editor'});
+    await rep.getByLabel('Report name').fill('Orders by status');
+    await rep.getByLabel('Report table').selectOption({label: 'Sales Order'});
+    for (const c of ['Order ID', 'Customer ID', 'Total']) await rep.getByRole('checkbox', {name: c, exact: true}).evaluate((b) => { if (!b.checked) b.click(); });
+    await rep.getByLabel('Report group by').selectOption({label: 'Status'});
+    await rep.getByRole('button', {name: 'Save report'}).evaluate((b) => b.click());
+    await side.locator('.bifrost-report tbody td').first().waitFor({timeout: 20000});
+    await d.stage();
+  });
+  const report = side.locator('.bifrost-report');
+  const subtotal = report.getByText(/subtotal/i).first();
+  await subtotal.waitFor({timeout: 10000});
+  must(new RegExp(`Count: ${OPEN_ORDERS}\\b`).test(await subtotal.innerText()), `the Open group's subtotal counts ${OPEN_ORDERS}`);
+  await park(d);
+  await subtotal.scrollIntoViewIfNeeded();
+  await d.sleep(300);
+  await d.frame([report.locator('tbody tr').filter({hasText: /\S/}).nth(10), subtotal], {pad: 30, ms: 600, max: 1.8});
+  await d.label(subtotal, `${OPEN_ORDERS} open orders`, {tone: 'good'});
+  d.mark('probe-report');
+  await n25.done;
+  await d.clearLabels();
+
   const n27 = line('n27');
   await cut(async () => {
     await pane('Dashboards');
@@ -591,7 +731,8 @@ export default async function run(d) {
   // The DBA's pane. Index health reads this database alone (Explorer's tree lists the whole server).
   const n27c = line('n27c');
   await d.unfocus({ms: 500});
-  await n27c.at('The Performance pane');
+  chapter('6 · Look after it');
+  await n27c.at('This is every');
   await cut(async () => {
     await side.getByRole('group', {name: 'Editor pane'}).getByRole('button', {name: 'Performance', exact: true}).evaluate((b) => b.click());
     await side.getByRole('tab', {name: 'Index health', exact: true}).evaluate((b) => b.click());
@@ -601,11 +742,107 @@ export default async function run(d) {
   });
   const dbaTab = (name) => side.getByRole('tab', {name, exact: true});
   await d.frame([dbaTab('Explorer'), dbaTab('Data issues'), side.getByRole('tabpanel', {name: 'Index health'}).locator('tr[data-index]').nth(3)], {pad: 30, ms: 600, max: 1.4});
-  for (const t of ['Queries', 'Monitor']) must(await dbaTab(t).isVisible(), `the Performance pane has a ${t} tab`);
   d.mark('probe-dba');
   await n27c.done;
+  const n27d = line('n27d');
+  await d.unfocus({ms: 300});
+  await d.click(dbaTab('Advisor'), {after: 300});
+  await d.click(side.getByRole('button', {name: 'Analyze', exact: true}), {after: 200});
+  const suggestion = side.getByRole('button', {name: /^Preview CREATE INDEX/}).first();
+  await suggestion.waitFor({timeout: 30000});
+  const tradeoff = side.getByLabel('Trade-off').first();
+  await park(d);
+  await d.frame([tradeoff, suggestion], {pad: 40, ms: 600, max: 1.5});
+  d.mark('probe-advisor');
+  await n27d.done;
+  const n27e = line('n27e');
+  await d.unfocus({ms: 300});
+  await d.click(dbaTab('Monitor'), {after: 300});
+  await side.getByText('Batch requests/s').waitFor({timeout: 20000});
+  await park(d);
+  d.mark('probe-monitor');
+  await n27e.done;
+  const n27f = line('n27f');
+  await d.click(dbaTab('Data issues'), {after: 300});
+  const issues = side.getByRole('tabpanel', {name: 'Data issues'});
+  const issueTable = issues.getByRole('combobox').first();
+  const orderOption = await issueTable.locator('option').filter({hasText: /SalesOrder/}).first().getAttribute('value');
+  await pick(issueTable, orderOption, 200);
+  await d.click(issues.getByRole('button', {name: 'Profile', exact: true}), {after: 200});
+  await d.click(issues.getByRole('button', {name: 'Profile SalesOrder'}), {after: 300});
+  await issues.getByText('Empty values per column').waitFor({timeout: 20000});
+  await park(d);
+  await issues.locator('table').last().scrollIntoViewIfNeeded();
+  await d.sleep(300);
+  d.mark('probe-profile');
+  await n27f.done;
 
-  // ===== 6. Trust: a SELECT-only login ==================================================
+  // ===== 7. A new table ==================================================================
+  chapter('7 · Change it');
+  const n31 = line('n31');
+  await d.unfocus({ms: 300});
+  await pane('SQL');
+  await editor.waitFor({timeout: 10000});
+  await d.click(editor, {after: 80, sfx: false});
+  await d.page.keyboard.press('ControlOrMeta+A');
+  await n31.at("Here's one");
+  await d.page.keyboard.insertText(`CREATE TABLE dbo.Delivery (
+  DeliveryId INT PRIMARY KEY,
+  OrderId INT NOT NULL REFERENCES dbo.SalesOrder(OrderId),
+  DeliverOn DATE NOT NULL,
+  Driver NVARCHAR(40) NOT NULL,
+  Signed BIT NOT NULL
+);
+INSERT INTO dbo.Delivery VALUES
+  (1, 1, '2027-01-04', 'Morgan', 0), (2, 5, '2027-01-05', 'Priya', 0);`);
+  await n31.at("I'll run that");
+  await d.click(sqlRun, {after: 300});
+  const reload = side.locator('.sql-console__schema-notice').getByRole('button', {name: 'Reload schema'});
+  await reload.waitFor({timeout: 15000});
+  await n31.at('read the schema');
+  await d.click(reload, {after: 300});
+  await side.getByText('Schema reloaded: 5 tables.').waitFor({timeout: 20000});
+  await park(d);
+  d.mark('probe-reload');
+  await n31.done;
+  const n31b = line('n31b');
+  await pane('Data');
+  const deliveryLink = tables.getByRole('link', {name: /^Delivery /});
+  await deliveryLink.waitFor({timeout: 10000});
+  await d.click(deliveryLink, {after: 300});
+  const driver = side.getByText('Morgan', {exact: true}).first();
+  await driver.waitFor({timeout: 15000});
+  must(await side.getByText('Jan 4, 2027', {exact: true}).count() === 1, "the new table's date reads as a date");
+  await park(d);
+  await d.frame([deliveryLink, side.locator('thead th').filter({hasText: /^Signed/}).first(), side.getByText('Priya', {exact: true})], {pad: 40, ms: 600, max: 1.5});
+  await d.label(deliveryLink, 'new', {tone: 'good'});
+  d.mark('probe-delivery');
+  await n31b.done;
+  await d.clearLabels();
+  const n31c = line('n31c');
+  await d.unfocus({ms: 300});
+  await d.click(side.getByRole('button', {name: 'Add', exact: true}), {after: 300});
+  const newRow = side.getByRole('dialog');
+  await newRow.getByText('New row in Delivery').waitFor({timeout: 10000});
+  await n31c.at('with a list');
+  await d.click(newRow.getByRole('combobox').first(), {after: 500});
+  d.mark('probe-delivery-form');
+  await n31c.done;
+  await d.page.keyboard.press('Escape');
+  await d.sleep(200);
+  if (await newRow.isVisible().catch(() => false)) await newRow.getByRole('button', {name: 'Cancel'}).evaluate((b) => b.click());
+  await newRow.waitFor({state: 'hidden', timeout: 5000});
+  const n31d = line('n31d');
+  await pane('Metadata');
+  await d.click(side.getByRole('button', {name: 'New profile'}), {after: 400});
+  await side.getByRole('region', {name: 'Profile editor'}).or(side.getByText('Expose to assistant')).first().waitFor({timeout: 10000});
+  await n31d.at('hide a column');
+  await d.click(side.getByRole('button', {name: 'Edit SalesOrder'}).or(side.getByRole('button', {name: 'Edit Sales Order'})).first(), {after: 500});
+  await park(d);
+  d.mark('probe-metadata');
+  await n31d.done;
+
+  // ===== 8. Trust: a SELECT-only login ==================================================
   const n28 = line('n28');
   await n28.at("So here's a second");
   await cut(async () => {
@@ -617,7 +854,7 @@ export default async function run(d) {
     await d.sleep(250);
     await d.stage();
   });
-  chapter('6 · Trust');
+  chapter('8 · Trust');
   const note = cf().getByRole('note').filter({hasText: "Read-only: your login can't change this table."});
   await note.waitFor({timeout: 10000});
   const rStatus = cf().locator('tbody tr', {has: cf().locator(`td[data-col-id="orderId"]:text-is("${ORDER}")`)}).first().locator('td[data-col-id="status"]');

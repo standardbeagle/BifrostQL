@@ -12,8 +12,9 @@
 // headless, the UI serves that bridge on loopback HTTP (--enable-http-bridge),
 // bound to 127.0.0.1 and torn down with the take.
 //
-// The column labels are metadata (LABELS), handed to the UI as
-// BifrostQL__Metadata__N; the money columns are SQL Server MONEY.
+// No metadata is handed to either UI: the film says there is no configuration,
+// so names, links and formats all come from the schema. The money columns are
+// SQL Server MONEY.
 //
 // Routes: /console (the stage's console page, for SQL beside the editor).
 // Actions: sql (a statement), sql-rows (a SELECT, rows by column name),
@@ -30,19 +31,6 @@ export const PORTS = {frame: Number(process.env.PORT || 5351), ui: 5352, reader:
 export const READER = {user: 'larkspur_viewer', password: 'Viewer!Larkspur2026'};
 export const WORK = path.join(here, 'out', '.work', 'stage');
 
-export const LABELS = [
-  'dbo.SalesOrder.OrderDate { label: Ordered }',
-  'dbo.SalesOrder.CustomerId { label: Customer }',
-  'dbo.OrderLine.ProductId { label: Product }',
-  'dbo.OrderLine.UnitPrice { label: Unit price }',
-  'dbo.Product.UnitPrice { label: Unit price }',
-  'dbo.Product.InStock { label: In stock }',
-  'dbo.Customer.CreditLimit { label: Credit limit }',
-  // On a table, `label` names the column a foreign key shows: an order line's
-  // order reads as its number, not the first text column (its status).
-  'dbo.SalesOrder { label: OrderId }',
-];
-
 await runUpstream('desktop-ui', WORK, async (stage) => {
   stage.build({projects: ['src/BifrostQL.UI'], spa: true});
 
@@ -54,13 +42,13 @@ await runUpstream('desktop-ui', WORK, async (stage) => {
   // dashboard names taken).
   for (const id of ['ui', 'reader']) fs.rmSync(path.dirname(stage.vaultPath(id)), {recursive: true, force: true});
   stage.vaultAdd('ui', {db, name: 'Larkspur'});
-  const ui = await stage.startUi('ui', {db, port: PORTS.ui, connect: false, httpBridge: true, metadata: LABELS});
+  const ui = await stage.startUi('ui', {db, port: PORTS.ui, connect: false, httpBridge: true});
   // The viewer login: server-level, so it outlives a dropped Larkspur; reused (its password reset) by the next take.
   runSql('sqlserver', `IF SUSER_ID('${READER.user}') IS NULL CREATE LOGIN [${READER.user}] WITH PASSWORD = '${READER.password}', CHECK_POLICY = OFF\nELSE ALTER LOGIN [${READER.user}] WITH PASSWORD = '${READER.password}'\nGO\n`);
   db.sql(`CREATE USER [${READER.user}] FOR LOGIN [${READER.user}];\nGRANT SELECT TO [${READER.user}];\nGO\n`);
   const readerConn = db.conn.replace(/User Id=[^;]*/i, `User Id=${READER.user}`).replace(/Password=[^;]*/i, `Password=${READER.password}`);
-  const reader = await stage.startUi('reader', {db: {conn: readerConn}, port: PORTS.reader, connect: true, httpBridge: true, metadata: LABELS});
-  stage.state.db = {name: db.name, ui: ui.url, reader: reader.url, readerUser: READER.user, readyMs: ui.readyMs, labels: LABELS,
+  const reader = await stage.startUi('reader', {db: {conn: readerConn}, port: PORTS.reader, connect: true, httpBridge: true});
+  stage.state.db = {name: db.name, ui: ui.url, reader: reader.url, readerUser: READER.user, readyMs: ui.readyMs,
     rows: {customers: count('Customer'), orders: count('SalesOrder'), lines: count('OrderLine')}};
   stage.routes['/console'] = async () => ({body: consolePage({title: 'SQL Server'})});
   stage.actions['sql'] = async ({sql}) => ({out: db.sql(`SET NOCOUNT ON;\n${sql}\nGO\n`)});

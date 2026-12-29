@@ -72,31 +72,35 @@
     "segments": [
       {
         "id": "n1",
-        "text": "Say you've got a SQL database that's been running a business for years, and you just want to get in there and work with it. That's what BifrostQL's desktop app is for. I've already saved the connection to this one, so I'll just click it."
+        "text": "BifrostQL reads the way your data is laid out, so it already knows how to show it to you. It's automatic, and there's no configuration required. I know, everybody says that. So let's open a database, and see how it does."
       },
       {
         "id": "n2",
-        "text": "This is Larkspur, a made-up garden supply shop with customers, products, and sixty orders. Down the side you can see its tables, and how many rows each one holds. Nobody built these screens. The app read the database and worked them out."
+        "text": "This is Larkspur, a made-up garden supply shop. Down the side you can see its tables, and how many rows each one has. This is the part where I'd normally walk you through the setup. So, that was the setup."
       },
       {
         "id": "n2b",
-        "text": "Let's open the orders and see what they look like."
+        "text": "Let's open the orders."
       },
       {
         "id": "n3",
-        "text": "To see what the app is doing for you, here's order one straight out of SQL Server, on the left. The customer is just the number eight, and the total has four decimal places. That's how the database stores it, but it's not how anyone wants to read it."
+        "text": "Here's order one, straight out of SQL Server, on the left. The customer is just the number eight, and the total has four decimal places. That's a perfectly good way to store it, and it's not how anybody wants to read it."
       },
       {
         "id": "n4",
-        "text": "On the right is that same order in the app. It followed the foreign key, so customer eight shows up as Ashgrove School. And because the total is a money column, it reads like money."
+        "text": "On the right is the same order in the app. It followed the foreign key, so customer eight shows up as Ashgrove School. And because the total is a money column, it reads like money. I didn't ask for any of that. It's just what you'd expect."
       },
       {
         "id": "n5",
-        "text": "The headings are friendlier too, thanks to a small labelling rule. And behind it all is the GraphQL API that BifrostQL builds from your schema, so the rows you see here are rows your own code can ask for too."
+        "text": "If you open the order to edit it, that's what you'd expect, too. The customer is a list you can pick from, the date has a calendar, and the status knows how many letters will fit. It got all of that from the columns themselves."
+      },
+      {
+        "id": "n5b",
+        "text": "Behind it is the GraphQL API that BifrostQL builds from your schema, so the rows you see here are rows your own code can ask for, too."
       },
       {
         "id": "n6",
-        "text": "Now, Ashgrove's order has actually gone out the door, but it still says Packed. So I'll double-click the status, type Shipped, and save it, a lot like I would in a spreadsheet."
+        "text": "Now, Ashgrove's order has actually gone out the door, but it still says Packed. So I'll double-click the status, type Shipped, and save it. If you've ever used a spreadsheet, you're fully trained."
       },
       {
         "id": "n7",
@@ -104,15 +108,27 @@
       },
       {
         "id": "n8",
-        "text": "With sixty orders, you'll want a way to find things. If I click the Customer heading, they sort by name. That sounds obvious, but the orders table only holds each customer's ID, so the server has to look up the names and sort by those."
+        "text": "Let's sort these by customer. They go in order of the names, because of course that's what you meant. The orders table only holds each customer's ID, so the server looks up the names and sorts by those."
+      },
+      {
+        "id": "n9",
+        "text": "If I hold Shift and click Total, that's a second sort, so each customer's orders run from smallest to largest. And that's all sixty orders, not just the page you're looking at."
       },
       {
         "id": "n10",
-        "text": "Here's a question somebody's bound to ask on a Monday morning: what's still open? I'll search the Status column for Open, and that brings it down to fourteen orders. Keep that number in mind, because we'll come back to it."
+        "text": "Here's a question somebody's bound to ask on a Monday morning: what's still open? I'll search the Status column for Open, and that brings it down to fourteen orders. Remember that number, because it's going to keep turning up."
+      },
+      {
+        "id": "n10b",
+        "text": "I can also group the orders by status, and have it add up the totals. So there's a count and a sum for each one, and there's our fourteen already."
+      },
+      {
+        "id": "n10c",
+        "text": "And if somebody wants all this in a file, there's a button that says Export. You'll never guess what it does."
       },
       {
         "id": "n11",
-        "text": "And if you already know which order you're after, you don't have to go looking. Press Control G, type the number, and you're there."
+        "text": "If you already know which order you're after, you don't have to go looking. Press Control G, type the number, and you're there."
       },
       {
         "id": "n12",
@@ -124,31 +140,47 @@
       },
       {
         "id": "n13b",
-        "text": "When I select it, the school's orders open underneath, so I've got the customer and their orders on one screen."
+        "text": "When I select it, the school's orders open underneath. I didn't tell it that customers have orders. It read that, too."
+      },
+      {
+        "id": "n14",
+        "text": "In fact, here's everything it read, as a diagram. An order belongs to a customer, and each order line points to a product. I'd love to tell you I spent all afternoon lining up those boxes."
+      },
+      {
+        "id": "n15",
+        "text": "On a bigger database, you can pick one table, and it'll show you just that table and its neighbors."
       },
       {
         "id": "n16",
-        "text": "The app knows how these tables fit together, and that helps when you build a query. I'd like to see the orders with the customer's name beside them, so I'll add both tables."
+        "text": "It uses those same links when you build a query. I'd like to see the orders with the customer's name beside them, so I'll add both tables."
       },
       {
         "id": "n17",
-        "text": "And look, they're already joined. It worked that out from the foreign key, so I didn't have to."
+        "text": "Next, I'd join them together. Except it's already done that. It used the foreign key."
       },
       {
         "id": "n18",
-        "text": "Now I just tick the columns I care about, which are the name, the status and the total, and run it."
+        "text": "So I just tick the columns I care about, which are the name, the status and the total, and run it."
       },
       {
         "id": "n18a",
         "text": "There's Ashgrove again: shipped, at five hundred and seventy-five."
       },
       {
+        "id": "n18b",
+        "text": "It also shows you the SQL it wrote, which is handy if you want to check its work, or take the query somewhere else."
+      },
+      {
         "id": "n19",
-        "text": "If you'd rather write the SQL yourself, there's a console for that, and it'll run several statements in one go. I've left a typo in the second one, so you can see what happens when something goes wrong."
+        "text": "If you'd rather write the SQL yourself, there's a console for that, and it'll run several statements in one go. I've left a typo in the second one, so you can see what happens when something doesn't just work."
       },
       {
         "id": "n19b",
         "text": "The first one still ran, and found our fourteen open orders. For the second, it tells you which statement failed, which line it's on, and what's wrong with it: there's no such column."
+      },
+      {
+        "id": "n19c",
+        "text": "And if a query's slow, you can ask it to explain. You get the plan as a picture, with the tables it reads and where most of the work goes, and it hasn't run anything yet."
       },
       {
         "id": "n20",
@@ -156,7 +188,7 @@
       },
       {
         "id": "n21",
-        "text": "I'll call it Order desk, save it, and run it. And here's order one again, with the customer already filled in, and its two lines down at the bottom, ready to edit."
+        "text": "I'll call it Order desk, save it, and run it. Here's order one again, with the customer filled in, and its two lines down at the bottom, ready to edit. If you'd set aside a week for this, I'm sorry."
       },
       {
         "id": "n22",
@@ -175,24 +207,56 @@
         "text": "It's Trade, with a little over four thousand one hundred still open."
       },
       {
+        "id": "n25",
+        "text": "If somebody wants a list they can read through, there's a report. It groups the orders by status, with a count at the bottom of each group. And look who it is: fourteen."
+      },
+      {
         "id": "n27",
-        "text": "And for the things you check every day, you can put it all on a dashboard. Here are the two charts I saved, and I'll add a count of all the orders, which comes to sixty."
+        "text": "For the things you check every day, you can put it all on a dashboard. Here are the two charts I saved, and I'll add a count of all the orders, which comes to sixty."
       },
       {
         "id": "n27b",
-        "text": "The tiles work together, too. If I click on the Open bar, the rest of the dashboard follows along, and the count drops to fourteen."
+        "text": "The tiles work together, too. If I click on the Open bar, the rest of the dashboard follows along, and the count drops to, well, you know what it drops to."
       },
       {
         "id": "n27c",
-        "text": "There's something here for whoever looks after the server as well. The Performance pane shows how your indexes are doing, which queries are slow, and what the server is up to right now."
+        "text": "There's plenty here for whoever looks after the server, as well. This is every index in the database, with how big it is, and how often it gets used."
+      },
+      {
+        "id": "n27d",
+        "text": "The advisor looks at the queries that have been running, and suggests indexes that would help. It shows you what they'd cost as well as what they'd save, and it doesn't change anything until you say so."
+      },
+      {
+        "id": "n27e",
+        "text": "The monitor shows you what the server's up to right now, and who's waiting on whom."
+      },
+      {
+        "id": "n27f",
+        "text": "And you can have it go through a table, column by column, and tell you what's empty, what's typical, and what looks out of place."
+      },
+      {
+        "id": "n31",
+        "text": "All right, but databases change. So let's add a table it's never seen. Here's one for deliveries, in plain SQL. I'll run that, and have the app read the schema again."
+      },
+      {
+        "id": "n31b",
+        "text": "And there it is, in the list with the others. The dates look like dates, and it knows which order each delivery belongs to."
+      },
+      {
+        "id": "n31c",
+        "text": "It's even got a form for adding a new one, with a list of orders to pick from. That table didn't exist a minute ago."
+      },
+      {
+        "id": "n31d",
+        "text": "Now, there is a settings page. You can rename things, or hide a column, and save it all as a profile. It's very good. We just haven't needed it."
       },
       {
         "id": "n28",
-        "text": "Now, you might be wondering whether it's safe to hand this to everyone. So here's a second copy of the app, in the light theme, signed in with a login that's only allowed to read."
+        "text": "There is one thing the app won't guess at, and that's who's allowed to change things. So here's a second copy, in the light theme, signed in with a login that can only read."
       },
       {
         "id": "n29",
-        "text": "The app asked SQL Server what this login can do. That's why the Add button is greyed out, and there's a note here to explain it."
+        "text": "It asked SQL Server what this login can do. That's why the Add button is greyed out, and there's a note here to explain it."
       },
       {
         "id": "n30",
@@ -204,11 +268,11 @@
       },
       {
         "id": "n30c",
-        "text": "And when I read the order back, it still says Shipped. So the permissions you've already set up in your database are the ones the app goes by."
+        "text": "And when I read the order back, it still says Shipped. So the permissions you've already set up in your database are the ones the app goes by. You don't have to set those up again, either."
       },
       {
         "id": "n32",
-        "text": "So that's the desktop app: your own database, with the screens already made for you."
+        "text": "So that's the desktop app. It reads your data, works out the rest, and does pretty much what you hoped it would."
       },
       {
         "id": "n33",

@@ -7,21 +7,24 @@ import DemoVideo from '../../../components/DemoVideo.astro';
 
 BifrostQL ships a desktop database explorer app built on [Photino.NET](https://www.tryphotino.io/) — a lightweight native window that wraps a web view. Give it a connection string for SQL Server, PostgreSQL, MySQL, or SQLite to open a local GraphQL playground, schema browser, and table editor.
 
-The recording below is a tour of about five and a half minutes, on a SQL Server
-database with made-up data. A saved server opens in one click, and the app follows one order
-through the grid: customer names and formatted money, an edit saved and read back with SQL,
-a sort by a foreign key's label, a filter chip and Ctrl+G. It then shows the order's lines,
-a customer found with Ctrl+K and its orders, the query builder's inferred join, the SQL
-console's plain errors, a generated form run on that order, charts, a pivot, a dashboard
-whose tiles filter each other, and the Performance pane. A second copy on a `SELECT`-only
-login shows a read-only grid and a refused `UPDATE`. The app runs headless in the recording,
-served to a browser tab with `--enable-http-bridge`; in the desktop window every pane shown
-is there without a flag.
+The recording below is a tour of just under eight minutes, on a SQL Server database with
+made-up data and no configuration: every name, link and format in it comes from the schema.
+A saved server opens in one click, and the app follows one order through the grid: customer
+names and formatted money, the edit form, an edit saved and read back with SQL, two sort
+keys, a filter chip, grouping with a sum, export and Ctrl+G. It then shows the order's lines,
+a customer found with Ctrl+K and its orders, the ER diagram, the query builder's inferred
+join, the SQL console's plain errors and query plans, and a generated form. Charts, a pivot,
+a grouped report and a dashboard whose tiles filter each other come next, then the
+Performance pane's index health, advisor, live monitor and column profile. A table created in
+the console is in the app, with a grid and a form, after a schema reload. A second copy on a
+`SELECT`-only login shows a read-only grid and a refused `UPDATE`. The app runs headless in
+the recording, served to a browser tab with `--enable-http-bridge`; in the desktop window
+every pane shown is there without a flag.
 
 <DemoVideo
   scene="desktop-ui"
   title="Your database, ready to work"
-  description="A tour of the BifrostQL desktop app on one SQL Server database: browse and edit, whole-database search, related rows, the query builder, SQL console and form builder, charts, pivots, cross-filtered dashboards, the Performance pane, and a read-only login."
+  description="A tour of the BifrostQL desktop app on one SQL Server database, with no configuration: browse, edit and group, whole-database search, related rows, the ER diagram, the query builder, SQL console, query plans and form builder, charts, pivots, reports, cross-filtered dashboards, the Performance pane, a new table, and a read-only login."
 />
 
 ## Install

@@ -2,6 +2,7 @@ using System.Data;
 using System.Data.Common;
 using System.Runtime.CompilerServices;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Schema;
 using GraphQL;
 using Microsoft.Extensions.Logging;
@@ -102,8 +103,7 @@ namespace BifrostQL.Server.Hooks
 
         private async Task<HookSchemaReport> CheckAsync(IDbConnFactory factory)
         {
-            await using var conn = factory.GetConnection();
-            await conn.OpenAsync().ConfigureAwait(false);
+            await using var conn = await WriteConnection.OpenAsync(factory, CancellationToken.None).ConfigureAwait(false);
 
             string? inboxProblem = null, inboxSql = null;
             var hasHeaders = false;
@@ -212,9 +212,9 @@ namespace BifrostQL.Server.Hooks
             IDbConnFactory factory, HookSchemaReport report, HookRoute route, string? deliveryId,
             string payload, bool payloadIsJson, string? headersJson, CancellationToken cancellationToken)
         {
-            await using var conn = factory.GetConnection();
-            await conn.OpenAsync(cancellationToken).ConfigureAwait(false);
-            await using var tx = await conn.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            var (conn, tx) = await WriteConnection.BeginAsync(factory, cancellationToken).ConfigureAwait(false);
+            await using var closing = conn;
+            await using var ending = tx;
             await MarkHookAsync(conn, tx, route, cancellationToken).ConfigureAwait(false);
 
             await using var cmd = conn.CreateCommand();
@@ -243,12 +243,9 @@ namespace BifrostQL.Server.Hooks
             IDbConnFactory factory, string functionSql, HookRoute route, string? key, string headersJson,
             string body, string? callerJson, CancellationToken cancellationToken)
         {
-            var conn = factory.GetConnection();
-            DbTransaction? tx = null;
+            var (conn, tx) = await WriteConnection.BeginAsync(factory, cancellationToken).ConfigureAwait(false);
             try
             {
-                await conn.OpenAsync(cancellationToken).ConfigureAwait(false);
-                tx = await conn.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
                 await MarkHookAsync(conn, tx, route, cancellationToken).ConfigureAwait(false);
                 await using var cmd = conn.CreateCommand();
                 cmd.Transaction = tx;
@@ -263,8 +260,7 @@ namespace BifrostQL.Server.Hooks
             }
             catch
             {
-                if (tx is not null)
-                    await tx.DisposeAsync().ConfigureAwait(false);
+                await tx.DisposeAsync().ConfigureAwait(false);
                 await conn.DisposeAsync().ConfigureAwait(false);
                 throw;
             }
@@ -275,9 +271,9 @@ namespace BifrostQL.Server.Hooks
             IDbConnFactory factory, string resumeSql, HookRoute route, string key, string contextJson,
             CancellationToken cancellationToken)
         {
-            await using var conn = factory.GetConnection();
-            await conn.OpenAsync(cancellationToken).ConfigureAwait(false);
-            await using var tx = await conn.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            var (conn, tx) = await WriteConnection.BeginAsync(factory, cancellationToken).ConfigureAwait(false);
+            await using var closing = conn;
+            await using var ending = tx;
             await MarkHookAsync(conn, tx, route, cancellationToken).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;

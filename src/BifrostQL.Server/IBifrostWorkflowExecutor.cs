@@ -39,14 +39,25 @@ namespace BifrostQL.Server
         private readonly BifrostDocumentExecutor _executor;
         private readonly PathCache<Inputs> _extensionsLoader;
         private readonly IServiceProvider _services;
+        private readonly string? _endpoint;
 
+        /// <param name="documentExecuter">Runs the GraphQL documents.</param>
+        /// <param name="extensionsLoader">The registered GraphQL endpoints.</param>
+        /// <param name="services">The services the pipeline runs with.</param>
+        /// <param name="endpoint">
+        /// The path of the endpoint that calls made outside an HTTP request use; null selects the only
+        /// registered one. A call within a request uses the request's endpoint.
+        /// </param>
         public BifrostWorkflowExecutor(
             IDocumentExecuter documentExecuter,
             PathCache<Inputs> extensionsLoader,
-            IServiceProvider services)
+            IServiceProvider services,
+            string? endpoint = null)
         {
+            _endpoint = endpoint;
             _executor = new BifrostDocumentExecutor(
-                documentExecuter ?? throw new ArgumentNullException(nameof(documentExecuter)));
+                documentExecuter ?? throw new ArgumentNullException(nameof(documentExecuter)))
+            { EndpointWithoutRequest = endpoint };
             _extensionsLoader = extensionsLoader ?? throw new ArgumentNullException(nameof(extensionsLoader));
             _services = services ?? throw new ArgumentNullException(nameof(services));
         }
@@ -308,7 +319,7 @@ namespace BifrostQL.Server
 
         /// <summary>
         /// Resolves a database table name to its model definition through the SAME endpoint
-        /// resolution the document executor runs for this request. A first-endpoint pick here
+        /// resolution the document executor runs for this call. A first-endpoint pick here
         /// resolved tables against endpoint one while the document ran against the request's
         /// endpoint; on a multi-endpoint host with no matching path both now refuse
         /// (<see cref="UnknownBifrostEndpointException"/>) instead of guessing.
@@ -322,8 +333,8 @@ namespace BifrostQL.Server
 
         private async Task<Inputs> ResolveEndpointAsync()
         {
-            var httpContext = _services.GetRequiredService<Microsoft.AspNetCore.Http.IHttpContextAccessor>().HttpContext;
-            return await BifrostDocumentExecutor.ResolveExtensionsAsync(_extensionsLoader, httpContext);
+            var httpContext = _services.GetService<Microsoft.AspNetCore.Http.IHttpContextAccessor>()?.HttpContext;
+            return await BifrostDocumentExecutor.ResolveExtensionsAsync(_extensionsLoader, httpContext, _endpoint);
         }
 
         private static Dictionary<string, object?> ToFieldMap(object values, IDbTable table)

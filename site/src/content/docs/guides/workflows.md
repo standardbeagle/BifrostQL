@@ -392,6 +392,12 @@ Read a key component in a step template as `{{ inputs.entityKey.member_id }}`.
 
 Non-manual triggers set an internal suppression flag while running so workflow-generated mutations do not recursively trigger more workflows.
 
+A run started inside an HTTP request uses that request's GraphQL endpoint. A run started without one, from a hosted service or a timer, uses the only registered endpoint. When the host registers several, name the one those runs use, or they fail with `step_failed` and write nothing:
+
+```json
+{ "Workflows": { "Endpoint": "/graphql/sales" } }
+```
+
 The built-in scheduler (`WorkflowScheduler.TickAsync`) is in-process and single-instance. Use it for local automation and samples. For durable or multi-instance scheduling, invoke `IWorkflowRunner.RunAsync` from an external job runner.
 
 ## Execution and cancellation

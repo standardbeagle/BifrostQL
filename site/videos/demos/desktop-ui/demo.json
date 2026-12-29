@@ -15,7 +15,7 @@
     "name": "BifrostQL",
     "sub": "standardbeagle"
   },
-  "posterAt": 20,
+  "posterAt": 23,
   "setup": {
     "upstream": "./upstream.mjs",
     "waitFor": "http://127.0.0.1:5351/",

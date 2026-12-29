@@ -226,6 +226,8 @@ export default async function run(d) {
   await d.page.keyboard.press('ControlOrMeta+A');
   await d.page.keyboard.type(EDIT_TO, {delay: 70});
   await d.page.keyboard.press('Enter');
+  // The unsaved bar pushes the heading under the pointer, whose card hides the edit.
+  await park(d);
   await n6.at('save it');
   const saveAll = side.getByRole('button', {name: 'Save all'});
   await d.frame([cell(ORDER, 'status'), saveAll], {pad: 40, ms: 400, max: 1.6});
@@ -243,7 +245,7 @@ export default async function run(d) {
   await d.frame([cf().getByTestId('hero'), cell(ORDER, 'status')], {pad: 30, ms: 600, max: 1.6});
   await n7.done;
 
-  // The editor full frame: a foreign-key sort, a second key, a filter chip, Ctrl+G.
+  // The editor full frame: a foreign-key sort, a filter chip, Ctrl+G.
   await cut(async () => {
     await d.page.evaluate(() => window.__stage.solo());
     await d.sleep(500);
@@ -280,7 +282,8 @@ export default async function run(d) {
   await d.frame([chips, side.getByText(new RegExp(`${openCount} rows`)).first()], {pad: 40, ms: 600, max: 1.4});
   await n10.done;
   // Clear the chip off camera-time: it is the next beat's first action.
-  await d.click(chips.getByRole('button', {name: /^Remove filter/}).first(), {after: 400});
+  await d.click(chips.getByRole('button', {name: /^Remove filter/}).first(), {after: 150});
+  await park(d);
 
   const n11 = line('n11');
   await d.unfocus({ms: 300});

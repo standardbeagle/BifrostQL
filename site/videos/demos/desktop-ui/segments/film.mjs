@@ -95,6 +95,22 @@ export default async function run(d) {
   const rowBy = (col, id) => grid().locator('tbody tr', {has: side.locator(`td[data-col-id="${col}"]:text-is("${id}")`)}).first();
   const cell = (id, col) => rowBy('orderId', id).locator(`td[data-col-id="${col}"]`);
   const head = (label) => side.locator('thead th', {has: side.getByRole('button', {name: label, exact: true})}).first();
+  // Scroll a grid sideways: to its start, or until a cell stands clear of the pinned row-actions column.
+  const scrollGrid = async (c, toStart = false) => {
+    await c.evaluate((td, start) => {
+      let box = td.parentElement;
+      while (box && !(box.scrollWidth > box.clientWidth && /auto|scroll/.test(getComputedStyle(box).overflowX))) box = box.parentElement;
+      if (!box) return; // the grid fits
+      const pinned = td.closest('tr').querySelector('td[data-col-id="_actions"]').getBoundingClientRect().left;
+      if (start) box.scrollTo({left: 0, behavior: 'smooth'});
+      else box.scrollBy({left: Math.max(0, td.getBoundingClientRect().right - pinned + 8), behavior: 'smooth'});
+    }, toStart);
+    await d.sleep(500);
+  };
+  const inView = (c) => c.evaluate((td) => {
+    const r = td.getBoundingClientRect();
+    return r.left >= 0 && r.right <= td.closest('tr').querySelector('td[data-col-id="_actions"]').getBoundingClientRect().left + 1;
+  });
   const ids = async () => (await grid().locator('tbody td[data-col-id="orderId"]').allInnerTexts()).map((t) => Number(t.trim()));
 
   must(st.db.name === 'Larkspur' && st.db.rows.orders === 60, `seeded Larkspur (${JSON.stringify(st.db)})`);
@@ -106,8 +122,8 @@ export default async function run(d) {
 
   // ===== 1. Connect: the saved server, one click =========================================
   const saved = side.getByRole('button', {name: 'Connect to Larkspur'});
+  await saved.evaluate((b) => b.scrollIntoView({block: 'center'}));
   await d.stage();
-  // Framed on the saved-servers list alone: the start screen's other cards stay out of the shot.
   const n1 = d.say('n1', {wait: false});
   await d.label(saved, 'saved server · one click', {tone: 'good'});
   await d.sleep(2200);
@@ -164,11 +180,15 @@ export default async function run(d) {
   const rawHead = (col) => cf().locator('table').first().locator('th', {hasText: col}).first();
   await d.label(rawHead('CustomerId'), `${o.c} → ${o.n} · foreign key`, {tone: 'good'});
   await d.sleep(1400);
+  await scrollGrid(cell(ORDER, 'total'));
+  must(await inView(cell(ORDER, 'total')), "the grid's Total is on camera");
   await d.label(rawHead('Total'), `${rawRow.Total} → ${money(o.t)} · MONEY`, {tone: 'good'});
   d.mark('hook');
+  must((await cell(ORDER, 'customerId').innerText()).trim() === o.n, 'the customer cell still reads its name');
   await n4;
   const n5 = d.say('n5', {wait: false});
   await d.clearLabels();
+  await scrollGrid(cell(ORDER, 'status'), true);
   await d.frame([side.locator('thead th').filter({hasText: /^Customer/}).first(), side.locator('thead th').filter({hasText: /^Ordered/}).first()], {pad: 50, ms: 500, max: 1.8});
   await d.label(side.locator('thead th').filter({hasText: /^Customer/}).first(), 'label rule: CustomerId → Customer', {tone: 'info'});
   await n5;
@@ -404,7 +424,7 @@ export default async function run(d) {
   must(/Invalid column name 'Nme'/.test(await side.locator('.sql-console').innerText()), 'the error carries the database message');
   await park(d);
   const nmeMsg = side.locator('.sql-console').getByText(/Invalid column name 'Nme'/).first();
-  await d.frame([await textBox(side.locator('.sql-console .cm-line').nth(1)), await textBox(sqlErr), await textBox(nmeMsg)], {pad: 30, ms: 600, max: 2.6});
+  await d.frame([await textBox(sqlErr), await textBox(nmeMsg)], {pad: 60, ms: 600, max: 2.0});
   d.mark('probe-sql');
   await d.say('n19b');
 
@@ -461,14 +481,14 @@ export default async function run(d) {
   await pick(chart.getByLabel('Measure column'), {label: 'Total'}, 600);
   const preview = chart.locator('.bifrost-chart-preview');
   await preview.waitFor({timeout: 20000});
-  await park(d);
+  await park(d, OFF_CHARTS);
   await d.frame([preview], {pad: 30, ms: 600, max: 1.3});
   await n22;
   const n23 = d.say('n23', {wait: false});
   await chart.getByLabel('Chart name').fill(CHART);
   await d.click(chart.getByRole('button', {name: 'Save chart'}), {after: 300});
   await chart.getByText(`Saved "${CHART}".`).waitFor({timeout: 10000});
-  await park(d);
+  await park(d, OFF_CHARTS);
   d.mark('probe-chart');
   await d.sleep(600);
   await cut(async () => {
@@ -594,10 +614,7 @@ export default async function run(d) {
     await side.getByRole('group', {name: 'Editor pane'}).getByRole('button', {name: 'Performance', exact: true}).evaluate((b) => b.click());
     await side.getByRole('tab', {name: 'Index health', exact: true}).evaluate((b) => b.click());
     await side.getByRole('tabpanel', {name: 'Index health'}).locator('tr[data-index]').nth(3).waitFor({timeout: 30000});
-    // Beside the pane's heading: the corner park() uses is over a chart here and opens its tooltip.
-    const vp = d.page.viewportSize();
-    await d.moveTo(vp.width * 0.6, vp.height * 0.145, {ms: 250});
-    await d.hideCursor();
+    await park(d, OFF_CHARTS);
     await d.stage();
   });
   const dbaTab = (name) => side.getByRole('tab', {name, exact: true});
@@ -682,9 +699,12 @@ async function waitStatus(side, id, v) {
   }, [id, v], {timeout: 15000});
 }
 
-async function park(d) {
+// The pointer rests out of the way: the bottom-right corner, or OFF_CHARTS (beside
+// a pane's heading) where a chart fills that corner and a resting pointer opens its tooltip.
+const OFF_CHARTS = {x: 0.6, y: 0.145};
+async function park(d, at) {
   const vp = d.page.viewportSize();
-  await d.moveTo(vp.width - 40, vp.height - 40, {ms: 250});
+  await d.moveTo(at ? vp.width * at.x : vp.width - 40, at ? vp.height * at.y : vp.height - 40, {ms: 250});
   await d.hideCursor();
 }
 

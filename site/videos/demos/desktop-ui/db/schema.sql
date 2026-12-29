@@ -20,7 +20,8 @@ CREATE TABLE dbo.SalesOrder (
   CustomerId INT NOT NULL REFERENCES dbo.Customer(CustomerId),
   OrderDate DATE NOT NULL,
   Status NVARCHAR(20) NOT NULL,
-  Total MONEY NOT NULL
+  Total MONEY NOT NULL,
+  Channel NVARCHAR(10) NOT NULL
 );
 
 CREATE TABLE dbo.OrderLine (
@@ -51,10 +52,12 @@ INSERT INTO dbo.Product (ProductId, Name, UnitPrice, InStock) VALUES
   (15, 'Wildflower seed mix 1 kg', 27.50, 73), (16, 'Oak planter large', 129.00, 11);
 GO
 
--- 60 orders over the customers; 1 to 4 lines each from the product list.
-INSERT INTO dbo.SalesOrder (OrderId, CustomerId, OrderDate, Status, Total)
+-- 60 orders over the customers; 1 to 4 lines each from the product list. The status
+-- shifts every 12 orders, so a pivot of channel (how the order came in) by status
+-- fills every cell.
+INSERT INTO dbo.SalesOrder (OrderId, CustomerId, OrderDate, Status, Total, Channel)
 SELECT n, (n * 7) % 12 + 1, DATEADD(day, -(n * 3), CAST('2026-12-04' AS DATE)),
-  CHOOSE(n % 4 + 1, 'Open', 'Packed', 'Shipped', 'Shipped'), 0
+  CHOOSE((n + n / 12) % 4 + 1, 'Open', 'Packed', 'Shipped', 'Shipped'), 0, CHOOSE(n % 3 + 1, 'Web', 'Phone', 'Trade')
 FROM (SELECT TOP 60 ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects) o;
 
 INSERT INTO dbo.OrderLine (OrderLineId, OrderId, ProductId, Qty, UnitPrice)

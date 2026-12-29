@@ -90,7 +90,11 @@ try {
     sleep: (ms) => page.waitForTimeout(ms), hold: (r, ms) => page.waitForTimeout(ms),
     waitFor: (fn, arg, {frame, ...o} = {}) => (frame && typeof frame === 'object' ? frame : cf()).waitForFunction(fn, arg, {polling: 100, ...o}),
     stage: noop, goto: (u) => page.goto(u), hideCursor: noop, box,
-    async moveTo(x, y) { await page.mouse.move(x, y); },
+    // Like the recorder's: a point, or the centre of a target.
+    async moveTo(x, y) {
+      if (typeof x !== 'number') { const b = await box(x); [x, y] = [b.x + b.width / 2, b.y + b.height / 2]; }
+      await page.mouse.move(x, y);
+    },
     async click(t, opts = {}) {
       const b = await box(t);
       await page.mouse.click(b.x + b.width / 2 + (opts.dx || 0), b.y + b.height / 2 + (opts.dy || 0));

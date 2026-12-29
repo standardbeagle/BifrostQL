@@ -201,15 +201,20 @@ public sealed class QueryAnalysisIntegrationTests(StandardDbaTestDbs databases, 
             // A long-lived shared server fills performance_schema_digests_size: new statements
             // go to the overflow row, and the list carries the note and the remedy the pane
             // shows. The test never applies it: the digest table is server-wide and other test
-            // classes read it in parallel. The marker is found in the overflow row instead, and
+            // classes read it in parallel. A statement is found in the overflow row instead, and
             // only the per-digest detail and plan checks, which need its own digest, are left out.
-            top.Partial.Should().Contain(p => p.Sentence.StartsWith(MySqlQueryStats.TableFullSentence, StringComparison.Ordinal)
+            // It has to be a new one: the table may have filled after the marker ran, and then the
+            // marker has a digest of its own that goes on counting its runs. The list is read again
+            // for the same reason: the first one may be from before the table filled.
+            var whenFull = await session.Provider.QueryStats.TopQueriesAsync(session, Request("cache", "executions"), CancellationToken.None);
+            whenFull.Partial.Should().Contain(p => p.Sentence.StartsWith(MySqlQueryStats.TableFullSentence, StringComparison.Ordinal)
                 && p.Remedy == MySqlQueryStats.TableFullRemedy);
+            var newSql = $"SELECT COUNT(*) AS {marker}_when_full FROM orders WHERE customer_id = 3";
             var overflowBefore = Convert.ToInt64(await db.ScalarAsync(OverflowCountSql), CultureInfo.InvariantCulture);
             for (var i = 0; i < 5; i++)
-                await db.ScalarAsync(markerSql);
+                await db.ScalarAsync(newSql);
             (Convert.ToInt64(await db.ScalarAsync(OverflowCountSql), CultureInfo.InvariantCulture) - overflowBefore)
-                .Should().BeGreaterThanOrEqualTo(5, "the marker's runs are counted in the overflow row");
+                .Should().BeGreaterThanOrEqualTo(5, "a new statement's runs are counted in the overflow row");
             output.WriteLine("MySQL digest table full: the marker's detail and plan checks need its own digest and were not run.");
             return;
         }

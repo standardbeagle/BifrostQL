@@ -160,6 +160,10 @@ public static class TestDatabases
         }
     }
 
+    /// <summary>A server-level connection outside the pool: SqlClient's pool answers a failed login from memory for a while.</summary>
+    internal static DbConnection OpenMasterUnpooled(TestEngine engine)
+        => OpenMaster(engine, (MasterConnectionString(engine) ?? throw new InvalidOperationException(NotConfiguredReason(engine))).TrimEnd(';') + ";Pooling=false");
+
     private static DbConnection OpenMaster(TestEngine engine, string master) => engine switch
     {
         TestEngine.SqlServer => new SqlConnection(master),

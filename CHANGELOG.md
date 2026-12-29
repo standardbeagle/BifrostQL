@@ -79,6 +79,11 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A workflow update that changes no row can fail its step.** An update step whose row was missing, or out of the
+  caller's reach, reported success and the run committed its other steps. `"required": true` on the step now fails
+  the run with `not_found`, as it does on a query step. Without it nothing changes.
+  `IWorkflowDataExecutor.UpdateAsync` returns the number of rows changed (`Task<int>` instead of `Task`): code that calls it
+  compiles as before, and a host's own implementation must return the count.
 - **A dashboard chart tile queries once for the chart it was given.** Binding a tile to another saved chart left it
   repeating its aggregate about six times a second for as long as the dashboard was open, and redrawing its bars each
   time, so a click on a bar was often lost.

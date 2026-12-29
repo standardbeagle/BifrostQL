@@ -103,9 +103,8 @@ namespace BifrostQL.Core.Modules.Connectors
                       $"WHERE {dialect.EscapeIdentifier(idColumn.DbName)} = {dialect.CastParameterReference(dialect.ParameterPrefix + "id", idColumn.DataType)}";
 
             var values = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-            await using (var connection = _factory.GetConnection())
+            await using (var connection = await WriteConnection.OpenAsync(_factory, ct))
             {
-                await connection.OpenAsync(ct);
                 await using var command = connection.CreateCommand();
                 command.CommandText = sql;
                 Add(command, dialect.ParameterPrefix + "id", id);
@@ -195,8 +194,7 @@ namespace BifrostQL.Core.Modules.Connectors
             var sql = $"UPDATE {dialect.TableReference(_table.TableSchema, _table.DbName)} SET {string.Join(", ", sets)} " +
                       $"WHERE {dialect.EscapeIdentifier(idColumn.DbName)} = {dialect.CastParameterReference(dialect.ParameterPrefix + "id", idColumn.DataType)} " +
                       $"AND {dialect.EscapeIdentifier(refreshColumn.DbName)} = {dialect.CastParameterReference(dialect.ParameterPrefix + "p_refreshed_from", refreshColumn.DataType)}";
-            await using var connection = _factory.GetConnection();
-            await connection.OpenAsync(ct);
+            await using var connection = await WriteConnection.OpenAsync(_factory, ct);
             await using var command = connection.CreateCommand();
             command.CommandText = sql;
             foreach (var (name, value) in parameters)

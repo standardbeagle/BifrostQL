@@ -239,8 +239,7 @@ namespace BifrostQL.Server.Connectors
             if (keyManager is null || string.IsNullOrWhiteSpace(keyRef))
                 return null;
             var d = _connFactory.Dialect;
-            await using var connection = _connFactory.GetConnection();
-            await connection.OpenAsync(ct);
+            await using var connection = await WriteConnection.OpenAsync(_connFactory, ct);
             await using var command = connection.CreateCommand();
             command.CommandText = $"SELECT {d.EscapeIdentifier(dto.ColumnName)} FROM {d.TableReference(Table.TableSchema, Table.DbName)} " +
                                   $"WHERE {d.EscapeIdentifier(_key.ColumnName)} = {d.ParameterPrefix}id";

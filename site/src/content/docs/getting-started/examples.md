@@ -66,7 +66,7 @@ Or with pnpm:
 pnpm add @standardbeagle/edit-db @tanstack/react-query
 ```
 
-`@standardbeagle/edit-db` requires React 18+ and declares `@tanstack/react-query` `^5.0.0` as a peer dependency.
+`@standardbeagle/edit-db` requires React 18 (18.2 or newer) or 19 and declares `@tanstack/react-query` `^5.0.0` as a peer dependency.
 
 See the [Embeddable Data Editor guide](/BifrostQL/guides/embedded-editor/) for integration, props, and theming.
 

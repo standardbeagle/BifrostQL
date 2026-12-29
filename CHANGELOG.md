@@ -71,6 +71,12 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+### Changed
+
+- **`@standardbeagle/edit-db` runs on React 19 as well as React 18.** Its peer range is now
+  `^18.2.0 || ^19.0.0`. `@bifrostql/react` already allowed both and is now tested on both. Nothing changes for
+  an app on React 18. The desktop UI runs on React 19.
+
 ## 0.4.62 — 2026-12-29 (webhooks and logins after a database restart, workflows without a request, concurrency tokens)
 
 Tag `v0.4.62` · NuGet `0.4.1293`.

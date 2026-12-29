@@ -38,7 +38,7 @@ pnpm add @standardbeagle/edit-db @tanstack/react-query
 
 ### Prerequisites
 
-- React 18 or higher
+- React 18 (18.2 or newer) or 19
 - @tanstack/react-query 5.x
 - A GraphQL API endpoint (BifrostQL recommended)
 

@@ -14,11 +14,11 @@ npm install @bifrostql/react @tanstack/react-query react react-dom
 
 ### Peer Dependencies
 
-| Package                 | Version   |
-| ----------------------- | --------- |
-| `react`                 | >= 18.0.0 |
-| `react-dom`             | >= 18.0.0 |
-| `@tanstack/react-query` | >= 5.0.0  |
+| Package                 | Version  |
+| ----------------------- | -------- |
+| `react`                 | 18 or 19 |
+| `react-dom`             | 18 or 19 |
+| `@tanstack/react-query` | 5        |
 
 ## Quick Start
 

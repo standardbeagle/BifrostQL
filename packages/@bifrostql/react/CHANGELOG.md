@@ -8,6 +8,10 @@ the call-site update it requires.
 
 ## Unreleased
 
+### Changed
+
+- Developed and tested on React 19, and tested on React 18.2 and 18.3. The peer range already allowed both, and nothing changes for an app on React 18.
+
 ### Added
 
 - `uploadFile(client, table, column, file, { recordId, onProgress, signal })` sends the file of a column that declares `upload` and resolves with its upload token; `fileContentFromToken(token)` is the file column's value for `insertWithFiles`. A refusal of the bytes rejects with `BifrostUploadError` (`status`). `useBifrostClient()` now also carries the provider's `endpoint`, and its `mutate` takes a `signal`. Needs a BifrostQL server from this release.

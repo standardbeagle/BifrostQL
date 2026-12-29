@@ -79,6 +79,9 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A dashboard chart tile queries once for the chart it was given.** Binding a tile to another saved chart left it
+  repeating its aggregate about six times a second for as long as the dashboard was open, and redrawing its bars each
+  time, so a click on a bar was often lost.
 - **edit-db's Back reaches the page the editor opened on.** The first navigation dropped the start page
   from history, so Back greyed out after one move. Forward on the newest page no longer jumps to the
   oldest, and back to a page reached by a relative link (`7`, `../..`) returns to its full path.

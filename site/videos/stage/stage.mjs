@@ -93,6 +93,23 @@ export function sqlClientArgs(engine, {db} = {}) {
   throw new Error(`runSql: unknown engine ${engine}`);
 }
 
+// The runners stop a test database nothing has used for a while
+// (docker-compose.test.yml), so a stage starts the engine it needs, as a bare
+// `dotnet test` does (LocalTestServices). A container named by
+// BIFROST_*_CONTAINER is the caller's own: never started here.
+const started = new Set();
+export function ensureEngine(engine) {
+  const e = ENGINES[engine];
+  if (started.has(engine) || e.container !== {sqlserver: 'bifrost-mssql', postgres: 'bifrost-pg', mysql: 'bifrost-mysql'}[engine]) return;
+  const up = spawnSync('docker', ['inspect', '-f', '{{.State.Health.Status}}', e.container], {encoding: 'utf8'});
+  if (up.stdout?.trim() !== 'healthy') {
+    log('starting', e.container);
+    const r = spawnSync('docker', ['compose', '-f', path.join(REPO, 'docker-compose.test.yml'), 'up', '-d', '--wait', engine], {encoding: 'utf8'});
+    if (r.status !== 0) throw new Error(`could not start ${e.container} (exit ${r.status}):\n${(r.stderr || '').slice(-2000)}`);
+  }
+  started.add(engine);
+}
+
 // Run SQL inside the engine's container (its own client, no driver needed on
 // the host). Throws with the client's output on failure.
 export function runSql(engine, sql, {db} = {}) {
@@ -113,6 +130,7 @@ export function createDatabase(engine, purpose, {name: fixed} = {}) {
   if (engine === 'sqlite') {
     throw new Error('createDatabase: use stage.sqliteDb(file) for SQLite');
   }
+  ensureEngine(engine);
   const e = ENGINES[engine];
   const name = fixed || testDbName(purpose);
   if (fixed && !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(fixed)) throw new Error(`createDatabase: bad database name ${fixed}`);

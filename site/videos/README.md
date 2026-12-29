@@ -208,7 +208,8 @@ down on SIGTERM (processes killed, databases dropped).
   viewer reads the database name (the desktop UI and its commands show it): a
   leftover from a crashed take is dropped first, and renders hold a lock, so
   one take at a time uses it (SQL Server only). `db.sql(text)` runs SQL through
-  `docker exec`. `stage.sqliteDb(file)` for SQLite.
+  `docker exec`. A stopped test container is started first (the runners stop
+  one nothing has used for a while). `stage.sqliteDb(file)` for SQLite.
 - `stage.startHost(id, {db, port, metadata, settings, project})`: a host
   (default `src/BifrostQL.Host`) with its own `appsettings.json` in a per-take
   content root. `restartHost(id, {metadata})` restarts it with new metadata.

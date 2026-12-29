@@ -550,7 +550,9 @@ namespace BifrostQL.Core.Schema
         /// <summary>
         /// Why <paramref name="column"/> is left out of the tree inputs (<c>&lt;t&gt;_sync_insert</c>,
         /// <c>&lt;t&gt;_save</c>). Keys stay (optional): a row with a key is reconciled against the
-        /// stored row. A column no caller may write leaves them as it leaves the row inputs (E19).
+        /// stored row. A column no caller may write leaves them as it leaves the row inputs (E19). An
+        /// engine-managed concurrency token stays, as it does in the update input, because an existing
+        /// row is updated with it; a new row's insert drops it.
         /// </summary>
         private RowInputExclusion TreeInputExclusion(ColumnDto column)
         {
@@ -558,7 +560,7 @@ namespace BifrostQL.Core.Schema
                 return RowInputExclusion.Hidden;
             if (IsBlindIndexTarget(column))
                 return RowInputExclusion.BlindIndex;
-            if (column.IsComputed)
+            if (column.IsComputed && !IsConcurrencyToken(column))
                 return RowInputExclusion.Computed;
             if (IsUnconditionallyWriteDenied(column))
                 return RowInputExclusion.WriteDenied;

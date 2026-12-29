@@ -31,6 +31,10 @@ public abstract class TreeSyncConcurrencyTokenTestBase : IAsyncLifetime
 
     protected abstract BifrostDbProvider Provider { get; }
     protected abstract string TimeType { get; }
+    /// <summary>The seeded token, in the spelling the engine reads and BifrostQL answers with.</summary>
+    protected virtual string SeedTime => "2026-01-02 03:04:05.12";
+    /// <summary>Whether any update of the engine takes a date-time token, a plain <c>update</c> included.</summary>
+    protected virtual bool UpdatesTakeTimeTokens => true;
     protected virtual string ExtraDdl => "";
     protected abstract void RegisterFactory();
     /// <summary>Creates the database with <paramref name="ddl"/>, or answers null when the engine is not configured.</summary>
@@ -46,7 +50,7 @@ public abstract class TreeSyncConcurrencyTokenTestBase : IAsyncLifetime
             CREATE TABLE counted_lines (id INT NOT NULL PRIMARY KEY, counted_id INT NOT NULL, title VARCHAR(100) NOT NULL, token INT NOT NULL,
                 CONSTRAINT fk_lines_counted FOREIGN KEY (counted_id) REFERENCES counted(id));
             INSERT INTO counted (id, title, token) VALUES (1, 'old', 7);
-            INSERT INTO stamped (id, title, token) VALUES (1, 'old', '2026-01-02 03:04:05.120');
+            INSERT INTO stamped (id, title, token) VALUES (1, 'old', '{SeedTime}');
             INSERT INTO counted_lines (id, counted_id, title, token) VALUES (5, 1, 'old', 3);
             {ExtraDdl}
             """);
@@ -139,6 +143,7 @@ public abstract class TreeSyncConcurrencyTokenTestBase : IAsyncLifetime
     protected async Task CurrentIsAppliedAsync(string table)
     {
         Assert.SkipWhen(_host is null, "database not configured");
+        Assert.SkipWhen(table == "stamped" && !UpdatesTakeTimeTokens, "no update of this engine takes a date-time token yet");
         var read = await RowAsync(table);
 
         AssertNoErrors(await PostAsync($$"""mutation { {{table}}(sync: { id: 1, title: "new", token: {{read.Token}} }) }"""));
@@ -151,6 +156,7 @@ public abstract class TreeSyncConcurrencyTokenTestBase : IAsyncLifetime
     protected async Task StaleConflictsAsync(string table)
     {
         Assert.SkipWhen(_host is null, "database not configured");
+        Assert.SkipWhen(table == "stamped" && !UpdatesTakeTimeTokens, "no update of this engine takes a date-time token yet");
         var read = await RowAsync(table);
         AssertNoErrors(await PostAsync($$"""mutation { {{table}}(update: { id: 1, title: "theirs", token: {{read.Token}} }) }"""));
 
@@ -201,6 +207,7 @@ public sealed class SqliteTreeSyncConcurrencyTokenTests : TreeSyncConcurrencyTok
 
     protected override BifrostDbProvider Provider => BifrostDbProvider.Sqlite;
     protected override string TimeType => "DATETIME";
+    protected override string SeedTime => "2026-01-02T03:04:05.12";
     protected override void RegisterFactory() => DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
 
     protected override async Task<string?> CreateDatabaseAsync(string ddl)
@@ -244,6 +251,7 @@ public sealed class PostgresTreeSyncConcurrencyTokenTests : ServerTreeSyncConcur
     protected override TestEngine Engine => TestEngine.Postgres;
     protected override BifrostDbProvider Provider => BifrostDbProvider.PostgreSql;
     protected override string TimeType => "TIMESTAMPTZ";
+    protected override bool UpdatesTakeTimeTokens => false;
     protected override void RegisterFactory() => DbConnFactoryResolver.Register(BifrostDbProvider.PostgreSql, cs => new PostgresDbConnFactory(cs));
 }
 

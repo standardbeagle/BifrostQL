@@ -633,10 +633,12 @@ The message carries no current column values.
 | Token type | On each write |
 |------------|---------------|
 | Numeric (`int`, `bigint`, `decimal`, …) | Incremented by 1 (checked arithmetic; an at-max token returns an overflow error instead of wrapping) |
-| Datetime (`datetime`, `datetimeoffset`) | Restamped to the current UTC time |
+| Datetime (`datetime`, `datetime2`, `datetimeoffset`, `timestamp`, `timestamptz`) | Restamped to the current UTC time |
 | SQL Server `rowversion` (catalog type `timestamp`) | Advanced by the database; BifrostQL only guards |
 
 A SQL Server `rowversion` column (bare `timestamp` in SQL Server is the same type) is binary, not a date: it reads as a base64 string, it is read-only (absent from insert inputs), and it appears in the update, `sync` and `save` inputs only when it is the table's `concurrency-token`. Send back the base64 value you read; BifrostQL compares it as binary in the WHERE and leaves the column out of the SET, because the database advances it on every write. On MySQL, PostgreSQL and SQLite, `timestamp` keeps its date-time meaning.
+
+A datetime token is only as fine as its column: in one that keeps whole seconds, such as MySQL's `DATETIME`, two writes within one second carry the same token, and the second is not seen as a conflict. Use a column with a fraction (`DATETIME(6)`) or a numeric token.
 
 PostgreSQL's `xmin` is not supported as a token; naming it fails model load.
 

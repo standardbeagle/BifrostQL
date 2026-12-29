@@ -216,7 +216,7 @@ export default async function run(d) {
   const n5 = line('n5');
   await d.clearLabels();
   await scrollGrid(cell(ORDER, 'status'), true);
-  await rowBy('orderId', ORDER).hover();
+  await d.moveTo(cell(ORDER, 'orderDate'), {ms: 400}); // the row's actions show under the pointer
   await d.click(rowBy('orderId', ORDER).locator('td[data-col-id="_actions"]').getByRole('button', {name: /edit/i}).first(), {after: 300});
   const form = side.getByRole('dialog');
   await form.getByText(`Sales Order: ${ORDER}`).waitFor({timeout: 10000});

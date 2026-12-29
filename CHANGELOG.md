@@ -79,6 +79,10 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A tree `sync` accepts the current concurrency token.** The sync dropped every unchanged column, the token too, and then
+  refused the update for not carrying one. A current token is now applied, a stale one answers `CONFLICT`, a
+  missing one is still refused, and an unchanged token alone writes nothing. A SQL Server `rowversion` token is now a
+  field of the `sync` and `save` inputs; without it a table versioned that way could not be updated by either. (#215)
 - **A dashboard chart tile queries once for the chart it was given.** Binding a tile to another saved chart left it
   repeating its aggregate about six times a second for as long as the dashboard was open, and redrawing its bars each
   time, so a click on a bar was often lost.

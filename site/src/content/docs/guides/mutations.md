@@ -636,13 +636,17 @@ The message carries no current column values.
 | Datetime (`datetime`, `datetimeoffset`) | Restamped to the current UTC time |
 | SQL Server `rowversion` (catalog type `timestamp`) | Advanced by the database; BifrostQL only guards |
 
-A SQL Server `rowversion` column (bare `timestamp` in SQL Server is the same type) is binary, not a date: it reads as a base64 string, it is read-only (absent from insert inputs), and it appears in the update input only when it is the table's `concurrency-token`. Send back the base64 value you read; BifrostQL compares it as binary in the WHERE and leaves the column out of the SET, because the database advances it on every write. On MySQL, PostgreSQL and SQLite, `timestamp` keeps its date-time meaning.
+A SQL Server `rowversion` column (bare `timestamp` in SQL Server is the same type) is binary, not a date: it reads as a base64 string, it is read-only (absent from insert inputs), and it appears in the update, `sync` and `save` inputs only when it is the table's `concurrency-token`. Send back the base64 value you read; BifrostQL compares it as binary in the WHERE and leaves the column out of the SET, because the database advances it on every write. On MySQL, PostgreSQL and SQLite, `timestamp` keeps its date-time meaning.
 
 PostgreSQL's `xmin` is not supported as a token; naming it fails model load.
 
 ### Upserts and batch writes on token tables
 
 A batch containing any `upsert` action bypasses the set-based bulk fast path and runs row by row. Each upsert probes for the row by primary key inside the batch transaction: if the row exists, it delegates to the per-row update path, where `concurrency-token` is enforced and a stale token fails the batch with `CONFLICT` and rolls back; if the row does not exist, it delegates to insert. A batch of `update` actions on a token-guarded table enforces each action's token the same way, falling back to the per-row path whenever rows carry different token values.
+
+### Tree syncs on token tables
+
+A `sync` writes only the columns that differ from the stored row, and each existing row it changes, nested rows included, must carry its own token. A stale token answers `CONFLICT` and rolls the whole tree back; a changed row without a token is refused. A row whose token is current and whose other columns are unchanged is not written, so its token stays as it is.
 
 ## A save chosen as a deadlock victim
 

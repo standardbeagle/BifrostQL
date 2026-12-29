@@ -7,21 +7,21 @@ import DemoVideo from '../../../components/DemoVideo.astro';
 
 BifrostQL ships a desktop database explorer app built on [Photino.NET](https://www.tryphotino.io/) — a lightweight native window that wraps a web view. Give it a connection string for SQL Server, PostgreSQL, MySQL, or SQLite to open a local GraphQL playground, schema browser, and table editor.
 
-The recording below is a tour of just under four minutes, on a SQL Server
+The recording below is a tour of about five and a half minutes, on a SQL Server
 database with made-up data. A saved server opens in one click, and the app follows one order
 through the grid: customer names and formatted money, an edit saved and read back with SQL,
-a sort by a foreign key's label, a second sort key, a filter chip and Ctrl+G. It then shows
-the order's lines, a customer found with Ctrl+K and its orders, the ER diagram, the query
-builder's inferred join, the SQL console's plain errors, a generated form run on that order,
-charts, a pivot, a grouped report, a dashboard whose tiles filter each other, and the
-Performance pane. A second copy on a `SELECT`-only login shows a read-only grid and a refused
-`UPDATE`. The app runs headless in the recording, served to a browser tab with
-`--enable-http-bridge`; in the desktop window every pane shown is there without a flag.
+a sort by a foreign key's label, a filter chip and Ctrl+G. It then shows the order's lines,
+a customer found with Ctrl+K and its orders, the query builder's inferred join, the SQL
+console's plain errors, a generated form run on that order, charts, a pivot, a dashboard
+whose tiles filter each other, and the Performance pane. A second copy on a `SELECT`-only
+login shows a read-only grid and a refused `UPDATE`. The app runs headless in the recording,
+served to a browser tab with `--enable-http-bridge`; in the desktop window every pane shown
+is there without a flag.
 
 <DemoVideo
   scene="desktop-ui"
   title="Your database, ready to work"
-  description="A tour of the BifrostQL desktop app on one SQL Server database: browse and edit, whole-database search, relationships and the ER diagram, the query builder, SQL console and form builder, charts, pivots, reports, cross-filtered dashboards, the Performance pane, and a read-only login."
+  description="A tour of the BifrostQL desktop app on one SQL Server database: browse and edit, whole-database search, related rows, the query builder, SQL console and form builder, charts, pivots, cross-filtered dashboards, the Performance pane, and a read-only login."
 />
 
 ## Install

@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 
 const Dialog = React.forwardRef<
-  React.ElementRef<typeof DialogPrimitive.Root>,
+  never,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Root>
 >(({ ...props }, _ref) => {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />
@@ -22,7 +22,7 @@ const DialogTrigger = React.forwardRef<
 DialogTrigger.displayName = "DialogTrigger"
 
 const DialogPortal = React.forwardRef<
-  React.ElementRef<typeof DialogPrimitive.Portal>,
+  never,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Portal>
 >(({ ...props }, _ref) => {
   return <DialogPrimitive.Portal data-slot="dialog-portal" {...props} />

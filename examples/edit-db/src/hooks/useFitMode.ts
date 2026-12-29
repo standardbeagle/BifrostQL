@@ -28,7 +28,7 @@ export interface UseFitModeResult {
  * the settled size runs.
  */
 export function useFitMode(
-    scrollRef: RefObject<HTMLDivElement>,
+    scrollRef: RefObject<HTMLDivElement | null>,
     onPageSizeChange: (pageSize: number) => void,
 ): UseFitModeResult {
     const [fitMode, setFitMode] = useState(true);

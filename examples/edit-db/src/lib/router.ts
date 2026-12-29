@@ -7,7 +7,7 @@
 //   parts joined with '::', lib/row-id.ts), which a decode before the split would break.
 // - usePath is the whole location, query and hash included: the grid's filters live in the query, and
 //   onLocate hands the location to the host.
-import { createElement, type ComponentProps } from 'react';
+import { createElement, type ComponentProps, type ReactElement } from 'react';
 import {
     Routes as RouterRoutes,
     useNavigation,
@@ -29,7 +29,7 @@ export type { BlockedNavigation, NavigationBlocker } from '@standardbeagle/virtu
 /** The router's parameter map; the package does not export its name. */
 type RouteParams = ReturnType<typeof useRawParams>;
 
-export function Routes(props: Omit<ComponentProps<typeof RouterRoutes>, 'match'>) {
+export function Routes(props: Omit<ComponentProps<typeof RouterRoutes>, 'match'>): ReactElement {
     return createElement(RouterRoutes, { ...props, match: 'best' });
 }
 

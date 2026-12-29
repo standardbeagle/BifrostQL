@@ -37,7 +37,7 @@ function isEngaged({ element, pointerInside, pressed, dismissOnPress }: TriggerS
  * whose trigger does nothing but show it.
  */
 const HoverCard = React.forwardRef<
-  React.ElementRef<typeof HoverCardPrimitive.Root>,
+  never,
   React.ComponentPropsWithoutRef<typeof HoverCardPrimitive.Root> & { dismissOnPress?: boolean }
 >(({ open, defaultOpen, onOpenChange, dismissOnPress = true, ...props }, _ref) => {
   const trigger = React.useRef<TriggerState>({ element: null, pointerInside: false, pressed: false, dismissOnPress, close: () => {} })

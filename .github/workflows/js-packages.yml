@@ -65,6 +65,17 @@ jobs:
         working-directory: packages/@bifrostql/types
         run: node -e "import('@bifrostql/types').then(t => { if (t.Status.PENDING !== 0) throw new Error('Status is missing') })"
 
+      # As a consumer does it: npm refuses packages whose peer ranges do not fit each other.
+      - name: Install the packed React packages with plain npm
+        run: |
+          app=$(mktemp -d)
+          for pkg in types react app-shell; do
+            pnpm --dir "packages/@bifrostql/$pkg" pack --pack-destination "$app"
+          done
+          cd "$app"
+          npm init -y
+          npm install ./*.tgz
+
       # The React hook lifecycle models (testwalk.kdl, models/*.kdl). The desktop UI's and edit-db's run
       # inside test:js; the react and app-shell packages' run through testwalk.
       - uses: actions/setup-dotnet@v5

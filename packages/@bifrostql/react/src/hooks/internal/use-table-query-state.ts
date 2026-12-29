@@ -156,8 +156,12 @@ export function useTableQueryState({
     clampPageSize(initialUrlState?.pageSize, allowedPageSizes, initialPageSize),
   );
 
-  const urlDebounceTimerRef = useRef<ReturnType<typeof setTimeout>>();
-  const filterDebounceTimerRef = useRef<ReturnType<typeof setTimeout>>();
+  const urlDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  const filterDebounceTimerRef = useRef<
+    ReturnType<typeof setTimeout> | undefined
+  >(undefined);
   const columnFields = useMemo(
     () => columns.map((column) => column.field),
     [columns],

@@ -530,7 +530,8 @@ export default async function run(d) {
   await plan.locator('.react-flow__node').nth(3).waitFor({timeout: 20000});
   await park(d);
   await d.sleep(500);
-  await d.frame([plan.locator('.react-flow__node').first(), plan.locator('.react-flow__node').last()], {pad: 70, ms: 700, max: 1.8});
+  const nodes = plan.locator('.react-flow__node');
+  await d.frame([nodes.filter({hasText: 'SELECT'}).first(), nodes.filter({hasText: 'dbo.Customer'}).first(), nodes.filter({hasText: 'dbo.SalesOrder'}).first()], {pad: 50, ms: 700, max: 1.8});
   d.mark('probe-plan');
   await n19c.done;
   await d.unfocus({ms: 300});
@@ -838,7 +839,11 @@ INSERT INTO dbo.Delivery VALUES
   await side.getByRole('region', {name: 'Profile editor'}).or(side.getByText('Expose to assistant')).first().waitFor({timeout: 10000});
   await n31d.at('hide a column');
   await d.click(side.getByRole('button', {name: 'Edit SalesOrder'}).or(side.getByRole('button', {name: 'Edit Sales Order'})).first(), {after: 500});
+  // The column rows (Visible, Label) sit below the fold of the editor.
+  await side.getByRole('textbox', {name: 'Label: SalesOrder.Channel'}).scrollIntoViewIfNeeded();
   await park(d);
+  const colLabel = (c) => side.getByRole('textbox', {name: `Label: SalesOrder.${c}`});
+  await d.frame([side.getByRole('switch', {name: 'Visible: SalesOrder.OrderId'}), colLabel('OrderId'), colLabel('Channel')], {pad: 90, ms: 600, max: 1.6});
   d.mark('probe-metadata');
   await n31d.done;
 

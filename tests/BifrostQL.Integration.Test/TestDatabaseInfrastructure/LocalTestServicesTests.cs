@@ -28,6 +28,28 @@ public sealed class LocalTestServicesTests
         => LocalTestServices.Needed(Env(AllThree), port => port == 55440).Should().Equal("sqlserver", "mysql");
 
     [Fact]
+    public void An_engine_that_answers_is_waited_for_and_no_other()
+    {
+        LocalTestServices.AlreadyUp(Env(AllThree), port => port == 55440).Should().Equal(TestEngine.Postgres);
+        LocalTestServices.AlreadyUp(Env([.. AllThree, ("CI", "true")]), _ => true).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task The_wait_ends_at_the_first_login_that_works()
+    {
+        var tries = 0;
+        var error = await LocalTestServices.WaitUntilOpensAsync(
+            () => ++tries < 3 ? throw new IOException("starting") : Task.CompletedTask, TimeSpan.FromMinutes(5), TimeSpan.FromMilliseconds(1));
+        error.Should().BeNull();
+        tries.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task A_server_that_never_takes_a_login_ends_the_wait_with_its_error()
+        => (await LocalTestServices.WaitUntilOpensAsync(() => throw new IOException("refused"), TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(5)))
+            .Should().BeOfType<IOException>().Which.Message.Should().Be("refused");
+
+    [Fact]
     public void The_s3_store_is_started_when_configured_on_this_machine_and_silent()
     {
         LocalTestServices.Needed(Env(("BIFROST_TEST_MINIO", "http://127.0.0.1:59000")), _ => false).Should().Equal("minio");

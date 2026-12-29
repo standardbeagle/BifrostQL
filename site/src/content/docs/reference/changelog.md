@@ -23,6 +23,55 @@ their fixes are in the full changelog.
 
 ## Unreleased
 
+## 0.4.62 — 2026-12-29 (webhooks and logins after a database restart, workflows without a request, concurrency tokens)
+
+Tag `v0.4.62` · NuGet pending.
+
+### Changed
+
+- **edit-db routes with `@standardbeagle/virtual-router` 1.5**, the package its router was extracted
+  into in 2024, instead of its own copy (`examples/edit-db/src/hooks/usePath.tsx`, removed). The package is
+  now a dependency of `@standardbeagle/edit-db`. An editor inside a host's virtual-router `PathProvider`
+  joins the host's router: one history, and a host navigation away from staged grid edits asks first.
+
+### Fixed
+
+- **A date-time `concurrency-token` works on PostgreSQL and SQLite.** PostgreSQL refused every update of such a table. On
+  SQLite a token stored with a space answered `CONFLICT` when it was sent back, and so did every token BifrostQL had
+  written itself, unless the host ran in UTC. A new token is now stored without a zone in a column that keeps
+  none, and rows that hold an older one still update. A file mutation's date-time `concurrencyToken` is no longer read in
+  the host's time zone.
+- **A workflow update that changes no row can fail its step.** An update step whose row was missing, or out of the
+  caller's reach, reported success and the run committed its other steps. `"required": true` on the step now fails
+  the run with `not_found`, as it does on a query step. Without it nothing changes.
+  `IWorkflowDataExecutor.UpdateAsync` returns the number of rows changed (`Task<int>` instead of `Task`): code that calls it
+  compiles as before, and a host's own implementation must return the count.
+- **A workflow runs without an HTTP request.** Every step of a workflow that a hosted service or a timer started, the
+  built-in scheduler's included, failed because the executor looked for its GraphQL endpoint in the current request. It now
+  uses the only registered endpoint. A host with several names one in `Workflows:Endpoint`; without it such a run
+  fails and writes nothing. A run within a request is unchanged.
+- **A tree `sync` accepts the current concurrency token.** The sync dropped every unchanged column, the token too, and then
+  refused the update for not carrying one. A current token is now applied, a stale one answers `CONFLICT`, a
+  missing one is still refused, and an unchanged token alone writes nothing. A SQL Server `rowversion` token is now a
+  field of the `sync` and `save` inputs; without it a table versioned that way could not be updated by either. (#215)
+- **An inbound webhook is no longer lost when the database has just restarted.** Inbound hooks opened their own
+  connection and failed when the pool handed them one the server had ended; a sender that does not retry
+  lost the event. They now start on a new connection, as every mutation does, and the event is stored once. The same holds for
+  `approve` and `reject`, the review, release and undo of deferred changes, the lookup of API tokens, and the
+  reading and refreshing of connection secrets. (#177)
+- **A password login, a hosted upload and an outbox requeue no longer fail on a connection the database has ended.**
+  Neither does a password change or a provider's `OnConnectedFunction`. Each starts on a new connection, once.
+- **A dashboard chart tile queries once for the chart it was given.** Binding a tile to another saved chart left it
+  repeating its aggregate about six times a second for as long as the dashboard was open, and redrawing its bars each
+  time, so a click on a bar was often lost.
+- **edit-db's Back reaches the page the editor opened on.** The first navigation dropped the start page
+  from history, so Back greyed out after one move. Forward on the newest page no longer jumps to the
+  oldest, and back to a page reached by a relative link (`7`, `../..`) returns to its full path.
+- **`_eq` and `_in` on an encrypted column with a `blind-index` work through GraphQL.** `/graphql`, the binary
+  WebSocket and GraphQL frontends refused every such filter with `ACCESS_DENIED`, although field encryption was
+  configured; only the other protocol adapters found the rows. GraphQL requests now use the host's registered
+  `IQueryTransformerService`, so a host that replaced that service sees its own used there too.
+
 ## 0.4.61 — 2026-12-27 (file transfers through BifrostQL, SQL Server row counts and dead connections)
 
 Tag `v0.4.61` · NuGet `0.4.1245`.

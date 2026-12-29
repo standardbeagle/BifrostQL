@@ -3,6 +3,7 @@ using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.QueryModel.TestFixtures;
+using BifrostQL.Sqlite;
 using FluentAssertions;
 using Microsoft.Data.Sqlite;
 using Xunit;
@@ -20,7 +21,7 @@ public sealed class UndeclaredConnectionTransformerTests
         .WithTable("orders", t => t.WithPrimaryKey("id").WithColumn("title", "nvarchar"))
         .Build();
 
-    public static TheoryData<string> Reads => new() { "connection", "transaction", "row", "applies" };
+    public static TheoryData<string> Reads => new() { "connection", "transaction", "row", "applies", "no dialect" };
 
     [Theory]
     [MemberData(nameof(Reads))]
@@ -42,6 +43,11 @@ public sealed class UndeclaredConnectionTransformerTests
         context.StoredRowRead.Should().BeFalse();
     }
 
+    /// <summary>A rule may render SQL text with the dialect and read nothing.</summary>
+    [Fact]
+    public async Task A_dialect_that_is_there_is_not_a_read()
+        => (await RunAsync(new Rule("no dialect", declared: false), SqliteDialect.Instance)).StoredRowRead.Should().BeFalse();
+
     /// <summary>The watch ends with a transformer that throws, too.</summary>
     [Fact]
     public async Task A_read_after_a_transformer_threw_is_not_noted()
@@ -55,9 +61,9 @@ public sealed class UndeclaredConnectionTransformerTests
         context.StoredRowRead.Should().BeFalse();
     }
 
-    private static async Task<MutationTransformContext> RunAsync(IMutationTransformer rule)
+    private static async Task<MutationTransformContext> RunAsync(IMutationTransformer rule, ISqlDialect? dialect = null)
     {
-        var context = Context();
+        var context = Context(dialect);
         await ChainOf(rule).TransformAsync(
             Model.GetTableFromDbName("orders"), MutationType.Insert, new() { ["title"] = "a" }, context);
         return context;
@@ -65,11 +71,12 @@ public sealed class UndeclaredConnectionTransformerTests
 
     private static MutationTransformersWrap ChainOf(IMutationTransformer rule) => new() { Transformers = new[] { rule } };
 
-    private static MutationTransformContext Context() => new MutationTransformContext
+    private static MutationTransformContext Context(ISqlDialect? dialect = null) => new MutationTransformContext
     {
         Model = Model,
         UserContext = new Dictionary<string, object?>(),
         Connection = new SqliteConnection(),
+        Dialect = dialect,
     }.WithStoredRowTracking();
 
     private sealed class Rule(string read, bool declared) : IMutationTransformer
@@ -90,6 +97,7 @@ public sealed class UndeclaredConnectionTransformerTests
             {
                 case "connection": connection = context.Connection; break;
                 case "transaction": transaction = context.Transaction; break;
+                case "no dialect": _ = context.Dialect; break;
                 case "throws": throw new InvalidOperationException();
                 case "row":
                     // The context has no dialect, so the helper refuses after it looked.

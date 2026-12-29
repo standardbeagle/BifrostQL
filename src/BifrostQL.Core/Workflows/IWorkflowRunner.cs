@@ -277,12 +277,13 @@ public sealed class WorkflowRunner : IWorkflowRunner
         var id = ResolveValue(RequiredProperty(payload, "id"), context)
             ?? throw new WorkflowStepException("step_failed", StepError);
         var row = await context.Executor.QuerySingleAsync(table, id, context.UserContext, context.CancellationToken);
-        if (row is null
-            && payload.TryGetProperty("required", out var required)
-            && required.ValueKind == JsonValueKind.True)
+        if (row is null && RequiresRow(payload))
             throw new WorkflowStepException("not_found", "Workflow row was not found.");
         return row;
     }
+
+    private static bool RequiresRow(JsonElement payload)
+        => payload.TryGetProperty("required", out var required) && required.ValueKind == JsonValueKind.True;
 
     private async Task<object?> RunMutationAsync(WorkflowStep step, WorkflowExecutionContext context)
     {
@@ -294,7 +295,12 @@ public sealed class WorkflowRunner : IWorkflowRunner
         if (string.Equals(action, "insert", StringComparison.OrdinalIgnoreCase))
             await context.Executor.InsertAsync(table, values, context.UserContext, context.CancellationToken);
         else if (string.Equals(action, "update", StringComparison.OrdinalIgnoreCase))
-            await context.Executor.UpdateAsync(table, values, context.UserContext, context.CancellationToken);
+        {
+            // An update that finds no row passes unless the step requires it: running workflows rely on that.
+            var affectedRows = await context.Executor.UpdateAsync(table, values, context.UserContext, context.CancellationToken);
+            if (affectedRows == 0 && RequiresRow(payload))
+                throw new WorkflowStepException("not_found", "Workflow row was not found.");
+        }
         else
             throw new WorkflowStepException("step_failed", StepError);
 

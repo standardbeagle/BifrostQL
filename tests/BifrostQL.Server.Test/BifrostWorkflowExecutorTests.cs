@@ -298,6 +298,29 @@ public sealed class BifrostWorkflowExecutorTests : IAsyncLifetime
         await act.Should().NotThrowAsync("an in-tenant update is permitted by policy");
     }
 
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(0, 1)]
+    [InlineData(2, 0)]
+    [InlineData(99, 0)]
+    public async Task UpdateAsync_ReturnsTheRowsItChanged(int id, int expected)
+    {
+        // Order 2 is another tenant's and order 99 does not exist. Order 0 is the caller's, and the
+        // field answers it with its key, the same 0 it answers for no row.
+        var (executor, userContext, provider) = BuildExecutor(role: "user", tenantId: 1);
+        await using var _ = provider;
+        await using (var insert = new SqliteCommand("INSERT INTO Orders (Id, tenant_id, total) VALUES (0, 1, 5.0)", _keepAlive))
+            await insert.ExecuteNonQueryAsync();
+
+        var alone = await executor.UpdateAsync("Orders", new { Id = id, total = 12.0 }, userContext);
+        var inTransaction = await executor.RunInTransactionAsync(
+            tx => tx.UpdateAsync("Orders", new { Id = id, total = 13.0 }, userContext));
+
+        alone.Should().Be(expected);
+        inTransaction.Should().Be(expected);
+        userContext.Should().NotContainKey(WorkflowUpdateCount.ContextKey);
+    }
+
     // ---- The executor is tenant-scoped ----
 
     [Fact]
@@ -515,7 +538,7 @@ public sealed class BifrostWorkflowExecutorTests : IAsyncLifetime
         public Task InsertAsync(string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
             => inner.InsertAsync(table, values, userContext, cancellationToken);
 
-        public Task UpdateAsync(string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
+        public Task<int> UpdateAsync(string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
             => inner.UpdateAsync(table, values, userContext, cancellationToken);
 
         public Task TransitionAsync(WorkflowTransition transition, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)

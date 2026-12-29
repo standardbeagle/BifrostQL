@@ -13,7 +13,11 @@ public interface IWorkflowDataExecutor
     Task InsertAsync(
         string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default);
 
-    Task UpdateAsync(
+    /// <summary>
+    /// Updates one row by its key columns and returns the number of rows affected: 0 when no row has
+    /// the key, or none the caller may write.
+    /// </summary>
+    Task<int> UpdateAsync(
         string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default);
 
     /// <summary>

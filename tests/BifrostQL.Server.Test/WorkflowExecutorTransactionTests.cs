@@ -550,7 +550,7 @@ public sealed class WorkflowExecutorTransactionTests : IAsyncLifetime
 
         public Task<IDictionary<string, object?>?> QuerySingleAsync(string table, object id, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task InsertAsync(string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task UpdateAsync(string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<int> UpdateAsync(string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task TransitionAsync(WorkflowTransition transition, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 

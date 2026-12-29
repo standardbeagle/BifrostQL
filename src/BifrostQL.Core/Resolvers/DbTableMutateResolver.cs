@@ -325,6 +325,7 @@ namespace BifrostQL.Core.Resolvers
             var ctx = BuildPipelineContext(context, model, conFactory, mutationTransformers,
                 TransitionReason.ArgumentsOf(ModuleApiRegistry.CaptureMutationArguments(context, table)), writeScope);
             var (value, affectedRows) = await TableMutationPipeline.UpdateWithAffectedRowsAsync(table, propertyInfo, ctx);
+            Workflows.WorkflowUpdateCount.Report(context.UserContext, affectedRows);
             // A scoped-away (tenant/policy/soft-delete) or vanished row affects zero
             // rows, and Value is the KEY on a single-key table, not a count
             // (invariant 8(b)). A no-op update therefore answers 0 — the not-found

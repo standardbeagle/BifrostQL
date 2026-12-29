@@ -6020,7 +6020,7 @@ namespace BifrostQL.Core.Workflows
         System.Threading.Tasks.Task InsertAsync(string table, object values, System.Collections.Generic.IDictionary<string, object?> userContext, System.Threading.CancellationToken cancellationToken = default);
         System.Threading.Tasks.Task<System.Collections.Generic.IDictionary<string, object?>?> QuerySingleAsync(string table, object id, System.Collections.Generic.IDictionary<string, object?> userContext, System.Threading.CancellationToken cancellationToken = default);
         System.Threading.Tasks.Task TransitionAsync(BifrostQL.Core.Workflows.WorkflowTransition transition, System.Collections.Generic.IDictionary<string, object?> userContext, System.Threading.CancellationToken cancellationToken = default);
-        System.Threading.Tasks.Task UpdateAsync(string table, object values, System.Collections.Generic.IDictionary<string, object?> userContext, System.Threading.CancellationToken cancellationToken = default);
+        System.Threading.Tasks.Task<int> UpdateAsync(string table, object values, System.Collections.Generic.IDictionary<string, object?> userContext, System.Threading.CancellationToken cancellationToken = default);
     }
     public interface IWorkflowRunner
     {

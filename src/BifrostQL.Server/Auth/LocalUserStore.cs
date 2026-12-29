@@ -574,8 +574,7 @@ namespace BifrostQL.Server.Auth
                 return LocalLoginResult.Failure();
 
             var dialect = _connFactory.Dialect;
-            await using var conn = _connFactory.GetConnection();
-            await conn.OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var conn = await WriteConnection.OpenAsync(_connFactory, cancellationToken).ConfigureAwait(false);
 
             var row = await ReadUserRowAsync(conn, dialect, _options.LoginColumn, login, cancellationToken)
                 .ConfigureAwait(false);
@@ -616,8 +615,7 @@ namespace BifrostQL.Server.Auth
                 return account;
 
             var upgraded = _passwordHasher.HashPassword(login, password);
-            await using var conn = _connFactory.GetConnection();
-            await conn.OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var conn = await WriteConnection.OpenAsync(_connFactory, cancellationToken).ConfigureAwait(false);
             return await StorePasswordHashAsync(conn, _connFactory.Dialect, account.UserId, upgraded, verifiedHash, cancellationToken)
                     .ConfigureAwait(false)
                 ? account with { CredentialStamp = LocalSessionId.CredentialStamp(upgraded) }
@@ -635,8 +633,7 @@ namespace BifrostQL.Server.Auth
                 return null;
 
             var dialect = _connFactory.Dialect;
-            await using var conn = _connFactory.GetConnection();
-            await conn.OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var conn = await WriteConnection.OpenAsync(_connFactory, cancellationToken).ConfigureAwait(false);
 
             var row = await ReadUserRowAsync(conn, dialect, _options.IdColumn, id, cancellationToken)
                 .ConfigureAwait(false);
@@ -724,8 +721,7 @@ namespace BifrostQL.Server.Auth
         {
             var hash = _passwordHasher.HashPassword(login, newPassword);
             var dialect = _connFactory.Dialect;
-            await using var conn = _connFactory.GetConnection();
-            await conn.OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var conn = await WriteConnection.OpenAsync(_connFactory, cancellationToken).ConfigureAwait(false);
             await StorePasswordHashAsync(conn, dialect, userId, hash, expectedHash: null, cancellationToken).ConfigureAwait(false);
             return hash;
         }

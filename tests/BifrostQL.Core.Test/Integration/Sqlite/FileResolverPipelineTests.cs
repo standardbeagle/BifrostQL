@@ -569,6 +569,21 @@ public sealed class FileResolverPipelineTests : IAsyncLifetime
             .Should().NotBe(stored, "a guarded write restamps the datetime token");
     }
 
+    /// <summary>A read answers a stored date-time without a zone, and that text is the token.</summary>
+    [Theory]
+    [InlineData("2026-09-05T12:34:56.12")]
+    [InlineData("2026-09-05 12:34:56.120")]
+    public async Task Delete_OnDateTimeTokenTable_TheTokenAsRead_Succeeds(string stored)
+    {
+        await Exec($"INSERT INTO dt_docs(id, row_version, file_data) VALUES (1, '{stored}', '{Pointer("dt.bin")}')");
+
+        var result = await new FileDeleteResolver(_storageService).ResolveAsync(Context(await LoadModelAsync(), BuildServices(), "dt_docs", "1",
+            new Dictionary<string, object?> { ["concurrencyToken"] = "2026-09-05T12:34:56.12" }));
+
+        result.Should().Be(true);
+        (await Scalar("SELECT file_data FROM dt_docs WHERE id = 1")).Should().BeNull();
+    }
+
     /// <summary>
     /// A table with no <c>concurrency-token</c> must reject the argument rather than
     /// ignore it: a client that believes it is guarding a write, and is not, is the

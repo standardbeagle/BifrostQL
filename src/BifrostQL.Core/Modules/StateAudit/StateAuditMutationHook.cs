@@ -72,13 +72,6 @@ public sealed class StateAuditMutationHook : IInTransactionSetMutationHook
         => BifrostExecutionError.FromDatabaseException(ex).ErrorCode
             is BifrostExecutionError.SaveConflictCode or BifrostExecutionError.StatementTimeoutCode;
 
-    // The time is UTC. A column that keeps no zone gets a time that names none: PostgreSQL turns a
-    // time marked UTC into the session's zone on its way into a plain timestamp.
-    private static DateTime Now(ColumnDto column)
-        => StringNormalizer.NormalizeType(column.DataType) is "timestamptz" or "timestamp with time zone" or "datetimeoffset"
-            ? DateTime.UtcNow
-            : DateTime.SpecifyKind(DateTime.UtcNow, DateTimeKind.Unspecified);
-
     // Everything but the time is written as text: the INSERT casts it to its column's type, so an
     // actor or a tenant lands in a numeric, uuid or text column alike.
     private static Dictionary<string, object?> Values(
@@ -101,7 +94,7 @@ public sealed class StateAuditMutationHook : IInTransactionSetMutationHook
                 MetadataKeys.StateMachine.AuditField.To => transition.To,
                 MetadataKeys.StateMachine.AuditField.Event => transition.EventName,
                 MetadataKeys.StateMachine.AuditField.Reason => transition.Reason,
-                MetadataKeys.StateMachine.AuditField.At => Now(column),
+                MetadataKeys.StateMachine.AuditField.At => TemporalColumnTypes.UtcNow(column.DataType),
                 _ => throw new InvalidOperationException($"Unknown audit field '{field}'."),
             };
             // Nothing to record (no tenant, no reason) leaves the column to its default.

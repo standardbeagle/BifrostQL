@@ -79,6 +79,11 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A date-time `concurrency-token` works on PostgreSQL and SQLite.** PostgreSQL refused every update of such a table. On
+  SQLite a token stored with a space answered `CONFLICT` when it was sent back, and so did every token BifrostQL had
+  written itself, unless the host ran in UTC. A new token is now stored without a zone in a column that keeps
+  none, and rows that hold an older one still update. A file mutation's date-time `concurrencyToken` is no longer read in
+  the host's time zone.
 - **A workflow update that changes no row can fail its step.** An update step whose row was missing, or out of the
   caller's reach, reported success and the run committed its other steps. `"required": true` on the step now fails
   the run with `not_found`, as it does on a query step. Without it nothing changes.

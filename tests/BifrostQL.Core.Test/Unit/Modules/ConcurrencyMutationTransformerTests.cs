@@ -121,7 +121,7 @@ public sealed class ConcurrencyMutationTransformerTests
             .TransformAsync(table, MutationType.Update, data, Context(model));
 
         result.Errors.Should().BeEmpty();
-        result.Data["updated_at"].Should().BeOfType<DateTimeOffset>();
+        result.Data["updated_at"].Should().BeOfType<DateTime>().Which.Kind.Should().Be(DateTimeKind.Unspecified, "datetime2 keeps no zone");
         result.ConflictOnNoRows.Should().BeTrue();
     }
 

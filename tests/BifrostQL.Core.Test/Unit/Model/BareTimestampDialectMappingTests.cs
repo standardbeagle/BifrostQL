@@ -130,7 +130,8 @@ public sealed class BareTimestampDialectMappingTests
             .TransformAsync(table, MutationType.Update, data, Context(model));
 
         result.Errors.Should().BeEmpty();
-        result.Data["row_version"].Should().BeOfType<DateTimeOffset>("a MySQL timestamp token is restamped");
+        result.Data["row_version"].Should().BeOfType<DateTime>("a MySQL timestamp token is restamped")
+            .Which.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromMinutes(1)).And.BeIn(DateTimeKind.Unspecified);
     }
 
     [Fact]

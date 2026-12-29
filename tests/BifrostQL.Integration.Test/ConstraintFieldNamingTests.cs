@@ -56,10 +56,10 @@ public sealed class ConstraintFieldNamingTests
 
     private static readonly string[] PgMetadata = { "public.secrets { policy-actions: read[staff] }" };
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_unique_and_foreign_key_refusals_name_their_fields()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await PostgresGraphQlHost.StartAsync("constraint field naming", PgDdl, PgMetadata);
 
         AssertNamed(await host.PostAsync(InsertDuplicateEmail), EmailTaken, BifrostExecutionError.ConflictCode, "email");
@@ -68,10 +68,10 @@ public sealed class ConstraintFieldNamingTests
         AssertNamed(await host.PostAsync(DeleteReferencedCustomer), CustomerStillReferenced, BifrostExecutionError.ForeignKeyViolationCode, "customer_id");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_a_table_the_caller_cannot_read_is_never_named()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await PostgresGraphQlHost.StartAsync("constraint field naming", PgDdl, PgMetadata);
         const string insert = "mutation { notes(insert: { id: 1, secret_id: 99 }) }";
 
@@ -100,10 +100,10 @@ public sealed class ConstraintFieldNamingTests
         """,
     };
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_unique_and_foreign_key_refusals_name_their_fields()
     {
-        Skip.IfNot(SqlServerGraphQlHost.IsConfigured, SqlServerGraphQlHost.SkipReason);
+        Assert.SkipUnless(SqlServerGraphQlHost.IsConfigured, SqlServerGraphQlHost.SkipReason);
         await using var host = await SqlServerGraphQlHost.StartAsync("constraint field naming", SqlBatches, Array.Empty<string>());
 
         AssertNamed(await host.PostAsync(InsertDuplicateEmail), EmailTaken, BifrostExecutionError.ConflictCode, "email");
@@ -125,10 +125,10 @@ public sealed class ConstraintFieldNamingTests
         "INSERT INTO orders VALUES (1, 1)",
     };
 
-    [SkippableFact]
+    [Fact]
     public async Task MySql_unique_and_foreign_key_refusals_name_their_fields()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
         await using var db = await TestDatabases.CreateAsync(TestEngine.MySql, "constraint field naming");
         foreach (var sql in MySqlDdl)
             await db.ExecuteAsync(sql);

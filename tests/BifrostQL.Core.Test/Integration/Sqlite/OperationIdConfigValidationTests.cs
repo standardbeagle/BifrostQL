@@ -19,7 +19,7 @@ public sealed class OperationIdConfigValidationTests : IAsyncLifetime
     private const string ConnString = "Data Source=bifrost_operation_id_validation;Mode=Memory;Cache=Shared";
     private SqliteConnection _keepAlive = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -68,7 +68,7 @@ public sealed class OperationIdConfigValidationTests : IAsyncLifetime
         await Exec("CREATE UNIQUE INDEX ux_indexed ON indexed_store (operation_id, field_name, caller, tenant)");
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     [Fact]
     public async Task StoreKeyedByAUniqueIndexOverTheOwnerAndId_Loads()

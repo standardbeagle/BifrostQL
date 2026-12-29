@@ -32,21 +32,21 @@ public sealed class ReloadChaosStormTests
     }
 
     /// <summary>A short, fixed storm in the scenario tier: one seed, few steps, every engine.</summary>
-    [SkippableTheory]
+    [Theory]
     [Trait("Category", "Scenario")]
     [MemberData(nameof(Engines))]
     public Task A_short_storm_never_mixes_leaks_hangs_or_leaks_sessions(ChaosEngine engine)
         => RunStormAsync(engine, seed: 42, steps: 6, stopMidStorm: false);
 
     /// <summary>The soak: longer storms on pinned seeds (release tier only).</summary>
-    [SkippableTheory]
+    [Theory]
     [Trait("Category", "Fuzz")]
     [MemberData(nameof(SoakCases))]
     public Task A_seeded_storm_never_mixes_leaks_hangs_or_leaks_sessions(ChaosEngine engine, int seed)
         => RunStormAsync(engine, seed, steps: 30, stopMidStorm: false);
 
     /// <summary>Stop the host while the storm runs: it must shut down within its shutdown timeout.</summary>
-    [SkippableTheory]
+    [Theory]
     [Trait("Category", "Scenario")]
     [MemberData(nameof(Engines))]
     public Task Stopping_the_host_mid_storm_shuts_down_cleanly_within_the_timeout(ChaosEngine engine)
@@ -111,7 +111,7 @@ public sealed class ReloadChaosStormTests
 
     private static async Task RunStormAsync(ChaosEngine engine, int seed, int steps, bool stopMidStorm)
     {
-        Skip.IfNot(ChaosDatabase.IsAvailable(engine), ChaosDatabase.UnavailableReason(engine));
+        Assert.SkipUnless(ChaosDatabase.IsAvailable(engine), ChaosDatabase.UnavailableReason(engine));
         await using var db = await ChaosDatabase.CreateAsync(engine, $"reload chaos storm {seed}");
         var host = await ChaosHost.StartAsync(db);
         var hostDisposed = false;

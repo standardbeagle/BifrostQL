@@ -30,10 +30,10 @@ namespace BifrostQL.Server.Test.Grpc
             "CREATE TABLE secrets (id INTEGER PRIMARY KEY, code TEXT NOT NULL)",
         };
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
             => _harness = await GrpcRealDbHarness.StartAsync(nameof(GrpcReflectionTests), MetadataRules, SeedSql);
 
-        public async Task DisposeAsync() => await _harness.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _harness.DisposeAsync();
 
         private static Metadata Admin() => GrpcRealDbHarness.Identity("admin", roles: "admin");
         private static Metadata Member() => GrpcRealDbHarness.Identity("member", roles: "member");

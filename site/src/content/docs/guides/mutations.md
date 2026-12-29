@@ -36,6 +36,15 @@ Table mutation fields return scalar values, not row objects. The field's GraphQL
 - **Sync (`sync`)**: root primary-key value (generated key on insert, submitted single-column key on update; `null` for an empty input or a composite-key non-insert)
 - **Filtered set-update (`updateWhere`)**: affected-row count
 
+A count is of the rows the statement itself matched. On SQL Server, `SET NOCOUNT ON` and rows a trigger writes
+do not change it; behind an `INSTEAD OF` trigger it stays the matched rows, whatever the trigger does with them.
+
+A row the database drops without an error (a unique index with `IGNORE_DUP_KEY`, a trigger) is not counted and raises
+no event, except that a [set-based batch](/BifrostQL/reference/bulk-batch-performance/) on PostgreSQL or MySQL still
+raises one for a row a trigger dropped. A `save` or `sync` that puts other rows under such a row fails and saves nothing.
+On PostgreSQL, inserts of a `<table>_batch`, `save` or `sync` that share one statement are refused whole when a trigger
+drops one of them: the mutation fails and saves nothing.
+
 ## Insert
 
 Pass field values through the table's `insert` argument. Auto-increment and computed columns are excluded from the insert input type. The mutation returns the inserted identity value when the dialect can report one.
@@ -452,8 +461,9 @@ save's is the root's key.
 
 A table that sets `operation-id: required` refuses every write that carries no id with
 `OPERATION_ID_REQUIRED`, and writes nothing. The check runs on every write path. Only a
-GraphQL `insert`, `update`, `upsert`, `delete`, `_batch` or `save`, or a recorded server
-operation (below), can carry an id, so `sync`, `delta`, `updateWhere`, file mutations, an
+GraphQL `insert`, `insertWithFiles`, `update`, `upsert`, `delete`, `_batch` or `save`, a `_fileUpload` with an
+`uploadToken` (in the `Idempotency-Key` header only), or a recorded server
+operation (below), can carry an id, so `sync`, `delta`, `updateWhere`, `_fileUpload` with the content inline, `_fileDelete`, an
 unrecorded server operation, LLM chat plan writes and protocol adapter writes cannot write such
 a table. A `save` with an id covers its whole tree, so the
 tree's nested writes to a required table are recorded with it. That needs a root table that opts

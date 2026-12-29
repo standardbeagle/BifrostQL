@@ -38,7 +38,7 @@ public sealed class FileStorageGraphQlWireTests : IAsyncLifetime
     private IHost _host = null!;
     private HttpClient _client = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         Directory.CreateDirectory(_bucketDir);
         _keepAlive = new SqliteConnection(_connString);
@@ -67,7 +67,7 @@ public sealed class FileStorageGraphQlWireTests : IAsyncLifetime
         _client = _host.GetTestClient();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         _client.Dispose();
         await _host.StopAsync();

@@ -26,20 +26,20 @@ public sealed class ProviderConnectionPostgresTests : IAsyncLifetime
 
     private ApiTokenHost _host = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (TestDatabases.IsConfigured(TestEngine.Postgres))
             _host = await ApiTokenHost.StartAsync();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null)
             await _host.DisposeAsync();
     }
 
     private static void SkipUnlessConfigured()
-        => Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        => Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
     private async Task<HttpResponseMessage> GetAsync(string path, (string Subject, string Email) who, string? cookie = null)
     {
@@ -92,7 +92,7 @@ public sealed class ProviderConnectionPostgresTests : IAsyncLifetime
         return FieldCipher.Decrypt(dek, envelope, CryptoAad.Build("public", "integration_connections", column));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Start_then_callback_stores_sealed_tokens_and_the_account_name()
     {
         SkipUnlessConfigured();
@@ -126,7 +126,7 @@ public sealed class ProviderConnectionPostgresTests : IAsyncLifetime
         form["redirect_uri"].ToString().Should().Be("https://app.test/connect/fake/callback");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_forged_replayed_or_another_persons_state_is_refused()
     {
         SkipUnlessConfigured();
@@ -161,7 +161,7 @@ public sealed class ProviderConnectionPostgresTests : IAsyncLifetime
         _host.Provider.Requests.Count(r => r.Uri.AbsolutePath == "/token").Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_person_without_the_grant_cannot_start_an_account_connection_but_can_connect_their_own()
     {
         SkipUnlessConfigured();
@@ -177,7 +177,7 @@ public sealed class ProviderConnectionPostgresTests : IAsyncLifetime
         (await _host.ScalarAsync("SELECT person_id::text FROM integration_connections")).Should().Be(ApiTokenHost.Bob);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Start_refuses_an_open_redirect_a_cross_site_start_and_an_unset_provider()
     {
         SkipUnlessConfigured();
@@ -197,7 +197,7 @@ public sealed class ProviderConnectionPostgresTests : IAsyncLifetime
         (await _host.ScalarAsync("SELECT count(*) FROM integration_connections")).Should().Be(0L);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Credentials_name_only_the_providers_columns_and_are_sealed()
     {
         SkipUnlessConfigured();
@@ -227,7 +227,7 @@ public sealed class ProviderConnectionPostgresTests : IAsyncLifetime
     private async Task<string> IdAsync(string provider)
         => (string)(await _host.ScalarAsync($"SELECT id::text FROM integration_connections WHERE provider = '{provider}'"))!;
 
-    [SkippableFact]
+    [Fact]
     public async Task Disconnect_revokes_and_clears_every_secret_and_only_its_owner_may()
     {
         SkipUnlessConfigured();
@@ -252,7 +252,7 @@ public sealed class ProviderConnectionPostgresTests : IAsyncLifetime
         (await _host.ScalarAsync("SELECT count(*) || '/' || min(status) FROM integration_connections")).Should().Be("1/connecting");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Secret_columns_are_hidden_and_no_response_or_log_line_carries_a_secret()
     {
         SkipUnlessConfigured();
@@ -277,7 +277,7 @@ public sealed class ProviderConnectionPostgresTests : IAsyncLifetime
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_bearer_caller_cannot_connect()
     {
         SkipUnlessConfigured();

@@ -46,23 +46,23 @@ public abstract class RetentionAnchorRoundTripTestBase : IAsyncLifetime
     protected static string ExpiredTimestamp => Expired;
     protected static string ExpiredDay => ExpiredDate;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!Available) return;
         _created = true;
         ConnFactory = await CreateDatabaseAsync();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (!_created) return;
         await DropDatabaseAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Ttl_ExpiresEveryRow_WhateverTheAnchorType()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         var rules = new List<string>();
         for (var i = 0; i < AnchorTypes.Count; i++)
         {
@@ -79,10 +79,10 @@ public abstract class RetentionAnchorRoundTripTestBase : IAsyncLifetime
         outcome.RowsPurged.Should().Be(2 * AnchorTypes.Count);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Retain_HardPurgesEveryRow_WhateverTheSoftDeleteColumnType()
     {
-        Skip.IfNot(Available, "test database environment variable not set");
+        Assert.SkipUnless(Available, "test database environment variable not set");
         var rules = new List<string>();
         for (var i = 0; i < AnchorTypes.Count; i++)
         {

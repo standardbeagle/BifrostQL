@@ -29,7 +29,7 @@ public sealed class TextLengthUnitTests
     private const string TenCharacters = "TooLong🌻🌻🌻";
     private const string TooLongMessage = "code must be at most 10 characters.";
 
-    [SkippableFact]
+    [Fact]
     public async Task MySql_varchar_counts_characters()
     {
         await using var engine = await Engine.StartAsync(TestEngine.MySql,
@@ -42,7 +42,7 @@ public sealed class TextLengthUnitTests
         await engine.OracleRefusesAsync("INSERT INTO course (id, code) VALUES (3, @v)", TenCharacters + "!");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_varchar_counts_characters()
     {
         await using var engine = await Engine.StartAsync(TestEngine.Postgres,
@@ -55,7 +55,7 @@ public sealed class TextLengthUnitTests
         await engine.OracleRefusesAsync("INSERT INTO course (id, code) VALUES (3, @v)", TenCharacters + "!");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_nvarchar_counts_utf16_code_units()
     {
         await using var engine = await Engine.StartAsync(TestEngine.SqlServer,
@@ -69,7 +69,7 @@ public sealed class TextLengthUnitTests
         (await engine.ScalarAsync("SELECT DATALENGTH(code) FROM course WHERE id = 2")).Should().Be(18);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_varchar_on_a_single_byte_code_page_counts_utf16_code_units()
     {
         await using var engine = await Engine.StartAsync(TestEngine.SqlServer,
@@ -83,7 +83,7 @@ public sealed class TextLengthUnitTests
         (await engine.ScalarAsync("SELECT DATALENGTH(code) FROM course WHERE id = 2")).Should().Be(9);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_varchar_under_a_utf8_collation_counts_utf8_bytes()
     {
         await using var engine = await Engine.StartAsync(TestEngine.SqlServer,
@@ -112,7 +112,7 @@ public sealed class TextLengthUnitTests
 
         public static async Task<Engine> StartAsync(TestEngine kind, string ddl)
         {
-            Skip.IfNot(TestDatabases.IsConfigured(kind), TestDatabases.NotConfiguredReason(kind));
+            Assert.SkipUnless(TestDatabases.IsConfigured(kind), TestDatabases.NotConfiguredReason(kind));
             var db = await TestDatabases.CreateAsync(kind, "text length unit");
             await db.ExecuteAsync(ddl);
             var provider = kind switch

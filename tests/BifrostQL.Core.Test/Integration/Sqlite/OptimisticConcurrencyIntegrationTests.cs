@@ -35,7 +35,7 @@ public sealed class OptimisticConcurrencyIntegrationTests : IAsyncLifetime
         "*.events { concurrency-token: updated_at }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -80,7 +80,7 @@ public sealed class OptimisticConcurrencyIntegrationTests : IAsyncLifetime
         return (await cmd.ExecuteScalarAsync())?.ToString();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task<ExecutionResult> UpdateAsync(string mutation)
     {

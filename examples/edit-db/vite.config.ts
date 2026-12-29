@@ -42,6 +42,9 @@ export default defineConfig(({ mode }) => ({
       // consumer declares them. Bundling them instead would duplicate ~240KB (radix-ui +
       // lucide-react + react-table + react-form) into every consumer bundle for no benefit.
       external: [
+        // The router is external like @bifrostql/react: a host that routes with it too shares one copy
+        // and one context, which the editor's joined PathProvider needs.
+        '@standardbeagle/virtual-router',
         'react',
         'react-dom',
         'react/jsx-runtime',

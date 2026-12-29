@@ -16,11 +16,11 @@ public sealed class PlanCaptureTests
 {
     private const string Variable = "BIFROST_CAPTURE_DBA_PLANS";
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Capture(BifrostDbProvider engine)
     {
-        Skip.IfNot(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? null : DbaTestDb.NotConfiguredReason(engine));
+        Assert.SkipUnless(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? "" : DbaTestDb.NotConfiguredReason(engine));
         var write = Environment.GetEnvironmentVariable(Variable) == "1";
 
         await using var db = await DbaTestDb.CreateAsync(engine, "dba-plan-capture");

@@ -11,7 +11,6 @@ using FluentAssertions;
 using MySqlConnector;
 using Npgsql;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace BifrostQL.Dba.Test.Advisor;
 
@@ -27,10 +26,10 @@ public sealed class AdvisorIntegrationTests(ITestOutputHelper output)
     private const string PaidDayQuery =
         "SELECT id, total, customer_id FROM orders WHERE status = 'paid' AND created_at >= '2025-12-31' AND created_at < '2026-01-01' ORDER BY created_at";
 
-    [SkippableFact]
+    [Fact]
     public async Task Level_1_on_sql_server_turns_the_missing_index_dmv_into_a_suggestion_on_that_column()
     {
-        Skip.IfNot(DbaTestDb.IsConfigured(BifrostDbProvider.SqlServer), DbaTestDb.NotConfiguredReason(BifrostDbProvider.SqlServer));
+        Assert.SkipUnless(DbaTestDb.IsConfigured(BifrostDbProvider.SqlServer), DbaTestDb.NotConfiguredReason(BifrostDbProvider.SqlServer));
         await using var db = await DbaTestDb.CreateAsync(BifrostDbProvider.SqlServer, "dba-advisor-l1");
         // A join keeps the plan out of trivial optimization, which records no missing index.
         for (var i = 0; i < 10; i++)
@@ -49,13 +48,13 @@ public sealed class AdvisorIntegrationTests(ITestOutputHelper output)
             @"since the server started \(\d{4}-\d{2}-\d{2} \d{2}:\d{2}\);"));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Level_3_counts_a_statement_once_when_the_missing_index_dmv_records_the_same_seek()
     {
         // H-01: the statement's own read and SQL Server's missing-index entry for that read stood
         // side by side, so one statement's executions were counted twice and the covering set
         // carried a second "mi:" family for it.
-        Skip.IfNot(DbaTestDb.IsConfigured(BifrostDbProvider.SqlServer), DbaTestDb.NotConfiguredReason(BifrostDbProvider.SqlServer));
+        Assert.SkipUnless(DbaTestDb.IsConfigured(BifrostDbProvider.SqlServer), DbaTestDb.NotConfiguredReason(BifrostDbProvider.SqlServer));
         await using var db = await DbaTestDb.CreateAsync(BifrostDbProvider.SqlServer, "dba-advisor-fold");
         const string query = "SELECT c.region, SUM(o.total) FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.created_at >= '2025-12-30' AND o.created_at < '2025-12-31' GROUP BY c.region";
         for (var i = 0; i < 10; i++)
@@ -74,11 +73,11 @@ public sealed class AdvisorIntegrationTests(ITestOutputHelper output)
             "the DMV entry is that statement's own need, folded into it");
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Level_2_from_a_workload_keys_on_the_filter_covers_the_selected_columns_and_applies_to_an_index_the_plan_uses(BifrostDbProvider engine)
     {
-        Skip.IfNot(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? null : DbaTestDb.NotConfiguredReason(engine));
+        Assert.SkipUnless(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? "" : DbaTestDb.NotConfiguredReason(engine));
         await using var db = await DbaTestDb.CreateAsync(engine, "dba-advisor-l2");
         var session = WithWorkload(await db.SessionAsync(), FixtureWorkload.Load("orders-read-mostly"));
 
@@ -114,11 +113,11 @@ public sealed class AdvisorIntegrationTests(ITestOutputHelper output)
         again.Summary!.StatementsAlreadyServed.Should().BeGreaterThan(0);
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Level_2_reads_a_real_recording_and_keys_on_its_filter(BifrostDbProvider engine)
     {
-        Skip.IfNot(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? null : DbaTestDb.NotConfiguredReason(engine));
+        Assert.SkipUnless(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? "" : DbaTestDb.NotConfiguredReason(engine));
         await using var db = await DbaTestDb.CreateAsync(engine, "dba-advisor-rec");
         await using var registry = new DbaRecorderRegistry();
         var session = await new DbaSessionFactory(registry).CreateAsync(db, db.ConnectionString, db.Engine, 60, false, CancellationToken.None);
@@ -160,11 +159,11 @@ public sealed class AdvisorIntegrationTests(ITestOutputHelper output)
                 "MySQL's statement history says the scan used no index");
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Level_3_gives_a_small_covering_set_and_previews_dropping_what_it_supersedes(BifrostDbProvider engine)
     {
-        Skip.IfNot(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? null : DbaTestDb.NotConfiguredReason(engine));
+        Assert.SkipUnless(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? "" : DbaTestDb.NotConfiguredReason(engine));
         await using var db = await DbaTestDb.CreateAsync(engine, "dba-advisor-l3");
         var session = WithWorkload(await db.SessionAsync(), FixtureWorkload.Load("orders-read-mostly"));
 
@@ -182,10 +181,10 @@ public sealed class AdvisorIntegrationTests(ITestOutputHelper output)
         plan.Statements.Should().ContainSingle().Which.Should().Contain("ix_orders_customer").And.Contain("DROP INDEX");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_concurrent_build_runs_outside_a_transaction_and_a_cancel_leaves_an_invalid_index_the_advisor_lists()
     {
-        Skip.IfNot(DbaTestDb.IsConfigured(BifrostDbProvider.PostgreSql), DbaTestDb.NotConfiguredReason(BifrostDbProvider.PostgreSql));
+        Assert.SkipUnless(DbaTestDb.IsConfigured(BifrostDbProvider.PostgreSql), DbaTestDb.NotConfiguredReason(BifrostDbProvider.PostgreSql));
         await using var db = await DbaTestDb.CreateAsync(BifrostDbProvider.PostgreSql, "dba-advisor-cic");
         var session = WithWorkload(await db.SessionAsync(), FixtureWorkload.Load("orders-read-mostly"));
         var paid = (await session.Provider.AdvisorSource.SuggestAsync(session, new DbaIndexSuggestionsRequest(2, null, null, true, null), CancellationToken.None))
@@ -208,7 +207,7 @@ public sealed class AdvisorIntegrationTests(ITestOutputHelper output)
         {
             await tx.RollbackAsync();
             await apply;
-            Skip.If(true, "The concurrent build finished before it could be cancelled.");
+            Assert.SkipWhen(true, "The concurrent build finished before it could be cancelled.");
         }
         await cts.CancelAsync();
         // The cancel comes back as a result naming what the build left, not as a bare failure.
@@ -229,12 +228,12 @@ public sealed class AdvisorIntegrationTests(ITestOutputHelper output)
         (await IndexExistsAsync(db, paid.IndexName)).Should().BeFalse();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_failed_index_build_that_leaves_nothing_still_fails()
     {
         // Control for the leftover report: a concurrent build that fails before it creates anything
         // (its name is taken by an index on another table) is still the caller's failure.
-        Skip.IfNot(DbaTestDb.IsConfigured(BifrostDbProvider.PostgreSql), DbaTestDb.NotConfiguredReason(BifrostDbProvider.PostgreSql));
+        Assert.SkipUnless(DbaTestDb.IsConfigured(BifrostDbProvider.PostgreSql), DbaTestDb.NotConfiguredReason(BifrostDbProvider.PostgreSql));
         await using var db = await DbaTestDb.CreateAsync(BifrostDbProvider.PostgreSql, "dba-advisor-fail");
         var session = WithWorkload(await db.SessionAsync(), FixtureWorkload.Load("orders-read-mostly"));
         var paid = (await session.Provider.AdvisorSource.SuggestAsync(session, new DbaIndexSuggestionsRequest(2, null, null, true, null), CancellationToken.None))
@@ -248,11 +247,11 @@ public sealed class AdvisorIntegrationTests(ITestOutputHelper output)
         await act.Should().ThrowAsync<PostgresException>();
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task A_read_only_login_gets_the_advice_and_a_preview_it_cannot_apply(BifrostDbProvider engine)
     {
-        Skip.IfNot(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? null : DbaTestDb.NotConfiguredReason(engine));
+        Assert.SkipUnless(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? "" : DbaTestDb.NotConfiguredReason(engine));
         await using var db = await DbaTestDb.CreateAsync(engine, "dba-advisor-ro");
         var key = new object();
         await using var reader = await ReadOnlyLogin.CreateAsync(db, key);

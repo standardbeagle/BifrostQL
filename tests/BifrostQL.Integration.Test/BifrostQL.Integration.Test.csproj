@@ -8,6 +8,8 @@
 		<ImplicitUsings>enable</ImplicitUsings>
 		<Nullable>enable</Nullable>
 		<IsPackable>false</IsPackable>
+		<OutputType>Exe</OutputType>
+		<NoWarn>$(NoWarn);xUnit1051</NoWarn>
 		<RootNamespace>BifrostQL.Integration.Test</RootNamespace>
 		<!-- Local runs point the SQL Server/Postgres/MySQL suites at the
 		     docker-compose.test.yml containers. CI (GitHub sets CI=true) supplies
@@ -21,6 +23,7 @@
 		     framework reference below; a standalone package reference is redundant (NU1510). -->
 		<PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
 		<PackageReference Include="Microsoft.Extensions.Diagnostics.Testing" Version="11.1.0" />
+		<PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
 		<!-- gRPC assembled-door loopback: drives the dynamically-dispatched Get/List/Stream + the
 		     identity-filtered reflection service over the in-process HTTP/2 handler. TestHost must
 		     track the ASP.NET Core shared framework of each TFM. Grpc.Reflection messages + Google.Protobuf
@@ -28,12 +31,11 @@
 		<PackageReference Include="Grpc.Net.Client" Version="2.85.0" />
 		<PackageReference Include="Microsoft.AspNetCore.TestHost" Version="10.0.16" Condition="'$(TargetFramework)'=='net10.0'" />
 		<PackageReference Include="Microsoft.AspNetCore.TestHost" Version="11.0.1" Condition="'$(TargetFramework)'=='net11.0'" />
-		<PackageReference Include="xunit" Version="2.9.3" />
+		<PackageReference Include="xunit.v3.mtp-off" Version="4.0.4" />
 		<PackageReference Include="xunit.runner.visualstudio" Version="4.0.2">
 			<IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
 			<PrivateAssets>all</PrivateAssets>
 		</PackageReference>
-		<PackageReference Include="Xunit.SkippableFact" Version="1.5.85" />
 	</ItemGroup>
 
 	<ItemGroup>
@@ -47,6 +49,8 @@
 		<ProjectReference Include="..\..\src\BifrostQL.Server\BifrostQL.Server.csproj" />
 		<ProjectReference Include="..\..\src\BifrostQL.Grpc\BifrostQL.Grpc.csproj" />
 		<ProjectReference Include="..\..\src\BifrostQL.Oidc\BifrostQL.Oidc.csproj" />
+		<!-- The S3 provider, against docker-compose.test.yml's MinIO (FileTransferTests). -->
+		<ProjectReference Include="..\..\src\BifrostQL.Aws\BifrostQL.Aws.csproj" />
 		<!-- Declarative MCP tool document loader/validator (AddBifrostMcpTools) exercised by
 		     the sample-tool-document startup-validation integration test (mcp-tools slice 7). -->
 		<ProjectReference Include="..\..\src\BifrostQL.Mcp\BifrostQL.Mcp.csproj" />

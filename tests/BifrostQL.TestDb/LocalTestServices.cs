@@ -22,6 +22,9 @@ public static class LocalTestServices
     public const string ComposeFile = "docker-compose.test.yml";
     public const string SwitchVariable = "BIFROST_TEST_SERVICES";
 
+    /// <summary>The address of the S3-compatible store (<c>http://host:port</c>); its credentials are the compose file's.</summary>
+    public const string MinioVariable = "BIFROST_TEST_MINIO";
+
     /// <summary>How long one <c>up --wait</c> may take: SQL Server's first start on a cold runner is the slowest.</summary>
     public static readonly TimeSpan UpTimeout = TimeSpan.FromMinutes(4);
 
@@ -35,7 +38,7 @@ public static class LocalTestServices
     };
 
     /// <summary>
-    /// The compose services to start: one per engine configured on a loopback address whose port does not answer
+    /// The compose services to start: one per engine, and the S3-compatible store, configured on a loopback address whose port does not answer
     /// (<paramref name="answers"/>). Empty in CI or when switched off.
     /// </summary>
     public static IReadOnlyList<string> Needed(Func<string, string?> environment, Func<int, bool> answers)
@@ -49,6 +52,8 @@ public static class LocalTestServices
             if (LoopbackPort(engine, cs) is not { } port || answers(port)) continue;
             services.Add(ServiceOf(engine));
         }
+        if (Uri.TryCreate(environment(MinioVariable), UriKind.Absolute, out var minio) && minio.IsLoopback && !answers(minio.Port))
+            services.Add("minio");
         return services;
     }
 

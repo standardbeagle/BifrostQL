@@ -38,4 +38,14 @@ public sealed class BifrostErrorSinkLevelTests
 
         sink.Entries.Should().HaveCount(2).And.OnlyContain(e => e.Level == LogLevel.Debug);
     }
+
+    [Fact]
+    public void ANameTheClientChose_CannotStartALogLineOfItsOwn()
+    {
+        using var sink = new ErrorSinkCapture();
+
+        _ = BifrostErrorSink.LookupMiss("Not found.", "no table 'x\r\nerror: forged\u2028'", "Site.D");
+
+        sink.Entries.Should().ContainSingle().Which.Message.Should().EndWith(@"no table 'x\u000d\u000aerror: forged\u2028'");
+    }
 }

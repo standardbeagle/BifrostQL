@@ -39,7 +39,7 @@ public sealed class PostgresHistoryErasureTests : IAsyncLifetime
     private IDbConnFactory _connFactory = null!;
     private PathCache<Inputs> _pathCache = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (Master is null) return;
         _db = await TestDatabases.CreateAsync(TestEngine.Postgres, "hist_key");
@@ -64,15 +64,15 @@ public sealed class PostgresHistoryErasureTests : IAsyncLifetime
         })));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_db is not null) await _db.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ATrailInAJsonbColumn_IsErasedWithTheRow()
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         await Writer().ExecuteAsync(new MutationIntent
         {

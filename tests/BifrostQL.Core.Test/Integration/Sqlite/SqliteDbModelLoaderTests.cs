@@ -18,7 +18,7 @@ public sealed class SqliteDbModelLoaderTests : IAsyncLifetime
     private IDbModel _model = null!;
     private const string ConnString = "Data Source=bifrost_loader_test;Mode=Memory;Cache=Shared";
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         // Shared cache keeps the DB alive across connections
         _keepAlive = new SqliteConnection(ConnString);
@@ -32,7 +32,7 @@ public sealed class SqliteDbModelLoaderTests : IAsyncLifetime
         _model = await loader.LoadAsync();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _keepAlive.DisposeAsync();
     }

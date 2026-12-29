@@ -48,10 +48,10 @@ namespace BifrostQL.Server.Test.Pgwire
 
         private PgWireRealDbHarness _harness = null!;
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
             => _harness = await PgWireRealDbHarness.StartAsync(nameof(PgWireRowCeilingTests), MetadataRules, SeedSql);
 
-        public async Task DisposeAsync() => await _harness.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _harness.DisposeAsync();
 
         // ---- simple query ----------------------------------------------------
 

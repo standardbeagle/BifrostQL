@@ -55,7 +55,7 @@ public sealed class FileResolverPipelineTests : IAsyncLifetime
         "main.dt_docs { concurrency-token: row_version }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _connectionString = $"Data Source=bifrost_file_pipeline_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
         _keepAlive = new SqliteConnection(_connectionString);
@@ -126,7 +126,7 @@ public sealed class FileResolverPipelineTests : IAsyncLifetime
         _storageService = new FileStorageService(providerFactory);
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task Exec(string sql)
     {

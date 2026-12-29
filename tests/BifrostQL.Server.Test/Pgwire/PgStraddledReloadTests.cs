@@ -17,14 +17,14 @@ namespace BifrostQL.Server.Test.Pgwire
     {
         private StaleReadHost _host = null!;
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
             => _host = await StaleReadHost.StartAsync(nameof(PgStraddledReloadTests), Array.Empty<string>(), new[]
             {
                 "CREATE TABLE heroes (id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
                 "INSERT INTO heroes (id, name) VALUES (1, 'ash'), (2, 'brim')",
             });
 
-        public async Task DisposeAsync() => await _host.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _host.DisposeAsync();
 
         private static ClaimsPrincipal Caller() =>
             new(new ClaimsIdentity(new[] { new Claim(ClaimTypes.NameIdentifier, "u1") }, authenticationType: "pg"));

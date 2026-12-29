@@ -38,7 +38,7 @@ public sealed class ReactBatchPostgresBulkContractTests : IAsyncLifetime
     private TestDatabase? _db;
     private string _connectionString = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (Master is null) return;
         _db = await TestDatabases.CreateAsync(TestEngine.Postgres, "react_bulk");
@@ -68,15 +68,15 @@ public sealed class ReactBatchPostgresBulkContractTests : IAsyncLifetime
             """);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_db is not null) await _db.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task BulkDocument_TakesTheFastPath_AndMatchesThePerRowOutcome()
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         using var contract = JsonDocument.Parse(await File.ReadAllTextAsync(ContractPath));
         var bulk = contract.RootElement.GetProperty("bulk");
 
@@ -94,22 +94,22 @@ public sealed class ReactBatchPostgresBulkContractTests : IAsyncLifetime
     /// The differential behind the docs' "same outcome" claim: each document depends on the order of
     /// its rows, so a fast path that reordered them would refuse it or land different rows.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("insertDeleteInsert")]
     [InlineData("deleteThenInsert")]
     public async Task ContractDocument_MatchesThePerRowOutcome(string document)
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         using var contract = JsonDocument.Parse(await File.ReadAllTextAsync(ContractPath));
         var request = contract.RootElement.GetProperty(document).GetProperty("request");
 
         await AssertBothPathsAgreeAsync(request);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task InsertDeleteInsert_AppliesTheLaterInsertAfterTheDelete()
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         using var contract = JsonDocument.Parse(await File.ReadAllTextAsync(ContractPath));
         var request = contract.RootElement.GetProperty("insertDeleteInsert").GetProperty("request");
 
@@ -119,10 +119,10 @@ public sealed class ReactBatchPostgresBulkContractTests : IAsyncLifetime
         fast.Rows.Should().Equal("1|sku-1|one", "2|sku-2|two", "100|sku-x|x", "101|sku-3|y");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task UpdateThatFreesAValue_ThenInsertThatReusesIt_MatchesThePerRowOutcome()
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var fast = await AssertBothPathsAgreeAsync(BatchRequest(
             new { insert = new { sku = "sku-a", name = "a" } },
@@ -142,10 +142,10 @@ public sealed class ReactBatchPostgresBulkContractTests : IAsyncLifetime
     /// the other. Nothing is left violating the key either way. Pinned so the docs' "same
     /// semantics" stays honest about this exception, and so a change that closes it has to say so.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task RowsThatSatisfyAForeignKeyOnlyTogether_PassAsOneRun_ButNotRowByRow()
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var childThenParent = BatchRequest(
             new { insert = new { sku = "child", name = "child", parent_id = 101 } },
@@ -181,10 +181,10 @@ public sealed class ReactBatchPostgresBulkContractTests : IAsyncLifetime
     /// What alternating verbs cost now that order is kept. Each change of verb is another statement,
     /// so a batch within the cap writes one statement per run, and a batch past it is the per-row loop.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task AlternatingVerbs_WriteOneStatementPerRun_AndFallBackPastTheCap()
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var withinCap = await RunAsync(BatchRequest(Alternating(rows: 8)), FastPath);
         withinCap.StagingTables.Should().Be(1, "eight runs fit the statement cap");
@@ -196,13 +196,13 @@ public sealed class ReactBatchPostgresBulkContractTests : IAsyncLifetime
         pastCap.Rows.Should().HaveCount(3 + 50 - 3, "fifty inserts, and only three of the fifty deletes find a row");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("insert")]
     [InlineData("update")]
     [InlineData("delete")]
     public async Task TenThousandRowsOfOneVerb_StayOneStatement(string verb)
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         var ids = Enumerable.Range(1_000, 10_000).ToList();
         object[] actions = verb switch
         {

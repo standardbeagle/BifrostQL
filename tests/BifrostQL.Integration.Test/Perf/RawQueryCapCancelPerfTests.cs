@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using BifrostQL.Core.Resolvers;
-using Xunit.Abstractions;
+using Xunit;
 
 namespace BifrostQL.Integration.Test.Perf;
 
@@ -29,7 +29,7 @@ public sealed class RawQueryCapCancelPerfTests(ITestOutputHelper output)
 
     private async Task MeasureAsync(PerfEngine engine, string ddl, string query)
     {
-        Skip.If(PerfDatabase.MasterFor(engine) is null, $"{engine} test connection string not set");
+        Assert.SkipWhen(PerfDatabase.MasterFor(engine) is null, $"{engine} test connection string not set");
         await using var db = await PerfDatabase.CreateAsync(engine, "perf_rawcap", ddl);
 
         foreach (var (name, run) in new (string, Func<Task>)[]

@@ -75,7 +75,7 @@ public sealed class HttpConnectorSinkTests : IAsyncLifetime
     private readonly FakeLogger _log = new();
     private FakeTime _time = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (TestDatabases.MasterConnectionString(TestEngine.Postgres) is null)
             return;
@@ -108,7 +108,7 @@ public sealed class HttpConnectorSinkTests : IAsyncLifetime
             """);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_database is not null)
             await _database.DisposeAsync();
@@ -161,10 +161,10 @@ public sealed class HttpConnectorSinkTests : IAsyncLifetime
 
     // ---- auth modes ------------------------------------------------------------------------
 
-    [SkippableFact]
+    [Fact]
     public async Task EachAuthMode_SendsWhatItSays()
     {
-        Skip.If(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         _http.Respond("POST", "https://paypal.example/v1/oauth2/token", 200, """{"access_token":"cc-token","expires_in":3600}""");
         _http.Default(200, """{"ok":true}""");
         await QueueAsync("http.quickbooks.get", new { request_id = "oauth", connection_id = OAuthConnection,
@@ -209,10 +209,10 @@ public sealed class HttpConnectorSinkTests : IAsyncLifetime
         AssertNoSecretLogged();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AnInstallationLevelProvider_TakesItsClientCredentialsTokenFromConfiguration_AndCachesIt()
     {
-        Skip.If(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         _http.Respond("POST", "https://auth.example/realms/five/protocol/openid-connect/token", 200,
             """{"access_token":"kc-token","expires_in":300}""");
         _http.Default(201, "");
@@ -235,10 +235,10 @@ public sealed class HttpConnectorSinkTests : IAsyncLifetime
 
     // ---- OAuth refresh ---------------------------------------------------------------------
 
-    [SkippableFact]
+    [Fact]
     public async Task AnExpiredOAuthToken_IsRefreshedOnce_AndWrittenBackEncrypted()
     {
-        Skip.If(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         _time.Now = DateTimeOffset.Parse("2026-12-10T14:00:00Z"); // past the stored expiry
         _http.Respond("POST", "https://auth.qb.example/token", 200,
             """{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600}""");
@@ -262,10 +262,10 @@ public sealed class HttpConnectorSinkTests : IAsyncLifetime
         AssertNoSecretLogged();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A401AfterTheRefresh_IsFinal()
     {
-        Skip.If(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         _http.Respond("POST", "https://auth.qb.example/token", 200, """{"access_token":"new-access","expires_in":3600}""");
         _http.Default(401, """{"fault":"AuthenticationFailed"}""");
         await QueueAsync("http.quickbooks.get", new { request_id = "revoked", connection_id = OAuthConnection,
@@ -281,10 +281,10 @@ public sealed class HttpConnectorSinkTests : IAsyncLifetime
             "a final failure the result function handled is consumed, not dead-lettered");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ARefreshThatRacesADisconnect_StoresNothing_AndSendsNothing()
     {
-        Skip.If(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         _time.Now = DateTimeOffset.Parse("2026-12-10T14:00:00Z"); // past the stored expiry
         _http.Respond("POST", "https://auth.qb.example/token", 200,
             """{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600}""");
@@ -304,10 +304,10 @@ public sealed class HttpConnectorSinkTests : IAsyncLifetime
         AssertNoSecretLogged();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ARefreshThatRacesAReconnect_KeepsTheNewConnectionsTokens_AndSendsWithThem()
     {
-        Skip.If(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         _time.Now = DateTimeOffset.Parse("2026-12-10T14:00:00Z");
         _http.Respond("POST", "https://auth.qb.example/token", 200,
             """{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600}""");
@@ -327,10 +327,10 @@ public sealed class HttpConnectorSinkTests : IAsyncLifetime
         _http.Single("https://qb.example/v3/company/1").Authorization.Should().Be("Bearer reconnected-access");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AClientCredentialsToken_IsNotServedFromTheCache_OnceADisconnectClearedTheCredentials()
     {
-        Skip.If(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         _http.Respond("POST", "https://paypal.example/v1/oauth2/token", 200, """{"access_token":"cc-token","expires_in":3600}""");
         _http.Default(201, "{}");
         var sink = Sink();
@@ -351,10 +351,10 @@ public sealed class HttpConnectorSinkTests : IAsyncLifetime
 
     // ---- retries and the result function ---------------------------------------------------
 
-    [SkippableFact]
+    [Fact]
     public async Task A503Then200_CallsTheResultFunctionOnce_With200()
     {
-        Skip.If(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         _http.Sequence("https://dns.example/dns-query", (503, "busy", TimeSpan.FromSeconds(7)), (200, """{"Answer":[]}""", null));
         await QueueAsync("http.dns.lookup", new { request_id = "retry", provider = "dns",
             request = new { method = "GET", path = "dns-query" } });
@@ -374,10 +374,10 @@ public sealed class HttpConnectorSinkTests : IAsyncLifetime
         (await ScalarAsync("SELECT attempts FROM __outbox")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task TransientFailuresUntilTheLastAttempt_DeadLetter_AndTheResultFunctionSeesTheLastStatus()
     {
-        Skip.If(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         _http.Default(502, "bad gateway");
         await QueueAsync("http.dns.lookup", new { request_id = "gone", provider = "dns", request = new { path = "dns-query" } });
         var sink = Sink();
@@ -389,10 +389,10 @@ public sealed class HttpConnectorSinkTests : IAsyncLifetime
         (await ScalarAsync("SELECT dead FROM __outbox")).Should().Be(true);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AResultFunctionThatThrows_LeavesTheRowToRetry()
     {
-        Skip.If(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         _http.Default(200, "{}");
         await QueueAsync("http.dns.lookup", new { request_id = "fragile", provider = "dns", request = new { path = "dns-query" } });
         var sink = Sink();
@@ -414,10 +414,10 @@ public sealed class HttpConnectorSinkTests : IAsyncLifetime
 
     // ---- signing and refusals --------------------------------------------------------------
 
-    [SkippableFact]
+    [Fact]
     public async Task ASignedRequest_VerifiesWithTheDocumentedAlgorithm()
     {
-        Skip.If(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         _http.Default(204, "");
         await QueueAsync("http.webhook.deliver", new
         {
@@ -438,10 +438,10 @@ public sealed class HttpConnectorSinkTests : IAsyncLifetime
         AssertNoSecretLogged();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AnAbsoluteUrl_WithAConnection_IsRefused_AndNothingIsSent()
     {
-        Skip.If(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         await QueueAsync("http.quickbooks.get", new { request_id = "escape", connection_id = OAuthConnection,
             request = new { method = "GET", url = "https://attacker.example/steal" } });
         await QueueAsync("http.quickbooks.get", new { request_id = "traverse", connection_id = OAuthConnection,
@@ -454,10 +454,10 @@ public sealed class HttpConnectorSinkTests : IAsyncLifetime
         results.Should().HaveCount(2).And.OnlyContain(r => r.Status == 0 && r.Body.Contains("request_refused"));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AnUrlOffTheAllowList_OrPlainHttp_IsRefused()
     {
-        Skip.If(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(_database is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         await QueueAsync("http.webhook.deliver", new { request_id = "off-list", request = new { url = "https://elsewhere.example/x" } });
         await QueueAsync("http.webhook.deliver", new { request_id = "plain", request = new { url = "http://hooks.customer.example/x" } });
 

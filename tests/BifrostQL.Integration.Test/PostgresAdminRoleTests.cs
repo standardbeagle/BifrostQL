@@ -21,10 +21,10 @@ public sealed class PostgresAdminRoleTests
 
     private const string Policy = "public.secrets { policy-actions: read[staff],create[staff] }";
 
-    [SkippableFact]
+    [Fact]
     public async Task AnAdminClaim_IsAnOrdinaryGrant_WhenTheModelNamesNoAdminRole()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await PostgresGraphQlHost.StartAsync("admin_role", Ddl, new[] { Policy });
 
         (await AccessAsync(host, "admin")).Should().Be(Access.None, "a claim named admin grants nothing the model did not grant");
@@ -32,10 +32,10 @@ public sealed class PostgresAdminRoleTests
         (await host.CountAsync("SELECT count(*) FROM secrets")).Should().Be(2, "only the staff insert landed");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task TheModelsAdminRole_BypassesEverySeam_AndAnAdminClaimStillDoesNot()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await PostgresGraphQlHost.StartAsync(
             "admin_role", Ddl, new[] { ":root { policy-admin-role: ops }", Policy });
 

@@ -121,23 +121,23 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
     private PostgresGraphQlHost? _host;
     private NpgsqlStatements? _statements;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync("scope_writes", Ddl, Metadata);
         _statements = new NpgsqlStatements(new NpgsqlConnectionStringBuilder(_host.ConnectionString).Database!);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         _statements?.Dispose();
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Runs_with_history_take_one_statement_of_each_kind()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var actions = Enumerable.Range(1, 300).Select(i => $"update: {{ id: {i}, note: \"u{i}\" }}")
             .Concat(Enumerable.Range(301, 200).Select(i => $"delete: {{ id: {i} }}"));
 
@@ -152,10 +152,10 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM change_history WHERE op = 'delete'")).Should().Be(200);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Runs_without_history_take_one_statement_of_each_kind()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var actions = Enumerable.Range(1, 100).Select(i => $"update: {{ id: {i}, note: \"u{i}\" }}")
             .Concat(Enumerable.Range(101, 100).Select(i => $"delete: {{ id: {i} }}"));
 
@@ -166,10 +166,10 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
     }
 
     /// <summary>Each row moves to a project of its own: the shared condition reads the new value per row.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task Rows_that_move_to_different_projects_share_a_statement()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         await AssertAffectedAsync(100, "entries",
             Enumerable.Range(1, 100).Select(i => $"update: {{ id: {i}, project_id: {2 - i % 2} }}").ToArray());
@@ -179,10 +179,10 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
     }
 
     /// <summary>One term of the scope is set, the other keeps the row's stored value.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task A_row_in_scope_by_a_column_it_keeps_may_move_anywhere()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         await AssertAffectedAsync(2, "pairs",
             "update: { a: 1, b: \"00000000-0000-0000-0000-000000000001\", project_id: 8 }",
@@ -192,10 +192,10 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
         (await _host!.CountAsync("SELECT count(*) FROM pairs WHERE project_id IN (7, 8)")).Should().Be(2);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Rows_scoped_by_their_own_uuid_key_share_a_statement()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         await AssertAffectedAsync(2, "boards",
             "update: { id: \"00000000-0000-0000-0000-000000000001\", note: \"x\" }",
@@ -204,10 +204,10 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
         AssertShared("boards", updates: 1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_run_of_soft_deletes_shares_a_statement()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         await AssertAffectedAsync(2, "archived", "delete: { id: 1 }", "delete: { id: 2 }");
 
@@ -215,10 +215,10 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
         (await _host!.CountAsync("SELECT count(*) FROM archived WHERE id IN (1, 2) AND deleted_at IS NOT NULL")).Should().Be(2);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task An_exempt_caller_is_not_checked()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await BatchAs("entries.any", "plain",
             "update: { id: 901, note: \"x\" }", "update: { id: 903, note: \"y\" }"));
@@ -227,17 +227,17 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
         _statements!.Count("SELECT", "\"plain\"").Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_threshold_of_zero_writes_the_rows_one_by_one()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         await AssertAffectedAsync(2, "single", "update: { id: 1, note: \"x\" }", "update: { id: 2, note: \"y\" }");
 
         _statements!.Count("WITH applied AS (", "\"single\"").Should().Be(0);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("entries", 1, "update: { id: 1, note: \"x\" }", "update: { id: 902, note: \"y\" }")]
     [InlineData("entries", 1, "update: { id: 1, note: \"x\" }", "update: { id: 905, note: \"y\" }")]
     [InlineData("entries", 1, "delete: { id: 1 }", "delete: { id: 902 }", "delete: { id: 903 }")]
@@ -248,7 +248,7 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
     public async Task A_row_out_of_scope_is_named_and_nothing_is_kept(string table, int index, params string[] actions)
         => await AssertRefusedAsync(index, table, actions);
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("entries", 1, "update: { id: 1, project_id: 2 }", "update: { id: 2, project_id: 9 }")]
     [InlineData("entries", 1, "update: { id: 1, project_id: 2 }", "update: { id: 2, project_id: 3 }")]
     [InlineData("entries", 1, "update: { id: 1, project_id: 2 }", "update: { id: 2, project_id: null }")]
@@ -260,12 +260,12 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
         => await AssertRefusedAsync(index, table, actions);
 
     /// <summary>Each stretch of updates and deletes takes the shared statements in its turn, between the inserts.</summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("entries", ", account_id: \"acct-a\", person_id: \"zoe\"")]
     [InlineData("plain", "")]
     public async Task A_batch_with_inserts_shares_the_statements_of_each_stretch(string table, string owner)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         await AssertAffectedAsync(8, table,
             "update: { id: 1, note: \"x\" }", "update: { id: 2, note: \"y\" }",
@@ -278,7 +278,7 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
     }
 
     /// <summary>The refusal undoes the inserts and the stretches before it, and names the action by its place in the batch.</summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("update: { id: 902, note: \"y\" }")]
     [InlineData("update: { id: 5, project_id: 9 }")]
     [InlineData("delete: { id: 902 }")]
@@ -288,10 +288,10 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
             "insert: { id: 2001, project_id: 1, account_id: \"acct-a\", person_id: \"zoe\" }",
             "update: { id: 3, note: \"z\" }", refused);
 
-    [SkippableFact]
+    [Fact]
     public async Task Rows_that_move_and_rows_that_stay_each_share_a_statement()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         await AssertAffectedAsync(6, "plain",
             "update: { id: 1, project_id: 1 }", "update: { id: 2, project_id: 2 }",
@@ -301,12 +301,12 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
     }
 
     /// <summary>A decimal version stays part of the row's filter, so each one is a run with its own.</summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("versioned", 1)]
     [InlineData("decimal_versioned", 2)]
     public async Task Rows_of_different_versions_share_statements(string table, int statements)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         await AssertAffectedAsync(4, table,
             "update: { id: 1, note: \"a\", version: 1 }", "update: { id: 2, note: \"b\", version: 1 }",
@@ -316,12 +316,12 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
         (await _host!.CountAsync($"SELECT count(*) FROM {table} WHERE note <> 'n' AND version = CASE WHEN id < 3 THEN 2 ELSE 3 END")).Should().Be(4);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("versioned")]
     [InlineData("decimal_versioned")]
     public async Task A_stale_version_in_a_later_run_is_a_conflict_and_nothing_is_kept(string table)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var before = await StateAsync(table);
 
         var extensions = PostgresGraphQlHost.FirstError(await BatchAs(null, table,
@@ -334,13 +334,13 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
     }
 
     /// <summary>A key that matches nothing the caller can see is no refusal, on either path.</summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("update: { id: 1, note: \"x\" }", "update: { id: 904, note: \"y\" }")]
     [InlineData("update: { id: 1, note: \"x\" }", "update: { id: 5000, note: \"y\" }")]
     [InlineData("delete: { id: 904 }", "delete: { id: 1 }")]
     public async Task A_row_that_is_not_there_is_skipped(params string[] actions)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         await AssertAffectedAsync(1, "entries", actions);
 
@@ -349,7 +349,7 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
     }
 
     /// <summary>What an earlier row's trigger takes away refuses a later row, though every row was in scope before the run.</summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("entries", "update: { id: 907, note: \"revoke 1\" }", "update: { id: 908, note: \"y\" }")]
     [InlineData("entries", "update: { id: 907, project_id: 2, note: \"revoke 1\" }", "update: { id: 908, project_id: 2, note: \"y\" }")]
     [InlineData("entries", "update: { id: 907, note: \"move next\" }", "update: { id: 908, note: \"y\" }")]
@@ -365,30 +365,30 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
         _statements!.Count("WITH applied AS (", $"\"{table}\"").Should().Be(1, "the run was written, then undone");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("entries")]
     [InlineData("plain")]
     public async Task What_a_later_row_changes_does_not_judge_an_earlier_row(string table)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         await AssertAffectedAsync(2, table, "update: { id: 907, note: \"x\" }", "update: { id: 908, note: \"revoke 1\" }");
 
         await AssertRefusedAsync(0, table, "update: { id: 903, note: \"x\" }", "update: { id: 1, note: \"grant 5\" }");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("entries")]
     [InlineData("plain")]
     public async Task A_membership_an_earlier_row_grants_admits_a_later_row(string table)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         await AssertAffectedAsync(2, table, "update: { id: 1, note: \"grant 5\" }", "update: { id: 903, note: \"x\" }");
     }
 
     /// <summary>A membership table under its own scope: a row of the run is what the next row is judged by.</summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("update: { project_id: 1, person_id: \"mia\", manages: false }", "update: { project_id: 1, person_id: \"zoe\", manages: true }")]
     [InlineData("delete: { project_id: 1, person_id: \"mia\" }", "delete: { project_id: 1, person_id: \"zoe\" }")]
     public async Task A_membership_the_run_itself_takes_away_refuses_a_later_row(params string[] actions)
@@ -398,7 +398,7 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
     /// The first row ends the caller's membership and the third brings it back, so the scope holds
     /// before and after the run and only the second row's own turn shows the refusal.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("seats", "update: { id: 1, manages: false }", "update: { id: 2, manages: true }", "update: { id: 3, manages: true }")]
     [InlineData("roster", "update: { id: 1, role: \"x\" }", "update: { id: 2, role: \"owner\" }", "update: { id: 3, role: \"owner\" }")]
     [InlineData("leads", "update: { id: 1, role: \"x\" }", "update: { id: 2, role: \"owner\" }", "update: { id: 3, role: \"owner\" }")]
@@ -406,7 +406,7 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
         => await AssertRefusedAsync(1, table, actions);
 
     /// <summary>The same through a partition: the batch writes one table and the scope reads the other.</summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("chairs")]
     [InlineData("chairs_1")]
     public async Task A_membership_taken_away_through_a_partition_refuses_the_row_between(string table)
@@ -415,7 +415,7 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
             "update: { project_id: 1, id: 3, manages: true }");
 
     /// <summary>The caller manages two regions, whose values print alike, and gives up the second.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task Scoped_values_that_print_alike_are_each_asked_about()
         => await AssertRefusedAsync(2, "crews", "delete: { id: 1 }", "delete: { id: 2 }", "delete: { id: 3 }");
 
@@ -423,36 +423,36 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
     /// A foreign key with ON UPDATE CASCADE writes with the first row: the caller's membership, which a
     /// later row restores, or the second row itself.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("teams", "update: { id: 1, region_id: 2 }", "update: { id: 3, region_id: 2 }", "update: { id: 2, region_id: 1 }")]
     [InlineData("nodes", "update: { id: 1, code: \"c9\", parent_code: \"c2\" }", "update: { id: 2, code: \"cx\", parent_code: \"c2\" }")]
     public async Task What_an_earlier_row_cascades_to_refuses_a_later_row(string table, params string[] actions)
         => await AssertRefusedAsync(1, table, actions);
 
-    [SkippableFact]
+    [Fact]
     public async Task Columns_no_foreign_key_follows_share_a_statement()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         await AssertAffectedAsync(2, "teams", "update: { id: 1, note: \"x\" }", "update: { id: 2, note: \"y\" }");
 
         AssertShared("teams", updates: 1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_row_out_of_scope_that_has_nothing_to_write_is_still_refused()
         => await AssertRefusedAsync(1, "stamped", "update: { id: 1, note: \"x\" }", "update: { id: 2, created_at: \"2020-01-01T00:00:00Z\" }");
 
-    [SkippableFact]
+    [Fact]
     public async Task A_scoped_key_in_another_case_is_judged_as_written()
         => await AssertRefusedAsync(0, "badges",
             "update: { person_id: \"MIA\", n: 1, note: \"x\" }", "update: { person_id: \"MIA\", n: 2, note: \"y\" }");
 
     /// <summary>A deleted row is hidden, so the batch does not wait for the transaction that holds it.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task A_row_the_caller_cannot_see_is_not_waited_for()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         await using var other = new NpgsqlConnection(_host!.ConnectionString);
         await other.OpenAsync();
         await using var holding = await other.BeginTransactionAsync();
@@ -462,10 +462,10 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
         await AssertAffectedAsync(1, "archived", "update: { id: 1, note: \"x\" }", "update: { id: 4, note: \"y\" }");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Other_columns_of_a_membership_table_share_a_statement()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         await AssertAffectedAsync(2, "members",
             "update: { project_id: 1, person_id: \"mia\", title: \"a\" }", "update: { project_id: 1, person_id: \"zoe\", title: \"b\" }");
@@ -493,7 +493,7 @@ public sealed class PostgresWriteScopeWriteRunTests : IAsyncLifetime
 
     private async Task AssertRefusedAsync(int index, string table, params string[] actions)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var before = await StateAsync(table);
 
         var extensions = PostgresGraphQlHost.FirstError(await BatchAs(null, table, actions)).GetProperty("extensions");

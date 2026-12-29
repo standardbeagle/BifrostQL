@@ -79,24 +79,24 @@ public sealed class PostgresTenantParentBulkBatchTests : IAsyncLifetime
     private readonly CapturingLoggerProvider _logs = new();
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync("tenant_parent_bulk", Ddl, Metadata,
             services: s => s.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Debug).AddProvider(_logs)));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("")]
     [InlineData("_operationId: \"op-1\", ")]
     public async Task Rows_with_the_callers_parents_are_written_set_based(string id)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await AsMia($$"""
             mutation { entries_batch({{id}}actions: [
@@ -112,13 +112,13 @@ public sealed class PostgresTenantParentBulkBatchTests : IAsyncLifetime
         (await _host!.CountAsync("SELECT count(*) FROM entries WHERE account_id = 'acct-a' AND (project_id = 2 OR id = 10)")).Should().Be(4);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("", 9)]
     [InlineData("", 404)]
     [InlineData("_operationId: \"op-1\", ", 9)]
     public async Task A_row_whose_parent_is_not_the_callers_is_refused_and_named(string id, int project)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await AsMia($$"""
             mutation { entries_batch({{id}}actions: [
@@ -135,10 +135,10 @@ public sealed class PostgresTenantParentBulkBatchTests : IAsyncLifetime
         (await _host!.CountAsync("SELECT count(*) FROM operation_ids")).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Another_tenants_row_is_not_reached_set_based()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await AsMia("""
             mutation { entries_batch(actions: [
@@ -152,10 +152,10 @@ public sealed class PostgresTenantParentBulkBatchTests : IAsyncLifetime
     }
 
     /// <summary>A constraint only the database knows, refused by the set-based statement, still names its row.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task A_duplicate_key_is_named_after_the_set_based_attempt_rolled_back()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await AsMia("""
             mutation { entries_batch(actions: [
@@ -170,10 +170,10 @@ public sealed class PostgresTenantParentBulkBatchTests : IAsyncLifetime
     }
 
     /// <summary>A child may name a parent written earlier in the same batch, so this table keeps the per-row order.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task A_table_that_references_itself_stays_per_row()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await AsMia("""
             mutation { folders_batch(actions: [
@@ -192,12 +192,12 @@ public sealed class PostgresTenantParentBulkBatchTests : IAsyncLifetime
     /// row, and an earlier action (or its trigger) may write that row. The reference judged must be
     /// the one the batch stores: (1, 3) and (2, 2) are another tenant's.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("{ insert: { id: 10, zone: 1, bay: 1 } }, { update: { id: 10, bay: 3 } }")]
     [InlineData("{ insert: { id: 10, zone: 1, bay: 1, moves: 1 } }, { update: { id: 1, bay: 2 } }")]
     public async Task A_partial_foreign_key_is_judged_with_what_the_batch_wrote(string actions)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await AsMia($$"""mutation { shifts_batch(actions: [{{actions}}]) }""");
 
@@ -208,10 +208,10 @@ public sealed class PostgresTenantParentBulkBatchTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM shifts")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_partial_foreign_key_on_a_row_the_batch_inserted_is_written()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await AsMia("""
             mutation { shifts_batch(actions: [{ insert: { id: 10, zone: 1, bay: 1 } }, { update: { id: 10, bay: 2 } }]) }
@@ -221,10 +221,10 @@ public sealed class PostgresTenantParentBulkBatchTests : IAsyncLifetime
     }
 
     /// <summary>A write that names the whole foreign key reads no stored row, so the batch stays set-based.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task A_whole_two_column_foreign_key_is_written_set_based()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await AsMia("""
             mutation { shifts_batch(actions: [{ insert: { id: 10, zone: 1, bay: 1 } }, { update: { id: 1, zone: 1, bay: 2 } }]) }
@@ -238,10 +238,10 @@ public sealed class PostgresTenantParentBulkBatchTests : IAsyncLifetime
     /// A trigger gives the first row's locker to another tenant, so the second row names a locker
     /// that is no longer the caller's, although it was when the batch was judged.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task A_parent_an_earlier_row_moved_to_another_tenant_refuses_the_next()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await As("acct-c", $$"""
             mutation { handovers_batch(actions: [
@@ -257,10 +257,10 @@ public sealed class PostgresTenantParentBulkBatchTests : IAsyncLifetime
     }
 
     /// <summary>Per row, the last row may move its own parent: the second run decides, not the check after the first.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task A_parent_moved_by_the_last_row_is_accepted()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await As("acct-c", $$"""
             mutation { handovers_batch(actions: [
@@ -271,10 +271,10 @@ public sealed class PostgresTenantParentBulkBatchTests : IAsyncLifetime
         (await _host!.CountAsync("SELECT count(*) FROM handovers")).Should().Be(2);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_key_the_parent_check_cannot_read_by_names_its_row()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await As("acct-c", $$"""
             mutation { handovers_batch(actions: [

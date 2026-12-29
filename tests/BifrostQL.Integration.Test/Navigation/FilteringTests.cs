@@ -41,7 +41,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
 
     // --- Equality ---
 
-    [SkippableFact]
+    [Fact]
     public void EqualityFilter_String()
     {
         var filter = new Dictionary<string, object?>
@@ -57,7 +57,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
         data[0][nameIndex]?.ToString().Should().Be("Laptop");
     }
 
-    [SkippableFact]
+    [Fact]
     public void EqualityFilter_Int()
     {
         var filter = new Dictionary<string, object?>
@@ -71,7 +71,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
         data.Should().HaveCount(TestSchema.Counts.ProductsPerCategory);
     }
 
-    [SkippableFact]
+    [Fact]
     public void NotEqualFilter()
     {
         var filter = new Dictionary<string, object?>
@@ -89,7 +89,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
 
     // --- Comparison ---
 
-    [SkippableFact]
+    [Fact]
     public void GreaterThanFilter()
     {
         var filter = new Dictionary<string, object?>
@@ -105,7 +105,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
         data.All(row => Convert.ToDecimal(row[priceIndex]) > 100m).Should().BeTrue();
     }
 
-    [SkippableFact]
+    [Fact]
     public void LessThanFilter()
     {
         var filter = new Dictionary<string, object?>
@@ -121,7 +121,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
         data.All(row => Convert.ToDecimal(row[priceIndex]) < 30m).Should().BeTrue();
     }
 
-    [SkippableFact]
+    [Fact]
     public void GreaterThanOrEqualFilter()
     {
         var filter = new Dictionary<string, object?>
@@ -137,7 +137,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
         data.All(row => Convert.ToInt32(row[stockIndex]) >= 200).Should().BeTrue();
     }
 
-    [SkippableFact]
+    [Fact]
     public void LessThanOrEqualFilter()
     {
         var filter = new Dictionary<string, object?>
@@ -155,7 +155,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
 
     // --- String patterns ---
 
-    [SkippableFact]
+    [Fact]
     public void ContainsFilter()
     {
         var filter = new Dictionary<string, object?>
@@ -171,7 +171,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
         data.All(row => row[nameIndex]?.ToString()?.Contains("top", StringComparison.OrdinalIgnoreCase) == true).Should().BeTrue();
     }
 
-    [SkippableFact]
+    [Fact]
     public void StartsWithFilter()
     {
         var filter = new Dictionary<string, object?>
@@ -187,7 +187,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
         data.All(row => row[nameIndex]?.ToString()?.StartsWith("T", StringComparison.OrdinalIgnoreCase) == true).Should().BeTrue();
     }
 
-    [SkippableFact]
+    [Fact]
     public void EndsWithFilter()
     {
         var filter = new Dictionary<string, object?>
@@ -205,7 +205,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
 
     // --- Set membership ---
 
-    [SkippableFact]
+    [Fact]
     public void InFilter()
     {
         var filter = new Dictionary<string, object?>
@@ -225,7 +225,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
         }).Should().BeTrue();
     }
 
-    [SkippableFact]
+    [Fact]
     public void NotInFilter()
     {
         var filter = new Dictionary<string, object?>
@@ -243,7 +243,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
 
     // --- BETWEEN ---
 
-    [SkippableFact]
+    [Fact]
     public void BetweenFilter()
     {
         var filter = new Dictionary<string, object?>
@@ -265,7 +265,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
 
     // --- NULL handling ---
 
-    [SkippableFact]
+    [Fact]
     public void NullEqualityFilter_IsNull()
     {
         var filter = new Dictionary<string, object?>
@@ -281,7 +281,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
         data.All(row => row[cityIndex] == null).Should().BeTrue();
     }
 
-    [SkippableFact]
+    [Fact]
     public void NullNotEqualFilter_IsNotNull()
     {
         var filter = new Dictionary<string, object?>
@@ -297,7 +297,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
 
     // --- Logical composition ---
 
-    [SkippableFact]
+    [Fact]
     public void AndFilter()
     {
         var filter = new Dictionary<string, object?>
@@ -328,7 +328,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
         ).Should().BeTrue();
     }
 
-    [SkippableFact]
+    [Fact]
     public void OrFilter()
     {
         var filter = new Dictionary<string, object?>
@@ -359,7 +359,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
 
     // --- Negated string patterns ---
 
-    [SkippableFact]
+    [Fact]
     public void NContainsFilter()
     {
         var filter = new Dictionary<string, object?>
@@ -375,7 +375,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
         data.All(row => row[nameIndex]?.ToString()?.Contains("top", StringComparison.OrdinalIgnoreCase) != true).Should().BeTrue();
     }
 
-    [SkippableFact]
+    [Fact]
     public void NStartsWithFilter()
     {
         var filter = new Dictionary<string, object?>
@@ -391,7 +391,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
         data.All(row => row[nameIndex]?.ToString()?.StartsWith("T", StringComparison.OrdinalIgnoreCase) != true).Should().BeTrue();
     }
 
-    [SkippableFact]
+    [Fact]
     public void NEndsWithFilter()
     {
         var filter = new Dictionary<string, object?>
@@ -409,7 +409,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
 
     // --- Negated BETWEEN ---
 
-    [SkippableFact]
+    [Fact]
     public void NBetweenFilter()
     {
         var filter = new Dictionary<string, object?>
@@ -432,7 +432,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
     // --- Operator distinction: each operator MUST return different result counts ---
     // These tests prove that operators are not silently mapping to _eq.
 
-    [SkippableFact]
+    [Fact]
     public void IntFilter_EqVsGt_ReturnDifferentCounts()
     {
         // _eq CategoryId=1 → exactly 4 products
@@ -459,7 +459,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
         gtCount.Should().NotBe(eqCount, "_gt must return different results than _eq");
     }
 
-    [SkippableFact]
+    [Fact]
     public void IntFilter_EqVsLt_ReturnDifferentCounts()
     {
         // _eq CategoryId=3 → 4 products
@@ -485,7 +485,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
         ltCount.Should().NotBe(eqCount, "_lt must return different results than _eq");
     }
 
-    [SkippableFact]
+    [Fact]
     public void IntFilter_GteVsGt_ReturnDifferentCounts()
     {
         // _gte CategoryId>=3 → categories 3,4,5 = 12 products
@@ -511,7 +511,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
         gteCount.Should().BeGreaterThan(gtCount, "_gte must include the boundary value that _gt excludes");
     }
 
-    [SkippableFact]
+    [Fact]
     public void IntFilter_LteVsLt_ReturnDifferentCounts()
     {
         // _lte CategoryId<=2 → categories 1,2 = 8 products
@@ -537,7 +537,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
         lteCount.Should().BeGreaterThan(ltCount, "_lte must include the boundary value that _lt excludes");
     }
 
-    [SkippableFact]
+    [Fact]
     public void DecimalFilter_EqVsGt_ReturnDifferentCounts()
     {
         // _eq Price=999.99 → exactly 1 product (Laptop)
@@ -563,7 +563,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
         gtCount.Should().NotBe(eqCount, "_gt must return different results than _eq");
     }
 
-    [SkippableFact]
+    [Fact]
     public void StringFilter_ContainsVsNContains_AreComplementary()
     {
         var containsFilter = new Dictionary<string, object?>
@@ -588,7 +588,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
             "_contains and _ncontains must be complementary (cover all rows)");
     }
 
-    [SkippableFact]
+    [Fact]
     public void BetweenVsNBetween_AreComplementary()
     {
         var betweenFilter = new Dictionary<string, object?>
@@ -615,7 +615,7 @@ public abstract class FilteringTestBase<TDatabase> : IClassFixture<DatabaseFixtu
 
     // --- Filter with pagination ---
 
-    [SkippableFact]
+    [Fact]
     public void FilterWithPagination()
     {
         // Filter: CategoryId = 1, then paginate

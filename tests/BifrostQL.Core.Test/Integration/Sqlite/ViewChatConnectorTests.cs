@@ -49,7 +49,7 @@ public sealed class ViewChatConnectorTests : IAsyncLifetime
         "main.customer.email { visibility: hidden }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(_connString);
         await _keepAlive.OpenAsync();
@@ -98,7 +98,7 @@ public sealed class ViewChatConnectorTests : IAsyncLifetime
         await Exec("INSERT INTO customer (id, tenant_id, name, email) VALUES (1, 1, 'Ada', 'ada@example.com'), (2, 2, 'Bob', 'bob@example.com')");
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task Exec(string sql)
     {

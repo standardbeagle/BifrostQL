@@ -35,14 +35,14 @@ public sealed class IdentityGateUnavailableTests : IAsyncLifetime
     private string _dbPath = null!;
     private IHost? _host;
 
-    public Task InitializeAsync()
+    public ValueTask InitializeAsync()
     {
         _dbPath = Path.Combine(Path.GetTempPath(), $"identity-unavailable-{Guid.NewGuid():N}.db");
         DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null)
         {

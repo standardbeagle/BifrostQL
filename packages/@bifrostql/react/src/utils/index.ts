@@ -97,6 +97,12 @@ export {
 export type { MutationType, DeltaDocument, DeltaRow } from './mutation-builder';
 export { fileContent } from './file-content';
 export type { FileContent } from './file-content';
+export {
+  uploadFile,
+  fileContentFromToken,
+  BifrostUploadError,
+} from './upload-file';
+export type { UploadFileOptions, FileContentToken } from './upload-file';
 export { createCrudHelpers } from './crud-helpers';
 export type {
   CrudHelpers,

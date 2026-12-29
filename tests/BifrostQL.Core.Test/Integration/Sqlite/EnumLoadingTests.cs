@@ -28,7 +28,7 @@ public sealed class EnumLoadingTests : IAsyncLifetime
 
     private static readonly EnumTableKey StatusKey = new("main", "status");
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -40,7 +40,7 @@ public sealed class EnumLoadingTests : IAsyncLifetime
         _model = await _loader.LoadAsync();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _keepAlive.DisposeAsync();
     }

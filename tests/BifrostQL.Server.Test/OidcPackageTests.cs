@@ -40,7 +40,7 @@ public sealed class OidcPackageTests : IAsyncLifetime
 
     private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"bifrost-oidc-package-{Guid.NewGuid():N}.db");
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
         await using var connection = new SqliteConnection(ConnectionString);
@@ -54,10 +54,10 @@ public sealed class OidcPackageTests : IAsyncLifetime
         await command.ExecuteNonQueryAsync();
     }
 
-    public Task DisposeAsync()
+    public ValueTask DisposeAsync()
     {
         File.Delete(_dbPath);
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
     private string ConnectionString => $"Data Source={_dbPath};Pooling=False";

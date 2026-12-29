@@ -36,26 +36,26 @@ public sealed class AggregateIntegerAverageTests
     private const double All = 47.0 / 9;
     private const double Tolerance = 1e-4;
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_averages_an_integer_column_with_its_fraction()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
         await using var db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "integer average");
         await RunScenario(new BifrostQL.SqlServer.SqlServerDbConnFactory(db.ConnectionString), "NVARCHAR(20)");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_averages_an_integer_column_with_its_fraction()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         await using var db = await TestDatabases.CreateAsync(TestEngine.Postgres, "integer average");
         await RunScenario(new BifrostQL.Ngsql.PostgresDbConnFactory(db.ConnectionString), "VARCHAR(20)");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task MySql_averages_an_integer_column_with_its_fraction()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
         await using var db = await TestDatabases.CreateAsync(TestEngine.MySql, "integer average");
         await RunScenario(new BifrostQL.MySql.MySqlDbConnFactory(db.ConnectionString), "VARCHAR(20)");
     }

@@ -27,7 +27,7 @@ public sealed class ProfileConfigurationBindingTests : IAsyncLifetime
     private string _dbPath = null!;
     private IHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
         _dbPath = Path.Combine(Path.GetTempPath(), $"profile-binding-{Guid.NewGuid():N}.db");
@@ -40,12 +40,12 @@ public sealed class ProfileConfigurationBindingTests : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync();
     }
 
-    public Task DisposeAsync()
+    public ValueTask DisposeAsync()
     {
         _host?.Dispose();
         SqliteConnection.ClearAllPools();
         if (File.Exists(_dbPath)) File.Delete(_dbPath);
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
     [Fact]

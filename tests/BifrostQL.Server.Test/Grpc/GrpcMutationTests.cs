@@ -56,7 +56,7 @@ namespace BifrostQL.Server.Test.Grpc
             "INSERT INTO labels(code, name) VALUES ('','blank'),('a','A')",
         };
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
         {
             _harness = await GrpcRealDbHarness.StartAsync(
                 nameof(GrpcMutationTests), MetadataRules, SeedSql,
@@ -64,7 +64,7 @@ namespace BifrostQL.Server.Test.Grpc
             _client = new GrpcWireTestClient(_harness.Invoker, _harness.Contract);
         }
 
-        public async Task DisposeAsync() => await _harness.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _harness.DisposeAsync();
 
         private static Metadata User() => GrpcRealDbHarness.Identity("u1", roles: "member");
         private static Metadata Tenant(string tenant) => GrpcRealDbHarness.Identity("u", tenant, "member");

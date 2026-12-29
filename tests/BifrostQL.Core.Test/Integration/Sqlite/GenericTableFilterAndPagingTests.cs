@@ -21,7 +21,7 @@ public sealed class GenericTableFilterAndPagingTests : IAsyncLifetime
     private const string ConnString = "Data Source=bifrost_generic_table_filter_paging;Mode=Memory;Cache=Shared";
     private SqliteConnection _keepAlive = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -37,7 +37,7 @@ public sealed class GenericTableFilterAndPagingTests : IAsyncLifetime
         }
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private static Task<GenericTableResult> QueryAsync(Dictionary<string, object?> arguments)
         => QueryAsync(arguments, ":root { generic-table: enabled }");

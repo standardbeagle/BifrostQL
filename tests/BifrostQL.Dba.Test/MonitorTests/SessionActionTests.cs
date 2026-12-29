@@ -22,11 +22,11 @@ public sealed class SessionActionTests
     public static IEnumerable<object[]> ServerEngines() =>
         [[BifrostDbProvider.SqlServer], [BifrostDbProvider.PostgreSql], [BifrostDbProvider.MySql]];
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(ServerEngines))]
     public async Task Ending_a_session_previews_its_statement_then_drops_that_connection(BifrostDbProvider engine)
     {
-        Skip.IfNot(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? null : DbaTestDb.NotConfiguredReason(engine));
+        Assert.SkipUnless(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? "" : DbaTestDb.NotConfiguredReason(engine));
         await using var db = await DbaTestDb.CreateAsync(engine, "dba-session-kill");
         var session = await db.SessionAsync();
         await using var victim = db.CreateConnection();
@@ -58,12 +58,12 @@ public sealed class SessionActionTests
         (await StillThereAsync(db, engine, id, born)).Should().BeFalse();
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(BifrostDbProvider.PostgreSql)]
     [InlineData(BifrostDbProvider.MySql)]
     public async Task Cancelling_stops_the_statement_and_leaves_the_session_connected(BifrostDbProvider engine)
     {
-        Skip.IfNot(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? null : DbaTestDb.NotConfiguredReason(engine));
+        Assert.SkipUnless(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? "" : DbaTestDb.NotConfiguredReason(engine));
         await using var db = await DbaTestDb.CreateAsync(engine, "dba-session-cancel");
         var session = await db.SessionAsync();
         await using var victim = db.CreateConnection();
@@ -91,10 +91,10 @@ public sealed class SessionActionTests
         (await IdOfAsync(victim, engine)).Should().Be(id, "the session is still connected");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Sql_server_offers_no_cancel_and_says_to_end_the_session_instead()
     {
-        Skip.IfNot(DbaTestDb.IsConfigured(BifrostDbProvider.SqlServer), DbaTestDb.NotConfiguredReason(BifrostDbProvider.SqlServer));
+        Assert.SkipUnless(DbaTestDb.IsConfigured(BifrostDbProvider.SqlServer), DbaTestDb.NotConfiguredReason(BifrostDbProvider.SqlServer));
         await using var db = await DbaTestDb.CreateAsync(BifrostDbProvider.SqlServer, "dba-session-nocancel");
         var plan = await PreviewAsync(await db.SessionAsync(), DbaSessionActions.Cancel, 999);
         plan.CanApply.Should().BeFalse();
@@ -102,11 +102,11 @@ public sealed class SessionActionTests
         plan.Statements.Should().BeEmpty();
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(ServerEngines))]
     public async Task The_panes_own_session_is_refused_at_preview_and_again_at_apply(BifrostDbProvider engine)
     {
-        Skip.IfNot(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? null : DbaTestDb.NotConfiguredReason(engine));
+        Assert.SkipUnless(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? "" : DbaTestDb.NotConfiguredReason(engine));
         await using var db = await DbaTestDb.CreateAsync(engine, "dba-session-own");
         var session = await db.SessionAsync();
         // A connection of the pane's own (tagged bifrostui-dba), as the monitor's reads use.
@@ -123,11 +123,11 @@ public sealed class SessionActionTests
         (await IdOfAsync(own, engine)).Should().Be(id);
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(ServerEngines))]
     public async Task A_login_without_the_right_is_told_which_permission_it_needs(BifrostDbProvider engine)
     {
-        Skip.IfNot(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? null : DbaTestDb.NotConfiguredReason(engine));
+        Assert.SkipUnless(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? "" : DbaTestDb.NotConfiguredReason(engine));
         await using var db = await DbaTestDb.CreateAsync(engine, "dba-session-perm");
         await using var victim = db.CreateConnection();
         await victim.OpenAsync();

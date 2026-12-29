@@ -21,13 +21,13 @@ namespace BifrostQL.Server.Test.Grpc
             "INSERT INTO measures(id, r) VALUES (1, 1e300), (2, 0.1), (3, -1e300)",
         };
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
         {
             _harness = await GrpcRealDbHarness.StartAsync(nameof(GrpcSqliteRealTests), Array.Empty<string>(), SeedSql);
             _client = new GrpcWireTestClient(_harness.Invoker, _harness.Contract);
         }
 
-        public async Task DisposeAsync() => await _harness.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _harness.DisposeAsync();
 
         private static global::Grpc.Core.Metadata User() => GrpcRealDbHarness.Identity("u1", roles: "member");
 

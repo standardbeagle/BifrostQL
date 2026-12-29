@@ -67,6 +67,8 @@ namespace BifrostQL.Server
             // Inbound hooks (a root `Hooks` section) sit ahead of the login gate too: each route
             // declares its own authentication, and a provider or a link holder has no session.
             BifrostQL.Server.Hooks.HooksEndpoint.MapIfConfigured(app, useAuth);
+            // Direct file transfers carry their permission in the address, so they pass no login gate.
+            BifrostQL.Server.Transfers.TransferMiddleware.Map(app);
             // A link's page (a GET or HEAD under `link-paths`) is never cached and never sent on as
             // a referrer: its URL carries the link value. With auth on it passes the login gate.
             app.Use(async (context, next) =>

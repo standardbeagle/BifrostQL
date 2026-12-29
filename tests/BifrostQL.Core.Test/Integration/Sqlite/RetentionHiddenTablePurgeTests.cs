@@ -39,7 +39,7 @@ public sealed class RetentionHiddenTablePurgeTests : IAsyncLifetime
         "*.tenant_tokens { visibility: hidden; tenant-filter: tenant_id; ttl: 1d after expires_at }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -63,7 +63,7 @@ public sealed class RetentionHiddenTablePurgeTests : IAsyncLifetime
         await Exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)");
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task Exec(string sql)
     {

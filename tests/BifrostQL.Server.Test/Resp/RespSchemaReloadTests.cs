@@ -22,10 +22,10 @@ namespace BifrostQL.Server.Test.Resp
             "INSERT INTO gadgets(id, name, legacy) VALUES (1, 'widget', 'old')",
         };
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
             => _harness = await RespRealDbHarness.StartAsync(nameof(RespSchemaReloadTests), Array.Empty<string>(), SeedSql);
 
-        public async Task DisposeAsync() => await _harness.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _harness.DisposeAsync();
 
         private static ClaimsPrincipal Caller() =>
             new(new ClaimsIdentity(new[] { new Claim(ClaimTypes.NameIdentifier, "user-1") }, authenticationType: "resp"));

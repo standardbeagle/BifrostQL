@@ -404,6 +404,8 @@ namespace BifrostQL.Core.Model
             MetadataKeys.Cdc.WebhookSecret,
             // Caller operation ids (model-level): the hidden table the records live in.
             MetadataKeys.OperationId.Store,
+            // Uploads by token (model-level): the hidden table the upload tokens live in.
+            MetadataKeys.FileStorage.UploadStore,
             // CDC subscription (model-level): allow-list of source tables, tenant binding,
             // and payload column redaction applied while routing outbox rows to the sink.
             MetadataKeys.Cdc.SubscriptionTables,

@@ -27,10 +27,10 @@ public sealed class ReloadChaosEngineTests
     /// Postgres: a NOTIFY reloads every listening host, and a burst of twenty NOTIFYs committed
     /// while a reload is parked coalesces into that reload plus at most one more.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task Notify_reloads_and_a_burst_of_twenty_notifies_coalesces()
     {
-        Skip.IfNot(ChaosDatabase.IsAvailable(ChaosEngine.Postgres), ChaosDatabase.UnavailableReason(ChaosEngine.Postgres));
+        Assert.SkipUnless(ChaosDatabase.IsAvailable(ChaosEngine.Postgres), ChaosDatabase.UnavailableReason(ChaosEngine.Postgres));
         await using var db = await ChaosDatabase.CreateAsync(ChaosEngine.Postgres, "reload chaos notify");
         await using var host = await ChaosHost.StartAsync(db);
         await using var drift = await PlayerSession.OpenAsync(host, ChaosHost.Drift);
@@ -73,11 +73,11 @@ public sealed class ReloadChaosEngineTests
     /// configured with it does not come up serving data, and a reload whose metadata source adds
     /// it fails and keeps the old model.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(NonNotifyEngines))]
     public async Task The_reload_channel_key_is_refused_at_model_load_off_postgres(ChaosEngine engine)
     {
-        Skip.IfNot(ChaosDatabase.IsAvailable(engine), ChaosDatabase.UnavailableReason(engine));
+        Assert.SkipUnless(ChaosDatabase.IsAvailable(engine), ChaosDatabase.UnavailableReason(engine));
 
         // Static configuration: the first endpoint's model loads at host start, and refuses.
         await using (var db = await ChaosDatabase.CreateAsync(engine, "reload chaos channel refused"))
@@ -111,10 +111,10 @@ public sealed class ReloadChaosEngineTests
     /// dies (its session is killed, as a deadlock victim's would be) keeps the old model, reports
     /// 503 without driver text, and is not retried; the next reload succeeds.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task A_sql_server_schema_read_that_dies_under_ddl_keeps_the_old_model_and_is_not_retried()
     {
-        Skip.IfNot(ChaosDatabase.IsAvailable(ChaosEngine.SqlServer), ChaosDatabase.UnavailableReason(ChaosEngine.SqlServer));
+        Assert.SkipUnless(ChaosDatabase.IsAvailable(ChaosEngine.SqlServer), ChaosDatabase.UnavailableReason(ChaosEngine.SqlServer));
         await using var db = await ChaosDatabase.CreateAsync(ChaosEngine.SqlServer, "reload chaos ddl victim");
         await using var host = await ChaosHost.StartAsync(db);
         await using var ash = await PlayerSession.OpenAsync(host, ChaosHost.Ash);
@@ -168,11 +168,11 @@ public sealed class ReloadChaosEngineTests
     /// answers UNIMPLEMENTED (exactly like a method that never existed), and restoring the grant
     /// reopens it. The database is the oracle for which inserts landed.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task Revoking_grpc_write_closes_the_insert_method_from_the_next_call(ChaosEngine engine)
     {
-        Skip.IfNot(ChaosDatabase.IsAvailable(engine), ChaosDatabase.UnavailableReason(engine));
+        Assert.SkipUnless(ChaosDatabase.IsAvailable(engine), ChaosDatabase.UnavailableReason(engine));
         await using var db = await ChaosDatabase.CreateAsync(engine, "reload chaos grpc write");
         await using var host = await ChaosHost.StartAsync(db);
         using var grpc = new GrpcClient(host);

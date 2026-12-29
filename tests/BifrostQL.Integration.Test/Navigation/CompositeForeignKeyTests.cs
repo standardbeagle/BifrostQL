@@ -35,7 +35,7 @@ public abstract class CompositeForeignKeyTestBase<TDatabase> : IClassFixture<Dat
         };
     }
 
-    [SkippableFact]
+    [Fact]
     public void CompositeFK_InventoryToLocation_NavigatesViaCompositeKey()
     {
         var inventoryQuery = BuildQuery("TenantInventory");
@@ -91,7 +91,7 @@ public abstract class CompositeForeignKeyTestBase<TDatabase> : IClassFixture<Dat
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public void CompositeFK_LocationToInventory_FansOutOnCompositeKey()
     {
         var locationsQuery = BuildQuery("TenantLocations");

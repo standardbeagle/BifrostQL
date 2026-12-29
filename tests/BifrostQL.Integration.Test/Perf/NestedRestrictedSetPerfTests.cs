@@ -1,4 +1,4 @@
-using Xunit.Abstractions;
+using Xunit;
 
 namespace BifrostQL.Integration.Test.Perf;
 
@@ -50,7 +50,7 @@ public sealed class NestedRestrictedSetPerfTests(ITestOutputHelper output)
 
     private async Task MeasureAsync(PerfEngine engine, string ddl)
     {
-        Skip.If(PerfDatabase.MasterFor(engine) is null, $"{engine} test connection string not set");
+        Assert.SkipWhen(PerfDatabase.MasterFor(engine) is null, $"{engine} test connection string not set");
         await using var db = await PerfDatabase.CreateAsync(engine, "perf_nested", ddl);
         await using var runner = await PerfGraphQlRunner.CreateAsync(db.Factory, Array.Empty<string>());
 

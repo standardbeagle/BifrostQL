@@ -147,7 +147,7 @@ namespace BifrostQL.Core.Resolvers
                 cmd.Transaction = transaction;
                 AddParameters(cmd, dbData);
                 AddExtraParameters(cmd, parameters.Parameters);
-                affected = await cmd.ExecuteNonQueryAsync(ctx.CancellationToken);
+                affected = await cmd.ExecuteCountedWriteAsync(dialect, ctx.CancellationToken);
             }, ctx.CancellationToken);
 
             // Post-commit observers get ONE aggregate notification: the fieldset written and

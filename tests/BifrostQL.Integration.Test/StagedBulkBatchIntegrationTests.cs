@@ -32,7 +32,7 @@ public abstract class StagedBulkBatchIntegrationTestBase : IAsyncLifetime
 
     protected bool Available => TestDatabases.IsConfigured(Engine);
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!Available) return;
         _db = await TestDatabases.CreateAsync(Engine, "staged_bulk");
@@ -40,7 +40,7 @@ public abstract class StagedBulkBatchIntegrationTestBase : IAsyncLifetime
         await ExecuteSqlAsync(SchemaDdl);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_db is not null)
             await _db.DisposeAsync();
@@ -154,10 +154,10 @@ public abstract class StagedBulkBatchIntegrationTestBase : IAsyncLifetime
             INSERT INTO orders (id, tenant_id, status, total) VALUES (1, 1, 'new', 10.0), (2, 1, 'new', 20.0), (3, 1, 'old', 30.0)
             """);
 
-    [SkippableFact]
+    [Fact]
     public async Task MixedBatch_FastAndSlowPaths_ProduceIdenticalOutcomes()
     {
-        Skip.If(!Available, "test database environment variable not set");
+        Assert.SkipWhen(!Available, "test database environment variable not set");
 
         await SeedOrdersAsync();
         var fastResult = await ExecuteAsync(await LoadModelAsync(bulkThreshold: "1"), MixedBatchMutation);
@@ -177,10 +177,10 @@ public abstract class StagedBulkBatchIntegrationTestBase : IAsyncLifetime
         fastState.Should().NotContain(r => r.StartsWith("3|"));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task FastPath_StreamsTheStagingLoad_WithoutFallingBackToChunkedInserts()
     {
-        Skip.If(!Available, "test database environment variable not set");
+        Assert.SkipWhen(!Available, "test database environment variable not set");
 
         await SeedOrdersAsync();
         BatchTotal(await ExecuteAsync(await LoadModelAsync(bulkThreshold: "1"), MixedBatchMutation), "orders_batch")
@@ -207,10 +207,10 @@ public abstract class StagedBulkBatchIntegrationTestBase : IAsyncLifetime
         }
         """;
 
-    [SkippableFact]
+    [Fact]
     public async Task InsertDeleteInsert_ReusingTheFreedKey_ProducesIdenticalOutcomes()
     {
-        Skip.If(!Available, "test database environment variable not set");
+        Assert.SkipWhen(!Available, "test database environment variable not set");
 
         await SeedOrdersAsync();
         var fastResult = await ExecuteAsync(await LoadModelAsync(bulkThreshold: "1"), InsertDeleteInsertMutation);
@@ -230,10 +230,10 @@ public abstract class StagedBulkBatchIntegrationTestBase : IAsyncLifetime
 
     // ---- parity: duplicate keys collapse deterministically BEFORE the database ----
 
-    [SkippableFact]
+    [Fact]
     public async Task DuplicateKeys_CollapseToSequentialNetEffect_OnBothPaths()
     {
-        Skip.If(!Available, "test database environment variable not set");
+        Assert.SkipWhen(!Available, "test database environment variable not set");
 
         // Row 1 is updated twice (per-column merge, later wins) and row 2 is updated then
         // deleted (the delete absorbs the update). The default last-wins policy collapses
@@ -268,10 +268,10 @@ public abstract class StagedBulkBatchIntegrationTestBase : IAsyncLifetime
 
     // ---- parity: tenant/row-scope veto is silent and per-row ----
 
-    [SkippableFact]
+    [Fact]
     public async Task OutOfScopeRow_IsSilentlyUntouched_OnBothPaths()
     {
-        Skip.If(!Available, "test database environment variable not set");
+        Assert.SkipWhen(!Available, "test database environment variable not set");
 
         var user = new Dictionary<string, object?>
         {
@@ -316,10 +316,10 @@ public abstract class StagedBulkBatchIntegrationTestBase : IAsyncLifetime
 
     // ---- parity: stale concurrency token rolls back the WHOLE batch ----
 
-    [SkippableFact]
+    [Fact]
     public async Task StaleConcurrencyToken_RollsBackWholeBatch_OnBothPaths()
     {
-        Skip.If(!Available, "test database environment variable not set");
+        Assert.SkipWhen(!Available, "test database environment variable not set");
 
         // Both updates carry version 1 (homogeneous filter → the fast path engages),
         // but row 2 was bumped out-of-band, so its guarded update matches nothing.
@@ -362,13 +362,13 @@ public abstract class StagedBulkBatchIntegrationTestBase : IAsyncLifetime
     /// writes that row once, with whichever staged row the engine picks, while both staged rows
     /// count as matched: one update was lost with no error. In document order the second one wins.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("update: { id: \"abc\", status: \"first\", total: 1 }", "update: { id: \"ABC\", status: \"second\", total: 2 }")]
     [InlineData("update: { id: \"ABC\", status: \"first\", total: 1 }", "update: { id: \"abc\", status: \"second\", total: 2 }")]
     [InlineData("delete: { id: \"abc\" }", "delete: { id: \"ABC\" }")]
     public async Task TwoSpellingsOfOneKey_ApplyInOrder_OnBothPaths(string first, string second)
     {
-        Skip.If(!Available, "test database environment variable not set");
+        Assert.SkipWhen(!Available, "test database environment variable not set");
         var mutation = $"mutation {{ coded_batch(actions: [{{ {first} }}, {{ {second} }}, {{ update: {{ id: \"other\", status: \"kept\", total: 3 }} }}]) }}";
 
         async Task<(int Total, List<string> State)> RunAsync(string threshold)
@@ -388,10 +388,10 @@ public abstract class StagedBulkBatchIntegrationTestBase : IAsyncLifetime
     }
 
     /// <summary>The check above must not cost a text-keyed batch with distinct keys its shared statements.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task DistinctTextKeys_StillTakeTheFastPath()
     {
-        Skip.If(!Available, "test database environment variable not set");
+        Assert.SkipWhen(!Available, "test database environment variable not set");
         await ExecuteSqlAsync("DELETE FROM coded; INSERT INTO coded (id, status, total) VALUES ('abc', 'new', 0), ('other', 'new', 0)");
 
         BatchTotal(await ExecuteAsync(await LoadModelAsync("1"), """

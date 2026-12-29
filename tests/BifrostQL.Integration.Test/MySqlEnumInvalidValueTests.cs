@@ -29,7 +29,7 @@ public sealed class MySqlEnumInvalidValueTests : IAsyncLifetime
     private IHost? _host;
     private HttpClient _client = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!TestDatabases.IsConfigured(TestEngine.MySql)) return;
         _db = await TestDatabases.CreateAsync(TestEngine.MySql, "enum invalid value");
@@ -59,7 +59,7 @@ public sealed class MySqlEnumInvalidValueTests : IAsyncLifetime
         _client = _host.GetTestClient();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null)
         {
@@ -71,10 +71,10 @@ public sealed class MySqlEnumInvalidValueTests : IAsyncLifetime
         if (_db is not null) await _db.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task An_insert_with_a_label_the_enum_lacks_is_an_invalid_value()
     {
-        Skip.If(_host is null, SkipReason);
+        Assert.SkipWhen(_host is null, SkipReason);
 
         var error = FirstError(await PostAsync("""mutation { orders(insert: { id: 3, side: "hold", qty: 1 }) }"""));
 
@@ -86,10 +86,10 @@ public sealed class MySqlEnumInvalidValueTests : IAsyncLifetime
         (await CountAsync("SELECT count(*) FROM orders")).Should().Be(2);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_bulk_sized_batch_names_the_action_with_the_label_the_enum_lacks()
     {
-        Skip.If(_host is null, SkipReason);
+        Assert.SkipWhen(_host is null, SkipReason);
 
         // 58 inserts and two updates: 60 actions, above the threshold, with the bad label at 37.
         var actions = Enumerable.Range(0, 58)
@@ -104,10 +104,10 @@ public sealed class MySqlEnumInvalidValueTests : IAsyncLifetime
         (await CountAsync("SELECT count(*) FROM orders WHERE side = 'buy' AND qty = 1")).Should().Be(2);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Control_the_same_batch_with_listed_labels_commits()
     {
-        Skip.If(_host is null, SkipReason);
+        Assert.SkipWhen(_host is null, SkipReason);
 
         var actions = Enumerable.Range(0, 58).Select(i => $"{{ insert: {{ id: {100 + i}, side: \"sell\", qty: {i + 1} }} }}");
         var reply = await PostAsync($"mutation {{ orders_batch(actions: [{string.Join(", ", actions)}]) }}");

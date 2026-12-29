@@ -30,21 +30,21 @@ public sealed class PostgresTextReadNullTests : IAsyncLifetime
 
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync("text_read_null", Ddl, []);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task NullInATextReadColumn_ReadsAsNull_NotEmpty()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         using var reply = await _host!.PostAsync("{ exhibits(filter: { id: { _eq: 2 } }) { data { tag blob feeling opened seen name } } }");
         PostgresGraphQlHost.AssertNoErrors(reply);
@@ -53,10 +53,10 @@ public sealed class PostgresTextReadNullTests : IAsyncLifetime
             """{"exhibits":{"data":[{"tag":null,"blob":null,"feeling":null,"opened":null,"seen":null,"name":null}]}}""");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ValuesInTextReadColumns_StillReadAsText()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         // Paired control: the same projection still carries a present value.
         using var reply = await _host!.PostAsync("{ exhibits(filter: { id: { _eq: 1 } }) { data { tag feeling opened name } } }");

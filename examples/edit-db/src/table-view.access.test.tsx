@@ -51,7 +51,7 @@ vi.mock('./hooks/useDataTable', () => ({
 }));
 
 import { TableView } from './table-view';
-import { PathProvider } from './hooks/usePath';
+import { PathProvider } from './lib/router';
 import { UnsavedEditsProvider } from './hooks/useUnsavedEdits';
 
 const docs = (allowedActions?: string[]): Table => ({

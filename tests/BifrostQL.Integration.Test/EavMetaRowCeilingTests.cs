@@ -28,10 +28,10 @@ public abstract class EavMetaRowCeilingTestBase
     protected abstract bool Available { get; }
     protected abstract IReadOnlyList<string> Ddl { get; }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_parent_past_the_ceiling_returns_the_cap_and_says_it_was_truncated()
     {
-        Skip.IfNot(Available, "test database connection string not set");
+        Assert.SkipUnless(Available, "test database connection string not set");
         await using var db = await SeedAsync();
         await using var runner = await CreateRunnerAsync(db);
 
@@ -49,10 +49,10 @@ public abstract class EavMetaRowCeilingTestBase
         light.GetProperty("_metaTruncated").GetBoolean().Should().BeFalse();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task An_attribute_keyed_like_the_old_marker_reads_back_as_data()
     {
-        Skip.IfNot(Available, "test database connection string not set");
+        Assert.SkipUnless(Available, "test database connection string not set");
         await using var db = await SeedAsync();
         await using var runner = await CreateRunnerAsync(db);
 

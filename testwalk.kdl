@@ -33,8 +33,10 @@ tier "js" {
 // real hook through it with the statewalk React-hooks kit in tools/statewalk-react-hooks: the test runs
 // `statewalk check`, `gen` and `run` with its own worker as the driver, and fails with the shortest path
 // to any disagreement. The desktop UI's and edit-db's models (src/BifrostQL.UI/frontend/models,
-// examples/edit-db/models) run with those packages' own tests and are not tiers here yet.
-// `pnpm test:models` runs the three tiers below.
+// examples/edit-db/models) also run inside those packages' own tests, so `pnpm test:js` covers them; their
+// tiers here run them alone. The router's models (history, route selection, a router joined to a host's)
+// live with @standardbeagle/virtual-router in beagle-core, which edit-db routes with.
+// `pnpm test:models` runs the first three tiers below.
 
 tier "models" {
   named-only
@@ -43,6 +45,12 @@ tier "models" {
   statewalk "check" "packages/@bifrostql/react/models/table-export.kdl"
   statewalk "check" "packages/@bifrostql/react/models/subscription.kdl"
   statewalk "check" "packages/@bifrostql/app-shell/models/session.kdl"
+  statewalk "check" "examples/edit-db/models/hook-lifetime.kdl"
+  statewalk "check" "src/BifrostQL.UI/frontend/models/hook-lifetime.kdl"
+  statewalk "check" "src/BifrostQL.UI/frontend/models/latest-clear.kdl"
+  statewalk "check" "src/BifrostQL.UI/frontend/models/latest-keep.kdl"
+  statewalk "check" "src/BifrostQL.UI/frontend/models/latest-on-call.kdl"
+  statewalk "check" "src/BifrostQL.UI/frontend/models/poll.kdl"
 }
 
 tier "react-hook-models" {
@@ -54,5 +62,17 @@ tier "react-hook-models" {
 tier "app-shell-hook-models" {
   named-only
   run "pnpm" "--dir" "packages/@bifrostql/app-shell" "run" "test:models" "--passWithNoTests" "--reporter=junit" "--outputFile={reports}/app-shell-hook-models.xml"
+  reports "junit"
+}
+
+tier "edit-db-hook-models" {
+  named-only
+  run "pnpm" "--dir" "examples/edit-db" "exec" "vitest" "run" "models" "--passWithNoTests" "--reporter=junit" "--outputFile={reports}/edit-db-hook-models.xml"
+  reports "junit"
+}
+
+tier "ui-hook-models" {
+  named-only
+  run "pnpm" "--dir" "src/BifrostQL.UI/frontend" "exec" "vitest" "run" "models" "--passWithNoTests" "--reporter=junit" "--outputFile={reports}/ui-hook-models.xml"
   reports "junit"
 }

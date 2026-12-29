@@ -24,7 +24,7 @@ public sealed class SqlServerZeroRowWindowTests : FullIntegrationTestBase, IAsyn
     private TestDatabase? _db;
     private IDbConnFactory? _factory;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!TestDatabases.IsConfigured(TestEngine.SqlServer))
             return;
@@ -41,17 +41,17 @@ public sealed class SqlServerZeroRowWindowTests : FullIntegrationTestBase, IAsyn
             """));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await base.CleanupAsync();
         if (_db is not null)
             await _db.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task RootRead_ZeroLimit_ReturnsAnEmptyPageWithTheTotal()
     {
-        Skip.If(_factory is null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipWhen(_factory is null, "BIFROST_TEST_SQLSERVER not set");
 
         var page = await RunAsync("{ customers(limit: 0) { total data { id } } }", "customers");
 
@@ -59,10 +59,10 @@ public sealed class SqlServerZeroRowWindowTests : FullIntegrationTestBase, IAsyn
         page.GetProperty("data").GetArrayLength().Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task RootRead_ZeroLimitWithLink_ReturnsAnEmptyPageWithTheTotal()
     {
-        Skip.If(_factory is null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipWhen(_factory is null, "BIFROST_TEST_SQLSERVER not set");
 
         // The link's join-id statement re-pages the parent through the same window.
         var page = await RunAsync(
@@ -72,10 +72,10 @@ public sealed class SqlServerZeroRowWindowTests : FullIntegrationTestBase, IAsyn
         page.GetProperty("data").GetArrayLength().Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task RootRead_LinkControl_ReturnsChildren()
     {
-        Skip.If(_factory is null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipWhen(_factory is null, "BIFROST_TEST_SQLSERVER not set");
 
         // Paired control: the same document with a non-zero window returns the linked rows,
         // so the zero-window fact above is not empty for a broken link.
@@ -88,14 +88,14 @@ public sealed class SqlServerZeroRowWindowTests : FullIntegrationTestBase, IAsyn
 
     // A nested paged collection reads its per-parent total off the window's __total column;
     // an empty window dropped every row carrying it, so total read 0.
-    [SkippableTheory]
+    [Theory]
     [InlineData("limit: 0", new[] { 2, 1, 0 }, new[] { 0, 0, 0 })]
     [InlineData("offset: 1, limit: 0", new[] { 2, 1, 0 }, new[] { 0, 0, 0 })]
     [InlineData("offset: 1, limit: 5", new[] { 2, 1, 0 }, new[] { 1, 0, 0 })]
     [InlineData("limit: 1", new[] { 2, 1, 0 }, new[] { 1, 1, 0 })]
     public async Task NestedPagedCollection_EmptyWindow_ReportsEachParentsTotal(string arguments, int[] totals, int[] rowCounts)
     {
-        Skip.If(_factory is null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipWhen(_factory is null, "BIFROST_TEST_SQLSERVER not set");
 
         var page = await RunAsync(
             $"{{ customers(sort: [id_asc]) {{ data {{ id orders({arguments}, sort: [id_asc]) {{ total data {{ id }} }} }} }} }}", "customers");
@@ -105,20 +105,20 @@ public sealed class SqlServerZeroRowWindowTests : FullIntegrationTestBase, IAsyn
         orders.Select(o => o.GetProperty("data").GetArrayLength()).Should().Equal(rowCounts);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task GroupedAggregate_ZeroLimit_ReturnsNoGroups()
     {
-        Skip.If(_factory is null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipWhen(_factory is null, "BIFROST_TEST_SQLSERVER not set");
 
         var groups = await RunAsync("{ ordersAggregate(groupBy: [region], limit: 0) { region _count } }", "ordersAggregate");
 
         groups.GetArrayLength().Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task FlatCollection_ZeroLimit_ReturnsNoRows()
     {
-        Skip.If(_factory is null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipWhen(_factory is null, "BIFROST_TEST_SQLSERVER not set");
 
         // An explicit `_join_` is the flat (non-paged) collection: its LIMIT is global.
         var results = await ExecuteTreeAsync(
@@ -128,10 +128,10 @@ public sealed class SqlServerZeroRowWindowTests : FullIntegrationTestBase, IAsyn
         results["customers->j"].data.Should().BeEmpty();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task FlatCollection_Control_ReturnsRows()
     {
-        Skip.If(_factory is null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipWhen(_factory is null, "BIFROST_TEST_SQLSERVER not set");
 
         var results = await ExecuteTreeAsync(
             "query { customers { data { id j:_join_orders(on: { id: { _eq: customer_id } }, limit: 2) { id } } } }");

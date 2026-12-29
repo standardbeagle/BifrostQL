@@ -84,7 +84,7 @@ public sealed class PlanChatConnectorTests : IAsyncLifetime
         }
     }
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -177,7 +177,7 @@ public sealed class PlanChatConnectorTests : IAsyncLifetime
         _connector = new PlanChatConnector(_reads, _writes, _registry);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _provider.DisposeAsync();
         await _keepAlive.DisposeAsync();

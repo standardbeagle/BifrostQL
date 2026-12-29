@@ -42,7 +42,7 @@ public abstract class OperationIdBulkBatchTestBase : IAsyncLifetime
     private IHost? _host;
     private HttpClient _client = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!TestDatabases.IsConfigured(Engine)) return;
         _db = await TestDatabases.CreateAsync(Engine, "opid_bulk");
@@ -107,7 +107,7 @@ public abstract class OperationIdBulkBatchTestBase : IAsyncLifetime
     protected virtual string TimestampType => "TIMESTAMP";
     protected virtual string StoreName => "operation_ids";
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null)
         {
@@ -118,10 +118,10 @@ public abstract class OperationIdBulkBatchTestBase : IAsyncLifetime
         if (_db is not null) await _db.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_batch_with_an_id_takes_the_fast_path_and_its_retry_replays()
     {
-        Skip.If(_host is null, "database not configured");
+        Assert.SkipWhen(_host is null, "database not configured");
         const string batch =
             """
             mutation { items_batch(_operationId: "op-1", actions: [
@@ -143,10 +143,10 @@ public abstract class OperationIdBulkBatchTestBase : IAsyncLifetime
     }
 
     /// <summary>Each row is checked against the version it was read at, inside the shared statement.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task Rows_read_at_different_versions_share_the_fast_path()
     {
-        Skip.If(_host is null, "database not configured");
+        Assert.SkipWhen(_host is null, "database not configured");
 
         PostgresGraphQlHost.AssertNoErrors(await PostAsync(
             """
@@ -161,7 +161,7 @@ public abstract class OperationIdBulkBatchTestBase : IAsyncLifetime
     }
 
     /// <summary>A version one above, one below or far from the stored one is stale, whatever its neighbours hold.</summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData(1)]
     [InlineData(3)]
     [InlineData(0)]
@@ -169,7 +169,7 @@ public abstract class OperationIdBulkBatchTestBase : IAsyncLifetime
     [InlineData(int.MaxValue)]
     public async Task A_stale_version_among_others_names_the_action(int version)
     {
-        Skip.If(_host is null, "database not configured");
+        Assert.SkipWhen(_host is null, "database not configured");
 
         var refused = await PostAsync(
             $$"""
@@ -186,10 +186,10 @@ public abstract class OperationIdBulkBatchTestBase : IAsyncLifetime
         (await StateAsync()).Should().Be("1=a/1,2=b/1,3=c/1,4=d/2");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_constraint_refusal_names_the_action_and_leaves_the_id_free()
     {
-        Skip.If(_host is null, "database not configured");
+        Assert.SkipWhen(_host is null, "database not configured");
 
         var refused = await PostAsync(
             """
@@ -212,10 +212,10 @@ public abstract class OperationIdBulkBatchTestBase : IAsyncLifetime
         (await RecordsAsync()).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_stale_version_names_the_action()
     {
-        Skip.If(_host is null, "database not configured");
+        Assert.SkipWhen(_host is null, "database not configured");
 
         // Row 4 is at version 2.
         var refused = await PostAsync(
@@ -228,10 +228,10 @@ public abstract class OperationIdBulkBatchTestBase : IAsyncLifetime
         await AssertRefusedAsync(refused, "CONFLICT", 1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_trigger_refusal_names_the_action_even_where_it_ends_the_transaction()
     {
-        Skip.If(_host is null, "database not configured");
+        Assert.SkipWhen(_host is null, "database not configured");
 
         var refused = await PostAsync(
             """

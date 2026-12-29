@@ -29,7 +29,7 @@ public sealed class CatalogIntegrationTests : IClassFixture<StandardDbaTestDbs>
     private static readonly CancellationToken Ct = CancellationToken.None;
 
     private static void SkipUnlessConfigured(BifrostDbProvider engine) =>
-        Skip.IfNot(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? null : DbaTestDb.NotConfiguredReason(engine));
+        Assert.SkipUnless(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? "" : DbaTestDb.NotConfiguredReason(engine));
 
     private static async Task<DbaTreePage> ChildrenAsync(DbaSession session, DbaNodeRef? parent, int offset = 0, int limit = DbaTreeChildrenRequest.DefaultLimit)
     {
@@ -59,7 +59,7 @@ public sealed class CatalogIntegrationTests : IClassFixture<StandardDbaTestDbs>
         return (db, schema);
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task The_tree_reaches_orders_with_rows_and_size_and_its_indexes(BifrostDbProvider engine)
     {
@@ -97,7 +97,7 @@ public sealed class CatalogIntegrationTests : IClassFixture<StandardDbaTestDbs>
         ixDetail.Ddl.Should().Contain("ix_orders_customer").And.Contain("customer_id");
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task The_tree_and_the_advisor_issue_the_same_refs_for_a_table_and_its_indexes(BifrostDbProvider engine)
     {
@@ -128,7 +128,7 @@ public sealed class CatalogIntegrationTests : IClassFixture<StandardDbaTestDbs>
     public static TheoryData<BifrostDbProvider> PartitioningEngines =>
         [BifrostDbProvider.SqlServer, BifrostDbProvider.PostgreSql, BifrostDbProvider.MySql];
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(PartitioningEngines))]
     public async Task The_partitioned_events_table_shows_three_partitions(BifrostDbProvider engine)
     {
@@ -151,7 +151,7 @@ public sealed class CatalogIntegrationTests : IClassFixture<StandardDbaTestDbs>
         count.Data!.Rows.Should().Be(999, "the first range holds ids 1..999");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_partitioned_tables_detail_sums_its_partitions_as_the_tree_does()
     {
         // The detail of a Postgres partitioned table read the parent's own size and tuples: 0 B and
@@ -172,7 +172,7 @@ public sealed class CatalogIntegrationTests : IClassFixture<StandardDbaTestDbs>
         detail.Properties.Should().Contain(p => p.Label == "Partition key" && p.Value == "RANGE (id)");
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task A_tables_definition_comes_from_the_catalog_with_its_key_foreign_key_and_indexes(BifrostDbProvider engine)
     {
@@ -218,7 +218,7 @@ public sealed class CatalogIntegrationTests : IClassFixture<StandardDbaTestDbs>
         }
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(BifrostDbProvider.SqlServer)]
     [InlineData(BifrostDbProvider.PostgreSql)]
     public async Task A_tables_definition_keeps_defaults_and_the_partition_key(BifrostDbProvider engine)
@@ -242,7 +242,7 @@ public sealed class CatalogIntegrationTests : IClassFixture<StandardDbaTestDbs>
         }
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Paging_a_level_carries_the_sentinel_and_the_next_offset(BifrostDbProvider engine)
     {
@@ -261,7 +261,7 @@ public sealed class CatalogIntegrationTests : IClassFixture<StandardDbaTestDbs>
         all.Nodes.Select(n => n.Name).Should().Contain(DbaTestDb.Tables);
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task A_dropped_tables_ref_is_a_lookup_miss_that_names_nothing(BifrostDbProvider engine)
     {
@@ -285,7 +285,7 @@ public sealed class CatalogIntegrationTests : IClassFixture<StandardDbaTestDbs>
         }
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task The_space_map_totals_the_database_and_drills_to_indexes(BifrostDbProvider engine)
     {
@@ -313,7 +313,7 @@ public sealed class CatalogIntegrationTests : IClassFixture<StandardDbaTestDbs>
         rooted.Data!.Tree.ReservedBytes.Should().Be(orders.ReservedBytes);
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task A_low_privilege_principal_gets_partial_or_unavailable_sections_not_exceptions(BifrostDbProvider engine)
     {

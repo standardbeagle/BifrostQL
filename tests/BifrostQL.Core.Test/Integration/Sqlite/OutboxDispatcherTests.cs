@@ -28,7 +28,7 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
     private IDbModel _model = null!;
     private SqliteDbConnFactory _factory = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -77,7 +77,7 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
         })).LoadAsync();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task Exec(string sql)
     {

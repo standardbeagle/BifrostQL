@@ -34,24 +34,24 @@ public sealed class LabelColumnTypeNameTests
     private static string Ddl(string labelType, string notesType) =>
         $"CREATE TABLE people (id INT PRIMARY KEY, full_name {labelType} NULL, notes {notesType} NULL)";
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("VARCHAR(100)")]
     [InlineData("CHAR(20)")]
     public async Task Postgres_label_is_the_first_text_column_in_its_reported_spelling(string labelType)
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         await using var db = await TestDatabases.CreateAsync(TestEngine.Postgres, "label type names");
         var factory = new BifrostQL.Ngsql.PostgresDbConnFactory(db.ConnectionString);
         await Exec(factory, Ddl(labelType, "TEXT"));
         (await LabelOf(factory, "public")).Should().Be("full_name");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("VARCHAR(100)")]
     [InlineData("TINYTEXT")]
     public async Task MySql_label_is_the_first_text_column_in_its_reported_spelling(string labelType)
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
         await using var db = await TestDatabases.CreateAsync(TestEngine.MySql, "label type names");
         var factory = new BifrostQL.MySql.MySqlDbConnFactory(db.ConnectionString);
         // LONGTEXT notes: before the fix neither column counted, so the label was null.
@@ -60,13 +60,13 @@ public sealed class LabelColumnTypeNameTests
         (await LabelOf(factory, schema)).Should().Be("full_name");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("NVARCHAR(100)")]
     [InlineData("VARCHAR(100)")]
     [InlineData("NCHAR(20)")]
     public async Task SqlServer_label_is_the_first_text_column_in_its_reported_spelling(string labelType)
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
         await using var db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "label type names");
         var factory = new BifrostQL.SqlServer.SqlServerDbConnFactory(db.ConnectionString);
         await Exec(factory, Ddl(labelType, "NVARCHAR(MAX)"));

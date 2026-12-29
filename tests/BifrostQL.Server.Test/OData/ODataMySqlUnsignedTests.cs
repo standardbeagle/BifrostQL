@@ -17,10 +17,10 @@ namespace BifrostQL.Server.Test.OData
     /// </summary>
     public sealed class ODataMySqlUnsignedTests
     {
-        [SkippableFact]
+        [Fact]
         public async Task Bigint_unsigned_filter_above_long_max_finds_its_row()
         {
-            Skip.IfNot(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
+            Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
             await using var harness = await RespEngineDbHarness.StartAsync(TestEngine.MySql, "odata mysql unsigned", new[]
             {
                 "CREATE TABLE big (k BIGINT UNSIGNED NOT NULL PRIMARY KEY, label VARCHAR(20) NOT NULL)",

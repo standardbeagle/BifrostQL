@@ -5,17 +5,23 @@ namespace BifrostQL.Aws
         public const string S3ProviderType = "s3";
         public static void Register() { }
     }
-    public sealed class S3StorageProvider : BifrostQL.Core.Storage.IStorageFolderProvider, BifrostQL.Core.Storage.IStorageProvider
+    public sealed class S3StorageProvider : BifrostQL.Core.Storage.IFileTransferProvider, BifrostQL.Core.Storage.IHostedTransferProvider, BifrostQL.Core.Storage.IPresignedTransferProvider, BifrostQL.Core.Storage.IStorageFolderProvider, BifrostQL.Core.Storage.IStorageProvider
     {
         public S3StorageProvider() { }
         public string ProviderType { get; }
+        public System.Threading.Tasks.Task<BifrostQL.Core.Storage.StoredObject> CopyAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string sourceKey, BifrostQL.Core.Storage.StoredObject source, string destinationKey, string contentType, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<string> CreateDownloadUrlAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, string? contentDisposition, string? contentType, System.DateTimeOffset expiresAt, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<BifrostQL.Core.Storage.PresignedUpload> CreateUploadUrlAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, string contentType, long size, System.DateTimeOffset expiresAt, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.Task DeleteAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task DiscardPartialAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.Task<byte[]> DownloadAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.Task<bool> ExistsAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.Task<string> GetPresignedUrlAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, int expirationMinutes = 15, bool forUpload = false) { }
         public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Storage.FileFolderEntry>> ListFolderAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string folderKey, bool recursive = false, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.Task<System.IO.Stream> OpenReadAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.Task<System.IO.Stream> OpenReadRangeAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, long offset, long count, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<BifrostQL.Core.Storage.ReceiveOutcome> ReceiveAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, System.IO.Stream content, long size, System.Threading.CancellationToken cancellationToken = default) { }
+        public System.Threading.Tasks.Task<BifrostQL.Core.Storage.StoredObject?> StatAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.Task<string> UploadAsync(BifrostQL.Core.Storage.StorageBucketConfig bucketConfig, string fileKey, byte[] content, string? contentType = null, System.Threading.CancellationToken cancellationToken = default) { }
     }
 }

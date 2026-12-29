@@ -1,4 +1,4 @@
-# Local test databases for tests/BifrostQL.Integration.Test.
+# Local test databases, and an S3-compatible store, for tests/BifrostQL.Integration.Test.
 #
 # Ports are loopback-only and offset from the engines' defaults so they never
 # collide with a host Postgres/MySQL/SQL Server or another project's containers.
@@ -177,4 +177,30 @@ services:
       interval: 30s
       retries: 3
       start_period: 180s
+      start_interval: 1s
+
+  # The S3-compatible store of the file transfer tests (FileTransferTests): each test makes
+  # its own bucket and removes it. Credentials are test-only, like the databases'. MinIO withdrew its
+  # own images; this archived build is frozen, and pinned by digest. It runs the server itself: the
+  # image's entrypoint starts one for setup, which answers as healthy and then stops.
+  minio:
+    image: bitnamilegacy/minio:2025.7.23-debian-12-r5@sha256:6dabb4a2088c9a79908de3bc05f4586c23ad2182c8908e7e3acbf61c1467fb20
+    container_name: bifrost-minio
+    entrypoint: ["minio", "server", "/bitnami/minio/data"]
+    restart: "no"
+    mem_limit: 1g
+    memswap_limit: 1g
+    cpus: 2
+    labels:
+      shared-test-service: BifrostQL
+    environment:
+      MINIO_ROOT_USER: bifrost_ci
+      MINIO_ROOT_PASSWORD: bifrost_ci_test
+    ports:
+      - "127.0.0.1:59000:9000"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/minio/health/ready"]
+      interval: 30s
+      retries: 3
+      start_period: 60s
       start_interval: 1s

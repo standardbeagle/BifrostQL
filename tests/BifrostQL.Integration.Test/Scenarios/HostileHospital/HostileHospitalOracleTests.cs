@@ -18,11 +18,11 @@ public sealed class HostileHospitalOracleTests
 
     public static IEnumerable<object[]> Cases() => HospitalData.EngineDoors();
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Cases))]
     public async Task EveryCaller_SeesExactlyTheOracleSet_OnEveryTable(HospitalEngine engine, Door door)
     {
-        Skip.IfNot(HospitalHost.Available(engine), HospitalHost.SkipReason(engine));
+        Assert.SkipUnless(HospitalHost.Available(engine), HospitalHost.SkipReason(engine));
         var (_, doors) = await _hosts.GetAsync(engine);
 
         using var scope = new AssertionScope();
@@ -47,11 +47,11 @@ public sealed class HostileHospitalOracleTests
     /// whatever door, whatever table, even though the attacker administers their own hospital and
     /// (on the user-context-function engines) presents a token claiming hospital 1.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Cases))]
     public async Task TheAttacker_ReceivesNoRowOfTheVictimHospital(HospitalEngine engine, Door door)
     {
-        Skip.IfNot(HospitalHost.Available(engine), HospitalHost.SkipReason(engine));
+        Assert.SkipUnless(HospitalHost.Available(engine), HospitalHost.SkipReason(engine));
         var (_, doors) = await _hosts.GetAsync(engine);
 
         using var scope = new AssertionScope();

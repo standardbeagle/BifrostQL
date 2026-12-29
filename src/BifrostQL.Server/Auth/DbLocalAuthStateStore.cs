@@ -178,6 +178,15 @@ namespace BifrostQL.Server.Auth
             return await ExecuteAsync(sql, parameters, maxRows, cancellationToken).ConfigureAwait(false);
         }
 
+        // One UPDATE or DELETE, and the rows it changed.
+        private async Task<int> WriteAsync(
+            string sql, IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken)
+        {
+            await EnsureTablesAsync(cancellationToken).ConfigureAwait(false);
+            return await RawSqlExecutor.ExecuteCountedWriteAsync(_connFactory, sql, parameters, TimeoutSeconds, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         private string SessionSelect =>
             $"SELECT {Col("session_hash")}, {Col("user_id")}, {Col("created_at")}, {Col("last_seen_at")}, " +
             $"{Col("expires_at")}, {Col("revoked_at")}, {Col("revoke_reason")}, {Col("source_ip")}, " +
@@ -231,11 +240,11 @@ namespace BifrostQL.Server.Auth
             var sql =
                 $"UPDATE {Table(SessionsTable)} SET {Col("revoked_at")} = @at, {Col("revoke_reason")} = @reason " +
                 $"WHERE {Col("session_hash")} = @hash AND {Col("revoked_at")} IS NULL";
-            var result = await RunAsync(sql, new Dictionary<string, object?>
+            var result = await WriteAsync(sql, new Dictionary<string, object?>
             {
                 ["hash"] = sessionHash, ["at"] = Stamp(revokedAt), ["reason"] = reason,
-            }, 0, cancellationToken).ConfigureAwait(false);
-            return result.RowsAffected > 0;
+            }, cancellationToken).ConfigureAwait(false);
+            return result > 0;
         }
 
         public async Task<int> RevokeUserSessionsAsync(string userId, DateTimeOffset revokedAt, string reason, CancellationToken cancellationToken)
@@ -243,11 +252,11 @@ namespace BifrostQL.Server.Auth
             var sql =
                 $"UPDATE {Table(SessionsTable)} SET {Col("revoked_at")} = @at, {Col("revoke_reason")} = @reason " +
                 $"WHERE {Col("user_id")} = @user AND {Col("revoked_at")} IS NULL";
-            var result = await RunAsync(sql, new Dictionary<string, object?>
+            var result = await WriteAsync(sql, new Dictionary<string, object?>
             {
                 ["user"] = userId, ["at"] = Stamp(revokedAt), ["reason"] = reason,
-            }, 0, cancellationToken).ConfigureAwait(false);
-            return result.RowsAffected;
+            }, cancellationToken).ConfigureAwait(false);
+            return result;
         }
 
         public async Task<int> RebindSessionCredentialStampAsync(
@@ -256,11 +265,11 @@ namespace BifrostQL.Server.Auth
             var sql =
                 $"UPDATE {Table(SessionsTable)} SET {Col("credential_stamp")} = @to " +
                 $"WHERE {Col("user_id")} = @user AND {Col("credential_stamp")} = @from AND {Col("revoked_at")} IS NULL";
-            var result = await RunAsync(sql, new Dictionary<string, object?>
+            var result = await WriteAsync(sql, new Dictionary<string, object?>
             {
                 ["user"] = userId, ["from"] = fromStamp, ["to"] = toStamp,
-            }, 0, cancellationToken).ConfigureAwait(false);
-            return result.RowsAffected;
+            }, cancellationToken).ConfigureAwait(false);
+            return result;
         }
 
         public async Task<IReadOnlyList<LocalSession>> ListLiveSessionsAsync(
@@ -347,12 +356,12 @@ namespace BifrostQL.Server.Auth
 
                 parameters["version"] = current.Version;
                 parameters["nextVersion"] = current.Version + 1;
-                var updated = await RunAsync(
+                var updated = await WriteAsync(
                     $"UPDATE {Table(LockoutsTable)} SET {Col("failed_count")} = @count, {Col("locked_until")} = @until, " +
                     $"{Col("last_failure_at")} = @at, {Col("version")} = @nextVersion " +
                     $"WHERE {Col("user_id")} = @user AND {Col("version")} = @version",
-                    parameters, 0, cancellationToken).ConfigureAwait(false);
-                if (updated.RowsAffected > 0)
+                    parameters, cancellationToken).ConfigureAwait(false);
+                if (updated > 0)
                     return new LocalFailedLoginResult(next, locks);
             }
 
@@ -370,12 +379,12 @@ namespace BifrostQL.Server.Auth
         {
             for (var attempt = 0; attempt < MaxOptimisticAttempts; attempt++)
             {
-                var deleted = await RunAsync(
+                var deleted = await WriteAsync(
                     $"DELETE FROM {Table(LockoutsTable)} WHERE {Col("user_id")} = @user " +
                     $"AND ({Col("locked_until")} IS NULL OR {Col("locked_until")} <= @now)",
-                    new Dictionary<string, object?> { ["user"] = userId, ["now"] = Stamp(now) }, 0, cancellationToken)
+                    new Dictionary<string, object?> { ["user"] = userId, ["now"] = Stamp(now) }, cancellationToken)
                     .ConfigureAwait(false);
-                if (deleted.RowsAffected > 0)
+                if (deleted > 0)
                     return true;
                 // Nothing deleted: no row, or a lock in force. A row that appeared unlocked since the
                 // delete is a concurrent failure; go round and clear it.
@@ -393,12 +402,12 @@ namespace BifrostQL.Server.Auth
         public async Task<bool> ClearExpiredLockoutAsync(string userId, DateTimeOffset now, CancellationToken cancellationToken)
         {
             // Stamps are fixed-width UTC round-trip text, so the comparison orders like the instants.
-            var deleted = await RunAsync(
+            var deleted = await WriteAsync(
                 $"DELETE FROM {Table(LockoutsTable)} WHERE {Col("user_id")} = @user " +
                 $"AND {Col("locked_until")} IS NOT NULL AND {Col("locked_until")} <= @now",
-                new Dictionary<string, object?> { ["user"] = userId, ["now"] = Stamp(now) }, 0, cancellationToken)
+                new Dictionary<string, object?> { ["user"] = userId, ["now"] = Stamp(now) }, cancellationToken)
                 .ConfigureAwait(false);
-            return deleted.RowsAffected > 0;
+            return deleted > 0;
         }
 
         public async Task<IReadOnlyList<LocalPasswordHistoryEntry>> GetPasswordHistoryAsync(
@@ -565,22 +574,22 @@ namespace BifrostQL.Server.Auth
             var parameters = MfaParameters(next);
             parameters["version"] = expectedVersion;
             parameters["nextVersion"] = expectedVersion + 1;
-            var result = await RunAsync(
+            var result = await WriteAsync(
                 $"UPDATE {Table(MfaTable)} SET {Col("secret_envelope")} = @secret, {Col("algorithm")} = @algorithm, " +
                 $"{Col("digits")} = @digits, {Col("period_seconds")} = @period, {Col("status")} = @status, " +
                 $"{Col("created_at")} = @created, {Col("pending_expires_at")} = @pendingUntil, " +
                 $"{Col("enabled_at")} = @enabled, {Col("last_used_step")} = @step, " +
                 $"{Col("recovery_code_hashes")} = @codes, {Col("version")} = @nextVersion " +
                 $"WHERE {Col("user_id")} = @user AND {Col("version")} = @version",
-                parameters, 0, cancellationToken).ConfigureAwait(false);
-            return result.RowsAffected > 0;
+                parameters, cancellationToken).ConfigureAwait(false);
+            return result > 0;
         }
 
         public async Task<bool> DeleteMfaAsync(string userId, CancellationToken cancellationToken)
         {
-            var result = await RunAsync($"DELETE FROM {Table(MfaTable)} WHERE {Col("user_id")} = @user",
-                new Dictionary<string, object?> { ["user"] = userId }, 0, cancellationToken).ConfigureAwait(false);
-            return result.RowsAffected > 0;
+            var result = await WriteAsync($"DELETE FROM {Table(MfaTable)} WHERE {Col("user_id")} = @user",
+                new Dictionary<string, object?> { ["user"] = userId }, cancellationToken).ConfigureAwait(false);
+            return result > 0;
         }
 
         private static Dictionary<string, object?> ChallengeParameters(LocalMfaChallenge challenge) => new()
@@ -635,12 +644,12 @@ namespace BifrostQL.Server.Auth
             parameters["version"] = expectedVersion;
             parameters["nextVersion"] = expectedVersion + 1;
             // Only the mutable columns: the ticket's owner, binding and lifetime are fixed at issue.
-            var result = await RunAsync(
+            var result = await WriteAsync(
                 $"UPDATE {Table(MfaChallengesTable)} SET {Col("failed_attempts")} = @failed, " +
                 $"{Col("consumed_at")} = @consumed, {Col("version")} = @nextVersion " +
                 $"WHERE {Col("challenge_hash")} = @hash AND {Col("version")} = @version",
-                parameters, 0, cancellationToken).ConfigureAwait(false);
-            return result.RowsAffected > 0;
+                parameters, cancellationToken).ConfigureAwait(false);
+            return result > 0;
         }
 
         public async Task PurgeMfaChallengesExpiredBeforeAsync(DateTimeOffset cutoff, CancellationToken cancellationToken)

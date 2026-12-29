@@ -25,7 +25,7 @@ public sealed class NestedPagedEmptyWindowTests : IAsyncLifetime
     private SqliteConnection _keepAlive = null!;
     private IDbModel _model = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -47,7 +47,7 @@ public sealed class NestedPagedEmptyWindowTests : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     /// <summary>Each user's <c>orders</c> page, in user id order.</summary>
     private async Task<List<(int Total, int[] Ids)>> OrderPagesAsync(string ordersArguments)

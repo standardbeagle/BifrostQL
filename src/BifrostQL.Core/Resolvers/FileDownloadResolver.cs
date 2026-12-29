@@ -31,6 +31,7 @@ namespace BifrostQL.Core.Resolvers
             var columnName = context.GetArgument<string>("column");
             var recordId = context.GetArgument<string?>("recordId");
             var expirationMinutes = context.GetArgument<int?>("expirationMinutes") ?? 15;
+            var disposition = context.GetArgument<string?>("disposition");
             var linkCaller = Auth.LinkRead.CallerOf(context.UserContext);
 
             if (string.IsNullOrWhiteSpace(tableName))
@@ -42,8 +43,8 @@ namespace BifrostQL.Core.Resolvers
             // resolves exactly, a bare name resolves only when unique across
             // schemas; ambiguity and unknown are the same sanitized miss. Positive
             // resolve: the throwing lookup's message embeds the caller-supplied
-            // table name, which must never reach the wire (finding M31); the same
-            // rule drops the name from the column-miss message.
+            // table name, which must never reach the wire (finding M31). A column miss
+            // below does name the column: the caller sent it, and it is of a table the caller sees.
             if (!model.TryGetTableFromClientName(tableName, out var table))
                 throw linkCaller is not null ? Auth.LinkRead.Refused() : BifrostErrorSink.LookupMiss(
                     "The requested table was not found.",
@@ -60,7 +61,7 @@ namespace BifrostQL.Core.Resolvers
                     || !_storageService.IsFileStorageColumn(table, linkFileColumn, model))
                     throw Auth.LinkRead.Refused();
                 return await ResolveLinkFileAsync(context, bifrost.ConnFactory, model, table, linkColumn,
-                    linkFileColumn, expirationMinutes);
+                    linkFileColumn, expirationMinutes, disposition, bifrost.Endpoint);
             }
 
             if (string.IsNullOrWhiteSpace(recordId))
@@ -99,16 +100,17 @@ namespace BifrostQL.Core.Resolvers
                     $"File metadata for '{table.DbName}.{column.ColumnName}' record '{recordId}' " +
                     "could not be parsed; the stored file reference is corrupt.");
 
-            return await DescribeAsync(table, column, model, fileMetadata, expirationMinutes, context.CancellationToken);
+            return await DescribeAsync(context, bifrost.Endpoint, table, column, model, fileMetadata, expirationMinutes, disposition);
         }
 
         /// <summary>
         /// The download answer for one stored file: its metadata and a short-lived access URL,
-        /// clamped to the column's configured expiry ceiling.
+        /// clamped to the column's configured expiry ceiling. With a disposition the URL is one a
+        /// browser opens with no session; the read of the row above is what it was issued on.
         /// </summary>
         private async ValueTask<FileDownloadResult> DescribeAsync(
-            IDbTable table, ColumnDto column, IDbModel model, FileMetadata fileMetadata, int expirationMinutes,
-            CancellationToken cancellationToken)
+            IBifrostFieldContext context, string? endpoint, IDbTable table, ColumnDto column, IDbModel model,
+            FileMetadata fileMetadata, int expirationMinutes, string? disposition)
         {
             // Clamp the caller-supplied expiry to the bucket's configured
             // ceiling before it is used anywhere: unclamped, int.MaxValue
@@ -119,11 +121,15 @@ namespace BifrostQL.Core.Resolvers
             var effectiveExpiration = _storageService.ClampUrlExpirationMinutes(
                 table, column, model, expirationMinutes);
 
-            // Generate presigned URL for access. The storage target always
+            // The storage target always
             // comes from the column's configuration, never from the
             // row-persisted metadata (see FileStorageService).
-            var accessUrl = await _storageService.GetFileUrlAsync(
-                table, column, model, fileMetadata, effectiveExpiration, cancellationToken);
+            var time = context.RequestServices?.GetService<TimeProvider>() ?? TimeProvider.System;
+            var expiresAt = time.GetUtcNow().AddMinutes(effectiveExpiration);
+            var accessUrl = await new Storage.Transfers.DownloadAddresses(_storageService).AddressAsync(
+                context.RequestServices?.GetService<Storage.Transfers.ITransferRoutes>(), endpoint,
+                table, column, model, fileMetadata, disposition, context.UserContext, effectiveExpiration, expiresAt,
+                context.CancellationToken);
 
             // Return file info
             return new FileDownloadResult
@@ -134,7 +140,7 @@ namespace BifrostQL.Core.Resolvers
                 Size = fileMetadata.Size,
                 AccessUrl = accessUrl,
                 UploadedAt = fileMetadata.UploadedAt,
-                ExpiresAt = DateTime.UtcNow.AddMinutes(effectiveExpiration)
+                ExpiresAt = expiresAt.UtcDateTime
             };
         }
 
@@ -147,7 +153,7 @@ namespace BifrostQL.Core.Resolvers
         /// </summary>
         private async ValueTask<object?> ResolveLinkFileAsync(
             IBifrostFieldContext context, IDbConnFactory connFactory, IDbModel model, IDbTable table,
-            ColumnDto linkColumn, ColumnDto fileColumn, int expirationMinutes)
+            ColumnDto linkColumn, ColumnDto fileColumn, int expirationMinutes, string? disposition, string? endpoint)
         {
             if (context.GetArgument<string?>("recordId") is not null)
                 throw Auth.LinkRead.Refused();
@@ -218,7 +224,7 @@ namespace BifrostQL.Core.Resolvers
                 return null;
             var fileMetadata = FileMetadata.FromJson(metadataJson)
                 ?? throw new BifrostExecutionError("The stored file reference is corrupt.");
-            return await DescribeAsync(table, fileColumn, model, fileMetadata, expirationMinutes, context.CancellationToken);
+            return await DescribeAsync(context, endpoint, table, fileColumn, model, fileMetadata, expirationMinutes, disposition);
         }
 
         /// <summary>

@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Column, ManyToManyJoin, Table } from '../types/schema';
 
 // Link renders an anchor without router context in tests.
-vi.mock('../hooks/usePath', () => ({
+vi.mock('../lib/router', () => ({
     Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>,
 }));
 

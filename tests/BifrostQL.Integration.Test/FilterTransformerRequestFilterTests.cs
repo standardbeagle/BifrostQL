@@ -33,7 +33,7 @@ public sealed class FilterTransformerRequestFilterTests : IAsyncLifetime
     private readonly ConcurrentQueue<string> _seen = new();
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
@@ -43,15 +43,15 @@ public sealed class FilterTransformerRequestFilterTests : IAsyncLifetime
                 new IFilterTransformer[] { new OwnerScope(_seen), new HistoryFilterRecorder(_seen) }));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task FilterTransformer_SeesTheRequestsFilter_AndCanRefuseOneRecord()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         // Pinned to another caller: refused with the transformer's own code.
         var refused = await _host!.PostAsync("""{ docs(filter: { owner_id: { _eq: 2 } }) { data { id } } }""", "1");
@@ -74,10 +74,10 @@ public sealed class FilterTransformerRequestFilterTests : IAsyncLifetime
         _seen.Should().Contain("nested:title");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task HistoryTrailRead_RequestFilter_LeavesOutTheServersEntityPin()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync("""{ docsHistory { data { id } } }""", "1");
 

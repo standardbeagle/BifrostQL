@@ -83,10 +83,10 @@ public sealed class HttpBridgeSqlErrorTests
         return state;
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_missing_table_is_400_with_the_position()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         await using var db = await TestDatabases.CreateAsync(TestEngine.Postgres, "bridge sql error");
 
         // "nope_table" starts at character 15 (1-based) of the statement.
@@ -99,10 +99,10 @@ public sealed class HttpBridgeSqlErrorTests
         body.GetProperty("summary").GetString().Should().Be(BridgeFailure.MissingTableSummary);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_syntax_error_on_line_two_is_400_with_the_line()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
         await using var db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "bridge sql error");
 
         var (status, body) = await ExecSql(Bound(db.ConnectionString, BifrostDbProvider.SqlServer), "SELECT 1 AS a,\n  FROM");
@@ -112,10 +112,10 @@ public sealed class HttpBridgeSqlErrorTests
         body.TryGetProperty("position", out _).Should().BeFalse();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task MySql_syntax_error_is_400()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
         await using var db = await TestDatabases.CreateAsync(TestEngine.MySql, "bridge sql error");
 
         var (status, body) = await ExecSql(Bound(db.ConnectionString, BifrostDbProvider.MySql), "SELEC 1");

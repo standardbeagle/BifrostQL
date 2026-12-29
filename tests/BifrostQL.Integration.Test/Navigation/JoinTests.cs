@@ -49,7 +49,7 @@ public abstract class JoinTestBase<TDatabase> : IClassFixture<DatabaseFixture<TD
         };
     }
 
-    [SkippableFact]
+    [Fact]
     public void ManyToOne_ProductToCategory()
     {
         // Products -> Categories (single link via CategoryId)
@@ -81,7 +81,7 @@ public abstract class JoinTestBase<TDatabase> : IClassFixture<DatabaseFixture<TD
         joinData.Select(row => row[srcIdIndex]).All(id => productIds.Contains(id)).Should().BeTrue();
     }
 
-    [SkippableFact]
+    [Fact]
     public void OneToMany_CategoryToProducts()
     {
         // Categories -> Products (multi link via Id -> CategoryId)
@@ -109,7 +109,7 @@ public abstract class JoinTestBase<TDatabase> : IClassFixture<DatabaseFixture<TD
     /// keeps that parent's row number 1 as the carrier of its total, on every dialect; the
     /// reader drops it from the page. The unpaged link is the control that counts the rows.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData(null, 0)]
     [InlineData(1000, 5)]
     public void OneToMany_PagedEmptyWindow_KeepsOneTotalCarrierPerParent(int? offset, int limit)
@@ -147,7 +147,7 @@ public abstract class JoinTestBase<TDatabase> : IClassFixture<DatabaseFixture<TD
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public void OneToMany_OrderToItems()
     {
         // Orders -> OrderItems (multi link via Id -> OrderId)
@@ -168,7 +168,7 @@ public abstract class JoinTestBase<TDatabase> : IClassFixture<DatabaseFixture<TD
         results[joinKey].data.Should().HaveCount(TestSchema.Counts.OrderItems);
     }
 
-    [SkippableFact]
+    [Fact]
     public void NestedJoin_OrderToItemsToProduct()
     {
         // Orders -> OrderItems -> Products (two-level join)
@@ -199,7 +199,7 @@ public abstract class JoinTestBase<TDatabase> : IClassFixture<DatabaseFixture<TD
         results[productJoinKey].data.Should().NotBeEmpty();
     }
 
-    [SkippableFact]
+    [Fact]
     public void JoinWithChildPagination()
     {
         // Categories -> Products with limit on child
@@ -219,7 +219,7 @@ public abstract class JoinTestBase<TDatabase> : IClassFixture<DatabaseFixture<TD
         results[joinKey].data.Count.Should().BeLessThanOrEqualTo(10);
     }
 
-    [SkippableFact]
+    [Fact]
     public void JoinWithFilter_OnParent()
     {
         // Filter categories to just Electronics, then get products

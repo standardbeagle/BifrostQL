@@ -24,7 +24,7 @@ public sealed class EnumSecurityTests : IAsyncLifetime
     // Marks "status" as an enum (value column "code") AND soft-delete on "deleted_at".
     private const string Rule = "*.status { enum: code; soft-delete: deleted_at }";
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -36,7 +36,7 @@ public sealed class EnumSecurityTests : IAsyncLifetime
         _model = await _loader.LoadAsync();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _keepAlive.DisposeAsync();
     }

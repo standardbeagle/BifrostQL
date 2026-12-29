@@ -41,7 +41,7 @@ public sealed class McpProfilePinTests : IAsyncLifetime
     private SqliteConnection _keepAlive = null!;
     private IHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(_connString);
         await _keepAlive.OpenAsync();
@@ -53,7 +53,7 @@ public sealed class McpProfilePinTests : IAsyncLifetime
         DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null)
         {

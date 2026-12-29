@@ -381,7 +381,7 @@ public sealed class DeferredUndoEngine
         command.CommandText = $"UPDATE {_connections.Dialect.TableReference(table.TableSchema, table.DbName)} SET {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.State)} = @state, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.ReversedAt)} = @at WHERE {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.Id)} = @id AND {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.State)}=@undoing AND {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.ReversedAt)}=@claim";
         Add(command, "@state", state); Add(command, "@at", _clock()); Add(command, "@id", id); Add(command, "@undoing", Undoing); Add(command, "@claim", claim);
         // Zero rows: another resume took the claim over and owns finalization.
-        if (await command.ExecuteNonQueryAsync(cancellationToken) != 1) throw UndoInProgress();
+        if (await command.ExecuteCountedWriteAsync(_connections.Dialect, cancellationToken) != 1) throw UndoInProgress();
     }
 
     private async Task<bool> TryClaimUndoAsync(long id, string? tenant, string expectedState, bool allowExpiredHeld,
@@ -397,7 +397,7 @@ public sealed class DeferredUndoEngine
         command.CommandText = $"UPDATE {_connections.Dialect.TableReference(table.TableSchema, table.DbName)} SET {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.State)}=@undoing, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.ReversedAt)}=@claim WHERE {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.Id)}=@id AND {TenantPredicate(command, tenant)} AND {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.State)}=@expected{expiryGuard}";
         Add(command, "@undoing", Undoing); Add(command, "@claim", claim); Add(command, "@id", id); Add(command, "@expected", expectedState);
         if (!allowExpiredHeld && string.Equals(expectedState, Held, StringComparison.OrdinalIgnoreCase)) Add(command, "@now", _clock());
-        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+        return await command.ExecuteCountedWriteAsync(_connections.Dialect, cancellationToken) == 1;
     }
 
     /// <summary>
@@ -416,7 +416,7 @@ public sealed class DeferredUndoEngine
         await using var command = connection.CreateCommand();
         command.CommandText = $"UPDATE {d.TableReference(table.TableSchema, table.DbName)} SET {reversedAt}=@claim WHERE {d.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.Id)}=@id AND {TenantPredicate(command, tenant)} AND {d.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.State)}=@undoing AND ({reversedAt} IS NULL OR {reversedAt}<@staleBefore)";
         Add(command, "@claim", claim); Add(command, "@id", id); Add(command, "@undoing", Undoing); Add(command, "@staleBefore", claim - ClaimLease);
-        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+        return await command.ExecuteCountedWriteAsync(_connections.Dialect, cancellationToken) == 1;
     }
 
     /// <summary>
@@ -436,7 +436,7 @@ public sealed class DeferredUndoEngine
         await using var command = connection.CreateCommand();
         command.CommandText = $"UPDATE {d.TableReference(table.TableSchema, table.DbName)} SET {reversedAt}=@renewed WHERE {d.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.Id)}=@id AND {d.EscapeIdentifier(MetadataKeys.Deferred.ChangeSet.Column.State)}=@undoing AND {reversedAt}=@claim";
         Add(command, "@renewed", renewed); Add(command, "@id", id); Add(command, "@undoing", Undoing); Add(command, "@claim", claim);
-        if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
+        if (await command.ExecuteCountedWriteAsync(_connections.Dialect, cancellationToken) != 1)
             throw UndoInProgress();
         return renewed;
     }

@@ -28,7 +28,7 @@ public sealed class PostgresTreeSyncDiffRaceTests : IAsyncLifetime
     private readonly ConcurrentWriterHook _hook = new();
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync("sync_race", Ddl, Array.Empty<string>(),
@@ -36,15 +36,15 @@ public sealed class PostgresTreeSyncDiffRaceTests : IAsyncLifetime
         _hook.ConnectionString = _host.ConnectionString;
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ConcurrentChildInsert_CannotLandBetweenTheDiffAndTheCommit()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await _host!.PostAsync(
             """mutation { blogs(sync: { id: 1, name: "renamed", posts: [ { id: 1, title: "keep" } ] }) }"""));

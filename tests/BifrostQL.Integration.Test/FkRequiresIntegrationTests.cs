@@ -96,10 +96,10 @@ public sealed class FkRequiresIntegrationTests
     {
         if (engine == "postgres")
         {
-            Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+            Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
             return await Host.StartPostgresAsync(PgDdl, Metadata("public"));
         }
-        Skip.If(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        Assert.SkipWhen(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
         return await Host.StartSqlServerAsync(SqlDdl, Metadata("dbo"));
     }
 
@@ -121,7 +121,7 @@ public sealed class FkRequiresIntegrationTests
 
     private static string Row(int id, string reference) => $"{{ id: {id}, account_id: \"acct-a\", project_id: 1, {reference} }}";
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("postgres")]
     [InlineData("sqlserver")]
     public async Task Insert_AndAnUpdateNamingTheKey_NeedALiveMatchingParent(string engine)
@@ -147,7 +147,7 @@ public sealed class FkRequiresIntegrationTests
         (await TextAsync(host, "SELECT COUNT(*) FROM project_tasks WHERE id = 2 AND task_id = 1 AND rate_id IS NULL")).Should().Be("1");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("postgres")]
     [InlineData("sqlserver")]
     public async Task AnUpdateThatDoesNotNameTheKey_MayKeepAParentThatHasClosed(string engine)
@@ -160,7 +160,7 @@ public sealed class FkRequiresIntegrationTests
         await host.OkAsync("mutation { project_tasks(delete: { id: 2 }) }", Ann);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("postgres")]
     [InlineData("sqlserver")]
     public async Task AnotherTenantsParent_AndAMissingOne_AnswerTheTenantCheckUnchanged(string engine)
@@ -181,7 +181,7 @@ public sealed class FkRequiresIntegrationTests
         }
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("postgres")]
     [InlineData("sqlserver")]
     public async Task BatchAndSave_RollBackWhole(string engine)
@@ -214,10 +214,10 @@ public sealed class FkRequiresIntegrationTests
     /// A trigger on the first action closes the parent the second one names. The batch reaches the
     /// set-based threshold, and still judges the update after the insert was written.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_ALargeBatch_JudgesAnUpdateAfterTheRowsBeforeIt()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         const string closing =
             """
             CREATE FUNCTION public.close_task() RETURNS trigger LANGUAGE plpgsql AS $fn$
@@ -243,7 +243,7 @@ public sealed class FkRequiresIntegrationTests
     /// The foreign key is part of the table's own primary key, so every update names it to find
     /// the row. The row references a closed rate, and stays editable and deletable.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("postgres")]
     [InlineData("sqlserver")]
     public async Task AForeignKeyInTheRowsOwnKey_IsNoNewReference_OnAnUpdateOrASoftDelete(string engine)
@@ -261,7 +261,7 @@ public sealed class FkRequiresIntegrationTests
     /// An update of one column of a composite key is judged on the reference it leaves, merged with
     /// the stored columns.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("postgres")]
     [InlineData("sqlserver")]
     public async Task APartialCompositeKey_IsJudgedMerged(string engine)
@@ -274,7 +274,7 @@ public sealed class FkRequiresIntegrationTests
         await host.OkAsync("mutation { shifts(update: { id: 1, day: 2, slot: 2 }) }", Ann);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_AConcurrentArchive_IsSerializedWithTheWrite()
     {
         await using var host = await StartAsync("postgres");

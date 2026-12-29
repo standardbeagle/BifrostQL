@@ -1,5 +1,7 @@
 using System.Data.Common;
 using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
@@ -39,7 +41,7 @@ public abstract class DeadPooledConnectionWriteTestBase : IAsyncLifetime
     private readonly CountingTransformer _transformer = new();
 
     protected CountingHook Hook { get; } = new();
-    protected string ConnectionString => _db!.ConnectionString;
+    protected virtual string ConnectionString => _db!.ConnectionString;
 
     protected abstract TestEngine Engine { get; }
     protected abstract BifrostDbProvider Provider { get; }
@@ -52,7 +54,7 @@ public abstract class DeadPooledConnectionWriteTestBase : IAsyncLifetime
     protected abstract string TimestampType { get; }
     protected virtual string ExtraDdl => "";
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!TestDatabases.IsConfigured(Engine)) return;
         _db = await TestDatabases.CreateAsync(Engine, "dead_pool");
@@ -113,7 +115,7 @@ public abstract class DeadPooledConnectionWriteTestBase : IAsyncLifetime
         _transformer.CallsPerRow.Clear();
     }
 
-    public async Task DisposeAsync()
+    public virtual async ValueTask DisposeAsync()
     {
         if (_host is not null)
         {
@@ -140,11 +142,11 @@ public abstract class DeadPooledConnectionWriteTestBase : IAsyncLifetime
         { "addNote", "SELECT COUNT(*) FROM notes WHERE id = 9 AND title = 'from the operation'" },
     };
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Writes))]
     public async Task The_write_is_stored_once(string mutation, string storedSql)
     {
-        Skip.If(_db is null, TestDatabases.NotConfiguredReason(Engine));
+        Assert.SkipWhen(_db is null, TestDatabases.NotConfiguredReason(Engine));
         await FillPoolAndKillItAsync();
         var operationsBefore = AddNote.Runs;
 
@@ -309,10 +311,10 @@ public sealed class PostgresDeadPooledConnectionWriteTests : DeadPooledConnectio
         """;
 
     /// <summary>Control: the pool does hand out what the kill left in it, unchecked.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task The_pool_hands_out_a_dead_connection()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(Engine), TestDatabases.NotConfiguredReason(Engine));
+        Assert.SkipUnless(TestDatabases.IsConfigured(Engine), TestDatabases.NotConfiguredReason(Engine));
         await FillPoolAndKillItAsync();
 
         await using var conn = new NpgsqlConnection(ConnectionString);
@@ -327,12 +329,12 @@ public sealed class PostgresDeadPooledConnectionWriteTests : DeadPooledConnectio
     /// The session ends after the write's first statement, or while COMMIT runs: neither is
     /// repeated. The trigger ends only the first attempt's session, so a repeat would succeed.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("dies at once")]
     [InlineData("dies in commit")]
     public async Task A_session_ended_during_the_write_is_answered_as_an_error(string title)
     {
-        Skip.IfNot(TestDatabases.IsConfigured(Engine), TestDatabases.NotConfiguredReason(Engine));
+        Assert.SkipUnless(TestDatabases.IsConfigured(Engine), TestDatabases.NotConfiguredReason(Engine));
 
         var reply = await PostAsync($$"""mutation { notes(insert: { id: 9, title: "{{title}}" }) }""");
 
@@ -345,10 +347,10 @@ public sealed class PostgresDeadPooledConnectionWriteTests : DeadPooledConnectio
     /// The statement that proves the connection takes no snapshot, so a hook may still choose the
     /// transaction's isolation level, which PostgreSQL refuses once a query has run.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task A_hook_may_still_set_the_isolation_level()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(Engine), TestDatabases.NotConfiguredReason(Engine));
+        Assert.SkipUnless(TestDatabases.IsConfigured(Engine), TestDatabases.NotConfiguredReason(Engine));
         Hook.Statement = "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE";
         await FillPoolAndKillItAsync();
 
@@ -359,7 +361,7 @@ public sealed class PostgresDeadPooledConnectionWriteTests : DeadPooledConnectio
 }
 
 [Collection(DeadPooledConnectionCollection.Name)]
-public sealed class SqlServerDeadPooledConnectionWriteTests : DeadPooledConnectionWriteTestBase
+public class SqlServerDeadPooledConnectionWriteTests : DeadPooledConnectionWriteTestBase
 {
     protected override TestEngine Engine => TestEngine.SqlServer;
     protected override BifrostDbProvider Provider => BifrostDbProvider.SqlServer;
@@ -369,6 +371,135 @@ public sealed class SqlServerDeadPooledConnectionWriteTests : DeadPooledConnecti
     protected override string OtherSessionsSql => "SELECT session_id FROM sys.dm_exec_sessions WHERE is_user_process = 1 AND database_id = DB_ID() AND session_id <> @@SPID";
     protected override string KillSql(string session) => $"KILL {session}";
     protected override string TimestampType => "DATETIME2";
+}
+
+/// <summary>
+/// The same, where the server's close has not reached the client yet, as after a lost link.
+/// SqlClient's pool drops a connection whose close it has seen, so only here does a write draw one.
+/// </summary>
+[Collection(DeadPooledConnectionCollection.Name)]
+public sealed class SqlServerUnseenDeadConnectionWriteTests : SqlServerDeadPooledConnectionWriteTests
+{
+    private readonly CloseHidingRelay _relay = new();
+
+    protected override string ConnectionString
+    {
+        get
+        {
+            var direct = new SqlConnectionStringBuilder(base.ConnectionString);
+            return new SqlConnectionStringBuilder(direct.ConnectionString) { DataSource = _relay.For(direct.DataSource) }.ConnectionString;
+        }
+    }
+
+    public override async ValueTask DisposeAsync()
+    {
+        await base.DisposeAsync();
+        _relay.Dispose();
+    }
+
+    /// <summary>Control: the pool does hand out what the kill left in it.</summary>
+    [Fact]
+    public async Task The_pool_hands_out_a_dead_connection()
+    {
+        Assert.SkipUnless(TestDatabases.IsConfigured(Engine), TestDatabases.NotConfiguredReason(Engine));
+        await FillPoolAndKillItAsync();
+
+        await using var conn = new SqlConnection(ConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new SqlCommand("SELECT 1", conn);
+
+        await Assert.ThrowsAsync<SqlException>(() => cmd.ExecuteScalarAsync());
+    }
+
+    /// <summary>Relays to the server, and passes its close on only when the client next writes.</summary>
+    private sealed class CloseHidingRelay : IDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private string? _server;
+
+        public string For(string dataSource)
+        {
+            if (_server is null)
+            {
+                _server = dataSource;
+                _listener.Start();
+                _ = AcceptAsync();
+            }
+            return $"127.0.0.1,{((IPEndPoint)_listener.LocalEndpoint).Port}";
+        }
+
+        public void Dispose() => _listener.Stop();
+
+        private async Task AcceptAsync()
+        {
+            try
+            {
+                while (true)
+                    _ = RelayAsync(await _listener.AcceptTcpClientAsync());
+            }
+            catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
+            {
+                // Stopped with the test.
+            }
+        }
+
+        private async Task RelayAsync(TcpClient client)
+        {
+            using (client)
+            using (var server = new TcpClient { NoDelay = true })
+            {
+                client.NoDelay = true;
+                var address = _server!.Replace("tcp:", "", StringComparison.OrdinalIgnoreCase).Split(',');
+                await server.ConnectAsync(address[0] is "." ? "localhost" : address[0],
+                    address.Length > 1 ? int.Parse(address[1], CultureInfo.InvariantCulture) : 1433);
+                var gate = new object();
+                var (serverClosed, unanswered) = (false, false);
+                _ = AnswerAsync();
+                try
+                {
+                    var buffer = new byte[64 * 1024];
+                    int read;
+                    while ((read = await client.GetStream().ReadAsync(buffer)) > 0)
+                    {
+                        lock (gate)
+                        {
+                            unanswered = true;
+                            if (serverClosed) return;
+                        }
+                        await server.GetStream().WriteAsync(buffer.AsMemory(0, read));
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or InvalidOperationException)
+                {
+                    // Either end went away: both close.
+                }
+
+                async Task AnswerAsync()
+                {
+                    try
+                    {
+                        var buffer = new byte[64 * 1024];
+                        int read;
+                        while ((read = await server.GetStream().ReadAsync(buffer)) > 0)
+                        {
+                            lock (gate) unanswered = false;
+                            await client.GetStream().WriteAsync(buffer.AsMemory(0, read));
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or InvalidOperationException)
+                    {
+                        // Reset by the server: closed as well.
+                    }
+                    lock (gate)
+                    {
+                        serverClosed = true;
+                        // A client that already waits for an answer sees the close now.
+                        if (unanswered) client.Close();
+                    }
+                }
+            }
+        }
+    }
 }
 
 [Collection(DeadPooledConnectionCollection.Name)]

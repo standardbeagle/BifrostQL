@@ -87,10 +87,10 @@ public sealed class LoginTableGrantsTests
         .Select(e => $"CREATE TABLE {e.Table} (id INT PRIMARY KEY, name {textType})")
         .ToArray();
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_login_is_offered_only_the_writes_it_was_granted()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
         var master = TestDatabases.MasterConnectionString(TestEngine.SqlServer)!;
         var login = $"g05_ro_{Suffix}";
         await using var db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "login grants");
@@ -121,10 +121,10 @@ public sealed class LoginTableGrantsTests
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_role_is_offered_only_the_writes_it_was_granted()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         var master = TestDatabases.MasterConnectionString(TestEngine.Postgres)!;
         var role = $"g05_ro_{Suffix}";
         await using var db = await TestDatabases.CreateAsync(TestEngine.Postgres, "login grants");
@@ -162,10 +162,10 @@ public sealed class LoginTableGrantsTests
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task MySql_user_is_offered_only_the_writes_it_was_granted()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
         var user = $"g05_ro_{Suffix}";
         await using var db = await TestDatabases.CreateAsync(TestEngine.MySql, "login grants");
         var provider = MySqlConnectorFactory.Instance;
@@ -199,7 +199,7 @@ public sealed class LoginTableGrantsTests
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Sqlite_read_only_file_is_offered_reads_only()
     {
         var path = Path.Join(Path.GetTempPath(), $"bifrost-g05-{Suffix}.db");
@@ -211,7 +211,7 @@ public sealed class LoginTableGrantsTests
             // Write-protected by the file system, opened with the default read-write mode:
             // SQLite falls back to a read-only open without a word.
             File.SetAttributes(path, FileAttributes.ReadOnly);
-            Skip.If(CanStillWrite(path), "this process writes read-only files (root), so the file system cannot make the database read-only");
+            Assert.SkipWhen(CanStillWrite(path), "this process writes read-only files (root), so the file system cannot make the database read-only");
             var model = await LoadAsync(new SqliteDbConnFactory($"Data Source={path};Pooling=False"));
 
             model.Tables.Select(t => t.LoginGrants).Should().OnlyContain(g => g == TableWriteGrants.None);

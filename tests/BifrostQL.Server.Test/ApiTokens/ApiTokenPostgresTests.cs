@@ -20,20 +20,20 @@ public sealed class ApiTokenPostgresTests : IAsyncLifetime
 {
     private ApiTokenHost _host = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (TestDatabases.IsConfigured(TestEngine.Postgres))
             _host = await ApiTokenHost.StartAsync();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null)
             await _host.DisposeAsync();
     }
 
     private static void SkipUnlessConfigured()
-        => Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        => Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
     private static IReadOnlyList<string> Notes(JsonDocument body)
     {
@@ -49,7 +49,7 @@ public sealed class ApiTokenPostgresTests : IAsyncLifetime
             ? code.GetString()
             : null;
 
-    [SkippableFact]
+    [Fact]
     public async Task Mint_returns_the_token_once_and_stores_only_its_digest()
     {
         SkipUnlessConfigured();
@@ -74,7 +74,7 @@ public sealed class ApiTokenPostgresTests : IAsyncLifetime
         hidden.RootElement.TryGetProperty("errors", out _).Should().BeTrue("token_hash is hidden from every caller");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_token_reads_what_its_person_reads_and_nothing_of_another_account()
     {
         SkipUnlessConfigured();
@@ -91,7 +91,7 @@ public sealed class ApiTokenPostgresTests : IAsyncLifetime
             "a successful call stamps last_used_at");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_revoked_expired_unknown_or_malformed_token_is_401()
     {
         SkipUnlessConfigured();
@@ -113,7 +113,7 @@ public sealed class ApiTokenPostgresTests : IAsyncLifetime
             .Should().Be(HttpStatusCode.Unauthorized);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task An_archived_persons_token_is_401()
     {
         SkipUnlessConfigured();
@@ -125,7 +125,7 @@ public sealed class ApiTokenPostgresTests : IAsyncLifetime
         (await _host.GraphQlAsync("{ notes { data { body } } }", bearer: token)).Status.Should().Be(HttpStatusCode.Unauthorized);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_read_only_tokens_mutation_is_refused_with_the_code_and_its_query_answered()
     {
         SkipUnlessConfigured();
@@ -148,7 +148,7 @@ public sealed class ApiTokenPostgresTests : IAsyncLifetime
         (await _host.ScalarAsync("SELECT count(*) FROM notes")).Should().Be(3L);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_read_only_user_context_row_has_its_mutation_refused_and_its_query_answered()
     {
         SkipUnlessConfigured();
@@ -168,7 +168,7 @@ public sealed class ApiTokenPostgresTests : IAsyncLifetime
         status.Should().Be(HttpStatusCode.Forbidden);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Only_a_session_mints_and_the_body_is_validated()
     {
         SkipUnlessConfigured();
@@ -198,7 +198,7 @@ public sealed class ApiTokenPostgresTests : IAsyncLifetime
         (await _host.ScalarAsync("SELECT count(*) FROM api_tokens")).Should().Be(1L);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task OData_answers_basic_email_and_token_with_the_persons_rows()
     {
         SkipUnlessConfigured();
@@ -223,7 +223,7 @@ public sealed class ApiTokenPostgresTests : IAsyncLifetime
         (await ODataAsync("ann@example.com", token)).Item1.Should().Be(HttpStatusCode.Unauthorized);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task No_response_or_log_line_carries_a_token()
     {
         SkipUnlessConfigured();

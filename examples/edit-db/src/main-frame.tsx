@@ -1,7 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useRef, type CSSProperties, type RefObject } from 'react'
 import { TableList } from './table-list';
 import { DataPanel } from './data-panel';
-import { Route, Routes, usePath } from './hooks/usePath';
+import { Route, Routes, usePath } from './lib/router';
 import { Header } from './header';
 import { DataEdit } from './data-edit';
 import { ErrorBoundary } from './error-boundary';

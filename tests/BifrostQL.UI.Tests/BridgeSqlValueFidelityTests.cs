@@ -52,7 +52,7 @@ public sealed class BridgeSqlValueFidelityTests : IAsyncLifetime
     private HttpClient _client = null!;
     private string _connectionString = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _connectionString = $"Data Source={Path.Combine(_dir, "values.db")}";
         await using (var conn = new SqliteConnection(_connectionString))
@@ -86,7 +86,7 @@ public sealed class BridgeSqlValueFidelityTests : IAsyncLifetime
         _client = new HttpClient { BaseAddress = new Uri(_app.Urls.Single()) };
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         _client.Dispose();
         await _app.DisposeAsync();
@@ -198,10 +198,10 @@ public sealed class BridgeSqlValueFidelityTests : IAsyncLifetime
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_nonfinite_floats_return_one_row()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         await using var db = await TestDatabases.CreateAsync(TestEngine.Postgres, "a13 nonfinite");
 
         var result = await ExecOn(db.ConnectionString, BifrostDbProvider.PostgreSql,
@@ -217,10 +217,10 @@ public sealed class BridgeSqlValueFidelityTests : IAsyncLifetime
         Token(result, 0, "price").Should().Be("\"1234567890123456.78\"");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task MySql_decimal_keeps_its_cents()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
         await using var db = await TestDatabases.CreateAsync(TestEngine.MySql, "a03 decimal");
 
         // The hunt's A-03 statement, plus an unsigned bigint past 2^63.
@@ -233,10 +233,10 @@ public sealed class BridgeSqlValueFidelityTests : IAsyncLifetime
         Token(result, 0, "top").Should().Be("\"18446744073709551615\"");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_decimal_and_bigint_stay_exact()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
         await using var db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "a03 decimal");
 
         var result = await ExecOn(db.ConnectionString, BifrostDbProvider.SqlServer,
@@ -316,7 +316,7 @@ public sealed class BridgeSqlValueFidelityTests : IAsyncLifetime
 
     private static async Task<TestDatabase> WideDatabase(WideFixture fixture)
     {
-        Skip.IfNot(TestDatabases.IsConfigured(fixture.Engine), TestDatabases.NotConfiguredReason(fixture.Engine));
+        Assert.SkipUnless(TestDatabases.IsConfigured(fixture.Engine), TestDatabases.NotConfiguredReason(fixture.Engine));
         var db = await TestDatabases.CreateAsync(fixture.Engine, "wide decimal");
         await db.ExecuteAsync(fixture.Ddl);
         await db.ExecuteAsync(fixture.Insert);
@@ -332,7 +332,7 @@ public sealed class BridgeSqlValueFidelityTests : IAsyncLifetime
         Token(result, 1, "whole").Should().Be("\"7\"");
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(ServerEngines))]
     public async Task Exec_sql_returns_a_wide_decimal_exactly(TestEngine engine)
     {
@@ -344,7 +344,7 @@ public sealed class BridgeSqlValueFidelityTests : IAsyncLifetime
         AssertWide(result, fixture);
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(ServerEngines))]
     public async Task Build_and_exec_returns_a_wide_decimal_exactly(TestEngine engine)
     {

@@ -39,21 +39,21 @@ public sealed class PostgresConstraintViolationTests : IAsyncLifetime
 
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync("constraint_codes", Ddl, Array.Empty<string>());
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task UniqueViolation_IsConflict_NamingTheConstraint()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync($$"""mutation { rooms(insert: { name: "{{RoomName}}" }) }""");
 
@@ -61,10 +61,10 @@ public sealed class PostgresConstraintViolationTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM rooms")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ExclusionViolation_HasItsOwnCode_NamingTheConstraint()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync("""mutation { bookings(insert: { room_id: 1, starts_at: 15, ends_at: 25 }) }""");
 
@@ -72,10 +72,10 @@ public sealed class PostgresConstraintViolationTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM bookings")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ForeignKeyViolation_HasItsOwnCode_NamingTheConstraint()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync($$"""mutation { bookings(insert: { room_id: {{MissingRoom}}, starts_at: 40, ends_at: 50 }) }""");
 
@@ -83,10 +83,10 @@ public sealed class PostgresConstraintViolationTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM bookings")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task CheckViolation_HasItsOwnCode_NamingTheConstraint()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         await using (var conn = new Npgsql.NpgsqlConnection(_host!.ConnectionString))
         {
             await conn.OpenAsync();

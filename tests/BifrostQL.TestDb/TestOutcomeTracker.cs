@@ -1,5 +1,6 @@
-using Xunit.Abstractions;
+using Xunit;
 using Xunit.Sdk;
+using Xunit.v3;
 
 namespace BifrostQL.TestDb;
 
@@ -18,7 +19,7 @@ public enum TestScopeKind
 }
 
 /// <summary>The scope a database was created in.</summary>
-public sealed record TestScope(TestScopeKind Kind, string? CollectionKey, string? ClassKey, ITest? Test, string DisplayName)
+public sealed record TestScope(TestScopeKind Kind, string? CollectionKey, string? ClassKey, string? TestKey, string DisplayName)
 {
     public static readonly TestScope Assembly = new(TestScopeKind.Assembly, null, null, null, "the test assembly");
 }
@@ -27,14 +28,12 @@ public sealed record TestScope(TestScopeKind Kind, string? CollectionKey, string
 /// Knows which tests failed, and decides for each <see cref="TestDatabase"/> whether to keep it
 /// (something in its scope failed, or <c>BIFROST_KEEP_TEST_DBS=1</c>) or drop it.
 /// <para>
-/// xunit v2 gives fixtures no outcome, so <see cref="OutcomeTrackingTestFramework"/> routes
-/// every execution message through <see cref="Observe"/>. Runners queue messages synchronously
-/// on the test's own execution flow, and the Starting message for a collection, class and test
-/// is queued before its fixtures, class instance and body run. <see cref="Observe"/> records
-/// that scope in an <see cref="AsyncLocal{T}"/>, so a database created later on that flow knows
-/// its scope. A class or collection fixture is disposed after every test in it has reported, so
-/// its database is decided at dispose. A test's own database is disposed before the test's
-/// result is queued, so its decision waits for that test's <see cref="ITestFinished"/>.
+/// xunit gives fixtures no outcome, so <see cref="OutcomeTrackingTestFramework"/> routes every
+/// execution message through <see cref="Observe"/>. Which collection, class or test a database
+/// is created in comes from <see cref="TestContext.Current"/>, which xunit sets before it builds
+/// their fixtures and instances. A class or collection fixture is disposed after every test in it
+/// has reported, so its database is decided at dispose. A test's own database is disposed before
+/// the test's result is queued, so its decision waits for that test's <see cref="ITestFinished"/>.
 /// </para>
 /// </summary>
 public sealed class TestOutcomeTracker
@@ -42,29 +41,39 @@ public sealed class TestOutcomeTracker
     /// <summary>The tracker of the running test assembly, set by <see cref="OutcomeTrackingTestFramework"/>.</summary>
     public static TestOutcomeTracker? Active { get; internal set; }
 
-    private readonly AsyncLocal<TestScope?> _scope = new();
+    private readonly Func<TestScope> _scope;
     private readonly object _gate = new();
-    private readonly HashSet<ITest> _failedTests = new(ReferenceEqualityComparer.Instance);
-    private readonly HashSet<ITest> _finishedTests = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<string> _failedTests = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _finishedTests = new(StringComparer.Ordinal);
     private readonly HashSet<string> _failedClasses = new(StringComparer.Ordinal);
     private readonly HashSet<string> _failedCollections = new(StringComparer.Ordinal);
     private readonly List<TestDatabase> _live = new();
-    private readonly Dictionary<ITest, List<TestDatabase>> _awaitingResult = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<string, List<TestDatabase>> _awaitingResult = new(StringComparer.Ordinal);
     private readonly List<Task> _deferredDrops = new();
     private readonly List<Exception> _errors = new();
     private readonly Func<bool> _keepAll;
     private bool _anyFailure;
 
-    public TestOutcomeTracker(IMessageSink? diagnostics = null, Func<bool>? keepAll = null)
+    public TestOutcomeTracker(Func<bool>? keepAll = null, Func<TestScope>? scope = null)
     {
-        Diagnostics = diagnostics;
+        _scope = scope ?? RunningScope;
         _keepAll = keepAll ?? (() => Environment.GetEnvironmentVariable(TestDatabases.KeepVariable) == "1");
     }
 
-    internal IMessageSink? Diagnostics { get; }
-
     /// <summary>The scope of the code running now.</summary>
-    public TestScope CurrentScope => _scope.Value ?? TestScope.Assembly;
+    public TestScope CurrentScope => _scope();
+
+    private static TestScope RunningScope()
+    {
+        var context = TestContext.Current;
+        if (context.TestCollection is not { } collection)
+            return TestScope.Assembly;
+        if (context.TestClass is not { } testClass)
+            return new TestScope(TestScopeKind.Collection, collection.UniqueID, null, null, collection.TestCollectionDisplayName);
+        return context.Test is { } test
+            ? new TestScope(TestScopeKind.Test, collection.UniqueID, testClass.UniqueID, test.UniqueID, test.TestDisplayName)
+            : new TestScope(TestScopeKind.Class, collection.UniqueID, testClass.UniqueID, null, testClass.TestClassName);
+    }
 
     /// <summary>
     /// Records <paramref name="message"/> and returns the message to forward: a failed test's
@@ -74,39 +83,24 @@ public sealed class TestOutcomeTracker
     {
         switch (message)
         {
-            case ITestCollectionStarting m:
-                _scope.Value = new TestScope(TestScopeKind.Collection, CollectionKey(m.TestCollection), null, null, m.TestCollection.DisplayName);
-                break;
-            case ITestClassStarting m:
-                _scope.Value = new TestScope(TestScopeKind.Class, CollectionKey(m.TestCollection), ClassKey(m.TestClass), null, m.TestClass.Class.Name);
-                break;
-            case ITestStarting m:
-                _scope.Value = new TestScope(TestScopeKind.Test, CollectionKey(m.TestCollection), ClassKey(m.TestClass), m.Test, m.Test.DisplayName);
-                break;
             case ITestFailed m:
-                RecordTestFailure(m.Test);
+                RecordFailure(m, m.TestClassUniqueID, m.TestUniqueID);
                 return WithKeptDatabases(m);
             case ITestCleanupFailure m:
-                RecordTestFailure(m.Test);
+                RecordFailure(m, m.TestClassUniqueID, m.TestUniqueID);
                 break;
-            case ITestCaseCleanupFailure m:
-                RecordClassFailure(m.TestCollection, m.TestClass);
-                break;
-            case ITestClassCleanupFailure m:
-                RecordClassFailure(m.TestCollection, m.TestClass);
+            // A test case's and a test method's clean-up failure is a class message too.
+            case ITestClassMessage m and IErrorMetadata:
+                RecordFailure(m, m.TestClassUniqueID, null);
                 break;
             case ITestCollectionCleanupFailure m:
-                lock (_gate)
-                {
-                    _anyFailure = true;
-                    _failedCollections.Add(CollectionKey(m.TestCollection));
-                }
+                RecordFailure(m, null, null);
                 break;
             case IErrorMessage:
                 lock (_gate) _anyFailure = true;
                 break;
             case ITestFinished m:
-                OnTestFinished(m.Test);
+                OnTestFinished(m.TestUniqueID);
                 break;
         }
         return message;
@@ -127,7 +121,7 @@ public sealed class TestOutcomeTracker
         {
             if (!_live.Remove(database))
                 return;
-            var test = database.Scope.Test;
+            var test = database.Scope.TestKey;
             if (database.Scope.Kind == TestScopeKind.Test && test is not null && !_finishedTests.Contains(test))
             {
                 if (!_awaitingResult.TryGetValue(test, out var list))
@@ -188,7 +182,7 @@ public sealed class TestOutcomeTracker
         lock (_gate) return _errors.ToList();
     }
 
-    private void OnTestFinished(ITest test)
+    private void OnTestFinished(string test)
     {
         List<TestDatabase>? waiting;
         lock (_gate)
@@ -209,7 +203,7 @@ public sealed class TestOutcomeTracker
 
     private void Defer(TestDatabase database)
     {
-        // ITestFinished is queued synchronously on the test's thread; the drop runs off it and
+        // ITestFinished is queued on the test's own flow; the drop runs off it and
         // FinishAsync waits for it.
         var drop = Task.Run(async () =>
         {
@@ -242,7 +236,7 @@ public sealed class TestOutcomeTracker
         {
             var failed = scope.Kind switch
             {
-                TestScopeKind.Test => scope.Test is not null && _failedTests.Contains(scope.Test),
+                TestScopeKind.Test => scope.TestKey is not null && _failedTests.Contains(scope.TestKey),
                 TestScopeKind.Class => scope.ClassKey is not null && _failedClasses.Contains(scope.ClassKey),
                 TestScopeKind.Collection => scope.CollectionKey is not null && _failedCollections.Contains(scope.CollectionKey),
                 _ => _anyFailure,
@@ -255,34 +249,22 @@ public sealed class TestOutcomeTracker
     private void Kept(TestDatabase database, string reason)
         => TestDatabaseLog.Write($"kept {database.Engine} database {database.Name}: {reason}");
 
-    private void RecordTestFailure(ITest test)
-    {
-        var testClass = test.TestCase.TestMethod.TestClass;
-        lock (_gate)
-        {
-            _anyFailure = true;
-            _failedTests.Add(test);
-            _failedClasses.Add(ClassKey(testClass));
-            _failedCollections.Add(CollectionKey(testClass.TestCollection));
-        }
-    }
-
-    private void RecordClassFailure(ITestCollection collection, ITestClass testClass)
+    private void RecordFailure(ITestCollectionMessage message, string? testClass, string? test)
     {
         lock (_gate)
         {
             _anyFailure = true;
-            _failedClasses.Add(ClassKey(testClass));
-            _failedCollections.Add(CollectionKey(collection));
+            _failedCollections.Add(message.TestCollectionUniqueID);
+            if (testClass is not null)
+                _failedClasses.Add(testClass);
+            if (test is not null)
+                _failedTests.Add(test);
         }
     }
 
     private IMessageSinkMessage WithKeptDatabases(ITestFailed failed)
     {
-        var test = failed.Test;
-        var testClass = test.TestCase.TestMethod.TestClass;
-        var classKey = ClassKey(testClass);
-        var collectionKey = CollectionKey(testClass.TestCollection);
+        var test = failed.TestUniqueID;
         List<TestDatabase> covering;
         lock (_gate)
         {
@@ -290,9 +272,9 @@ public sealed class TestOutcomeTracker
                 .Concat(_awaitingResult.TryGetValue(test, out var waiting) ? waiting : Enumerable.Empty<TestDatabase>())
                 .Where(db => db.Scope.Kind switch
                 {
-                    TestScopeKind.Test => ReferenceEquals(db.Scope.Test, test),
-                    TestScopeKind.Class => db.Scope.ClassKey == classKey,
-                    TestScopeKind.Collection => db.Scope.CollectionKey == collectionKey,
+                    TestScopeKind.Test => db.Scope.TestKey == test,
+                    TestScopeKind.Class => db.Scope.ClassKey == failed.TestClassUniqueID,
+                    TestScopeKind.Collection => db.Scope.CollectionKey == failed.TestCollectionUniqueID,
                     _ => true,
                 })
                 .ToList();
@@ -303,10 +285,23 @@ public sealed class TestOutcomeTracker
             + $"{StaleDatabasePolicy.HardLimitVariable}, default 24h):"
             + string.Concat(covering.Select(db => $"{Environment.NewLine}  {db.Engine}: {db.Name}"));
         var output = string.IsNullOrEmpty(failed.Output) ? note + Environment.NewLine : failed.Output + Environment.NewLine + note + Environment.NewLine;
-        return new TestFailed(test, failed.ExecutionTime, output, failed.ExceptionTypes, failed.Messages, failed.StackTraces, failed.ExceptionParentIndices);
+        return new TestFailed
+        {
+            AssemblyUniqueID = failed.AssemblyUniqueID,
+            TestCollectionUniqueID = failed.TestCollectionUniqueID,
+            TestClassUniqueID = failed.TestClassUniqueID,
+            TestMethodUniqueID = failed.TestMethodUniqueID,
+            TestCaseUniqueID = failed.TestCaseUniqueID,
+            TestUniqueID = failed.TestUniqueID,
+            Cause = failed.Cause,
+            ExecutionTime = failed.ExecutionTime,
+            FinishTime = failed.FinishTime,
+            Output = output,
+            Warnings = failed.Warnings,
+            ExceptionTypes = failed.ExceptionTypes,
+            Messages = failed.Messages,
+            StackTraces = failed.StackTraces,
+            ExceptionParentIndices = failed.ExceptionParentIndices,
+        };
     }
-
-    internal static string CollectionKey(ITestCollection collection) => collection.UniqueID.ToString("N");
-
-    internal static string ClassKey(ITestClass testClass) => CollectionKey(testClass.TestCollection) + "/" + testClass.Class.Name;
 }

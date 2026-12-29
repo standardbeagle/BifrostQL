@@ -15,6 +15,26 @@ public class FileColumnConfigTests
         Assert.Equal("image", config.FileType);
     }
 
+    [Theory]
+    [InlineData("type:document", FileUploadMode.InWrite)]
+    [InlineData("type:document;upload:hosted", FileUploadMode.Hosted)]
+    [InlineData("type:document;upload:HOSTED", FileUploadMode.Hosted)]
+    [InlineData("type:document;upload:presigned", FileUploadMode.Presigned)]
+    public void FromMetadata_ReadsUpload(string value, FileUploadMode mode)
+        => Assert.Equal(mode, FileColumnConfig.FromMetadata(value)!.Upload);
+
+    [Theory]
+    [InlineData("hosetd")]
+    [InlineData("direct")]
+    [InlineData("InWrite")]
+    [InlineData("")]
+    public void FromMetadata_WithAnotherUploadValue_IsRefused(string value)
+    {
+        // A typo must not leave the column taking its files in the write.
+        var error = Assert.Throws<InvalidOperationException>(() => FileColumnConfig.FromMetadata("type:document;upload:" + value));
+        Assert.Contains($"'upload' must be 'hosted' or 'presigned'; got '{value}'.", error.Message);
+    }
+
     [Fact]
     public void FromMetadata_WithMaxSize_ParsesMaxFileSize()
     {

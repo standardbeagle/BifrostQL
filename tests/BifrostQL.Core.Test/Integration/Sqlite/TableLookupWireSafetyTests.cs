@@ -36,7 +36,7 @@ public sealed class TableLookupWireSafetyTests : IAsyncLifetime
     private const string PhantomTable = "m31_phantom_table";
     private SqliteConnection _keepAlive = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -45,7 +45,7 @@ public sealed class TableLookupWireSafetyTests : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private static MutationIntentExecutor BuildMutationExecutor()
     {

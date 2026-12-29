@@ -49,8 +49,8 @@ public sealed class StateAuditMutationHook : IInTransactionSetMutationHook
             int written;
             try
             {
-                written = await MutationCommandExecutor.ExecuteNonQuery(
-                    context.Connection, context.Transaction,
+                written = await MutationCommandExecutor.ExecuteCountedWrite(
+                    context.Connection, context.Transaction, dialect,
                     MutationCommandExecutor.BuildInsertInto(dialect, target, tableRef, values.Keys) + ";",
                     values, cancellationToken: context.CancellationToken);
             }

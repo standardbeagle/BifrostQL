@@ -49,7 +49,7 @@ public sealed class TenantForeignKeyWriteTests : IAsyncLifetime
         "main.subtasks { tenant-filter: tenant_id }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -117,7 +117,7 @@ public sealed class TenantForeignKeyWriteTests : IAsyncLifetime
         await Exec("INSERT INTO projects(org, code, tenant_id, title) VALUES (1, 'A', 1, 'ours'), (1, 'B', 2, 'theirs')");
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task Exec(string sql)
     {

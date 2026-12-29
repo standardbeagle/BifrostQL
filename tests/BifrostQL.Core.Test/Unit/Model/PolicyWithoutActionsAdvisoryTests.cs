@@ -23,7 +23,7 @@ public sealed class PolicyWithoutActionsAdvisoryTests : IAsyncLifetime
     private string _connectionString = null!;
     private SqliteConnection _keepAlive = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _connectionString = $"Data Source=bifrost_policy_advisory_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
         _keepAlive = new SqliteConnection(_connectionString);
@@ -36,7 +36,7 @@ public sealed class PolicyWithoutActionsAdvisoryTests : IAsyncLifetime
               CREATE TABLE tblLog (id INTEGER PRIMARY KEY, note TEXT NULL);", conn).ExecuteNonQueryAsync();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private Task<IDbModel> Load(params string[] metadata) =>
         new DbModelLoader(new SqliteDbConnFactory(_connectionString), new MetadataLoader(metadata)).LoadAsync();

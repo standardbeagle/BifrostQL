@@ -39,7 +39,7 @@ public sealed class HttpMountAuthRequirementTests : IAsyncLifetime
     private readonly string _savedObjectsDir = Path.Combine(Path.GetTempPath(), $"mount-auth-so-{Guid.NewGuid():N}");
     private IHost? _host;
 
-    public Task InitializeAsync()
+    public ValueTask InitializeAsync()
     {
         DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
         using var conn = new SqliteConnection($"Data Source={_dbPath}");
@@ -48,10 +48,10 @@ public sealed class HttpMountAuthRequirementTests : IAsyncLifetime
         cmd.CommandText = "CREATE TABLE files (id INTEGER PRIMARY KEY, data BLOB);" +
                           "INSERT INTO files (id, data) VALUES (1, x'0102030405');";
         cmd.ExecuteNonQuery();
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null)
         {

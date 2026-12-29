@@ -35,7 +35,7 @@ public sealed class SchemaDdlBridgeTests : IAsyncLifetime
         public void Register(string kind, Func<JsonElement, CancellationToken, Task<object?>> handler) => kinds[kind] = handler;
     }
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         var connectionString = $"Data Source={Path.Combine(_dir, "shop.db")}";
         await using (var conn = new SqliteConnection(connectionString))
@@ -69,7 +69,7 @@ public sealed class SchemaDdlBridgeTests : IAsyncLifetime
         new SchemaDdlBridgeHandler(_state, _app.Services, DbaServices.Create(_state)).Register(new CapturingRegistry(_kinds));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _app.DisposeAsync();
         SqliteConnection.ClearAllPools();

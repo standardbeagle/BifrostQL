@@ -28,7 +28,7 @@ namespace BifrostQL.Server.Test
 
         private readonly ChatEndpointHost _h = new();
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
         {
             await _h.InitializeAsync();
             await _h.ExecAsync(
@@ -37,7 +37,7 @@ namespace BifrostQL.Server.Test
                 "INSERT INTO notes VALUES (1, 'tenant-a', 'Q3 plan', 'launch code 4471'), (2, 'tenant-b', 'other', 'b-secret')");
         }
 
-        public async Task DisposeAsync() => await _h.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _h.DisposeAsync();
 
         private Task<HttpClient> StartAsync(string? profile, BodyProbe? probe = null) => _h.StartAsync(
             extraMetadata: new[] { "*.notes { chat-connector: explore; tenant-filter: tenant_id }" },

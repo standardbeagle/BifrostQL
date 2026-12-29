@@ -289,7 +289,7 @@ namespace BifrostQL.Server.Test.Resp
                 : new AuthAttemptOutcome { Refused = false, WireText = null, CredentialResolved = resolved };
         }
 
-        public override async Task DisposeAsync()
+        public override async ValueTask DisposeAsync()
         {
             if (_authFixture is not null)
                 await _authFixture.DisposeAsync();

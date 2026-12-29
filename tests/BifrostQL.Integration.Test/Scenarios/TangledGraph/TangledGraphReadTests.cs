@@ -13,7 +13,7 @@ public abstract class TangledReadFixture : IAsyncLifetime
 
     public string? SkipReason { get; private set; }
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!TangledDb.IsAvailable(Engine))
         {
@@ -23,7 +23,7 @@ public abstract class TangledReadFixture : IAsyncLifetime
         Host = await TangledHost.StartAsync(Engine, "tangled graph reads");
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (Host is not null)
             await Host.DisposeAsync();
@@ -59,7 +59,7 @@ public abstract class TangledGraphReadTests
     {
         get
         {
-            Skip.If(_fixture.Host is null, _fixture.SkipReason);
+            Assert.SkipWhen(_fixture.Host is null, _fixture.SkipReason ?? "");
             return _fixture.Host!;
         }
     }
@@ -96,7 +96,7 @@ public abstract class TangledGraphReadTests
         return node;
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Reply_chain_six_levels_up_through_aliases_and_fragments_matches_the_recursive_cte()
     {
         var query = $@"query Chain {{
@@ -160,7 +160,7 @@ public abstract class TangledGraphReadTests
         return node;
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Reply_tree_five_levels_down_matches_the_seed_and_the_descendant_cte()
     {
         var data = await Host.DataAsync($"{{ posts(filter: {{ id: {{ _eq: 0 }} }}) {{ data {{ {ChildTree(5)} }} }} }}", Acme);
@@ -192,7 +192,7 @@ public abstract class TangledGraphReadTests
         seen.Should().Contain(5, "control: the chain reaches post 5");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_cross_tenant_reply_shows_neither_side_to_the_other_tenant()
     {
         var zeta = await Host.DataAsync("{ posts(filter: { id: { _eq: 31 } }) { data { id reply_to_id parent: posts { id title } } } }", Zeta);
@@ -234,7 +234,7 @@ public abstract class TangledGraphReadTests
         return node;
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(0, 23)]
     [InlineData(1, 13)]
     [InlineData(1, 6)]
@@ -260,7 +260,7 @@ public abstract class TangledGraphReadTests
         repos.Should().Equal(repo);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Ancestor_sets_from_the_recursive_cte_match_the_seed_walk_and_merge_children_counts_match()
     {
         // Oracle cross-check first: the database's recursive CTE and the C# walk agree.
@@ -303,7 +303,7 @@ public abstract class TangledGraphReadTests
 
     // ------------------------------------------------------------------ composite FK with NULL halves
 
-    [SkippableFact]
+    [Fact]
     public async Task Reactions_with_a_null_half_of_their_composite_key_link_to_nothing()
     {
         var data = await Host.DataAsync(
@@ -351,7 +351,7 @@ public abstract class TangledGraphReadTests
         .Where(f => f.FolloweeId == userId && f.Tenant == tenant && f.DeletedAt is null && VisibleUser(f.FollowerId, tenant) is not null)
         .Select(f => f.FollowerId).Distinct().OrderBy(i => i).ToList();
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Acme)]
     [InlineData(Zeta)]
     public async Task Follow_graph_through_the_junction_applies_its_soft_delete_and_tenant_filters_and_pages(string tenant)
@@ -386,7 +386,7 @@ public abstract class TangledGraphReadTests
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Follow_rows_read_directly_honour_soft_delete_and_include_deleted()
     {
         var data = await Host.DataAsync(
@@ -402,7 +402,7 @@ public abstract class TangledGraphReadTests
 
     // ------------------------------------------------------------------ nested paging
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(2, 1)]
     [InlineData(3, -5)]
     [InlineData(5, 2147483647)]
@@ -422,7 +422,7 @@ public abstract class TangledGraphReadTests
         TangledAssert.Json(expected, data.GetProperty("posts").GetProperty("data"), $"children paged limit {limit} offset {offset}");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(3, 2147483647)]
     [InlineData(2147483647, 5)]
     public async Task Root_pages_with_extreme_offsets_and_limits_match_the_seed(int limit, int offset)
@@ -435,7 +435,7 @@ public abstract class TangledGraphReadTests
 
     // ------------------------------------------------------------------ link sort
 
-    [SkippableFact]
+    [Fact]
     public async Task Link_sort_through_to_one_links_matches_order_by_on_the_same_database()
     {
         var db = Host.Db;
@@ -460,7 +460,7 @@ public abstract class TangledGraphReadTests
         TangledAssert.Ids(data.GetProperty("posts")).Should().Equal(postRows.Select(r => Convert.ToInt32(r[0])), $"[{Engine}] posts by parent title");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Link_sorts_at_every_level_of_the_org_hierarchy_match_order_by()
     {
         var db = Host.Db;
@@ -493,7 +493,7 @@ public abstract class TangledGraphReadTests
 
     // ------------------------------------------------------------------ _agg across hops
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Acme)]
     [InlineData(Zeta)]
     public async Task Aggregates_across_three_and_four_hops_match_the_seed(string tenant)
@@ -561,7 +561,7 @@ public abstract class TangledGraphReadTests
         return S.Users.Where(u => u.Tenant == tenant && u.DisplayName.Contains(pattern, StringComparison.Ordinal)).Select(u => u.Id).ToArray();
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("ÉCOLE", Acme)]
     [InlineData("ÉCOLE", Zeta)]
     [InlineData("😀🚀", Acme)]
@@ -578,7 +578,7 @@ public abstract class TangledGraphReadTests
         data.GetProperty("users").GetProperty("data").EnumerateArray().Select(r => r.GetProperty("tenant_id").GetString()).Should().NotContain(t => t != tenant);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Icontains_on_markup_and_long_text_matches()
     {
         var data = await Host.DataAsync(
@@ -588,7 +588,7 @@ public abstract class TangledGraphReadTests
         TangledAssert.Ids(data.GetProperty("tail")).Should().Equal(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Icontains_on_a_symbol_in_post_bodies_matches_the_bodies_that_hold_it()
     {
         var data = await Host.DataAsync(
@@ -603,7 +603,7 @@ public abstract class TangledGraphReadTests
 
     // ------------------------------------------------------------------ filters across links
 
-    [SkippableFact]
+    [Fact]
     public async Task Filters_across_one_and_two_to_one_hops_match_the_seed()
     {
         var data = await Host.DataAsync(
@@ -633,7 +633,7 @@ public abstract class TangledGraphReadTests
 
     // ------------------------------------------------------------------ two schemas, one name
 
-    [SkippableFact]
+    [Fact]
     public async Task Same_named_tables_in_two_schemas_resolve_to_their_own_rows()
     {
         if (!Host.Db.HasSchemas)
@@ -665,7 +665,7 @@ public abstract class TangledGraphReadTests
 
     // ------------------------------------------------------------------ unicode round trip + tenant
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Acme)]
     [InlineData(Zeta)]
     public async Task Every_unicode_value_round_trips_exactly_and_only_the_callers_tenant_answers(string tenant)

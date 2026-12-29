@@ -65,7 +65,7 @@ public sealed class StateAuditInTransactionTests
         string purpose, string tableKeys, string? root = null, string extraDdl = "", string[]? more = null,
         Action<NpgsqlConnectionStringBuilder>? connection = null)
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         var table = $"public.tickets {{ {Machine}; {tableKeys} }}";
         var rules = new List<string>(more ?? []) { table };
         if (root is not null) rules.Insert(0, root);
@@ -75,7 +75,7 @@ public sealed class StateAuditInTransactionTests
     private static async Task AssertState(PostgresGraphQlHost host, int id, string state)
         => (await host.RowsAsync($"SELECT status FROM tickets WHERE id = {id}"))[0]["status"].Should().Be(state);
 
-    [SkippableFact]
+    [Fact]
     public async Task AuditRowThatFails_RollsTheTransitionBack_OnEveryWritePath()
     {
         await using var host = await StartAsync("state_audit_fail", "state-audit: in-transaction");
@@ -100,7 +100,7 @@ public sealed class StateAuditInTransactionTests
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ATransition_WritesOneRowInTheDefaultShape()
     {
         await using var host = await StartAsync("state_audit_default", "state-audit: in-transaction");
@@ -118,7 +118,7 @@ public sealed class StateAuditInTransactionTests
         row["created_at"].Should().NotBeNull();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task OnlyARowThatChangedState_IsAudited()
     {
         await using var host = await StartAsync("state_audit_none", "state-audit: in-transaction");
@@ -134,7 +134,7 @@ public sealed class StateAuditInTransactionTests
         (await host.CountAsync("SELECT count(*) FROM ticket_moves")).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ABatchAndASave_WriteOneRowPerTransition()
     {
         await using var host = await StartAsync("state_audit_many", $"state-audit-table: public.ticket_moves; state-audit-columns: `{Columns}`",
@@ -156,7 +156,7 @@ public sealed class StateAuditInTransactionTests
         (await host.CountAsync("SELECT count(*) FROM audit_log")).Should().Be(0, "the declared table replaces the default one");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task TheReason_IsBounded_AndNeverEchoed()
     {
         await using var host = await StartAsync("state_audit_reason",
@@ -180,7 +180,7 @@ public sealed class StateAuditInTransactionTests
             .Should().Equal("'); DROP TABLE x;--", null);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ARequiredReason_RefusesATransitionWithoutOne()
     {
         await using var host = await StartAsync("state_audit_required",
@@ -199,7 +199,7 @@ public sealed class StateAuditInTransactionTests
             """mutation { tickets(update: { id: 1, status: "closed" }, _transitionReason: "done") }""", "7"));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ASyncAndAServerWrite_AreAudited_WithTheirReason()
     {
         await using var host = await StartAsync("state_audit_doors",
@@ -222,7 +222,7 @@ public sealed class StateAuditInTransactionTests
             .Should().Equal("""{"id":1}|7|synced""", """{"id":2}|nightly|expired""");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AnAuditRowATriggerDrops_RollsTheTransitionBack()
     {
         await using var host = await StartAsync("state_audit_dropped", "state-audit: in-transaction", extraDdl:
@@ -237,7 +237,7 @@ public sealed class StateAuditInTransactionTests
         await AssertState(host, 1, "open");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AnUnfilledField_KeepsTheColumnsDefault()
     {
         await using var host = await StartAsync("state_audit_unfilled",
@@ -249,7 +249,7 @@ public sealed class StateAuditInTransactionTests
         (await host.RowsAsync("SELECT why FROM ticket_moves")).Should().ContainSingle().Which["why"].Should().Be("none given");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task TheTime_IsTheSameInstant_WhateverTheSessionsZone()
     {
         await using var host = await StartAsync("state_audit_zone",
@@ -263,7 +263,7 @@ public sealed class StateAuditInTransactionTests
             .Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AnAuditTablesOwnRule_IsNotNamedToTheCaller_UnlessTheModelDeclaresIt()
     {
         const string rule =
@@ -284,7 +284,7 @@ public sealed class StateAuditInTransactionTests
         await AssertState(host, 1, "open");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AnApprovedTransition_IsAuditedWithTheRequestersReason()
     {
         await using var host = await StartAsync("state_audit_approval",
@@ -310,10 +310,10 @@ public sealed class StateAuditInTransactionTests
             .Which.Values.Should().Equal("7", "month end");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_CommitsTheRowWithTheTransition_OrNeither()
     {
-        Skip.If(!SqlServerGraphQlHost.IsConfigured, SqlServerGraphQlHost.SkipReason);
+        Assert.SkipWhen(!SqlServerGraphQlHost.IsConfigured, SqlServerGraphQlHost.SkipReason);
         await using var host = await SqlServerGraphQlHost.StartAsync("state_audit",
             [
                 "CREATE TABLE tickets (id INT PRIMARY KEY, title NVARCHAR(50) NULL, status NVARCHAR(20) NOT NULL)",
@@ -343,7 +343,7 @@ public sealed class StateAuditInTransactionTests
         (await command.ExecuteScalarAsync()).Should().Be("2 1:closed 2:closed 13:open");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AfterCommit_IsUnchanged()
     {
         await using var host = await StartAsync("state_audit_after", "state-audit: after-commit");

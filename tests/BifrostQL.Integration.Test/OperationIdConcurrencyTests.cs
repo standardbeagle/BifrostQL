@@ -61,21 +61,21 @@ public sealed class OperationIdConcurrencyTests : IAsyncLifetime
 
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync("operation_id_concurrency", Ddl, Metadata);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Concurrent_duplicates_commit_one_effect_and_replay_it()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         const string mutation = """mutation { notes(insert: { title: "once" }, _operationId: "op-race") }""";
 
         var (first, second) = await RaceAsync(mutation, mutation);
@@ -90,10 +90,10 @@ public sealed class OperationIdConcurrencyTests : IAsyncLifetime
             .Which.Should().Equal(new Dictionary<string, string?> { ["operation_id"] = "op-race", ["result"] = "1" });
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Concurrent_reuse_with_different_arguments_is_refused_after_the_first_commits()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var (first, second) = await RaceAsync(
             """mutation { notes(insert: { title: "first" }, _operationId: "op-race") }""",
@@ -108,10 +108,10 @@ public sealed class OperationIdConcurrencyTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM operation_ids")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Concurrent_duplicate_claims_the_id_when_the_first_rolls_back()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         const string mutation = """mutation { notes(insert: { title: "flaky" }, _operationId: "op-race") }""";
 
         var (first, second) = await RaceAsync(mutation, mutation);
@@ -126,10 +126,10 @@ public sealed class OperationIdConcurrencyTests : IAsyncLifetime
             .Which.Should().Equal(new Dictionary<string, string?> { ["operation_id"] = "op-race", ["result"] = key });
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Concurrent_duplicate_reads_the_record_once()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         const string mutation = """mutation { notes(insert: { title: "read-once" }, _operationId: "op-race") }""";
         using var store = StoreStatementRecorder.Start(new NpgsqlConnectionStringBuilder(_host!.ConnectionString).Database!);
         var firstTrace = ActivityTraceId.CreateRandom();

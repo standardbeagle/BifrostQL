@@ -128,7 +128,7 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
     private PostgresGraphQlHost? _host;
     private NpgsqlStatements? _statements;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync("history_writes", Ddl, Metadata);
@@ -136,18 +136,18 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
         _statements = new NpgsqlStatements(new NpgsqlConnectionStringBuilder(_host.ConnectionString).Database!);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         _statements?.Dispose();
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("")]
     [InlineData("_operationId: \"op-1\", ")]
     public async Task Runs_of_updates_and_deletes_take_one_statement_of_each_kind(string id)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var actions = Enumerable.Range(1, 300).Select(i => $"{{ update: {{ id: {i}, title: \"new{i}\" }} }}")
             .Concat(Enumerable.Range(301, 200).Select(i => $"{{ delete: {{ id: {i} }} }}"));
 
@@ -174,7 +174,7 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
     }
 
     /// <summary>The oracle is the single-row field, which this path never touches.</summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("entries", "update: { id: 1, title: \"x\" }", "update: { id: 2, title: \"y\" }", "update: { id: 3, minutes: 60 }", "update: { id: 4, minutes: 61 }", "delete: { id: 5 }", "delete: { id: 6 }")]
     [InlineData("entries", "update: { id: 1, minutes: 15 }", "update: { id: 2, minutes: 16 }", "update: { id: 999, minutes: 17 }", "update: { id: 5000, minutes: 18 }")]
     [InlineData("entries", "delete: { id: 1 }", "delete: { id: 999 }", "delete: { id: 5000 }", "delete: { id: 2 }")]
@@ -196,7 +196,7 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
     [InlineData("named", "delete: { code: \"a\" }", "delete: { code: \"A\" }", "delete: { code: \"b\" }")]
     public async Task A_batch_leaves_the_rows_and_the_trail_single_writes_leave(string table, params string[] actions)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         foreach (var action in actions)
             PostgresGraphQlHost.AssertNoErrors(await AsMia($"mutation {{ {table}({action}) }}"));
         var single = await StateAsync(table);
@@ -213,7 +213,7 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
     }
 
     /// <summary>The undo records are those single writes leave, on one change set, also when a run is undone.</summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("undoable_pairs", "update: { a: 1, b: \"00000000-0000-0000-0000-000000000001\", note: \"x\", version: 1 }", "update: { a: 2, b: \"00000000-0000-0000-0000-000000000002\", note: \"y\", version: 1 }")]
     [InlineData("undoable_tree", "update: { id: 1, note: \"x\", version: 1 }", "update: { id: 2, note: \"y\", version: 1 }")]
     [InlineData("undoable", "update: { id: 1, note: \"x\", version: 1 }", "update: { id: 2, note: \"y\", price: \"2.50\", version: 2 }", "update: { id: 3, note: \"n\", version: 3 }")]
@@ -224,7 +224,7 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
     [InlineData("undoable_unrecorded_inserts", "insert: { note: \"a\" }", "insert: { note: \"b\" }")]
     public async Task A_batch_leaves_the_undo_records_single_writes_leave(string table, params string[] actions)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         foreach (var action in actions)
             PostgresGraphQlHost.AssertNoErrors(await AsMia($"mutation {{ {table}({action}) }}"));
         var single = await StateAsync(table);
@@ -244,10 +244,10 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
             _statements.Count("WITH applied AS (", $"\"{table}\"").Should().BeGreaterThan(0, "the batch tried a shared statement");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Undoable_rows_of_one_verb_share_a_statement_and_an_undo_insert()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var actions = Enumerable.Range(201, 20).Select(i => $"insert: {{ id: {i}, note: \"i\" }}")
             .Concat(Enumerable.Range(1, 40).Select(i => $"update: {{ id: {i}, note: \"x\", version: {i} }}"))
             .Concat(Enumerable.Range(41, 20).Select(i => $"delete: {{ id: {i} }}"));
@@ -262,12 +262,12 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
         (await _host!.CountAsync("SELECT count(*) FROM change_set_deltas")).Should().Be(80);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("cascading", 1)]
     [InlineData("detaching", 2)]
     public async Task Deletes_on_a_table_that_references_itself_run_in_order(string table, int affected)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         PostgresGraphQlHost.AssertNoErrors(await AsMia($"mutation {{ {table}(delete: {{ id: 1 }}) }}"));
         PostgresGraphQlHost.AssertNoErrors(await AsMia($"mutation {{ {table}(delete: {{ id: 2 }}) }}"));
         var single = await StateAsync(table);
@@ -281,10 +281,10 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
     }
 
     /// <summary>More versions than a batch may have runs, each checked against its own row.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task Rows_at_twenty_versions_share_one_statement_and_one_history_insert()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await Batch("versioned",
             Enumerable.Range(11, 20).Select(i => $"update: {{ id: {i}, note: \"x\", version: {i} }}").ToArray()));
@@ -299,10 +299,10 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
     }
 
     /// <summary>The first row's new code reaches the second row before its own update does.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task Updates_a_foreign_key_follows_run_in_order()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         string[] actions = { "update: { id: 1, code: \"z\", parent_code: \"b\" }", "update: { id: 2, code: \"b\", parent_code: \"b\" }" };
         foreach (var action in actions)
             PostgresGraphQlHost.AssertNoErrors(await AsMia($"mutation {{ followed({action}) }}"));
@@ -315,10 +315,10 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
     }
 
     /// <summary>Only a canonical UUID can be staged, so this run is undone and written row by row.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task A_run_that_cannot_be_staged_is_written_and_recorded_row_by_row()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await Batch("pairs",
             "update: { a: 1, b: \"00000000-0000-0000-0000-000000000001\", note: \"x\" }",
@@ -329,10 +329,10 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
                 "00000000-0000-0000-0000-000000000001 n x", "00000000-0000-0000-0000-000000000002 n y");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task An_unchanged_array_is_not_a_changed_column()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await AsMia("mutation { lists(update: { id: 1, note: \"n\" }) }"));
         PostgresGraphQlHost.AssertNoErrors(await AsMia("mutation { lists(update: { id: 1, note: \"x\" }) }"));
@@ -342,10 +342,10 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
             .Select(r => $"{r["id"]} {r["c"]}").Should().Equal("1 [\"note\"]", "3 [\"note\"]");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_soft_delete_is_recorded_as_an_update()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await Batch("archived", "delete: { id: 1 }", "delete: { id: 2 }"));
 
@@ -357,10 +357,10 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
             .Should().Equal("1 update [\"deleted_at\"] True", "2 update [\"deleted_at\"] True");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_batch_with_an_insert_is_written_and_recorded_in_order()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await Batch("narrow",
             "delete: { id: 1 }", "insert: { id: 1, title: \"again\" }", "update: { id: 2, title: \"x\" }", "update: { id: 3, title: \"y\" }"));
@@ -370,10 +370,10 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
     }
 
     /// <summary>The shared statement is tried once for the batch, never again for what is left of it.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task A_run_that_is_undone_is_written_row_by_row_to_its_end()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.AssertNoErrors(await Batch("after_next",
             "update: { id: 1, note: \"x\" }", "update: { id: 2, note: \"y\" }", "update: { id: 3, note: \"z\" }"));
@@ -382,10 +382,10 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
         _statements.Count("UPDATE", "\"after_next\"").Should().Be(3);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Eight_stretches_of_a_batch_share_statements_and_a_retry_writes_nothing()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var actions = Enumerable.Range(1, 9).SelectMany(i => new[]
         {
             $"{{ update: {{ id: {2 * i}, title: \"new{2 * i}\" }} }}", $"{{ update: {{ id: {2 * i + 1}, title: \"new{2 * i + 1}\" }} }}",
@@ -407,7 +407,7 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
     }
 
     /// <summary>A refused row names its action, and neither the rows nor the trail keep anything.</summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("entries", 2, "update: { id: 1, minutes: 5 }", "update: { id: 2, minutes: 6 }", "update: { id: 3, minutes: 5000 }")]
     [InlineData("entries", 2, "update: { id: 1, title: \"x\" }", "update: { id: 2, title: \"y\" }", "update: { id: 3, minutes: 5000 }")]
     [InlineData("versioned", 4, "update: { id: 1, note: \"x\", version: 1 }", "update: { id: 2, note: \"y\", version: 1 }", "insert: { id: 9, note: \"i\" }", "update: { id: 3, note: \"z\", version: 1 }", "update: { id: 4, note: \"y\", version: 1 }")]
@@ -418,7 +418,7 @@ public sealed class PostgresHistoryWriteRunTests : IAsyncLifetime
     [InlineData("undoable", 3, "delete: { id: 9 }", "delete: { id: 8 }", "update: { id: 1, note: \"x\", version: 1 }", "update: { id: 2, note: \"y\", version: 1 }")]
     public async Task A_refused_row_names_its_action_and_leaves_nothing(string table, int index, params string[] actions)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var before = await StateAsync(table);
 
         var reply = await Batch(table, actions);

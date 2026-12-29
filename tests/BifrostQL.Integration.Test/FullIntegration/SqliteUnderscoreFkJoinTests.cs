@@ -17,7 +17,7 @@ public class SqliteUnderscoreFkJoinTests : FullIntegrationTestBase, IAsyncLifeti
 {
     private SqliteConnection? _keepAliveConnection;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         var connectionString = "Data Source=bifrost_fk_test;Mode=Memory;Cache=Shared";
         _keepAliveConnection = new SqliteConnection(connectionString);
@@ -27,7 +27,7 @@ public class SqliteUnderscoreFkJoinTests : FullIntegrationTestBase, IAsyncLifeti
         await base.InitializeAsync(factory, CreateSchemaAsync, SeedDataAsync);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await base.CleanupAsync();
         if (_keepAliveConnection != null)

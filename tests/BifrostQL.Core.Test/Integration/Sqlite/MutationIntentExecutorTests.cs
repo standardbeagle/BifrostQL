@@ -40,7 +40,7 @@ public sealed class MutationIntentExecutorTests : IAsyncLifetime
         "*.locked { policy-actions: read,update }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -118,7 +118,7 @@ public sealed class MutationIntentExecutorTests : IAsyncLifetime
         return (await cmd.ExecuteScalarAsync())?.ToString();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     /// <summary>
     /// Builds the executor with the same built-in security/audit/concurrency

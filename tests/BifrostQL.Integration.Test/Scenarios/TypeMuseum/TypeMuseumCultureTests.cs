@@ -11,7 +11,7 @@ namespace BifrostQL.Integration.Test.Scenarios.TypeMuseum;
 /// </summary>
 public abstract partial class TypeMuseumTests<TEngine>
 {
-    [SkippableTheory]
+    [Theory]
     [InlineData("de-DE")]
     [InlineData("tr-TR")]
     public async Task UnderANonInvariantCulture_EveryDoorStillAgreesWithTheOracle(string cultureName)

@@ -20,7 +20,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Xunit.Abstractions;
+using Xunit;
 
 namespace BifrostQL.Integration.Test;
 
@@ -67,7 +67,7 @@ public sealed class FilePointerForgeryTests
            from route in Routes.Keys.Concat(new[] { "adapter insert", "adapter update" })
            select new object[] { engine, route };
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Cases))]
     public async Task AnotherAccountsFile_IsNotReachedThroughAWrittenPointer(string engine, string route)
     {
@@ -109,7 +109,7 @@ public sealed class FilePointerForgeryTests
     private const string Insert = "mutation($f: String) { docs(insert: { folder_id: 1, title: \"new\", file: $f }) }";
 
     /// <summary>A grid or form saves the row it read, its file reference included.</summary>
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task TheReferenceARowHolds_MayBeSentBackOnThatRow_ByEveryKeyedRoute(string engine)
     {
@@ -134,7 +134,7 @@ public sealed class FilePointerForgeryTests
     /// before it has a connection to read the stored one with. (A tenant table with a foreign key
     /// always runs row by row.)
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task ALargeBatch_TakesBackTheReferenceARowHolds_AndNoOther(string engine)
     {
@@ -154,7 +154,7 @@ public sealed class FilePointerForgeryTests
             .Should().Equal(("saved", pointer), ("b", null));
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task ARespelledReference_IsTheSame_AndLeavesTheStoredTextAlone(string engine)
     {
@@ -170,7 +170,7 @@ public sealed class FilePointerForgeryTests
         Refused(await host.PostAsync(Routes["update"], "acme", new { p = pointer.Replace("text/plain", "text/html") }));
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task AReferenceFromAnotherRowOfTheSameAccount_OrOneTheRowNoLongerHolds_IsRefused(string engine)
     {
@@ -202,7 +202,7 @@ public sealed class FilePointerForgeryTests
     /// Accepting the value a row holds tells the sender what it holds, so only a caller who may read
     /// the column is told: for any other the right value and a wrong one get one answer.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(ReadRules))]
     public async Task ACallerWhoMayNotReadTheColumn_IsNotToldWhetherAReferenceIsTheStoredOne(string engine, string rule)
     {
@@ -226,7 +226,7 @@ public sealed class FilePointerForgeryTests
 
     private const string Stored = """{"FileKey":"docs/file/1.txt","Size":3}""";
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task AStoredValueThatIsNoReference_IsComparedAsText(string engine)
     {
@@ -240,7 +240,7 @@ public sealed class FilePointerForgeryTests
         }
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task AFileColumn_MayBeCleared_OrLeftOut(string engine)
     {
@@ -255,7 +255,7 @@ public sealed class FilePointerForgeryTests
         Ok(await host.PostAsync("mutation { docs(insert: { folder_id: 1, title: \"plain\" }) }", "acme"));
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task AStaleSave_AnswersItsConflict_NotTheFile(string engine)
     {
@@ -278,7 +278,7 @@ public sealed class FilePointerForgeryTests
     /// reference. SQL Server stores U+0113 in a varchar column as "e", so no check of the text the
     /// caller sent could tell.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task UnderATablesStorage_TextInAnUntaggedColumn_IsTextToEveryReader(string engine)
     {
@@ -302,7 +302,7 @@ public sealed class FilePointerForgeryTests
         }
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task AColumnThatTakesCallerReferences_StoresThem(string engine)
     {
@@ -316,7 +316,7 @@ public sealed class FilePointerForgeryTests
     }
 
     /// <summary>Host code that stored a file itself hands the pipeline the metadata it got back.</summary>
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task HostCode_WritesAFileItStored_AsItsMetadata(string engine)
     {
@@ -353,7 +353,7 @@ public sealed class FilePointerForgeryTests
             string connectionString;
             if (engine == Postgres)
             {
-                Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+                Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
                 var database = await TestDatabases.CreateAsync(TestEngine.Postgres, "file_pointer");
                 connectionString = database.ConnectionString;
                 DbConnFactoryResolver.Register(BifrostDbProvider.PostgreSql, cs => new PostgresDbConnFactory(cs));
@@ -361,7 +361,7 @@ public sealed class FilePointerForgeryTests
             }
             else if (engine == SqlServer)
             {
-                Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+                Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
                 var database = await TestDatabases.CreateAsync(TestEngine.SqlServer, "file_pointer");
                 connectionString = database.ConnectionString;
                 DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer, cs => new SqlServerDbConnFactory(cs));

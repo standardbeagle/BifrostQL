@@ -38,10 +38,10 @@ public sealed class ConstraintMessagesScopeTests
         $"public.owners_a {{ constraint-messages: owner_fk = {OwnerSentence} }}",
     };
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_SameNamedCheck_OnAnotherTable_KeepsTheGenericAnswer()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await PostgresGraphQlHost.StartAsync("constraint_scope", PgDdl, PgMetadata);
 
         AssertWorded(await host.PostAsync("mutation { items_a(insert: { id: 2, qty: 0 }) }"),
@@ -50,10 +50,10 @@ public sealed class ConstraintMessagesScopeTests
             BifrostExecutionError.CheckViolationMessage, BifrostExecutionError.CheckViolationCode, "qty_positive");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_ForeignKey_ListedOnTheParent_WordsBothEnds_ButNotASameNamedKey()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await PostgresGraphQlHost.StartAsync("constraint_scope", PgDdl, PgMetadata);
 
         AssertWorded(await host.PostAsync("mutation { pets_a(insert: { id: 2, owner_id: 99 }) }"),
@@ -90,10 +90,10 @@ public sealed class ConstraintMessagesScopeTests
         $"s1.owners_a {{ constraint-messages: fk_owner = {OwnerSentence} }}",
     };
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_SameNamedCheck_InAnotherSchema_KeepsTheGenericAnswer()
     {
-        Skip.IfNot(SqlServerGraphQlHost.IsConfigured, SqlServerGraphQlHost.SkipReason);
+        Assert.SkipUnless(SqlServerGraphQlHost.IsConfigured, SqlServerGraphQlHost.SkipReason);
         await using var host = await SqlServerGraphQlHost.StartAsync("constraint_scope", SqlBatches, SqlMetadata);
 
         AssertWorded(await host.PostAsync("mutation { items_a(insert: { id: 2, qty: 0 }) }"),
@@ -102,10 +102,10 @@ public sealed class ConstraintMessagesScopeTests
             BifrostExecutionError.CheckViolationMessage, BifrostExecutionError.CheckViolationCode, "ck_qty");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_ForeignKey_ListedOnTheParent_WordsBothEnds_ButNotASameNamedKey()
     {
-        Skip.IfNot(SqlServerGraphQlHost.IsConfigured, SqlServerGraphQlHost.SkipReason);
+        Assert.SkipUnless(SqlServerGraphQlHost.IsConfigured, SqlServerGraphQlHost.SkipReason);
         await using var host = await SqlServerGraphQlHost.StartAsync("constraint_scope", SqlBatches, SqlMetadata);
 
         AssertWorded(await host.PostAsync("mutation { pets_a(insert: { id: 2, owner_id: 99 }) }"),

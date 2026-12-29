@@ -37,7 +37,7 @@ public sealed class SqlServerWeightlessTextFilterTests : IAsyncLifetime
 
     private static readonly int[] NonNull = Rows.Where(r => r.Body is not null).Select(r => r.Id).ToArray();
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (Master is null) return;
         _db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "weightless_text");
@@ -73,7 +73,7 @@ public sealed class SqlServerWeightlessTextFilterTests : IAsyncLifetime
         })));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_db is not null)
             await _db.DisposeAsync();
@@ -81,10 +81,10 @@ public sealed class SqlServerWeightlessTextFilterTests : IAsyncLifetime
 
     private static int[] Where(Func<string, bool> holds) => Rows.Where(r => r.Body is not null && holds(r.Body)).Select(r => r.Id).ToArray();
 
-    [SkippableFact]
+    [Fact]
     public async Task SchemaReader_ReadsTheColumnCollation()
     {
-        Skip.IfNot(Master is not null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipUnless(Master is not null, "BIFROST_TEST_SQLSERVER not set");
         var model = (IDbModel)(await _pathCache.GetValueAsync(EndpointPath))["model"]!;
         var notes = model.GetTableFromDbName("notes");
 
@@ -93,22 +93,22 @@ public sealed class SqlServerWeightlessTextFilterTests : IAsyncLifetime
         notes.ColumnLookup["id"].Collation.Should().BeNull("an int has no collation");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("_icontains", "😀")]
     [InlineData("_contains", "😀")]
     [InlineData("_like", "%😀%")]
     public async Task Contains_AnEmoji_FindsOnlyTheRowsHoldingIt(string op, string pattern)
     {
-        Skip.IfNot(Master is not null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipUnless(Master is not null, "BIFROST_TEST_SQLSERVER not set");
 
         (await IdsAsync("body", op, pattern)).Should().Equal(1, 3, 5);
         (await IdsAsync("body", "_icontains", "🚀")).Should().Equal(6);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Icontains_KeepsCaseInsensitivityForTheRestOfThePattern()
     {
-        Skip.IfNot(Master is not null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipUnless(Master is not null, "BIFROST_TEST_SQLSERVER not set");
 
         (await IdsAsync("body", "_icontains", "ABC😀")).Should().Equal(1, 3);
         (await IdsAsync("body", "_icontains", "abc😀")).Should().Equal(1, 3);
@@ -116,19 +116,19 @@ public sealed class SqlServerWeightlessTextFilterTests : IAsyncLifetime
         (await IdsAsync("body", "_eq", "ABC😀 X")).Should().Equal(3);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task CaseSensitiveColumn_StaysCaseSensitive()
     {
-        Skip.IfNot(Master is not null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipUnless(Master is not null, "BIFROST_TEST_SQLSERVER not set");
 
         (await IdsAsync("body_cs", "_contains", "ABC😀")).Should().Equal(3);
         (await IdsAsync("body_cs", "_contains", "😀")).Should().Equal(1, 3, 5);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Eq_WithAnEmoji_DoesNotMatchTheTextWithoutIt()
     {
-        Skip.IfNot(Master is not null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipUnless(Master is not null, "BIFROST_TEST_SQLSERVER not set");
 
         (await IdsAsync("body", "_eq", "ab😀")).Should().BeEmpty();
         (await IdsAsync("body", "_eq", "abc😀")).Should().Equal(1);
@@ -139,10 +139,10 @@ public sealed class SqlServerWeightlessTextFilterTests : IAsyncLifetime
         (await IdsAsync("body", "_eq", "ab")).Should().Equal(5, 8);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Negations_KeepTheRowsWithoutTheEmoji()
     {
-        Skip.IfNot(Master is not null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipUnless(Master is not null, "BIFROST_TEST_SQLSERVER not set");
 
         (await IdsAsync("body", "_ncontains", "😀")).Should().Equal(Where(b => !b.Contains("😀")));
         (await IdsAsync("body", "_neq", "abc😀")).Should().Equal(NonNull.Where(i => i != 1));
@@ -150,12 +150,12 @@ public sealed class SqlServerWeightlessTextFilterTests : IAsyncLifetime
         (await IdsAsync("body", "_nlike", "%😀%")).Should().Equal(Where(b => !b.Contains("😀")));
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("body")]
     [InlineData("body100")]
     public async Task ASymbolEvenTheScCollationIgnores_MustOccurAsGiven(string column)
     {
-        Skip.IfNot(Master is not null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipUnless(Master is not null, "BIFROST_TEST_SQLSERVER not set");
 
         (await IdsAsync(column, "_icontains", "✨")).Should().Equal(7);
         (await IdsAsync(column, "_ncontains", "✨")).Should().Equal(NonNull.Where(i => i != 7));
@@ -163,19 +163,19 @@ public sealed class SqlServerWeightlessTextFilterTests : IAsyncLifetime
         (await IdsAsync(column, "_in", new List<object?> { "sparkle ✨", "plain" })).Should().Equal(4, 7);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task VarcharColumn_CannotHoldAnEmoji_SoNoRowMatchesIt()
     {
-        Skip.IfNot(Master is not null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipUnless(Master is not null, "BIFROST_TEST_SQLSERVER not set");
 
         (await IdsAsync("vbody", "_icontains", "😀")).Should().BeEmpty();
         (await IdsAsync("vbody", "_icontains", "plain")).Should().Equal(new[] { 4 }, "control: the column is searched");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task KeyedWrite_ByAKeyWithAnEmoji_DoesNotTouchTheRowWithoutIt()
     {
-        Skip.IfNot(Master is not null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipUnless(Master is not null, "BIFROST_TEST_SQLSERVER not set");
         var writer = new MutationIntentExecutor(_pathCache, new MutationTransformersWrap { Transformers = Array.Empty<IMutationTransformer>() });
 
         var update = await writer.ExecuteAsync(new MutationIntent
@@ -232,14 +232,14 @@ public sealed class SqlServerWeightlessTextFilterTests : IAsyncLifetime
 /// </summary>
 public sealed class SqlServerCollationWeightTests
 {
-    [SkippableTheory]
+    [Theory]
     [InlineData("SQL_Latin1_General_CP1_CI_AS", false)]
     [InlineData("Latin1_General_CS_AS_KS_WS", false)]
     [InlineData("Latin1_General_100_CI_AS_SC", true)]
     [InlineData("Latin1_General_100_CS_AS_KS_WS_SC", true)]
     public async Task EmbeddedWeightlessSet_IsWhatTheServerMeasures(string collation, bool version100)
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
         SqlServerCollations.SupplementaryCollations.Contains(collation)
             .Should().Be(version100, "the collation name is spliced only from the allow-list");
 

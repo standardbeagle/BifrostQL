@@ -675,8 +675,8 @@ transaction starts on a new one, and the caller sees nothing of it. This covers 
 (`insert`, `update`, `delete`, `upsert`, `updateWhere`, `_batch`, `delta`, `save`, `sync`), server
 operations and workflow transactions, with or without an operation id. It also covers the approval
 mutations (`approve`, `reject`), the review and undo of
-[deferred effects](/BifrostQL/guides/deferred-effects/), [inbound hooks](/BifrostQL/guides/inbound-hooks/), and the lookup
-of API tokens and connection secrets.
+[deferred effects](/BifrostQL/guides/deferred-effects/), [inbound hooks](/BifrostQL/guides/inbound-hooks/), the lookup
+of API tokens and connection secrets, password logins, the records of hosted uploads, and `OutboxRequeue`.
 
 Only the start is repeated. A dead connection never makes your hooks, transformers or operation code
 run twice. Two other rules can run a transformer again for the same row, so one that acts outside the

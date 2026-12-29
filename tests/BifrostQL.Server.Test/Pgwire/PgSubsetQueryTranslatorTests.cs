@@ -34,7 +34,7 @@ namespace BifrostQL.Server.Test.Pgwire
             var executor = Substitute.For<IQueryIntentExecutor>();
             executor.GetModelAsync(Arg.Any<string?>()).Returns(Task.FromResult(model));
             executor.GetModelAsync(Arg.Any<string?>(), Arg.Any<IDictionary<string, object?>?>()).Returns(Task.FromResult(model));
-            return await Record.ExceptionAsync(() => Translator.TranslateAsync(
+            return await Assert.ThrowsAnyAsync<Exception>(() => Translator.TranslateAsync(
                 executor, sql, new Dictionary<string, object?>(), null, CancellationToken.None));
         }
 

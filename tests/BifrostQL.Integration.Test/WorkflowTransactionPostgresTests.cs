@@ -25,20 +25,20 @@ public sealed class WorkflowTransactionPostgresTests : IAsyncLifetime
     private static readonly Dictionary<string, object?> User = new();
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is not null)
             _host = await PostgresGraphQlHost.StartAsync("workflow_tx", Ddl, Array.Empty<string>());
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
     private IBifrostWorkflowExecutor Executor()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         // The executor finds its endpoint through the current request.
         _host!.Services.GetRequiredService<IHttpContextAccessor>().HttpContext =
             new DefaultHttpContext { RequestServices = _host.Services };
@@ -47,7 +47,7 @@ public sealed class WorkflowTransactionPostgresTests : IAsyncLifetime
 
     private Task<long> EntriesAsync() => _host!.CountAsync("SELECT count(*) FROM entries");
 
-    [SkippableFact]
+    [Fact]
     public async Task AFailedStatement_EndsTheTransaction_ForReadsToo()
     {
         var executor = Executor();
@@ -69,7 +69,7 @@ public sealed class WorkflowTransactionPostgresTests : IAsyncLifetime
         (await EntriesAsync()).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AFailedCommit_LeavesNothing_AndFailsTheCallAndTheRun()
     {
         var executor = Executor();
@@ -81,7 +81,7 @@ public sealed class WorkflowTransactionPostgresTests : IAsyncLifetime
         (await EntriesAsync()).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ACancelledCall_LeavesNothing()
     {
         var executor = Executor();
@@ -99,7 +99,7 @@ public sealed class WorkflowTransactionPostgresTests : IAsyncLifetime
         (await EntriesAsync()).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task CallsStartedTogether_RunOneAtATime_AndAllCommit()
     {
         var executor = Executor();

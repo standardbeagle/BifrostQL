@@ -39,7 +39,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     private string _connectionString = null!;
     private readonly List<string> _observedMutations = new();
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (Master is null) return;
         _db = await TestDatabases.CreateAsync(TestEngine.Postgres, "uuid_key");
@@ -71,17 +71,17 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
             """);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_db is not null) await _db.DisposeAsync();
     }
 
     // ---- generated mutations, over HTTP ----
 
-    [SkippableFact]
+    [Fact]
     public async Task GeneratedUpdate_FindsTheRowByItsTextKey()
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync($$"""mutation { people(update: { id: "{{PersonOne}}", name: "renamed" }) }""");
 
@@ -89,10 +89,10 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
         (await PeopleAsync()).Should().Equal($"{PersonOne}|renamed", $"{PersonTwo}|two");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task GeneratedUpdate_TreatsAnUppercaseTextKeyAsTheSameRow()
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync($$"""mutation { time_entries(update: { id: "{{EntryOne.ToUpperInvariant()}}", note: "edited" }) }""");
 
@@ -100,10 +100,10 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
         (await EntriesAsync()).Should().Equal($"{EntryOne}|{PersonOne}|edited");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task GeneratedUpdate_WritesATextForeignKey()
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync($$"""mutation { time_entries(update: { id: "{{EntryOne}}", person_id: "{{PersonTwo}}" }) }""");
 
@@ -111,10 +111,10 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
         (await EntriesAsync()).Should().Equal($"{EntryOne}|{PersonTwo}|first");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task GeneratedDelete_FindsTheRowByItsTextKey()
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync($$"""mutation { time_entries(delete: { id: "{{EntryOne}}" }) }""");
 
@@ -122,10 +122,10 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
         (await EntriesAsync()).Should().BeEmpty();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task GeneratedUpsert_UpdatesTheRowATextKeyFinds()
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync($$"""mutation { people(upsert: { id: "{{PersonOne}}", name: "upserted" }) }""");
 
@@ -133,10 +133,10 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
         (await PeopleAsync()).Should().Equal($"{PersonOne}|upserted", $"{PersonTwo}|two");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task GeneratedUpsert_InsertsWhenATextKeyFindsNothing()
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync($$"""mutation { people(upsert: { id: "{{Absent}}", name: "new" }) }""");
 
@@ -144,10 +144,10 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
         (await PeopleAsync()).Should().Equal($"{PersonOne}|one", $"{PersonTwo}|two", $"{Absent}|new");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task GeneratedInsert_TakesTextKeys_AndAnswersWithTheKeyAsText()
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync($$"""mutation { time_entries(insert: { id: "{{Absent}}", person_id: "{{PersonTwo}}", note: "typed" }) }""");
 
@@ -156,12 +156,12 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
         (await EntriesAsync()).Should().Contain($"{Absent}|{PersonTwo}|typed");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("0")]
     [InlineData("1")]
     public async Task GeneratedBatch_FindsRowsByTextKeys_OnBothPaths(string bulkThreshold)
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync(
             $$"""
@@ -202,11 +202,11 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     /// The fast path joins on the uuid value, so if the duplicate check compared spellings, two
     /// updates of one row would reach the join and the database would pick a winner.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(SameKeyTwoSpellings))]
     public async Task GeneratedBatch_TreatsTwoSpellingsOfAUuidAsOneRow_OnBothPaths(string first, string second)
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         var document = $$"""
             mutation {
                 time_entries_batch(actions: [
@@ -229,12 +229,12 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
         }
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("0")]
     [InlineData("1")]
     public async Task GeneratedBatch_ADeleteAbsorbsAnUpdateInAnotherSpelling_OnBothPaths(string bulkThreshold)
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync(
             $$"""
@@ -251,12 +251,12 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
         (await EntriesAsync()).Should().BeEmpty();
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("0")]
     [InlineData("1")]
     public async Task GeneratedBatch_RejectPolicy_SeesTwoSpellingsAsADuplicate_OnBothPaths(string bulkThreshold)
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync(
             $$"""
@@ -274,12 +274,12 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
         await AssertNothingChangedAsync();
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("0")]
     [InlineData("1")]
     public async Task GeneratedBatch_NamesAWhitespaceWrappedUuid_AndWritesNothing_OnBothPaths(string bulkThreshold)
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync(
             $$"""
@@ -300,10 +300,10 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     /// Text keys must not quietly cost a batch the fast path: each document here is one statement,
     /// which the per-row loop could not be.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task GeneratedBatch_WithTextKeys_StaysOneStatementPerRun()
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         AssertNoErrors(await PostAsync(
             $$"""
@@ -346,11 +346,11 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
         yield return new object[] { $$"""{ time_entries(filter: { id: { _eq: "{{Malformed}}" } }) { data { id } } }""" };
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(MalformedDocuments))]
     public async Task GeneratedDocument_NamesAMalformedUuid_AndWritesNothing(string document)
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync(document);
 
@@ -358,12 +358,12 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
         await AssertNothingChangedAsync();
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("0")]
     [InlineData("1")]
     public async Task GeneratedBatch_NamesAMalformedUuid_AndWritesNothing_OnBothPaths(string bulkThreshold)
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         foreach (var action in new[]
                  {
@@ -381,7 +381,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
         }
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("update")]
     [InlineData("delete")]
     [InlineData("lock")]
@@ -390,7 +390,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [InlineData("insert")]
     public async Task Operation_NamesAMalformedUuid_AndWritesNothing(string call)
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync(OperationCall(call, Malformed));
 
@@ -413,7 +413,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
 
     // ---- server operations ----
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("update")]
     [InlineData("delete")]
     [InlineData("lock")]
@@ -422,7 +422,7 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     [InlineData("insert")]
     public async Task Operation_TakesATextKey(string call)
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync(OperationCall(call, call == "queryByForeignKey" ? PersonOne : EntryOne));
 
@@ -431,30 +431,30 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
             .Should().Be(UuidKeyProbe.ExpectedAnswer(call));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Operation_LockRow_TakesAGuidKeyToo()
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync(OperationCall("lockByGuid", EntryOne));
 
         AssertNoErrors(reply);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Operation_LockRow_StillNamesAMissingRow()
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync(OperationCall("lock", Absent));
 
         ErrorCode(reply).Should().Be(BifrostOperationContext.LockRowNotFoundCode);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Operation_ACaughtReadFailure_RollsBack_AndTheClientAndObserversSeeIt()
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync(OperationCall("updateThenCatchFailedRead", EntryOne));
 
@@ -466,12 +466,12 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
         _observedMutations.Should().ContainSingle("the same write does notify when it commits");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("2.4", null, "one|two")]
     [InlineData("2", "1", "one|edited")]
     public async Task Operation_ATextIntegerKey_FindsItsRow_AndAFractionalOneIsRefused(string key, string? answer, string notes)
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync(OperationCall("updateCounterByText", key));
 
@@ -486,10 +486,10 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     /// Validation refuses the text before any statement runs, but a refused write still ends the
     /// operation, so an author does not need to know which layer refused a value.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task Operation_AWriteValidationRefused_EndsTheOperation_EvenWhenCaught()
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync(OperationCall("catchRefusedKeyThenUpdate", "2.4"));
 
@@ -497,10 +497,10 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
         string.Join("|", await CounterNotesAsync()).Should().Be("one|two");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Operation_ANumericIntegerKey_ComparesAsANumber()
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         var reply = await PostAsync(OperationCall("lessThanDecimal", "1.4"));
 
@@ -509,12 +509,12 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
     }
 
     /// <summary>The Harvest read: a person's latest date before a target, keyed by text uuid.</summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("previousDate")]
     [InlineData("previousDateTyped")]
     public async Task Operation_LessThan_FindsThePreviousDate_OfOnePerson(string call)
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         await ExecAsync(_connectionString,
             $"""
             INSERT INTO time_entries (person_id, note, date) VALUES
@@ -532,10 +532,10 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
         reply.RootElement.GetProperty("data").GetProperty("uuidKeyProbe").GetString().Should().Be("2026-11-03");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Operation_LessThan_FindsNothing_WhenNoEarlierRowExists()
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         await ExecAsync(_connectionString,
             $"INSERT INTO time_entries (person_id, note, date) VALUES ('{PersonOne}', 'the target itself', '2026-11-09')");
 
@@ -545,10 +545,10 @@ public sealed class PostgresUuidKeyTests : IAsyncLifetime
         reply.RootElement.GetProperty("data").GetProperty("uuidKeyProbe").GetString().Should().Be("none");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Operation_LessThan_NamesAMalformedDate()
     {
-        Skip.If(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipWhen(Master is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
 
         AssertInvalidValue(await PostAsync(PreviousDateCall("previousDate", PersonOne, "not-a-date")));
     }

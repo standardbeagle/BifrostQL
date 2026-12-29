@@ -42,7 +42,7 @@ namespace BifrostQL.Server.Test.S3
         private string _tempDir = null!;
         private S3ListingRealDbHarness _harness = null!;
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
         {
             _tempDir = Path.Combine(Path.GetTempPath(), "s3put_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_tempDir);
@@ -52,7 +52,7 @@ namespace BifrostQL.Server.Test.S3
                 nameof(S3PutDeleteMiddlewareTests), MetadataRules, SeedSql());
         }
 
-        public async Task DisposeAsync()
+        public async ValueTask DisposeAsync()
         {
             await _harness.DisposeAsync();
             if (Directory.Exists(_tempDir))

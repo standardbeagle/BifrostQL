@@ -27,7 +27,7 @@ public sealed class CryptoCiphertextBinaryRoundtripTests
         yield return new object[] { "MySQL", "VARBINARY(1024)", (Func<IIntegrationTestDatabase>)(() => new MySqlTestDatabase()) };
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Dialects))]
     public async Task Ciphertext_RoundTripsThroughBinaryColumn_AndStillDecrypts(
         string provider, string binaryColumnType, Func<IIntegrationTestDatabase> makeDb)
@@ -39,7 +39,7 @@ public sealed class CryptoCiphertextBinaryRoundtripTests
         }
         catch (InvalidOperationException ex) when (ex.Message.Contains("environment variable not set"))
         {
-            throw new SkipException($"{provider} is not available: {ex.Message}");
+            throw Xunit.Sdk.SkipException.ForSkip($"{provider} is not available: {ex.Message}");
         }
 
         try

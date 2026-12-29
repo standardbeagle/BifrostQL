@@ -39,7 +39,7 @@ public sealed class ServerOperationTests : IAsyncLifetime
         "main.claim_lines.created_by { populate: created-by }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -63,7 +63,7 @@ public sealed class ServerOperationTests : IAsyncLifetime
         _model = await LoadModelAsync(Rules);
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     [Fact]
     public async Task Operations_AppearInIntrospection_WithTheirDeclaredTypes_AndUnlistedOnesDoNot()

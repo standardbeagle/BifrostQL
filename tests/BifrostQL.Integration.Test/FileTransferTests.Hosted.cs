@@ -21,7 +21,7 @@ public sealed partial class FileTransferTests
     // More than the sockets between the two sides hold.
     private const int Large = 24 * 1024 * 1024;
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Local)]
     [InlineData(S3)]
     public async Task ADownload_AnswersRangesAndHead_AlikeForEveryStore(string store)
@@ -74,7 +74,7 @@ public sealed partial class FileTransferTests
         proxy?.Heads.Should().NotContain(h => h.StartsWith("GET ", StringComparison.Ordinal));
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Local, true)]
     [InlineData(S3, true)]
     [InlineData(Local, false)]
@@ -120,7 +120,7 @@ public sealed partial class FileTransferTests
         host.Logs.Lines.Should().NotContain(l => l.StartsWith("Error", StringComparison.Ordinal), "a client that left is no fault");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task AStoreThatFailsMidUpload_KeepsNothing_AndTheUploadCanBeSentAgain(bool hangs)
@@ -155,7 +155,7 @@ public sealed partial class FileTransferTests
         Ok(await host.PostAsync(InsertQuery, Ann, Row(target.Token)));
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("HEAD", 0, false)]
     [InlineData("HEAD", 0, true)]
     [InlineData("GET", 0, false)]
@@ -180,7 +180,7 @@ public sealed partial class FileTransferTests
         await proxy.Broken.WaitAsync(TimeSpan.FromSeconds(30));
         if (hangs)
             host.Clock.Advance(TransferLimits.Default.Deadline);
-        var failure = await getting.WaitAsync(TimeSpan.FromSeconds(60));
+        var failure = await getting.AsTask().WaitAsync(TimeSpan.FromSeconds(60));
         if (afterReceived > 0)
             failure.Should().BeOfType<HttpRequestException>("part of the file was sent: only a cut connection can say it is not all");
         else
@@ -191,7 +191,7 @@ public sealed partial class FileTransferTests
         (await (await host.GetAsync(address)).Content.ReadAsByteArrayAsync()).Length.Should().Be(Large);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task NothingAClientIsTold_NamesTheStore()
     {
         await using var proxy = new StoreProxy(MinioBucket.Endpoint());
@@ -247,7 +247,7 @@ public sealed partial class FileTransferTests
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AColumnWithoutTheSetting_KeepsTheStoresOwnAddress_WhenNoDispositionIsAsked()
     {
         await using var host = await Host.StartAsync(S3);

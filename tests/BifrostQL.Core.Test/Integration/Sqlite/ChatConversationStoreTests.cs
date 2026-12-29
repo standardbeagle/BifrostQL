@@ -46,7 +46,7 @@ public sealed class ChatConversationStoreTests : IAsyncLifetime
         ":root { history-table: main.__history }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -109,7 +109,7 @@ public sealed class ChatConversationStoreTests : IAsyncLifetime
         _store = BuildStore(_provider);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _provider.DisposeAsync();
         await _keepAlive.DisposeAsync();

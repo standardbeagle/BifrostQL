@@ -16,47 +16,47 @@ public sealed class PostgresListDatabasesTests
 {
     private static string? ConnString => TestDatabases.MasterConnectionString(TestEngine.Postgres);
 
-    [SkippableFact]
+    [Fact]
     public async Task ListDatabasesAsync_ReturnsNonEmptyList()
     {
-        Skip.If(string.IsNullOrEmpty(ConnString), "BIFROST_TEST_POSTGRES not set");
+        Assert.SkipWhen(string.IsNullOrEmpty(ConnString), "BIFROST_TEST_POSTGRES not set");
         var factory = new PostgresDbConnFactory(ConnString!);
         var databases = await factory.ListDatabasesAsync();
         databases.Should().NotBeEmpty("a PostgreSQL server always has at least the 'postgres' database");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ListDatabasesAsync_ContainsPostgresSystemDb()
     {
-        Skip.If(string.IsNullOrEmpty(ConnString), "BIFROST_TEST_POSTGRES not set");
+        Assert.SkipWhen(string.IsNullOrEmpty(ConnString), "BIFROST_TEST_POSTGRES not set");
         var factory = new PostgresDbConnFactory(ConnString!);
         var databases = await factory.ListDatabasesAsync();
         databases.Should().Contain("postgres");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ListDatabasesAsync_ExcludesTemplates()
     {
-        Skip.If(string.IsNullOrEmpty(ConnString), "BIFROST_TEST_POSTGRES not set");
+        Assert.SkipWhen(string.IsNullOrEmpty(ConnString), "BIFROST_TEST_POSTGRES not set");
         var factory = new PostgresDbConnFactory(ConnString!);
         var databases = await factory.ListDatabasesAsync();
         databases.Should().NotContain("template0");
         databases.Should().NotContain("template1");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ListDatabasesAsync_ResultIsSorted()
     {
-        Skip.If(string.IsNullOrEmpty(ConnString), "BIFROST_TEST_POSTGRES not set");
+        Assert.SkipWhen(string.IsNullOrEmpty(ConnString), "BIFROST_TEST_POSTGRES not set");
         var factory = new PostgresDbConnFactory(ConnString!);
         var databases = await factory.ListDatabasesAsync();
         databases.Should().BeInAscendingOrder();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ListDatabasesAsync_CreatedDbAppearsInList()
     {
-        Skip.If(string.IsNullOrEmpty(ConnString), "BIFROST_TEST_POSTGRES not set");
+        Assert.SkipWhen(string.IsNullOrEmpty(ConnString), "BIFROST_TEST_POSTGRES not set");
         var factory = new PostgresDbConnFactory(ConnString!);
         await using var db = await TestDatabases.CreateAsync(TestEngine.Postgres, "enum_test");
 
@@ -69,37 +69,37 @@ public sealed class MySqlListDatabasesTests
 {
     private static string? ConnString => TestDatabases.MasterConnectionString(TestEngine.MySql);
 
-    [SkippableFact]
+    [Fact]
     public async Task ListDatabasesAsync_ReturnsNonEmptyList()
     {
-        Skip.If(string.IsNullOrEmpty(ConnString), "BIFROST_TEST_MYSQL not set");
+        Assert.SkipWhen(string.IsNullOrEmpty(ConnString), "BIFROST_TEST_MYSQL not set");
         var factory = new MySqlDbConnFactory(ConnString!);
         var databases = await factory.ListDatabasesAsync();
         databases.Should().NotBeEmpty("a MySQL server always has system schemas");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ListDatabasesAsync_ContainsInformationSchema()
     {
-        Skip.If(string.IsNullOrEmpty(ConnString), "BIFROST_TEST_MYSQL not set");
+        Assert.SkipWhen(string.IsNullOrEmpty(ConnString), "BIFROST_TEST_MYSQL not set");
         var factory = new MySqlDbConnFactory(ConnString!);
         var databases = await factory.ListDatabasesAsync();
         databases.Should().Contain("information_schema");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ListDatabasesAsync_ResultIsSorted()
     {
-        Skip.If(string.IsNullOrEmpty(ConnString), "BIFROST_TEST_MYSQL not set");
+        Assert.SkipWhen(string.IsNullOrEmpty(ConnString), "BIFROST_TEST_MYSQL not set");
         var factory = new MySqlDbConnFactory(ConnString!);
         var databases = await factory.ListDatabasesAsync();
         databases.Should().BeInAscendingOrder();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ListDatabasesAsync_CreatedDbAppearsInList()
     {
-        Skip.If(string.IsNullOrEmpty(ConnString), "BIFROST_TEST_MYSQL not set");
+        Assert.SkipWhen(string.IsNullOrEmpty(ConnString), "BIFROST_TEST_MYSQL not set");
         var factory = new MySqlDbConnFactory(ConnString!);
         await using var db = await TestDatabases.CreateAsync(TestEngine.MySql, "enum_test");
 

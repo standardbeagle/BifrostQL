@@ -55,7 +55,7 @@ public sealed class WorkflowExecutorTransactionTests : IAsyncLifetime
         "main.gated { approval: enabled; approver-role: approver }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _connectionString = $"Data Source=bifrost_workflow_tx_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
         _keepAlive = new SqliteConnection(_connectionString);
@@ -118,7 +118,7 @@ public sealed class WorkflowExecutorTransactionTests : IAsyncLifetime
         (_model, _schema) = _profileCache.GetFor(ProfileName);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _keepAlive.DisposeAsync();
     }

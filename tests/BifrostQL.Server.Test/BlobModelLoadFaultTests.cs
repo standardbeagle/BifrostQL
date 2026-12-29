@@ -26,9 +26,9 @@ public sealed class BlobModelLoadFaultTests : IAsyncLifetime
 {
     private IHost? _host;
 
-    public Task InitializeAsync() => Task.CompletedTask;
+    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null)
         {

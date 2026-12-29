@@ -43,7 +43,7 @@ namespace BifrostQL.Server.Test.Ldap
         /// its assigned port back through the addresses feature, so both are chosen before the
         /// host starts and a lost probe-then-bind race is retried on a fresh pair.
         /// </summary>
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
             => _host = await LoopbackPort.StartWithRetryAsync(async () =>
             {
                 (_port, _ldapsPort) = LoopbackPort.ProbePair();
@@ -93,7 +93,7 @@ namespace BifrostQL.Server.Test.Ldap
                 .Build();
         }
 
-        public async Task DisposeAsync()
+        public async ValueTask DisposeAsync()
         {
             await _host.StopAsync(TimeSpan.FromSeconds(5));
             _host.Dispose();

@@ -44,7 +44,7 @@ namespace BifrostQL.Server.Test.S3
         private const string KeyB = "AKIATENANTB";
         private const string SecretB = "secretB-wJalrXUtnFEMI/K7MDENG";
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
         {
             _tempDir = Path.Combine(Path.GetTempPath(), "s3get_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_tempDir);
@@ -57,7 +57,7 @@ namespace BifrostQL.Server.Test.S3
             _harness = await S3ListingRealDbHarness.StartAsync(nameof(S3GetObjectMiddlewareTests), MetadataRules, SeedSql());
         }
 
-        public async Task DisposeAsync()
+        public async ValueTask DisposeAsync()
         {
             await _harness.DisposeAsync();
             if (Directory.Exists(_tempDir))

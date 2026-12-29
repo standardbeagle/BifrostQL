@@ -35,7 +35,7 @@ public sealed class RecordingIntegrationTests
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(30);
 
     private static void SkipUnlessConfigured(BifrostDbProvider engine) =>
-        Skip.IfNot(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? null : DbaTestDb.NotConfiguredReason(engine));
+        Assert.SkipUnless(DbaTestDb.IsConfigured(engine), DbaTestDb.IsConfigured(engine) ? "" : DbaTestDb.NotConfiguredReason(engine));
 
     private static string TestHostTag() => Convert.ToHexStringLower(Guid.NewGuid().ToByteArray())[..8];
 
@@ -92,7 +92,7 @@ public sealed class RecordingIntegrationTests
         _ => $"/* {tag}-{n} */ SELECT COUNT(*), {n} FROM orders WHERE status = N'open'",
     };
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(BifrostDbProvider.SqlServer)]
     [InlineData(BifrostDbProvider.PostgreSql)]
     [InlineData(BifrostDbProvider.MySql)]
@@ -154,7 +154,7 @@ public sealed class RecordingIntegrationTests
     /// never pairs. Marker 2 runs right after a read, so the next read comes about one sample interval
     /// (2.5 s) later: well past the 1 s the check allows.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData(BifrostDbProvider.SqlServer)]
     [InlineData(BifrostDbProvider.PostgreSql)]
     [InlineData(BifrostDbProvider.MySql)]
@@ -191,7 +191,7 @@ public sealed class RecordingIntegrationTests
         Convert.ToInt32(await db.ScalarAsync(
             $"SELECT COUNT(*) FROM sys.server_event_sessions WHERE name LIKE N'bifrostui[_]rec[_]%[_]{recordingId[..8]}'"), CultureInfo.InvariantCulture);
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_a_lease_without_polls_stops_the_recording_and_drops_its_session()
     {
         SkipUnlessConfigured(BifrostDbProvider.SqlServer);
@@ -227,7 +227,7 @@ public sealed class RecordingIntegrationTests
     private static XeSessionOwner OtherProcess() =>
         new(Random.Shared.Next(1, int.MaxValue), (uint)Random.Shared.Next(), (uint)Random.Shared.Next());
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_the_capability_sweep_drops_sessions_whose_owner_is_gone_and_keeps_live_owners_ones()
     {
         SkipUnlessConfigured(BifrostDbProvider.SqlServer);
@@ -276,7 +276,7 @@ public sealed class RecordingIntegrationTests
     /// capability sweep keeps the other's live recording, and the survivor's sweep drops the
     /// recording of the one whose process ended without stopping it.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_two_processes_recording_on_one_host_keep_each_other_s_sessions_until_one_is_gone()
     {
         SkipUnlessConfigured(BifrostDbProvider.SqlServer);
@@ -323,7 +323,7 @@ public sealed class RecordingIntegrationTests
         return names;
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_statements_deltas_count_a_fast_marker_when_pg_stat_statements_is_loaded()
     {
         SkipUnlessConfigured(BifrostDbProvider.PostgreSql);
@@ -352,7 +352,7 @@ public sealed class RecordingIntegrationTests
         aggregates.Should().NotContain(a => a.Text.Contains("pg_stat_activity", StringComparison.Ordinal), "the recorder's own reads are left out");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task MySql_full_history_turned_on_for_a_recording_is_turned_off_again_when_it_ends(bool byDispose)
@@ -393,7 +393,7 @@ public sealed class RecordingIntegrationTests
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task MySql_the_sweep_reports_full_history_left_on_with_no_recording()
     {
         SkipUnlessConfigured(BifrostDbProvider.MySql);
@@ -420,7 +420,7 @@ public sealed class RecordingIntegrationTests
     /// the first records, and the first's stop must not turn it off under the second's recording.
     /// Once neither records, the sweep reports it left on.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task MySql_full_history_is_neither_reported_left_on_nor_turned_off_while_another_window_records()
     {
         SkipUnlessConfigured(BifrostDbProvider.MySql);
@@ -459,7 +459,7 @@ public sealed class RecordingIntegrationTests
         }
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(BifrostDbProvider.SqlServer)]
     [InlineData(BifrostDbProvider.PostgreSql)]
     [InlineData(BifrostDbProvider.MySql)]

@@ -18,7 +18,7 @@ public sealed class PostgresBulkBatchChunkedStagingTests : IAsyncLifetime
     private PostgresGraphQlHost? _host;
     private readonly CapturingLoggerProvider _logs = new();
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
@@ -33,15 +33,15 @@ public sealed class PostgresBulkBatchChunkedStagingTests : IAsyncLifetime
             services: s => s.AddSingleton<ILoggerProvider>(_logs));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_batch_the_stream_cannot_stage_loads_enum_and_date_columns_in_chunks()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         // Action 7's date is not yyyy-MM-dd, so binary COPY refuses the batch and the chunked
         // load runs; every side label and every date is valid for PostgreSQL.
         var actions = Enumerable.Range(1, 55)
@@ -58,10 +58,10 @@ public sealed class PostgresBulkBatchChunkedStagingTests : IAsyncLifetime
             "the chunked load binds the enum and date values to their column types");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_label_the_enum_lacks_still_falls_back_and_names_its_action()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var actions = Enumerable.Range(1, 55)
             .Select(i => $"{{ insert: {{ id: {i}, side: \"{(i == 31 ? "hold" : "buy")}\", trade_day: \"2026-03-05\", quantity: {i} }} }}");
 

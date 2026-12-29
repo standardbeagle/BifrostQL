@@ -41,7 +41,7 @@ public sealed class CryptoRotationSweepTests : IAsyncLifetime
         "main.secrets.ssn { encrypt: aes-256-gcm; key-ref: config:pii; mask: last4; unmask-role: compliance; blind-index: ssn_bidx }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -56,7 +56,7 @@ public sealed class CryptoRotationSweepTests : IAsyncLifetime
         _manager = new EnvelopeKeyManager(new ConfigRootKeyProvider(root), _keys);
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task Exec(string sql)
     {

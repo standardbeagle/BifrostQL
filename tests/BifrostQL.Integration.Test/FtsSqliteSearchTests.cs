@@ -39,7 +39,7 @@ public sealed class FtsSqliteSearchTests : IAsyncLifetime
         "main.Articles { search: Title,Body }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _connectionString = $"Data Source=bifrost_fts_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
         _keepAlive = new SqliteConnection(_connectionString);
@@ -82,7 +82,7 @@ public sealed class FtsSqliteSearchTests : IAsyncLifetime
         }
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private static async Task Exec(SqliteConnection conn, string sql)
     {

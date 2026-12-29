@@ -40,7 +40,7 @@ namespace BifrostQL.Mcp.Test
         private IQueryIntentExecutor _executor = null!;
         private IBifrostAuthContextFactory _factory = null!;
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
         {
             _keepAlive = new SqliteConnection(_connString);
             await _keepAlive.OpenAsync();
@@ -72,7 +72,7 @@ namespace BifrostQL.Mcp.Test
             _factory = _host.Services.GetRequiredService<IBifrostAuthContextFactory>();
         }
 
-        public async Task DisposeAsync()
+        public async ValueTask DisposeAsync()
         {
             await _host.StopAsync();
             _host.Dispose();

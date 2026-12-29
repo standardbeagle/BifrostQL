@@ -41,12 +41,12 @@ public sealed class StoredLinkScopeTests
     /// caller cannot reach (row scope, soft delete) lends it nothing: the write answers as it does
     /// for a key that does not exist, whether or not the completed reference would be allowed.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData(2)]
     [InlineData(3)]
     public async Task APartialForeignKey_IsCompletedOnlyFromARowTheCallerReaches(int id)
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await StartAsync();
         async Task<string> Run(string query) =>
             (await host.QueryAsync(query, new Caller("ann", "ann@example.com"))).Body.RootElement.GetRawText();
@@ -64,10 +64,10 @@ public sealed class StoredLinkScopeTests
     /// The row comes into the caller's reach after the check read nothing and before the update
     /// runs. The check never judged its reference, so the update must not store one.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task ARowThatComesIntoReachDuringTheWrite_KeepsItsReference()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await StartAsync();
         await using var other = new NpgsqlConnection(host.ConnectionString);
         await other.OpenAsync();

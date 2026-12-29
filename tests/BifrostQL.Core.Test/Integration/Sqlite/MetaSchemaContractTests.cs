@@ -36,7 +36,7 @@ public sealed class MetaSchemaContractTests : IAsyncLifetime
     private const string Polymorphic =
         "main.notes { polymorphic-type-column: owner_type; polymorphic-id-column: owner_id; polymorphic-map: post=posts }";
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(_connString);
         await _keepAlive.OpenAsync();
@@ -49,7 +49,7 @@ public sealed class MetaSchemaContractTests : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task<(IDbModel Model, ISchema Schema, SqliteDbConnFactory Factory)> LoadAsync(params string[] rules)
     {

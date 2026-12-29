@@ -48,7 +48,7 @@ namespace BifrostQL.Mcp.Test
         private McpClient _client = null!;
         private readonly CancellationTokenSource _serverStop = new();
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
         {
             _keepAlive = new SqliteConnection(_connString);
             await _keepAlive.OpenAsync();
@@ -163,7 +163,7 @@ namespace BifrostQL.Mcp.Test
                 serverOutput: serverToClient.Reader.AsStream()));
         }
 
-        public async Task DisposeAsync()
+        public async ValueTask DisposeAsync()
         {
             await _client.DisposeAsync();
             await _serverStop.CancelAsync();

@@ -41,7 +41,7 @@ public sealed class StateTransitionScopeTests : IAsyncLifetime
         "*.tickets { tenant-filter: tenant_id; state-column: status; initial-state: open; states: open,review,closed; transitions: open->review }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -63,7 +63,7 @@ public sealed class StateTransitionScopeTests : IAsyncLifetime
             """);
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task Exec(string sql)
     {

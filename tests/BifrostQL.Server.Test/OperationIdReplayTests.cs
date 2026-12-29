@@ -36,7 +36,7 @@ public sealed class OperationIdReplayTests : IAsyncLifetime
     private IHost _host = null!;
     private HttpClient _client = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _transformerCalls = 0;
         _hookCalls = 0;
@@ -110,7 +110,7 @@ public sealed class OperationIdReplayTests : IAsyncLifetime
         _client = _host.GetTestClient();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         _client.Dispose();
         _host.Dispose();

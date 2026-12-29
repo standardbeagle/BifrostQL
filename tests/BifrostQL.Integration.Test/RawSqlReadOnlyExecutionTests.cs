@@ -57,7 +57,7 @@ public abstract class RawSqlReadOnlyExecutionTestsBase<TDatabase> : IClassFixtur
         return names;
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Scope_WriteInsideIt_DoesNotSurvive()
     {
         Fixture.EnsureAvailable();
@@ -87,13 +87,13 @@ public abstract class RawSqlReadOnlyExecutionTestsBase<TDatabase> : IClassFixtur
     /// <summary>False for SQL Server: it has no read-only transaction, only the scope's rollback.</summary>
     protected virtual bool EngineRefusesWrites => true;
 
-    [SkippableFact]
+    [Fact]
     public async Task Scope_WriteInsideIt_IsRefusedByTheEngine()
     {
         // A rollback alone also keeps the rows, so this fact pins the read-only half:
         // the engine itself must refuse the statement.
         Fixture.EnsureAvailable();
-        Skip.IfNot(EngineRefusesWrites, "The engine has no read-only transaction.");
+        Assert.SkipUnless(EngineRefusesWrites, "The engine has no read-only transaction.");
         var table = await CreateVictimTableAsync();
         var dialect = Fixture.Database.ConnFactory.Dialect;
 
@@ -109,7 +109,7 @@ public abstract class RawSqlReadOnlyExecutionTestsBase<TDatabase> : IClassFixtur
         await act.Should().ThrowAsync<DbException>();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Scope_AfterDispose_ConnectionWritesAgain()
     {
         Fixture.EnsureAvailable();
@@ -132,7 +132,7 @@ public abstract class RawSqlReadOnlyExecutionTestsBase<TDatabase> : IClassFixtur
         (await NamesAsync(table)).Should().Equal("kept", "beta");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task RawQuery_SelectReturnsRows()
     {
         Fixture.EnsureAvailable();
@@ -143,14 +143,14 @@ public abstract class RawSqlReadOnlyExecutionTestsBase<TDatabase> : IClassFixtur
         rows.Select(r => r["name"]).Should().Equal("alpha", "beta");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task RawQuery_SelectCallingAWritingFunction_LeavesRows()
     {
         Fixture.EnsureAvailable();
         var table = await CreateVictimTableAsync();
         var function = $"wipe_{table}";
         var ddl = WritingFunctionSql(function, table);
-        Skip.If(ddl is null, "The engine has no functions that write.");
+        Assert.SkipWhen(ddl is null, "The engine has no functions that write.");
         await ExecAsync(ddl!);
 
         var act = async () => await RawQueryAsync($"SELECT {function}() AS wiped");
@@ -159,7 +159,7 @@ public abstract class RawSqlReadOnlyExecutionTestsBase<TDatabase> : IClassFixtur
         (await NamesAsync(table)).Should().Equal("alpha", "beta");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Executor_RowCapHit_CancelsAndReportsTruncation()
     {
         // The cap cancels the command so the reader's dispose does not drain the rest;
@@ -246,7 +246,7 @@ public sealed class PostgresRawSqlReadOnlyExecutionTests : RawSqlReadOnlyExecuti
     protected override string WritingFunctionSql(string name, string table) =>
         $"CREATE FUNCTION {name}() RETURNS int LANGUAGE plpgsql AS $$ BEGIN DELETE FROM {table}; RETURN 1; END $$";
 
-    [SkippableFact]
+    [Fact]
     public async Task RawQuery_FunctionAdvancingASequence_IsRefused()
     {
         // nextval is not transactional: a rollback alone leaves the sequence advanced.
@@ -281,7 +281,7 @@ public sealed class SqlServerRawSqlReadOnlyExecutionTests : RawSqlReadOnlyExecut
 
     protected override bool EngineRefusesWrites => false;
 
-    [SkippableFact]
+    [Fact]
     public async Task RawQuery_NextValueForASequence_IsRefused()
     {
         // A sequence advances outside the transaction: the scope's rollback leaves it advanced,

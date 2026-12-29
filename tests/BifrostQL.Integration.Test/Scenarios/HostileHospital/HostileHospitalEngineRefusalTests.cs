@@ -12,12 +12,12 @@ namespace BifrostQL.Integration.Test.Scenarios.HostileHospital;
 [Trait("Category", "Scenario")]
 public sealed class HostileHospitalEngineRefusalTests
 {
-    [SkippableTheory]
+    [Theory]
     [InlineData(HospitalEngine.Sqlite)]
     [InlineData(HospitalEngine.MySql)]
     public async Task UserContextFunction_IsRefusedAtModelLoad_OnEnginesWithoutTableFunctions(HospitalEngine engine)
     {
-        Skip.IfNot(HospitalHost.Available(engine), HospitalHost.SkipReason(engine));
+        Assert.SkipUnless(HospitalHost.Available(engine), HospitalHost.SkipReason(engine));
 
         var start = async () =>
         {
@@ -33,12 +33,12 @@ public sealed class HostileHospitalEngineRefusalTests
             .Contain(":root [user-context-function]: this database has no table-valued functions; user-context-function needs PostgreSQL or SQL Server");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(HospitalEngine.Sqlite)]
     [InlineData(HospitalEngine.MySql)]
     public async Task Control_TheSameMetadataWithoutTheFunction_Starts(HospitalEngine engine)
     {
-        Skip.IfNot(HospitalHost.Available(engine), HospitalHost.SkipReason(engine));
+        Assert.SkipUnless(HospitalHost.Available(engine), HospitalHost.SkipReason(engine));
         await using var host = await HospitalHost.StartAsync(engine, "ucf_control");
         host.Schema.Metadata()[0].Should().NotContain("user-context-function");
     }

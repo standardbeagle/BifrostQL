@@ -52,7 +52,7 @@ public sealed class WideDecimalReadTests
             "12345678901234567890123456789012345678901234567890123456789012345"),
     };
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task RawQuery_returns_a_wide_decimal_exactly(TestEngine engine)
     {
@@ -75,7 +75,7 @@ public sealed class WideDecimalReadTests
         Convert.ToDecimal(rows[1]["whole"]).Should().Be(7m);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task RawQuery_reads_postgres_numeric_nan_infinity_and_tiny_fractions()
     {
         // No decimal holds these either: Npgsql threw "Numeric NaN not supported by System.Decimal".
@@ -100,7 +100,7 @@ public sealed class WideDecimalReadTests
         row["narrow"].Should().Be(-12.5m);
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task Table_field_returns_a_wide_decimal_exactly(TestEngine engine)
     {
@@ -127,7 +127,7 @@ public sealed class WideDecimalReadTests
 
     private static async Task<TestDatabase> CreateAsync(TestEngine engine)
     {
-        Skip.IfNot(TestDatabases.IsConfigured(engine), TestDatabases.NotConfiguredReason(engine));
+        Assert.SkipUnless(TestDatabases.IsConfigured(engine), TestDatabases.NotConfiguredReason(engine));
         var db = await TestDatabases.CreateAsync(engine, "wide decimal");
         var fixture = For(engine);
         await db.ExecuteAsync(fixture.Ddl);

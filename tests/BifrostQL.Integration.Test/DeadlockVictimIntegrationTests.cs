@@ -57,12 +57,12 @@ public sealed class DeadlockVictimIntegrationTests
     /// Two batches lock two documents in opposite orders. Listing <c>40P01</c> in
     /// <c>db-error-passthrough</c> does not hand the victim the database's text.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Postgres_ADeadlockedBatch_IsRefusedWholeWithTheSentence(bool listed)
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await Host.StartPostgresAsync(PgDdl,
             listed ? new[] { ":root { db-error-passthrough: 40P01 }" } : Array.Empty<string>());
         await using var gate = await PgGate.HoldAsync(host.ConnectionString, line: 1);
@@ -108,12 +108,12 @@ public sealed class DeadlockVictimIntegrationTests
     /// not replayed one by one to find a refused one. The upsert keeps the second batch off the
     /// bulk path, on the shared multi-row INSERT.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("{ insert: { title: \"a\" } }, { insert: { title: \"b\" } }")]
     [InlineData("{ insert: { title: \"a\" } }, { insert: { title: \"b\" } }, { upsert: { id: 9, title: \"c\" } }")]
     public async Task Postgres_ADeadlockedInsertStatement_IsNotReplayedRowByRow(string actions)
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await Host.StartPostgresAsync(CountingDdl, new[] { ":root { db-error-passthrough: 40P01 }" });
 
         var (_, body) = await host.QueryAsync($"mutation {{ notes_batch(actions: [{actions}]) }}", Ann);
@@ -127,12 +127,12 @@ public sealed class DeadlockVictimIntegrationTests
     /// The claim of an operation id is retried once for a deadlock victim, and not at all for a
     /// serialization failure, which is not one.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("40P01", 2L, BifrostExecutionError.SaveConflictCode)]
     [InlineData("40001", 1L, BifrostExecutionError.DatabaseErrorCode)]
     public async Task Postgres_AnOperationIdClaim_IsRetriedForADeadlockOnly(string state, long attempts, string code)
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await Host.StartPostgresAsync(
             CountingDdl + $"INSERT INTO claim_failure VALUES ('{state}');",
             new[]
@@ -288,10 +288,10 @@ public sealed class DeadlockVictimIntegrationTests
         "INSERT INTO estimate_lines VALUES (1, 1, 1), (2, 1, 2), (3, 2, 3), (4, 2, 4), (5, 3, 5)",
     };
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_ADeadlockedBatch_IsRefusedWholeWithTheSentence()
     {
-        Skip.If(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        Assert.SkipWhen(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
         await using var host = await Host.StartSqlServerAsync(SqlServerBatches, Array.Empty<string>());
         await using var gate = await SqlGate.HoldAsync(host.ConnectionString, line: 1);
 

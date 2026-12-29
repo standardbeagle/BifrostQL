@@ -17,11 +17,11 @@ public sealed class PostgresTypeRoundtripTests : FullIntegrationTestBase, IAsync
 {
     private TestDatabase? _db;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!TestDatabases.IsConfigured(TestEngine.Postgres))
         {
-            Skip.If(true, "BIFROST_TEST_POSTGRES environment variable not set");
+            Assert.SkipWhen(true, "BIFROST_TEST_POSTGRES environment variable not set");
             return;
         }
 
@@ -30,7 +30,7 @@ public sealed class PostgresTypeRoundtripTests : FullIntegrationTestBase, IAsync
         await base.InitializeAsync(factory, CreateSchemaAsync, SeedDataAsync);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await base.CleanupAsync();
         if (_db is not null)
@@ -102,7 +102,7 @@ INSERT INTO type_roundtrip (
         await cmd.ExecuteNonQueryAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Query_PostgresProviderTypes_RoundtripThroughGraphQl()
     {
         var result = await ExecuteQueryAsync("""
@@ -152,7 +152,7 @@ query {
     /// the column's text, as it does for a uuid and an enum. Paired with a miss so the
     /// match is the pattern's, not a dropped predicate.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("timestamp_value", "06-07T14", "2026-06")]
     [InlineData("timestamptz_value", "06-07", "2026")]
     [InlineData("date_value", "06-07", "2026-06")]
@@ -182,7 +182,7 @@ query {
         return ((System.Collections.IList)paged["data"]!).Count;
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Read_WideDecimal_SerializesAsExactDecimalString()
     {
         var result = await ExecuteQueryAsync("query { type_roundtrip { data { wide_numeric } } }");
@@ -196,7 +196,7 @@ query {
     /// The write half: a decimal sent as text is stored exactly and read back as
     /// the same text. Through a double it would round on the way in.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task Write_WideDecimalAsText_RoundTripsExactly()
     {
         var write = await ExecuteQueryAsync(
@@ -214,7 +214,7 @@ query {
     /// a Decimal column's values as Decimal, so they stay exact on the wire instead
     /// of being squeezed through Float.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task Aggregate_WideDecimal_SerializesAsExactDecimalString()
     {
         var result = await ExecuteQueryAsync(
@@ -233,7 +233,7 @@ query {
     /// 12345678901234567890123 to 1.2345678901234568E+22 before any client saw it.
     /// Asserted on the serializer's output: the bytes a client actually receives.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task Read_JsonColumnNumbers_KeepExactTextOnTheWire()
     {
         var result = await ExecuteQueryAsync("query { type_roundtrip { data { wide_jsonb } } }");
@@ -249,7 +249,7 @@ query {
     /// The JSON write path: an object sent as a variable (deserialized by the same
     /// serializer the HTTP front door uses) is stored with its numbers' exact text.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task Write_JsonColumnNumbers_StoreExactText()
     {
         var variables = new GraphQL.SystemTextJson.GraphQLSerializer().Deserialize<Inputs>(

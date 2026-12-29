@@ -46,13 +46,13 @@ namespace BifrostQL.Integration.Test.Grpc
             "INSERT INTO profiles(id, name, ssn) VALUES (1,'alice','111-22-3333')",
         };
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
         {
             _fixture = await GrpcLoopbackFixture.StartAsync(nameof(GrpcLoopbackIntegrationTests), MetadataRules, SeedSql);
             _client = new GrpcWireClient(_fixture.Invoker, _fixture.Contract);
         }
 
-        public async Task DisposeAsync() => await _fixture.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _fixture.DisposeAsync();
 
         private static Metadata Tenant(string tenant) => GrpcLoopbackFixture.Identity("u", tenant, "member");
 

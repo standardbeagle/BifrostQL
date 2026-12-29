@@ -18,11 +18,11 @@ public class PostgresSchemaLoadingTests : IAsyncLifetime
     private TestDatabase? _db;
     private IDbModel? _loadedModel;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!TestDatabases.IsConfigured(TestEngine.Postgres))
         {
-            Skip.If(true, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+            Assert.SkipWhen(true, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
             return;
         }
 
@@ -41,7 +41,7 @@ public class PostgresSchemaLoadingTests : IAsyncLifetime
         _loadedModel = await loader.LoadAsync();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_db is not null) await _db.DisposeAsync();
     }
@@ -131,13 +131,13 @@ CREATE TABLE test_schema.custom_schema_table (
         await cmd.ExecuteNonQueryAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public void LoadedModel_ShouldNotBeNull()
     {
         _loadedModel.Should().NotBeNull();
     }
 
-    [SkippableFact]
+    [Fact]
     public void LoadedModel_ShouldContainAllTables()
     {
         var tableNames = _loadedModel!.Tables.Select(t => t.DbName.ToLowerInvariant()).ToList();
@@ -152,7 +152,7 @@ CREATE TABLE test_schema.custom_schema_table (
         tableNames.Should().Contain("custom_schema_table");
     }
 
-    [SkippableFact]
+    [Fact]
     public void DataTypesTable_ShouldHaveCorrectColumns()
     {
         var table = _loadedModel!.Tables.First(t => t.DbName.ToLowerInvariant() == "datatypes");
@@ -171,7 +171,7 @@ CREATE TABLE test_schema.custom_schema_table (
         decimalCol.EffectiveDataType.Should().Be("numeric");
     }
 
-    [SkippableFact]
+    [Fact]
     public void CompositePKTable_ShouldHaveCompositePrimaryKey()
     {
         var table = _loadedModel!.Tables.First(t => t.DbName.ToLowerInvariant() == "composite_pk");
@@ -182,7 +182,7 @@ CREATE TABLE test_schema.custom_schema_table (
         pkColumns.Select(c => c.ColumnName).Should().Contain("user_id");
     }
 
-    [SkippableFact]
+    [Fact]
     public void OrderItemsTable_ShouldHaveForeignKeyToOrders()
     {
         var orderItemsTable = _loadedModel!.Tables.First(t => t.DbName.ToLowerInvariant() == "order_items");
@@ -194,7 +194,7 @@ CREATE TABLE test_schema.custom_schema_table (
         orderItemsTable.SingleLinks.Should().ContainKey("orders");
     }
 
-    [SkippableFact]
+    [Fact]
     public void SelfReferencingTable_ShouldHaveSelfJoin()
     {
         var table = _loadedModel!.Tables.First(t => t.DbName.ToLowerInvariant() == "self_referencing");
@@ -205,7 +205,7 @@ CREATE TABLE test_schema.custom_schema_table (
         table.SingleLinks.Should().ContainKey(table.GraphQlName);
     }
 
-    [SkippableFact]
+    [Fact]
     public void IdentityColumns_ShouldBeMarkedCorrectly()
     {
         var dataTypesTable = _loadedModel!.Tables.First(t => t.DbName.ToLowerInvariant() == "datatypes");

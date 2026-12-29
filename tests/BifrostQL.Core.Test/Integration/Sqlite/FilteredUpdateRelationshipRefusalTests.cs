@@ -23,7 +23,7 @@ public sealed class FilteredUpdateRelationshipRefusalTests : IAsyncLifetime
     private const string ConnString = "Data Source=bifrost_filtered_update_relationship_test;Mode=Memory;Cache=Shared";
     private SqliteConnection _keepAlive = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -41,7 +41,7 @@ public sealed class FilteredUpdateRelationshipRefusalTests : IAsyncLifetime
         await Exec("INSERT INTO orders(id, customer_id, status) VALUES (0, 0, 'new'), (1, 1, 'new'), (2, 1, 'old')");
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task Exec(string sql)
     {

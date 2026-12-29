@@ -25,7 +25,7 @@ public sealed class FileFolderColumnRuleTests : IAsyncLifetime
     private readonly string _bucketDir = Path.Join(Path.GetTempPath(), $"bifrost-folder-rules-{Guid.NewGuid():N}");
     private SqliteConnection _keepAlive = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(_connectionString);
         await _keepAlive.OpenAsync();
@@ -39,7 +39,7 @@ public sealed class FileFolderColumnRuleTests : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _keepAlive.DisposeAsync();
         SqliteConnection.ClearAllPools();

@@ -46,9 +46,9 @@ namespace BifrostQL.Server.Test
 
         private ODataRealDbHarness _db = null!;
 
-        public async Task InitializeAsync() => _db = await ODataRealDbHarness.StartAsync("autofilter-insert-only", Rules, Seed);
+        public async ValueTask InitializeAsync() => _db = await ODataRealDbHarness.StartAsync("autofilter-insert-only", Rules, Seed);
 
-        public async Task DisposeAsync() => await _db.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _db.DisposeAsync();
 
         /// <summary>Person 1, whose parent-id claim holds <paramref name="projects"/>.</summary>
         private static Dictionary<string, object?> Creator(params long[] projects) => new()

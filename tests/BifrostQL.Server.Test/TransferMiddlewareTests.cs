@@ -33,7 +33,7 @@ namespace BifrostQL.Server.Test
         private readonly EphemeralDataProtectionProvider _keys = new();
         private S3ListingRealDbHarness _harness = null!;
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
             => _harness = await S3ListingRealDbHarness.StartAsync(nameof(TransferMiddlewareTests), new[]
             {
                 $":root {{ storage: `bucket:{_bucket};provider:local`; file-upload-store: main.uploads }}",
@@ -53,7 +53,7 @@ namespace BifrostQL.Server.Test
                 """,
             });
 
-        public async Task DisposeAsync()
+        public async ValueTask DisposeAsync()
         {
             await _harness.DisposeAsync();
             Directory.Delete(_bucket, recursive: true);

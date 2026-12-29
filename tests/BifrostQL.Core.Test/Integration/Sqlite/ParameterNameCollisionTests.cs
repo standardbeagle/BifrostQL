@@ -43,7 +43,7 @@ public sealed class ParameterNameCollisionTests : IAsyncLifetime
         "*.records { tenant-filter: tenant_id }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -98,7 +98,7 @@ public sealed class ParameterNameCollisionTests : IAsyncLifetime
         return (await cmd.ExecuteScalarAsync())?.ToString();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private static MutationIntentExecutor BuildExecutor()
     {

@@ -54,7 +54,7 @@ public abstract class DeadPooledConnectionWriteTestBase : IAsyncLifetime
     protected abstract string TimestampType { get; }
     protected virtual string ExtraDdl => "";
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!TestDatabases.IsConfigured(Engine)) return;
         _db = await TestDatabases.CreateAsync(Engine, "dead_pool");
@@ -115,7 +115,7 @@ public abstract class DeadPooledConnectionWriteTestBase : IAsyncLifetime
         _transformer.CallsPerRow.Clear();
     }
 
-    public virtual async Task DisposeAsync()
+    public virtual async ValueTask DisposeAsync()
     {
         if (_host is not null)
         {
@@ -142,11 +142,11 @@ public abstract class DeadPooledConnectionWriteTestBase : IAsyncLifetime
         { "addNote", "SELECT COUNT(*) FROM notes WHERE id = 9 AND title = 'from the operation'" },
     };
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Writes))]
     public async Task The_write_is_stored_once(string mutation, string storedSql)
     {
-        Skip.If(_db is null, TestDatabases.NotConfiguredReason(Engine));
+        Assert.SkipWhen(_db is null, TestDatabases.NotConfiguredReason(Engine));
         await FillPoolAndKillItAsync();
         var operationsBefore = AddNote.Runs;
 
@@ -311,10 +311,10 @@ public sealed class PostgresDeadPooledConnectionWriteTests : DeadPooledConnectio
         """;
 
     /// <summary>Control: the pool does hand out what the kill left in it, unchecked.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task The_pool_hands_out_a_dead_connection()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(Engine), TestDatabases.NotConfiguredReason(Engine));
+        Assert.SkipUnless(TestDatabases.IsConfigured(Engine), TestDatabases.NotConfiguredReason(Engine));
         await FillPoolAndKillItAsync();
 
         await using var conn = new NpgsqlConnection(ConnectionString);
@@ -329,12 +329,12 @@ public sealed class PostgresDeadPooledConnectionWriteTests : DeadPooledConnectio
     /// The session ends after the write's first statement, or while COMMIT runs: neither is
     /// repeated. The trigger ends only the first attempt's session, so a repeat would succeed.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("dies at once")]
     [InlineData("dies in commit")]
     public async Task A_session_ended_during_the_write_is_answered_as_an_error(string title)
     {
-        Skip.IfNot(TestDatabases.IsConfigured(Engine), TestDatabases.NotConfiguredReason(Engine));
+        Assert.SkipUnless(TestDatabases.IsConfigured(Engine), TestDatabases.NotConfiguredReason(Engine));
 
         var reply = await PostAsync($$"""mutation { notes(insert: { id: 9, title: "{{title}}" }) }""");
 
@@ -347,10 +347,10 @@ public sealed class PostgresDeadPooledConnectionWriteTests : DeadPooledConnectio
     /// The statement that proves the connection takes no snapshot, so a hook may still choose the
     /// transaction's isolation level, which PostgreSQL refuses once a query has run.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task A_hook_may_still_set_the_isolation_level()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(Engine), TestDatabases.NotConfiguredReason(Engine));
+        Assert.SkipUnless(TestDatabases.IsConfigured(Engine), TestDatabases.NotConfiguredReason(Engine));
         Hook.Statement = "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE";
         await FillPoolAndKillItAsync();
 
@@ -391,17 +391,17 @@ public sealed class SqlServerUnseenDeadConnectionWriteTests : SqlServerDeadPoole
         }
     }
 
-    public override async Task DisposeAsync()
+    public override async ValueTask DisposeAsync()
     {
         await base.DisposeAsync();
         _relay.Dispose();
     }
 
     /// <summary>Control: the pool does hand out what the kill left in it.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task The_pool_hands_out_a_dead_connection()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(Engine), TestDatabases.NotConfiguredReason(Engine));
+        Assert.SkipUnless(TestDatabases.IsConfigured(Engine), TestDatabases.NotConfiguredReason(Engine));
         await FillPoolAndKillItAsync();
 
         await using var conn = new SqlConnection(ConnectionString);

@@ -19,7 +19,7 @@ public sealed class SqlServerBinaryWriteTests : FullIntegrationTestBase, IAsyncL
 {
     private TestDatabase? _db;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!TestDatabases.IsConfigured(TestEngine.SqlServer))
             return;
@@ -30,17 +30,17 @@ public sealed class SqlServerBinaryWriteTests : FullIntegrationTestBase, IAsyncL
             """), conn => ExecAsync(conn, "INSERT INTO exhibits (id, name) VALUES (2, N'later');"));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await base.CleanupAsync();
         if (_db is not null)
             await _db.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Base64Input_StoresTheBytesItNames_OnInsertAndUpdate()
     {
-        Skip.If(_db is null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipWhen(_db is null, "BIFROST_TEST_SQLSERVER not set");
 
         // Every byte value, and a two-byte pair with a zero byte, as the reads would spell them.
         var everyByte = Enumerable.Range(0, 256).Select(i => (byte)i).ToArray();
@@ -65,10 +65,10 @@ public sealed class SqlServerBinaryWriteTests : FullIntegrationTestBase, IAsyncL
     /// no implicit nvarchar to binary conversion even for NULL: the write failed DATABASE_ERROR
     /// ("Implicit conversion from data type nvarchar to binary is not allowed").
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task NullInput_ClearsABinaryColumn_OnInsertAndUpdate()
     {
-        Skip.If(_db is null, "BIFROST_TEST_SQLSERVER not set");
+        Assert.SkipWhen(_db is null, "BIFROST_TEST_SQLSERVER not set");
 
         await MutateAsync("""mutation { exhibits(insert: { id: 3, pair: null, blob: null, name: "none" }) }""");
         await MutateAsync("""mutation { exhibits(update: { id: 2, pair: "3q0=", blob: "AQ==" }) }""");

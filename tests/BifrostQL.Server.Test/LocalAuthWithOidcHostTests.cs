@@ -34,7 +34,7 @@ namespace BifrostQL.Server.Test
         private static readonly PasswordHasher<string> CheapHasher = new(
             Microsoft.Extensions.Options.Options.Create(new PasswordHasherOptions { IterationCount = 1_000 }));
 
-        public Task InitializeAsync()
+        public ValueTask InitializeAsync()
         {
             DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
             using var conn = new SqliteConnection(ConnectionString);
@@ -47,10 +47,10 @@ namespace BifrostQL.Server.Test
             cmd.Parameters.AddWithValue("@alice", Alice);
             cmd.Parameters.AddWithValue("@hash", CheapHasher.HashPassword(Alice, Password));
             cmd.ExecuteNonQuery();
-            return Task.CompletedTask;
+            return ValueTask.CompletedTask;
         }
 
-        public async Task DisposeAsync()
+        public async ValueTask DisposeAsync()
         {
             if (_app is not null)
                 await _app.DisposeAsync();

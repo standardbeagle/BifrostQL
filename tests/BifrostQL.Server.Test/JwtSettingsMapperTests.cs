@@ -135,9 +135,9 @@ namespace BifrostQL.Server.Test
             act.Should().Throw<InvalidOperationException>().WithMessage("*JwtSettings:Mapper*JwtSettings:Authority*");
         }
 
-        public Task InitializeAsync() => Task.CompletedTask;
+        public ValueTask InitializeAsync() => ValueTask.CompletedTask;
 
-        public async Task DisposeAsync()
+        public async ValueTask DisposeAsync()
         {
             foreach (var app in _apps)
                 await app.DisposeAsync();

@@ -36,10 +36,10 @@ namespace BifrostQL.Server.Test.Resp
 
         private RespRealDbHarness _harness = null!;
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
             => _harness = await RespRealDbHarness.StartAsync(nameof(RespStraddledReloadTests), Array.Empty<string>(), SeedSql);
 
-        public async Task DisposeAsync() => await _harness.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _harness.DisposeAsync();
 
         private static ClaimsPrincipal Caller() =>
             new(new ClaimsIdentity(new[] { new Claim(ClaimTypes.NameIdentifier, "u1") }, authenticationType: "resp"));

@@ -43,7 +43,7 @@ public abstract class DuplicateSortTestBase<TDatabase> : IClassFixture<DatabaseF
         return result.data.Select(r => r[result.index["Name"]]?.ToString()).ToList();
     }
 
-    [SkippableFact]
+    [Fact]
     public void RootRows_RepeatedColumn_OrdersByTheFirstToken()
     {
         Fixture.EnsureAvailable();
@@ -53,7 +53,7 @@ public abstract class DuplicateSortTestBase<TDatabase> : IClassFixture<DatabaseF
         RootNames("Name_desc", "Name_asc").Should().Equal(control);
     }
 
-    [SkippableFact]
+    [Fact]
     public void RootRows_RepeatedKeyColumn_OrdersByTheFirstToken()
     {
         Fixture.EnsureAvailable();
@@ -82,7 +82,7 @@ public abstract class DuplicateSortTestBase<TDatabase> : IClassFixture<DatabaseF
             .ToList();
     }
 
-    [SkippableFact]
+    [Fact]
     public void PagedCollection_RepeatedColumn_OrdersByTheFirstToken()
     {
         Fixture.EnsureAvailable();

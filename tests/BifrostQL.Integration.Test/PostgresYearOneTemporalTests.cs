@@ -27,13 +27,13 @@ public sealed class PostgresYearOneTemporalTests : IAsyncLifetime
 
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync("year_one_temporal", Ddl, Array.Empty<string>());
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
@@ -47,10 +47,10 @@ public sealed class PostgresYearOneTemporalTests : IAsyncLifetime
             PrimaryKey = [key],
         });
 
-    [SkippableFact]
+    [Fact]
     public async Task A_year_one_date_key_addresses_its_row()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var result = await UpdateAsync("days", DateOnly.MinValue, new() { ["label"] = "first!" });
 
         result.AffectedRows.Should().Be(1);
@@ -58,20 +58,20 @@ public sealed class PostgresYearOneTemporalTests : IAsyncLifetime
             .Should().Equal("0001-01-01=first!", "9999-12-31=last");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_year_9999_date_key_addresses_its_row()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var result = await UpdateAsync("days", DateOnly.MaxValue, new() { ["label"] = "last!" });
 
         result.AffectedRows.Should().Be(1);
         (await _host!.CountAsync("SELECT count(*) FROM days WHERE k = '9999-12-31' AND label = 'last!'")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_year_one_timestamp_key_addresses_its_row_and_a_year_one_instant_is_stored_as_year_one()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var result = await UpdateAsync("moments", DateTime.MinValue, new() { ["at"] = DateTimeOffset.MinValue });
 
         result.AffectedRows.Should().Be(1);

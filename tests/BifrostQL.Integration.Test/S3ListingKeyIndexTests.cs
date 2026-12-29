@@ -39,10 +39,10 @@ public abstract class S3ListingKeyIndexTestBase
     /// </summary>
     protected abstract System.Text.RegularExpressions.Regex IndexRangeRead { get; }
 
-    [SkippableFact]
+    [Fact]
     public async Task The_guide_index_serves_the_listing_seek()
     {
-        Skip.IfNot(Available, "test database connection string not set");
+        Assert.SkipUnless(Available, "test database connection string not set");
         await using var db = CreateDatabase();
         await db.InitializeAsync();
         await using var conn = db.ConnFactory.GetConnection();

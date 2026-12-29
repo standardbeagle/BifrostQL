@@ -52,10 +52,10 @@ public sealed class PgwireNpgsqlSessionSurvivalTests
         rows.Select(r => r["name"]).Should().Equal("ash", "brim");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_prepared_statement_over_the_count_cap_leaves_the_session_usable()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         await using var host = await Host.StartAsync("pgwire npgsql statement cap", o => o.MaxPreparedStatements = 2);
         await using var client = await host.ConnectAsync();
 
@@ -75,10 +75,10 @@ public sealed class PgwireNpgsqlSessionSurvivalTests
         thrown.SqlState.Should().Be("54000");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_prepared_statement_over_the_byte_cap_leaves_the_session_usable()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         await using var host = await Host.StartAsync("pgwire npgsql statement bytes", o => o.MaxSessionStatementBytes = 64 * 1024);
         await using var client = await host.ConnectAsync();
 
@@ -96,10 +96,10 @@ public sealed class PgwireNpgsqlSessionSurvivalTests
         thrown.SqlState.Should().Be("54000");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_statement_over_the_portal_byte_cap_leaves_the_session_usable()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         await using var host = await Host.StartAsync("pgwire npgsql portal bytes", o => o.MaxSessionPortalBytes = 64 * 1024);
         await using var client = await host.ConnectAsync();
 
@@ -115,10 +115,10 @@ public sealed class PgwireNpgsqlSessionSurvivalTests
         thrown.SqlState.Should().Be("54000");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_statement_the_database_times_out_leaves_the_session_usable()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         // The server's own database sessions run with statement_timeout at 3 s; the schema load
         // and the reads below finish well inside it.
         await using var host = await Host.StartAsync("pgwire npgsql statement timeout", configure: null, statementTimeoutMs: 3000);
@@ -145,10 +145,10 @@ public sealed class PgwireNpgsqlSessionSurvivalTests
         thrown.SqlState.Should().Be("57014", "the database cancelled the statement at its time limit: query_canceled");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_value_the_database_cannot_read_as_its_column_type_leaves_the_session_usable()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         await using var host = await Host.StartAsync("pgwire npgsql invalid value");
         await using var client = await host.ConnectAsync();
 

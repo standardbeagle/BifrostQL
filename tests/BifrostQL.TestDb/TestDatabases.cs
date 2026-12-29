@@ -65,7 +65,7 @@ public static class TestDatabases
     {
         var tracker = TestOutcomeTracker.Active ?? throw new InvalidOperationException(
             "TestDatabases needs the outcome-tracking test framework. Add to the test assembly: " +
-            "[assembly: Xunit.TestFramework(OutcomeTrackingTestFramework.TypeName, OutcomeTrackingTestFramework.AssemblyName)]");
+            "[assembly: Xunit.TestFramework(typeof(OutcomeTrackingTestFramework))]");
         return await CreateAsync(tracker, engine, purpose, options);
     }
 

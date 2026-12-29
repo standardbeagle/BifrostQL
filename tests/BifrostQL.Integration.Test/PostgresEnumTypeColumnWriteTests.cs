@@ -31,7 +31,7 @@ public sealed class PostgresEnumTypeColumnWriteTests : IAsyncLifetime
     private PostgresGraphQlHost? _host;
     private readonly CapturingLoggerProvider _logs = new();
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync("enum_type_writes", Ddl,
@@ -39,31 +39,31 @@ public sealed class PostgresEnumTypeColumnWriteTests : IAsyncLifetime
             services: s => s.AddSingleton<ILoggerProvider>(_logs));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Insert_writes_the_label()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         PostgresGraphQlHost.AssertNoErrors(await _host!.PostAsync("""mutation { orders(insert: { id: 3, side: "sell" }) }"""));
         (await SidesAsync()).Should().Equal("1:buy", "2:buy", "3:sell");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Update_writes_the_label()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         PostgresGraphQlHost.AssertNoErrors(await _host!.PostAsync("""mutation { orders(update: { id: 1, side: "sell" }) }"""));
         (await SidesAsync()).Should().Equal("1:sell", "2:buy");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_batch_of_two_inserts_and_an_update_writes_the_labels()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var reply = await _host!.PostAsync(
             """mutation { orders_batch(actions: [{ insert: { id: 3, side: "sell" } }, { insert: { id: 4, side: "buy" } }, { update: { id: 2, side: "sell" } }]) }""");
         PostgresGraphQlHost.AssertNoErrors(reply);
@@ -71,10 +71,10 @@ public sealed class PostgresEnumTypeColumnWriteTests : IAsyncLifetime
         (await SidesAsync()).Should().Equal("1:buy", "2:sell", "3:sell", "4:buy");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_bulk_sized_batch_stages_the_labels_without_falling_back()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var actions = Enumerable.Range(10, 55).Select(i => $"{{ insert: {{ id: {i}, side: \"{(i % 2 == 0 ? "buy" : "sell")}\" }} }}");
 
         var reply = await _host!.PostAsync($"mutation {{ orders_batch(actions: [{string.Join(", ", actions)}]) }}");
@@ -86,10 +86,10 @@ public sealed class PostgresEnumTypeColumnWriteTests : IAsyncLifetime
         bulk.Should().NotContain(m => m.Contains("skipped for orders", StringComparison.Ordinal), "control: the planner offered the fast path");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Filters_compare_the_label()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         await _host!.CountAsync("UPDATE orders SET side = 'sell' WHERE id = 2 RETURNING 1");
 
         var eq = await _host.PostAsync("""{ orders(filter: { side: { _eq: "sell" } }) { data { id side } } }""");
@@ -100,10 +100,10 @@ public sealed class PostgresEnumTypeColumnWriteTests : IAsyncLifetime
         Ids(neq).Should().Equal(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_label_the_type_lacks_is_an_invalid_value()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var error = PostgresGraphQlHost.FirstError(await _host!.PostAsync("""mutation { orders(insert: { id: 5, side: "hold" }) }"""));
         error.GetProperty("extensions").GetProperty("code").GetString().Should().Be("INVALID_VALUE");
         (await _host.CountAsync("SELECT count(*) FROM orders WHERE id = 5")).Should().Be(0);

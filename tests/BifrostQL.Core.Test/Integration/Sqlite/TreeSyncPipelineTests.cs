@@ -31,7 +31,7 @@ public sealed class TreeSyncPipelineTests : IAsyncLifetime
     private const string ConnString = "Data Source=bifrost_treesync_pipeline_test;Mode=Memory;Cache=Shared";
     private SqliteConnection _keepAlive = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -100,7 +100,7 @@ public sealed class TreeSyncPipelineTests : IAsyncLifetime
         return await cmd.ExecuteScalarAsync();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task<IDbModel> LoadModelAsync(params string[] rules)
     {

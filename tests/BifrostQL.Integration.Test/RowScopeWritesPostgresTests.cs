@@ -78,10 +78,10 @@ public sealed class RowScopeWritesPostgresTests
     private const string SaveProjectWithFees =
         "mutation { projects(save: { name: \"new\", project_fees: [{ created_by: 1, name: \"setup\" }, { created_by: CREATOR, name: \"travel\" }] }) }";
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_ASaveCreatesAParentAndTwoChildren_UnderTheInsertOnlyAlternative()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await StartAsync();
 
         await host.OkAsync(SaveProjectWithFees.Replace("CREATOR", "1"), Ann);
@@ -90,10 +90,10 @@ public sealed class RowScopeWritesPostgresTests
             .Should().Be("setup,travel");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_AChildNamingAnotherCreator_RollsTheWholeSaveBack()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await StartAsync();
 
         var (_, body) = await host.QueryAsync(SaveProjectWithFees.Replace("CREATOR", "2"), Ann);
@@ -107,10 +107,10 @@ public sealed class RowScopeWritesPostgresTests
     /// The new project gets no manager row, so the write scope refuses its first fee and the
     /// project rolls back with it, under the table's sentence.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_ASaveWhoseNewParentTheCallerMayNotWriteUnder_RollsBackWhole()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await StartAsync();
         await host.ScalarAsync("DELETE FROM auto_manage");
 
@@ -125,14 +125,14 @@ public sealed class RowScopeWritesPostgresTests
     /// alone, in a batch beside an admitted row, or nested in a save. A project that does not exist
     /// answers exactly the same, so the answer does not say which ids are taken.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("project_fees(insert: { project_id: 901, created_by: 1, name: \"x\" })")]
     [InlineData("project_fees(insert: { project_id: 987654, created_by: 1, name: \"x\" })")]
     [InlineData("project_fees_batch(actions: [{ insert: { project_id: 900, created_by: 1, name: \"ok\" } }, { insert: { project_id: 901, created_by: 1, name: \"x\" } }])")]
     [InlineData("projects(save: { id: 901, name: \"taken\", project_fees: [{ created_by: 1, name: \"x\" }] })")]
     public async Task Postgres_AnInsertNamingAParentTheCallerMayNotWriteUnder_IsRefusedAndRolledBack(string write)
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await StartAsync();
 
         await host.DeniedAsync($"mutation {{ {write} }}", Ann, FeeSentence);
@@ -142,10 +142,10 @@ public sealed class RowScopeWritesPostgresTests
     }
 
     /// <summary>Control: an existing project the caller does manage.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_AnInsertUnderAManagedParent_Passes()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await StartAsync();
 
         await host.OkAsync("mutation { project_fees(insert: { project_id: 900, created_by: 1, name: \"ok\" }) }", Ann);
@@ -157,10 +157,10 @@ public sealed class RowScopeWritesPostgresTests
     /// The manager row is part of the save itself instead of a trigger's: the write scope reads it
     /// in the same transaction.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_ASaveThatAlsoWritesTheManagerRow_IsAdmitted()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await StartAsync();
         await host.ScalarAsync("DELETE FROM auto_manage");
 
@@ -172,10 +172,10 @@ public sealed class RowScopeWritesPostgresTests
             .Should().Be(1L);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_WithTheClaimStillEmpty_TheCreatorCannotRead_Update_OrDelete_AndWithTheParentInIt_Can()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await StartAsync();
         await host.OkAsync(SaveProjectWithFees.Replace("CREATOR", "1"), Ann);
         var feeIds = await FeeIdsAsync(host);
@@ -193,10 +193,10 @@ public sealed class RowScopeWritesPostgresTests
         (await host.ScalarAsync("SELECT string_agg(name, ',' ORDER BY id) FROM project_fees")).Should().Be("changed");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_BothRowScopeRefusals_AnswerTheTablesSentence_AndWriteNothing()
     {
-        Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
         await using var host = await StartAsync();
 
         // policy-write-scope: bob's time on project 20, which ann does not manage.

@@ -11,7 +11,6 @@ using GraphQL;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace BifrostQL.Core.Test.Perf;
 
@@ -34,7 +33,7 @@ public sealed class MetadataParseCostPerfTests : IAsyncLifetime
 
     public MetadataParseCostPerfTests(ITestOutputHelper output) => _output = output;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(_connString);
         await _keepAlive.OpenAsync();
@@ -55,7 +54,7 @@ public sealed class MetadataParseCostPerfTests : IAsyncLifetime
         _table.Metadata[MetadataKeys.Computed.Expression] = "label:String:c0 || '-' || c1";
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     [PerfFact]
     public async Task MeasureParseCostAgainstARequest()

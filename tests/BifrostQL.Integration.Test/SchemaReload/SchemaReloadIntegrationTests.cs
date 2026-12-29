@@ -31,12 +31,12 @@ public sealed class SchemaReloadIntegrationTests
 {
     private const string Channel = "bifrost_schema";
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(TestEngine.Postgres)]
     [InlineData(TestEngine.SqlServer)]
     public async Task A_migration_reaches_graphql_after_a_reload(TestEngine engine)
     {
-        Skip.IfNot(TestDatabases.IsConfigured(engine), TestDatabases.NotConfiguredReason(engine));
+        Assert.SkipUnless(TestDatabases.IsConfigured(engine), TestDatabases.NotConfiguredReason(engine));
         await using var host = await ReloadHost.StartAsync(engine, "schema reload migration",
             new[] { ":root { policy-admin-role: admin }" });
 
@@ -67,10 +67,10 @@ public sealed class SchemaReloadIntegrationTests
         gone.RootElement.TryGetProperty("errors", out _).Should().BeTrue();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Notify_reloads_and_a_killed_listener_reconnects_and_catches_up()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         await using var host = await ReloadHost.StartAsync(TestEngine.Postgres, "schema reload notify",
             new[] { $":root {{ schema-reload-channel: {Channel} }}" },
             services => services.AddSingleton(new BifrostSchemaReloadOptions

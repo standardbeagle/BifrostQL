@@ -22,7 +22,7 @@ public sealed class OperationWriteOriginTests : IAsyncLifetime
     private readonly ConcurrentQueue<string> _seen = new();
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
@@ -32,15 +32,15 @@ public sealed class OperationWriteOriginTests : IAsyncLifetime
                 .AddMutationTransformers(new IMutationTransformer[] { new OriginRecorder(_seen) }));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Transformer_SeesTheOperation_OnItsWrite_AndNull_OnASiblingGeneratedWrite()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync(
             """mutation { addNote(title: "from-op") notes(insert: { title: "from-client" }) }""", "u-1", "writer");

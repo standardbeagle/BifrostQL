@@ -22,7 +22,7 @@ public sealed class FileUploadStoreValidationTests : IAsyncLifetime
 
     private SqliteConnection _keepAlive = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -34,7 +34,7 @@ public sealed class FileUploadStoreValidationTests : IAsyncLifetime
         await Exec($"CREATE TABLE wide_store (token_hash TEXT NOT NULL, {Columns}, used_at TEXT NULL, PRIMARY KEY (token_hash, tenant))");
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     [Fact]
     public async Task AHiddenStoreWithEveryColumn_Loads()

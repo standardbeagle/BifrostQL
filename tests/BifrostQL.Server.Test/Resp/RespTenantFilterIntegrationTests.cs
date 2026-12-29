@@ -43,10 +43,10 @@ namespace BifrostQL.Server.Test.Resp
             """,
         };
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
             => _harness = await RespRealDbHarness.StartAsync(nameof(RespTenantFilterIntegrationTests), MetadataRules, SeedSql);
 
-        public async Task DisposeAsync() => await _harness.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _harness.DisposeAsync();
 
         [Fact]
         public async Task Scan_TwoTenants_EnumerateDisjointKeySets()

@@ -27,7 +27,7 @@ public sealed class RowCapabilityExecutionTests : IAsyncLifetime
     private SqliteConnection _keepAlive = null!;
     private IDbModel _model = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(_connString);
         await _keepAlive.OpenAsync();
@@ -44,7 +44,7 @@ public sealed class RowCapabilityExecutionTests : IAsyncLifetime
         _model.GetTableFromDbName("members").Metadata[MetadataKeys.Policy.RowScope] = "user_id = {user_id}";
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     [Fact]
     public async Task Member_SeesOwnRowCapableAndColleagueRowNot_WithoutTheScopeColumnInTheOutput()

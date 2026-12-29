@@ -47,21 +47,21 @@ public sealed class PostgresBatchActionIndexTests : IAsyncLifetime
 
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync("batch_action_index", Ddl, Metadata);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SetBasedBatch_UniqueViolation_IsReplayedPerRow_AndNamesTheAction()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync(
             """
@@ -81,10 +81,10 @@ public sealed class PostgresBatchActionIndexTests : IAsyncLifetime
     /// statement cannot say which row the trigger refused, so the batch is replayed per row like
     /// a constraint refusal, and the answer names the action.
     /// </summary>
-    [SkippableFact]
+    [Fact]
     public async Task SetBasedBatch_ListedTriggerRefusal_IsReplayedPerRow_AndNamesTheAction()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync(
             """
@@ -99,10 +99,10 @@ public sealed class PostgresBatchActionIndexTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM memos WHERE body IN ('a', 'b', 'c')")).Should().Be(3);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SharedInsertStatement_TriggerRefusal_NamesTheRow()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         // notes keeps the per-row path (bulk-batch-threshold: 0), where three consecutive
         // inserts share one INSERT statement and the trigger refuses its second row.
@@ -118,10 +118,10 @@ public sealed class PostgresBatchActionIndexTests : IAsyncLifetime
         (await _host.CountAsync("SELECT count(*) FROM notes")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task TransformerRefusal_InsideARunOfInserts_NamesTheRow()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         // The run's rows are transformed one by one before the shared statement; the third is
         // refused by enum-values validation.
@@ -138,10 +138,10 @@ public sealed class PostgresBatchActionIndexTests : IAsyncLifetime
         error.GetProperty("extensions").GetProperty("actionIndex").GetInt32().Should().Be(2);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task TriggerRefusal_OnAnUpdate_NamesTheAction()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await _host!.PostAsync(
             """

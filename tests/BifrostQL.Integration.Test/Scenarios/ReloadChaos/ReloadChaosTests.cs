@@ -21,7 +21,7 @@ public sealed class ReloadChaosTests
 
     private static async Task<(ChaosDatabase Db, ChaosHost Host)> StartAsync(ChaosEngine engine, string purpose)
     {
-        Skip.IfNot(ChaosDatabase.IsAvailable(engine), ChaosDatabase.UnavailableReason(engine));
+        Assert.SkipUnless(ChaosDatabase.IsAvailable(engine), ChaosDatabase.UnavailableReason(engine));
         var db = await ChaosDatabase.CreateAsync(engine, "reload chaos " + purpose);
         try
         {
@@ -40,7 +40,7 @@ public sealed class ReloadChaosTests
         failures.Should().BeEmpty($"{persona.User} {when}");
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task A_tightening_reload_closes_every_open_session_on_every_front_door(ChaosEngine engine)
     {
@@ -88,7 +88,7 @@ public sealed class ReloadChaosTests
     /// behind it), every caller gets an answer, and <c>schemaHash</c>/<c>changed</c> move exactly
     /// when the model or its metadata did. While the reload is parked, players keep the old world.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task A_burst_of_twenty_triggers_runs_at_most_two_reloads_and_the_hash_moves_only_on_change(ChaosEngine engine)
     {
@@ -146,7 +146,7 @@ public sealed class ReloadChaosTests
     /// keeps the old model, reports 503 with the hash still served, logs one server fault, and is
     /// not retried: exactly one load ran for it. The next reload succeeds normally.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task A_failed_reload_keeps_the_old_model_reports_it_and_is_not_retried(ChaosEngine engine)
     {
@@ -191,7 +191,7 @@ public sealed class ReloadChaosTests
     /// the reload's model is discarded and the trigger answers 409 superseded; the next request
     /// loads the schema afresh, under the policy as it is now.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task A_reset_that_overtakes_a_reload_supersedes_it_with_409(ChaosEngine engine)
     {
@@ -226,7 +226,7 @@ public sealed class ReloadChaosTests
     /// in underneath it finishes on the model it started with, whole: GraphQL (two root fields
     /// on one model), RESP and gRPC. The very next request is served by the tightened model.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task A_request_in_flight_across_a_tightening_reload_answers_wholly_on_one_model(ChaosEngine engine)
     {
@@ -307,7 +307,7 @@ public sealed class ReloadChaosTests
     /// RESP SCAN cursor, an MCP nextCursor) must not carry the old world's reach: every page after
     /// the reload is filtered by the tight model, or the token is refused.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task A_continuation_token_minted_before_a_tightening_reload_cannot_reach_another_world(ChaosEngine engine)
     {
@@ -377,7 +377,7 @@ public sealed class ReloadChaosTests
     /// between them, the reply must be wholly old or a refusal: never the first table's rows from
     /// the open world beside the second table's rows filtered by the tight one.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Engines))]
     public async Task An_mget_across_tables_that_straddles_a_reload_is_never_a_mixed_answer(ChaosEngine engine)
     {

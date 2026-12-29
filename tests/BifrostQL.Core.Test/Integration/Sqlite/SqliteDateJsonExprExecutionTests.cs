@@ -31,7 +31,7 @@ public sealed class SqliteDateJsonExprExecutionTests : IAsyncLifetime
         return model.GetTableFromDbName("Events");
     }
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _connection = new SqliteConnection("Data Source=:memory:");
         await _connection.OpenAsync();
@@ -55,7 +55,7 @@ public sealed class SqliteDateJsonExprExecutionTests : IAsyncLifetime
         }
     }
 
-    public async Task DisposeAsync() => await _connection.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _connection.DisposeAsync();
 
     /// <summary>Binds every parameter the lowering registered onto the command.</summary>
     private static void BindParameters(SqliteCommand cmd, SqlParameterCollection parameters)

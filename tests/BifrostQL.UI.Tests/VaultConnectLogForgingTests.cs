@@ -26,7 +26,7 @@ public sealed class VaultConnectLogForgingTests : IAsyncLifetime
     private WebApplication? _app;
     private HttpClient _client = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         Directory.CreateDirectory(_dir);
         _state.VaultPath = Path.Join(_dir, "vault.enc");
@@ -42,7 +42,7 @@ public sealed class VaultConnectLogForgingTests : IAsyncLifetime
         _client = new HttpClient { BaseAddress = new Uri(_app.Urls.Single()) };
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         _client.Dispose();
         if (_app is not null)

@@ -91,7 +91,7 @@ public sealed partial class FileTransferTests
 
     // ---- upload --------------------------------------------------------------------------------
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Local)]
     [InlineData(S3)]
     [InlineData(Presigned)]
@@ -127,7 +127,7 @@ public sealed partial class FileTransferTests
         host.Logs.Lines.Should().NotContain(l => l.Contains(target.Token));
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Local)]
     [InlineData(S3)]
     [InlineData(Presigned)]
@@ -146,7 +146,7 @@ public sealed partial class FileTransferTests
         (await host.Bucket.FilesAsync())[pointer.FileKey].Should().Equal(next);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ATokenReplace_OfARowTheCallerCannotReach_LeavesTheTokenUnused()
     {
         await using var host = await Host.StartAsync(Local);
@@ -159,7 +159,7 @@ public sealed partial class FileTransferTests
         Ok(await host.PostAsync(InsertQuery, Ann, Row(target.Token)));
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Local)]
     [InlineData(S3)]
     [InlineData(Presigned)]
@@ -183,7 +183,7 @@ public sealed partial class FileTransferTests
         (await host.SnapshotAsync()).Should().Be(before);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Local, "reused")]
     [InlineData(S3, "reused")]
     [InlineData(Presigned, "reused")]
@@ -234,7 +234,7 @@ public sealed partial class FileTransferTests
         (await host.SnapshotAsync()).Should().Be(before);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("sqlite", Local)]
     [InlineData("postgres", Local)]
     [InlineData("sqlserver", Local)]
@@ -255,7 +255,7 @@ public sealed partial class FileTransferTests
             [FileMetadata.FromJson(row["file"]!)!.FileKey], "each losing write removed the copy it made");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Local)]
     [InlineData(S3)]
     [InlineData(Presigned)]
@@ -272,7 +272,7 @@ public sealed partial class FileTransferTests
         Ok(await host.PostAsync(InsertQuery, Ann, Row(target.Token, "Free")));
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Local)]
     [InlineData(S3)]
     [InlineData(Presigned)]
@@ -286,7 +286,7 @@ public sealed partial class FileTransferTests
         (await host.CountAsync("docs")).Should().Be(0);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Local, 1)]
     [InlineData(S3, 1)]
     [InlineData(Presigned, 1)]
@@ -311,7 +311,7 @@ public sealed partial class FileTransferTests
         Error(await host.PostAsync(InsertQuery, Ann, Row(target.Token))).Code.Should().Be("FILE_UPLOAD_INCOMPLETE");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Local)]
     [InlineData(S3)]
     [InlineData(Presigned)]
@@ -327,7 +327,7 @@ public sealed partial class FileTransferTests
         (await host.SnapshotAsync()).Should().Be(before);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Local)]
     [InlineData(S3)]
     [InlineData(Presigned)]
@@ -341,7 +341,7 @@ public sealed partial class FileTransferTests
         (await host.Bucket.FilesAsync()).Should().BeEmpty();
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Local)]
     [InlineData(S3)]
     [InlineData(Presigned)]
@@ -359,7 +359,7 @@ public sealed partial class FileTransferTests
         (await host.Bucket.FilesAsync())[key].Should().Equal(Pdf);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Local)]
     [InlineData(S3)]
     [InlineData(Presigned)]
@@ -375,7 +375,7 @@ public sealed partial class FileTransferTests
         (await host.Bucket.FilesAsync()).Should().ContainSingle().Which.Value.Should().Equal(Pdf);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AnAddressSentToWithoutItsCondition_ReplacesNothing()
     {
         await using var host = await Host.StartAsync(Presigned);
@@ -390,7 +390,7 @@ public sealed partial class FileTransferTests
         (await host.Bucket.FilesAsync()).Should().ContainSingle().Which.Value.Should().Equal(Pdf);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AReplaceThePolicyRefuses_CopiesNothing()
     {
         var store = new HeldProvider(afterMeasuring: true);
@@ -407,7 +407,7 @@ public sealed partial class FileTransferTests
 
     // ---- operation ids -------------------------------------------------------------------------
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(false, false)] // the winner has removed the upload when this one measures it
     [InlineData(true, false)] // ... when this one copies it
     [InlineData(true, true)] // the winner has used the second file's token
@@ -429,7 +429,7 @@ public sealed partial class FileTransferTests
         (await host.Bucket.FilesAsync()).Should().HaveCount(twoFiles ? 2 : 1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AnUploadThatIsMissing_IsStillRefused_UnderAnOperationId()
     {
         await using var host = await Host.StartAsync(Local);
@@ -442,7 +442,7 @@ public sealed partial class FileTransferTests
         Ok(await host.PostAsync(InsertQuery, Ann, Row(target.Token), "op-1"));
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("sqlite")]
     [InlineData("postgres")]
     [InlineData("sqlserver")]
@@ -469,7 +469,7 @@ public sealed partial class FileTransferTests
         FileMetadata.FromJson(pointer)!.FileKey.Should().Be(file.Key);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task AReplacementRetryThatOverlaps_AnswersTheFirstsResult(bool measured)
@@ -488,7 +488,7 @@ public sealed partial class FileTransferTests
         (await host.Bucket.FilesAsync()).Should().ContainSingle();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AReplacementRetry_AnswersTheFirstsResult_WhenTheRowIsGoneBeforeItLooks()
     {
         await using var host = await Host.StartAsync(Local, "postgres");
@@ -524,7 +524,7 @@ public sealed partial class FileTransferTests
 
     // ---- asking for a target -------------------------------------------------------------------
 
-    [SkippableFact]
+    [Fact]
     public async Task ATarget_IsRefused_BeforeAnythingIsSigned()
     {
         await using var host = await Host.StartAsync(Local);
@@ -552,7 +552,7 @@ public sealed partial class FileTransferTests
         (await host.CountAsync("uploads")).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ACallerWhoMayNotWrite_LearnsNothingFromAsking()
     {
         await using var host = await Host.StartAsync(Local);
@@ -573,7 +573,7 @@ public sealed partial class FileTransferTests
         (await host.CountAsync("uploads")).Should().Be(1);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ACaller_HoldsAtMostAHundredUnusedTargets()
     {
         await using var host = await Host.StartAsync(Local);
@@ -589,7 +589,7 @@ public sealed partial class FileTransferTests
         await host.TargetAsync(Ann, For());
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("sqlite")]
     [InlineData("postgres")]
     [InlineData("sqlserver")]
@@ -614,7 +614,7 @@ public sealed partial class FileTransferTests
         await host.TargetAsync(Ann, For());
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("sqlite")]
     [InlineData("postgres")]
     [InlineData("sqlserver")]
@@ -643,7 +643,7 @@ public sealed partial class FileTransferTests
         await host.TargetAsync(Ann, For());
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task TheName_NeverReachesTheStoresKey()
     {
         await using var host = await Host.StartAsync(Local);
@@ -655,7 +655,7 @@ public sealed partial class FileTransferTests
         download.Disposition.Should().Be("attachment; filename*=UTF-8''passwd");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AWriteWithBothOrNeither_OrANameForAToken_IsRefused()
     {
         await using var host = await Host.StartAsync(Local);
@@ -670,7 +670,7 @@ public sealed partial class FileTransferTests
 
     // ---- the upload route ----------------------------------------------------------------------
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Local)]
     [InlineData(S3)]
     public async Task TheUploadRoute_AnswersEverythingElse_WithOne404(string store)
@@ -695,7 +695,7 @@ public sealed partial class FileTransferTests
 
     // ---- the sweep -----------------------------------------------------------------------------
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("sqlite", Local)]
     [InlineData("sqlite", S3)]
     [InlineData("sqlite", Presigned)]
@@ -727,7 +727,7 @@ public sealed partial class FileTransferTests
         (await host.CountAsync("docs")).Should().Be(1);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Local)]
     [InlineData(S3)]
     [InlineData(Presigned)]
@@ -756,7 +756,7 @@ public sealed partial class FileTransferTests
         (await host.Bucket.FilesAsync()).Keys.Should().BeEquivalentTo([inserted, replaced]);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AStoreWhoseColumnsAreSpelledInAnotherCase_Works()
     {
         string[] columns = ["token_hash", "tenant", "caller", "table_name", "column_name", "file_key", "size", "content_type",
@@ -771,7 +771,7 @@ public sealed partial class FileTransferTests
         (await host.Bucket.FilesAsync()).Should().ContainSingle();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task ATriggerOnTheStore_NeitherLetsATokenBeUsedTwice_NorRefusesItsFirstUse()
     {
         // SQL Server adds a trigger's rows to the count a statement reports, and fires the trigger for
@@ -790,7 +790,7 @@ public sealed partial class FileTransferTests
         (await host.Bucket.FilesAsync()).Should().ContainSingle();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task TwoHostsSweepingWhileAWriteRuns_KeepTheFileOfEveryRow()
     {
         await using var host = await Host.StartAsync(Local, "postgres");
@@ -828,7 +828,7 @@ public sealed partial class FileTransferTests
 
     // ---- download ------------------------------------------------------------------------------
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Local)]
     [InlineData(S3)]
     [InlineData(Presigned)]
@@ -850,7 +850,7 @@ public sealed partial class FileTransferTests
             shown.NoSniff.Should().BeTrue("a presigned address cannot add the header");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Local, "text/html")]
     [InlineData(S3, "text/html")]
     [InlineData(Presigned, "text/html")]
@@ -871,7 +871,7 @@ public sealed partial class FileTransferTests
         reply.Bytes.Should().Equal(html);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("text/html", "application/octet-stream")]
     [InlineData("image/svg+xml", "application/octet-stream")]
     [InlineData("application/pdf", "application/pdf")]
@@ -887,7 +887,7 @@ public sealed partial class FileTransferTests
         FileMetadata.FromJson((await host.RowsAsync("SELECT * FROM docs")).Single()["any"]!)!.ContentType.Should().Be(type);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Local)]
     [InlineData(S3)]
     public async Task AFileThatIsNotTheTypeItClaims_IsNotShownInPlace(string store)
@@ -901,7 +901,7 @@ public sealed partial class FileTransferTests
         reply.ContentType.Should().Be("application/octet-stream");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Local, "null")]
     [InlineData(Local, "ATTACHMENT")]
     [InlineData(S3, "null")]
@@ -924,7 +924,7 @@ public sealed partial class FileTransferTests
             SignedExpiryOf(file.GetProperty("accessUrl").GetString()!).Should().BeCloseTo(expiresAt, TimeSpan.FromSeconds(2));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task AnUploadAddress_ExpiresWhenItsTargetSays_WhateverTheHostsClock()
     {
         await using var host = await Host.StartAsync(Presigned);
@@ -942,7 +942,7 @@ public sealed partial class FileTransferTests
             DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal).AddSeconds(int.Parse(query["X-Amz-Expires"], CultureInfo.InvariantCulture));
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Local)]
     [InlineData(S3)]
     [InlineData(Presigned)]
@@ -956,7 +956,7 @@ public sealed partial class FileTransferTests
         reply.GetProperty("_fileDownload").ValueKind.Should().Be(JsonValueKind.Null);
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData(Local)]
     [InlineData(S3)]
     public async Task AHostsAddress_ServesWithoutASession_UntilItExpiresOrIsChanged(string store)
@@ -1117,7 +1117,7 @@ public sealed partial class FileTransferTests
         public static string Endpoint()
         {
             var endpoint = Environment.GetEnvironmentVariable(LocalTestServices.MinioVariable);
-            Skip.If(string.IsNullOrEmpty(endpoint), $"{LocalTestServices.MinioVariable} environment variable not set");
+            Assert.SkipWhen(string.IsNullOrEmpty(endpoint), $"{LocalTestServices.MinioVariable} environment variable not set");
             return endpoint!;
         }
 
@@ -1233,7 +1233,7 @@ public sealed partial class FileTransferTests
             if (engine != "sqlite")
             {
                 var kind = engine switch { "postgres" => TestEngine.Postgres, "sqlserver" => TestEngine.SqlServer, _ => TestEngine.MySql };
-                Skip.IfNot(TestDatabases.IsConfigured(kind), TestDatabases.NotConfiguredReason(kind));
+                Assert.SkipUnless(TestDatabases.IsConfigured(kind), TestDatabases.NotConfiguredReason(kind));
                 database = await TestDatabases.CreateAsync(kind, "file_transfer");
             }
             else

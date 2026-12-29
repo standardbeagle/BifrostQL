@@ -33,7 +33,7 @@ public sealed class RawClaimTenantIsolationHttpTests : IAsyncLifetime
     private string _savedObjectsDir = null!;
     private IHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _dbPath = Path.Combine(Path.GetTempPath(), $"raw-claim-tenant-{Guid.NewGuid():N}.db");
         _savedObjectsDir = Path.Combine(Path.GetTempPath(), $"raw-claim-saved-{Guid.NewGuid():N}");
@@ -57,7 +57,7 @@ public sealed class RawClaimTenantIsolationHttpTests : IAsyncLifetime
         "main.orders { tenant-filter: org; approval: enabled; approver-role: manager }",
     };
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         _host?.Dispose();
         SqliteConnection.ClearAllPools();

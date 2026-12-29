@@ -97,7 +97,7 @@ public sealed class PostgresStateMachineWriteRunTests : IAsyncLifetime
     private PostgresGraphQlHost? _host;
     private NpgsqlStatements? _statements;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         var ddl = Ddl + string.Concat(Tables.SelectMany(t => new[] { t.Table, t.Table + "_single" })
@@ -116,19 +116,19 @@ public sealed class PostgresStateMachineWriteRunTests : IAsyncLifetime
         _statements = new NpgsqlStatements(new NpgsqlConnectionStringBuilder(_host.ConnectionString).Database!);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         _statements?.Dispose();
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("weeks", 2)]
     [InlineData("logged", 5)]
     [InlineData("scoped", 6)]
     public async Task A_run_of_approvals_takes_one_statement(string table, int reads)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var actions = Enumerable.Range(1, 100)
             .Select(i => $"update: {{ id: {i}, status: \"approved\"{Version(table)} }}").ToArray();
 
@@ -141,10 +141,10 @@ public sealed class PostgresStateMachineWriteRunTests : IAsyncLifetime
     }
 
     /// <summary>Rows in different states each keep a check of their own state, so each state is a run.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task Rows_that_leave_different_states_are_a_run_each()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         await AssertAsSingleWritesAsync("weeks", sharedAtLeast: 2,
             Move(1, "approved"), Move(2, "approved"), Move(101, "submitted"), Move(102, "submitted"));
@@ -217,22 +217,22 @@ public sealed class PostgresStateMachineWriteRunTests : IAsyncLifetime
         return data;
     }
 
-    [SkippableTheory]
+    [Theory]
     [MemberData(nameof(Batches))]
     public async Task A_batch_does_what_single_writes_do(string table, int shared, string[] actions)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         await AssertAsSingleWritesAsync(table, shared, actions);
     }
 
     /// <summary>What a trigger changed was seen only because the run was written, then undone.</summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("author next")]
     [InlineData("record next")]
     public async Task An_approver_a_trigger_names_as_an_actor_is_refused(string note)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await BatchAsync("weeks", Move(1, "approved", note), Move(2, "approved", "x"));
 
@@ -244,10 +244,10 @@ public sealed class PostgresStateMachineWriteRunTests : IAsyncLifetime
         _transitions.Seen.Should().BeEmpty();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_stale_version_is_a_conflict_that_names_the_action()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var reply = await BatchAsync("weeks", Move(1, "approved"), "update: { id: 2, status: \"approved\", version: 7 }", Move(3, "approved"));
 
@@ -258,12 +258,12 @@ public sealed class PostgresStateMachineWriteRunTests : IAsyncLifetime
     }
 
     /// <summary>The database refuses one key while the rows are read together: the operation still answers as single writes do.</summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("weeks")]
     [InlineData("scoped")]
     public async Task An_operation_names_a_key_the_shared_read_cannot_take(string table)
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var answer = Answer(await AnnotateAsync(table, "99999999999"));
 
@@ -271,10 +271,10 @@ public sealed class PostgresStateMachineWriteRunTests : IAsyncLifetime
         answer.Should().EndWith("| 2", "the refusal names the action");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task An_operation_shares_the_statement_and_names_a_refused_row()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         PostgresGraphQlHost.FirstError(await AnnotateAsync("weeks", "101", "approved"))
             .GetProperty("extensions").GetProperty("actionIndex").GetInt32().Should().Be(2);
@@ -287,10 +287,10 @@ public sealed class PostgresStateMachineWriteRunTests : IAsyncLifetime
     }
 
     /// <summary>A threshold of 0 keeps the inserts of the table one by one as well.</summary>
-    [SkippableFact]
+    [Fact]
     public async Task Inserts_share_a_statement_unless_the_threshold_is_zero()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var actions = Enumerable.Range(2001, 5).Select(i => $"insert: {{ id: {i}, status: \"open\" }}").ToArray();
 
         PostgresGraphQlHost.AssertNoErrors(await BatchAsync("weeks", actions));

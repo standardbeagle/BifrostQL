@@ -29,7 +29,7 @@ public sealed class BlindIndexGraphQlFilterTests : IAsyncLifetime
     private IHost _host = null!;
     private HttpClient _client = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _dbPath = Path.Combine(Path.GetTempPath(), $"blind-index-filter-{Guid.NewGuid():N}.db");
         DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
@@ -71,7 +71,7 @@ public sealed class BlindIndexGraphQlFilterTests : IAsyncLifetime
             await PostAsync($"mutation {{ secrets(insert: {{ ssn: \"{ssn}\" }}) }}");
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         _client.Dispose();
         await _host.StopAsync();

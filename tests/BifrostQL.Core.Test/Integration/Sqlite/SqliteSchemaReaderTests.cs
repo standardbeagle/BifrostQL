@@ -16,14 +16,14 @@ public sealed class SqliteSchemaReaderTests : IAsyncLifetime
     private SqliteConnection _connection = null!;
     private readonly SqliteSchemaReader _reader = new();
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _connection = new SqliteConnection("Data Source=:memory:");
         await _connection.OpenAsync();
         await CreateTestSchemaAsync();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _connection.DisposeAsync();
     }

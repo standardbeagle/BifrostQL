@@ -79,10 +79,10 @@ public sealed class WriteWhenIntegrationTests
     {
         if (engine == "postgres")
         {
-            Skip.If(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
+            Assert.SkipWhen(PostgresGraphQlHost.Master is null, PostgresGraphQlHost.SkipReason);
             return await Host.StartPostgresAsync(PgDdl, Metadata("public"));
         }
-        Skip.If(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
+        Assert.SkipWhen(Host.SqlServerMaster is null, "BIFROST_TEST_SQLSERVER environment variable not set");
         return await Host.StartSqlServerAsync(SqlDdl, Metadata("dbo"));
     }
 
@@ -102,7 +102,7 @@ public sealed class WriteWhenIntegrationTests
 
     private static async Task<string> TextAsync(Host host, string sql) => (await host.ScalarAsync(sql))?.ToString() ?? "NULL";
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("postgres")]
     [InlineData("sqlserver")]
     public async Task SingleRow_AStoredRowThatFailsTheCondition_IsRefusedWithTheDeclaredCode(string engine)
@@ -126,7 +126,7 @@ public sealed class WriteWhenIntegrationTests
         (await TextAsync(host, "SELECT COUNT(*) FROM entries")).Should().Be("3");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("postgres")]
     [InlineData("sqlserver")]
     public async Task SingleRow_AStoredRowThatMeetsTheCondition_IsWritten_AndMayBeClosedByTheWrite(string engine)
@@ -144,7 +144,7 @@ public sealed class WriteWhenIntegrationTests
         (await TextAsync(host, "SELECT COUNT(*) FROM entries")).Should().Be("2");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("postgres")]
     [InlineData("sqlserver")]
     public async Task ARowTheCallerCannotReach_AnswersAsAMissingKey(string engine)
@@ -166,7 +166,7 @@ public sealed class WriteWhenIntegrationTests
         (await TextAsync(host, "SELECT name FROM item_types WHERE id = 3")).Should().Be("three");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("postgres")]
     [InlineData("sqlserver")]
     public async Task Actions_LimitTheRule_AndASoftDeleteIsADelete(string engine)
@@ -184,7 +184,7 @@ public sealed class WriteWhenIntegrationTests
     /// A delete by other columns names no one row to judge. Narrowed to the open rows it would
     /// leave the closed ones behind and report success, so it is refused whole.
     /// </summary>
-    [SkippableTheory]
+    [Theory]
     [InlineData("postgres")]
     [InlineData("sqlserver")]
     public async Task ADeleteWithoutTheFullKey_IsRefused(string engine)
@@ -203,7 +203,7 @@ public sealed class WriteWhenIntegrationTests
         (await TextAsync(host, "SELECT COUNT(*) FROM entries")).Should().Be("3");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("postgres")]
     [InlineData("sqlserver")]
     public async Task Batch_OneRefusedAction_RollsBackTheWholeBatch(string engine)
@@ -225,7 +225,7 @@ public sealed class WriteWhenIntegrationTests
         (await TextAsync(host, "SELECT name FROM item_types WHERE id = 2")).Should().Be("changed");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("postgres")]
     [InlineData("sqlserver")]
     public async Task Save_ARefusedChild_RollsBackTheWholeSave(string engine)
@@ -246,7 +246,7 @@ public sealed class WriteWhenIntegrationTests
         (await TextAsync(host, "SELECT note FROM entries WHERE id = 1")).Should().Be("a");
     }
 
-    [SkippableTheory]
+    [Theory]
     [InlineData("postgres")]
     [InlineData("sqlserver")]
     public async Task Can_AgreesWithTheWrite_AndReadsAreNotNarrowed(string engine)
@@ -267,7 +267,7 @@ public sealed class WriteWhenIntegrationTests
         (await CanOf("notes")).Should().Be("1:u- 2:ud");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_ARowClosedByAConcurrentTransaction_IsJudgedAfterItCommits()
     {
         await using var host = await StartAsync("postgres");

@@ -44,10 +44,10 @@ public abstract class S3ListingKeyOrderTestBase
 
     private static readonly Dictionary<string, object?> Caller = new() { ["user_id"] = "lister" };
 
-    [SkippableFact]
+    [Fact]
     public async Task Integer_keys_page_in_utf8_order_with_no_duplicate_or_gap()
     {
-        Skip.IfNot(Available, "test database connection string not set");
+        Assert.SkipUnless(Available, "test database connection string not set");
         await using var db = await SeedAsync();
         var lister = await ListerAsync(db);
 
@@ -61,10 +61,10 @@ public abstract class S3ListingKeyOrderTestBase
         pages.Select(p => p.IsTruncated).Should().Equal(true, true, false);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task IsTruncated_turns_false_exactly_when_the_page_holds_the_last_key()
     {
-        Skip.IfNot(Available, "test database connection string not set");
+        Assert.SkipUnless(Available, "test database connection string not set");
         await using var db = await SeedAsync();
         var lister = await ListerAsync(db);
 
@@ -84,10 +84,10 @@ public abstract class S3ListingKeyOrderTestBase
         rest.IsTruncated.Should().BeFalse();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Text_keys_with_like_metacharacters_and_non_ascii_page_in_utf8_order()
     {
-        Skip.IfNot(Available, "test database connection string not set");
+        Assert.SkipUnless(Available, "test database connection string not set");
         await using var db = await SeedAsync();
         var lister = await ListerAsync(db);
         var model = await (await ReaderAsync(db)).GetModelAsync(Endpoint);
@@ -101,10 +101,10 @@ public abstract class S3ListingKeyOrderTestBase
         pages.Select(p => p.IsTruncated).Should().Equal(true, true, true, false);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_prefix_holding_like_metacharacters_matches_only_keys_that_start_with_it()
     {
-        Skip.IfNot(Available, "test database connection string not set");
+        Assert.SkipUnless(Available, "test database connection string not set");
         await using var db = await SeedAsync();
         var lister = await ListerAsync(db);
 
@@ -122,10 +122,10 @@ public abstract class S3ListingKeyOrderTestBase
         walked.Select(p => p.IsTruncated).Should().Equal(true, true, true, false);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_supplementary_character_lists_after_a_private_use_bmp_character()
     {
-        Skip.IfNot(Available, "test database connection string not set");
+        Assert.SkipUnless(Available, "test database connection string not set");
         await using var db = await SeedAsync();
         var lister = await ListerAsync(db);
 

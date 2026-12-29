@@ -39,10 +39,10 @@ public sealed class BinaryColumnSchemaTests
                 c => new ColumnFacts(c.GetProperty("dbType").GetString()!, c.GetProperty("isLargeValue").GetBoolean()));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task SqlServer_max_and_legacy_binary_are_large_and_short_binary_is_not()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.SqlServer), TestDatabases.NotConfiguredReason(TestEngine.SqlServer));
         await using var db = await TestDatabases.CreateAsync(TestEngine.SqlServer, "binary columns");
         var columns = await LoadAsync(new BifrostQL.SqlServer.SqlServerDbConnFactory(db.ConnectionString),
             "CREATE TABLE media (id int PRIMARY KEY, content varbinary(max) NULL, legacy image NULL, " +
@@ -57,10 +57,10 @@ public sealed class BinaryColumnSchemaTests
         columns["title"].Should().Be(new ColumnFacts("nvarchar", false));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Postgres_bytea_is_large()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.Postgres), TestDatabases.NotConfiguredReason(TestEngine.Postgres));
         await using var db = await TestDatabases.CreateAsync(TestEngine.Postgres, "binary columns");
         var columns = await LoadAsync(new BifrostQL.Ngsql.PostgresDbConnFactory(db.ConnectionString),
             "CREATE TABLE media (id int PRIMARY KEY, content bytea NULL, title text NULL)", "media");
@@ -69,10 +69,10 @@ public sealed class BinaryColumnSchemaTests
         columns["title"].Should().Be(new ColumnFacts("text", false));
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task MySql_blob_family_is_large_and_short_binary_is_not()
     {
-        Skip.IfNot(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
+        Assert.SkipUnless(TestDatabases.IsConfigured(TestEngine.MySql), TestDatabases.NotConfiguredReason(TestEngine.MySql));
         await using var db = await TestDatabases.CreateAsync(TestEngine.MySql, "binary columns");
         var columns = await LoadAsync(new BifrostQL.MySql.MySqlDbConnFactory(db.ConnectionString),
             "CREATE TABLE media (id int PRIMARY KEY, tiny TINYBLOB NULL, content BLOB NULL, medium MEDIUMBLOB NULL, " +

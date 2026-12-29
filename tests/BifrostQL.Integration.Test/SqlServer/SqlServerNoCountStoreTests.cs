@@ -27,7 +27,7 @@ public sealed class SqlServerNoCountStoreTests : IAsyncLifetime
     private TestDatabase? _db;
     private NoCountSqlServerFactory _factory = null!;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!SqlServerGraphQlHost.IsConfigured)
             return;
@@ -35,16 +35,16 @@ public sealed class SqlServerNoCountStoreTests : IAsyncLifetime
         _factory = new NoCountSqlServerFactory(_db.ConnectionString);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_db is not null)
             await _db.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Saved_objects_take_the_current_version_and_refuse_a_lost_race()
     {
-        Skip.If(_db is null, SqlServerGraphQlHost.SkipReason);
+        Assert.SkipWhen(_db is null, SqlServerGraphQlHost.SkipReason);
         var store = new DbSavedObjectStore(_factory);
         var created = await store.PutAsync(Owner, Saved("first", 0));
         var updated = await store.PutAsync(Owner, Saved("second", created.Version));
@@ -63,10 +63,10 @@ public sealed class SqlServerNoCountStoreTests : IAsyncLifetime
         (await store.GetAsync(Owner, SavedObjectType.Query, "one"))!.Name.Should().Be("other");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Local_sign_in_state_counts_failures_and_revokes_sessions()
     {
-        Skip.If(_db is null, SqlServerGraphQlHost.SkipReason);
+        Assert.SkipWhen(_db is null, SqlServerGraphQlHost.SkipReason);
         var store = new DbLocalAuthStateStore(_factory);
         var until = Now.AddMinutes(30);
         await store.RecordFailedLoginAsync("u-1", Now, 3, until, default);
@@ -82,10 +82,10 @@ public sealed class SqlServerNoCountStoreTests : IAsyncLifetime
         (await store.RevokeSessionAsync("hash", Now, "sign out", default)).Should().BeFalse("it is revoked already");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task An_upgraded_password_hash_gives_the_session_its_stamp()
     {
-        Skip.If(_db is null, SqlServerGraphQlHost.SkipReason);
+        Assert.SkipWhen(_db is null, SqlServerGraphQlHost.SkipReason);
         var weak = new PasswordHasher<string>(Options.Create(new PasswordHasherOptions { CompatibilityMode = PasswordHasherCompatibilityMode.IdentityV2 }));
         await _db!.ExecuteAsync($"""
             CREATE TABLE app_users (id NVARCHAR(20) PRIMARY KEY, email NVARCHAR(100) NOT NULL, password_hash NVARCHAR(400) NOT NULL,
@@ -104,10 +104,10 @@ public sealed class SqlServerNoCountStoreTests : IAsyncLifetime
         account.CredentialStamp.Should().Be(stored!.State.CredentialStamp).And.NotBe(login.Account!.CredentialStamp);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Refreshed_connection_tokens_are_reported_written_once()
     {
-        Skip.If(_db is null, SqlServerGraphQlHost.SkipReason);
+        Assert.SkipWhen(_db is null, SqlServerGraphQlHost.SkipReason);
         await _db!.ExecuteAsync("""
             CREATE TABLE connections (id INT PRIMARY KEY, access_token NVARCHAR(100) NULL, refresh_token NVARCHAR(100) NULL);
             INSERT INTO connections VALUES (1, N'old', N'r-1');
@@ -119,10 +119,10 @@ public sealed class SqlServerNoCountStoreTests : IAsyncLifetime
         (await store.ReadAsync("1", default))!.AccessToken.Should().Be("new");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Requeueing_answers_the_events_it_requeued()
     {
-        Skip.If(_db is null, SqlServerGraphQlHost.SkipReason);
+        Assert.SkipWhen(_db is null, SqlServerGraphQlHost.SkipReason);
         await _db!.ExecuteAsync("""
             CREATE TABLE widgets (id INT PRIMARY KEY, name NVARCHAR(64) NOT NULL);
             CREATE TABLE __outbox (id BIGINT IDENTITY(1,1) PRIMARY KEY, aggregate NVARCHAR(256) NOT NULL, op NVARCHAR(16) NOT NULL,
@@ -135,10 +135,10 @@ public sealed class SqlServerNoCountStoreTests : IAsyncLifetime
         (await OutboxRequeue.RequeueAsync(model, _factory, null, default)).Should().Be(0);
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task A_pending_change_is_decided_once()
     {
-        Skip.If(_db is null, SqlServerGraphQlHost.SkipReason);
+        Assert.SkipWhen(_db is null, SqlServerGraphQlHost.SkipReason);
         await _db!.ExecuteAsync("""
             CREATE TABLE pending_changes (id BIGINT IDENTITY(1,1) PRIMARY KEY, [table] NVARCHAR(256) NOT NULL, op NVARCHAR(16) NOT NULL,
                 intended_payload NVARCHAR(MAX) NOT NULL, requester NVARCHAR(128) NOT NULL, tenant NVARCHAR(128) NULL,

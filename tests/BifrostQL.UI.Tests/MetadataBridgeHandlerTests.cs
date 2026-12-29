@@ -45,7 +45,7 @@ public sealed class MetadataBridgeHandlerTests : IAsyncLifetime
         public void Register(string kind, Func<JsonElement, CancellationToken, Task<object?>> handler) => kinds[kind] = handler;
     }
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         var file = Path.Combine(_dir, "shop.db");
         _connectionString = $"Data Source={file}";
@@ -79,7 +79,7 @@ public sealed class MetadataBridgeHandlerTests : IAsyncLifetime
         new MetadataBridgeHandlers(_state, _app.Services).Register(new CapturingRegistry(_kinds));
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         await _app.DisposeAsync();
         SqliteConnection.ClearAllPools();

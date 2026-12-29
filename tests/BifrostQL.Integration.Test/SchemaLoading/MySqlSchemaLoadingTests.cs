@@ -18,11 +18,11 @@ public class MySqlSchemaLoadingTests : IAsyncLifetime
     private TestDatabase? _db;
     private IDbModel? _loadedModel;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (!TestDatabases.IsConfigured(TestEngine.MySql))
         {
-            Skip.If(true, TestDatabases.NotConfiguredReason(TestEngine.MySql));
+            Assert.SkipWhen(true, TestDatabases.NotConfiguredReason(TestEngine.MySql));
             return;
         }
 
@@ -41,7 +41,7 @@ public class MySqlSchemaLoadingTests : IAsyncLifetime
         _loadedModel = await loader.LoadAsync();
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_db is not null) await _db.DisposeAsync();
     }
@@ -120,13 +120,13 @@ public class MySqlSchemaLoadingTests : IAsyncLifetime
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public void LoadedModel_ShouldNotBeNull()
     {
         _loadedModel.Should().NotBeNull();
     }
 
-    [SkippableFact]
+    [Fact]
     public void LoadedModel_ShouldContainAllTables()
     {
         var tableNames = _loadedModel!.Tables.Select(t => t.DbName).ToList();
@@ -140,7 +140,7 @@ public class MySqlSchemaLoadingTests : IAsyncLifetime
         tableNames.Should().Contain("NullabilityTest");
     }
 
-    [SkippableFact]
+    [Fact]
     public void DataTypesTable_ShouldHaveCorrectColumns()
     {
         var table = _loadedModel!.Tables.First(t => t.DbName == "DataTypes");
@@ -159,7 +159,7 @@ public class MySqlSchemaLoadingTests : IAsyncLifetime
         decimalCol.EffectiveDataType.Should().Be("decimal");
     }
 
-    [SkippableFact]
+    [Fact]
     public void CompositePKTable_ShouldHaveCompositePrimaryKey()
     {
         var table = _loadedModel!.Tables.First(t => t.DbName == "CompositePK");
@@ -170,7 +170,7 @@ public class MySqlSchemaLoadingTests : IAsyncLifetime
         pkColumns.Select(c => c.ColumnName).Should().Contain("UserId");
     }
 
-    [SkippableFact]
+    [Fact]
     public void OrderItemsTable_ShouldHaveForeignKeyToOrders()
     {
         var orderItemsTable = _loadedModel!.Tables.First(t => t.DbName == "OrderItems");
@@ -182,7 +182,7 @@ public class MySqlSchemaLoadingTests : IAsyncLifetime
         orderItemsTable.SingleLinks.Should().ContainKey("orders");
     }
 
-    [SkippableFact]
+    [Fact]
     public void SelfReferencingTable_ShouldHaveSelfJoin()
     {
         var table = _loadedModel!.Tables.First(t => t.DbName == "SelfReferencing");
@@ -193,7 +193,7 @@ public class MySqlSchemaLoadingTests : IAsyncLifetime
         table.SingleLinks.Should().ContainKey(table.GraphQlName);
     }
 
-    [SkippableFact]
+    [Fact]
     public void IdentityColumns_ShouldBeMarkedCorrectly()
     {
         var dataTypesTable = _loadedModel!.Tables.First(t => t.DbName == "DataTypes");

@@ -22,14 +22,14 @@ namespace BifrostQL.Server.Test.OData
     {
         private StaleReadHost _host = null!;
 
-        public async Task InitializeAsync()
+        public async ValueTask InitializeAsync()
             => _host = await StaleReadHost.StartAsync(nameof(ODataStraddledReloadTests), Array.Empty<string>(), new[]
             {
                 "CREATE TABLE widgets (id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
                 "INSERT INTO widgets (id, name) VALUES (1, 'sprocket'), (2, 'gear')",
             });
 
-        public async Task DisposeAsync() => await _host.DisposeAsync();
+        public async ValueTask DisposeAsync() => await _host.DisposeAsync();
 
         private async Task<(int Status, string? RetryAfter, string Body)> GetAsync(string path)
         {

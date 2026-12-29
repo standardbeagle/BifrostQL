@@ -14,7 +14,7 @@ public sealed class PostgresPivotRowCeilingTests : IAsyncLifetime
 {
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync(
@@ -26,15 +26,15 @@ public sealed class PostgresPivotRowCeilingTests : IAsyncLifetime
             new[] { $":root {{ max-query-rows: {int.MaxValue} }}" });
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Pivot_UnderAnIntMaxValueCeiling_ReturnsEveryRowUntruncated()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         using var reply = await _host!.PostAsync(
             "{ ordersPivot(rowKeys: [id], pivotColumn: status, valueColumn: amount, aggregate: sum) }");

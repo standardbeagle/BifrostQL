@@ -19,21 +19,21 @@ public sealed class PostgresBinaryWriteTests : IAsyncLifetime
 
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync("binary_write", Ddl, []);
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Base64Input_StoresTheBytesItNames_OnInsertAndUpdate()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
         var everyByte = Enumerable.Range(0, 256).Select(i => (byte)i).ToArray();
 
         // A text column beside it keeps a base64-looking string as text.
@@ -48,10 +48,10 @@ public sealed class PostgresBinaryWriteTests : IAsyncLifetime
         rows[1]["hex"].Should().Be("00ff");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task HexLiteralInput_StillStoresItsBytes()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         // Control: the \x hex form PostgreSQL reads (and BifrostQL's bytea read spells) is not
         // base64, so it still reaches the engine as text and is parsed there.

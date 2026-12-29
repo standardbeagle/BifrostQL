@@ -29,7 +29,7 @@ public sealed class GroupedAggregateSecurityEdgeTests : IAsyncLifetime
         "*.orders { tenant-filter: tenant_id; soft-delete: deleted_at }",
     };
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
@@ -68,7 +68,7 @@ public sealed class GroupedAggregateSecurityEdgeTests : IAsyncLifetime
         await cmd.ExecuteNonQueryAsync();
     }
 
-    public async Task DisposeAsync() => await _keepAlive.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
     private async Task<JsonDocument> RunAsTenantOneAsync(string query)
     {

@@ -32,13 +32,13 @@ public sealed class PostgresNativeSortOrderTests : IAsyncLifetime
 
     private PostgresGraphQlHost? _host;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         if (PostgresGraphQlHost.Master is null) return;
         _host = await PostgresGraphQlHost.StartAsync("native_sort_order", Ddl, Array.Empty<string>());
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_host is not null) await _host.DisposeAsync();
     }
@@ -51,10 +51,10 @@ public sealed class PostgresNativeSortOrderTests : IAsyncLifetime
             .Select(r => $"{r.GetProperty("id").GetInt32()}:{r.GetProperty(column).GetString()}").ToList();
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task An_enum_column_sorts_in_its_declared_order_on_a_table()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         (await ReadAsync("ticket", "sort: [priority_asc]", "priority"))
             .Should().Equal("2:low", "5:low", "4:medium", "1:high", "3:critical");
@@ -63,10 +63,10 @@ public sealed class PostgresNativeSortOrderTests : IAsyncLifetime
             .Should().Equal("3:critical", "1:high", "4:medium", "2:low", "5:low");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task An_enum_column_sorts_in_its_declared_order_on_a_materialized_view()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         // A view has no key, so ties keep no order: compare the labels alone.
         (await ReadAsync("ticket_mv", "sort: [priority_asc]", "priority")).Select(r => r.Split(':')[1])
@@ -75,10 +75,10 @@ public sealed class PostgresNativeSortOrderTests : IAsyncLifetime
             .Should().Equal("critical", "high", "medium", "low", "low");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Pages_sorted_on_an_enum_follow_the_declared_order_and_agree_with_a_range_filter()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         var pages = new List<string>();
         for (var offset = 0; offset < 5; offset += 2)
@@ -90,10 +90,10 @@ public sealed class PostgresNativeSortOrderTests : IAsyncLifetime
             .Should().Equal("1:high", "3:critical");
     }
 
-    [SkippableFact]
+    [Fact]
     public async Task Inet_and_interval_columns_sort_by_their_values_not_their_text()
     {
-        Skip.If(_host is null, PostgresGraphQlHost.SkipReason);
+        Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);
 
         (await ReadAsync("ticket", "sort: [addr_asc]", "addr")).Select(r => r.Split(':')[0])
             .Should().Equal(new[] { "3", "2", "4", "1", "5" }, "9.0.0.1 < 10.0.0.2 < 10.0.0.3 < 10.0.0.10 < 192.168.0.1");

@@ -169,16 +169,38 @@ public static class LocalTestServices
                 return;
             }
             say($"BifrostQL.TestDb: starting {string.Join(", ", services)} ({file})");
-            var (code, output) = await RunAsync("docker",
-                ["compose", "-f", file, "up", "-d", "--wait", "--wait-timeout", ((int)UpTimeout.TotalSeconds).ToString(), .. services]);
-            say(code == 0
-                ? $"BifrostQL.TestDb: {string.Join(", ", services)} up"
-                : $"BifrostQL.TestDb: docker compose up exited {code}; the tests that need {string.Join(", ", services)} will fail or skip: {output}");
+            await StartAsync(services, args => RunAsync("docker", ["compose", "-f", file, .. args]), say);
         }
         finally
         {
             Once.Release();
         }
+    }
+
+    /// <summary>
+    /// Starts each service on its own and waits until each is healthy. One <c>up</c> for all of them gives up on the
+    /// rest when one cannot start (its port is taken, say), and the tests of a database nothing is wrong with then fail.
+    /// The starts run one after another, because the first creates the network they share; the waits run together.
+    /// </summary>
+    public static async Task StartAsync(IReadOnlyList<string> services,
+        Func<IReadOnlyList<string>, Task<(int Code, string Output)>> compose, Action<string> say)
+    {
+        var started = new List<string>();
+        foreach (var service in services)
+            if (Report(service, await compose(["up", "-d", service]), say))
+                started.Add(service);
+        await Task.WhenAll(started.Select(async service =>
+        {
+            if (Report(service, await compose(["up", "-d", "--wait", "--wait-timeout", ((int)UpTimeout.TotalSeconds).ToString(), service]), say))
+                say($"BifrostQL.TestDb: {service} up");
+        }));
+    }
+
+    private static bool Report(string service, (int Code, string Output) result, Action<string> say)
+    {
+        if (result.Code != 0)
+            say($"BifrostQL.TestDb: docker compose up exited {result.Code}; the tests that need {service} will fail or skip: {result.Output}");
+        return result.Code == 0;
     }
 
     private static async Task WaitUntilReadyAsync(TestEngine engine, Action<string> say)

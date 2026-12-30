@@ -25,7 +25,7 @@ public sealed class ReloadChaosEngineTests
 
     /// <summary>
     /// Postgres: a NOTIFY reloads every listening host, and a burst of twenty NOTIFYs committed
-    /// while a reload is parked coalesces into that reload plus at most one more.
+    /// while a reload is parked coalesces into that reload plus one more.
     /// </summary>
     [Fact]
     public async Task Notify_reloads_and_a_burst_of_twenty_notifies_coalesces()
@@ -59,10 +59,11 @@ public sealed class ReloadChaosEngineTests
         host.Policy.Release();
         var looseHash = await WaitForHashChangeAsync(host, tightHash);
         looseHash.Should().NotBe(openHash, "the tenant filter is still on");
-        // The queued reload is done once a trigger made after it answers.
-        (await host.ReloadViaHttpAsync()).Status.Should().Be(HttpStatusCode.OK);
-        (host.Policy.Loads - loads).Should().Be(3,
-            "twenty-one notifications ran the parked reload and one queued behind it; the settling trigger ran the third");
+        // The parked reload publishes before the queued one starts, so the new hash is no sign
+        // that the queued one ran: wait for the reloads behind all twenty-one requests.
+        await host.Reloads.WaitForCompletedAsync(requested + 21).WaitAsync(Bound);
+        (host.Policy.Loads - loads).Should().Be(2,
+            "twenty-one notifications ran the parked reload and one queued behind it");
         (await drift.AskEveryDoorAsync()).Select(a => Oracle.Check(a, ChaosHost.Drift, Oracle.Tight with { SecretDenied = false }))
             .Where(f => f is not null).Should().BeEmpty();
         host.UnexpectedErrors().Should().BeEmpty();

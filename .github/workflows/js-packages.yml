@@ -42,6 +42,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # testwalk compares the known-undriven list with the base commit
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6

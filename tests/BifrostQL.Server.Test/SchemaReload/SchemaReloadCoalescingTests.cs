@@ -158,6 +158,36 @@ public sealed class SchemaReloadCoalescingTests
     }
 
     [Fact]
+    public async Task A_trigger_made_once_the_running_reload_published_joins_the_queued_reload()
+    {
+        // GitHub #176: a reload publishes before the coalescer takes the queued one, so a caller
+        // that saw the new schema can still ask while the queued reload waits. It joins that
+        // reload, which has read nothing yet; it does not start a third.
+        var (cache, loader) = NewCache();
+        loader.Gate = false;
+        await cache.GetValueAsync(Path);
+        loader.Gate = true;
+        var reloader = new BifrostSchemaReloader(cache, new BifrostSchemaReloadOptions { MinInterval = TimeSpan.Zero });
+        Task<SchemaReloadResult>? afterPublish = null;
+        // Runs on the reloading thread, so the request always lands inside that window.
+        cache.Published += (_, _) => afterPublish ??= reloader.ReloadAsync();
+
+        var running = reloader.ReloadAsync();
+        await loader.WaitForCallsAsync(2);
+        var queued = reloader.ReloadAsync();
+        loader.Gate = false;
+        loader.Release(2);
+
+        (await running.WaitAsync(Bound)).Succeeded.Should().BeTrue();
+        (await queued.WaitAsync(Bound)).Succeeded.Should().BeTrue();
+        afterPublish.Should().NotBeNull("the running reload published");
+        (await afterPublish!.WaitAsync(Bound)).Succeeded.Should().BeTrue();
+        reloader.ReloadsStarted.Should().Be(2, "the late trigger shares the queued reload");
+        loader.Calls.Should().Be(3, "one first load plus two reloads");
+        CallOf(await cache.GetValueAsync(Path).WaitAsync(Bound)).Should().Be(3);
+    }
+
+    [Fact]
     public async Task A_queued_reload_a_reset_overtook_before_it_started_is_superseded_and_publishes_nothing()
     {
         // GitHub #90: a reload asked for before a reset, which starts only after it (here queued

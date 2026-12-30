@@ -7,6 +7,20 @@
 // The .NET tiers are plain commands rather than testwalk's dotnet driver, which would retry a
 // failed test and pass it as a flake.
 
+// Application models that no `statewalk "run"` node here drives. The hook models are driven by the Vitest files beside them, which
+// testwalk does not see. A line goes when a node drives its model, and none is added: testwalk fails a run in which the list grew.
+known-undriven "examples/edit-db/models/hook-lifetime.kdl"
+known-undriven "packages/@bifrostql/app-shell/models/session.kdl"
+known-undriven "packages/@bifrostql/react/models/query-key.kdl"
+known-undriven "packages/@bifrostql/react/models/subscription.kdl"
+known-undriven "packages/@bifrostql/react/models/table-editing.kdl"
+known-undriven "packages/@bifrostql/react/models/table-export.kdl"
+known-undriven "src/BifrostQL.UI/frontend/models/hook-lifetime.kdl"
+known-undriven "src/BifrostQL.UI/frontend/models/latest-clear.kdl"
+known-undriven "src/BifrostQL.UI/frontend/models/latest-keep.kdl"
+known-undriven "src/BifrostQL.UI/frontend/models/latest-on-call.kdl"
+known-undriven "src/BifrostQL.UI/frontend/models/poll.kdl"
+
 // Every test project on the current TFM, Fuzz excluded. A selection is a project path, then
 // further `dotnet test` arguments.
 tier "epic" {

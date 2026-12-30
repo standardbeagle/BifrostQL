@@ -42,6 +42,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # testwalk compares the known-undriven list with the base commit
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -84,8 +86,8 @@ jobs:
 
       - name: Install testwalk and statewalk
         run: |
-          dotnet tool install -g Testwalk --version 0.2.5
-          dotnet tool install -g Statewalk --version 1.2.0
+          dotnet tool install -g Testwalk --version 0.8.0
+          dotnet tool install -g Statewalk --version 1.10.0
 
       - name: Test shipped JS packages
         run: pnpm test:js

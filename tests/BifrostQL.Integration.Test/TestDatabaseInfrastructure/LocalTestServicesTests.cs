@@ -90,6 +90,26 @@ public sealed class LocalTestServicesTests
     }
 
     [Fact]
+    public async Task A_service_that_cannot_start_does_not_keep_the_others_down()
+    {
+        // Docker's own behaviour: an `up` that names a service whose port is taken fails, and the
+        // other services of that call are left stopped or not waited for.
+        var healthy = new List<string>();
+        var said = new List<string>();
+        await LocalTestServices.StartAsync(["mysql", "postgres", "minio"], args =>
+        {
+            if (args.Contains("mysql"))
+                return Task.FromResult((1, "failed to bind host port 127.0.0.1:53306/tcp: address already in use"));
+            if (args.Contains("--wait"))
+                lock (healthy) healthy.Add(args[^1]);
+            return Task.FromResult((0, ""));
+        }, line => { lock (said) said.Add(line); });
+
+        healthy.Should().BeEquivalentTo("postgres", "minio");
+        said.Should().ContainSingle(l => l.Contains("address already in use")).Which.Should().Contain("need mysql will fail");
+    }
+
+    [Fact]
     public void The_compose_file_is_found_above_the_test_binaries_and_declares_every_service_without_a_restart_policy()
     {
         var file = LocalTestServices.FindComposeFile(AppContext.BaseDirectory);

@@ -84,8 +84,8 @@ jobs:
 
       - name: Install testwalk and statewalk
         run: |
-          dotnet tool install -g Testwalk --version 0.2.5
-          dotnet tool install -g Statewalk --version 1.2.0
+          dotnet tool install -g Testwalk --version 0.8.0
+          dotnet tool install -g Statewalk --version 1.10.0
 
       - name: Test shipped JS packages
         run: pnpm test:js

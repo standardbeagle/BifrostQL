@@ -210,6 +210,13 @@ down on SIGTERM (processes killed, databases dropped).
   content root. `restartHost(id, {metadata})` restarts it with new metadata.
   Both return `readyMs` (measured to the first good GraphQL answer) and
   `command`.
+- `signedIn({issuer, audience, people: {ana: {name, roles, claims}}})`: the
+  people a film signs in as, each with a real token. Spread its `host` into
+  `startHost` (auth on, the key made for this take and only in the host's
+  environment) and pass `headers.ana` as `readyHeaders`.
+- `stage.consoleActions({db, graphql, people})`: the console page's actions:
+  `sql`, `sql-rows` (a SELECT, rows by column name), `claims`, and
+  `graphql-ana` for each person. SQL Server only.
 - `stage.vaultAdd(id, {db, name})` + `stage.startUi(id, {port, connect: false})`:
   the desktop UI (`bifrostui --headless`) with the database saved in its vault,
   so the welcome screen shows it and one click connects. That is a real first

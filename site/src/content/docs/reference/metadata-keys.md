@@ -49,8 +49,8 @@ Model load accepts **200** built-in keys: 57 at model scope, 117 at table scope 
 | Key | Applies to | Description |
 |---|---|---|
 | `approval` | table | Table-level switch holding the table's writes for approval: each write is stored as a pending change instead of being applied. The value must be `enabled`; any other value, including an empty one, fails model load. Requires `approver-role`. |
-| `approver-role` | table | Table-level role name whose holder may approve or reject a waiting change on this table. Required with `approval: enabled` and with `hold-events: until-approved`, and refused at model load on a table that has neither. There is no default approver role. |
-| `self-approve` | table | Table-level flag controlling whether the change's requester may approve or reject their own waiting change (when they also hold the `approver-role`), with `approval: enabled` and with `hold-events: until-approved`; on a table that has neither, it is refused at model load. Defaults to `true`. Accepts `true`, `yes`, `on`, `1`, `enabled` or `false`, `no`, `off`, `0`, `disabled` (case-insensitive); any other value refuses model load. |
+| `approver-role` | table | Table-level role name whose holder may approve a pending change on this table. REQUIRED when `approval` is present: an approval gate with no approver is fail-open (nobody can approve, or worse, anybody can) and must not load. There is no implicit/default approver role ever. |
+| `self-approve` | table | Table-level flag controlling whether the change's requester may approve their own pending change (when they also hold the `approver-role`). Defaults to `true`. Accepts `true`, `yes`, `on`, `1`, `enabled` or `false`, `no`, `off`, `0`, `disabled` (case-insensitive); any other value refuses model load. |
 
 ### Audit
 

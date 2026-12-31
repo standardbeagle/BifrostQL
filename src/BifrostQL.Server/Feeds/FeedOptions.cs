@@ -21,9 +21,9 @@ namespace BifrostQL.Server.Feeds
         public required string Title { get; init; }
 
         /// <summary>
-        /// The absolute site URL the feeds belong to (RSS <c>&lt;link&gt;</c>, Atom <c>rel="alternate"</c>).
-        /// Its scheme and host are also the public address of each feed's Atom <c>rel="self"</c> link, so
-        /// that the request's <c>Host</c> header is never echoed.
+        /// The feed's self/site URL (RSS <c>&lt;link&gt;</c>, Atom self link + <c>&lt;id&gt;</c>).
+        /// <para>Atom links it as <c>rel="alternate"</c>. Its scheme and host are the public address of each
+        /// feed's own <c>rel="self"</c> link, so that the request's <c>Host</c> header is never echoed.</para>
         /// </summary>
         public required string Link { get; init; }
 

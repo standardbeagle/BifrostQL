@@ -141,7 +141,14 @@ namespace BifrostQL.Core.Modules.Chat
         string Table,
         string Operation,
         bool Approved,
-        string? Reason) : ChatCompletionEvent;
+        string? Reason) : ChatCompletionEvent
+    {
+        /// <summary>The number of rows the confirmation card listed.</summary>
+        public int ProposedRows { get; init; }
+
+        /// <summary>The number of rows the approved write changed (<see cref="ChatToolConfirmationOutcome.AffectedRows"/>).</summary>
+        public int? AffectedRows { get; init; }
+    }
 
     /// <summary>Which side of a tool round-trip a <see cref="ChatToolActivity"/> reports.</summary>
     public enum ChatToolPhase

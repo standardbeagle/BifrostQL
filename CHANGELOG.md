@@ -102,6 +102,10 @@ apply each breaking or behaviour-change step on the way.
   audited. If you chained `on-state-transition` workflows, put the later steps in the first one. Transitions made by a
   client or by a manual workflow start workflows as before.
 
+- **The trace of a workflow's `parallel` step lists its inner steps.** They were missing, so a failed run did not say
+  which one failed. They come before the `parallel` entry, in the order you wrote them. A step that never ran because
+  another one had failed says `Workflow step did not run, because another step failed.`
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

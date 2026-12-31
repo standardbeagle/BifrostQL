@@ -49,6 +49,7 @@ public sealed class WorkflowRunner : IWorkflowRunner
 {
     private const string InputError = "Invalid workflow input.";
     private const string StepError = "Workflow step failed.";
+    private const string NotRunError = "Workflow step did not run, because another step failed.";
 
     private readonly IReadOnlyDictionary<string, WorkflowDefinition> _workflows;
     private readonly IWorkflowDataExecutor _executor;
@@ -225,9 +226,20 @@ public sealed class WorkflowRunner : IWorkflowRunner
             BifrostErrorSink.Logger?.LogWarning(ex,
                 "Workflow step '{StepName}' ({StepType}) failed as {Code}.", step.Name, step.Type, code);
             return StepRunResult.Failure(
-                new WorkflowStepTrace(step.Name, step.Type, false, Error: StepError),
+                new WorkflowStepTrace(step.Name, step.Type, false, Error: WasTurnedAway(ex) ? NotRunError : StepError),
                 code);
         }
+    }
+
+    // A sibling of a `parallel` step whose failure had already ended the run's transaction.
+    private static bool WasTurnedAway(Exception? ex)
+    {
+        for (var current = ex; current != null; current = current.InnerException)
+        {
+            if (current is ScopeAlreadyFaultedError)
+                return true;
+        }
+        return false;
     }
 
     private static bool IsConflict(Exception? ex)
@@ -418,8 +430,12 @@ public sealed class WorkflowRunner : IWorkflowRunner
         }).ToArray();
 
         var results = await Task.WhenAll(branches.Select(b => b.task));
-        foreach (var branch in branches)
+        foreach (var (branch, result) in branches.Zip(results))
+        {
+            // A composite step's own entry follows its inner steps', as in a sequence.
             context.Trace.AddRange(branch.trace);
+            context.Trace.Add(result.Trace);
+        }
 
         if (results.Any(r => !r.Succeeded))
             throw new WorkflowStepException("step_failed", StepError);

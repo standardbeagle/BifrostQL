@@ -142,7 +142,9 @@ namespace BifrostQL.Core.Resolvers
         public void ThrowIfFaulted()
         {
             if (_firstFault is not null)
-                throw Refusal("A previous statement inside the operation failed; no further statements run in it.");
+                throw new ScopeAlreadyFaultedError(
+                    "A previous statement inside the operation failed; no further statements run in it.", _firstFault)
+                { ErrorCode = (_firstFault as BifrostExecutionError)?.ErrorCode };
         }
 
         /// <summary>Records a failed statement; only the first failure names the operation's error.</summary>

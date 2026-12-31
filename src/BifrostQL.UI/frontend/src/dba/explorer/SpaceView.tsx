@@ -4,6 +4,7 @@ import { dbaSpace } from '../dba-bridge';
 import { DbaRequestStatus, DbaSectionView } from '../DbaUnavailableCard';
 import type { DbaNodeRef } from '../types';
 import { useDbaRequest } from '../useDbaRequest';
+import { UTF8_BOM } from '@standardbeagle/edit-db';
 import { breadcrumb, cells, hasFragmentation, nodeAt, toCsv, type SpaceColour, type SpaceMeasure } from '../viz/space-model';
 import { Treemap } from '../viz/Treemap';
 import { formatBytes } from '../bytes';
@@ -63,7 +64,7 @@ export function SpaceView({ root, rootLabel, onClearRoot }: { root: DbaNodeRef |
             const level = cells(node, measure, colour === 'fragmentation' && hasFragmentation(node) ? 'fragmentation' : 'unused');
             const trail = breadcrumb(space.tree, at);
             const exportCsv = () => {
-              void saveTextFileNative(`space-${node.name}.csv`, toCsv(level), 'Save space data').then(
+              void saveTextFileNative(`space-${node.name}.csv`, UTF8_BOM + toCsv(level), 'Save space data').then(
                 (r) => setSaveNote(r.saved ? 'Saved.' : null),
                 () => setSaveNote('The file was not saved.'),
               );

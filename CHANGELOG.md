@@ -82,6 +82,9 @@ apply each breaking or behaviour-change step on the way.
 - **The foreign-key column filter reaches every linked row.** It listed the first 100 with no search and no note.
   It now has the edit form's search box, and says when the list is cut. The edit form and form runner say so too.
 
+- **Every CSV file from the desktop UI starts with a UTF-8 BOM,** so Excel reads non-ASCII names. Report, chart,
+  pivot, space map and flow files did not; grid, sidebar and SQL result files already did.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

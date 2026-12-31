@@ -277,7 +277,7 @@ async function exportReportCsv(fetcher: GraphQLFetcher, definitionInput: ReportD
   // The same row order as the run on screen.
   const sortTokens = reportBandSort(definition, options.foreignLabels, await bandSortMembers(fetcher, definition, options));
   return exportAllRows({
-    headers: definition.columns.map((column) => column.label ?? options.columnLabel?.(column.column) ?? column.column), format: 'csv', pageSize,
+    headers: definition.columns.map((column) => column.label ?? options.columnLabel?.(column.column) ?? column.column), format: 'csv', pageSize, csv: { bom: true },
     rowCap: options.rowCap, signal: options.signal,
     fetchPage: async (offset, limit) => {
       // The CSV names a linked row as the screen does (its label), not by its key.

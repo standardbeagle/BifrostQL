@@ -89,10 +89,9 @@ public sealed class DeferredReviewQueue
         foreach (var name in item.Tables)
         {
             var table = RequireTable(name);
-            var role = table.GetMetadataValue(MetadataKeys.Approval.ApproverRole);
-            if (!_policies.CanAct(PolicyConfigCollector.FromTable(table), PolicyAction.Update, identity, role ?? string.Empty).Allowed) return null;
-            var self = table.GetMetadataValue(MetadataKeys.Approval.SelfApprove);
-            if (MetadataKeys.Approval.FalseValues.Contains(self?.Trim() ?? string.Empty) && string.Equals(item.Requester, identity.Id, StringComparison.Ordinal)) return null;
+            if (DeferredConfig.FromTable(table).Review is not { } review) return null;
+            if (!_policies.CanAct(PolicyConfigCollector.FromTable(table), PolicyAction.Update, identity, review.ApproverRole).Allowed) return null;
+            if (!review.SelfApprove && string.Equals(item.Requester, identity.Id, StringComparison.Ordinal)) return null;
         }
         return item;
     }

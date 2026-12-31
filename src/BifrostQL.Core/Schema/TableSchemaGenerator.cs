@@ -623,15 +623,36 @@ namespace BifrostQL.Core.Schema
         /// </summary>
         internal static IEnumerable<ColumnDto> UpdateSetColumns(IDbTable table)
         {
-            var generator = new TableSchemaGenerator(table);
             var keys = table.KeyColumns?.Select(k => k.ColumnName).ToHashSet(StringComparer.OrdinalIgnoreCase)
                 ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            return table.Columns.Where(column =>
-                !column.IsPrimaryKey && !keys.Contains(column.ColumnName) && !column.IsComputed && !column.IsIdentity
-                && !IsAutoPopulated(column) && !generator.IsTenantPinned(column)
-                && generator.ExclusionFrom(column, MutateActions.Update, RowInputIdentity(MutateActions.Update), isDelete: false)
-                    == RowInputExclusion.None);
+            return SetColumns(table, MutateActions.Update)
+                .Where(column => !column.IsPrimaryKey && !keys.Contains(column.ColumnName));
         }
+
+        /// <summary>
+        /// The columns an insert into <paramref name="table"/> can SET to a value of the caller's: the
+        /// insert input's fields less the ones the server stamps (<see cref="UpdateSetColumns"/>).
+        /// A key the database does not generate is included.
+        /// </summary>
+        internal static IEnumerable<ColumnDto> InsertSetColumns(IDbTable table) =>
+            SetColumns(table, MutateActions.Insert);
+
+        private static IEnumerable<ColumnDto> SetColumns(IDbTable table, MutateActions action)
+        {
+            var generator = new TableSchemaGenerator(table);
+            return table.Columns.Where(column =>
+                !column.IsComputed && !column.IsIdentity && !generator.IsServerStamped(column)
+                && generator.ExclusionFrom(column, action, RowInputIdentity(action), isDelete: false) == RowInputExclusion.None);
+        }
+
+        /// <summary>
+        /// Whether the server stamps <paramref name="column"/> of <paramref name="table"/> on every
+        /// write (an audit stamp, the tenant column), so a value of the caller's is never stored.
+        /// </summary>
+        internal static bool IsServerStamped(IDbTable table, ColumnDto column) =>
+            new TableSchemaGenerator(table).IsServerStamped(column);
+
+        private bool IsServerStamped(ColumnDto column) => IsAutoPopulated(column) || IsTenantPinned(column);
 
         /// <summary>
         /// The identity rule each row input type is built with: insert leaves identity columns
@@ -664,7 +685,7 @@ namespace BifrostQL.Core.Schema
                     // is overridden below; computed columns never reach here).
                     _ => !column.RequiresInsertValue,
                 };
-                if (IsAutoPopulated(column) || IsTenantPinned(column))
+                if (IsServerStamped(column))
                     isNullable = true;
                 // Grant-conditional write (role-qualified deny or
                 // write-requires): the shared input type must let a caller

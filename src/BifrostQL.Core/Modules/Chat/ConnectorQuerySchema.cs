@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
+using BifrostQL.Core.Schema;
 using BifrostQL.Core.Utils;
 
 namespace BifrostQL.Core.Modules.Chat
@@ -54,17 +56,26 @@ namespace BifrostQL.Core.Modules.Chat
         // ---- column surfaces ----------------------------------------------------
 
         /// <summary>
-        /// The columns a connector tool exposes at all: <c>visibility: hidden</c>
-        /// columns are omitted from the tool schema, default projections, and the
-        /// valid-columns feedback — the same rule every other read surface applies
-        /// (TableSchemaGenerator, AggregateSurface, the meta resolvers).
+        /// The columns a connector tool exposes at all: the ones the table's GraphQL row type
+        /// publishes. A <c>visibility: hidden</c> or <c>blind-index</c> column is absent from the
+        /// tool schema, the default projections, and the valid-columns feedback.
         /// </summary>
         internal static IEnumerable<ColumnDto> VisibleColumns(IDbTable table) =>
-            table.Columns.Where(c => !c.CompareMetadata(MetadataKeys.Ui.Visibility, MetadataKeys.Ui.Hidden));
+            TableSchemaGenerator.PublishedColumns(table);
 
-        /// <summary>Visible columns usable as filter/sort predicates: encrypted columns excluded.</summary>
+        /// <summary>
+        /// The columns a read tool may name: the visible ones that hold no binary data. Media bytes
+        /// never enter the model conversation as text; the media connector is their surface.
+        /// </summary>
+        internal static IEnumerable<ColumnDto> ReadColumns(IDbTable table) =>
+            VisibleColumns(table).Where(c => !IsBinary(c));
+
+        /// <summary>Read columns usable as filter/sort predicates: encrypted columns excluded.</summary>
         internal static IEnumerable<ColumnDto> PredicateColumns(IDbTable table) =>
-            VisibleColumns(table).Where(c => !IsEncrypted(c));
+            ReadColumns(table).Where(c => !IsEncrypted(c));
+
+        internal static bool IsBinary(ColumnDto column) =>
+            ChatConnectorConfig.BinaryColumnTypes.Contains(StringNormalizer.NormalizeType(column.DataType));
 
         internal static bool IsEncrypted(ColumnDto column) =>
             !string.IsNullOrWhiteSpace(column.GetMetadataValue(MetadataKeys.Crypto.Encrypt));
@@ -212,15 +223,61 @@ namespace BifrostQL.Core.Modules.Chat
         // A hidden column gets the same rejection as a nonexistent one, and the
         // valid-columns feedback lists only visible columns — the error message goes
         // to the model, so it must not disclose what the schema hides.
-        internal static ColumnDto ResolveColumn(IDbTable table, string name, string argument)
+        internal static ColumnDto ResolveColumn(
+            IDbTable table, string name, string argument, IEnumerable<ColumnDto> validColumns)
         {
-            if (table.GraphQlLookup.TryGetValue(name, out var column)
-                && !column.CompareMetadata(MetadataKeys.Ui.Visibility, MetadataKeys.Ui.Hidden))
+            if (table.GraphQlLookup.TryGetValue(name, out var column) && VisibleColumns(table).Contains(column))
                 return column;
-            throw new ChatToolInputException(
-                $"Unknown column '{name}' in '{argument}' on {table.GraphQlName}. " +
-                $"Valid columns: {string.Join(", ", VisibleColumns(table).Select(c => c.GraphQlName))}.");
+            throw UnknownColumn(table, validColumns, name, argument);
         }
+
+        /// <summary>Resolves a column a read tool selects; a binary one is refused.</summary>
+        internal static ColumnDto ResolveReadColumn(IDbTable table, string name, string argument)
+        {
+            var column = ResolveColumn(table, name, argument, ReadColumns(table));
+            RejectBinary(column, argument);
+            return column;
+        }
+
+        /// <summary>
+        /// Resolves a column a read tool filters or sorts by: an encrypted one, one the connector's
+        /// guard vetoes and a binary one are refused, in that order.
+        /// </summary>
+        private static ColumnDto ResolvePredicateColumn(
+            IDbTable table, string name, string argument, PredicateGuard? guard)
+        {
+            var column = ResolveColumn(table, name, argument, ReadColumns(table));
+            RejectEncryptedPredicate(column, argument);
+            guard?.Invoke(column, argument);
+            RejectBinary(column, argument);
+            return column;
+        }
+
+        private static void RejectBinary(ColumnDto column, string argument)
+        {
+            if (IsBinary(column))
+                throw BinaryColumn(column, argument);
+        }
+
+        private static ChatToolInputException BinaryColumn(ColumnDto column, string argument) =>
+            new($"Column '{column.GraphQlName}' cannot be used in '{argument}'; it holds binary data.");
+
+        private static ChatToolInputException UnknownColumn(
+            IDbTable table, IEnumerable<ColumnDto> validColumns, string name, string argument) =>
+            new($"Unknown column '{name}' in '{argument}' on {table.GraphQlName}. " +
+                $"Valid columns: {string.Join(", ", validColumns.Select(c => c.GraphQlName))}.");
+
+        /// <summary>
+        /// Why <paramref name="name"/> is not among the columns this caller may use: it holds binary
+        /// data, or, for every other reason (one the caller's policy denies included), it does not
+        /// exist.
+        /// </summary>
+        internal static ChatToolInputException UnusableColumn(
+            IDbTable table, VisibleTable? projected, IEnumerable<ColumnDto> validColumns, string name, string argument) =>
+            table.GraphQlLookup.TryGetValue(name, out var column) && IsBinary(column)
+                && VisibleColumns(table).Contains(column) && projected?.HasColumn(column.ColumnName) == true
+                ? BinaryColumn(column, argument)
+                : UnknownColumn(table, validColumns, name, argument);
 
         // Validation-first encrypted-predicate rejection: without it the read
         // pipeline's guard still refuses the query, but deep in execution as a
@@ -242,9 +299,7 @@ namespace BifrostQL.Core.Modules.Chat
             var leaves = new List<TableFilter>();
             foreach (var columnProperty in filters.EnumerateObject())
             {
-                var column = ResolveColumn(table, columnProperty.Name, "filters");
-                RejectEncryptedPredicate(column, "filters");
-                predicateGuard?.Invoke(column, "filters");
+                var column = ResolvePredicateColumn(table, columnProperty.Name, "filters", predicateGuard);
                 if (columnProperty.Value.ValueKind != JsonValueKind.Object)
                     throw new ChatToolInputException(
                         $"The filter for column '{column.GraphQlName}' must be an operator object, " +
@@ -343,9 +398,7 @@ namespace BifrostQL.Core.Modules.Chat
             if (columnName is null)
                 throw new ChatToolInputException("'sort' requires a 'column'.");
 
-            var column = ResolveColumn(table, columnName, "sort");
-            RejectEncryptedPredicate(column, "sort");
-            predicateGuard?.Invoke(column, "sort");
+            var column = ResolvePredicateColumn(table, columnName, "sort", predicateGuard);
             return $"{column.GraphQlName}_{direction}";
         }
 

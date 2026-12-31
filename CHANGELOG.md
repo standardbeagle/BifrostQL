@@ -154,6 +154,25 @@ apply each breaking or behaviour-change step on the way.
 - **A system-versioned SQL Server table takes inserts.** Its period columns were required in the insert input, though
   the database lets nobody write them. They are now read-only.
 
+- **A `policy-row-scope` with more than one term is refused when the model loads.** `a = {x} OR b = {y}` loaded and
+  then refused every read of the table. The rule takes one term, `column = {context-key}`.
+- **A caller without the context value a `policy-row-scope` needs gets `ACCESS_DENIED`**, as for a tenant filter or a
+  write scope. The code was `BIFROST_EXECUTION_ERROR`; the message is the same.
+- **A wrong `deny-mode` is reported under its own key.** The load refusal named `[policy-actions]`; it now reads
+  `dbo.products [deny-mode]: 'hide' - Unknown deny-mode 'hide'. Valid modes: null, refuse.`
+- **The PostgreSQL sample databases take new rows at once.** The seeds of the organization model and the membership
+  manager inserted fixed ids without moving the id sequences past them, so the first inserts answered `CONFLICT`.
+- **A module name in a profile's `modules` that no registered module has is named in a startup warning.** It was
+  ignored without a word.
+- **A missing encryption key version is refused instead of replaced.** With the first version's file gone, a new
+  random key was made in its place, so blind-index lookups found nothing; with a middle one gone, new values were
+  written under an old key. Both now answer "The server's encryption keys are unavailable; …" and the log names the
+  key and the version. The first use of a new `key-ref` still makes its key. A key store of your own can implement the
+  new `IDataEncryptionKeyStore.ListAsync`; without it, a gap of up to three versions is noticed.
+- **A wrong root key no longer stops every read.** Tables without encrypted columns are served. Reads and writes of
+  the others answer "The server's encryption keys are unavailable; …", where they showed
+  `AUTHENTICATION_TAG_MISMATCH` and `DATABASE_ERROR`, and the log names the key the root key does not open.
+
 - **A configuration fault no longer answers "Database connection failed."** A name in `operations` that nobody
   registered, two operations under one name, an operation named like a generated field, a provider with no registered
   factory or an unknown name, a metadata rule that does not parse and a profile that widens a base rule all sent the

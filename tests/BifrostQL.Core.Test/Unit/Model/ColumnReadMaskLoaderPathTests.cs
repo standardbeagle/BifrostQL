@@ -97,7 +97,8 @@ public sealed class ColumnReadMaskLoaderPathTests : IAsyncLifetime
 
         var act = () => loader.LoadAsync();
 
-        await act.Should().ThrowAsync<Exception>().WithMessage("*deny-mode*");
+        await act.Should().ThrowAsync<ModelConfigValidationException>()
+            .WithMessage("*main.members [deny-mode]: 'cost_rate: refus' - *");
     }
 
     [Fact]
@@ -112,6 +113,7 @@ public sealed class ColumnReadMaskLoaderPathTests : IAsyncLifetime
 
         var act = () => loader.LoadAsync();
 
-        await act.Should().ThrowAsync<Exception>().WithMessage("*deny-mode*");
+        await act.Should().ThrowAsync<ModelConfigValidationException>()
+            .WithMessage("*main.members [deny-mode]: 'hidden' - *");
     }
 }

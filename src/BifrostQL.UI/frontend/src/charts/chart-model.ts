@@ -250,13 +250,16 @@ function validSource(value: unknown): value is ChartSource {
 
 /** A v1 definition in the v2 shape: the first dimension is the category axis, the second the series. */
 function upgradeV1(v1: ChartDefinitionV1): ChartDefinitionV2 {
-  const [dimension, series] = v1.dimensions;
+  // `sort`, `limit` and unknown fields ride along, so a save writes them back;
+  // the limit a save writes on its own is not one the chart asked for.
+  const { dimensions, limit, ...rest } = v1;
+  const [dimension, series] = dimensions;
   return {
-    kind: "bifrost.chart", version: 2, source: v1.source,
+    ...rest, version: 2,
+    ...(limit === undefined || limit === MAX_CHART_CATEGORIES ? {} : { limit }),
     ...(dimension ? { dimension: { column: dimension } } : {}),
     ...(series ? { series: { column: series } } : {}),
-    measures: v1.measures, chartType: v1.chartType,
-  };
+  } as ChartDefinitionV2;
 }
 
 /**
@@ -299,7 +302,8 @@ export function storedChartDefinition(definition: ChartDefinition): ChartDefinit
   const v2Only = v2.hierarchy !== undefined || v2.orderBy !== undefined || v2.topN !== undefined || v2.palette !== undefined || v2.target !== undefined;
   if (!v1Type || !v1Fields || !v1Measures || v2Only) return v2;
   const dimensions = v2.dimension ? [v2.dimension.column, ...(v2.series ? [v2.series.column] : [])] : [];
-  return { kind: "bifrost.chart", version: 1, source: v2.source, dimensions, measures: v2.measures, chartType: v2.chartType, limit: MAX_CHART_CATEGORIES };
+  const { dimension: _dimension, series: _series, ...rest } = v2 as ChartDefinitionV2 & { limit?: number };
+  return { ...rest, version: 1, dimensions, limit: rest.limit ?? MAX_CHART_CATEGORIES };
 }
 
 /** The definition as v2, for readers that already hold a parsed (or freshly built) one. */

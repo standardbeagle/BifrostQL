@@ -5,7 +5,8 @@ const UnsavedEditsContext = createContext<Report | null>(null);
 
 /**
  * Tells the host whether the editor holds work that unmounting it would lose
- * (staged grid edits, in any grid: the table's own or a detail panel's).
+ * (staged grid edits, in any grid: the table's own or a detail panel's; or an
+ * edited record form).
  * `onChange` fires on each change of the combined flag, never twice in a row
  * with the same value, and with `false` when the last dirty grid unmounts.
  * The editor's own navigation guard (`useNavigationBlocker`) covers moves

@@ -144,6 +144,10 @@ apply each breaking or behaviour-change step on the way.
 - **A stored report that is not valid says what is wrong** when you click it, instead of showing nothing.
 - **Opening and saving a chart or a form keeps fields the editor does not use.**
 
+- Desktop UI: browser Back and Forward bring back the grid's table, sort, filters and grouping, and each change makes one history entry. Leaving a table or a record form that way asks first if it holds unsaved edits.
+- Data editor: a grid that opened grouped (`?gb=...`) loads its rows when you choose **No grouping**.
+- Data editor: every date and date-time column, on all four databases, filters with date operators and a date picker, and typed text such as `2026-12` no longer reads as a day in another month.
+
 - **`undo` and `rejectDeferredChangeSet` restore a row with columns the database fills itself.** Undoing a delete on
   a table keyed by a SQL Server `IDENTITY` or a PostgreSQL `GENERATED ALWAYS AS IDENTITY` column answered
   `DATABASE_ERROR`, and the change set stayed `undoing`, so every retry failed the same way. Computed columns, a SQL

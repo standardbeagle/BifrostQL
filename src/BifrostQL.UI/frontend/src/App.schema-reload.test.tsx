@@ -16,7 +16,7 @@ const CONNECTED: ConnectionInfo = {
 };
 
 const flows = vi.hoisted(() => ({ enterEditor: null as (() => void) | null }));
-const editorMounts = vi.hoisted(() => ({ uiPaths: [] as Array<string | undefined>, onLocate: null as ((location: string) => void) | null }));
+const editorMounts = vi.hoisted(() => ({ uiPaths: [] as Array<string | undefined>, navigate: null as ((location: string) => void) | null }));
 
 vi.mock('./connection/session', () => ({ loadSession: vi.fn(() => null), saveSession: vi.fn() }));
 vi.mock('./hooks/useConnectionFlows', () => ({
@@ -36,10 +36,11 @@ vi.mock('./hooks/useConnectionFlows', () => ({
 }));
 vi.mock('@standardbeagle/edit-db', async (importOriginal) => {
   const React = await import('react');
+  const { useNavigate } = await import('@standardbeagle/virtual-router');
   return {
     ...(await importOriginal<Record<string, unknown>>()),
-    default: ({ uiPath, onLocate }: { uiPath?: string; onLocate?: (location: string) => void }) => {
-      editorMounts.onLocate = onLocate ?? null;
+    default: ({ uiPath }: { uiPath?: string }) => {
+      editorMounts.navigate = useNavigate();
       React.useEffect(() => {
         editorMounts.uiPaths.push(uiPath);
         // Mount-only, like the editor's schema read.
@@ -55,7 +56,7 @@ import { SCHEMA_RELOADED_EVENT } from './lib/schema-reload';
 
 beforeEach(() => {
   editorMounts.uiPaths.length = 0;
-  editorMounts.onLocate = null;
+  editorMounts.navigate = null;
   flows.enterEditor = null;
   vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) } as Response)));
 });
@@ -72,7 +73,7 @@ describe('App editor after a schema reload', () => {
     await waitFor(() => expect(flows.enterEditor).not.toBeNull());
     act(() => flows.enterEditor!());
     await waitFor(() => expect(editorMounts.uiPaths).toEqual(['/']));
-    act(() => editorMounts.onLocate!('/tblItem'));
+    act(() => editorMounts.navigate!('/tblItem'));
     // Control: moving within the editor does not remount it.
     expect(editorMounts.uiPaths).toHaveLength(1);
 

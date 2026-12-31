@@ -74,6 +74,27 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A chat write proposal shows what will be written.** The confirmation card of a `chat-connector: plan` table could list
+  a tenant or audit value the server then replaced, or a row the caller cannot see, and an approved change of such a row was
+  recorded as plain `approved`. Columns the server sets are no longer offered to the model and are refused
+  (`Column 'region' on 'tickets' is read-only. The server sets its value.`). An update or delete that names a row that does
+  not exist or that the caller cannot see is refused before any card, with one text for both; so is a proposal that names a
+  row twice. When an approved write affects fewer rows than the card listed, the tool result says so and the
+  conversation's system row ends in `approved, 0 of 1 rows affected`. A write to a table with `approval: enabled` is
+  reported as waiting for its second approval instead of as failed. `ChatToolConfirmationOutcome` and
+  `ChatToolConfirmationDecisionActivity` carry the counts (`AffectedRows`, `ProposedRows`).
+- **The chat's read tools never return binary columns.** `explore_<table>` sent a blob to the model as base64 when the model
+  named it, a `chat-media-column` with vision off included. The explore, aggregate and view tools no longer offer
+  binary columns, and naming one is refused: `Column 'receipt' cannot be used in 'columns'; it holds binary data.` They
+  no longer list `blind-index` columns either, which no read could return.
+- **`pin_to_dashboard` pins only a view of the same conversation.** It accepted any well-formed `viewId` and sent a
+  `pin-proposal` event for a view nobody had been shown. The server remembers the views it showed in memory: after a restart,
+  or on another node, the model has to show the view again.
+- **A blank model answer no longer ends a chat conversation.** It was stored as an empty message, and every later turn ended in
+  `internal-error`. The turn now ends in `provider-error` with `The model returned an empty answer.` and stores no
+  assistant message; it is `retryable` unless a write was approved during that turn. Blank messages already stored are left out of what
+  the model reads, so affected conversations work again.
+
 - **MCP's `bifrost_search` finds rows in a table that has a hidden, masked or encrypted text column.** It used to
   compare every text column, the server refused that read, and the whole table dropped out of the results without a
   word. It now searches the columns the caller may filter by. When two schemas have a table of the same name, each hit
@@ -107,6 +128,26 @@ apply each breaking or behaviour-change step on the way.
 
 - **A system-versioned SQL Server table takes inserts.** Its period columns were required in the insert input, though
   the database lets nobody write them. They are now read-only.
+
+- **A configuration fault no longer answers "Database connection failed."** A name in `operations` that nobody
+  registered, two operations under one name, an operation named like a generated field, a provider with no registered
+  factory or an unknown name, a metadata rule that does not parse and a profile that widens a base rule all sent the
+  operator to a database that was fine. They answer "The server's BifrostQL configuration is invalid; an operator must
+  correct it. The server log names the problem.", as a rule the validator refuses already did.
+
+- **`extensions.codes` names no .NET exception type.** An operation that threw a `FormatException` answered
+  `["OPERATION_FAILED","BIFROST_EXECUTION_ERROR","FORMAT"]`, and one that failed in a query answered `FORMAT` as its
+  `code`. The list now holds the error's own code, and `BIFROST_EXECUTION_ERROR` when BifrostQL raised it. A failure
+  with no code of its own has `BIFROST_EXECUTION_ERROR` as its `code`. The exception stays in the server log. A host's
+  own `IErrorInfoProvider`, registered before `AddBifrostQL`, still decides.
+
+- **With auth off, the log says why a request failed.** Every anonymous error was logged as "GraphQL Error on a link
+  request (message withheld…)", because the message may quote a link value. A host where no object, on any endpoint or
+  profile, is marked `link-read` has no such value, and now logs the message. A host that has one still withholds it.
+
+- **A GraphQL filter on a SQL Server `rowversion` works.** The base64 text a client reads was compared as text, which
+  SQL Server refuses ("Implicit conversion from data type nvarchar to timestamp is not allowed"). A dialect of your own
+  can override the new `ISqlDialect.IsRowVersion`.
 
 - **Approving a queued change that no longer changes a row is refused.** When the row was deleted after the request,
   or moved out of the requester's reach, `approve` answered `true` and `pending_changes` said `approved`, though

@@ -73,4 +73,19 @@ public sealed class BinaryFilterValueTests
 
         result.Parameters.Should().ContainSingle().Which.Value.Should().BeOfType<string>();
     }
+
+    /// <summary>
+    /// <c>timestamp</c> is SQL Server's row version, whose value reads as base64, and a date-time
+    /// everywhere else. "20240131" is valid base64, so decoding it there would compare with bytes.
+    /// </summary>
+    [Fact]
+    public void A_timestamp_is_binary_on_SqlServer_only()
+    {
+        object? Bound(ISqlDialect dialect, string value) => TableFilter.GetSingleFilterParameterized(
+            dialect, new SqlParameterCollection(), "t", "stamp", "_eq", value, "timestamp").Parameters.Single().Value;
+
+        Bound(SqlServerDialect.Instance, "AAAAAAAAB9E=").Should().BeEquivalentTo(new byte[] { 0, 0, 0, 0, 0, 0, 7, 0xD1 });
+        foreach (var dialect in new ISqlDialect[] { PostgresDialect.Instance, MySqlDialect.Instance, SqliteDialect.Instance })
+            Bound(dialect, "20240131").Should().Be("20240131", dialect.GetType().Name);
+    }
 }

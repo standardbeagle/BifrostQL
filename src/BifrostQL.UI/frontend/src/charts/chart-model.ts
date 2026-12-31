@@ -136,7 +136,7 @@ export type ChartData =
     /** Column labels by GraphQL name, as the grid heads them: what legends, tables and exports name a column. */
     labels?: ChartColumnLabels;
   }
-  | { kind: "sankey"; nodes: SankeyNode[]; links: SankeyLink[]; labels?: ChartColumnLabels };
+  | { kind: "sankey"; nodes: SankeyNode[]; links: SankeyLink[]; labels?: ChartColumnLabels; incomplete?: string };
 
 /** A chart's column labels by GraphQL name (`customerId` → "Customer ID"). */
 export type ChartColumnLabels = Readonly<Record<string, string>>;

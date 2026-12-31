@@ -528,6 +528,66 @@ namespace BifrostQL.Server.Test.Feeds
             ambiguous.Response.ContentLength.Should().Be(unknown.Response.ContentLength);
         }
 
+        // ================= per-table feed identity =================
+
+        private static async Task<System.Xml.Linq.XElement> AtomFeedOf(
+            string path, string query = "", FeedOptions? feed = null, string host = "evil.example")
+        {
+            var store = new FakeStore().Add("tok", Principal(), "public.posts");
+            store.Add("tok2", Principal(), "internal_posts");
+            var token = path.Contains("internal", StringComparison.Ordinal) ? "tok2" : "tok";
+            var ctx = NewContext("GET", path);
+            ctx.Request.Scheme = "http";
+            ctx.Request.Host = new HostString(host);
+            ctx.Request.PathBase = "/feeds";
+            ctx.Request.QueryString = new QueryString($"?token={token}{query}");
+            await Middleware(store, TwoSchemaReads().Reads, feed).InvokeAsync(ctx);
+            ctx.Response.StatusCode.Should().Be(200);
+            return System.Xml.Linq.XDocument.Parse(BodyOf(ctx)).Root!;
+        }
+
+        private static string FeedIdOf(System.Xml.Linq.XElement feed)
+            => feed.Elements().Single(e => e.Name.LocalName == "id").Value;
+
+        private static string? LinkOf(System.Xml.Linq.XElement feed, string rel)
+            => (string?)feed.Elements().SingleOrDefault(
+                e => e.Name.LocalName == "link" && (string?)e.Attribute("rel") == rel)?.Attribute("href");
+
+        [Fact]
+        public async Task Each_tables_feed_has_its_own_id_that_does_not_move_with_the_request()
+        {
+            var first = FeedIdOf(await AtomFeedOf("/internal_posts.atom"));
+            var again = FeedIdOf(await AtomFeedOf("/internal.posts.atom", "&limit=3", host: "other.example"));
+            var other = FeedIdOf(await AtomFeedOf("/public.posts.atom"));
+
+            other.Should().NotBe(first);
+            again.Should().Be(first);
+            Uri.IsWellFormedUriString(first, UriKind.Absolute).Should().BeTrue();
+        }
+
+        [Fact]
+        public async Task The_self_link_is_the_feeds_own_url_on_the_configured_origin()
+        {
+            var internalPosts = await AtomFeedOf("/internal.posts.atom", "&limit=3");
+            // "posts" names a table in both schemas, so only the qualified name reaches this one.
+            var publicPosts = await AtomFeedOf("/public.posts.atom");
+
+            // Neither the forged Host nor the query credential appears.
+            LinkOf(internalPosts, "self").Should().Be("https://example.test/feeds/internal_posts.atom?limit=3");
+            LinkOf(publicPosts, "self").Should().Be("https://example.test/feeds/public.posts.atom");
+            LinkOf(internalPosts, "alternate").Should().Be(Feed.Link, "the configured site link stays in the feed");
+        }
+
+        [Fact]
+        public async Task A_link_that_is_not_an_http_url_gives_a_relative_self_link_never_the_host_header()
+        {
+            var feed = new FeedOptions { Title = "t", Link = "urn:example:shop", Author = "a" };
+
+            var document = await AtomFeedOf("/internal_posts.atom", feed: feed);
+
+            LinkOf(document, "self").Should().Be("/feeds/internal_posts.atom");
+        }
+
         // ================= harness =================
 
         private static readonly DateTime Ts = new(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc);

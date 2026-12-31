@@ -207,6 +207,24 @@ describe('TableView content panel row identity (PK snapshot)', () => {
     });
 });
 
+// The panel parsed the text back, so a JSON string "123" was saved as the number 123.
+describe('TableView content panel on a JSON column', () => {
+    it('sends the edited JSON text as it is', async () => {
+        capturedExpand = undefined;
+        mockRows = [{ id: 1, name: 'Alpha', doc: '122' }];
+        mockSaveRoundTrip({});
+        const json: Table = { ...table, columns: [...table.columns.slice(0, 3), makeColumn({ name: 'doc', label: 'Doc', paramType: 'JSON', dbType: 'jsonb' })] };
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        render(<QueryClientProvider client={client}><FetcherProvider value={{ query: fetcherQuery } as unknown as GraphQLFetcher}><PathProvider path="/"><TableView table={json} /></PathProvider></FetcherProvider></QueryClientProvider>);
+        await openPanelAtIndex(0);
+        fetcherQuery.mockClear();
+        await editAndSave('"123"');
+        await waitFor(() => expect(fetcherQuery).toHaveBeenCalled());
+        const [, vars] = fetcherQuery.mock.calls[0] as [string, { detail: Record<string, unknown> }];
+        expect(vars.detail.doc).toBe('"123"');
+    });
+});
+
 describe('TableView Visualize shell event', () => {
     it('dispatches the schema-generated TableFilter<table>Input type name with the active filter', () => {
         // The event is the cross-package contract with the workbench shell: the

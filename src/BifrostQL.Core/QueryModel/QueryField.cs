@@ -102,6 +102,8 @@ namespace BifrostQL.Core.QueryModel
                 QueryType = queryType,
                 IsFragment = false,
                 IncludeResult = IncludeResult,
+                TotalNotSelected = IncludeResult && Fields.All(f => f.Name != "total"),
+                RowsWithoutColumns = IncludeResult && standardFields.Count == 0 && Fields.Any(f => f.Name == "data"),
                 ScalarColumns = standardFields.Where(f => TypeOf(f) == FieldType.Scalar).Select(f => f.ToScalarSql(dbTable, model)).ToList(),
                 AggregateColumns = standardFields.Where(f => TypeOf(f) == FieldType.Aggregate).Select(f => f.ToAggregateSql(dbTable, model)).ToList(),
                 Sort = sort,

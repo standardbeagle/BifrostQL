@@ -73,11 +73,17 @@ apply each breaking or behaviour-change step on the way.
 
 ### Changed
 
+- **A GraphQL query counts a table's rows only when you ask for `total`.** Every query on a table used to send a
+  `COUNT(*)` along with its rows. Now four connected tables are four SQL statements in one round trip, however many
+  rows come back; selecting `total` adds the count. The answers are the same.
+
 - **`@standardbeagle/edit-db` runs on React 19 as well as React 18.** Its peer range is now
   `^18.2.0 || ^19.0.0`. `@bifrostql/react` already allowed both and is now tested on both. Nothing changes for
   an app on React 18. The desktop UI runs on React 19.
 
 ### Fixed
+
+- **`data { __typename }` with no column answers its rows.** It failed with `Error trying to resolve field 'data'`.
 
 - **A custom mutation transformer that reads through the write's connection without declaring it sees the batch's
   earlier rows again.** Since 0.4.57 on a table with change history, and earlier on others, a rule that counted rows

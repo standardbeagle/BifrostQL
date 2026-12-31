@@ -114,6 +114,10 @@ apply each breaking or behaviour-change step on the way.
   request (message withheld…)", because the message may quote a link value. A host where no object, on any endpoint or
   profile, is marked `link-read` has no such value, and now logs the message. A host that has one still withholds it.
 
+- **A GraphQL filter on a SQL Server `rowversion` works.** The base64 text a client reads was compared as text, which
+  SQL Server refuses ("Implicit conversion from data type nvarchar to timestamp is not allowed"). A dialect of your own
+  can override the new `ISqlDialect.IsRowVersion`.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

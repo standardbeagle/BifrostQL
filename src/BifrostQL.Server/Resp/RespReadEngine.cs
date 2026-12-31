@@ -368,58 +368,76 @@ namespace BifrostQL.Server.Resp
 
             var result = await executor.ExecuteAsync(NewIntent(query, userContext, endpoint), cancellationToken);
 
-            var byKey = new Dictionary<string, IReadOnlyDictionary<string, object?>>(StringComparer.Ordinal);
-            foreach (var row in result.Rows)
-            {
-                var token = KeyToken(pkColumn, row.GetValueOrDefault(pkColumn.DbName));
-                if (token is not null)
-                    byKey.TryAdd(token, row); // a PK is unique; first row wins defensively
-            }
-
-            foreach (var i in indices)
-            {
-                var token = KeyToken(pkColumn, keys[i].KeyValues[0]);
-                results[i] = token is not null && byKey.TryGetValue(token, out var row) ? row : null;
-            }
-
-            await ResolveUnmatchedByKeyAsync(
-                executor, keys, indices, table, new[] { pkColumn }, result.Rows.Count, userContext, endpoint, results, cancellationToken);
+            await MapBatchRowsAsync(
+                executor, keys, indices, table, new[] { pkColumn }, result.Rows, userContext, endpoint, results, cancellationToken);
         }
 
         /// <summary>
-        /// A batch maps returned rows back to requested keys by a canonical token, which is exact
-        /// for integer and decimal keys. Any other key type is compared by the DATABASE under its
-        /// own rules (collation, uniqueidentifier and datetime parsing), and those can equate values
-        /// whose invariant strings differ: <c>ALICE</c> and <c>alice</c> under a case-insensitive
-        /// collation, a GUID in upper and lower case, <c>2024-01-01</c> and a datetime. The batch
-        /// fetched such a row but could not tell which key asked for it, so MGET answered nil where
-        /// GET answered the row. A requested key left unmatched while the batch returned rows is
-        /// therefore read alone, through the same single-key read GET uses, so the database decides.
-        /// A batch that returned nothing has nothing a key could have matched, and costs no more.
+        /// Gives each requested key its row from a batch, then reads alone the keys whose answer the
+        /// batch leaves open.
+        ///
+        /// <para>Keys and rows meet on a canonical token, exact for integer and decimal keys. Any
+        /// other key type is compared by the DATABASE under its own rules (collation,
+        /// uniqueidentifier and datetime parsing), which can equate values whose tokens differ:
+        /// <c>ALICE</c> and <c>alice</c> under a case-insensitive collation, a datetime the engine
+        /// rounds. So an unmatched key that could be another spelling of a returned row
+        /// (<see cref="MayEqual"/>) is read alone, through the same single-key read GET uses, and the
+        /// database decides. A returned row that no key claims and none could spell means the engine
+        /// equates something this code does not predict, and then every unmatched key is read. A key
+        /// that resembles no returned row is missing, and costs no further statement.</para>
         /// </summary>
-        private static async Task ResolveUnmatchedByKeyAsync(
+        private static async Task MapBatchRowsAsync(
             IQueryIntentExecutor executor,
             IReadOnlyList<RespKey> keys,
             List<int> indices,
             IDbTable table,
             IReadOnlyList<ColumnDto> keyColumns,
-            int batchRowCount,
+            IReadOnlyList<IReadOnlyDictionary<string, object?>> rows,
             IDictionary<string, object?> userContext,
             string? endpoint,
             IReadOnlyDictionary<string, object?>?[] results,
             CancellationToken cancellationToken)
         {
-            // Only integer and decimal tokens are exact: every other kind (text, uuid, datetime) can be
-            // equal to the engine (a collation, an upper-case uuid, a datetime it rounds) while the
-            // token differs, so unmatched keys of those kinds are read one by one like GET.
-            if (batchRowCount == 0 || keyColumns.All(c => ClassifyKeyColumn(c) is KeyColumnKind.Integer or KeyColumnKind.Decimal))
-                return;
+            var rowValues = rows.Select(row => keyColumns.Select(c => row.GetValueOrDefault(c.DbName)).ToArray()).ToList();
+            var byToken = new Dictionary<string, int>(StringComparer.Ordinal);
+            for (var r = 0; r < rows.Count; r++)
+            {
+                if (CompositeKeyToken(keyColumns, rowValues[r]) is { } token)
+                    byToken.TryAdd(token, r); // a PK is unique; first row wins defensively
+            }
 
-            var resolved = new Dictionary<string, IReadOnlyDictionary<string, object?>?>(StringComparer.Ordinal);
+            var claimed = new bool[rows.Count];
+            var unmatched = new List<int>();
             foreach (var i in indices)
             {
-                if (results[i] is not null)
-                    continue;
+                if (FindRow(keyColumns, keys[i].KeyValues, byToken, rowValues) is { } r)
+                {
+                    results[i] = rows[r];
+                    claimed[r] = true;
+                }
+                else
+                {
+                    unmatched.Add(i);
+                }
+            }
+
+            // A batch that returned nothing has nothing a key could have matched. Integer and decimal
+            // tokens are exact, so an unmatched one is missing.
+            if (rows.Count == 0 || keyColumns.All(c => ClassifyKeyColumn(c) is KeyColumnKind.Integer or KeyColumnKind.Decimal))
+                return;
+
+            bool Resembles(int i, int r) =>
+                Enumerable.Range(0, keyColumns.Count).All(c => MayEqual(keyColumns[c], keys[i].KeyValues[c], rowValues[r][c]));
+
+            var unexplained = Enumerable.Range(0, rows.Count)
+                .Any(r => !claimed[r] && !unmatched.Any(i => Resembles(i, r)));
+            var suspects = unexplained
+                ? unmatched
+                : unmatched.Where(i => Enumerable.Range(0, rows.Count).Any(r => Resembles(i, r))).ToList();
+
+            var resolved = new Dictionary<string, IReadOnlyDictionary<string, object?>?>(StringComparer.Ordinal);
+            foreach (var i in suspects)
+            {
                 // Identical requested keys share one read.
                 var token = CompositeKeyToken(keyColumns, keys[i].KeyValues);
                 if (token is not null && resolved.TryGetValue(token, out var known))
@@ -437,6 +455,94 @@ namespace BifrostQL.Server.Resp
                     resolved[token] = results[i];
             }
         }
+
+        /// <summary>
+        /// The row a requested key names: by its own spelling, else, for a temporal value the database
+        /// returned TYPED, by the instant it spells (<c>2026-01-02</c> and a date column's row). A row
+        /// whose temporal value is text (SQLite) is only ever matched by spelling.
+        /// </summary>
+        private static int? FindRow(
+            IReadOnlyList<ColumnDto> keyColumns, IReadOnlyList<object?> requested,
+            Dictionary<string, int> byToken, List<object?[]> rowValues)
+        {
+            if (CompositeKeyToken(keyColumns, requested) is { } spelled && byToken.TryGetValue(spelled, out var row))
+                return row;
+
+            var instants = requested.ToArray();
+            var parsed = new List<int>();
+            for (var c = 0; c < keyColumns.Count; c++)
+            {
+                if (requested[c] is string text && ParseInstant(keyColumns[c], text) is { } instant)
+                {
+                    instants[c] = instant;
+                    parsed.Add(c);
+                }
+            }
+            return parsed.Count > 0
+                && CompositeKeyToken(keyColumns, instants) is { } token
+                && byToken.TryGetValue(token, out row)
+                && parsed.All(c => rowValues[row][c] is DateTime or DateTimeOffset)
+                    ? row
+                    : null;
+        }
+
+        /// <summary>
+        /// The instant <paramref name="text"/> spells, only where the database cannot read it
+        /// otherwise: a datetime without a zone, or a datetimeoffset with one.
+        /// </summary>
+        private static object? ParseInstant(ColumnDto column, string text)
+        {
+            var kind = ClassifyKeyColumn(column);
+            if (kind is not (KeyColumnKind.DateTime or KeyColumnKind.DateTimeOffset)
+                || ExtendedInstant.Match(text) is not { Success: true } match)
+                return null;
+            var zoned = match.Groups[9].Success;
+            if (kind == KeyColumnKind.DateTime)
+                return !zoned && DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var local)
+                    ? local
+                    : null;
+            return zoned && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var offset)
+                ? offset
+                : null;
+        }
+
+        /// <summary>
+        /// Whether the database could be reading <paramref name="requested"/> as the value
+        /// <paramref name="stored"/>. Deliberately generous, since a false answer makes a key read as
+        /// missing and a true one only costs a statement: text is compared on its ASCII letters and
+        /// digits without case (collations and padding differ in the rest), anything outside printable
+        /// ASCII may equal anything, times within a day may be rounded, truncated or re-zoned, and a
+        /// type this code cannot compare may always be equal.
+        /// </summary>
+        private static bool MayEqual(ColumnDto column, object? requested, object? stored)
+        {
+            var kind = ClassifyKeyColumn(column);
+            if (kind is KeyColumnKind.Integer or KeyColumnKind.Decimal or KeyColumnKind.Guid)
+                return KeyToken(column, requested) == KeyToken(column, stored);
+            if (requested is not string text)
+                return true;
+            if (kind is KeyColumnKind.DateTime or KeyColumnKind.DateTimeOffset)
+            {
+                DateTime? held = stored switch
+                {
+                    DateTime dateTime => dateTime,
+                    DateTimeOffset offset => offset.UtcDateTime,
+                    string s when DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out var p) => p,
+                    _ => null,
+                };
+                return held is not { } value
+                    || !DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out var asked)
+                    || (asked - value).Duration() <= TimeSpan.FromDays(1);
+            }
+            if (stored is not string other || !IsPrintableAscii(text) || !IsPrintableAscii(other))
+                return true;
+            return string.Equals(
+                string.Concat(text.Where(char.IsAsciiLetterOrDigit)),
+                string.Concat(other.Where(char.IsAsciiLetterOrDigit)),
+                StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsPrintableAscii(string text) => text.All(c => c is >= ' ' and <= '~');
 
         /// <summary>
         /// Batches N composite-PK keys against one table into ONE intent: an OR whose branches each
@@ -478,25 +584,8 @@ namespace BifrostQL.Server.Resp
             query.Limit = BatchRowWindow(model, branchByToken.Count);
             var result = await executor.ExecuteAsync(NewIntent(query, userContext, endpoint), cancellationToken);
 
-            var byToken = new Dictionary<string, IReadOnlyDictionary<string, object?>>(StringComparer.Ordinal);
-            var rowKeyValues = new object?[keyColumns.Count];
-            foreach (var row in result.Rows)
-            {
-                for (var c = 0; c < keyColumns.Count; c++)
-                    rowKeyValues[c] = row.GetValueOrDefault(keyColumns[c].DbName);
-                var token = CompositeKeyToken(keyColumns, rowKeyValues);
-                if (token is not null)
-                    byToken.TryAdd(token, row); // a PK is unique; first row wins defensively
-            }
-
-            foreach (var i in indices)
-            {
-                var token = CompositeKeyToken(keyColumns, keys[i].KeyValues);
-                results[i] = token is not null && byToken.TryGetValue(token, out var row) ? row : null;
-            }
-
-            await ResolveUnmatchedByKeyAsync(
-                executor, keys, indices, table, keyColumns, result.Rows.Count, userContext, endpoint, results, cancellationToken);
+            await MapBatchRowsAsync(
+                executor, keys, indices, table, keyColumns, result.Rows, userContext, endpoint, results, cancellationToken);
         }
 
         /// <summary>

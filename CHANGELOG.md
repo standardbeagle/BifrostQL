@@ -90,6 +90,9 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **`MGET` and `EXISTS` on text, date and GUID keys read each table in one statement.** Every key not found cost a
+  statement of its own, and a date key in `yyyy-MM-dd` form cost one even when found. A key is now read alone only when
+  it could be another spelling of a row the batch returned, such as a different case under a case-insensitive collation.
 - **A write the Redis port refuses says why instead of `ERR internal error`.** A value its column cannot hold, a null
   for a required column or a value a model rule refuses reads `ERR a value in the command is not valid for its column`.
   A duplicate key, a foreign-key or check failure or a trigger refusal reads `ERR the write conflicts with a constraint

@@ -3910,6 +3910,7 @@ namespace BifrostQL.Core.QueryModel
         string GetOperator(string op);
         BifrostQL.Core.QueryModel.IdentityInsertSyntax IdentityInsert(string tableReference);
         bool InsertReturnsKeyColumn(System.Collections.Generic.IReadOnlyList<string> keyColumns);
+        bool IsRowVersion(string dataType);
         string LikePattern(string paramName, BifrostQL.Core.QueryModel.LikePatternType patternType);
         string? ListenStatement(string channel);
         string LowerExpression(BifrostQL.Core.QueryModel.SqlExpr expr, BifrostQL.Core.Model.IDbTable table, BifrostQL.Core.QueryModel.SqlParameterCollection parameters, string? tableAlias = null);
@@ -4211,6 +4212,7 @@ namespace BifrostQL.Core.QueryModel
         public virtual string GetOperator(string op) { }
         public virtual BifrostQL.Core.QueryModel.IdentityInsertSyntax IdentityInsert(string tableReference) { }
         public virtual bool InsertReturnsKeyColumn(System.Collections.Generic.IReadOnlyList<string> keyColumns) { }
+        public virtual bool IsRowVersion(string dataType) { }
         protected abstract string KeyIntText(string integer);
         protected abstract string KeyTextInt(string text);
         protected abstract string KeyTextLength(string text);

@@ -67,12 +67,13 @@ namespace BifrostQL.Mcp
             // The endpoint is checked as the host resolves its hosted services, the first point the
             // registered endpoints are known: a misspelled or missing name aborts host startup
             // instead of failing every tool call.
+            services.AddSingleton(new McpServedSurface(endpoint, options));
             services.AddHostedService(sp =>
             {
                 MountAuthRequirement.RequireOneServedEndpoint(sp, endpoint, nameof(AddBifrostMcpHttp), nameof(endpoint));
                 BifrostMcpAdapter.RequirePinnedProfile(sp, options, nameof(AddBifrostMcpHttp));
-                return new McpHttpPostureLogger(
-                    sp.GetRequiredService<ILoggerFactory>().CreateLogger<BifrostMcpAdapter>(), options);
+                return new McpHttpStartup(
+                    sp, sp.GetRequiredService<ILoggerFactory>().CreateLogger<BifrostMcpAdapter>(), options, endpoint);
             });
 
             return services
@@ -143,16 +144,9 @@ namespace BifrostQL.Mcp
             var declarativeTools = requestServices.GetService<DeclarativeToolDocumentProvider>() is { } documents
                 ? await documents.GetAsync(cancellationToken)
                 : null;
-            var sessionScoped = BifrostMcpServerFactory.CreateServerOptions(
-                executor,
-                endpoint,
-                userContextProvider: provider,
-                mutationExecutor: mutationExecutor,
-                enableWrites: authOptions.EnableWrites,
-                toolPolicy: authOptions.ToolPolicy,
-                logger: logger,
-                declarativeTools: declarativeTools,
-                beforeRequestAsync: sessionIdentity.RevalidateAsync);
+            var sessionScoped = BifrostMcpServerFactory.CreateSessionOptions(
+                executor, endpoint, provider, mutationExecutor, authOptions, logger, declarativeTools,
+                sessionIdentity.RevalidateAsync);
 
             sessionOptions.ServerInfo = sessionScoped.ServerInfo;
             sessionOptions.ServerInstructions = sessionScoped.ServerInstructions;
@@ -278,22 +272,40 @@ namespace BifrostQL.Mcp
             }
         }
 
-        /// <summary>Logs the MCP HTTP front-door posture once at host startup.</summary>
-        private sealed class McpHttpPostureLogger : IHostedService
+        /// <summary>
+        /// At host start: logs the MCP HTTP front-door posture, and builds the tool surface a session
+        /// would, so a surface no session could open (a duplicate or built-in tool name, more tools
+        /// than the hard cap) stops the host instead of failing every <c>initialize</c>.
+        /// </summary>
+        private sealed class McpHttpStartup : IHostedService
         {
+            private readonly IServiceProvider _services;
             private readonly ILogger _logger;
             private readonly McpAuthOptions _options;
+            private readonly string? _endpoint;
 
-            public McpHttpPostureLogger(ILogger logger, McpAuthOptions options)
+            public McpHttpStartup(IServiceProvider services, ILogger logger, McpAuthOptions options, string? endpoint)
             {
+                _services = services;
                 _logger = logger;
                 _options = options;
+                _endpoint = endpoint;
             }
 
-            public Task StartAsync(CancellationToken cancellationToken)
+            public async Task StartAsync(CancellationToken cancellationToken)
             {
                 BifrostMcpAdapter.LogStartupAuthPosture(_logger, _options);
-                return Task.CompletedTask;
+                var declarativeTools = _services.GetService<DeclarativeToolDocumentProvider>() is { } documents
+                    ? await documents.GetAsync(cancellationToken)
+                    : null;
+                BifrostMcpServerFactory.CreateServerOptions(
+                    _services.GetRequiredService<IQueryIntentExecutor>(),
+                    _endpoint,
+                    mutationExecutor: _services.GetService<IMutationIntentExecutor>(),
+                    enableWrites: _options.EnableWrites,
+                    toolPolicy: _options.ToolPolicy,
+                    logger: _logger,
+                    declarativeTools: declarativeTools);
             }
 
             public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;

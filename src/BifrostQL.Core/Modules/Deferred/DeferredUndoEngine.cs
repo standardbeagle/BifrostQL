@@ -279,6 +279,8 @@ public sealed class DeferredUndoEngine
                 throw new BifrostExecutionError("The deferred delta is missing its captured concurrency token.");
             data[token] = version;
         }
+        if (delta.InverseOp == "restore")
+            RemoveColumnsTheDatabaseFills(table, delta, data, restoringSoftDeletedRow, token);
 
         // The captured image holds the file references the row itself held.
         if (toWrite)
@@ -311,6 +313,30 @@ public sealed class DeferredUndoEngine
             // Replays a captured row image, which carries hidden columns the original write stamped.
             HiddenColumnWrite = HiddenColumnWrite.Granted,
         };
+    }
+
+    /// <summary>
+    /// Takes out of a restore the captured columns the database fills itself, which it refuses to
+    /// be given: a computed column or row version, and in an update a generated number the write
+    /// left alone (SQL Server and PostgreSQL's <c>GENERATED ALWAYS</c> let no update set one; where
+    /// a client could change it, the old number is restored). A re-inserted row keeps its numbers.
+    /// An update keeps its token: that is its guard, and <see cref="ConcurrencyMutationTransformer"/>
+    /// takes a row version out of the SET.
+    /// </summary>
+    private static void RemoveColumnsTheDatabaseFills(
+        IDbTable table, Delta delta, Dictionary<string, object?> data, bool isUpdate, string? token)
+    {
+        var after = isUpdate && delta.AfterImage is not null ? DeserializeObject(delta.AfterImage, "post-write image") : null;
+        foreach (var column in table.Columns)
+        {
+            var name = column.ColumnName;
+            var isFilled = column.IsComputed
+                ? !(isUpdate && string.Equals(name, token, StringComparison.OrdinalIgnoreCase))
+                : column.IsIdentity && after is not null
+                    && data.TryGetValue(name, out var before) && after.TryGetValue(name, out var written) && Equals(before, written);
+            if (isFilled)
+                data.Remove(name);
+        }
     }
 
     private IDbTable FindTable(string name) => _model.Tables.FirstOrDefault(table =>
@@ -481,7 +507,9 @@ public sealed class DeferredUndoEngine
         var token = table.GetMetadataValue(MetadataKeys.Concurrency.Token);
         foreach (var pair in desired)
         {
-            if (string.Equals(pair.Key, token, StringComparison.OrdinalIgnoreCase)) continue;
+            // The restore does not write these: the token advances, and the database fills the others anew.
+            if (string.Equals(pair.Key, token, StringComparison.OrdinalIgnoreCase)
+                || (table.ColumnLookup.TryGetValue(pair.Key, out var column) && column.IsComputed)) continue;
             var ordinal = reader.GetOrdinal(pair.Key);
             var actual = reader.IsDBNull(ordinal) ? null : BifrostQL.Core.Resolvers.DbCell.Read(reader, ordinal);
             if (!string.Equals(JsonSerializer.Serialize(actual), pair.Value.GetRawText(), StringComparison.Ordinal)) return false;

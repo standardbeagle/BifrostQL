@@ -119,6 +119,25 @@ public sealed class QueryAnalysisIntegrationTests(StandardDbaTestDbs databases, 
             .Should().Be(before, "the actual plan's statement ran in a transaction that was rolled back");
     }
 
+    // T-SQL needs no ';' between statements, so "UPDATE … COMMIT" is one statement to the guard. The
+    // COMMIT ended the transaction Explain (run) promises to roll back, and the update stayed.
+    [Fact]
+    public async Task Actual_plan_of_a_batch_with_its_own_commit_changes_nothing()
+    {
+        SkipUnlessConfigured(BifrostDbProvider.SqlServer);
+        var db = await databases.GetAsync(BifrostDbProvider.SqlServer);
+        await using var bridge = await BridgeHost.StartAsync(db.ConnectionString, BifrostDbProvider.SqlServer);
+        const string read = "SELECT total FROM orders WHERE id = 2";
+        var before = Convert.ToDecimal(await db.ScalarAsync(read), CultureInfo.InvariantCulture);
+
+        var (status, body) = await bridge.PostAsync("dba-plan",
+            new { statement = "UPDATE orders SET total = total + 1000 WHERE id = 2 COMMIT", mode = "actual", confirmExecute = true });
+
+        Convert.ToDecimal(await db.ScalarAsync(read), CultureInfo.InvariantCulture).Should().Be(before, "the bridge answered {0}", body);
+        status.Should().Be(HttpStatusCode.BadRequest);
+        body.ToString().Should().Contain("cannot run one that contains COMMIT or ROLLBACK");
+    }
+
     // SQLite has no actual plans; the update fact pins its card.
     [Theory]
     [InlineData(BifrostDbProvider.SqlServer)]

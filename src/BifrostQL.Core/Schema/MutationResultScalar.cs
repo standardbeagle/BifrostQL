@@ -62,8 +62,13 @@ public static class MutationResultScalar
             "Decimal" => DecimalConvert.ToDecimal(value),
             "Float" => Convert.ToDouble(value, CultureInfo.InvariantCulture),
             // BigInt/Int accept the integral types the pipeline produces (a driver's
-            // last-insert-id is commonly Int64) without conversion.
-            _ => value,
+            // last-insert-id is commonly Int64) without conversion. A key sent in _primaryKey is
+            // text, which neither can serialize.
+            _ => value is string text
+                 && decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+                 && decimal.Truncate(number) == number
+                ? number is >= long.MinValue and <= long.MaxValue ? (long)number : new System.Numerics.BigInteger(number)
+                : value,
         };
     }
 }

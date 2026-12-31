@@ -135,12 +135,62 @@ apply each breaking or behaviour-change step on the way.
 - **A system-versioned SQL Server table takes inserts.** Its period columns were required in the insert input, though
   the database lets nobody write them. They are now read-only.
 
+- **A configuration fault no longer answers "Database connection failed."** A name in `operations` that nobody
+  registered, two operations under one name, an operation named like a generated field, a provider with no registered
+  factory or an unknown name, a metadata rule that does not parse and a profile that widens a base rule all sent the
+  operator to a database that was fine. They answer "The server's BifrostQL configuration is invalid; an operator must
+  correct it. The server log names the problem.", as a rule the validator refuses already did.
+
+- **`extensions.codes` names no .NET exception type.** An operation that threw a `FormatException` answered
+  `["OPERATION_FAILED","BIFROST_EXECUTION_ERROR","FORMAT"]`, and one that failed in a query answered `FORMAT` as its
+  `code`. The list now holds the error's own code, and `BIFROST_EXECUTION_ERROR` when BifrostQL raised it. A failure
+  with no code of its own has `BIFROST_EXECUTION_ERROR` as its `code`. The exception stays in the server log. A host's
+  own `IErrorInfoProvider`, registered before `AddBifrostQL`, still decides.
+
+- **With auth off, the log says why a request failed.** Every anonymous error was logged as "GraphQL Error on a link
+  request (message withheld…)", because the message may quote a link value. A host where no object, on any endpoint or
+  profile, is marked `link-read` has no such value, and now logs the message. A host that has one still withholds it.
+
+- **A GraphQL filter on a SQL Server `rowversion` works.** The base64 text a client reads was compared as text, which
+  SQL Server refuses ("Implicit conversion from data type nvarchar to timestamp is not allowed"). A dialect of your own
+  can override the new `ISqlDialect.IsRowVersion`.
+
 - **Approving a queued change that no longer changes a row is refused.** When the row was deleted after the request,
   or moved out of the requester's reach, `approve` answered `true` and `pending_changes` said `approved`, though
   nothing had been written. Now `approve` answers `CONFLICT`, nothing is recorded, and the change stays `pending`:
   reject it, or approve it again once the row can be written. An insert that a trigger drops on
   PostgreSQL or SQLite is refused the same way. An update that sets the values the row already holds is still
   approved. A client's own write that matches no row is the no-op it was.
+
+- **A `pattern`, `minlength` or `maxlength` the server cannot use is refused at startup.** A pattern with a
+  backreference or a lookaround loaded, and then every write with a value in that column answered `DATABASE_ERROR`; a
+  length like `ten` failed every write of its table and every `_dbSchema` read. The configuration is now invalid, and the
+  log names the table, column and key. A pattern on a table or column with `server-validation: off` still loads, because
+  only clients read it.
+
+- **A problem in a computed column is logged under its own metadata key.** A bad `computed-expr` was reported as
+  `[computed-plugin]`, or as `[file-folder]` with an empty value, and a syntax error in one key hid the problems of the
+  others.
+
+- **`computed-sql` without the model's `raw-sql: enabled` is reported as the configuration fault it is.** Every request
+  answered "Database connection failed." and the log named neither key nor table. The same goes for a `computed-sql`
+  column with a comment in it, which loaded and failed the queries that selected it.
+
+- **A `computed-expr` with an unknown function is refused at startup.** `REVERSE(name)` loaded, and each query that
+  selected the field failed.
+
+- **An explicit `null` for a `NOT NULL` column answers `<field> is required.`** Without a `required` rule it reached the
+  database and answered `DATABASE_ERROR`. This holds for a column with a default too, because a default fills only a
+  column left out. Keys, identity, computed and `rowversion` columns and `populate` columns are not checked. If a
+  trigger of yours replaces such a `null`, set `server-validation: off` on the column.
+
+- **A filter built on `ContextValueFilterTransformerBase` works with a raw claim.** A claim without a mapping arrives as
+  an array, and every query failed with `DATABASE_ERROR`. An array of one is now its value, and text is converted to
+  the column's type, as the tenant filter does. Several values, or a value the column cannot hold, answer
+  `ACCESS_DENIED`, and so do a missing and a `null` value, which had no code.
+
+- **`LEN` in a computed expression counts characters on MySQL.** It counted bytes, so `LEN` of `José` answered 5 where
+  the other engines answer 4. `BYTE_LEN` still counts the bytes of a binary value.
 
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 

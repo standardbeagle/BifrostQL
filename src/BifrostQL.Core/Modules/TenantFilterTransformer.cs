@@ -108,39 +108,7 @@ public sealed class TenantFilterTransformer : ContextValueFilterTransformerBase
     }
 
     private static string? TenantScalar(object? value)
-    {
-        switch (value)
-        {
-            case null:
-                return null;
-            case string text:
-                return text;
-            case System.Text.Json.JsonElement element:
-                return element.ValueKind switch
-                {
-                    System.Text.Json.JsonValueKind.Null => null,
-                    System.Text.Json.JsonValueKind.String => element.GetString(),
-                    System.Text.Json.JsonValueKind.Number => element.GetRawText(),
-                    System.Text.Json.JsonValueKind.Array when element.GetArrayLength() == 1 => TenantScalar(element[0]),
-                    _ => throw NonScalarTenant(),
-                };
-            case System.Collections.IEnumerable sequence:
-            {
-                var items = sequence.Cast<object?>().Take(2).ToList();
-                if (items.Count != 1 || items[0] is System.Collections.IEnumerable and not string)
-                    throw NonScalarTenant();
-                return TenantScalar(items[0]);
-            }
-            case IFormattable formattable:
-                return formattable.ToString(null, System.Globalization.CultureInfo.InvariantCulture);
-            case IConvertible convertible:
-                return convertible.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            default:
-                // An opaque object (a principal, a profile) has no tenant text: its ToString() is
-                // its type name, one value shared by every caller.
-                throw NonScalarTenant();
-        }
-    }
+        => ContextScalar.TryRead(value, out var text) ? text : throw NonScalarTenant();
 
     private static NonScalarTenantException NonScalarTenant() => new();
 }

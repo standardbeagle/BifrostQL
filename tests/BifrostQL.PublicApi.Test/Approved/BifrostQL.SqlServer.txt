@@ -49,6 +49,7 @@ namespace BifrostQL.SqlServer
         public override string DateTimeComparisonReference(string placeholder, string? dataType) { }
         public override string EscapeLikeValue(string value) { }
         public override BifrostQL.Core.QueryModel.IdentityInsertSyntax IdentityInsert(string tableReference) { }
+        public override bool IsRowVersion(string dataType) { }
         protected override string KeyIntText(string integer) { }
         protected override string KeyTextInt(string text) { }
         protected override string KeyTextLength(string text) { }

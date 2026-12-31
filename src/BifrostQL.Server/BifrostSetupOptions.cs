@@ -390,6 +390,9 @@ namespace BifrostQL.Server
             var userContextFunctions = new UserContextFunctionDeclarations();
             userContextFunctions.Add(endpointPath, configMetadataRules, metadataSources);
             services.AddSingleton(userContextFunctions);
+            var linkReads = new LinkReadDeclarations(extensionsLoader, profileRegistry);
+            linkReads.Add(endpointPath, configMetadataRules, metadataSources);
+            services.AddSingleton(linkReads);
             services.AddSingleton<IHttpContextAccessor, HttpContextAccessor>();
 
             // The workflow executor runs sidecar workflow endpoints through the

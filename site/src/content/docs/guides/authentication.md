@@ -143,6 +143,8 @@ CREATE TABLE app_users (
 
 BifrostQL serves every table in the database unless a metadata rule says otherwise, and `app_users` holds password hashes and roles. The `dbo.app_users { visibility: hidden }` rule above takes that table out of the GraphQL schema for every role, while signing in keeps working because sign-in reads the table itself. If the table has another name (`options.UserTable`), use that name in the rule instead, and manage accounts and roles in a migration, a script, or a tool of your own.
 
+API tokens look their person up in the table named by `ApiTokens:People:Table` through BifrostQL's own model, so if that table is hidden, every token call fails with `The API token could not be checked.` For that table, use `policy-actions: read` together with a `tenant-filter` in place of hiding it, and keep password hashes in a separate, hidden table.
+
 Hash passwords with ASP.NET Core's `PasswordHasher<string>` (from `Microsoft.AspNetCore.Identity`), passing the login value as the user argument:
 
 ```csharp

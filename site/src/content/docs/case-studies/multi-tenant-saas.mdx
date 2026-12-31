@@ -99,6 +99,20 @@ builder.Services.AddBifrostQL(o => o.BindStandardConfig(builder.Configuration));
 var app = builder.Build();
 app.UseAuthentication();
 app.UseBifrostLocalAuth();
+
+// DisableAuth is true, so UseBifrostQL() installs no login gate; gate /graphql here.
+app.UseWhen(
+    ctx => ctx.Request.Path.StartsWithSegments("/graphql"),
+    branch => branch.Use(async (ctx, next) =>
+    {
+        if (ctx.User.Identity?.IsAuthenticated != true)
+        {
+            ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+        await next();
+    }));
+
 app.UseBifrostQL();
 await app.RunAsync();
 ```
@@ -141,7 +155,7 @@ A successful login produces an `AppIdentity` whose `TenantId` comes from the use
 }
 ```
 
-When using local auth without `JwtSettings`, `BindStandardConfig` requires `"DisableAuth": true` so startup does not demand an OIDC/JWT section; `app.UseAuthentication()` still populates `HttpContext.User` from the local-auth cookie, and `BifrostHttpMiddleware` projects that identity into the user context. Tenant-filtered tables refuse unauthenticated callers with `ACCESS_DENIED`; if global tables such as `plans` should also require login, add policy metadata or ASP.NET Core authorization. An omitted `limit` argument defaults to 100 rows, bounded by `max-query-rows` (which defaults to 10,000 when unset).
+When you use local auth without `JwtSettings`, `BindStandardConfig` requires `"DisableAuth": true` so startup doesn't demand an OIDC/JWT section. `app.UseAuthentication()` still populates `HttpContext.User` from the local-auth cookie, and `BifrostHttpMiddleware` projects that identity into the user context. Because `"DisableAuth": true` turns off BifrostQL's built-in login gate, `Program.cs` above has its own check in front of `/graphql` that returns 401 to a caller who hasn't signed in. That means global tables such as `plans` need a sign-in too. Tenant-filtered tables still refuse a caller without a tenant with `ACCESS_DENIED`. An omitted `limit` argument defaults to 100 rows, bounded by `max-query-rows`, which defaults to 10,000 when unset.
 
 The tenant rule is the one that matters:
 

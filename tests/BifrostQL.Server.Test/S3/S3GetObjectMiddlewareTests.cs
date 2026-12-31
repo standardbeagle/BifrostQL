@@ -89,6 +89,13 @@ namespace BifrostQL.Server.Test.S3
                 $"(0, 'tenant-a', '{Pointer("blobs/single", Single, "application/octet-stream")}')", // PK value 0
                 $"(9, 'tenant-a', '{Pointer("blobs/empty", Empty, "text/plain")}')",  // zero-byte object
                 $"(7, 'tenant-a', 'corrupt-not-valid-json')",             // unparseable pointer
+                $"(20, 'tenant-a', '{Pointer("blobs/hello", Hello, "text/html")}')",
+                $"(21, 'tenant-a', '{Pointer("blobs/hello", Hello, "image/svg+xml")}')",
+                $"(22, 'tenant-a', '{Pointer("blobs/hello", Hello, "image/png")}')",
+                $"(23, 'tenant-a', '{Pointer("blobs/hello", Hello, "application/pdf")}')",
+                $"(24, 'tenant-a', '{Pointer("blobs/hello", Hello, "text/html; charset=utf-8")}')",
+                $"(25, 'tenant-a', '{Pointer("blobs/hello", Hello, "IMAGE/JPEG")}')",
+                $"(26, 'tenant-a', '{Pointer("blobs/hello", Hello, "application/xhtml+xml")}')",
             }),
             // Composite-PK table: object key is image/{region}/{sku}.
             "CREATE TABLE parts (region TEXT, sku TEXT, image TEXT, PRIMARY KEY(region, sku))",
@@ -141,6 +148,29 @@ namespace BifrostQL.Server.Test.S3
 
             status.Should().Be(200);
             body.Should().Equal(Full);
+        }
+
+        [Theory]
+        [InlineData(20, "text/html", "attachment")]
+        [InlineData(21, "image/svg+xml", "attachment")]
+        [InlineData(24, "text/html; charset=utf-8", "attachment")]
+        [InlineData(26, "application/xhtml+xml", "attachment")]
+        [InlineData(0, "application/octet-stream", "attachment")]
+        [InlineData(1, "text/plain", "attachment")]
+        [InlineData(22, "image/png", "inline")]
+        [InlineData(23, "application/pdf", "inline")]
+        [InlineData(25, "IMAGE/JPEG", "inline")]
+        public async Task A_download_keeps_its_type_and_says_how_a_browser_shows_it(int id, string contentType, string disposition)
+        {
+            foreach (var (method, range) in new[] { ("GET", (string?)null), ("GET", "bytes=0-0"), ("HEAD", null) })
+            {
+                var (status, _, ctx) = await Run(SignedA($"/assets/data/{id}", method, range));
+
+                status.Should().Be(range is null ? 200 : 206);
+                ctx.Response.ContentType.Should().Be(contentType);
+                ctx.Response.Headers.ContentDisposition.ToString().Should().Be(disposition);
+                ctx.Response.Headers.XContentTypeOptions.ToString().Should().Be("nosniff");
+            }
         }
 
         [Fact]

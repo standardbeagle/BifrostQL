@@ -64,6 +64,7 @@ namespace BifrostQL.Server.Test.S3
             "main.assets { tenant-filter: tenant_id }",
             "main.assets.data { file: json }",
             "main.parts.image { file: json }",
+            "main.parts.photo { file: `type:image;maxSize:8;accept:image/png` }",
         };
 
         private string[] SeedSql() => new[]
@@ -78,7 +79,7 @@ namespace BifrostQL.Server.Test.S3
                 $"(5, 'tenant-a', NULL)",  // fresh single-PK target, no object
                 $"(7, 'tenant-b', NULL)",  // cross-tenant destination: owned by tenant-b
             }),
-            "CREATE TABLE parts (region TEXT, sku TEXT, image TEXT, PRIMARY KEY(region, sku))",
+            "CREATE TABLE parts (region TEXT, sku TEXT, image TEXT, photo TEXT, PRIMARY KEY(region, sku))",
             "INSERT INTO parts(region, sku, image) VALUES ('us', 'widget', NULL)", // composite-PK target
         };
 
@@ -321,6 +322,31 @@ namespace BifrostQL.Server.Test.S3
             status.Should().Be(501);
             xml.Element("Code")!.Value.Should().Be("NotImplemented");
         }
+
+        // ---- put: what the column accepts -----------------------------------------------
+
+        [Theory]
+        [InlineData("image/jpeg", 4, "InvalidArgument")]
+        [InlineData(null, 4, "InvalidArgument")]
+        [InlineData("image/png", 9, "EntityTooLarge")]
+        public async Task A_file_the_column_refuses_is_the_callers_error_and_stores_nothing(
+            string? contentType, int size, string code)
+        {
+            var log = new FakeLogger<S3Middleware>();
+            var ctx = PutA("/parts/photo/us/widget", new byte[size], contentType);
+            ctx.Response.Body = new MemoryStream();
+            await Build(logger: log).InvokeAsync(ctx);
+
+            ctx.Response.StatusCode.Should().Be(400);
+            ctx.Response.Body.Seek(0, SeekOrigin.Begin);
+            XElement.Load(ctx.Response.Body).Element("Code")!.Value.Should().Be(code);
+            log.Collector.GetSnapshot().Should().NotContain(e => e.Level >= LogLevel.Warning);
+            (await RunGet(GetA("/parts/photo/us/widget"))).Status.Should().Be(404);
+        }
+
+        [Fact]
+        public async Task Control_a_file_the_column_accepts_is_stored()
+            => (await Run(PutA("/parts/photo/us/widget", new byte[8], "image/png"))).Status.Should().Be(200);
 
         // ---- object sub-resources ------------------------------------------------------
 

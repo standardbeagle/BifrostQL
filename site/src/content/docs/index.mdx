@@ -1,17 +1,19 @@
 ---
 title: "GraphQL API for Your Existing SQL Database"
-description: "Publish SQL Server, PostgreSQL, MySQL, or SQLite as a GraphQL API in .NET with joins, mutations, opt-in tenancy, and a desktop SQL workbench."
+description: "Serve an existing SQL database as a GraphQL API in .NET with joins, mutations, and opt-in tenant rules."
 template: splash
 hero:
   title: ""
   tagline: ""
 ---
 
+import DemoVideo from '../../components/DemoVideo.astro';
+
 <div class="hero-container">
 
-<h1 class="hero-headline">A GraphQL API for the SQL database you already have.</h1>
+<h1 class="hero-headline">Put a GraphQL API on your existing SQL database.</h1>
 
-<p class="hero-sub">BifrostQL reads the schema of an existing SQL Server, PostgreSQL, MySQL, or SQLite database in .NET and serves queries, mutations, filtering, joins, and pagination without code generation or mapping files.</p>
+<p class="hero-sub">BifrostQL is a .NET library that reads your SQL Server, PostgreSQL, MySQL/MariaDB, or SQLite (experimental) schema and serves queries, joins, mutations, and paging without generated code.</p>
 
 <div class="bridge-visual">
 	<span class="bridge-node">Database</span>
@@ -21,12 +23,32 @@ hero:
 	<span class="bridge-node">GraphQL API</span>
 </div>
 
+<DemoVideo scene="front-doors" title="One config, many ways in" description="Follow one SQL Server shop whose four tools each usually need their own glue, and then watch one BifrostQL config serve all four over GraphQL, Postgres, Redis, and OData." />
+
+<a href="/BifrostQL/getting-started/" class="cta-button">Get Started</a>
+
+<p><a href="/BifrostQL/getting-started/examples/">Example projects</a> · <a href="https://github.com/standardbeagle/BifrostQL">GitHub</a></p>
+
 <hr class="prismatic-line" />
 
+One GraphQL request with nested tables runs as a single SQL batch, so your app makes one round trip. You wire BifrostQL into ASP.NET Core to query and edit existing tables.
+
+## Quick setup
+
+You need the .NET 9 SDK or newer and a SQL Server database loaded with [shop.sql](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/quickstart/db/shop.sql) (it creates the tables and rows, not the database or a login). On your own database, change the connection string and start with `{ _dbSchema { graphQlName } }`.
+
+Create an app, then add the server and dialect package (one per database engine):
+
 ```bash
+dotnet new web -n MyBifrostApi
+cd MyBifrostApi
 dotnet add package BifrostQL.Server
-dotnet add package BifrostQL.SqlServer # or BifrostQL.Ngsql, BifrostQL.MySql, BifrostQL.Sqlite
+dotnet add package BifrostQL.SqlServer
 ```
+
+`BifrostQL.Ngsql` is PostgreSQL; another engine also changes the `using` and `Register` line ([Connect a database](/BifrostQL/getting-started/connect-a-database/)).
+
+`Program.cs` calls `DbConnFactoryResolver.Register` to supply your engine's connection factory, since dialect packages don't self-register.
 
 ```csharp
 // Program.cs
@@ -43,10 +65,12 @@ app.UseBifrostQL();
 await app.RunAsync();
 ```
 
+Configure your connection string and auth in `appsettings.json`, putting your own login in the connection string:
+
 ```json
 {
   "ConnectionStrings": {
-    "bifrost": "Server=localhost;Database=mydb;User Id=sa;Password=xxx;TrustServerCertificate=True"
+    "bifrost": "Server=localhost;Database=shop;User Id=sa;Password=xxx;TrustServerCertificate=True"
   },
   "BifrostQL": {
     "DisableAuth": true
@@ -54,9 +78,11 @@ await app.RunAsync();
 }
 ```
 
-`BindStandardConfig` requires a `BifrostQL` section, `ConnectionStrings:bifrost`, and either `JwtSettings` or `BifrostQL:DisableAuth` set to `true` (local development only). Authentication is enabled by default and startup throws `ArgumentOutOfRangeException` when `JwtSettings` is missing. Dialect packages do not self-register, so call `DbConnFactoryResolver.Register` before `builder.Build()`.
+`BindStandardConfig` needs `ConnectionStrings:bifrost` and `BifrostQL`. Auth is on by default and startup stops without `JwtSettings`; `DisableAuth: true` turns signing in off for everyone, so keep it to local development and see [Authentication](/BifrostQL/guides/authentication/) to turn it on. Local SQL Server's self-signed certificate needs `TrustServerCertificate=True` because the driver validates certificates by default.
 
-Against `customers` and `orders` tables linked by `customer_id`, the generated `/graphql` endpoint answers filtered, sorted, paged queries with nested relationships:
+## Run a query
+
+Run `dotnet run --urls http://localhost:5000` and open `http://localhost:5000/` for GraphiQL, the interactive browser query page (`BifrostQL:Playground` defaults to `/` and `BifrostQL:Path` defaults to `/graphql`). Query `shop`, where `orders` joins `customers`:
 
 ```graphql
 {
@@ -71,72 +97,78 @@ Against `customers` and `orders` tables linked by `customer_id`, the generated `
 }
 ```
 
+That returns:
+
 ```json
 {
   "data": {
     "orders": {
       "data": [
-        { "id": 1042, "status": "open", "customers": { "name": "Acme Corp" } }
+        { "id": 5, "status": "open", "customers": { "name": "Ben Ortiz" } },
+        { "id": 4, "status": "open", "customers": { "name": "Ada Park" } },
+        { "id": 1, "status": "open", "customers": { "name": "Ada Park" } }
       ],
-      "total": 1
+      "total": 3
     }
   }
 }
 ```
 
-<a href="/BifrostQL/getting-started/" class="cta-button">Get Started</a>
+`total` counts every matching row, even when `limit` returns a smaller page. Tables with a primary key also get mutations, such as `mutation { orders(update: { id: 1, status: "shipped" }) }`, which returns the row's key, here `1`.
 
-<p><a href="/BifrostQL/getting-started/examples/">Example projects</a> · <a href="https://github.com/standardbeagle/BifrostQL">GitHub</a></p>
+If the query returns `"Database connection failed."`, check the server log for a missing `Register` call, a refused certificate, or a wrong login or database name.
+
+## What's included
 
 <div class="not-content value-grid">
 
 <div class="value-card">
-<h3><a href="/BifrostQL/concepts/schema-generation/">Schema-driven</a></h3>
-<p>Add a table or column, restart, and the GraphQL field appears with the correct type. The database is the source of truth.</p>
+<h3><a href="/BifrostQL/concepts/schema-generation/">Schema from the database</a></h3>
+<p>When you add a table or column and restart, the new field appears with its mapped type without a schema file.</p>
 </div>
 
 <div class="value-card">
 <h3><a href="/BifrostQL/guides/joins/">Relationship fields</a></h3>
-<p>Foreign keys, matching key names, child collections, and many-to-many relationships become nested GraphQL fields automatically.</p>
+<p>Foreign keys, matching key names, and join tables become nested fields, and child lists return paged <code>data</code>.</p>
 </div>
 
 <div class="value-card">
-<h3><a href="/BifrostQL/guides/mutations/">Full mutations</a></h3>
-<p>Insert, update, upsert, delete, and batch operations are generated from primary key metadata.</p>
+<h3><a href="/BifrostQL/guides/mutations/">Mutations and batch saves</a></h3>
+<p>Tables with a primary key get insert, update, upsert, delete, batch, and graph saves (a parent with children). Each batch or graph save is one transaction.</p>
 </div>
 
 <div class="value-card">
-<h3><a href="/BifrostQL/guides/org-model/">Fail-closed tenant isolation</a></h3>
-<p>Declare <code>tenant-filter</code> metadata on a table to inject a tenant <code>WHERE</code> clause on reads, pin the tenant column on writes, and reject requests missing a tenant claim with <code>ACCESS_DENIED</code>. Tables without <code>tenant-filter</code> stay unscoped.</p>
+<h3><a href="/BifrostQL/guides/org-model/">Tenant isolation</a></h3>
+<p>Add a <code>tenant-filter</code> rule in <code>BifrostQL:Metadata</code> to filter reads and pin writes to the caller's tenant. A login without a tenant claim gets <code>ACCESS_DENIED</code>, and with sign-in off every request to that table is refused; other tables stay open.</p>
 </div>
 
 <div class="value-card">
-<h3><a href="/BifrostQL/reference/dialects/">Four databases, one API</a></h3>
-<p>SQL Server, PostgreSQL, MySQL, and SQLite share the same GraphQL surface. A dialect layer handles identifiers, pagination, concat, and pivots per engine.</p>
+<h3><a href="/BifrostQL/reference/dialects/">Four SQL databases</a></h3>
+<p>SQL Server, PostgreSQL, MySQL/MariaDB, and SQLite (experimental) share one GraphQL API. A dialect layer handles identifiers, paging, concat, and pivots.</p>
 </div>
 
 <div class="value-card">
 <h3><a href="/BifrostQL/concepts/protocol-adapters/">Seven protocol front doors</a></h3>
-<p>Expose the same auth and transformer pipeline over PostgreSQL wire (pgwire), Redis RESP, LDAP, gRPC, OData v4, S3, and MCP alongside GraphQL.</p>
+<p>Opt into pgwire, Redis RESP, LDAP, gRPC, OData v4, S3, or MCP to serve the same tables over other protocols. Each has its own sign-in and shares tenant, policy, and mutation rules. OData v4 and pgwire (<code>SELECT</code> subset) are read-only; Redis writes are opt-in. Port-based ones bind loopback, and pgwire and RESP need your certificate and logins.</p>
 </div>
 
 <div class="value-card">
-<h3><a href="/BifrostQL/guides/extensibility/">Extend without forking</a></h3>
-<p>Register filter transformers, mutation transformers, before-commit veto hooks, and async validators through DI or <code>AddBifrostQL</code> options. Built-in modules auto-register from metadata.</p>
+<h3><a href="/BifrostQL/guides/extensibility/">Hooks and transformers</a></h3>
+<p>Register filter and mutation transformers, before-commit veto hooks, and async validators through DI or <code>AddBifrostQL</code>. Built-in modules load from metadata.</p>
 </div>
 
 <div class="value-card">
 <h3><a href="/BifrostQL/guides/embedded-editor/">Embeddable React editor</a></h3>
-<p>Embed <code>&lt;Editor&gt;</code> from <code>@standardbeagle/edit-db</code> to render a schema-driven data grid and edit forms from <code>_dbSchema</code>. Its data layer, TanStack Query hooks and a client, lives in <a href="/BifrostQL/guides/react-hooks/"><code>@bifrostql/react</code></a>.</p>
+<p>Drop <code>&lt;Editor&gt;</code> from <code>@standardbeagle/edit-db</code> into React for a grid and forms from <code>_dbSchema</code>. Its hooks live in <a href="/BifrostQL/guides/react-hooks/"><code>@bifrostql/react</code></a>.</p>
 </div>
 
 <div class="value-card">
 <h3><a href="/BifrostQL/guides/desktop-app/">Desktop navigator</a></h3>
-<p>Point <code>bifrostui</code> at SQL Server, PostgreSQL, MySQL, or SQLite for a GraphQL playground, an Access-style visual query builder, and an editable data grid.</p>
+<p>Point <code>bifrostui</code> at your database for a GraphQL playground, visual query builder, and editable grid.</p>
 </div>
 
 </div>
 
-<p>BifrostQL is an MIT-licensed .NET library targeting .NET 9, .NET 10, and .NET 11. Install <code>BifrostQL.Server</code> (with transitive <code>BifrostQL.Core</code> and <code>BifrostQL.Abstractions</code>) and a dialect package: <code>BifrostQL.SqlServer</code>, <code>BifrostQL.Ngsql</code> (PostgreSQL), <code>BifrostQL.MySql</code>, or <code>BifrostQL.Sqlite</code>. Optional packages add MCP hosting (<code>BifrostQL.Mcp</code>) and the <code>bifrost</code> CLI (<code>BifrostQL.Tool</code>, .NET 10).</p>
+<p>BifrostQL is MIT-licensed for .NET 9, 10, and 11; keep every <code>BifrostQL.*</code> package on one version. <code>BifrostQL.Tool</code> (.NET 10) adds the <code>bifrost</code> CLI. <code>BifrostQL.Mcp</code> and <code>BifrostQL.Aws</code> aren't on nuget.org; reference them from source.</p>
 
 </div>

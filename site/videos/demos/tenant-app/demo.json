@@ -1,31 +1,10 @@
 {
   "name": "tenant-app",
-  "viewport": {
-    "width": 1920,
-    "height": 1080
-  },
-  "uiZoom": 1.5,
-  "fps": 30,
-  "captionBand": 100,
-  "lint": {
-    "strict": true,
-    "maxOutro": 5
-  },
-  "cardBrand": {
-    "name": "BifrostQL",
-    "sub": "standardbeagle"
-  },
   "posterAt": 20,
   "setup": {
     "upstream": "./upstream.mjs",
     "waitFor": "http://127.0.0.1:5321/",
     "upstreamReadyMs": 180000
-  },
-  "brand": {
-    "image": "../../assets/sb-logo-light.png",
-    "position": "band",
-    "width": 150,
-    "opacity": 0.6
   },
   "segments": [
     {
@@ -39,28 +18,12 @@
     },
     {
       "id": "card-outro",
-      "type": "card",
-      "dur": 5,
-      "kicker": "BifrostQL · open source · .NET",
       "title": "One database, every tenant.",
       "sub": "Set the tenant rule once on the server. Your app never adds a company filter to a request.",
-      "cta": {
-        "cmd": "dotnet add package BifrostQL.Server",
-        "url": "github.com/standardbeagle/bifrostql",
-        "typed": false
-      },
       "footer": "tenant-filter · tenant-context-key · BifrostQL:Metadata"
     }
   ],
   "narration": {
-    "provider": "minimax",
-    "voice": "English_captivating_female1",
-    "minimax": {
-      "model": "speech-2.8-hd",
-      "speed": 1.15,
-      "pitch": -1,
-      "timbre": -10
-    },
     "segments": [
       {
         "id": "n1",

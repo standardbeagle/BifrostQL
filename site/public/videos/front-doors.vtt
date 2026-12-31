@@ -1,0 +1,143 @@
+WEBVTT
+
+00:00:00.028 --> 00:00:01.658
+This shop runs SQL Server.
+
+00:00:01.658 --> 00:00:04.228
+The web app, the analyst, an old service,
+
+00:00:04.228 --> 00:00:06.673
+and the bookkeeper all need its orders,
+
+00:00:06.973 --> 00:00:08.650
+but they speak different languages.
+
+00:00:09.203 --> 00:00:10.721
+You write the web app's API,
+
+00:00:10.721 --> 00:00:12.945
+copy nightly to Postgres for the analyst,
+
+00:00:12.945 --> 00:00:14.626
+sync Redis for the old service,
+
+00:00:14.626 --> 00:00:16.633
+and export weekly for the bookkeeper.
+
+00:00:16.633 --> 00:00:18.368
+You've probably maintained this.
+
+00:00:18.917 --> 00:00:21.295
+All four need their own login, and their own
+
+00:00:21.295 --> 00:00:23.565
+rule for who sees west's or east's orders.
+
+00:00:23.865 --> 00:00:26.736
+Then order 1 ships. SQL Server says shipped,
+
+00:00:26.736 --> 00:00:29.803
+but the copy, cache, and export still say open.
+
+00:00:30.858 --> 00:00:33.212
+BifrostQL is a .NET library you host
+
+00:00:33.212 --> 00:00:35.762
+as one service connected to SQL Server.
+
+00:00:36.062 --> 00:00:37.426
+One config, many ways
+
+00:00:37.426 --> 00:00:39.700
+in. It speaks each tool's language.
+
+00:00:41.082 --> 00:00:42.407
+In appsettings.json,
+
+00:00:42.407 --> 00:00:44.858
+you start with the connection string.
+
+00:00:44.858 --> 00:00:47.176
+One rule on orders keeps each login
+
+00:00:47.176 --> 00:00:50.025
+to its own region. Then you switch on OData
+
+00:00:50.025 --> 00:00:52.476
+and set the Postgres and Redis ports.
+
+00:00:53.870 --> 00:00:56.364
+Now the analyst points psql at the port
+
+00:00:56.364 --> 00:00:58.475
+we just set and signs in as west.
+
+00:00:58.475 --> 00:01:00.330
+It lists west's three orders.
+
+00:01:00.630 --> 00:01:02.677
+There's no Postgres server behind it.
+
+00:01:03.709 --> 00:01:06.842
+The web app queries GraphQL for order 1: Ada Park,
+
+00:01:06.842 --> 00:01:09.913
+her trail tent, and two headlamps in one request.
+
+00:01:10.931 --> 00:01:12.105
+For the old service,
+
+00:01:12.105 --> 00:01:14.277
+redis-cli fetches order 1 by its key.
+
+00:01:14.277 --> 00:01:16.508
+Then curl reads the bookkeeper's OData
+
+00:01:16.508 --> 00:01:18.621
+feed and gets the same three orders.
+
+00:01:19.635 --> 00:01:22.538
+The web app ships order 1 with a mutation.
+
+00:01:22.538 --> 00:01:25.096
+Ask psql, redis-cli, and OData again,
+
+00:01:25.396 --> 00:01:26.744
+and all answer shipped.
+
+00:01:26.744 --> 00:01:28.034
+Nothing needs syncing,
+
+00:01:28.034 --> 00:01:29.441
+because there's no copy.
+
+00:01:31.377 --> 00:01:33.947
+The east login asks all four for order 1
+
+00:01:34.247 --> 00:01:35.290
+and gets nothing.
+
+00:01:35.290 --> 00:01:37.807
+That's the same one rule from the config.
+
+00:01:37.807 --> 00:01:39.894
+Then psql lists east's two orders.
+
+00:01:41.723 --> 00:01:43.552
+In Program.cs, Postgres and Redis
+
+00:01:43.552 --> 00:01:45.603
+each take one line and a certificate.
+
+00:01:45.603 --> 00:01:48.263
+You also write one class that checks the logins.
+
+00:01:48.263 --> 00:01:50.702
+The extra doors stay off until you add them.
+
+00:01:51.516 --> 00:01:52.764
+There's one config now.
+
+00:01:52.764 --> 00:01:54.934
+Every tool reads the shop's live orders.
+

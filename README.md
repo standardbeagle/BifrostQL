@@ -1,14 +1,43 @@
 # BifrostQL
 
-**Zero-config GraphQL API for your existing database. One connection string. Full API.**
+BifrostQL is a .NET library that reads an existing SQL Server, PostgreSQL, MySQL/MariaDB, or SQLite schema and serves a GraphQL API with queries, filters, sorting, paging, nested relationships, and mutations. You write no schema file and run no code generator: change the database, restart the host, and the new fields appear.
 
 [Documentation](https://dev.standardbeagle.com/BifrostQL/) | [GitHub](https://github.com/standardbeagle/BifrostQL) | [NuGet](https://www.nuget.org/packages/BifrostQL.Server) | [Changelog](CHANGELOG.md)
 
 [![BifrostQL.Server](https://img.shields.io/nuget/v/BifrostQL.Server?label=BifrostQL.Server)](https://www.nuget.org/packages/BifrostQL.Server)
 [![@bifrostql/react](https://img.shields.io/npm/v/@bifrostql/react?label=%40bifrostql%2Freact)](https://www.npmjs.com/package/@bifrostql/react)
 
+[![Watch: one BifrostQL config connects SQL Server to the web app, analyst, old service, and bookkeeper](site/public/videos/front-doors-poster.png)](https://dev.standardbeagle.com/BifrostQL/)
+
+*One `shop` order read through GraphQL, `psql`, `redis-cli`, and OData under the same tenant and policy rules.*
+
+## Quick Start
+
+You need the .NET 9 SDK or newer. Run [shop.sql](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/quickstart/db/shop.sql) in an empty `shop` database, or use your own.
+
+Create a web project and add `BifrostQL.Server` plus a dialect package (one per database engine). This uses SQL Server; for PostgreSQL (`BifrostQL.Ngsql`), MySQL, or experimental SQLite, see [Databases](#databases) and [Connect a Database](https://dev.standardbeagle.com/BifrostQL/getting-started/connect-a-database/).
+
+```bash
+dotnet new web -n MyBifrostApi
+cd MyBifrostApi
+dotnet add package BifrostQL.Server
+dotnet add package BifrostQL.SqlServer
+```
+
+Edit `appsettings.json` with your server, login, and password (`shop.sql` creates no login). Local SQL Server needs `TrustServerCertificate=True` for its self-signed TLS cert. `DisableAuth: true` is local dev only; see [Authentication](#authentication).
+
+```json
+{
+  "ConnectionStrings": {
+    "bifrost": "Server=localhost;Database=shop;User Id=your_login;Password=your_password;TrustServerCertificate=True"
+  },
+  "BifrostQL": {"Path": "/graphql", "Playground": "/graphiql", "DisableAuth": true}
+}
+```
+
+Replace `Program.cs`. Dialect packages don't self-register, so call `DbConnFactoryResolver.Register` first.
+
 ```csharp
-// Program.cs - that's it
 using BifrostQL.Core.Model;
 using BifrostQL.Server;
 using BifrostQL.SqlServer;
@@ -22,63 +51,142 @@ app.UseBifrostQL();
 await app.RunAsync();
 ```
 
-```json
-// appsettings.json
+If `Register` is missing, TLS fails, or your credentials or database are wrong, the host still starts and the browser sees `"Database connection failed."`. Check the server log for the cause, like `No factory registered for provider 'SqlServer'`.
+
+Pass `--urls` because `dotnet new web` picks a random port:
+
+```bash
+dotnet run --urls http://localhost:5000
+```
+
+Open `http://localhost:5000/graphiql` for GraphiQL, the query page in the browser. On your own database, run `{ _dbSchema { graphQlName } }` to list your tables. On `shop`, query open `orders` with customer names and the count next to the rows:
+
+```graphql
 {
-  "ConnectionStrings": {
-    "bifrost": "Server=localhost;Database=mydb;User Id=sa;Password=xxx"
-  },
-  "BifrostQL": { "Path": "/graphql", "Playground": "/graphiql", "DisableAuth": true }
+  orders(limit: 5, filter: { status: { _eq: "open" } }, sort: [id_desc]) {
+    data { id status customers { name } }
+    total
+  }
 }
 ```
 
-That's a complete GraphQL API. Every table, every column, every relationship. Queries, mutations, filtering, pagination, joins -- all generated from your schema at startup.
+That returns:
 
-(`DisableAuth: true` is for local development. With auth on, which is the default, startup requires a `JwtSettings` section. See [Authentication](#authentication).)
+```json
+{
+  "data": {
+    "orders": {
+      "data": [
+        {"id": 5, "status": "open", "customers": {"name": "Ben Ortiz"}},
+        {"id": 4, "status": "open", "customers": {"name": "Ada Park"}},
+        {"id": 1, "status": "open", "customers": {"name": "Ada Park"}}
+      ],
+      "total": 3
+    }
+  }
+}
+```
 
-**Building a product on it?** Start with [Building an App on BifrostQL](https://dev.standardbeagle.com/BifrostQL/guides/building-apps/): your backend is the schema plus metadata, with no API code.
+## Authentication
 
-## What It Does
+Auth is on by default. If `DisableAuth` is unset or `false` without `JwtSettings`, startup stops with `"GraphQL auth is enabled and JwtSettings is missing from config"`.
 
-- **Reads your database schema, builds a GraphQL API.** Add a table or column, restart, and the field appears with the correct type and validation. No code generation. No mapping files.
-- **Solves the N+1 problem.** BifrostQL generates one SQL query per table in the request, not one per row. All queries are sent in a single database round-trip and read back as multiple result sets. See [How BifrostQL solves N+1](#how-bifrostql-solves-n1) below.
-- **Relationship fields.** Foreign keys (composite keys included), matching key names, and many-to-many tables become nested GraphQL fields.
-- **Directus-style filtering and pagination.** Filter on any field with operators like `_eq`, `_contains`, `_gt`, `_in`. Pagination via `limit`/`offset`, capped server-side by `max-query-rows`. Sorting via enum fields.
-- **Full mutation support.** Insert, update, upsert, delete, batch, and graph saves -- generated from primary key metadata, each batch or graph save in one transaction. BifrostQL matches your input fields by name and does the right thing.
+For bearer auth without touching `Program.cs`, remove `DisableAuth` and add `JwtSettings:Bearer` (`Authority` must be `https`; `Audience` is required):
 
-## What Else Ships
+```json
+{
+  "JwtSettings": {
+    "Bearer": {"Authority": "https://your-idp.com", "Audience": "your-api"}
+  }
+}
+```
 
-Everything below is in the box. Each item links to its guide.
+`AddBifrostQL` registers bearer validation itself; see the [Authentication guide](https://dev.standardbeagle.com/BifrostQL/guides/authentication/) for local auth and OIDC. Mount other front doors (protocols onto the same tables) like `UseBifrostBinary`, `UseBifrostChat`, and `MapBifrostMcp` after `UseBifrostQL()` or `UseBifrostEndpoints()`, which install auth. MCP starts at `McpAuthOptions.Mode = FailClosed` until you set bearer auth or `AnonymousDev` ([MCP server guide](https://dev.standardbeagle.com/BifrostQL/guides/mcp-server/)).
 
-**Security and data rules**
-- [Authorization policies](https://dev.standardbeagle.com/BifrostQL/guides/authorization/): row scope, column read/write deny, per-role grants
-- [Multi-tenant org model](https://dev.standardbeagle.com/BifrostQL/guides/org-model/) and [tenant isolation](https://dev.standardbeagle.com/BifrostQL/guides/modules/)
-- [Field encryption and masking](https://dev.standardbeagle.com/BifrostQL/concepts/field-encryption/), with [key rotation](https://dev.standardbeagle.com/BifrostQL/guides/field-encryption/)
-- [Data retention and right-to-erasure](https://dev.standardbeagle.com/BifrostQL/guides/retention/)
+## What You Get from the Schema
 
-**Write workflows**
-- [Server operations](https://dev.standardbeagle.com/BifrostQL/guides/server-operations/): named, server-side C# operations with one transaction each
-- [State machines](https://dev.standardbeagle.com/BifrostQL/guides/state-machines/), [workflows](https://dev.standardbeagle.com/BifrostQL/guides/workflows/), [approval workflows](https://dev.standardbeagle.com/BifrostQL/guides/approval-workflows/), [deferred effects (undo window)](https://dev.standardbeagle.com/BifrostQL/guides/deferred-effects/)
-- [Change history](https://dev.standardbeagle.com/BifrostQL/guides/change-history/) and [CDC / outbound events](https://dev.standardbeagle.com/BifrostQL/guides/cdc-events/)
-- [Mutation hooks](https://dev.standardbeagle.com/BifrostQL/guides/mutation-hooks/) and [extensibility](https://dev.standardbeagle.com/BifrostQL/guides/extensibility/)
-- [File storage](https://dev.standardbeagle.com/BifrostQL/guides/file-storage/)
+- **Queries, sorting, and paging:** Tables get filters (`_eq`, `_neq`, `_gt`, `_in`, `_contains`), generated sort enums (`id_desc`), and `limit`/`offset` paging (100 rows default). `max-query-rows` caps reads at 10,000 (`{ _maxQueryRows }` reads it).
+- **`DECIMAL` values:** `DECIMAL` columns return as JSON strings (`"price": "249.00"`), so parse them as strings.
+- **Relationships:** Foreign keys (composite included), matching keys, and join tables become nested fields keeping their table names. A many-to-one relationship returns a single nested object (`customers { name }`), while a one-to-many relationship returns a paged list under `data` (`order_items { data { quantity products { name price } } }`).
 
-**Other front doors to the same data** ([protocol adapters](https://dev.standardbeagle.com/BifrostQL/concepts/protocol-adapters/)). Every one reads and writes through the same tenant, policy and mutation pipeline as GraphQL.
-- [PostgreSQL wire protocol (pgwire)](https://dev.standardbeagle.com/BifrostQL/guides/pgwire/) for BI tools
-- [Redis wire protocol (RESP)](https://dev.standardbeagle.com/BifrostQL/guides/resp/)
-- [LDAP directory](https://dev.standardbeagle.com/BifrostQL/guides/ldap/)
-- [gRPC](https://dev.standardbeagle.com/BifrostQL/guides/grpc/), [OData v4](https://dev.standardbeagle.com/BifrostQL/guides/odata/), [S3-compatible objects](https://dev.standardbeagle.com/BifrostQL/guides/s3/)
-- [MCP server (agent tools)](https://dev.standardbeagle.com/BifrostQL/guides/mcp-server/)
-- [Binary WebSocket transport](https://dev.standardbeagle.com/BifrostQL/guides/binary-transport/), [Prometheus metrics](https://dev.standardbeagle.com/BifrostQL/guides/prometheus/), [RSS/Atom feeds](https://dev.standardbeagle.com/BifrostQL/guides/feeds/)
-- [LLM chat endpoints](https://dev.standardbeagle.com/BifrostQL/guides/llm-chat/) over your tables
+### Mutations
 
-**Clients and tools**
-- [React hooks and components](https://dev.standardbeagle.com/BifrostQL/guides/react-hooks/) (`@bifrostql/react`)
-- [Embeddable data editor](https://dev.standardbeagle.com/BifrostQL/guides/embedded-editor/) (`@standardbeagle/edit-db`)
-- [Desktop app](https://dev.standardbeagle.com/BifrostQL/guides/desktop-app/) and [data workbench](https://dev.standardbeagle.com/BifrostQL/guides/workbench/): grids, forms, SQL editor, ERD, pivots, charts, dashboards
-- [CLI tool](#cli-tool)
+Tables with a primary key get insert, update, upsert, delete, `_batch`, and graph save mutations. Single-column keys return the row's key (`0` if unmatched); it isn't a row count. Run these two separately:
 
-## Supported Databases
+```graphql
+mutation { products(insert: { name: "Widget", price: 9.99 }) }
+```
+
+That returns `4`.
+
+```graphql
+mutation { orders(update: { id: 1, status: "shipped" }) }
+```
+
+That returns `1`. A `_batch` mutation runs multiple writes in one transaction. A graph save writes a parent with its children in one input and one transaction; see the [mutations guide](https://dev.standardbeagle.com/BifrostQL/guides/mutations/).
+
+### How It Avoids N+1
+
+```graphql
+{
+  orders(limit: 50) {
+    data { id status customers { name email } order_items { data { quantity } } }
+  }
+}
+```
+
+Measured on SQL Server, fetching 50 `orders` with `customers` and `order_items` sends **3 statements in one round trip** (`orders`, `customers`, `order_items`), the same 3 for 5 orders or 50, and selecting `total` adds a count. BifrostQL parses the query, builds one statement per table (joining children to the parent key page), and runs one batch. For those 50 orders, a resolver that queries per row runs 101 queries (1 + 50 + 50), while DataLoader is wired by hand per relationship and takes one round trip per nesting level.
+
+## Rules in Metadata
+
+Put rules in `BifrostQL:Metadata` using CSS-like selectors. On `shop`, scope `orders` by `region`:
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      "dbo.orders { tenant-filter: region }"
+    ]
+  }
+}
+```
+
+A tenant is the customer or region a login belongs to, and a claim is a value the login or token carries. Being signed in isn't enough because the tenant claim (`bifrost:tenant` for built-in logins) has to be there, so with `DisableAuth: true` requests to `orders` answer `ACCESS_DENIED`. Once a caller carries that claim, `orders` returns and writes only rows for that `region`, while unmarked tables stay open.
+
+Soft delete (not `shop`'s columns) pairs a table rule with `:root`:
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      ":root { user-audit-key: user_id; }",
+      "dbo.orders { soft-delete: deleted_at; soft-delete-by: deleted_by_user_id }"
+    ]
+  }
+}
+```
+
+`soft-delete-by` and `*-by` rules need `user-audit-key` on `:root`, or the model won't load. The common keys and selectors are in [Metadata Rule Syntax](#metadata-rule-syntax), and the [configuration reference](https://dev.standardbeagle.com/BifrostQL/reference/configuration/) has the rest.
+
+## Other Front Doors
+
+Alongside GraphQL, seven [protocol adapters](https://dev.standardbeagle.com/BifrostQL/concepts/protocol-adapters/) share the tenant, policy, and mutation pipeline. On one host, an order changed through GraphQL read as `shipped` in `psql`, `redis-cli`, and OData, while another region's login got nothing from any of them. Each protocol uses its own sign-in (pgwire password, Redis user, HTTP Basic, bearer token), then applies the same rules.
+
+| Protocol | Port or path | What it can do |
+|----------|--------------|----------------|
+| [PostgreSQL wire (pgwire)](https://dev.standardbeagle.com/BifrostQL/guides/pgwire/) | `5432` | Read-only `SELECT` subset for BI tools |
+| [Redis wire (RESP)](https://dev.standardbeagle.com/BifrostQL/guides/resp/) | `6379` | Reads; writes opt-in |
+| [LDAP](https://dev.standardbeagle.com/BifrostQL/guides/ldap/) | `389` | Directory over tables |
+| [gRPC](https://dev.standardbeagle.com/BifrostQL/guides/grpc/) | `5090` | Typed RPC over schema |
+| [OData v4](https://dev.standardbeagle.com/BifrostQL/guides/odata/) | `/odata` | Read-only OData v4 |
+| [S3 objects](https://dev.standardbeagle.com/BifrostQL/guides/s3/) | `/s3` | S3-compatible object API |
+| [MCP server](https://dev.standardbeagle.com/BifrostQL/guides/mcp-server/) | `stdio`, `/mcp` | Agent tools (`src/BifrostQL.Mcp`, not on NuGet) |
+
+Every adapter starts off; port-based ones bind loopback until widened, and `pgwire` and `RESP` need your TLS cert and credential store.
+
+Apart from those seven, `BifrostQL.Server` adds four HTTP/WebSocket endpoints: [Binary WebSocket transport](https://dev.standardbeagle.com/BifrostQL/guides/binary-transport/), [Prometheus metrics](https://dev.standardbeagle.com/BifrostQL/guides/prometheus/), [RSS/Atom feeds](https://dev.standardbeagle.com/BifrostQL/guides/feeds/), and [LLM chat endpoints](https://dev.standardbeagle.com/BifrostQL/guides/llm-chat/).
+
+## Databases
 
 | Database | Status | Package | Factory |
 |----------|--------|---------|---------|
@@ -87,28 +195,33 @@ Everything below is in the box. Each item links to its guide.
 | MySQL / MariaDB | Production | `BifrostQL.MySql` | `MySqlDbConnFactory` |
 | SQLite | Experimental | `BifrostQL.Sqlite` | `SqliteDbConnFactory` |
 
-Dialect packages do not register themselves. Call `DbConnFactoryResolver.Register` once for each engine you use, before the host starts. See [Connect a Database](https://dev.standardbeagle.com/BifrostQL/getting-started/connect-a-database/).
+See [Connect a Database](https://dev.standardbeagle.com/BifrostQL/getting-started/connect-a-database/) for per-engine setup.
+
+## What Else Ships
+
+Start with [Building an App on BifrostQL](https://dev.standardbeagle.com/BifrostQL/guides/building-apps/) to build a backend from tables and metadata with no API code.
+
+- **Control access and privacy:** Enforce [authorization policies](https://dev.standardbeagle.com/BifrostQL/guides/authorization/), [multi-tenant org model](https://dev.standardbeagle.com/BifrostQL/guides/org-model/), [tenant isolation](https://dev.standardbeagle.com/BifrostQL/guides/modules/), [field encryption and masking](https://dev.standardbeagle.com/BifrostQL/concepts/field-encryption/) with [key rotation](https://dev.standardbeagle.com/BifrostQL/guides/field-encryption/), and [data retention and right-to-erasure](https://dev.standardbeagle.com/BifrostQL/guides/retention/).
+- **Automate multi-step writes:** Run [server operations](https://dev.standardbeagle.com/BifrostQL/guides/server-operations/), [state machines](https://dev.standardbeagle.com/BifrostQL/guides/state-machines/), [workflows](https://dev.standardbeagle.com/BifrostQL/guides/workflows/), [approval workflows](https://dev.standardbeagle.com/BifrostQL/guides/approval-workflows/), and [deferred effects (undo window)](https://dev.standardbeagle.com/BifrostQL/guides/deferred-effects/).
+- **Track changes and files:** Add [change history](https://dev.standardbeagle.com/BifrostQL/guides/change-history/), [CDC / outbound events](https://dev.standardbeagle.com/BifrostQL/guides/cdc-events/), [mutation hooks](https://dev.standardbeagle.com/BifrostQL/guides/mutation-hooks/), [extensibility](https://dev.standardbeagle.com/BifrostQL/guides/extensibility/), and [file storage](https://dev.standardbeagle.com/BifrostQL/guides/file-storage/).
+- **Build UIs and browse data:** Use [React hooks and components](https://dev.standardbeagle.com/BifrostQL/guides/react-hooks/) (`@bifrostql/react`), [embeddable data editor](https://dev.standardbeagle.com/BifrostQL/guides/embedded-editor/) (`@standardbeagle/edit-db`), [desktop app](https://dev.standardbeagle.com/BifrostQL/guides/desktop-app/), [data workbench](https://dev.standardbeagle.com/BifrostQL/guides/workbench/), and [CLI tool](#cli).
 
 ## Packages
-
-**Current release: tag `v0.4.28` = NuGet `0.4.740`, npm `@bifrostql/react` / `@bifrostql/types` `0.4.0`.**
 
 ### NuGet
 
 | Package | Version | What it is |
 |---------|---------|------------|
-| `BifrostQL.Server` | [![nuget](https://img.shields.io/nuget/v/BifrostQL.Server)](https://www.nuget.org/packages/BifrostQL.Server) | ASP.NET Core hosting, auth, and every HTTP and raw-wire front door. Start here. |
-| `BifrostQL.Core` | [![nuget](https://img.shields.io/nuget/v/BifrostQL.Core)](https://www.nuget.org/packages/BifrostQL.Core) | The GraphQL engine: model, schema, SQL generation, modules |
-| `BifrostQL.Abstractions` | [![nuget](https://img.shields.io/nuget/v/BifrostQL.Abstractions)](https://www.nuget.org/packages/BifrostQL.Abstractions) | Contracts for module and dialect authors (metadata keys, error type, SQL primitives) |
+| `BifrostQL.Server` | [![nuget](https://img.shields.io/nuget/v/BifrostQL.Server)](https://www.nuget.org/packages/BifrostQL.Server) | ASP.NET Core host, auth, front doors |
+| `BifrostQL.Core` | [![nuget](https://img.shields.io/nuget/v/BifrostQL.Core)](https://www.nuget.org/packages/BifrostQL.Core) | GraphQL engine, SQL, modules |
+| `BifrostQL.Abstractions` | [![nuget](https://img.shields.io/nuget/v/BifrostQL.Abstractions)](https://www.nuget.org/packages/BifrostQL.Abstractions) | Module and dialect contracts |
 | `BifrostQL.SqlServer` | [![nuget](https://img.shields.io/nuget/v/BifrostQL.SqlServer)](https://www.nuget.org/packages/BifrostQL.SqlServer) | SQL Server dialect |
 | `BifrostQL.Ngsql` | [![nuget](https://img.shields.io/nuget/v/BifrostQL.Ngsql)](https://www.nuget.org/packages/BifrostQL.Ngsql) | PostgreSQL dialect |
 | `BifrostQL.MySql` | [![nuget](https://img.shields.io/nuget/v/BifrostQL.MySql)](https://www.nuget.org/packages/BifrostQL.MySql) | MySQL / MariaDB dialect |
 | `BifrostQL.Sqlite` | [![nuget](https://img.shields.io/nuget/v/BifrostQL.Sqlite)](https://www.nuget.org/packages/BifrostQL.Sqlite) | SQLite dialect |
-| `BifrostQL.Tool` | [![nuget](https://img.shields.io/nuget/v/BifrostQL.Tool)](https://www.nuget.org/packages/BifrostQL.Tool) | `bifrost` CLI (`dotnet tool`) |
+| `BifrostQL.Tool` | [![nuget](https://img.shields.io/nuget/v/BifrostQL.Tool)](https://www.nuget.org/packages/BifrostQL.Tool) | `bifrost` CLI |
 
-The libraries target net9.0, net10.0 and net11.0.
-
-`BifrostQL.Mcp` (MCP server) and `BifrostQL.Aws` (S3 storage provider) are packable but **not published to NuGet yet**. Reference them from source (`src/BifrostQL.Mcp`, `src/BifrostQL.Aws`) until they are.
+Libraries target `net9.0`, `net10.0`, `net11.0`. Reference `BifrostQL.Mcp` and `BifrostQL.Aws` from `src/` (not on NuGet).
 
 ### npm
 
@@ -118,361 +231,83 @@ The libraries target net9.0, net10.0 and net11.0.
 | `@bifrostql/types` | [![npm](https://img.shields.io/npm/v/@bifrostql/types)](https://www.npmjs.com/package/@bifrostql/types) | Shared TypeScript types |
 | `@standardbeagle/edit-db` | [![npm](https://img.shields.io/npm/v/@standardbeagle/edit-db)](https://www.npmjs.com/package/@standardbeagle/edit-db) | Embeddable data editor |
 
-`@bifrostql/app-shell`, `@bifrostql/binary-client` and `@bifrostql/codegen` live in `packages/` but are not published.
+`@bifrostql/app-shell`, `@bifrostql/binary-client`, `@bifrostql/codegen` stay unpublished in `packages/`.
 
-### Versioning
+**Versioning:** NuGet and npm put the CI run number in the third segment instead of the git tag. Keep every `BifrostQL.*` package on one version; [CHANGELOG.md](CHANGELOG.md) maps tags to NuGet versions, and `@bifrostql/react` has a [changelog](packages/@bifrostql/react/CHANGELOG.md).
 
-- **NuGet versions are `0.4.<CI run number>`**, so they don't match git tag numbers: tag `v0.4.28` published `0.4.740`. `@standardbeagle/edit-db` follows the same number. `@bifrostql/react` and `@bifrostql/types` have their own semver.
-- **Keep every `BifrostQL.*` package on the same version.** They are built, tested and released together from one commit, so mixing versions is untested.
-- [CHANGELOG.md](CHANGELOG.md) maps each tag to its NuGet version and lists breaking changes with their migration steps. The React package keeps its own [changelog](packages/@bifrostql/react/CHANGELOG.md).
+## CLI
 
-## Module System
-
-Cross-cutting concerns handled via metadata configuration. No custom code required for common patterns.
-
-**Tenant Isolation** -- For tables configured with `tenant-filter`, the query pipeline adds a tenant predicate from the authenticated user's context. The mutation pipeline scopes updates and deletes to that tenant and pins the tenant column on inserts and updates.
-
-```
-"dbo.orders { tenant-filter: tenant_id }"
-```
-
-**Soft Delete** -- DELETE mutations become UPDATE mutations that set a timestamp. SELECT queries automatically exclude soft-deleted rows and expose `_includeDeleted` for administrative reads.
-
-```
-"dbo.orders { soft-delete: deleted_at; soft-delete-by: deleted_by_user_id }"
-```
-
-**Audit Columns** -- `created_by`, `updated_by`, `created_on`, `updated_on` populated automatically from the authenticated user context.
-
-```
-"dbo.*.createdOn { populate: created-on; }"
-"dbo.*.updatedOn { populate: updated-on; }"
-```
-
-**Visibility Control** -- Hide system tables, internal columns, or entire schemas from the API.
-
-```
-"dbo.sys*, *.__* { visibility: hidden; }"
-```
-
-**Automatic Claim Filters** -- Map arbitrary user-context claims to table columns for row-level security beyond a single tenant ID.
-
-```
-"dbo.orders { auto-filter: organization_id:org_id,region_id:region }"
-```
-
-All module configuration uses a CSS-like selector syntax with glob patterns. Apply rules to one table, a pattern of tables, or every table in a schema.
-
-## Quick Start
-
-### Install
-
-```bash
-dotnet new web -n MyBifrostApi
-cd MyBifrostApi
-dotnet add package BifrostQL.Server
-dotnet add package BifrostQL.SqlServer  # or BifrostQL.Ngsql, BifrostQL.MySql, BifrostQL.Sqlite
-```
-
-### Configure
-
-Add your connection string and BifrostQL settings to `appsettings.json`:
-
-```json
-{
-  "ConnectionStrings": {
-    "bifrost": "Server=localhost;Database=mydb;User Id=sa;Password=xxx"
-  },
-  "BifrostQL": {
-    "Path": "/graphql",
-    "Playground": "/graphiql",
-    "DisableAuth": true,
-    "Provider": "sqlserver"
-  }
-}
-```
-
-`Provider` is optional. Without it, BifrostQL works out the engine from the connection string, and fails at startup if it can't.
-
-### Wire Up
-
-Replace your `Program.cs`:
-
-```csharp
-using BifrostQL.Core.Model;
-using BifrostQL.Server;
-using BifrostQL.SqlServer;
-
-// Dialect packages do not self-register. Register the provider you installed.
-DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer, cs => new SqlServerDbConnFactory(cs));
-
-var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddBifrostQL(o => o.BindStandardConfig(builder.Configuration));
-builder.Services.AddCors();
-
-var app = builder.Build();
-app.UseCors(x => x.AllowAnyMethod().AllowAnyHeader().AllowAnyOrigin());
-app.UseBifrostQL();
-await app.RunAsync();
-```
-
-Without the `Register` call, startup fails with `No factory registered for provider …`.
-
-### Run
-
-```bash
-dotnet run
-# GraphQL playground at http://localhost:5000/graphiql
-# API endpoint at http://localhost:5000/graphql
-```
-
-### CLI Tool
-
-BifrostQL includes a CLI tool for schema introspection, config generation, and local serving:
+Install `BifrostQL.Tool` (.NET 10) for schema tools or a local server:
 
 ```bash
 dotnet tool install -g BifrostQL.Tool
-bifrost serve --connection-string "Server=localhost;Database=mydb;..."
-bifrost schema --connection-string "..."
-bifrost config-generate --connection-string "..."
+bifrost serve --connection-string "Server=localhost;Database=shop;User Id=your_login;Password=your_password" --trust-server-certificate
 ```
 
-Other commands: `init`, `export` (json, sql, markdown), `config-validate`, `test`, `doctor`, `watch`. Run `bifrost help` for the full list.
-
-## Query Examples
-
-```graphql
-# Get all users with pagination
-{
-  users(limit: 10, offset: 0, sort: [name_asc]) {
-    data {
-      userId
-      name
-      email
-    }
-  }
-}
-
-# Filter with operators
-{
-  orders(filter: { status: { _eq: "shipped" }, total: { _gt: 100 } }) {
-    data {
-      orderId
-      total
-      status
-    }
-  }
-}
-
-# Relationship fields - no config needed for matching keys
-{
-  orders {
-    data {
-      orderId
-      customers {
-        name
-      }
-    }
-  }
-}
-
-# Insert mutation
-mutation {
-  products(insert: { name: "Widget", price: 9.99 })
-}
-```
-
-## How BifrostQL Solves N+1
-
-Most GraphQL servers hit the database once per field resolver. A query that fetches 50 orders with their customers triggers 1 query for orders + 50 queries for customers -- the classic N+1 problem. DataLoader batching reduces this but still requires careful implementation per relationship.
-
-BifrostQL takes a different approach: **one query per table, regardless of row count**.
-
-When BifrostQL receives a GraphQL request, it:
-
-1. **Parses the full query tree** into a `GqlObjectQuery` structure before executing anything
-2. **Generates one SQL statement per table** referenced in the query. Joins use correlated subqueries to scope child rows to their parents.
-3. **Sends all statements in a single database round-trip** as a concatenated batch (`SELECT ...; SELECT ...; SELECT ...`)
-4. **Reads all result sets** from a single `ExecuteReader` call and assembles the response in memory
-
-For example, this query:
-
-```graphql
-{
-  orders(limit: 50) {
-    data {
-      orderId
-      total
-      customers {
-        name
-        email
-      }
-      order_items {
-        productId
-        quantity
-      }
-    }
-  }
-}
-```
-
-Generates exactly **3 SQL queries** -- one for `orders`, one for `customers`, one for `order_items` -- sent as a single batch. Not 50. Not 101. Three.
-
-| Approach | Queries for 50 orders + customers + items |
-|----------|------------------------------------------|
-| Naive resolvers | 1 + 50 + 50 = **101** |
-| DataLoader batching | 1 + 1 + 1 = **3** (but requires manual setup per relationship) |
-| BifrostQL | **3** (automatic, zero configuration) |
-
-This holds regardless of nesting depth. A four-level deep join across orders → customers → addresses → cities still produces exactly four queries in one round-trip.
-
-## Authentication
-
-Auth is **on by default**. With `DisableAuth` unset or `false`, `BindStandardConfig` refuses to start unless a `JwtSettings` section is present. BifrostQL supports OAuth2/OIDC via JWT bearer tokens, cookie-based local auth, and OIDC login. User context drives tenant isolation, policies, and audit column population.
-
-```json
-{
-  "JwtSettings": {
-    "Authority": "https://your-idp.com",
-    "Audience": "your-api"
-  },
-  "BifrostQL": {
-    "DisableAuth": false
-  }
-}
-```
-
-```csharp
-var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(o => builder.Configuration.Bind("JwtSettings", o));
-
-builder.Services.AddBifrostQL(o => o.BindStandardConfig(builder.Configuration));
-var app = builder.Build();
-app.UseAuthentication();
-app.UseBifrostQL();
-await app.RunAsync();
-```
-
-**Mount order matters.** Mount the other BifrostQL front doors (`UseBifrostBinary`, `UseBifrostChat`, `MapBifrostMcp` and the rest) *after* `UseBifrostQL()` / `UseBifrostEndpoints()`. Those calls install authentication, so a front door mounted earlier sees every caller as anonymous. See the [Authentication guide](https://dev.standardbeagle.com/BifrostQL/guides/authentication/) for local auth, OIDC, and choosing which routes the login gate covers.
-
-The MCP server refuses every call until you declare an auth mode (`McpAuthOptions.Mode`: bearer, or `AnonymousDev` for local use). See the [MCP server guide](https://dev.standardbeagle.com/BifrostQL/guides/mcp-server/).
-
-## HTTP/3 Support
-
-BifrostQL can configure Kestrel for HTTP/3 (QUIC) with automatic HTTP/2 and HTTP/1.1 fallback. HTTP/3 needs a TLS certificate.
-
-```csharp
-builder.UseBifrostHttp3(o => o.HttpsPort = 5001);
-```
-
-The `BifrostQL:Http3:Enabled` / `HttpsPort` / `HttpPort` settings are read by the reference host (`BifrostQL.Host`). In your own host, call `UseBifrostHttp3` yourself.
-
-## Configuration Reference
-
-| Setting | Description | Default |
-|---------|-------------|---------|
-| `ConnectionStrings:bifrost` | Database connection string | Required |
-| `BifrostQL:Path` | GraphQL endpoint path | `/graphql` |
-| `BifrostQL:Playground` | GraphiQL playground path | `/` |
-| `BifrostQL:DisableAuth` | Disable authentication. When `false`, `JwtSettings` is required. | `false` |
-| `BifrostQL:Provider` | Database provider (`sqlserver`, `postgres`, `mysql`, `sqlite`) | Detected from the connection string |
-| `BifrostQL:Metadata` | Array of metadata configuration rules | `[]` |
-
-### Metadata Rule Syntax
-
-Rules use CSS-like selectors to target tables and columns:
-
-```
-"schema.table { property: value; }"     # Specific table
-"schema.table.column { property: value; }"  # Specific column
-"schema.* { property: value; }"          # All tables in schema
-"schema.*|has(column) { property: value; }"  # Tables with a specific column
-```
-
-The most common properties:
-
-| Property | Values | Description |
-|----------|--------|-------------|
-| `tenant-filter` | column name | Enable tenant isolation on this column |
-| `tenant-context-key` | claim key | User-context key for tenant ID |
-| `auto-filter` | `column:claim` list | Inject filters from user-context claims |
-| `auto-filter-bypass-role` | role name | Role that bypasses auto filters |
-| `soft-delete` | column name | Soft-delete timestamp column |
-| `soft-delete-by` | column name | Column to record who deleted: the claim `user-audit-key` names, as the audit columns get it (model load fails without `user-audit-key`) |
-| `delete-type` | `soft` | Accepted, no effect; use `soft-delete` |
-| `populate` | `created-by`, `updated-by`, `created-on`, `updated-on`, `deleted-on`, `deleted-by` | Auto-populate from user context |
-| `visibility` | `hidden` | Hide from GraphQL schema |
-| `label` | column name | Display label column for the table |
-| `auto-join` | `true`/`false` | Accepted, no effect; joins come from foreign keys and relationship declarations |
-| `default-limit` | number | Accepted, no effect; `max-query-rows` sets the row ceiling |
-| `max-query-rows` | number | Server-side row ceiling on every read (default 10000) |
-| `de-pluralize` | `true`/`false` | Accepted, no effect |
-| `raw-sql` | `enabled`/`disabled` | Expose guarded `_rawQuery` |
-| `generic-table` | `enabled`/`disabled` | Expose guarded `_table` query |
-| `schema-prefix` | `enabled`/`disabled` | Prefix table names with schema names |
-
-Policies, history, retention, encryption, state machines, events, chat, feeds and storage each have their own keys. The full list is in the [configuration reference](https://dev.standardbeagle.com/BifrostQL/reference/configuration/).
-
-## Solution Structure
-
-```
-BifrostQL.sln
-  src/
-    BifrostQL.Abstractions/  # Module/dialect contracts (NuGet)
-    BifrostQL.Core/          # GraphQL engine (NuGet; net9.0, net10.0, net11.0)
-    BifrostQL.Server/        # ASP.NET Core hosting + protocol adapters (NuGet)
-    BifrostQL.Mcp/           # MCP server adapter (not yet on NuGet)
-    BifrostQL.Aws/           # AWS S3 storage provider (not yet on NuGet)
-    BifrostQL.Host/          # Reference server host
-    BifrostQL.Tool/          # `bifrost` CLI (dotnet tool)
-    BifrostQL.UI/            # Desktop app (Photino) and workbench
-    data/
-      BifrostQL.SqlServer/   # SQL Server dialect
-      BifrostQL.Ngsql/       # PostgreSQL dialect
-      BifrostQL.MySql/       # MySQL dialect
-      BifrostQL.Sqlite/      # SQLite dialect
-  packages/                  # npm: @bifrostql/react, types, app-shell, binary-client, codegen
-  examples/                  # edit-db (@standardbeagle/edit-db), host-edit-db, chat, forms-sample
-  samples/HostedSpa/         # SPA + API hosting sample
-  templates/                 # dotnet new template
-  tests/
-    BifrostQL.Core.Test/
-    BifrostQL.Server.Test/
-    BifrostQL.Integration.Test/
-    BifrostQL.AdapterConformance/  # Security-conformance kit for protocol adapters
-    BifrostQL.Mcp.Test/
-    BifrostQL.PublicApi.Test/
-    BifrostQL.Host.Test/
-    BifrostQL.Tool.Test/
-    BifrostQL.UI.Tests/
-    BifrostQL.UI.E2E/        # Playwright
-    BifrostQL.Testing/       # Shared test helpers
-```
+Open `http://localhost:5000/graphiql` (API at `/graphql`); `--port` changes ports and Ctrl+C stops it. Without auth, `bifrost serve` binds `127.0.0.1`, accepts only loopback `Host` headers, and sends no CORS headers; `--host` widens it with a warning, and `--trust-server-certificate` accepts self-signed certs. `bifrost init` creates a `bifrostql.json` and takes no connection string; among the other commands (`schema`, `config-generate`, `export`, `config-validate`, `test`, `doctor`, `watch`), the ones that read a database take `--connection-string`.
 
 ## Docker
 
-The image runs the reference host (`BifrostQL.Host`), which registers every dialect.
+The image runs `BifrostQL.Host` (all four dialects) on 8080, with GraphiQL at `/edit`. Clone the repository first and run these commands in its root, publishing on loopback while auth is off:
 
 ```bash
 docker build -t bifrostql .
-docker run \
-  -e ConnectionStrings__bifrost="Server=host.docker.internal;..." \
-  -e BifrostQL__DisableAuth=true \
-  -p 5000:8080 bifrostql
-# API at http://localhost:5000/graphql, playground at http://localhost:5000/edit
+docker run -e ConnectionStrings__bifrost="Server=host.docker.internal;Database=shop;User Id=your_login;Password=your_password;TrustServerCertificate=True" \
+  -e BifrostQL__DisableAuth=true -p 127.0.0.1:5000:8080 bifrostql
+# API: http://localhost:5000/graphql, GraphiQL: http://localhost:5000/edit
 ```
 
-The .NET base images (the Dockerfile uses 10.0) listen on port 8080. Drop `BifrostQL__DisableAuth` and pass `JwtSettings__Authority` / `JwtSettings__Audience` to run with auth.
+For auth, drop `BifrostQL__DisableAuth` and pass `JwtSettings__Bearer__Authority` and `JwtSettings__Bearer__Audience`.
+
+## HTTP/3
+
+Call `builder.UseBifrostHttp3(o => o.HttpsPort = 5001);` to serve HTTP/1.1, HTTP/2, and HTTP/3 on one port (needs a TLS certificate). `BifrostQL.Host` reads `BifrostQL:Http3:Enabled`, `HttpsPort`, and `HttpPort`.
+
+## Configuration
+
+| Setting | Description | Default |
+|---------|-------------|---------|
+| `ConnectionStrings:bifrost` | Connection string | Required |
+| `BifrostQL:Path` | GraphQL path | `/graphql` |
+| `BifrostQL:Playground` | GraphiQL path | `/` |
+| `BifrostQL:DisableAuth` | Disable auth (local dev only) | `false` |
+| `BifrostQL:Provider` | `sqlserver`, `postgres`, `mysql`, `sqlite` | Auto-detected |
+| `BifrostQL:Metadata` | Metadata rules array | `[]` |
+
+### Metadata Rule Syntax
+
+```
+"schema.table { property: value; }"         # Table
+"schema.table.column { property: value; }"  # Column
+"schema.* { property: value; }"             # Schema
+"schema.prefix* { property: value; }"       # Wildcard (dbo.sys*, *.__*)
+"schema.*|has(column) { property: value; }" # Has column
+":root { property: value; }"                # Model-wide
+```
+
+| Property | Values | Description |
+|----------|--------|-------------|
+| `tenant-filter` | column | Queries filter by the caller's tenant and writes pin it to this column. |
+| `tenant-context-key` | claim | Tenant lookups read this `:root` claim instead of `bifrost:tenant`. |
+| `auto-filter` | `col:claim` list | Rows filter automatically by matching each column to its user claim. |
+| `auto-filter-bypass-role` | role | Callers in this role skip `auto-filter` rules (`:root`). |
+| `soft-delete` | column | Deletes stamp this column; `_includeDeleted: true` reads them. |
+| `soft-delete-by` | column | Deletes store the caller via `user-audit-key`. |
+| `user-audit-key` | claim | The `*-by` rules read the caller from this `:root` claim. |
+| `populate` | `created-by`, `updated-by`, `created-on`, `updated-on`, `deleted-on`, `deleted-by` | Writes fill timestamp or caller columns (`*-by` needs `user-audit-key`). |
+| `visibility` | `hidden` | Hidden tables and columns drop out of the GraphQL schema. |
+| `label` | column | The named column's value labels each row. |
+| `max-query-rows` | number | Query results cap at this row count (10,000 by default). |
+| `raw-sql` | `enabled`/`disabled` | GraphQL exposes or hides the guarded `_rawQuery` field. |
+| `generic-table` | `enabled`/`disabled` | GraphQL exposes or hides the guarded `_table` field. |
+| `schema-prefix` | `enabled`/`disabled` | Table names include their database schema prefix (`:root`). |
+
+The [configuration reference](https://dev.standardbeagle.com/BifrostQL/reference/configuration/) covers policies, history, retention, encryption, state machines, events, chat, feeds, and storage.
+
+## Repository Layout
+
+Libraries, dialects, host, CLI, and UI live in `src/`, npm packages in `packages/`, demos and `edit-db` in `examples/`, the SPA in `samples/`, docs and films in `site/`, and tests in `tests/`.
 
 ## License
 
 MIT
-
-## Links
-
-- [Documentation](https://dev.standardbeagle.com/BifrostQL/)
-- [Changelog](CHANGELOG.md)
-- [GitHub](https://github.com/standardbeagle/BifrostQL)
-- [NuGet - BifrostQL.Server](https://www.nuget.org/packages/BifrostQL.Server)
-- [npm - @bifrostql/react](https://www.npmjs.com/package/@bifrostql/react)

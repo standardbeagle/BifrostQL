@@ -98,6 +98,14 @@ async function navigateMain(d, url, ready, timeout, reload) {
 export async function preloadSide(d, url, frac = 0.5) { await d.page.evaluate(([u, f]) => window.__stage.preload(u, f), [url, frac]); }
 export async function split(d, url, frac = 0.5) { await d.page.evaluate(([u, f]) => window.__stage.split(u, f), [url, frac]); }
 export async function unsplit(d) { await d.page.evaluate(() => window.__stage.unsplit()); }
+// A rectangle in the page's own CSS px (1280 wide), as it lies on the film now.
+// d.frame and d.push take a plain rectangle in film px (1920 wide, uiZoom
+// applied) and read it through the current camera; this converts both.
+export const onPage = (d, r) => {
+  const z = d.uiZoom || 1;
+  const {s, tx, ty} = d.cam || {s: 1, tx: 0, ty: 0};
+  return {x: r.x * z * s + tx, y: r.y * z * s + ty, width: r.width * z * s, height: r.height * z * s};
+};
 export const sideFrame = (d) => d.page.frames().find((f) => f.name() === '__stage_side');
 
 // The assistant's session log in the engine's lane. Lines stack; the lane

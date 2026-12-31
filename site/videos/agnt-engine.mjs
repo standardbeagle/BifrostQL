@@ -3,7 +3,8 @@
 // under site/videos/demos/<name>/. The engine itself is not copied or edited:
 // it is run from an agnt checkout (AGNT_ENGINE, default
 // ~/work/core/agnt/site/screenshots/engine), which already accepts an
-// absolute demo directory and writes into <demo>/out/.
+// absolute demo directory and writes into <demo>/out/. The settings all films
+// share come from house.json (see spec.mjs).
 //
 //   node site/videos/agnt-engine.mjs voice   <name>              synthesize narration (MiniMax) into the demo's cache
 //   node site/videos/agnt-engine.mjs render  <name> [engine flags] record + assemble (needs playwright: run on a runner)
@@ -19,6 +20,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawnSync, execFileSync} from 'node:child_process';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {demoDir as dirOf, demoSpec, stageDemo} from './spec.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..', '..');
@@ -29,9 +31,8 @@ if (!cmd || !name) {
   console.error('usage: node site/videos/agnt-engine.mjs voice|render|publish <demo-name> [flags]');
   process.exit(2);
 }
-const demoDir = path.join(here, 'demos', name);
-const specPath = path.join(demoDir, 'demo.json');
-if (!fs.existsSync(specPath)) {
+const demoDir = dirOf(name);
+if (!fs.existsSync(path.join(demoDir, 'demo.json'))) {
   console.error(`no demo at ${demoDir}`);
   process.exit(2);
 }
@@ -62,7 +63,7 @@ if (cmd === 'voice') {
   }
   process.env.MINIMAX_API_KEY = env.MINIMAX_API_KEY;
   const {synthNarration} = await import(pathToFileURL(path.join(ENGINE, 'lib', 'narration.mjs')).href);
-  const spec = JSON.parse(fs.readFileSync(specPath, 'utf8'));
+  const spec = demoSpec(name);
   const workDir = path.join(demoDir, 'out', '.work');
   fs.mkdirSync(workDir, {recursive: true});
   const durs = synthNarration(spec, workDir);
@@ -78,10 +79,10 @@ if (cmd === 'voice') {
   // loud at the API instead of silently assembling without a voice).
   if (!env.MINIMAX_API_KEY) env.MINIMAX_API_KEY = 'cache-only';
   env.AGNT_DEMO_STRICT = env.AGNT_DEMO_STRICT ?? '1';
-  const r = spawnSync(process.execPath, [path.join(ENGINE, 'demo.mjs'), demoDir, ...rest], {stdio: 'inherit', env, cwd: path.dirname(ENGINE)});
+  const r = spawnSync(process.execPath, [path.join(ENGINE, 'demo.mjs'), stageDemo(name), ...rest], {stdio: 'inherit', env, cwd: path.dirname(ENGINE)});
   process.exit(r.status ?? 1);
 } else if (cmd === 'publish') {
-  const spec = JSON.parse(fs.readFileSync(specPath, 'utf8'));
+  const spec = demoSpec(name);
   const src = path.join(demoDir, 'out', `${spec.name}.webm`);
   if (!fs.existsSync(src)) {
     console.error(`no render at ${src}: render it first`);

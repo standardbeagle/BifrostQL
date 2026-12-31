@@ -1,5 +1,11 @@
 # Demo-video harness
 
+New films use the agnt engine: see
+[Narrated demos on the agnt engine](#narrated-demos-on-the-agnt-engine-demos).
+The older Piper harness (`capture.mjs`, described first below) is being retired.
+It gets no new scenes, and each of its clips goes when the film that replaces
+it is published.
+
 Generates the narrated demo recordings embedded in the docs. Every clip is the
 real application driven by Playwright's bundled Chromium against a seeded
 database — nothing is hand-recorded, staged against mock data, or edited by
@@ -66,7 +72,6 @@ start.
 
 | Scene | App | Shows |
 |-------|-----|-------|
-| `quickstart` | `BifrostQL.Host` + GraphiQL | Paged query, then one request joining posts → authors, categories, comments |
 | `workbench-grid` | `BifrostQL.UI` headless | Schema sidebar, data grid, server-side paging, grouping by column |
 | `workbench-pivot` | `BifrostQL.UI` headless | Pivot wells → server-computed cross tabulation → save |
 | `workbench-charts` | `BifrostQL.UI` headless | Aggregate chart, chart type, save, dashboard tile, reopen |
@@ -82,10 +87,7 @@ start.
 | `mcp-opencode` | `BifrostQL.Host` + MCP HTTP + OpenCode | A real coding agent (DeepSeek v4 Flash via OpenRouter) answers a data question through the bifrost tools; closes with an on-camera sqlite verification (needs OPENROUTER_KEY) |
 | `chat-connectors` | `BifrostQL.Host` (ChatDemo) + chat SPA | Chat over the database: explore tool chips, media grid from blobs, plan proposal approved (needs an API key, below) |
 
-The `quickstart` scene seeds `blog.db` from `src/BifrostQL.UI/Schemas/blog.sql`
-plus `blog-seed-sample.sql` — the same two files the getting-started article
-tells a reader to run, so the on-screen responses match the article's. The
-workbench scenes use Quick Start's **full** blog dataset (500 posts), so
+The workbench scenes use Quick Start's **full** blog dataset (500 posts), so
 grouping and pivoting have something to show.
 
 The workbench scenes run Quick Start once off-camera PER DATASET and replay the
@@ -125,18 +127,6 @@ trying to resolve field 'isPolymorphic'`. That defect is fixed and the scene is
 recorded. (`dbJoinSchema.metadata` is still unpopulated in both projections and
 will fail the same way if it is ever requested.)
 
-## Adding a scene
-
-1. Write `narration/<id>.txt`, one beat per line, from facts you have verified
-   against a running instance — the recordings show the real responses, so a
-   wrong number in the script is visible on screen.
-2. Add an `<id>` entry to `scenes` in `capture.mjs` with one beat function per
-   narration line.
-3. `node site/videos/capture.mjs <id>`, check the poster, then embed with
-   `<DemoVideo scene="<id>" title="…" description="…" />`.
-
-Keep the committed total under ~30 MB; the current six scenes are about 17 MB.
-
 ## Narrated demos on the agnt engine (`demos/`)
 
 The longer product films (60-90 s, a voice, a coding-assistant lane, split
@@ -147,7 +137,9 @@ demos, the stage that runs BifrostQL behind them, and two thin wrappers:
 
 | File | What it does |
 |---|---|
-| `agnt-engine.mjs voice\|render\|publish <name>` | Synthesize the narration, record + assemble, copy the result to `site/public/videos/` |
+| `agnt-engine.mjs voice\|render\|publish <name>` | Synthesize the narration, record + assemble, copy the film, its poster and its captions to `site/public/videos/` |
+| `house.json` | The settings every film shares: viewport, zoom, frame rate, caption band, strict lint, brand, end card, voice |
+| `spec.mjs` | Merges a demo's `demo.json` over `house.json` (the demo wins) |
 | `remote.sh sync\|run\|render` | The same on a fleet runner (build3), booked through `fleet-run hold --kind job` |
 | `stage/stage.mjs` | Databases, hosts, the desktop UI, Vite, the frame page the engine records |
 | `stage/take.mjs` | Helpers for a segment: the stage's actions, split screen, the lane log |
@@ -157,8 +149,8 @@ demos, the stage that runs BifrostQL behind them, and two thin wrappers:
 | `assets/sb-logo-light.png` | The band logo every demo uses |
 
 Takes, the voice cache and stage logs live in `demos/<name>/out/` (gitignored).
-Only the published `site/public/videos/<name>.webm` and `<name>-poster.png`
-are committed.
+Only the published `<name>.webm`, `<name>-poster.png` and `<name>.vtt` in
+`site/public/videos/` are committed.
 
 ### Add a demo
 
@@ -171,17 +163,20 @@ demos/<name>/
   app/               # a web app the film builds, if any
 ```
 
-Start from `demos/build-from-legacy-db/`. `demo.json` keeps the house
-boilerplate: `viewport` 1920x1080, `uiZoom` 1.5 (apps render at 1280x720 CSS
-px, legible at 1080p), `fps` 30, `captionBand` 100, `lint.strict`, the band
-`brand` and `cardBrand: {name: "BifrostQL"}`. The film is one `raw` browser
+Start from `demos/build-from-legacy-db/`. `demo.json` holds only the
+story: `name`, `posterAt`, `setup`, the segments and the narration lines. The
+rest comes from `house.json`: `viewport` 1920x1080, `uiZoom` 1.5 (apps render
+at 1280x720 CSS px, legible at 1080p), `fps` 30, `captionBand` 100,
+`lint.strict`, the band `brand`, `cardBrand`, the voice, and the end card's
+length, kicker and `cta` (for the segment with id `card-outro`). A demo that
+needs another value sets just that key. The film is one `raw` browser
 segment pointed at the stage's frame page (`setup.upstream` + `waitFor`, no
 `proxy` block: BifrostQL runs without the agnt proxy in front of it) and ends
 at a mark (`"endAt": "mark:tagline-0.7"`; it must fall inside the take,
-within 0.5 s of its end), followed by a `card` with the `cta`
-(`dotnet add package BifrostQL.Server`, `github.com/standardbeagle/bifrostql`).
-The payoff line sits on the card (`"at": "card-outro+0.35"`); a card longer
-than 3 s needs `lint.maxOutro`. A `coldopen` segment (`from: "film"`,
+within 0.5 s of its end), followed by the end card
+(`{"id": "card-outro", "title": …, "sub": …}`).
+The payoff line sits on the card (`"at": "card-outro+0.35"`); the house
+settings allow a 5 s card (`lint.maxOutro`). A `coldopen` segment (`from: "film"`,
 `at: "mark:<climax>-1.6"`, `dur` up to 4, `push` above 1 so it is not a
 still) opens on the climax before the story starts.
 
@@ -316,6 +311,13 @@ Traps the pilot hit, all caught by the dry run:
   camera cannot see). In a half-width split, scroll the desktop grid to the
   column you are proving. Its "Toggle sidebar" button closes the table
   list below 768 px (fixed in edit-db: it used to blank the grid).
+- A close-up on part of a page: `d.frame([onPage(d, {x, y, width, height})])`
+  with the page's own CSS px (1280 wide). A plain rectangle counts in film px
+  (1920 wide) and through the current camera, so without `onPage` the shot
+  lands too far left. The dry run has no camera: check close-ups in the render.
+- `await d.push(...)` waits for the whole move. Start the opening push, let the
+  first action run during it, and await it afterwards, or the film opens still
+  and the lint stops it (`cold-open`).
 - Hover-only buttons (the grid's "Edit row"): move the visible mouse there
   with `d.moveTo`; `locator.hover()` gets intercepted. The row's own
   "Edit row" locator misses; the frame-wide `.first()` after the hover hits.

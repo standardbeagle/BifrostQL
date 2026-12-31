@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- The front-doors film's host: BifrostHost's shape plus the Postgres and
+       Redis listeners (OData is a section in appsettings.json), built against
+       this repo's projects. The stage writes appsettings.json per take; the
+       certificate, its password, the token key and the logins' secrets are
+       made per take and reach the host only through its environment. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../../src/BifrostQL.Server/BifrostQL.Server.csproj" />
+    <ProjectReference Include="../../../../src/data/BifrostQL.SqlServer/BifrostQL.SqlServer.csproj" />
+  </ItemGroup>
+
+</Project>

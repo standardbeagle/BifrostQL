@@ -31,6 +31,10 @@ public sealed class SqlServerDialect : SqlDialectBase
     };
 
     /// <inheritdoc />
+    /// <remarks>SQL Server: <c>rowversion</c> and <c>timestamp</c>.</remarks>
+    public override bool IsRowVersion(string dataType) => SqlServerTypeMapper.Instance.IsRowVersion(dataType);
+
+    /// <inheritdoc />
     /// <remarks>SQL Server: an inline or multi-statement table-valued function. SQL Server forbids side effects in a function, so it cannot write.</remarks>
     public override string? TableFunctionSelect(string schema, string functionName, IReadOnlyList<string> parameterReferences)
         => SelectFromTableFunction(schema, functionName, parameterReferences);

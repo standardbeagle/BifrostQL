@@ -105,6 +105,32 @@ namespace BifrostQL.Core.Modules.Approval
         internal static bool IsApprovedReplay(IDictionary<string, object?> context)
             => context.TryGetValue(ReplayMarkerKey, out var replay) && ReferenceEquals(replay, ApprovedReplayToken);
 
+        // Per write (MutationState), never read off the user context: what an approved replay sets
+        // off after its commit runs under a copy of that context and decides no pending change.
+        private const string StampedReplayKey = "bifrost.approval.replay.stamped";
+
+        /// <summary>
+        /// True when this write's transaction holds a <c>pending -&gt; approved</c> stamp, so
+        /// committing it says the change was applied.
+        /// </summary>
+        internal static bool IsStampedReplay(MutationObserverContext context)
+            => context.MutationState.ContainsKey(StampedReplayKey);
+
+        /// <summary>
+        /// What an approver is told when the replayed change wrote no row. One text for every
+        /// reason: naming the reason would tell whether a row exists outside the requester's scope.
+        /// </summary>
+        internal const string ReplayWroteNoRowMessage =
+            "The change wrote no row, so it was not applied and is still pending. Its row may be gone, " +
+            "changed since the request, or out of the requester's reach. Reject the change, or approve " +
+            "it again once the row can be written.";
+
+        internal static BifrostExecutionError ReplayWroteNoRow(string tableName)
+            => BifrostErrorSink.Sanitized(
+                ReplayWroteNoRowMessage,
+                $"The approved replay on '{tableName}' affected no row; the approval is rolled back.",
+                nameof(ApprovalInterceptMutationHook), BifrostExecutionError.ConflictCode);
+
         /// <summary>
         /// True when the before-commit phase DIVERTED this mutation into approval (the hook
         /// enqueued a pending_changes row on the mutation's transaction). Every write path calls
@@ -149,6 +175,7 @@ namespace BifrostQL.Core.Modules.Approval
             if (IsApprovedReplay(context.UserContext))
             {
                 await StampApprovedTransitionAsync(context);
+                context.MutationState[StampedReplayKey] = true;
                 return Array.Empty<string>();
             }
 

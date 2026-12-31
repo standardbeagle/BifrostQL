@@ -482,6 +482,21 @@ public interface ISqlDialect
     string? StatementRowCountExpression => null;
 
     /// <summary>
+    /// Whether a column of this type is a row version: bytes the database sets on every write,
+    /// which a client reads and filters by as base64. Defaults to false; SQL Server answers true
+    /// for <c>rowversion</c> and its synonym <c>timestamp</c>, a date-time on every other engine.
+    /// </summary>
+    /// <param name="dataType">The column's database data type.</param>
+    bool IsRowVersion(string dataType) => false;
+
+    /// <summary>
+    /// Whether an UPDATE that matches a row but changes no value in it can report zero rows. False
+    /// (the default) where every matched row counts. MySQL's count depends on the connection:
+    /// <c>UseAffectedRows=true</c> leaves unchanged rows out.
+    /// </summary>
+    bool UpdateCountMayOmitUnchangedRows => false;
+
+    /// <summary>
     /// Whether a column of the given database type cannot be materialized directly by
     /// the provider (read as a CLR object) and must be cast to text in the SELECT.
     /// Defaults to false. PostgreSQL returns true for 'USER-DEFINED' types such as

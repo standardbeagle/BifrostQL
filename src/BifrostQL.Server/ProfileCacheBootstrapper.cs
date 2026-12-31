@@ -31,27 +31,37 @@ namespace BifrostQL.Server
                 var composite = new CompositeMetadataSource(metadataSources);
                 additionalMetadata = await composite.LoadTableMetadataAsync();
             }
-            var provider = string.IsNullOrWhiteSpace(providerName)
-                ? (BifrostDbProvider?)null
-                : DbConnFactoryResolver.ParseProviderName(providerName);
-            var connFactory = DbConnFactoryResolver.Create(connectionString, provider);
+            // The steps that read no database run through EndpointConfigurationException.From, so
+            // their failure is answered as a configuration fault and never as a failed connection.
+            var connFactory = EndpointConfigurationException.From(() =>
+            {
+                var provider = string.IsNullOrWhiteSpace(providerName)
+                    ? (BifrostDbProvider?)null
+                    : DbConnFactoryResolver.ParseProviderName(providerName);
+                return DbConnFactoryResolver.Create(connectionString, provider);
+            });
+            var rules = EndpointConfigurationException.From(() => new MetadataLoader(metadataRules));
             // Read once, then build a model+schema per profile from the shared read.
-            var loader = new DbModelLoader(connFactory, new MetadataLoader(metadataRules));
+            var loader = new DbModelLoader(connFactory, rules);
             var read = await loader.ReadAsync();
             // Pre-load enum lookup values once (async DB read) so the
             // synchronous per-profile cache can attach the enum map.
-            var baseModel = loader.BuildModel(read, new MetadataLoader(metadataRules), additionalMetadata);
+            var baseModel = EndpointConfigurationException.From(() => loader.BuildModel(read, rules, additionalMetadata));
             // Checks that read the catalog (a user-context-function whose parameters do not match its
             // configured arguments) fail the endpoint's load, like any metadata error.
             await loader.VerifyCatalogAsync(baseModel);
             var enumValues = await loader.LoadEnumValuesAsync(baseModel);
             var profileCache = new ProfileModelCache(
                 loader, read, metadataRules, additionalMetadata, registry, enumValues, operations);
-            // Default/base build (null → empty default profile) for back-compat extensions.
-            var (model, schema) = profileCache.GetFor(null);
-            // A profile whose overlay widens a base tenant, soft-delete, visibility or policy rule
-            // (without allowWidening) refuses the endpoint's load.
-            profileCache.ValidateOverlays();
+            var (model, schema) = EndpointConfigurationException.From(() =>
+            {
+                // Default/base build (null → empty default profile) for back-compat extensions.
+                var built = profileCache.GetFor(null);
+                // A profile whose overlay widens a base tenant, soft-delete, visibility or policy
+                // rule (without allowWidening) refuses the endpoint's load.
+                profileCache.ValidateOverlays();
+                return built;
+            });
             return new Inputs(new Dictionary<string, object?>
             {
                 { "model", model },

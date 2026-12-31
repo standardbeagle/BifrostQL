@@ -95,6 +95,9 @@ apply each breaking or behaviour-change step on the way.
   empty answer. A comment beside a statement is still refused.
 - **A `DATE` column arrives over pgwire as a date.** On SQL Server and MySQL it carried a time part
   (`2026-12-01 00:00:00`), which Grafana's driver refused.
+- **An `INNER JOIN` over pgwire drops the rows that have no match.** A row whose joined row is missing, or hidden from
+  the caller by the joined table's row filter, came back with NULLs. It is now left out, and `LIMIT`, `OFFSET` and
+  `max-query-rows` count the joined rows.
 
 - **The document is checked against what the MCP front door serves.** Declarative tools now work on a host with
   several GraphQL endpoints (the host failed to start), the pinned `McpAuthOptions.Profile`'s model is checked too,

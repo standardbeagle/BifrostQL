@@ -74,6 +74,12 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **Broken JSON is said, not saved without a word.** In the content panel, Format now says why it cannot format, and
+  Save asks before it stores text that no longer parses in a text column (`Save as is` stores it). The record form keeps
+  Format and notes the reason under the field.
+- **A JSON column gets the text you typed.** A JSON string such as `"123"` was saved as the number 123, other strings
+  were refused, and integers past 2^53 were rounded.
+
 - **`undo` and `rejectDeferredChangeSet` restore a row with columns the database fills itself.** Undoing a delete on
   a table keyed by a SQL Server `IDENTITY` or a PostgreSQL `GENERATED ALWAYS AS IDENTITY` column answered
   `DATABASE_ERROR`, and the change set stayed `undoing`, so every retry failed the same way. Computed columns, a SQL

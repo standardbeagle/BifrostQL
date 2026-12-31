@@ -48,7 +48,7 @@ public sealed class ExtendedServerValidationTransformer : IMutationTransformer, 
         // Validation is on by default for writes; a table opts out with
         // server-validation: off/false/disabled.
         if (!IsValidationDisabled(table.GetMetadataValue(MetadataKeys.Validation.Server)))
-            unreadableValues = ValidateStandardMetadata(table, mutationType, data, context.Model.TypeMapper, errors);
+            unreadableValues = ValidateStandardMetadata(table, mutationType, data, context, errors);
 
         await RunPluginValidatorsAsync(table, mutationType, data, context, errors);
 
@@ -113,9 +113,10 @@ public sealed class ExtendedServerValidationTransformer : IMutationTransformer, 
         IDbTable table,
         MutationType mutationType,
         Dictionary<string, object?> data,
-        ITypeMapper typeMapper,
+        MutationTransformContext context,
         List<string> errors)
     {
+        var typeMapper = context.Model.TypeMapper;
         var unreadableValues = 0;
         foreach (var column in table.Columns)
         {
@@ -136,7 +137,8 @@ public sealed class ExtendedServerValidationTransformer : IMutationTransformer, 
             {
                 var beforeDeclared = errors.Count;
                 var enumRefused = ValidateDeclaredRules(column, rules, mutationType, valuePresent, value, errors,
-                    IsNumericScalar(typeMapper.GetGraphQlType(column.EffectiveDataType)));
+                    IsNumericScalar(typeMapper.GetGraphQlType(column.EffectiveDataType)),
+                    nullRefused: RefusesNull(column, context));
                 // A label the native enum type lacks is refused on the grounds the database would
                 // refuse it (22P02, MySQL's truncation), so it answers with the same code
                 // (protocol-adapter-security invariant 10). Only when it is the column's only refusal.
@@ -166,7 +168,7 @@ public sealed class ExtendedServerValidationTransformer : IMutationTransformer, 
     /// table- and column-level <c>server-validation</c> opt-outs as the transformer.
     /// </summary>
     internal static void ValidatePlaintext(IDbTable table, ColumnDto column, MutationType mutationType,
-        IReadOnlyDictionary<string, object?> data, List<string> errors)
+        IReadOnlyDictionary<string, object?> data, MutationTransformContext context, List<string> errors)
     {
         if (mutationType is not (MutationType.Insert or MutationType.Update)
             || !Enforces(table, column))
@@ -174,18 +176,35 @@ public sealed class ExtendedServerValidationTransformer : IMutationTransformer, 
         var valuePresent = data.TryGetValue(column.ColumnName, out var value)
             || data.TryGetValue(column.GraphQlName, out value);
         // The column stores the ciphertext as text, so its list compares text.
-        ValidateDeclaredRules(column, ValidationRules.ForColumn(column), mutationType, valuePresent, value, errors, numeric: false);
+        ValidateDeclaredRules(column, ValidationRules.ForColumn(column), mutationType, valuePresent, value, errors, numeric: false,
+            nullRefused: RefusesNull(column, context));
     }
+
+    /// <summary>
+    /// Whether an explicit null for <paramref name="column"/> is one only the database would
+    /// refuse: NOT NULL, and filled by nobody but the client. A default fills an omitted column,
+    /// never a null one, so it does not exempt the column. The key addresses the row, an
+    /// identity, a computed column and a row version are the database's to write, and a
+    /// <c>populate</c> column a module's. A soft delete runs the chain as an update whose data is
+    /// the delete's own condition, so its nulls are not values to store.
+    /// </summary>
+    private static bool RefusesNull(ColumnDto column, MutationTransformContext context)
+        => !column.IsNullable && !column.IsPrimaryKey && !column.IsIdentity && !column.IsComputed
+           && context.RequestedAction is not MutationType.Delete
+           && column.GetMetadataValue(MetadataKeys.AutoPopulate.Marker) is null
+           && !context.Model.TypeMapper.IsRowVersion(column.EffectiveDataType);
 
     /// <returns>Whether the accepted-values list refused the value.</returns>
     private static bool ValidateDeclaredRules(ColumnDto column, ValidationRules rules, MutationType mutationType,
-        bool valuePresent, object? value, List<string> errors, bool numeric)
+        bool valuePresent, object? value, List<string> errors, bool numeric, bool nullRefused)
     {
-        if (rules.RequiredExplicit && (mutationType == MutationType.Insert || valuePresent))
-        {
-            if (!valuePresent || IsMissing(value))
-                errors.Add($"{column.GraphQlName} is required.");
-        }
+        // An omitted column is the insert input's question (or the database's default); only a
+        // null that is sent is judged without a 'required' rule. A blank string is a value.
+        var refused = rules.RequiredExplicit && (mutationType == MutationType.Insert || valuePresent)
+            ? !valuePresent || IsMissing(value)
+            : nullRefused && valuePresent && value is (null or DBNull);
+        if (refused)
+            errors.Add($"{column.GraphQlName} is required.");
 
         if (!valuePresent || value is null or DBNull)
             return false;

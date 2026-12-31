@@ -136,8 +136,8 @@ public sealed record ValidationRules
     /// Required because the column is NOT NULL and the value cannot come from
     /// elsewhere (no default, not identity, not computed, not auto-populated) —
     /// <see cref="ColumnDto.RequiresInsertValue"/>, the rule the insert input
-    /// type also reads. Drives client UI hints;
-    /// the database itself enforces it server-side.
+    /// type also reads. Drives client UI hints. On the server the insert input type refuses the
+    /// omitted column, and the validator an explicit null.
     /// </summary>
     public bool RequiredImplied { get; init; }
 

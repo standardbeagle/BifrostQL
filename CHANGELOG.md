@@ -98,6 +98,13 @@ apply each breaking or behaviour-change step on the way.
 - **A system-versioned SQL Server table takes inserts.** Its period columns were required in the insert input, though
   the database lets nobody write them. They are now read-only.
 
+- **A misspelled `self-approve` is refused on a table with `hold-events: until-approved`.** Without
+  `approval: enabled` on the same table, a value such as `flase` loaded and counted as `true`, so a requester could
+  approve or reject their own held change. The model no longer loads, and the error names the table, the value and the
+  accepted ones. `approver-role` and `self-approve` on a table that has neither `approval: enabled` nor an
+  `until-approved` hold did nothing; they are now refused too, as `history-table` without `history` is. Remove them, or
+  add the key they belong to.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

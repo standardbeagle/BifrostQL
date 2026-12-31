@@ -2565,17 +2565,22 @@ namespace BifrostQL.Core.Model
             public const string Marker = "approval";
 
             /// <summary>
-            /// Table-level role name whose holder may approve a pending change on this table.
-            /// REQUIRED when <see cref="Marker"/> is present: an approval gate with no
-            /// approver is fail-open (nobody can approve, or worse, anybody can) and must not
-            /// load. There is no implicit/default approver role ever.
+            /// Table-level role name whose holder may approve or reject a waiting change on this
+            /// table. Required with <c>approval: enabled</c> and with
+            /// <c>hold-events: until-approved</c>, and refused at model load on a table that has
+            /// neither. There is no default approver role.
+            /// <para>
+            /// An approval gate with no approver is fail-open (nobody can approve, or worse,
+            /// anybody can) and must not load.
+            /// </para>
             /// </summary>
             public const string ApproverRole = "approver-role";
 
             /// <summary>
-            /// Table-level flag controlling whether the change's requester may approve their
-            /// own pending change (when they also hold the <see cref="ApproverRole"/>).
-            /// Defaults to <c>true</c>. Accepts <c>true</c>, <c>yes</c>, <c>on</c>, <c>1</c>,
+            /// Table-level flag controlling whether the change's requester may approve or reject
+            /// their own waiting change (when they also hold the <see cref="ApproverRole"/>), with
+            /// <c>approval: enabled</c> and with <c>hold-events: until-approved</c>; on a table
+            /// that has neither, it is refused at model load. Defaults to <c>true</c>. Accepts <c>true</c>, <c>yes</c>, <c>on</c>, <c>1</c>,
             /// <c>enabled</c> or <c>false</c>, <c>no</c>, <c>off</c>, <c>0</c>, <c>disabled</c>
             /// (case-insensitive); any other value refuses model load.
             /// <para>The tokens are <see cref="TrueValues"/> and <see cref="FalseValues"/>.</para>

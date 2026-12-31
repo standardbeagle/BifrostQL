@@ -1013,18 +1013,43 @@ namespace BifrostQL.Core.Model
         /// table that reads as approval-managed in config either impossible to approve or
         /// ungated, invisible until the write-interception slice runs. Reuses
         /// <see cref="Modules.Approval.ApprovalConfig.FromTable"/> so validation cannot drift
-        /// from the runtime parse.
+        /// from the runtime parse. The two reviewer keys are also read by an
+        /// <c>until-approved</c> hold (<see cref="ValidateDeferred"/> checks them there); on a
+        /// table with neither they are refused, since its author believes it is reviewed.
         /// </summary>
         private static void ValidateApproval(IDbTable table, List<string> errors)
         {
             try
             {
-                Modules.Approval.ApprovalConfig.FromTable(table);
+                if (ApprovalConfig.FromTable(table).RequiresApproval)
+                    return;
             }
             catch (Exception ex)
             {
                 errors.Add(Problem(table, MetadataKeys.Approval.Marker,
                     table.GetMetadataValue(MetadataKeys.Approval.Marker), ex.Message));
+                return;
+            }
+
+            try
+            {
+                if (DeferredConfig.FromTable(table).EventHold == DeferredEventHold.UntilApproved)
+                    return;
+            }
+            catch (InvalidOperationException)
+            {
+                return; // Reported by ValidateDeferred.
+            }
+
+            foreach (var key in new[] { MetadataKeys.Approval.ApproverRole, MetadataKeys.Approval.SelfApprove })
+            {
+                var value = table.GetMetadataValue(key);
+                if (!string.IsNullOrWhiteSpace(value))
+                    errors.Add(Problem(table, key, value,
+                        $"set without '{MetadataKeys.Approval.Marker}: {MetadataKeys.Approval.Enabled}', or " +
+                        $"'{MetadataKeys.Deferred.HoldEvents}: {MetadataKeys.Deferred.HoldUntilApproved}' on a " +
+                        $"'{MetadataKeys.Deferred.Deferrable}' table; nothing on this table waits for an approver, " +
+                        "so this key has no effect."));
             }
         }
 

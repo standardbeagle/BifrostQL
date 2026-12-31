@@ -90,6 +90,14 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A refused state transition carries a code.** `State transition is not permitted.` had no `extensions.code` of its own
+  (`BIFROST_EXECUTION_ERROR`), and the gRPC, RESP and MCP front doors took it for a server fault. It is now
+  `VALIDATION_FAILED`; the message is the same. An update that writes only a `transition-actors` column is
+  `COLUMN_READ_ONLY`, and a transition reason that is missing or too long is `INVALID_VALUE`. So is a concurrency token that
+  is missing, unreadable or too large to advance, and a name outside an `enum:` table's names. A deferred undo that meets
+  such a refusal records that row as a conflict and goes on. A concurrency token that is not a number is now refused with
+  a sentence; it ended in an unhandled error on the front doors that carry it as text.
+
 - **A host that calls `UseBifrostQL()` answers a refused gRPC call in gRPC.** A call with no credential, or with one the host
   does not accept, got an HTTP 401, a 403, or a redirect to the browser login from `UseBifrostQL()`'s login gate. It now
   gets the gRPC status `UNAUTHENTICATED` with `The request could not be authenticated.`, as on a host without

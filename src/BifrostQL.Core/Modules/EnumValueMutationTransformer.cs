@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Resolvers;
 
 namespace BifrostQL.Core.Modules
 {
@@ -72,6 +73,7 @@ namespace BifrostQL.Core.Modules
                 MutationType = mutationType,
                 Data = output,
                 Errors = errors.Count > 0 ? errors.ToArray() : Array.Empty<string>(),
+                ErrorCode = errors.Count > 0 ? BifrostExecutionError.InvalidValueCode : null,
             };
         }
     }

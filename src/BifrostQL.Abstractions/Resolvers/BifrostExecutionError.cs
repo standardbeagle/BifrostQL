@@ -122,6 +122,8 @@ namespace BifrostQL.Core.Resolvers
         /// <c>RAISE EXCEPTION</c> (<c>P0001</c>): the message is the one the SQL wrote, verbatim,
         /// and <c>extensions.constraint</c> carries the name given with
         /// <c>RAISE ... USING CONSTRAINT</c> when there is one.
+        /// <para>Also the code of a state transition a <c>state-column</c> table refuses. The
+        /// message is then BifrostQL's own.</para>
         /// </summary>
         public const string ValidationFailedCode = "VALIDATION_FAILED";
 

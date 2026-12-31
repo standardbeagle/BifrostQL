@@ -381,6 +381,27 @@ export class Stage {
     return this.startHost(id, {...h.spec, ...(metadata ? {metadata} : {})});
   }
 
+  // The actions a console page's requests go through: `sql` (a SQL Server
+  // statement), `sql-rows` (a SELECT, answered as {columns, rows} keyed by the
+  // select list's names), and with `people` (signedIn) `graphql-<person>` (the
+  // request sent to `graphql` with that person's token) and `claims`.
+  consoleActions({db, graphql, people}) {
+    const run = (sql) => db.sql(`SET NOCOUNT ON;\n${sql}\nGO\n`);
+    this.actions['sql'] = async ({sql}) => ({out: run(sql)});
+    this.actions['sql-rows'] = async ({sql}) => {
+      const columns = selectColumns(sql);
+      const rows = run(sql).split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l.trim())
+        .map((l) => Object.fromEntries(l.split('\t').map((v, i) => [columns[i], v.trim()])));
+      return {columns, rows};
+    };
+    if (!people) return;
+    this.actions['claims'] = async () => people.claims;
+    for (const [who, headers] of Object.entries(people.headers)) {
+      this.actions[`graphql-${who}`] = async ({query}) => (await fetch(graphql, {method: 'POST',
+        headers: {'Content-Type': 'application/json', ...headers}, body: JSON.stringify({query})})).json();
+    }
+  }
+
   // --- desktop UI ---------------------------------------------------------------
   uiDll(root = REPO) {
     const dll = path.join(root, 'src', 'BifrostQL.UI', 'bin', 'Debug', 'net10.0', 'bifrostui.dll');
@@ -575,6 +596,30 @@ export function devToken({sub, roles = [], issuer, audience, key, ttlSec = 3600,
   const body = `${b64({alg: 'HS256', typ: 'JWT'})}.${b64({sub, ...(name ? {name} : {}), ...claims, role: roles, iss: issuer, aud: audience, iat: now, nbf: now, exp: now + ttlSec})}`;
   return `${body}.${crypto.createHmac('sha256', key).update(body).digest('base64url')}`;
 }
+
+// The people a film signs in as, for a host with auth on. `people` maps an
+// action name to {name, roles, claims}; the returned `tokens`, `headers` and
+// `claims` (decoded from the token itself) have the same keys. Pass `host`
+// ({settings, env}) to startHost: the signing key is random per take and
+// reaches the host only through its environment, never its appsettings.json.
+export function signedIn({issuer, audience, people}) {
+  const key = crypto.randomBytes(32).toString('hex');
+  const each = (f) => Object.fromEntries(Object.entries(people).map(([sub, p]) => [sub, f(sub, p)]));
+  const tokens = each((sub, p) => devToken({sub, issuer, audience, key, ...p}));
+  return {
+    tokens,
+    headers: each((sub) => ({Authorization: `Bearer ${tokens[sub]}`})),
+    claims: each((sub) => JSON.parse(Buffer.from(tokens[sub].split('.')[1], 'base64url').toString('utf8'))),
+    host: {
+      settings: {BifrostQL: {DisableAuth: false}, JwtSettings: {Bearer: {Issuer: issuer, Audience: audience}}},
+      env: {JwtSettings__Bearer__SigningKey: key},
+    },
+  };
+}
+
+// The column names of a SELECT list: the text after AS, else the expression.
+export const selectColumns = (sql) => sql.replace(/^\s*SELECT\s+(TOP\s+\d+\s+)?/i, '').split(/\s+FROM\s+/i)[0]
+  .split(/,(?![^(]*\))/).map((c) => c.trim().split(/\s+AS\s+/i).pop());
 
 // Bring a stage up from a demo's upstream script with teardown on any failure.
 export async function runUpstream(name, workDir, up, {roots = []} = {}) {

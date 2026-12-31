@@ -28,17 +28,17 @@ namespace BifrostQL.Core.QueryModel
         public string? SqlKey { get; set; }
 
         /// <summary>
-        /// DbName of the column on the queried (level) table whose value keys this
-        /// aggregate's result rows — i.e. the source-side join column of the first
-        /// link, the same column <see cref="ToSqlParameterized"/> emits as
-        /// <c>srcId</c>. ReaderEnum must probe the aggregate index with THIS
-        /// column's value, not the table primary key: for a <see
+        /// DbNames of the columns on the queried (level) table whose values key this
+        /// aggregate's result rows — the source-side join columns of the first link, the
+        /// same columns <see cref="ToSqlParameterized"/> emits as
+        /// <see cref="ResultKeyColumns"/>. The reader must probe the aggregate index with
+        /// THESE values, not the table primary key: for a <see
         /// cref="LinkDirection.ManyToOne"/> first hop (single-link) the joined value
         /// is the child FK, which differs from the PK, so probing by PK matched the
         /// wrong rows (or none). For a <see cref="LinkDirection.OneToMany"/> first
-        /// hop it is the parent's referenced key column (usually the PK).
+        /// hop they are the parent's referenced key columns (usually the PK).
         /// </summary>
-        public string ParentKeyColumnDbName
+        public IReadOnlyList<string> ParentKeyColumnDbNames
         {
             get
             {
@@ -46,11 +46,21 @@ namespace BifrostQL.Core.QueryModel
                     throw new BifrostExecutionError(
                         "Aggregate correlation requires at least one link.");
                 var (direction, link) = Links[0];
-                return direction == LinkDirection.ManyToOne
-                    ? link.ChildId.DbName
-                    : link.ParentId.DbName;
+                return Enumerable.Range(0, TableLinkSql.ColumnCount(link))
+                    .Select(i => TableLinkSql.SourceJoinColumn(link, direction, i).DbName)
+                    .ToArray();
             }
         }
+
+        /// <summary>
+        /// The key columns of the aggregate's result set, index-aligned with
+        /// <see cref="ParentKeyColumnDbNames"/>.
+        /// </summary>
+        public IReadOnlyList<string> ResultKeyColumns =>
+            KeyNames("srcId", TableLinkSql.ColumnCount(Links[0].link));
+
+        private static string[] KeyNames(string name, int count) =>
+            count == 1 ? [name] : Enumerable.Range(0, count).Select(i => $"{name}_{i}").ToArray();
 
         /// <summary>
         /// Transformer-derived WHERE filters (tenant isolation, soft-delete,
@@ -108,16 +118,15 @@ namespace BifrostQL.Core.QueryModel
 
             var src = dialect.EscapeIdentifier("src");
             var next = dialect.EscapeIdentifier("next");
-            var joinId = dialect.EscapeIdentifier("joinId");
-            var srcId = dialect.EscapeIdentifier("srcId");
-
             var (firstDirection, firstLink) = Links[0];
             // The first hop reads the parent's rows, so its source table must be the
             // parent table: the parent's filter and window are rendered against it.
             if (TableLinkSql.SourceTableRef(firstLink, dialect, firstDirection) != dialect.TableReference(parent.SchemaName, parent.TableName))
                 throw new BifrostExecutionError(
                     "Aggregate correlation requires the first link to start at the queried table.");
-            var firstHopProjection = $"{TableLinkSql.SourceColumns(firstLink, dialect, firstDirection, columnName: "joinId")}, {TableLinkSql.SourceColumns(firstLink, dialect, firstDirection, columnName: "srcId")}";
+            var srcIds = ResultKeyColumns.Select(dialect.EscapeIdentifier).ToArray();
+            var srcIdList = string.Join(", ", srcIds.Select(srcId => $"{src}.{srcId}"));
+            var firstHopProjection = $"{SourceColumnList(dialect, firstLink, firstDirection, "joinId")}, {SourceColumnList(dialect, firstLink, firstDirection, "srcId")}";
             var firstHop = parent.PagedRowWindowSql(model, dialect, parameters, firstHopProjection, parentFilter);
             // One row per key, not per page row: a to-one first hop is keyed by the row's
             // foreign key, which several page rows can share. Each copy entered the join, so
@@ -125,31 +134,35 @@ namespace BifrostQL.Core.QueryModel
             // The window stays inside, so the page is still the parent SELECT's own. A
             // to-many first hop is keyed by the referenced (unique) key and needs no DISTINCT.
             var sql = firstDirection == LinkDirection.ManyToOne
-                ? $"SELECT DISTINCT {joinId}, {srcId} FROM ({firstHop.Sql}) {dialect.EscapeIdentifier("w")}"
+                ? $"SELECT DISTINCT {string.Join(", ", JoinIds(dialect, firstLink))}, {string.Join(", ", srcIds)} FROM ({firstHop.Sql}) {dialect.EscapeIdentifier("w")}"
                 : firstHop.Sql;
 
-            // The reader matches srcId against the parent row's ParentKeyColumnDbName value, so
-            // srcId is read the way the parent row reads that column (ColumnReadProjection). It
-            // stays raw below the final SELECT: the joins and GROUP BY compare it as stored.
-            var readSrcId = parent.DbTable.ColumnLookup.TryGetValue(ParentKeyColumnDbName, out var parentKeyColumn)
+            // The reader matches the key columns against the parent row's
+            // ParentKeyColumnDbNames values, so each is read the way the parent row reads that
+            // column (ColumnReadProjection). It stays raw below the final SELECT: the joins and
+            // GROUP BY compare it as stored.
+            var readSrcIds = string.Join(", ", ParentKeyColumnDbNames.Select((name, i) =>
+                parent.DbTable.ColumnLookup.TryGetValue(name, out var parentKeyColumn)
                 && ColumnReadProjection.ReadsAsText(model, dialect, parentKeyColumn)
-                ? $"{dialect.TextCast($"{src}.{srcId}", parentKeyColumn.DataType)} {srcId}"
-                : $"{src}.{srcId}";
+                    ? $"{dialect.TextCast($"{src}.{srcIds[i]}", parentKeyColumn.DataType)} {srcIds[i]}"
+                    : $"{src}.{srcIds[i]}"));
 
             var linkFilterParams = new List<SqlParameterInfo>();
             for (var i = 0; i < Links.Count; ++i)
             {
                 var (direction, link) = Links[i];
-                var fromSql = $" FROM ({sql}) {src} INNER JOIN {TableLinkSql.DestTableRef(link, dialect, direction)} {next} ON {src}.{joinId} = {next}.{dialect.EscapeIdentifier(TableLinkSql.DestJoinColumn(link, direction))}";
-                // An intermediate hop carries the NEXT link's source column forward as
+                var on = string.Join(" AND ", JoinIds(dialect, link).Select((joinId, column) =>
+                    $"{src}.{joinId} = {next}.{dialect.EscapeIdentifier(TableLinkSql.DestJoinColumn(link, direction, column))}"));
+                var fromSql = $" FROM ({sql}) {src} INNER JOIN {TableLinkSql.DestTableRef(link, dialect, direction)} {next} ON {on}";
+                // An intermediate hop carries the NEXT link's source columns forward as
                 // joinId: `next` is this link's destination, which is the next link's
                 // source table. Projecting this link's own source column name there
                 // joined the next hop on an unrelated column (customers -> orders ->
                 // products joined products on orders.id) or a missing one.
                 var selectSql = (i, Links.Count - i) switch
                 {
-                    (_, 1) => $"SELECT {readSrcId}, {MeasureSql(dialect, direction, link, $"{next}.{dialect.EscapeIdentifier(FinalColumnName)}")} {dialect.EscapeIdentifier(FinalColumnGraphQlName)}",
-                    _ => $"SELECT {TableLinkSql.SourceColumns(Links[i + 1].link, dialect, Links[i + 1].direction, columnName: "joinId", tableName: "next")}, {src}.{srcId}",
+                    (_, 1) => $"SELECT {readSrcIds}, {MeasureSql(dialect, direction, link, $"{next}.{dialect.EscapeIdentifier(FinalColumnName)}")} {dialect.EscapeIdentifier(FinalColumnGraphQlName)}",
+                    _ => $"SELECT {SourceColumnList(dialect, Links[i + 1].link, Links[i + 1].direction, "joinId", "next")}, {srcIdList}",
                 };
                 sql = selectSql + fromSql;
 
@@ -174,8 +187,16 @@ namespace BifrostQL.Core.QueryModel
                 }
             }
 
-            return new ParameterizedSql(sql + $" GROUP BY {src}.{srcId}", firstHop.Parameters.Concat(linkFilterParams).ToList());
+            return new ParameterizedSql(sql + $" GROUP BY {srcIdList}", firstHop.Parameters.Concat(linkFilterParams).ToList());
         }
+
+        private static IEnumerable<string> JoinIds(ISqlDialect dialect, TableLinkDto link) =>
+            KeyNames("joinId", TableLinkSql.ColumnCount(link)).Select(dialect.EscapeIdentifier);
+
+        private static string SourceColumnList(
+            ISqlDialect dialect, TableLinkDto link, LinkDirection direction, string name, string? tableName = null) =>
+            string.Join(", ", KeyNames(name, TableLinkSql.ColumnCount(link)).Select((alias, column) =>
+                TableLinkSql.SourceColumns(link, dialect, direction, tableName: tableName, columnName: alias, column: column)));
 
         /// <summary>
         /// The aggregate over the final column on the last link's destination table. An average

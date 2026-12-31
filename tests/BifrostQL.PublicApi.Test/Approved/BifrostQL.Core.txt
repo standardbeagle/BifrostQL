@@ -3751,7 +3751,8 @@ namespace BifrostQL.Core.QueryModel
                 "link"})]
         public System.Collections.Generic.List<System.ValueTuple<BifrostQL.Core.QueryModel.LinkDirection, BifrostQL.Core.Model.TableLinkDto>> Links { get; init; }
         public object? NoRowsValue { get; }
-        public string ParentKeyColumnDbName { get; }
+        public System.Collections.Generic.IReadOnlyList<string> ParentKeyColumnDbNames { get; }
+        public System.Collections.Generic.IReadOnlyList<string> ResultKeyColumns { get; }
         public string? ResultScalar { get; init; }
         public string? SqlKey { get; set; }
         public BifrostQL.Core.QueryModel.ParameterizedSql ToSqlParameterized(BifrostQL.Core.Model.IDbModel model, BifrostQL.Core.QueryModel.ISqlDialect dialect, BifrostQL.Core.QueryModel.SqlParameterCollection parameters, BifrostQL.Core.QueryModel.GqlObjectQuery parent, BifrostQL.Core.QueryModel.ParameterizedSql parentFilter) { }
@@ -4470,9 +4471,11 @@ namespace BifrostQL.Core.QueryModel
     }
     public static class TableLinkSql
     {
-        public static string DestJoinColumn(BifrostQL.Core.Model.TableLinkDto link, BifrostQL.Core.QueryModel.LinkDirection direction) { }
+        public static int ColumnCount(BifrostQL.Core.Model.TableLinkDto link) { }
+        public static string DestJoinColumn(BifrostQL.Core.Model.TableLinkDto link, BifrostQL.Core.QueryModel.LinkDirection direction, int column = 0) { }
         public static string DestTableRef(BifrostQL.Core.Model.TableLinkDto link, BifrostQL.Core.QueryModel.ISqlDialect dialect, BifrostQL.Core.QueryModel.LinkDirection direction) { }
-        public static string SourceColumns(BifrostQL.Core.Model.TableLinkDto link, BifrostQL.Core.QueryModel.ISqlDialect dialect, BifrostQL.Core.QueryModel.LinkDirection direction, string? tableName = null, string? columnName = null) { }
+        public static string SourceColumns(BifrostQL.Core.Model.TableLinkDto link, BifrostQL.Core.QueryModel.ISqlDialect dialect, BifrostQL.Core.QueryModel.LinkDirection direction, string? tableName = null, string? columnName = null, int column = 0) { }
+        public static BifrostQL.Core.Model.ColumnDto SourceJoinColumn(BifrostQL.Core.Model.TableLinkDto link, BifrostQL.Core.QueryModel.LinkDirection direction, int column = 0) { }
         public static string SourceTableRef(BifrostQL.Core.Model.TableLinkDto link, BifrostQL.Core.QueryModel.ISqlDialect dialect, BifrostQL.Core.QueryModel.LinkDirection direction) { }
     }
     public sealed class TextComparisonPlan : System.IEquatable<BifrostQL.Core.QueryModel.TextComparisonPlan>

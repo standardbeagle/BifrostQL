@@ -162,7 +162,7 @@ namespace BifrostQL.Core.QueryModel
                     .Concat(AggregateColumns.Count == 0
                         ? Enumerable.Empty<string>()
                         : DbTable.KeyColumns.Select(c => c.DbName)
-                            .Concat(AggregateColumns.Where(a => a.Links.Count > 0).Select(a => a.ParentKeyColumnDbName)))
+                            .Concat(AggregateColumns.Where(a => a.Links.Count > 0).SelectMany(a => a.ParentKeyColumnDbNames)))
                     .Concat(extraNames),
                 SqlNameComparer.Instance);
             if (reserved.Count == 0)
@@ -548,7 +548,7 @@ namespace BifrostQL.Core.QueryModel
         /// <summary>
         /// Ensures the base SELECT projects every column ReaderEnum needs to correlate
         /// aggregate rows. Aggregate correlation matches each aggregate row back to its
-        /// parent row by the column the aggregate joined on (ParentKeyColumnDbName —
+        /// parent row by the column the aggregate joined on (ParentKeyColumnDbNames —
         /// the parent PK for a OneToMany first hop, the child FK for a ManyToOne first
         /// hop). That column MUST be in the SELECT even when the user selected only
         /// non-key scalars (`data { name _agg {...} }`) or nothing at all
@@ -557,7 +557,7 @@ namespace BifrostQL.Core.QueryModel
         /// so an aggregate-only selection still emits a base result set with its row
         /// identity. Link-less aggregates are skipped here: they are rejected later by
         /// GqlAggregateColumn.ToSqlParameterized with a clearer message, and probing
-        /// ParentKeyColumnDbName would pre-empt it.
+        /// ParentKeyColumnDbNames would pre-empt it.
         /// </summary>
         private List<GqlObjectColumn> AppendAggregateKeyColumns(List<GqlObjectColumn> fullColumns)
         {
@@ -565,7 +565,7 @@ namespace BifrostQL.Core.QueryModel
                 return fullColumns;
 
             var neededDbNames = DbTable.KeyColumns.Select(c => c.DbName)
-                .Concat(AggregateColumns.Where(a => a.Links.Count > 0).Select(a => a.ParentKeyColumnDbName));
+                .Concat(AggregateColumns.Where(a => a.Links.Count > 0).SelectMany(a => a.ParentKeyColumnDbNames));
             return fullColumns
                 .Concat(neededDbNames.Select(n => new GqlObjectColumn(n)))
                 .DistinctBy(c => c.GraphQlDbName, SqlNameComparer.Instance)

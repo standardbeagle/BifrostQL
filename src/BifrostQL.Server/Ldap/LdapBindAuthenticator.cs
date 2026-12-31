@@ -20,7 +20,7 @@ namespace BifrostQL.Server.Ldap
     /// failure class (those three plus a subject-less principal and an unmapped issuer) returns the
     /// SAME uniform invalidCredentials result (criterion 2).</para>
     ///
-    /// <para><b>Hardening (criterion 3).</b> A per-source and per-account rate limit and an oversized
+    /// <para><b>Hardening (criterion 3).</b> The limits on failed binds (<see cref="LdapBindRateLimiter"/>) and an oversized
     /// password are both refused BEFORE any hash work (a rate-limit trip or a hash-DoS attempt costs
     /// nothing); the presented password is zeroed after the verify; every attempt is reported to the
     /// optional <see cref="ILdapBindObserver"/> as a secret-free audit record that also drives the
@@ -57,7 +57,8 @@ namespace BifrostQL.Server.Ldap
             _services = services;
             _clock = clock ?? (() => DateTimeOffset.UtcNow);
             _rateLimiter = rateLimiter ?? new LdapBindRateLimiter(
-                options.MaxBindAttemptsPerSource, options.MaxBindAttemptsPerAccount, options.BindRateLimitWindow, _clock);
+                options.MaxBindAttemptsPerSource, options.MaxBindAttemptsPerAccount,
+                options.MaxBindAttemptsPerAccountAcrossSources, options.BindRateLimitWindow, _clock);
             _observer = observer;
             _logger = logger ?? NullLogger.Instance;
         }
@@ -71,15 +72,19 @@ namespace BifrostQL.Server.Ldap
         {
             var account = bind.Name ?? string.Empty;
             var password = bind.SimplePassword;
+            LdapBindRateLimiter.Attempt? attempt = null;
+            var signedIn = false;
             try
             {
                 // Anonymous bind (zero-length DN + zero-length password): gated separately (criterion 4).
                 if (bind.IsAnonymous)
                     return Anonymous(account, source);
 
-                // Rate limit BOTH axes before any hash work; a trip costs nothing (criterion 3).
-                if (!_rateLimiter.TryBind(source, account))
+                // Rate limit before any hash work; a trip costs nothing (criterion 3). The attempt is
+                // completed in the finally below, so one that throws or is cancelled counts as failed.
+                if (!_rateLimiter.TryBind(source, account, out var admitted))
                     return Fail(LdapBindOutcome.RateLimited, account, source);
+                attempt = admitted;
 
                 // Only simple binds with a non-empty, in-bound password are credentialed here. A SASL/
                 // unknown choice (password null), an empty password (unauthenticated bind), or an
@@ -121,11 +126,14 @@ namespace BifrostQL.Server.Ldap
                 if (userContext is null)
                     return Fail(LdapBindOutcome.InvalidCredentials, account, source);
 
+                signedIn = true;
                 Audit(LdapBindOutcome.Success, account, source);
                 return LdapBindResult.Success(userContext);
             }
             finally
             {
+                if (attempt is { } completed)
+                    _rateLimiter.Complete(completed, signedIn);
                 // Secret hygiene: wipe the presented password on every path (success or failure).
                 if (password is { Length: > 0 })
                     CryptographicOperations.ZeroMemory(password);

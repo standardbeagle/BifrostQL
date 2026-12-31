@@ -92,6 +92,14 @@ apply each breaking or behaviour-change step on the way.
 - **A stored report that is not valid says what is wrong** when you click it, instead of showing nothing.
 - **Opening and saving a chart or a form keeps fields the editor does not use.**
 
+- **`save` writes a nested row only under the parent it is nested in.** `orders(save: { id: 1, order_items: [{ id: 3,
+  quantity: 42 }] })` changed line 3 although it belonged to order 2, and a line that does not exist was skipped while
+  the save answered success. An update or a `_op: delete` of such a row, at any depth, now refuses the whole save with
+  `NOT_FOUND`, and nothing is written. The answer is the same for a row of another parent, one that does not exist and
+  one the caller may not reach (another tenant's, outside a row scope, soft-deleted), so it does not say which it was.
+  A save whose own root is not found is refused too when it has rows under it. If you moved a row to another
+  parent by nesting it there, update its foreign key instead.
+
 - **`undo` and `rejectDeferredChangeSet` restore a row with columns the database fills itself.** Undoing a delete on
   a table keyed by a SQL Server `IDENTITY` or a PostgreSQL `GENERATED ALWAYS AS IDENTITY` column answered
   `DATABASE_ERROR`, and the change set stayed `undoing`, so every retry failed the same way. Computed columns, a SQL

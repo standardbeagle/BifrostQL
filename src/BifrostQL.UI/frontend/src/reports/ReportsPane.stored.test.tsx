@@ -142,3 +142,11 @@ describe('a report over a saved query', () => {
     expect(pages()).toEqual([]);
   });
 });
+
+describe('a stored report that is not valid', () => {
+  it('says what is wrong and offers to delete it', async () => {
+    await open([report({ source: { kind: 'table' }, columns: [{ column: 'id' }] })]);
+    expect((await screen.findByRole('alert')).textContent).toContain('"Open orders" can\'t be opened: source.table must be a table name.');
+    expect(screen.getByRole('button', { name: 'Delete report' })).toBeTruthy();
+  });
+});

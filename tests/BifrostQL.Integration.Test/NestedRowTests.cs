@@ -228,6 +228,16 @@ public abstract class NestedRowTests : IAsyncLifetime
             .Should().Equal("0,14,50", "1,10,41", "1,15,43", "2,12,3", "2,13,4");
     }
 
+    [Fact]
+    public async Task Sync_RowsLinkedByAnotherColumnThanTheKey_AreFoundUnderTheirParent()
+    {
+        SkipWithoutServer();
+
+        await SucceedsAsync("""orders(sync: { id: 1, status: "paid", allocations: [{ id: 1, amount: 50 }, { amount: 60 }] })""");
+
+        (await Host.RowsAsync("SELECT order_code, amount FROM allocations ORDER BY 1, 2")).Should().Equal("A,50", "A,60", "B,7");
+    }
+
     // ---- helpers ----
 
     private async Task IsRefusedAsync(string which, string mutation)

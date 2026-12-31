@@ -107,6 +107,10 @@ apply each breaking or behaviour-change step on the way.
 - **`sync` finds rows linked by another unique column than the parent's key.** It looked them up by the key, so it
   missed the parent's own rows, and could take another parent's for orphans and delete them.
 
+- **An id the database gives out is refused with what to do.** An `upsert`, or a `save` or `sync` that inserts, with an
+  id for a SQL Server `IDENTITY` or PostgreSQL `GENERATED ALWAYS` column answered `DATABASE_ERROR`. It now answers
+  `COLUMN_READ_ONLY` and says to leave the id out.
+
 - **`undo` and `rejectDeferredChangeSet` restore a row with columns the database fills itself.** Undoing a delete on
   a table keyed by a SQL Server `IDENTITY` or a PostgreSQL `GENERATED ALWAYS AS IDENTITY` column answered
   `DATABASE_ERROR`, and the change set stayed `undoing`, so every retry failed the same way. Computed columns, a SQL

@@ -1,3 +1,5 @@
+using BifrostQL.Core.Auth;
+using BifrostQL.Core.Model;
 using GraphQL;
 using GraphQL.DI;
 using GraphQL.Execution;
@@ -38,9 +40,11 @@ namespace BifrostQL.Server.Logging
     internal class BifrostErrorLoggingMiddleware : IConfigureExecution
     {
         private readonly BifrostLoggingModule _loggingModule;
+        private readonly LinkReadDeclarations? _linkReads;
 
-        public BifrostErrorLoggingMiddleware(BifrostLoggingModule loggingModule)
+        public BifrostErrorLoggingMiddleware(BifrostLoggingModule loggingModule, LinkReadDeclarations? linkReads = null)
         {
+            _linkReads = linkReads;
             _loggingModule = loggingModule ?? throw new ArgumentNullException(nameof(loggingModule));
         }
 
@@ -58,11 +62,10 @@ namespace BifrostQL.Server.Logging
                     // A link caller's error text may quote its link value (a validation error
                     // echoes the literal it rejected), and the value is a bearer secret: log the
                     // code and path only.
-                    var linkCaller = options.UserContext is IDictionary<string, object?> userContext
-                        && BifrostQL.Core.Auth.LinkRead.CallerOf(userContext) is not null;
+                    var withhold = MayHoldLinkValue(options);
                     foreach (var error in result.Errors)
                     {
-                        if (linkCaller)
+                        if (withhold)
                             _loggingModule.HandleLinkRequestError(error);
                         else
                             _loggingModule.HandleGraphQLError(error);
@@ -85,6 +88,24 @@ namespace BifrostQL.Server.Logging
                 _loggingModule.HandleGraphQLError(error);
                 throw;
             }
+        }
+
+        /// <summary>
+        /// Whether this request may hold a link value. A strict link caller's does: the login gate
+        /// let it in only as a link read. With auth off every caller is marked, so the mark alone
+        /// says nothing, and the request holds one unless the host has no link object at all.
+        /// </summary>
+        private bool MayHoldLinkValue(ExecutionOptions options)
+        {
+            var caller = LinkRead.CallerOf(options.UserContext);
+            if (caller is null)
+                return false;
+            if (caller.Strict || _linkReads is null)
+                return true;
+            var served = options.Extensions is { } extensions && extensions.TryGetValue("model", out var model)
+                ? model as IDbModel
+                : null;
+            return _linkReads.MayHoldLinkObject(served);
         }
     }
 }

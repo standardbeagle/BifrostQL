@@ -104,10 +104,8 @@ namespace BifrostQL.Server
         /// </summary>
         internal static void CarryClaims(ClaimsPrincipal from, ClaimsIdentity session, IReadOnlySet<string> types)
         {
-            foreach (var claim in from.Claims)
+            foreach (var claim in from.Claims.Where(c => types.Contains(c.Type) && c.Type != "iss"))
             {
-                if (!types.Contains(claim.Type) || claim.Type == "iss")
-                    continue;
                 var isMappedSubject = claim.Type is "sub" or System.Security.Claims.ClaimTypes.NameIdentifier
                     && session.HasClaim(System.Security.Claims.ClaimTypes.NameIdentifier, claim.Value);
                 var type = IdentityClaimTypes.Contains(claim.Type) && !isMappedSubject

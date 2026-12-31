@@ -129,7 +129,7 @@ namespace BifrostQL.Server.Test
             var claims = new List<(string, string)> { (type, first), (type, second), ("sub", "user-1") };
             if (type != "iss")
                 claims.Add(("iss", EntraIssuer));
-            var logs = new FakeLoggerProvider();
+            using var logs = new FakeLoggerProvider();
             await using var services = Services(logs);
             var proceeded = false;
             var app = new ApplicationBuilder(services);

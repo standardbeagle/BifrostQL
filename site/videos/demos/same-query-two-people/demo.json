@@ -1,0 +1,75 @@
+{
+  "name": "same-query-two-people",
+  "posterAt": 45.0,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5521/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5521/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Same query, two people, two answers",
+      "sub": "BifrostQL reads your SQL database and serves it as a GraphQL API, with row, column, and write rules in the settings file."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Sam's a sales rep at a small shop, and in this query he can see what every item cost the shop <#0.2#> and Priya's orders. Without rules, he gets all five orders and the cost column."
+      },
+      {
+        "id": "n2",
+        "text": "Usually you fix that with an if-statement for the role in every endpoint, <#0.2#> until one gets forgotten. You've probably chased that bug."
+      },
+      {
+        "id": "n3",
+        "text": "BifrostQL is a .NET library that serves SQL Server as a GraphQL API. In the settings file, this highlighted line on cost says read-requires manager."
+      },
+      {
+        "id": "n4",
+        "text": "Down on orders, the row scope says sales_rep equals the user's I.D. Managers are exempt, so Dana, who runs the shop, sees every order."
+      },
+      {
+        "id": "n5",
+        "text": "Side by side, Dana and Sam run the same query. Dana gets all five orders with every cost. Sam gets his three orders, <#0.25#> and cost is null with no error.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n6",
+        "text": "The row order would give hidden costs away, so when Sam sorts products by cost, <#0.2#> BifrostQL refuses the query.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n7",
+        "text": "That row scope filters writes on orders too, so updates only match Sam's rows. He tries to cancel Priya's order 5, <#0.2#> and gets zero rows changed with no error. Sure enough, SQL Server still shows open."
+      },
+      {
+        "id": "n8",
+        "text": "Updating products requires the manager role, so when Sam tries dropping the trail tent from 249 to 1, it's refused. Dana lowers it to 239, <#0.2#> and SQL Server shows 239.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n9",
+        "at": "card-outro+0.35",
+        "text": "Sam sees only what's his, and nobody wrote an endpoint if-statement."
+      }
+    ]
+  }
+}

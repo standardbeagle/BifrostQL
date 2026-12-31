@@ -74,6 +74,14 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **Editing a report and saving it no longer drops parts of it.** The filter, sum totals, footer, page size, column
+  labels and lower group levels stay. When a change of table or grouping takes one of them out, the editor says which
+  before you save.
+- **A report over a saved query now runs that query's filter.** It showed the whole table. A saved query that joins
+  tables, reads another table or is gone gives a message and no rows.
+- **A stored report that is not valid says what is wrong** when you click it, instead of showing nothing.
+- **Opening and saving a chart or a form keeps fields the editor does not use.**
+
 - **`undo` and `rejectDeferredChangeSet` restore a row with columns the database fills itself.** Undoing a delete on
   a table keyed by a SQL Server `IDENTITY` or a PostgreSQL `GENERATED ALWAYS AS IDENTITY` column answered
   `DATABASE_ERROR`, and the change set stayed `undoing`, so every retry failed the same way. Computed columns, a SQL

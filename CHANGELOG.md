@@ -90,6 +90,10 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A syndication feed's `ETag` changes when the served feed changes.** An edited title, body or link used to keep
+  the old `ETag`, so a reader that revalidated got `304` and never saw the edit. The `ETag` is now computed from the
+  feed document itself. Only `If-None-Match` answers `304`: `If-Modified-Since` alone gets the whole feed, because
+  `Last-Modified` is the newest item timestamp, which an edit need not move. Readers refetch once after the upgrade.
 - **A stdio MCP server ends when its client does.** When the client closed stdin, the process kept running. The host
   now stops, with exit code 0. If the session failed, the error is logged and the process ends with a non-zero exit
   code. A host that registers `BifrostMcpAdapter` and also serves HTTP stops too, so do not register it on a server

@@ -72,6 +72,14 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+### Fixed
+
+- **Query builder: joining through a junction table now runs.** Taking the offered many-to-many join ended in "Table … is not connected to the query by any join".
+- **Query builder: removing every table lets go of the saved query**, so Save no longer overwrites it with the next design. Removing a table also drops the join offers that name it.
+- **ER diagram: the exported PNG keeps arrowheads, dashed lines and edge labels**, and says "No primary key (read-only)" as the diagram does.
+- **ER diagram: a relationship label no longer covers its whole line.**
+- **ER diagram: "Open in ERD" on a junction table shows the whole diagram**, not the previously chosen table's neighbourhood.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

@@ -129,6 +129,9 @@ apply each breaking or behaviour-change step on the way.
 - **A system-versioned SQL Server table takes inserts.** Its period columns were required in the insert input, though
   the database lets nobody write them. They are now read-only.
 
+- **A `policy-row-scope` with more than one term is refused when the model loads.** `a = {x} OR b = {y}` loaded and
+  then refused every read of the table. The rule takes one term, `column = {context-key}`.
+
 - **A configuration fault no longer answers "Database connection failed."** A name in `operations` that nobody
   registered, two operations under one name, an operation named like a generated field, a provider with no registered
   factory or an unknown name, a metadata rule that does not parse and a profile that widens a base rule all sent the

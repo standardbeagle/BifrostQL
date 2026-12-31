@@ -102,6 +102,11 @@ apply each breaking or behaviour-change step on the way.
 - **A JSON column gets the text you typed.** A JSON string such as `"123"` was saved as the number 123, other strings
   were refused, and integers past 2^53 were rounded.
 
+- **Query builder: joining through a junction table now runs.** Taking the offered many-to-many join ended in "Table … is not connected to the query by any join".
+- **Query builder: removing every table lets go of the saved query**, so Save no longer overwrites it with the next design. Removing a table also drops the join offers that name it.
+- **ER diagram: the exported PNG keeps arrowheads, dashed lines and edge labels**, and says "No primary key (read-only)" as the diagram does.
+- **ER diagram: a relationship label no longer covers its whole line.**
+- **ER diagram: "Open in ERD" on a junction table shows the whole diagram**, not the previously chosen table's neighbourhood.
 - **MCP's `bifrost_search` finds rows in a table that has a hidden, masked or encrypted text column.** It used to
   compare every text column, the server refused that read, and the whole table dropped out of the results without a
   word. It now searches the columns the caller may filter by. When two schemas have a table of the same name, each hit

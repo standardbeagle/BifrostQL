@@ -90,6 +90,10 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **An LDAP session over TLS ends cleanly.** When a client dropped a StartTLS connection, or the sign-in time ran out on
+  one, the server logged an unhandled `TaskCanceledException`. An LDAPS client that stopped reading kept its connection
+  slot after `WriteTimeout` had ended the session. LDAPS now also sends the TLS close message (close_notify).
+
 - **A stored time without a zone is published as UTC, whatever zone the host runs in.** On a host outside UTC, LDAP
   published a `datetime2` of 09:00 in Chicago as `20260301150000Z`, though a filter on `20260301090000Z` found it. Four
   places read such a value as the host's local time and now read it as UTC, as every filter does:

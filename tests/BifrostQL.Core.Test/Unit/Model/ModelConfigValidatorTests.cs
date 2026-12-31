@@ -194,6 +194,7 @@ public class ModelConfigValidatorTests
         // mixing DB names and GraphQL names to confirm both resolve.
         var model = DbModelTestFixture.Create()
             .WithModelMetadata(MetadataKeys.Audit.UserKey, "user_id")
+            .WithModelMetadata(MetadataKeys.RawSql.Enabled, "enabled")
             .WithTable("Orders", t => t
                 .WithSchema("dbo")
                 .WithPrimaryKey("Id")

@@ -1,5 +1,6 @@
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules.Validation;
+using BifrostQL.Core.QueryModel;
 
 namespace BifrostQL.Core.Modules;
 
@@ -41,14 +42,15 @@ internal static class BinaryInputDecoder
     }
 
     /// <summary>
-    /// A filter or key value compared with a binary column: a base64 string (or each base64
+    /// A filter or key value compared with a binary column, a row version
+    /// (<see cref="ISqlDialect.IsRowVersion"/>) included: a base64 string (or each base64
     /// string of an <c>_in</c>/<c>_between</c> list) becomes the bytes it names, so the comparison
     /// is with the stored bytes. Anything else, and every value for a non-binary column, is
     /// returned as it was.
     /// </summary>
-    public static object? DecodeFilterValue(string? columnType, object? value)
+    public static object? DecodeFilterValue(string? columnType, object? value, ISqlDialect dialect)
     {
-        if (!ValidationRules.IsBinaryType(columnType))
+        if (!ValidationRules.IsBinaryType(columnType) && (columnType is null || !dialect.IsRowVersion(columnType)))
             return value;
         return value switch
         {

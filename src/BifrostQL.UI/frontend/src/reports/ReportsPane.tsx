@@ -6,8 +6,8 @@ import { useDialogs } from '../lib/dialogs';
 import { useDraftGuard } from '../lib/draft-guard';
 import { chooseSaveSlot } from '../lib/saved-names';
 import { openReport, reportStore, REPORT_TYPE, saveReport } from './report-store';
-import type { ReportDefinition } from './report-definition';
-import { isBinaryColumn, PANE_SCHEMA_QUERY, toPaneTables, type PaneTable } from '../lib/pane-schema';
+import { reportTotalLabel, type ReportDefinition, type ReportGroupBand, type ReportTotal } from './report-definition';
+import { isBinaryColumn, PANE_SCHEMA_QUERY, toPaneTables, paneColumnLabel, type PaneTable } from '../lib/pane-schema';
 import './reports.css';
 
 /** What the report editor edits: the parts of a ReportDefinition it offers. */
@@ -17,20 +17,87 @@ interface ReportDraft {
   columns: string[];
   groupBy: string;
   countTotals: boolean;
+  /** The saved report being edited: what the editor has no control for comes from here. */
+  base?: { name: string; definition: ReportDefinition };
 }
 
 const emptyDraft = (): ReportDraft => ({ name: 'Untitled report', table: '', columns: [], groupBy: '', countTotals: true });
 
-/** The definition a draft saves as. Exported for tests. */
+const countsRows = (definition: ReportDefinition) => (definition.grandTotals ?? []).some((total) => total.op === 'count');
+const columnTotals = (totals: ReportTotal[] | undefined) => (totals ?? []).filter((total) => total.op !== 'count');
+
+/** `totals` with a row count added or removed; every other total stays. */
+function withRowCount(totals: ReportTotal[] | undefined, counted: boolean): ReportTotal[] | undefined {
+  const next: ReportTotal[] = !counted ? columnTotals(totals)
+    : totals?.some((total) => total.op === 'count') ? totals
+    : [...(totals ?? []), { op: 'count' }];
+  return next.length ? next : undefined;
+}
+
+/**
+ * The group bands a draft saves. The editor offers the first band's column;
+ * that band keeps its direction and totals, and the bands under it stay.
+ */
+function draftBands(draft: ReportDraft, kept: ReportDefinition | undefined): ReportGroupBand[] | undefined {
+  if (!draft.groupBy) return undefined;
+  const [first, ...rest] = kept?.groupBands ?? [];
+  if (!first) return [{ column: draft.groupBy, sortDir: 'asc', ...(draft.countTotals ? { totals: [{ op: 'count' }] } : {}) }];
+  return [{ ...first, column: draft.groupBy }, ...rest.filter((band) => band.column !== draft.groupBy)];
+}
+
+/**
+ * The definition a draft saves as: the saved definition with the editor's
+ * choices applied. A change of table keeps only what does not name a column or
+ * row of the old one; {@link removedByDraft} says what that drops. Exported for
+ * tests.
+ */
 export function draftToDefinition(draft: ReportDraft): ReportDefinition {
-  const count = draft.countTotals ? [{ op: 'count' as const }] : undefined;
-  return {
-    source: { kind: 'table', table: draft.table },
-    columns: draft.columns.map((column) => ({ column })),
-    ...(draft.groupBy ? { groupBands: [{ column: draft.groupBy, sortDir: 'asc' as const, ...(count ? { totals: count } : {}) }] } : {}),
-    ...(count ? { grandTotals: count } : {}),
-    pageHeader: { title: draft.name, timestamp: true, pageNumber: true },
+  const base = draft.base?.definition;
+  // The parts that fit the draft's table.
+  const kept = base && base.source.table === draft.table ? base : undefined;
+  const recount = !kept || countsRows(kept) !== draft.countTotals;
+  let groupBands = draftBands(draft, kept);
+  let grandTotals = kept?.grandTotals;
+  if (recount) {
+    grandTotals = withRowCount(grandTotals, draft.countTotals);
+    groupBands = groupBands?.map(({ totals, ...band }) => {
+      const next = withRowCount(totals, draft.countTotals);
+      return next ? { ...band, totals: next } : band;
+    });
+  }
+  const header = base?.pageHeader;
+  const definition: ReportDefinition = {
+    ...base,
+    source: kept ? kept.source : { kind: 'table', table: draft.table },
+    columns: draft.columns.map((column) => kept?.columns.find((item) => item.column === column) ?? { column }),
+    groupBands,
+    grandTotals,
+    pageHeader: !base ? { title: draft.name, timestamp: true, pageNumber: true }
+      // A title that was the report's name follows a rename.
+      : header?.title === draft.base!.name ? { ...header, title: draft.name } : header,
   };
+  if (!groupBands) delete definition.groupBands;
+  if (!grandTotals) delete definition.grandTotals;
+  if (!definition.pageHeader) delete definition.pageHeader;
+  return definition;
+}
+
+/** What saving would take out of the saved report beyond what the editor shows as unchecked. */
+function removedByDraft(draft: ReportDraft, table: PaneTable | undefined): string[] {
+  const base = draft.base?.definition;
+  if (!base || !draft.table) return [];
+  const bands = base.groupBands ?? [];
+  const sameTable = base.source.table === draft.table;
+  if (sameTable && draft.groupBy) return [];
+  const label = (total: ReportTotal) => reportTotalLabel(total, sameTable ? (column) => paneColumnLabel(table, column) : undefined);
+  const subtotals = columnTotals(bands.flatMap((band) => band.totals ?? [])).map((total) => `the ${label(total)} group subtotal`);
+  const removed = sameTable ? subtotals : [
+    ...(base.source.filter ? ['the filter'] : []),
+    ...(base.source.kind === 'saved-query' ? ['the link to its saved query'] : []),
+    ...[...columnTotals(base.grandTotals), ...columnTotals(bands.flatMap((band) => band.totals ?? []))].map(label),
+  ];
+  if (bands.length > 1) removed.push('the further group levels');
+  return [...new Set(removed)];
 }
 
 function definitionToDraft(name: string, definition: ReportDefinition): ReportDraft {
@@ -39,7 +106,8 @@ function definitionToDraft(name: string, definition: ReportDefinition): ReportDr
     table: definition.source.table,
     columns: definition.columns.map((column) => column.column),
     groupBy: definition.groupBands?.[0]?.column ?? '',
-    countTotals: (definition.grandTotals ?? []).some((total) => total.op === 'count'),
+    countTotals: countsRows(definition),
+    base: { name, definition },
   };
 }
 
@@ -82,6 +150,14 @@ export function ReportsPane({ fetcher, store = reportStore }: { fetcher: GraphQL
   const reportTable = useMemo(() => tables.find((t) => t.graphQlName === definition?.source.table), [tables, definition?.source.table]);
   const presentation = useMemo(() => ({ table: reportTable }), [reportTable]);
   const canSave = !!draft && !!draft.table && draft.columns.length > 0 && draft.name.trim() !== '';
+  const removed = draft ? removedByDraft(draft, table) : [];
+  // Back on the saved report's own table, its columns and grouping come back with it.
+  const chooseTable = (name: string) => {
+    if (!draft) return;
+    const base = draft.base?.definition;
+    const restored = base && base.source.table === name ? definitionToDraft(name, base) : { columns: [], groupBy: '' };
+    setDraft({ ...draft, table: name, columns: restored.columns, groupBy: restored.groupBy });
+  };
 
   const save = async () => {
     if (!draft || !canSave) return;
@@ -125,7 +201,7 @@ export function ReportsPane({ fetcher, store = reportStore }: { fetcher: GraphQL
         <form className="bifrost-report-editor" aria-label="Report editor" onSubmit={(e) => { e.preventDefault(); void save(); }}>
           <div className="bifrost-pane-toolbar">
             <label>Report name <input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
-            <label>Table <select aria-label="Report table" value={draft.table} onChange={(e) => setDraft({ ...draft, table: e.target.value, columns: [], groupBy: '' })}>
+            <label>Table <select aria-label="Report table" value={draft.table} onChange={(e) => chooseTable(e.target.value)}>
               <option value="">Choose a table</option>
               {tables.map((t) => <option key={t.graphQlName} value={t.graphQlName}>{t.label}</option>)}
             </select></label>
@@ -139,6 +215,7 @@ export function ReportsPane({ fetcher, store = reportStore }: { fetcher: GraphQL
             {readableColumns.map((c) => <label key={c.graphQlName} className="bifrost-check"><input type="checkbox" checked={draft.columns.includes(c.graphQlName)} onChange={() => toggleColumn(c.graphQlName)} /> {c.label}</label>)}
           </fieldset>}
           {!canSave && <p className="bifrost-pane-hint">Name the report, choose a table and at least one column to save it.</p>}
+          {removed.length > 0 && <p role="status" className="bifrost-pane-hint">Saving removes from this report: {removed.join(', ')}.</p>}
           <div className="bifrost-pane-toolbar">
             <button type="submit" className="bifrost-btn bifrost-btn--primary" disabled={!canSave}>Save report</button>
             <button type="button" className="bifrost-btn" onClick={() => editDraft(null)}>Cancel</button>

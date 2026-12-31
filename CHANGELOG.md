@@ -72,6 +72,14 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+### Fixed
+
+- **A form field set to Dropdown on a column with no choices shows its value.** On a column that is neither a foreign
+  key nor an enum, it is now the plain input the column takes.
+- **Long plain text opens in the content panel.** A `nvarchar(max)` value the column cut off had no expand button.
+- **The record form shows a binary value's real size.** It could count one or two bytes too many.
+- **The content panel shows that it is loading** while a large value is fetched.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

@@ -96,7 +96,8 @@ apply each breaking or behaviour-change step on the way.
 
 - **Aggregates over a composite foreign key count only the row's own relations.** A declarative MCP include's
   `aggregate` joined on the first key column alone, so it summed and counted other rows' records. GraphQL `_agg`,
-  which refused a composite key, now answers, joining on every column. `GqlAggregateColumn.ParentKeyColumnDbName` is
+  which refused a composite key, now answers, joining on every column, and both now answer on a table whose primary
+  key is composite. `GqlAggregateColumn.ParentKeyColumnDbName` is
   now `ParentKeyColumnDbNames`.
 - **A declarative include of a self-referencing to-one relation returns the referenced row.** It returned the rows
   that reference it.

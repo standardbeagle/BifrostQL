@@ -521,13 +521,9 @@ namespace BifrostQL.Core.QueryModel
         }
 
         /// <summary>
-        /// Fails fast when an aggregate selection cannot be correlated back to its
-        /// parent rows. A keyless table (view / no PK) has nothing to correlate on;
-        /// a composite PK would silently group by only the first key column and hand
-        /// every row a value aggregated across all rows sharing that column — wrong
-        /// data, not an error. Both cases are deferred features, so throw a clear
-        /// error instead of the opaque KeyNotFoundException / "Sequence contains no
-        /// elements" (or silently-wrong data) the execution path would produce.
+        /// Fails fast when an aggregate is selected on a keyless table (view / no PK), whose
+        /// rows nothing identifies. A composite primary key is fine: correlation matches every
+        /// column the first link joins on (<see cref="GqlAggregateColumn.ParentKeyColumnDbNames"/>).
         /// </summary>
         private void ValidateAggregateKeying()
         {
@@ -538,11 +534,6 @@ namespace BifrostQL.Core.QueryModel
                 throw new BifrostExecutionError(
                     $"Aggregate queries require a primary key on table '{GraphQlName}'; " +
                     $"table '{TableName}' has no primary key, so aggregate results cannot be correlated to its rows.");
-
-            if (DbTable.KeyColumns.Skip(1).Any())
-                throw new BifrostExecutionError(
-                    $"Aggregate queries on composite-primary-key table '{GraphQlName}' are not supported; " +
-                    "aggregate correlation uses a single key column and would produce incorrect results.");
         }
 
         /// <summary>

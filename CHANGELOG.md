@@ -114,6 +114,13 @@ apply each breaking or behaviour-change step on the way.
 - **A system-versioned SQL Server table takes inserts.** Its period columns were required in the insert input, though
   the database lets nobody write them. They are now read-only.
 
+- **Approving a queued change that no longer changes a row is refused.** When the row was deleted after the request,
+  or moved out of the requester's reach, `approve` answered `true` and `pending_changes` said `approved`, though
+  nothing had been written. Now `approve` answers `CONFLICT`, nothing is recorded, and the change stays `pending`:
+  reject it, or approve it again once the row can be written. An insert that a trigger drops on
+  PostgreSQL or SQLite is refused the same way. An update that sets the values the row already holds is still
+  approved. A client's own write that matches no row is the no-op it was.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

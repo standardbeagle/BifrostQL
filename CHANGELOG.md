@@ -90,8 +90,8 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
-- **Setting an encrypted column to null sets its `blind-index` column to null too.** This holds for every kind of write,
-  an approved one included, and needs no encryption key.
+- **Setting an encrypted column to null sets its `blind-index` column to null too.** This holds for inserts,
+  updates, upserts, `sync`, `save`, `updateWhere`, batches and approved writes, and needs no encryption key.
 - **The document is checked against what the MCP front door serves.** Declarative tools now work on a host with
   several GraphQL endpoints (the host failed to start), the pinned `McpAuthOptions.Profile`'s model is checked too,
   and a schema reload of an endpoint the tools are not served from is not refused because of them.

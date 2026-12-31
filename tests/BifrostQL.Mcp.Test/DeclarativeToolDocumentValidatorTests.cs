@@ -21,7 +21,8 @@ namespace BifrostQL.Mcp.Test
 
             var errors = DeclarativeToolDocumentValidator.Validate(document, Model());
 
-            errors.Should().HaveCount(3);
+            errors.Should().HaveCount(4);
+            errors.Should().Contain(error => error.Contains("params.customerId is declared but never used"));
             errors.Should().Contain(error => error.Contains("params.detail.default") && error.Contains("invalid"));
             errors.Should().Contain(error => error.Contains("root.byId") && error.Contains("missingParam"));
             errors.Should().Contain(error => error.Contains("root.table") && error.Contains("dbo.missing"));
@@ -165,7 +166,7 @@ namespace BifrostQL.Mcp.Test
                     "include": [{
                       "relation": "{{relation}}", "as": "orders",
                       "filter": { "{{filterColumn}}": { "_eq": "open" } },
-                      "fields": ["id"], "aggregate": { "sum": "{{aggregateColumn}}" }
+                      "fields": ["id"], "aggregate": { "sum": "{{aggregateColumn}}" }, "detailGate": "full"
                     }]
                   }]
                 }
@@ -200,7 +201,7 @@ namespace BifrostQL.Mcp.Test
             {
                 TableCatalog = "test", TableSchema = "dbo", TableName = name,
                 ColumnName = column, GraphQlName = column, NormalizedName = column,
-                ColumnRef = new ColumnRef("test", "dbo", name, column), DataType = "text",
+                ColumnRef = new ColumnRef("test", "dbo", name, column), DataType = column == "total" ? "int" : "text",
                 OrdinalPosition = index + 1,
                 IsPrimaryKey = keySet is null ? column == "id" : keySet.Contains(column),
             }).ToArray();

@@ -36,14 +36,14 @@ const FEED = 'orders?$select=id,region,status';
 // When each thing the voice names appears, in ms after its line starts (config
 // and program: then the marked lines). Read from the recorded voice's captions.
 const CUES = {
-  tools: [1700, 2500, 3300, 4600], glue: [300, 1500, 3700, 5600], rules: 1000, ship: 4000, bifrost: 300,
-  config: [[2200, 0], [3800, 1], [8000, 2], [9600, 3, 4]], odata: 3200, shipped: [2600, 3300, 4200], own: 6300,
+  tools: [1700, 2500, 3300, 4600], glue: [300, 1500, 3700, 5600], rules: 1500, ship: 5600, bifrost: 300,
+  config: [[2200, 0], [3800, 1], [8000, 2], [9600, 3, 4]], list: 4200, odata: 3200, shipped: [2600, 3300, 4200], own: 6300,
   program: [[700, 0, 1], [4300, 2]],
 };
 
 export default async function run(d) {
   const stage = stageClient(d);
-  const {odata} = await stage.state();
+  const {odata, psql} = await stage.state();
   const at = (p) => `${stage.base}${p}`;
   const cf = () => d.cf();
   const show = (id) => cf().evaluate((i) => window.show(i), id);
@@ -51,12 +51,12 @@ export default async function run(d) {
   const put = (id, r) => cf().evaluate(([i, x]) => window.put(i, x), [id, r]);
   const ask = (door, user, command) => stage.act('door', {door, user, command});
   // The command appears, then its answer when the client is done.
-  const type = async (door, user, command, hit) => {
+  const type = async (door, user, command, hit, shell) => {
     const pending = ask(door, user, command);
-    const r0 = {cmd: door === 'odata' ? `curl -u ${user} '${odata}/${command}'` : command};
+    const r0 = {shell, cmd: door === 'odata' ? `curl -u ${user} '${odata}/${command}'` : command};
     await put(door, r0);
     const [r] = await Promise.all([pending, d.sleep(500)]);
-    await put(door, {...r, hit});
+    await put(door, {...r, shell, hit});
     return r;
   };
   const cut = async (change) => {
@@ -107,15 +107,17 @@ export default async function run(d) {
 
   // --- 3. The four tools, signed in as west --------------------------------------------------------
   await cut(() => doors('psql', 'west'));
-  const n6 = d.say('n6', {wait: false});
-  const list = await type('psql', 'west', 'SELECT id, region, status FROM orders ORDER BY id;', 'west');
+  const n6 = beat('n6');
+  await put('psql', {shell: psql});
+  await n6.at(CUES.list);
+  const list = await type('psql', 'west', 'SELECT id, region, status FROM orders ORDER BY id;', 'west', psql);
   must(/\(3 rows\)/.test(list.out), `psql shows west three orders (${list.out})`);
-  await n6;
+  await n6.said;
 
   await cut(() => show('graphql'));
   const n7 = d.say('n7', {wait: false});
   const nested = (await type('graphql', 'west', NESTED, ['Ada Park', 'Trail tent', 'Headlamp'])).data.orders.data[0];
-  must(nested.customers.name === 'Ada Park' && nested.order_items.data.length === 2, `order 1 nests Ada and two items (${JSON.stringify(nested)})`);
+  must(nested.customers.name === 'Ada Park' && JSON.stringify(nested.order_items.data.map((i) => [i.quantity, i.products.name])) === JSON.stringify([[1, 'Trail tent'], [2, 'Headlamp']]), `order 1 nests Ada and two items (${JSON.stringify(nested)})`);
   await n7;
 
   await cut(() => show('redis'));

@@ -74,9 +74,10 @@ await runUpstream('front-doors', WORK, async (stage) => {
     return {cmd, out: r.stdout.replace(/\s+$/, '')};
   };
   const odata = `https://localhost:${PORTS.https}/odata`;
+  const psqlTo = (user) => `host=127.0.0.1 port=${PORTS.pg} user=${user} dbname=bifrost sslmode=require`;
   const doors = {
     psql: (user, sql) => run(sql, 'psql',
-      [`host=127.0.0.1 port=${PORTS.pg} user=${user} dbname=bifrost sslmode=require`, '-X', '-P', 'pager=off', '-c', sql],
+      [psqlTo(user), '-X', '-P', 'pager=off', '-c', sql],
       {env: {PGPASSWORD: secrets[user]}}),
     redis: (user, command) => run(command, 'docker',
       ['run', '--rm', '-i', '--network', 'host', '-e', 'REDISCLI_AUTH', '-v', `${crt}:/doors.crt:ro`, REDIS_IMAGE,
@@ -114,5 +115,6 @@ await runUpstream('front-doors', WORK, async (stage) => {
     {size: 25, mark: ['AddBifrostPgwire(', 'AddBifrostResp(', 'new Logins(']})});
 
   stage.state.odata = odata;
+  stage.state.psql = `psql "${psqlTo('west')}"`; // its password is in PGPASSWORD
   stage.serveFrame(PORTS.frame, {main: '/map', title: 'Shop'});
 });

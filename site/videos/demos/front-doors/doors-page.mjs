@@ -30,11 +30,13 @@ export function doorsPage({redis}) {
   const span = (tag, text) => { const e = document.createElement(tag); e.textContent = text; return e; };
   window.show = (id) => { m.classList.toggle('one', !!id); for (const s of m.children) s.classList.toggle('on', s.id === id); };
   window.who = (login) => m.querySelectorAll('em').forEach((e) => { e.textContent = 'signed in as ' + login; });
-  // hit: the words of the answer to mark.
-  window.put = (id, {cmd, out = '', hit = []}) => {
+  // shell: the line that started the client, above its first command. hit: the
+  // words of the answer to mark.
+  window.put = (id, {shell, cmd, out = '', hit = []}) => {
     const s = document.getElementById(id), pre = s.querySelector('pre');
     const ask = document.createElement('div'), answer = document.createElement('div');
-    ask.append(span('i', s.dataset.prompt), span('b', cmd));
+    if (shell) ask.append(span('i', '$ '), span('b', shell), document.createElement('br'));
+    if (cmd !== undefined) ask.append(span('i', s.dataset.prompt), span('b', cmd));
     for (let rest = out; rest;) {
       const next = [].concat(hit).map((w) => [rest.indexOf(w), w]).filter(([i]) => i >= 0).sort((a, b) => a[0] - b[0])[0];
       if (!next) { answer.append(span('u', rest)); break; }

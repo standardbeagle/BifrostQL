@@ -1,6 +1,6 @@
 {
   "name": "front-doors",
-  "posterAt": 35.0,
+  "posterAt": 37.0,
   "setup": {
     "upstream": "./upstream.mjs",
     "waitFor": "http://127.0.0.1:5351/",
@@ -34,7 +34,7 @@
       },
       {
         "id": "n3",
-        "text": "Each integration gets its own login and rule for west and east. <#0.2#> Then order 1 ships. SQL Server says shipped, but the copy, cache, and export still say open."
+        "text": "All four need their own login, and their own rule for who sees west's or east's orders. <#0.2#> Then order 1 ships. SQL Server says shipped, but the copy, cache, and export still say open."
       },
       {
         "id": "n4",
@@ -49,7 +49,7 @@
       },
       {
         "id": "n6",
-        "text": "Now real clients connect: psql signs in as west and lists west's three orders. <#0.2#> There's no Postgres server behind it."
+        "text": "Now the analyst points psql at the port we just set and signs in as west. It lists west's three orders. <#0.2#> There's no Postgres server behind it."
       },
       {
         "id": "n7",
@@ -80,7 +80,7 @@
       {
         "id": "n12",
         "at": "card-outro+0.35",
-        "text": "One config now, and every tool reads the same orders."
+        "text": "There's one config now. Every tool reads the shop's live orders."
       }
     ]
   }

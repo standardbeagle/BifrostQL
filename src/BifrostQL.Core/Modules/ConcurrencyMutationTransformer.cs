@@ -45,7 +45,7 @@ public sealed class ConcurrencyMutationTransformer : MetadataMutationTransformer
 
     /// <summary>Guards writes only — an INSERT has no prior version, a DELETE is not token-scoped here.</summary>
     public override bool AppliesTo(IDbTable table, MutationType mutationType, MutationTransformContext context)
-        => mutationType == MutationType.Update && base.AppliesTo(table, mutationType, context);
+        => mutationType == MutationType.Update && !context.ReadsRowScopeOnly && base.AppliesTo(table, mutationType, context);
 
     protected override MutationTransformResult TransformCore(
         IDbTable table,

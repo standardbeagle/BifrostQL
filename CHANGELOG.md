@@ -93,6 +93,22 @@ apply each breaking or behaviour-change step on the way.
 - **A SQL Server certificate that is not trusted is said so**, with the Trust Server Certificate setting to turn
   on, where the desktop app showed a "pre-login handshake" error. The certificate is checked as before.
 
+- **`undo` and `rejectDeferredChangeSet` restore a row with columns the database fills itself.** Undoing a delete on
+  a table keyed by a SQL Server `IDENTITY` or a PostgreSQL `GENERATED ALWAYS AS IDENTITY` column answered
+  `DATABASE_ERROR`, and the change set stayed `undoing`, so every retry failed the same way. Computed columns, a SQL
+  Server `rowversion` and the period columns of a system-versioned table had the same effect, on the undo of an update
+  too. The row now comes back under its old number, and the database fills the rest. A change set left `undoing`
+  finishes on the next `undo`. A client's own insert still cannot choose a number the database refuses. On SQL Server
+  the restore uses `SET IDENTITY_INSERT`, for which the login needs `ALTER` on the table; without it the undo answers
+  `PERMISSION_DENIED` and can be tried again once it is granted. A dialect of your own can override the new
+  `ISqlDialect.IdentityInsert`.
+
+- **A delete that names a SQL Server `rowversion` works.** It failed with `DATABASE_ERROR`, and so did the undo of an
+  insert into a table whose concurrency token is one.
+
+- **A system-versioned SQL Server table takes inserts.** Its period columns were required in the insert input, though
+  the database lets nobody write them. They are now read-only.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

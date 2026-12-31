@@ -1,0 +1,79 @@
+{
+  "name": "front-doors",
+  "posterAt": 54.5,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5351/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5351/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "One database, many front doors",
+      "sub": "BifrostQL reads your database schema and answers in the languages your tools speak."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "In psql, the Postgres command line, a shop's west-region login lists three orders. <#0.25#> There's no Postgres server. Those rows live in SQL Server."
+      },
+      {
+        "id": "n2",
+        "text": "SQL Server's orders table has <#0.15#> five. We'll come back to the two missing orders. psql connects to BifrostQL, a .NET library that reads SQL Server rows and answers in the tool's language."
+      },
+      {
+        "id": "n3",
+        "text": "The web app uses that west login over GraphQL to fetch order 1, with Ada Park and her tent and headlamps nested in one request."
+      },
+      {
+        "id": "n4",
+        "text": "What if an old service only knows Redis? Here's redis-cli pulling that same open order by its key."
+      },
+      {
+        "id": "n5",
+        "text": "The bookkeeper's spreadsheet expects OData, so curl checks that read-only feed and gets west's three orders again."
+      },
+      {
+        "id": "n6",
+        "text": "Now watch this. The web app ships order 1 with a mutation, and psql, redis-cli, and OData all answer <#0.2#> shipped. It's one table, so there's no copy to sync.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n7",
+        "text": "Here's why two orders were missing. <#0.2#> One rule on orders in appsettings.json sets tenant-filter to region. Each login carries its own region, so it only sees matching orders."
+      },
+      {
+        "id": "n8",
+        "text": "The east login asks for order 1. <#0.2#> All four come back empty, because it's west's. When psql lists all orders, east gets the missing two: 2 and 5.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n9",
+        "text": "Here's the setup. Postgres and Redis each need a Program.cs line and certificate. OData takes a setting. All three stay off by default and need a class that checks logins.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n10",
+        "at": "card-outro+0.35",
+        "text": "That's how psql talks to a SQL Server table."
+      }
+    ]
+  }
+}

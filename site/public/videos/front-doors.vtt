@@ -1,0 +1,110 @@
+WEBVTT
+
+00:00:00.032 --> 00:00:02.407
+In psql, the Postgres command line,
+
+00:00:02.407 --> 00:00:05.528
+a shop's west-region login lists three orders.
+
+00:00:05.878 --> 00:00:07.464
+There's no Postgres server.
+
+00:00:07.464 --> 00:00:09.226
+Those rows live in SQL Server.
+
+00:00:10.364 --> 00:00:12.482
+SQL Server's orders table has
+
+00:00:12.732 --> 00:00:15.822
+five. We'll come back to the two missing orders.
+
+00:00:15.822 --> 00:00:17.561
+psql connects to BifrostQL,
+
+00:00:17.561 --> 00:00:19.879
+a .NET library that reads SQL Server
+
+00:00:19.879 --> 00:00:22.454
+rows and answers in the tool's language.
+
+00:00:23.498 --> 00:00:26.078
+The web app uses that west login over GraphQL
+
+00:00:26.078 --> 00:00:28.315
+to fetch order 1, with Ada Park and her
+
+00:00:28.315 --> 00:00:30.666
+tent and headlamps nested in one request.
+
+00:00:31.679 --> 00:00:34.398
+What if an old service only knows Redis? Here's
+
+00:00:34.398 --> 00:00:37.291
+redis-cli pulling that same open order by its key.
+
+00:00:38.293 --> 00:00:40.559
+The bookkeeper's spreadsheet expects OData,
+
+00:00:40.559 --> 00:00:42.351
+so curl checks that read-only feed
+
+00:00:42.351 --> 00:00:44.195
+and gets west's three orders again.
+
+00:00:45.211 --> 00:00:47.597
+Now watch this. The web app ships
+
+00:00:47.597 --> 00:00:50.056
+order 1 with a mutation, and psql,
+
+00:00:50.056 --> 00:00:52.298
+redis-cli, and OData all answer
+
+00:00:52.598 --> 00:00:54.119
+shipped. It's one table,
+
+00:00:54.119 --> 00:00:55.830
+so there's no copy to sync.
+
+00:00:57.758 --> 00:00:59.469
+Here's why two orders were missing.
+
+00:00:59.769 --> 00:01:02.155
+One rule on orders in appsettings.json
+
+00:01:02.155 --> 00:01:03.976
+sets tenant-filter to region.
+
+00:01:03.976 --> 00:01:06.111
+Each login carries its own region,
+
+00:01:06.111 --> 00:01:08.121
+so it only sees matching orders.
+
+00:01:09.443 --> 00:01:11.375
+The east login asks for order 1.
+
+00:01:11.675 --> 00:01:14.614
+All four come back empty, because it's west's.
+
+00:01:14.614 --> 00:01:16.340
+When psql lists all orders,
+
+00:01:16.340 --> 00:01:18.576
+east gets the missing two: 2 and 5.
+
+00:01:20.611 --> 00:01:22.799
+Here's the setup. Postgres and Redis
+
+00:01:22.799 --> 00:01:25.473
+each need a Program.cs line and certificate.
+
+00:01:25.473 --> 00:01:27.965
+OData takes a setting. All three stay off
+
+00:01:27.965 --> 00:01:30.821
+by default and need a class that checks logins.
+
+00:01:31.750 --> 00:01:34.425
+That's how psql talks to a SQL Server table.
+

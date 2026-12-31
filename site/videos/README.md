@@ -144,6 +144,7 @@ demos, the stage that runs BifrostQL behind them, and two thin wrappers:
 | `stage/stage.mjs` | Databases, hosts, the desktop UI, Vite, the frame page the engine records |
 | `stage/take.mjs` | Helpers for a segment: the stage's actions, split screen, the lane log |
 | `stage/dry-run.mjs <name>` | Run a segment against its live stage without the engine (minutes, not a render) |
+| `stage/doors.mjs` | A host's front doors through real clients: the take's certificate and login secrets, psql, redis-cli and curl on OData |
 | `stage/schema-page.mjs` | A dark SSMS-style page of a SQL Server schema (tables, keys, row counts) |
 | `stage/console-page.mjs` | Pages in large type: a GraphQL/SQL console whose Run button sends the real request, a settings file and a source excerpt read from disk |
 | `assets/sb-logo-light.png` | The band logo every demo uses |

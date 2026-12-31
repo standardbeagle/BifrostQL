@@ -6,7 +6,7 @@ import { useDialogs } from '../lib/dialogs';
 import { useDraftGuard } from '../lib/draft-guard';
 import { chooseSaveSlot } from '../lib/saved-names';
 import { openReport, reportStore, REPORT_TYPE, saveReport } from './report-store';
-import { reportTotalLabel, type ReportDefinition, type ReportGroupBand, type ReportTotal } from './report-definition';
+import { reportDefinitionProblem, reportTotalLabel, type ReportDefinition, type ReportGroupBand, type ReportTotal } from './report-definition';
 import { isBinaryColumn, PANE_SCHEMA_QUERY, toPaneTables, paneColumnLabel, type PaneTable } from '../lib/pane-schema';
 import { parseQueryDefinition } from '../designer/saved-query';
 import { SAVED_QUERY_TYPE } from '../designer/saved-query-store';
@@ -262,6 +262,13 @@ export function ReportsPane({ fetcher, store = reportStore }: { fetcher: GraphQL
           {!run ? <p className="bifrost-pane-empty">Reading the saved query…</p>
             : 'problem' in run ? <p role="alert" className="bifrost-pane-error">"{selected.name}" can't run. {run.problem}</p>
             : <ReportRunner definition={run.definition} fetcher={fetcher} presentation={presentation} />}
+        </>
+      ) : selected ? (
+        <>
+          <p role="alert" className="bifrost-pane-error">"{selected.name}" can't be opened: {reportDefinitionProblem(selected.definition)}</p>
+          <div className="bifrost-pane-toolbar">
+            <button type="button" className="bifrost-btn bifrost-btn--danger" onClick={() => void remove()}>Delete report</button>
+          </div>
         </>
       ) : <p className="bifrost-pane-empty">Select a saved report to run it, or make one with New report.</p>}
     </div>

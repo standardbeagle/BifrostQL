@@ -440,7 +440,7 @@ Every `BifrostGraphQLError` has `fieldErrors`. From the server it lists each fie
 
 Two details differ from the server's write path:
 
-- `_dbSchema`'s `required` is also `true` for a `NOT NULL` column with no default. The client refuses a blank value for it; the server refuses a missing value (the insert input type requires it) and `null` (the database does), but would store an empty string.
+- `_dbSchema`'s `required` is also `true` for a `NOT NULL` column with no default. The client refuses a blank value for it; the server refuses a missing value (the insert input type requires it) and `null` (its validation does), but would store an empty string.
 - `_dbSchema` does not say when a table or column sets `server-validation: off`, so the client still checks its rules. Omit `validate`, or pass `validateSchema: false`, for such a table.
 
 ## Handle errors

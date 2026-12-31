@@ -380,6 +380,9 @@ public sealed class MutationTransformContext
             WriteRunScope = WriteRunScope,
             StagedVersion = StagedVersion,
             LockedRow = LockedRow,
+            RequiredScope = RequiredScope,
+            ReadsRowScopeOnly = ReadsRowScopeOnly,
+            SkipsApplicationBand = SkipsApplicationBand,
         };
 
     /// <summary>
@@ -586,6 +589,38 @@ public sealed class MutationTransformContext
     internal MutationType? RequestedAction { get; set; }
 
     /// <summary>
+    /// A condition the stored row must meet before any transformer is asked: for a row nested in a
+    /// save or sync, that it hangs under the parent it is nested in. The wrap starts the write's
+    /// filter from it, so the statement carries it and every stored-row check reads under it. A row
+    /// of another parent then answers like one that does not exist. Null on every other write.
+    /// </summary>
+    internal TableFilter? RequiredScope { get; init; }
+
+    /// <summary>
+    /// True for a chain run whose only result is the filter that says which rows the caller may write
+    /// (<see cref="Resolvers.MutationCommandExecutor.RowScopeAsync"/>). It carries the key alone, so a
+    /// transformer that refuses a write for a value it lacks stands aside, or its refusal would end
+    /// the chain before the later filters (soft delete) are on.
+    /// </summary>
+    internal bool ReadsRowScopeOnly { get; private set; }
+
+    /// <summary>
+    /// True for a <see cref="ReadsRowScopeOnly"/> run ahead of the row's own write: the application
+    /// band stands aside, since a host's transformer may act outside the database and runs once for
+    /// each row. The row's own statement still carries its filter.
+    /// </summary>
+    internal bool SkipsApplicationBand { get; private set; }
+
+    /// <summary>This context, for a run that only asks for the row scope.</summary>
+    internal MutationTransformContext ForRowScope(bool skipApplicationBand = false)
+    {
+        var copy = With();
+        copy.ReadsRowScopeOnly = true;
+        copy.SkipsApplicationBand = skipApplicationBand;
+        return copy;
+    }
+
+    /// <summary>
     /// The filter the earlier transformers of this chain run put on the write (row scope, soft
     /// delete, concurrency token), set by the wrap before each. A transformer whose answer depends
     /// on the stored row reads it under this, so it judges the row the way the caller sees it.
@@ -672,7 +707,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         // it null → generic fault.
         string? errorCode = null;
         var declaredRefusal = false;
-        TableFilter? combinedFilter = null;
+        var combinedFilter = context.RequiredScope;
         StateTransitionInfo? stateTransition = null;
         var conflictOnNoRows = false;
         WriteScopeGuard.InsertedRowCheck? insertedRowCheck = null;
@@ -689,6 +724,8 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         context.RequestedAction = mutationType;
         foreach (var transformer in _transformers)
         {
+            if (context.SkipsApplicationBand && transformer.Priority >= BifrostProfile.ApplicationPriorityFloor)
+                break;
             MutationTransformResult result;
             context.WatchReadsOf(transformer, table);
             try

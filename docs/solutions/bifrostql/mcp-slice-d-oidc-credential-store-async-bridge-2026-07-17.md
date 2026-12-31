@@ -161,4 +161,4 @@ unchanged by this update — HTTP path still relies on the same
 `ResolveBearerPrincipalAsync`/`UnmappedOidcIssuerException` sanitization
 invariant 3 already covers, not a new fix.
 
-> **Update 2026-11-23:** the once-per-session snapshot described in step 3 is gone. HTTP MCP identity is now re-derived on every request by `McpHttpSessionIdentity.RevalidateAsync` (`src/BifrostQL.Mcp/BifrostMcpHttpExtensions.cs`), which projects through the current request scope, and `BifrostMcpAdapter.CreateProjectionProviderAsync` has been removed.
+> **Update 2026-11-23:** the once-per-session snapshot described in step 3 is gone. HTTP MCP identity is now re-derived on every request by `McpHttpRequestIdentity.EstablishAsync` (`src/BifrostQL.Mcp/BifrostMcpHttpExtensions.cs`), which projects through the current request scope, and `BifrostMcpAdapter.CreateProjectionProviderAsync` has been removed. The transport is stateless: there is no MCP session over HTTP for an identity to be fixed to.

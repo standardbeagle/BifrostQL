@@ -540,7 +540,7 @@ public abstract class DeferredUndoDialectTestBase : IAsyncLifetime
                 continue;
             }
             var refused = (await insert.Should().ThrowAsync<BifrostExecutionError>()).Which;
-            refused.ErrorCode.Should().Be(BifrostExecutionError.DatabaseErrorCode);
+            refused.ErrorCode.Should().Be(BifrostExecutionError.ColumnReadOnlyCode);
             refused.InnerException!.Message.Should().Contain(SuppliedNumberRefusal);
         }
         (await CountAsync("numbered", $"id IN ({id}, {id + 1})")).Should().Be(SuppliedNumberRefusal is null ? 2 : 0);

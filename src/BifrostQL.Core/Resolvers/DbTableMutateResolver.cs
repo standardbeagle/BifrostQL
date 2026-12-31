@@ -309,6 +309,7 @@ namespace BifrostQL.Core.Resolvers
             var pkKeyData = ResolvePrimaryKeyArgument(context, table);
             if (pkKeyData != null)
             {
+                MutationArgumentBinder.RequireAgreeingKey(table, model.TypeMapper, data, pkKeyData);
                 foreach (var kv in pkKeyData)
                     data[kv.Key] = kv.Value;
             }
@@ -322,6 +323,9 @@ namespace BifrostQL.Core.Resolvers
             IMutationTransformers mutationTransformers, IDbModel model,
             IDbConnFactory conFactory, OperationWriteScope? writeScope, string parameterName = "update")
         {
+            if (parameterName == "update")
+                MutationArgumentBinder.RequireAgreeingKey(table, model.TypeMapper,
+                    context.GetArgument<Dictionary<string, object?>>(parameterName) ?? new(), ResolvePrimaryKeyArgument(context, table));
             var propertyInfo = GetPropertyInfo(context, table, parameterName);
             var ctx = BuildPipelineContext(context, model, conFactory, mutationTransformers,
                 TransitionReason.ArgumentsOf(ModuleApiRegistry.CaptureMutationArguments(context, table)), writeScope);

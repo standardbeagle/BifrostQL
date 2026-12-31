@@ -40,6 +40,7 @@ public sealed class SoftDeleteServerColumnsTests
         $"{schema}.pledges.created_by {{ populate: created-by }}",
         $"{schema}.orders {{ concurrency-token: version }}",
         $"{schema}.orders.created_by {{ populate: created-by }}",
+        $"{schema}.lines.created_by {{ populate: created-by }}",
         $"{schema}.tasks {{ soft-delete: deleted_at; soft-delete-by: deleted_by }}",
         $"{schema}.tasks.removed_on {{ populate: deleted-on }}",
         $"{schema}.tasks.removed_by {{ populate: deleted-by }}",
@@ -52,8 +53,8 @@ public sealed class SoftDeleteServerColumnsTests
         INSERT INTO notes VALUES (3, 2, 'third', '2026-01-02', 'bob', '2026-01-02', 'bob');
         INSERT INTO links (left_id, right_id) VALUES (1, 2);
         INSERT INTO pledges (id, user_id) VALUES (1, 'ann'), (2, 'bob');
-        INSERT INTO orders (id, version) VALUES (1, 5);
-        INSERT INTO lines VALUES (7, 1, 1);
+        INSERT INTO orders (id, version) VALUES (1, 5), (2, 1);
+        INSERT INTO lines (id, order_id, qty) VALUES (7, 1, 1);
         INSERT INTO tasks (id, body) VALUES (1, 'first'), (2, 'second');
         """;
 
@@ -66,7 +67,7 @@ public sealed class SoftDeleteServerColumnsTests
           created_by text NULL, updated_by text NULL, PRIMARY KEY (left_id, right_id));
         CREATE TABLE pledges (id int PRIMARY KEY, user_id text NULL, created_by text NULL);
         CREATE TABLE orders (id int PRIMARY KEY, version int NOT NULL, created_by text NULL);
-        CREATE TABLE lines (id int PRIMARY KEY, order_id int NOT NULL REFERENCES orders(id), qty int NOT NULL);
+        CREATE TABLE lines (id int PRIMARY KEY, order_id int NOT NULL REFERENCES orders(id), qty int NOT NULL, created_by text NULL);
         CREATE TABLE tasks (id int PRIMARY KEY, body text NOT NULL,
           deleted_at timestamp NULL, deleted_by text NULL, removed_on timestamp NULL, removed_by text NULL);
         """ + "\n" + Seed;
@@ -81,7 +82,7 @@ public sealed class SoftDeleteServerColumnsTests
           created_by NVARCHAR(50) NULL, updated_by NVARCHAR(50) NULL, PRIMARY KEY (left_id, right_id));
         CREATE TABLE dbo.pledges (id INT PRIMARY KEY, user_id NVARCHAR(50) NULL, created_by NVARCHAR(50) NULL);
         CREATE TABLE dbo.orders (id INT PRIMARY KEY, version INT NOT NULL, created_by NVARCHAR(50) NULL);
-        CREATE TABLE dbo.lines (id INT PRIMARY KEY, order_id INT NOT NULL REFERENCES dbo.orders(id), qty INT NOT NULL);
+        CREATE TABLE dbo.lines (id INT PRIMARY KEY, order_id INT NOT NULL REFERENCES dbo.orders(id), qty INT NOT NULL, created_by NVARCHAR(50) NULL);
         CREATE TABLE dbo.tasks (id INT PRIMARY KEY, body NVARCHAR(50) NOT NULL,
           deleted_at DATETIME2 NULL, deleted_by NVARCHAR(50) NULL, removed_on DATETIME2 NULL, removed_by NVARCHAR(50) NULL);
         """,
@@ -273,6 +274,23 @@ public sealed class SoftDeleteServerColumnsTests
 
         (await TextAsync(host, "SELECT COUNT(*) FROM folders WHERE id = 1 AND name = 'renamed'")).Should().Be("1");
         (await TextAsync(host, $"SELECT COUNT(*) FROM notes WHERE id = 1 AND body = 'first' AND {Unset}")).Should().Be("1");
+    }
+
+    /// <summary>A nested row with nothing to set must still be a row of the parent it is nested in.</summary>
+    [Theory]
+    [InlineData("postgres")]
+    [InlineData("sqlserver")]
+    public async Task ANestedRowOfOnlyServerColumns_MustBeUnderItsParent(string engine)
+    {
+        await using var host = await StartAsync(engine);
+        static string Save(int order, int version, int line)
+            => $"orders(save: {{ id: {order}, version: {version}, lines: [{{ id: {line}, created_by: \"somebody\" }}] }})";
+
+        await ErrorAsync(host, Save(2, 1, 7), BifrostExecutionError.NotFoundCode);
+        await ErrorAsync(host, Save(1, 5, 999), BifrostExecutionError.NotFoundCode);
+        await host.OkAsync($"mutation {{ {Save(1, 5, 7)} }}", Ann);
+
+        (await TextAsync(host, "SELECT COUNT(*) FROM lines WHERE order_id = 1 AND created_by IS NULL")).Should().Be("1");
     }
 
     /// <summary>A write with nothing to set is still judged by the rules on its row: ann's own is refused, bob's is a no-op.</summary>

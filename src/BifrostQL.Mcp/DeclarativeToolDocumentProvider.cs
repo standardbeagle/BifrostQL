@@ -3,7 +3,7 @@ namespace BifrostQL.Mcp
     /// <summary>
     /// The one loaded declarative tool document. The first <see cref="GetAsync"/> starts the async
     /// read; every later caller awaits the same task, so the document is read once whichever of the
-    /// validator (host start), the stdio adapter or an HTTP session asks first. A failed load stays
+    /// validator (host start), the stdio adapter or an HTTP request asks first. A failed load stays
     /// failed: the validator surfaces it at host start, which then refuses to run.
     /// </summary>
     public sealed class DeclarativeToolDocumentProvider(DeclarativeToolDocumentLoader loader)

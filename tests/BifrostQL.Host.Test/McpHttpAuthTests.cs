@@ -54,7 +54,7 @@ public sealed class McpHttpAuthTests : IClassFixture<McpHttpAuthTests.Authentica
         using var response = await client.SendAsync(request);
 
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized,
-            "an anonymous caller must be refused by the endpoint, not handed an MCP session");
+            "an anonymous caller must be refused by the endpoint, not answered by the MCP server");
     }
 
     [Fact]

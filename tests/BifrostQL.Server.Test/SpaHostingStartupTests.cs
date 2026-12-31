@@ -18,13 +18,12 @@ namespace BifrostQL.Server.Test
 
         public void Dispose() => Directory.Delete(_root, recursive: true);
 
-        private WebApplicationBuilder Builder(string? webRoot = null)
+        private WebApplicationBuilder Builder()
         {
             // Production: Development loads the test project's static web assets as a web root.
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions
             {
                 ContentRootPath = _root,
-                WebRootPath = webRoot,
                 EnvironmentName = Environments.Production,
             });
             builder.Logging.ClearProviders();
@@ -42,17 +41,16 @@ namespace BifrostQL.Server.Test
         private IEnumerable<string> Warnings()
             => _logs.GetSnapshot().Where(r => r.Level == LogLevel.Warning).Select(r => r.Message);
 
-        [Theory]
-        [InlineData(null, "wwwroot")]
-        [InlineData("client-dist", "client-dist")]
-        public async Task MissingWebRoot_FailsAtStartup_NamingTheFolder(string? webRoot, string folder)
+        // A web root the host names itself is created by ASP.NET Core, so only the default can be missing.
+        [Fact]
+        public async Task MissingWebRoot_FailsAtStartup_NamingTheFolder()
         {
-            await using var app = Builder(webRoot).Build();
+            await using var app = Builder().Build();
 
             var act = () => app.UseBifrostSpa();
 
             act.Should().Throw<InvalidOperationException>()
-                .WithMessage($"*{Path.Combine(_root, folder)}*AssetDirectory*");
+                .WithMessage($"*{Path.Combine(_root, "wwwroot")}*AssetDirectory*");
         }
 
         [Fact]

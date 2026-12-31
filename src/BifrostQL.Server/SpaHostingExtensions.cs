@@ -94,9 +94,8 @@ namespace BifrostQL.Server
                 // root directory. Static web assets count, with or without a folder on disk.
                 if (env.WebRootFileProvider?.GetDirectoryContents(string.Empty).Exists != true)
                 {
-                    var webRoot = string.IsNullOrEmpty(env.WebRootPath)
-                        ? Path.Combine(env.ContentRootPath, "wwwroot")
-                        : env.WebRootPath;
+                    // ASP.NET Core creates a web root the host names, so the missing one is the default.
+                    var webRoot = Path.Combine(env.ContentRootPath, "wwwroot");
                     throw new InvalidOperationException(
                         "No SPA AssetDirectory configured and the host has no web root: " +
                         $"the folder '{webRoot}' does not exist. Build the SPA into it or set " +

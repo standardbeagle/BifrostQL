@@ -88,12 +88,12 @@ public abstract class HistoryTrailScopeTestBase : IAsyncLifetime
     public async Task Alternatives_AreOred_AndAnInsertOnlyOneScopesNoRead()
     {
         var model = await OrdersAsync(
-            "auto-filter: region:region | area:areas | insert-only status:status; policy-write-scope: status = {status}", "scoped_trail");
-        await MutateAsync(model, """mutation { orders(insert: { region: "west", area: 1, status: "open" }) }""");
-        await MutateAsync(model, """mutation { orders(insert: { region: "east", area: 2, status: "open" }) }""");
-        await MutateAsync(model, """mutation { orders(insert: { region: "north", area: 3, status: "open" }) }""");
-
+            "auto-filter: region:region | area:areas | insert-only status:status; policy-write-scope: status = {status}; policy-actions: read,create", "scoped_trail");
         var caller = new Dictionary<string, object?> { ["region"] = "west", ["areas"] = new[] { "2" }, ["status"] = "open" };
+        await MutateAsync(model, """mutation { orders(insert: { region: "west", area: 1, status: "open" }) }""", caller);
+        await MutateAsync(model, """mutation { orders(insert: { region: "east", area: 2, status: "open" }) }""", caller);
+        await MutateAsync(model, """mutation { orders(insert: { region: "north", area: 3, status: "open" }) }""", caller);
+
         (await TrailAsync(model, "orders", caller)).Select(RegionOf).Should().Equal("west", "east");
     }
 
@@ -206,7 +206,7 @@ public abstract class HistoryTrailScopeTestBase : IAsyncLifetime
             foreach (var entry in entries)
             {
                 entry.GetRawText().Should().NotContain("tax_bidx");
-                ChangedColumns(entry).Should().Contain("name");
+                ChangedColumns(entry).Should().Contain(Op(entry) == "update" ? "tax_id" : "name");
             }
         }
         ChangedColumns((await TrailAsync(model, "people", new Dictionary<string, object?>()))[1]).Should().Equal("tax_id");
@@ -328,8 +328,8 @@ public abstract class HistoryTrailScopeTestBase : IAsyncLifetime
         return Convert.ToInt64(await command.ExecuteScalarAsync());
     }
 
-    private async Task MutateAsync(IDbModel model, string mutation) =>
-        (await QueryAsync(model, mutation, new Dictionary<string, object?>())).Errors.Should().BeNullOrEmpty();
+    private async Task MutateAsync(IDbModel model, string mutation, IDictionary<string, object?>? caller = null) =>
+        (await QueryAsync(model, mutation, caller ?? new Dictionary<string, object?>())).Errors.Should().BeNullOrEmpty();
 
     private async Task<ExecutionResult> QueryAsync(IDbModel model, string query, IDictionary<string, object?> caller)
     {

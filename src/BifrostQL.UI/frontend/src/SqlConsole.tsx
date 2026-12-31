@@ -6,8 +6,8 @@ import { sql } from '@codemirror/lang-sql';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { closeCompletion } from '@codemirror/autocomplete';
 import { tags } from '@lezer/highlight';
-import { bridgeErrorText } from './lib/native-bridge';
-import { execSql, isSqlBridgeAvailable, type SqlResult } from './lib/sql-bridge';
+import { BridgeError, bridgeErrorText } from './lib/native-bridge';
+import { execSqlScript, isSqlBridgeAvailable, type SqlResult, type UncommittedTransaction } from './lib/sql-bridge';
 import { usePanelSize } from './hooks/usePanelSize';
 import { useResolvedTheme } from './hooks/useTheme';
 import { getBuilderSchema, type BuilderSchema } from './lib/builder-bridge';
@@ -24,10 +24,11 @@ import { PlanDialog, type PlanTarget } from './dba/plan/PlanDialog';
 import { isSchemaChangingStatement, reloadSchema, useSchemaGeneration, useSchemaReloaded } from './lib/schema-reload';
 
 /**
- * Raw SQL console backed by the Photino `exec-sql` bridge. Runs SQL against the host's
+ * Raw SQL console backed by the Photino `exec-sql-script` bridge. Runs SQL against the host's
  * active connection (no GraphQL, no HTTP) with a CodeMirror 6 editor: dialect-correct
  * highlighting, schema-aware autocomplete (tables after FROM, columns after alias-dot),
- * and whole-buffer / selection execution split into per-statement result blocks.
+ * and whole-buffer / selection execution split into per-statement result blocks. One Run is
+ * one database session, which ends with the run.
  *
  * Full DML/DDL is intentionally allowed — this is a desktop-bridge-only, local-user
  * surface with no server-side arbitrary-SQL path. Non-query statements report an
@@ -107,6 +108,12 @@ export const sqlHighlightStyle = HighlightStyle.define([
   { tag: [tags.special(tags.name), tags.quote], color: 'var(--syntax-special)' },
 ]);
 
+const TRANSACTION_NOTICE: Record<Exclude<UncommittedTransaction, 'none'>, string> = {
+  rolledBack: 'The transaction was not committed when the run ended, so it was rolled back. None of its changes were saved.',
+  unknown: 'The app could not check for an open transaction when the run ended. If there was one, the database rolls it back.',
+};
+const RUN_TIMED_OUT = 'The run took too long and was stopped. Statements that finished keep their changes, except in a transaction that was not committed: it is rolled back.';
+
 /** The editor's accessible name: CodeMirror's content element has none of its own. */
 const sqlEditorLabel = EditorView.contentAttributes.of({ 'aria-label': 'SQL editor' });
 
@@ -126,6 +133,7 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
   // The buffer the outcomes ran from, so an error's offset reads as a line and column.
   const [ranSource, setRanSource] = useState('');
   const [skippedCount, setSkippedCount] = useState(0);
+  const [transaction, setTransaction] = useState<UncommittedTransaction>('none');
   const [runError, setRunError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   // Run on an empty buffer says what to do (R2-23 sibling: Run was disabled
@@ -202,25 +210,30 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
 
     setRunning(true);
     setRunError(null);
+    // With no answer from the host, which statements ran is not known: all are offered back.
+    let ran = statements;
     try {
-      const batch = await runSqlStatements(statements, (s) => execSql(s));
+      const batch = await runSqlStatements(statements, (sent) => execSqlScript(sent));
       setRanSource(view.state.doc.toString());
       setOutcomes(batch.outcomes);
       setSkippedCount(batch.skipped.length);
+      setTransaction(batch.transaction);
       if (batch.outcomes.some((outcome) => !outcome.error && isSchemaChangingStatement(outcome.statement.text))) {
         setSchemaStale(true);
         setReloadStatus(null);
       }
-      let recorded = history;
-      for (const outcome of batch.outcomes) recorded = recordSqlStatement(outcome.statement.text);
-      setHistory(recorded);
+      ran = batch.outcomes.map((outcome) => outcome.statement);
     } catch (err) {
       // A throw here is a bridge-level failure (transport/timeout), not a per-statement
-      // SQL error — those are captured inside runSqlStatements as outcomes.
+      // SQL error — those come back from runSqlStatements as outcomes.
       setOutcomes([]);
       setSkippedCount(0);
-      setRunError(bridgeErrorText(err));
+      setTransaction('none');
+      setRunError(err instanceof BridgeError && err.kind === 'timeout' ? `${RUN_TIMED_OUT}\n${err.message}` : bridgeErrorText(err));
     } finally {
+      let recorded = history;
+      for (const statement of ran) recorded = recordSqlStatement(statement.text);
+      setHistory(recorded);
       setRunning(false);
     }
   }, [running, activeProvider, history]);
@@ -377,6 +390,11 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
         {skippedCount > 0 && (
           <div className="sql-console__statement sql-console__statement--skipped" role="status">
             Stopped at the error: {skippedCount === 1 ? '1 later statement was' : `${skippedCount} later statements were`} not run.
+          </div>
+        )}
+        {transaction !== 'none' && (
+          <div className="sql-console__error" role="alert">
+            {TRANSACTION_NOTICE[transaction]}
           </div>
         )}
       </div>

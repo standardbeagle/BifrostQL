@@ -167,6 +167,14 @@ apply each breaking or behaviour-change step on the way.
 - **A delete that names a SQL Server `rowversion` works.** It failed with `DATABASE_ERROR`, and so did the undo of an
   insert into a table whose concurrency token is one.
 
+- **A transaction in the desktop SQL editor is one transaction.** Each statement ran on a connection of its own, so
+  `BEGIN; UPDATE …; ROLLBACK;` kept the update. One Run is now one database session: `ROLLBACK` undoes, `COMMIT` saves,
+  and a transaction still open when the run ends or fails is rolled back, with a message that says so. Temp tables and
+  `SET` options also last from one statement to the next, and end with the run.
+
+- **Explain (run) refuses a T-SQL batch with its own `COMMIT` or `ROLLBACK`.** SQL Server needs no `;` between
+  statements, so `UPDATE … COMMIT` ran as one, and the update stayed though the dialog said it is rolled back.
+
 - **A system-versioned SQL Server table takes inserts.** Its period columns were required in the insert input, though
   the database lets nobody write them. They are now read-only.
 

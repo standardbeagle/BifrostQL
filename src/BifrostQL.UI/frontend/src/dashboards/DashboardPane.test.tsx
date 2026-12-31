@@ -655,4 +655,12 @@ describe("DashboardPane in a narrow window", () => {
     const main = screen.getByRole("region", { name: "Dashboard" });
     expect(splitProblems(side.parentElement!, side, main)).toEqual([]);
   });
+
+  it("says a chart tile cut at the server's row ceiling is not complete", async () => {
+    const live = fetcher();
+    const answer = live.query.getMockImplementation()!;
+    live.query.mockImplementation((query: string) => query.includes("PaneSchema") ? Promise.resolve({ _maxQueryRows: 1, _dbSchema: dbSchema }) : answer(query));
+    await openDashboardPane(memoryStore(), live);
+    expect(await screen.findByText(/Not complete: the server returns at most 1 rows per request/)).toBeTruthy();
+  });
 });

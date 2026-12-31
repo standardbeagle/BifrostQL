@@ -57,7 +57,7 @@ describe("under a server row ceiling", () => {
     const [table] = toPaneTables([{ dbName: "sales", graphQlName: "sales", columns: [{ dbName: "region", graphQlName: "region", paramType: "String" }] }], 3);
     const live = { query: vi.fn(async () => ({ salesAggregate: three })) };
     render(<SlicerTile fetcher={live as never} config={{ target: { table: "sales", column: "region" }, control: "dropdown" }} table={table} orderByCount={false} onChange={() => {}} />);
-    expect(await screen.findByText("3+ values: type to search.")).toBeTruthy();
+    expect(await screen.findByText("2+ values: type to search.")).toBeTruthy();
   });
 
   it("says a pivot's totals are partly missing", async () => {
@@ -66,6 +66,6 @@ describe("under a server row ceiling", () => {
     const totals = { _rowTotals: [{ region: "north", _count: 4 }], _columnTotals: ["Q1", "Q2", "Q3"].map((quarter) => ({ quarter, _count: 1 })), _grandTotal: [{ _count: 4 }] };
     const live = { query: vi.fn((query: string) => Promise.resolve(query.includes("PaneSchema") ? schema : query.includes("PivotTotals") ? totals : matrix)) };
     render(<PivotPane fetcher={live as never} initialDefinition={definition} store={noStore()} />);
-    expect(await screen.findByText(/Some totals are missing: the server returns at most 3 rows per request/)).toBeTruthy();
+    expect(await screen.findByText(/Some totals may be missing: the server returns at most 3 rows per request/)).toBeTruthy();
   });
 });

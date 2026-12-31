@@ -659,8 +659,8 @@ describe("DashboardPane in a narrow window", () => {
   it("says a chart tile cut at the server's row ceiling is not complete", async () => {
     const live = fetcher();
     const answer = live.query.getMockImplementation()!;
-    live.query.mockImplementation((query: string) => query.includes("PaneSchema") ? Promise.resolve({ _maxQueryRows: 1, _dbSchema: dbSchema }) : answer(query));
+    live.query.mockImplementation((query: string) => query.includes("PaneSchema") ? Promise.resolve({ _maxQueryRows: 2, _dbSchema: dbSchema }) : query.includes("groupBy") ? Promise.resolve({ ordersAggregate: [{ region: "north", _count: 7 }, { region: "south", _count: 1 }] }) : answer(query));
     await openDashboardPane(memoryStore(), live);
-    expect(await screen.findByText(/Not complete: the server returns at most 1 rows per request/)).toBeTruthy();
+    expect(await screen.findByText(/Not complete: the server returns at most 2 rows per request/)).toBeTruthy();
   });
 });

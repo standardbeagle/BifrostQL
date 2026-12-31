@@ -393,6 +393,7 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
             rowKey: panelPkRoute ?? `row-${panel.rowIndex}`,
             isReadOnly: col.isReadOnly || col.isPrimaryKey || col.isIdentity,
             isNull: rawValue === null || rawValue === undefined,
+            jsonOnly: isJsonCol,
             rowLabel: (fileNameColumn ? textOrUndefined(panelRow[fileNameColumn]) : undefined)
                 ?? ownRowLabel(panelRow, table)
                 ?? (panel.pk ? describeRecordKey(table, panel.pk) : `Row ${panel.rowIndex + 1}`),

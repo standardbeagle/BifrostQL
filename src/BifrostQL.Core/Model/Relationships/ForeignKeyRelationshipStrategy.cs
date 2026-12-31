@@ -19,16 +19,19 @@ namespace BifrostQL.Core.Model.Relationships
         /// <inheritdoc />
         public void DiscoverRelationships(IDbModel model, IReadOnlyCollection<DbForeignKey> foreignKeys)
         {
-            var tablesByDbName = model.Tables
-                .ToDictionary(t => (Schema: t.TableSchema, Name: t.DbName),
-                    t => t,
-                    new SchemaTableComparer());
+            var hidden = model.HiddenTables.ToHashSet();
+            var tablesByDbName = model.Tables.Concat(hidden)
+                .ToLookup(t => (Schema: t.TableSchema, Name: t.DbName), new SchemaTableComparer());
 
             var resolved = new List<ResolvedForeignKey>(foreignKeys.Count);
             foreach (var fk in foreignKeys)
             {
-                if (TryResolve(fk, tablesByDbName, out var resolvedFk))
+                if (!TryResolve(fk, tablesByDbName, out var resolvedFk) || hidden.Contains(resolvedFk.ChildTable))
+                    continue;
+                if (!hidden.Contains(resolvedFk.ParentTable))
                     resolved.Add(resolvedFk);
+                else if (resolvedFk.ChildTable is DbTable child)
+                    child.WriteOnlyLinks.Add(LinkOf(resolvedFk, resolvedFk.ParentTable.GraphQlName));
             }
 
             // Group by the (child, parent) pair, and order within each group by the
@@ -53,24 +56,7 @@ namespace BifrostQL.Core.Model.Relationships
 
                     // ChildId/ParentId remain the first column for back-compat; the
                     // full ordered lists power multi-column ON-clauses in SQL emission.
-                    fk.ChildTable.SingleLinks.Add(parentFieldName,
-                        new TableLinkDto
-                        {
-                            Name = fk.ParentTable.GraphQlName,
-                            RelationshipKind = TableLinkRelationshipKind.ForeignKey,
-                            ParentFieldNameOverride =
-                                string.Equals(parentFieldName, fk.ParentTable.GraphQlName, StringComparison.Ordinal)
-                                    ? null
-                                    : parentFieldName,
-                            ChildId = fk.ChildColumns[0],
-                            ParentId = fk.ParentColumns[0],
-                            ChildIds = fk.ChildColumns,
-                            ParentIds = fk.ParentColumns,
-                            ChildTable = fk.ChildTable,
-                            ParentTable = fk.ParentTable,
-                            ConstraintName = fk.ConstraintName,
-                            OnDelete = fk.OnDelete,
-                        });
+                    fk.ChildTable.SingleLinks.Add(parentFieldName, LinkOf(fk, parentFieldName));
 
                     // The parent side needs the same treatment: with two FKs an address
                     // has two distinct collections of orders (the ones billed to it and
@@ -99,15 +85,39 @@ namespace BifrostQL.Core.Model.Relationships
             }
         }
 
+        // Names match in any case, since a constraint may spell its table differently; where two
+        // tables differ only in case, the exact spelling wins.
+        private static IDbTable? Find(ILookup<(string Schema, string Name), IDbTable> tables, string schema, string name)
+            => tables[(schema, name)].FirstOrDefault(t => t.TableSchema == schema && t.DbName == name)
+               ?? tables[(schema, name)].FirstOrDefault();
+
+        private static TableLinkDto LinkOf(ResolvedForeignKey fk, string parentFieldName) => new()
+        {
+            Name = fk.ParentTable.GraphQlName,
+            RelationshipKind = TableLinkRelationshipKind.ForeignKey,
+            ParentFieldNameOverride =
+                string.Equals(parentFieldName, fk.ParentTable.GraphQlName, StringComparison.Ordinal)
+                    ? null
+                    : parentFieldName,
+            ChildId = fk.ChildColumns[0],
+            ParentId = fk.ParentColumns[0],
+            ChildIds = fk.ChildColumns,
+            ParentIds = fk.ParentColumns,
+            ChildTable = fk.ChildTable,
+            ParentTable = fk.ParentTable,
+            ConstraintName = fk.ConstraintName,
+            OnDelete = fk.OnDelete,
+        };
+
         private static bool TryResolve(
             DbForeignKey fk,
-            IReadOnlyDictionary<(string Schema, string Name), IDbTable> tablesByDbName,
+            ILookup<(string Schema, string Name), IDbTable> tablesByDbName,
             out ResolvedForeignKey resolved)
         {
             resolved = default!;
-            if (!tablesByDbName.TryGetValue((fk.ChildTableSchema, fk.ChildTableName), out var childTable))
+            if (Find(tablesByDbName, fk.ChildTableSchema, fk.ChildTableName) is not { } childTable)
                 return false;
-            if (!tablesByDbName.TryGetValue((fk.ParentTableSchema, fk.ParentTableName), out var parentTable))
+            if (Find(tablesByDbName, fk.ParentTableSchema, fk.ParentTableName) is not { } parentTable)
                 return false;
 
             // Resolve every column on both sides; if any column is unknown to the

@@ -21,13 +21,13 @@ import {spawn} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {fileURLToPath, pathToFileURL} from 'node:url';
+import {pathToFileURL} from 'node:url';
+import {demoDir, demoSpec} from '../spec.mjs';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
 const [demo, segId = 'film'] = process.argv.slice(2);
 if (!demo) { console.error('usage: dry-run.mjs <demo> [segment]'); process.exit(2); }
-const dir = path.join(here, '..', 'demos', demo);
-const spec = JSON.parse(fs.readFileSync(path.join(dir, 'demo.json'), 'utf8'));
+const dir = demoDir(demo);
+const spec = demoSpec(demo);
 const segs = segId.split(',').map((id) => {
   const s = spec.segments.find((x) => x.id === id);
   if (!s) { console.error(`no segment ${id}`); process.exit(2); }

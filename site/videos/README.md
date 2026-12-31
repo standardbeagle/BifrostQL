@@ -148,6 +148,8 @@ demos, the stage that runs BifrostQL behind them, and two thin wrappers:
 | File | What it does |
 |---|---|
 | `agnt-engine.mjs voice\|render\|publish <name>` | Synthesize the narration, record + assemble, copy the result to `site/public/videos/` |
+| `house.json` | The settings every film shares: viewport, zoom, frame rate, caption band, strict lint, brand, end card, voice |
+| `spec.mjs` | Merges a demo's `demo.json` over `house.json` (the demo wins) |
 | `remote.sh sync\|run\|render` | The same on a fleet runner (build3), booked through `fleet-run hold --kind job` |
 | `stage/stage.mjs` | Databases, hosts, the desktop UI, Vite, the frame page the engine records |
 | `stage/take.mjs` | Helpers for a segment: the stage's actions, split screen, the lane log |
@@ -171,17 +173,20 @@ demos/<name>/
   app/               # a web app the film builds, if any
 ```
 
-Start from `demos/build-from-legacy-db/`. `demo.json` keeps the house
-boilerplate: `viewport` 1920x1080, `uiZoom` 1.5 (apps render at 1280x720 CSS
-px, legible at 1080p), `fps` 30, `captionBand` 100, `lint.strict`, the band
-`brand` and `cardBrand: {name: "BifrostQL"}`. The film is one `raw` browser
+Start from `demos/build-from-legacy-db/`. `demo.json` holds only the
+story: `name`, `posterAt`, `setup`, the segments and the narration lines. The
+rest comes from `house.json`: `viewport` 1920x1080, `uiZoom` 1.5 (apps render
+at 1280x720 CSS px, legible at 1080p), `fps` 30, `captionBand` 100,
+`lint.strict`, the band `brand`, `cardBrand`, the voice, and the end card's
+length, kicker and `cta` (for the segment with id `card-outro`). A demo that
+needs another value sets just that key. The film is one `raw` browser
 segment pointed at the stage's frame page (`setup.upstream` + `waitFor`, no
 `proxy` block: BifrostQL runs without the agnt proxy in front of it) and ends
 at a mark (`"endAt": "mark:tagline-0.7"`; it must fall inside the take,
-within 0.5 s of its end), followed by a `card` with the `cta`
-(`dotnet add package BifrostQL.Server`, `github.com/standardbeagle/bifrostql`).
-The payoff line sits on the card (`"at": "card-outro+0.35"`); a card longer
-than 3 s needs `lint.maxOutro`. A `coldopen` segment (`from: "film"`,
+within 0.5 s of its end), followed by the end card
+(`{"id": "card-outro", "title": …, "sub": …}`).
+The payoff line sits on the card (`"at": "card-outro+0.35"`); the house
+settings allow a 5 s card (`lint.maxOutro`). A `coldopen` segment (`from: "film"`,
 `at: "mark:<climax>-1.6"`, `dur` up to 4, `push` above 1 so it is not a
 still) opens on the climax before the story starts.
 

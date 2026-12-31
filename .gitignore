@@ -424,6 +424,7 @@ src/BifrostQL.UI/wwwroot/index.html
 site/videos/.work/
 # agnt-engine demos: takes, voice cache, stage logs and renders
 site/videos/demos/*/out/
+site/videos/.staged/
 
 # Local secrets for demo capture (never committed)
 .env.local

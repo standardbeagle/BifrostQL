@@ -1,31 +1,10 @@
 {
   "name": "desktop-ui",
-  "viewport": {
-    "width": 1920,
-    "height": 1080
-  },
-  "uiZoom": 1.5,
-  "fps": 30,
-  "captionBand": 100,
-  "lint": {
-    "strict": true,
-    "maxOutro": 5
-  },
-  "cardBrand": {
-    "name": "BifrostQL",
-    "sub": "standardbeagle"
-  },
   "posterAt": 58,
   "setup": {
     "upstream": "./upstream.mjs",
     "waitFor": "http://127.0.0.1:5351/",
     "upstreamReadyMs": 240000
-  },
-  "brand": {
-    "image": "../../assets/sb-logo-light.png",
-    "position": "band",
-    "width": 150,
-    "opacity": 0.6
   },
   "segments": [
     {
@@ -47,27 +26,18 @@
     },
     {
       "id": "card-outro",
-      "type": "card",
-      "dur": 5,
-      "kicker": "BifrostQL · open source · .NET",
       "title": "Your database, ready to work.",
       "sub": "In a clone of github.com/standardbeagle/bifrostql:",
       "cta": {
         "cmd": "./scripts/build-ui-spa.sh && dotnet run --project src/BifrostQL.UI",
-        "url": "dev.standardbeagle.com/BifrostQL/guides/desktop-app",
-        "typed": false
+        "url": "dev.standardbeagle.com/BifrostQL/guides/desktop-app"
       },
       "footer": "SQL Server · PostgreSQL · MySQL · SQLite"
     }
   ],
   "narration": {
-    "provider": "minimax",
-    "voice": "English_captivating_female1",
     "minimax": {
-      "model": "speech-2.8-hd",
-      "speed": 1.1,
-      "pitch": -1,
-      "timbre": -10
+      "speed": 1.1
     },
     "segments": [
       {

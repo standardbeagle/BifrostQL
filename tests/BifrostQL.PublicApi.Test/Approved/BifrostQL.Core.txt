@@ -3885,6 +3885,7 @@ namespace BifrostQL.Core.QueryModel
         string? StoredRowVersionExpression { get; }
         string? TransactionSettingStatement { get; }
         string? TransactionStartProbe { get; }
+        bool UpdateCountMayOmitUnchangedRows { get; }
         string UpdateLockClause { get; }
         string UpdateLockTableHint { get; }
         string UtcNowSql { get; }
@@ -4182,6 +4183,7 @@ namespace BifrostQL.Core.QueryModel
         public virtual string? StoredRowVersionExpression { get; }
         public virtual string? TransactionSettingStatement { get; }
         public virtual string? TransactionStartProbe { get; }
+        public virtual bool UpdateCountMayOmitUnchangedRows { get; }
         public virtual string UpdateLockClause { get; }
         public virtual string UpdateLockTableHint { get; }
         public virtual string UtcNowSql { get; }

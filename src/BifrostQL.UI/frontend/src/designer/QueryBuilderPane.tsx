@@ -359,6 +359,26 @@ export function QueryBuilderPane({
     [schema, state]
   );
 
+  const onRemoveTable = useCallback(
+    (ref: string) => {
+      const next = removeTable(state, ref);
+      setState(next);
+      // An offer that names the removed table would join to nothing.
+      const names = (j: VisualJoin) => j.leftTable === ref || j.rightTable === ref;
+      setAmbiguous((offers) => offers.filter((j) => !names(j)));
+      setM2mPlans((plans) => plans.filter((plan) => !plan.joins.some(names)));
+      // An emptied canvas starts a new design: left attached to the saved query,
+      // Save would overwrite it with whatever is built next.
+      if (next.tables.length === 0 && active !== null) {
+        setActive(null);
+        setSavedDefinition(null);
+        setSavedSnapshot(null);
+        onActiveChange?.(null);
+      }
+    },
+    [state, active, onActiveChange],
+  );
+
   const onSetCriterion = useCallback(
     (ref: string, column: string, orIndex: number, operator: VisualFilterOperator, text: string) => {
       const clear = operator !== "_null" && text.trim() === "";
@@ -440,7 +460,7 @@ export function QueryBuilderPane({
             state={state}
             schema={schema}
             onToggleColumn={(ref, col) => setState((s) => toggleColumnShow(s, ref, col))}
-            onRemoveTable={(ref) => setState((s) => removeTable(s, ref))}
+            onRemoveTable={onRemoveTable}
           />
           {ambiguous.length > 0 && (
             <div style={styles.ambiguous} className="bifrost-controls" role="alert">

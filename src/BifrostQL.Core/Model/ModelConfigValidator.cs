@@ -3106,7 +3106,9 @@ namespace BifrostQL.Core.Model
         /// table drops out of their schema. That is the documented semantics (a column-deny
         /// table with no actions is deny-all) and is never relaxed here; the advisory only
         /// says why the table vanished. A table whose only policy is <c>policy-default:
-        /// deny</c> is deliberate and gets none. Logged at Warning by
+        /// deny</c> is deliberate and gets none. A hidden table whose <c>tenant-filter</c> names a
+        /// column it does not have gets one too: a wildcard rule may do that on purpose, a
+        /// misspelt column does not. Logged at Warning by
         /// <c>DbModelLoader.BuildModel</c>.
         /// </summary>
         internal static IReadOnlyList<string> PolicyAdvisories(IDbModel model)
@@ -3143,6 +3145,15 @@ namespace BifrostQL.Core.Model
                     "so its action allow-list is empty: every non-admin caller is denied every action and the table is " +
                     "hidden from their schema. To keep access, list the actions, e.g. " +
                     $"'{name} {{ {MetadataKeys.Policy.Actions}: read,create,update,delete }}'.");
+            }
+            foreach (var table in model.HiddenTables)
+            {
+                var column = table.GetMetadataValue(MetadataKeys.Security.TenantFilter);
+                if (!string.IsNullOrWhiteSpace(column) && !table.ColumnLookup.ContainsKey(column))
+                    advisories.Add(
+                        $"{table.TableSchema}.{table.DbName} is hidden and its {MetadataKeys.Security.TenantFilter} names " +
+                        $"'{column}', a column it does not have, so writes that reference its rows get no tenant check. " +
+                        "If the table has a tenant column, correct the name.");
             }
             return advisories;
         }

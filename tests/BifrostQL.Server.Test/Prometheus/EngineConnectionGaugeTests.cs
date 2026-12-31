@@ -74,7 +74,11 @@ namespace BifrostQL.Server.Test.Prometheus
                         break;
                     case "resp":
                         services.AddSingleton<IRespCredentialStore>(new FakeRespCredentialStore());
-                        services.AddBifrostResp(o => o.Port = first);
+                        services.AddBifrostResp(o =>
+                        {
+                            o.Port = first;
+                            o.ServerCertificate = LdapTestCertificate.Instance;
+                        });
                         break;
                     case "ldap":
                     case "ldaps":

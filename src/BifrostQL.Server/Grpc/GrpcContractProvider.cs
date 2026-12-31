@@ -138,19 +138,28 @@ namespace BifrostQL.Server.Grpc
             var endpointModel = await GetModelAsync(userContext: null);
 
             var visible = new List<VisibleTable>();
+            var addressable = new HashSet<IDbTable>();
             foreach (var mapped in built.Model.Tables)
             {
                 if (FindReadable(callerModel, mapped, userContext) is not { } readable)
                     continue;
-                visible.Add(new VisibleTable(mapped, mapped.Columns.Where(c => readable.HasColumn(c.DbName)).ToList())
+                // By database name alone: a column's GraphQL name can be another column's database name.
+                var readableNames = readable.Columns.Select(c => c.DbName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                if (KeyNames(mapped).SetEquals(KeyNames(readable.Table)))
+                    addressable.Add(mapped);
+                visible.Add(new VisibleTable(mapped, mapped.Columns.Where(c => readableNames.Contains(c.DbName)).ToList())
                 {
                     TypeMapper = built.Model.TypeMapper,
                 });
             }
 
             return GrpcSchemaGenerator.BuildContract(visible, built.FullManifest,
-                mapped => _options.EnableWrites && GrpcSchemaGenerator.GrpcWriteEnabled(mapped)
-                    && IsWritable(endpointModel, mapped));
+                writable: mapped => _options.EnableWrites && GrpcSchemaGenerator.GrpcWriteEnabled(mapped)
+                    && IsWritable(endpointModel, mapped),
+                addressable: addressable.Contains);
         }
+
+        private static HashSet<string> KeyNames(IDbTable table)
+            => table.Columns.Where(c => c.IsPrimaryKey).Select(c => c.DbName).ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 }

@@ -206,7 +206,8 @@ namespace BifrostQL.Server.Test.Grpc
             return (T)Convert.ChangeType((await cmd.ExecuteScalarAsync())!, typeof(T), System.Globalization.CultureInfo.InvariantCulture);
         }
 
-        private async Task Exec(string sql)
+        /// <summary>Runs SQL on the SQLite fixture database directly, as a migration would.</summary>
+        public async Task Exec(string sql)
         {
             await using var cmd = new SqliteCommand(sql, _keepAlive);
             await cmd.ExecuteNonQueryAsync();

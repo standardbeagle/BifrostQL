@@ -60,19 +60,21 @@ namespace BifrostQL.Server.Grpc
             IReadOnlyList<VisibleTable> visible,
             GrpcFieldNumberManifest manifest,
             bool includeWrites = false)
-            => BuildContract(visible, manifest, includeWrites ? GrpcWriteEnabled : _ => false);
+            => BuildContract(visible, manifest, includeWrites ? GrpcWriteEnabled : _ => false, _ => true);
 
         /// <summary>
         /// <see cref="BuildContract(IReadOnlyList{VisibleTable}, GrpcFieldNumberManifest, bool)"/> with
-        /// the write surface decided per table by <paramref name="writable"/>.
-        /// <para>Every number comes from the whole table (the manifest for a row, the table's full
-        /// column list for a request), never from the visible subset. So the contract of a caller
-        /// who sees fewer columns is a part of the full contract and can be decoded by it.</para>
+        /// the write surface decided per table by <paramref name="writable"/>, and the methods that
+        /// address a row by its key (Get, Update, Delete) by <paramref name="addressable"/>.
+        /// <para>Requests are numbered over the table's full column list in manifest order, never
+        /// over the visible subset. So with a manifest that numbers every column, the contract of a
+        /// caller who sees fewer columns is a part of the full contract and is decoded by it.</para>
         /// </summary>
         internal static GrpcContract BuildContract(
             IReadOnlyList<VisibleTable> visible,
             GrpcFieldNumberManifest manifest,
-            Func<IDbTable, bool> writable)
+            Func<IDbTable, bool> writable,
+            Func<IDbTable, bool> addressable)
         {
             var messages = new List<GrpcMessage>();
             var methods = new List<GrpcMethod>();
@@ -93,7 +95,7 @@ namespace BifrostQL.Server.Grpc
                         $"identify a row. Define a primary key on the table or hide it from the gRPC surface.");
                 // A row is addressed by its whole key, so a caller who may not see all of it is
                 // shown no method that needs it (Get, Update, Delete).
-                var keyVisible = keyColumns.All(v.Columns.Contains);
+                var keyVisible = addressable(table) && keyColumns.All(v.Columns.Contains);
 
                 // Row message: one field per visible column, number from the manifest, sorted
                 // by number so read order cannot change the output.

@@ -207,5 +207,58 @@ namespace BifrostQL.Server.Test.Grpc
                 new Dictionary<string, object?> { ["id"] = 3, ["sku"] = "C-3" }, Caller())).AffectedRows.Should().Be(1);
             (await client.ListAsync("order_items", Caller(), orderBy: "id")).Select(r => r["sku"]).Should().Equal("A-1", "C-3");
         }
+
+        [Fact]
+        public async Task A_denied_column_is_not_described_when_a_readable_ones_graphql_name_is_its_database_name()
+        {
+            await using var harness = await GrpcRealDbHarness.StartAsync("reflection-names",
+                new[] { "*.people { policy-actions: read; policy-read-deny: first_name }" },
+                new[] { "CREATE TABLE people (id INTEGER PRIMARY KEY, \"first-name\" TEXT NULL, first_name TEXT NULL)" });
+            var names = harness.Contract.Messages.Single(m => m.Name == "peopleRow").Fields.Select(f => f.Name).ToList();
+            names.Should().HaveCount(3).And.Contain("first_name", "the first column takes this GraphQL name");
+
+            Fields(await DescribeAsync(harness, Caller()), "peopleRow").Keys.Should().BeEquivalentTo("id", "first_name");
+        }
+
+        [Fact]
+        public async Task A_table_a_reload_gave_another_key_is_described_no_method_addressed_by_the_old_one()
+        {
+            await using var harness = await GrpcRealDbHarness.StartAsync("reflection-rekeyed", Array.Empty<string>(),
+                new[] { "CREATE TABLE parts (id INTEGER NOT NULL PRIMARY KEY, code TEXT NOT NULL)" });
+            Methods(await DescribeAsync(harness, Caller())).Should().BeEquivalentTo("Getparts", "Listparts", "Streamparts");
+
+            await harness.Exec("DROP TABLE parts");
+            await harness.Exec("CREATE TABLE parts (id INTEGER NOT NULL, code TEXT NOT NULL PRIMARY KEY)");
+            await ReloadAsync(harness);
+
+            Methods(await DescribeAsync(harness, Caller())).Should().BeEquivalentTo("Listparts", "Streamparts");
+        }
+
+        [Theory]
+        [InlineData("Getcustomers")]
+        [InlineData("Updatecustomers")]
+        [InlineData("Deletecustomers")]
+        public async Task A_request_without_the_key_names_it_only_to_a_caller_who_may_see_it(string method)
+        {
+            await using var harness = await GrpcRealDbHarness.StartAsync("reflection-key-" + method,
+                new[] { "*.customers { grpc-write: enabled; policy-actions: read,update,delete; policy-read-deny: id }" },
+                new[] { "CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT NOT NULL)" },
+                new GrpcWireOptions { EnableWrites = true });
+            var client = new GrpcWireTestClient(harness.Invoker, harness.Contract);
+
+            async Task<RpcException> SendAsync(string role) => await Assert.ThrowsAsync<RpcException>(
+                () => client.RawUnaryAsync(method, Array.Empty<byte>(), GrpcRealDbHarness.Identity("u1", roles: role)));
+            static string Everything(RpcException e)
+                => e.Status.Detail + string.Concat(e.Trailers.Select(t => t.IsBinary
+                    ? System.Text.Encoding.UTF8.GetString(t.ValueBytes) : t.Value));
+
+            var member = await SendAsync("member");
+            member.StatusCode.Should().Be(StatusCode.InvalidArgument);
+            Everything(member).Should().Contain("A required primary-key field is missing.").And.NotContain("'id'");
+
+            var admin = await SendAsync("admin");
+            admin.StatusCode.Should().Be(StatusCode.InvalidArgument);
+            Everything(admin).Should().Contain("Required primary-key field is missing.");
+        }
     }
 }

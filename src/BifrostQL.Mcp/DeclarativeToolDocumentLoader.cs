@@ -132,6 +132,8 @@ namespace BifrostQL.Mcp
                             throw new JsonException($"Tool '{label}' include property 'aggregate' must be an object.");
                         RejectUnknown(aggregate, AggregateKeys, $"tool '{label}' include aggregate");
                     }
+                    ValidateDetailGate(include, label);
+                    ValidateIncludeReturnsSomething(include, label);
                 }
                 if (includes.EnumerateArray().Any(include =>
                         include.TryGetProperty("detailGate", out var gate) && gate.GetString() == "full") &&
@@ -147,6 +149,27 @@ namespace BifrostQL.Mcp
 
             if (tool.TryGetProperty("policy", out var policy))
                 ValidatePolicy(policy, label);
+        }
+
+        // Any other value used to be ignored, which returns the gated data by default.
+        private static void ValidateDetailGate(JsonElement include, string label)
+        {
+            if (include.TryGetProperty("detailGate", out var gate) && gate.ValueKind != JsonValueKind.Null &&
+                (gate.ValueKind != JsonValueKind.String || gate.GetString() != "full"))
+                throw new JsonException($"Tool '{label}' include property 'detailGate' must be \"full\" or absent.");
+        }
+
+        // An include returns rows (fields), measures (aggregate), or both.
+        private static void ValidateIncludeReturnsSomething(JsonElement include, string label)
+        {
+            var hasFields = include.TryGetProperty("fields", out var fields) && fields.ValueKind != JsonValueKind.Null;
+            if (hasFields && (fields.ValueKind != JsonValueKind.Array || fields.GetArrayLength() == 0))
+                throw new JsonException($"Tool '{label}' include property 'fields' must name at least one column.");
+            var hasMeasure = include.TryGetProperty("aggregate", out var aggregate) &&
+                aggregate.EnumerateObject().Any(measure =>
+                    measure.Value.ValueKind is not (JsonValueKind.Null or JsonValueKind.False));
+            if (!hasFields && !hasMeasure)
+                throw new JsonException($"Tool '{label}' include declares neither 'fields' nor an 'aggregate' measure, so it returns nothing.");
         }
 
         /// <summary>

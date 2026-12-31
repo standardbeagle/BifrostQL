@@ -51,7 +51,7 @@ app.UseBifrostQL();
 await app.RunAsync();
 ```
 
-If `Register` is missing, TLS fails, or your credentials or database are wrong, the host still starts and the browser sees `"Database connection failed."`. Check the server log for the cause, like `No factory registered for provider 'SqlServer'`.
+If TLS fails, or your credentials or database are wrong, the host still starts and the browser sees `"Database connection failed."`. If `Register` is missing, it sees `"The server's BifrostQL configuration is invalid; …"`. Check the server log for the cause, like `No factory registered for provider 'SqlServer'`.
 
 Pass `--urls` because `dotnet new web` picks a random port:
 

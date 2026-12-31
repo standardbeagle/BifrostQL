@@ -1,0 +1,75 @@
+{
+  "name": "encrypted-lookup",
+  "posterAt": 45.0,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5531/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5531/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Encrypted, and you can still look it up",
+      "sub": "BifrostQL is a .NET library that serves your SQL database as a GraphQL API, so you can encrypt an email column and still look customers up by exact match."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "We're looking at the shop's customers table in SQL Server, where any backup exposes three plain-text emails. Encrypt that column, <#0.2#> and support can no longer look a customer up by email."
+      },
+      {
+        "id": "n2",
+        "text": "The same address encrypts differently every time, so SQL can't match it. Ada Park wrote from ada@example.com. Here, Dana in support searches for it <#0.2#> and gets nothing back."
+      },
+      {
+        "id": "n3",
+        "text": "BifrostQL is a .NET library that serves SQL Server as a GraphQL API, and this rule encrypts email. It also uses email_bidx, a lookup column that holds a keyed fingerprint of the address."
+      },
+      {
+        "id": "n4",
+        "text": "Old rows don't encrypt themselves, so we write the three existing addresses again through the API with an ordinary update. Now email is ciphertext, <#0.2#> and the lookup column holds 64 hex characters."
+      },
+      {
+        "id": "n5",
+        "text": "Dana signs in as support and filters the email field for ada@example.com. There's no special syntax, <#0.2#> and she gets Ada Park back with her full address.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n6",
+        "text": "Sam packs orders in the warehouse role, so he shouldn't see emails. He sends the same query and finds Ada Park, <#0.2#> with the address masked to the letter a and example.com."
+      },
+      {
+        "id": "n7",
+        "text": "Here's the SQL BifrostQL ran, from SQL Server's plan cache. It checks email_bidx, the lookup column, against a parameter, <#0.2#> so the address never appears in the query.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n8",
+        "text": "You give up two things. Lookups are exact-match only, so searching for ada is refused. Identical addresses get the same lookup column value, <#0.2#> so somebody who reads the table can tell two customers share an address, though not which address.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n9",
+        "at": "card-outro+0.35",
+        "text": "The email column stays encrypted, and Dana still finds Ada Park."
+      }
+    ]
+  }
+}

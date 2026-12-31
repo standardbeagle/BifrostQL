@@ -44,9 +44,7 @@ namespace BifrostQL.Core.Resolvers
             var offset = context.HasArgument("offset")
                 ? context.GetArgument<int>("offset")
                 : 0;
-            var filter = context.HasArgument("filter")
-                ? context.GetArgument<Dictionary<string, object?>>("filter")
-                : null;
+            var filter = JsonObjectArgument.Read(context, "filter", "column filters", nested: true);
 
             if (offset < 0)
                 offset = 0;
@@ -76,7 +74,7 @@ namespace BifrostQL.Core.Resolvers
 
             // `_table` has no client-supplied selection set to reject against, so the
             // projection is narrowed to the readable columns instead of aborting.
-            var readableColumns = chain.ReadableColumns;
+            var readableColumns = chain.ReadableColumns.Where(IsPublished).ToList();
             if (readableColumns.Count == 0)
                 throw new BifrostExecutionError($"Access to table '{table.GraphQlName}' is not allowed.");
 
@@ -101,8 +99,7 @@ namespace BifrostQL.Core.Resolvers
             var names = new List<string>();
             foreach (var columnName in filter.Keys)
             {
-                var column = table.Columns.FirstOrDefault(c =>
-                    string.Equals(c.GraphQlName, columnName, StringComparison.OrdinalIgnoreCase));
+                var column = FindColumn(table, columnName);
                 if (column != null)
                     names.Add(column.DbName);
             }
@@ -200,6 +197,7 @@ namespace BifrostQL.Core.Resolvers
                         $"Filter references unknown column '{columnName}' on table '{table.GraphQlName}'.");
                 foreach (var (op, value) in ops)
                 {
+                    RequireOperand(columnName, op, value);
                     terms.Add(new Dictionary<string, object?>
                     {
                         [column.GraphQlName] = new Dictionary<string, object?> { [op] = value },
@@ -210,9 +208,41 @@ namespace BifrostQL.Core.Resolvers
             return TableFilter.FromObject(new Dictionary<string, object?> { ["and"] = terms }, table);
         }
 
+        /// <summary>
+        /// Refuses an operator that is not a column's, and an operand it cannot take. The
+        /// argument is free-form <c>JSON</c>, so no input type has checked it: a nested filter in
+        /// either place would name columns the predicate guards were never shown, and a list
+        /// operator given one value would read as an empty list.
+        /// </summary>
+        private static void RequireOperand(string columnName, string op, object? value)
+        {
+            if (!FilterOperators.IsColumnOperator(op))
+                throw new BifrostExecutionError($"Unknown filter operator '{op}' for '{columnName}'.");
+
+            static bool IsSingle(object? operand) =>
+                operand is string or byte[] or not System.Collections.IEnumerable;
+
+            var (valid, takes) = op switch
+            {
+                FilterOperators.In or FilterOperators.NIn or FilterOperators.Between or FilterOperators.NBetween =>
+                    (value is IEnumerable<object?> items && items.All(IsSingle), "a list of values"),
+                FilterOperators.Null => (value is bool, "true or false"),
+                _ => (IsSingle(value), "a single value"),
+            };
+            if (!valid)
+                throw new BifrostExecutionError($"Filter operator '{op}' for '{columnName}' takes {takes}.");
+        }
+
         private static ColumnDto? FindColumn(IDbTable table, string columnName)
-            => table.Columns.FirstOrDefault(c =>
-                string.Equals(c.GraphQlName, columnName, StringComparison.OrdinalIgnoreCase));
+            => table.Columns.FirstOrDefault(c => IsPublished(c)
+                && string.Equals(c.GraphQlName, columnName, StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>
+        /// Whether the table's own query publishes the column. A <c>visibility: hidden</c> one is
+        /// part of no published shape, so here it is neither returned nor a column to filter by.
+        /// </summary>
+        private static bool IsPublished(ColumnDto column)
+            => !column.CompareMetadata(MetadataKeys.Ui.Visibility, MetadataKeys.Ui.Hidden);
 
         private static bool HasRoleClaim(ClaimsPrincipal principal, string role)
         {

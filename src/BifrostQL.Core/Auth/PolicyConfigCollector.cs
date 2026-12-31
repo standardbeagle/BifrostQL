@@ -271,7 +271,8 @@ public static class PolicyConfigCollector
         return grants.OrderBy(g => g, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
-    private static Dictionary<PolicyAction, IEnumerable<string>> ParseActions(string? raw)
+    /// <summary>The one reading of <c>policy-actions</c>: each allowed action with its grants (none = any caller).</summary>
+    internal static Dictionary<PolicyAction, IEnumerable<string>> ParseActions(string? raw)
     {
         var result = new Dictionary<PolicyAction, IEnumerable<string>>();
         if (string.IsNullOrWhiteSpace(raw))

@@ -90,6 +90,9 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **The Redis port reports version `2.8.0`, so StackExchange.Redis lists keys with `SCAN`.** At `1.0.0`,
+  `IServer.Keys()` sent `KEYS`, which the port does not serve. The version stays below `4.0`, where that client would
+  delete with `UNLINK`.
 - **The Redis port's `SCAN` cursor is an unsigned integer, so `redis-cli --scan` and client libraries reach every
   key.** `redis-cli --scan` stopped after the first page and reported no error. The server now keeps each position and
   returns a number that names it. A cursor works only on the connection that was given it, for the same table, pattern

@@ -290,7 +290,14 @@ namespace BifrostQL.Server.Resp
 
         /// <summary>Server identity advertised in HELLO / INFO. Honest — this is not a real Redis.</summary>
         public const string ServerName = "bifrostql";
-        public const string ServerVersion = "1.0.0";
+        /// <summary>
+        /// The Redis version HELLO and INFO report. Clients choose commands by it, so it claims no
+        /// more than is served: 2.8 is where StackExchange.Redis starts listing keys with SCAN
+        /// instead of KEYS, and below 4.0 it deletes with DEL rather than UNLINK (from 6.0 it also
+        /// expects commands this front door lacks, such as GETDEL). redis-cli reads it only to
+        /// filter its interactive help hints. Raising it means serving what the client then sends.
+        /// </summary>
+        public const string ServerVersion = "2.8.0";
         public const string ServerMode = "standalone";
         public const string ServerRole = "master";
     }

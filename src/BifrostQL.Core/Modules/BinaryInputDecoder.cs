@@ -17,15 +17,19 @@ namespace BifrostQL.Core.Modules;
 /// </summary>
 internal static class BinaryInputDecoder
 {
-    /// <summary>Replaces each base64 string bound for a binary column with its bytes, in place.</summary>
-    public static void Decode(IDbTable table, Dictionary<string, object?> data)
+    /// <summary>
+    /// Replaces each base64 string bound for a binary column with its bytes, in place. A row
+    /// version (<see cref="ITypeMapper.IsRowVersion"/>) is one too: a delete compares it, and SQL
+    /// Server converts no text to <c>rowversion</c>.
+    /// </summary>
+    public static void Decode(IDbTable table, Dictionary<string, object?> data, ITypeMapper types)
     {
         List<(string Key, byte[] Bytes)>? decoded = null;
         foreach (var (key, value) in data)
         {
             if (value is not string text
                 || !table.ColumnLookup.TryGetValue(key, out var column)
-                || !ValidationRules.IsBinaryType(column.DataType))
+                || !(ValidationRules.IsBinaryType(column.DataType) || types.IsRowVersion(column.DataType)))
                 continue;
             if (TryDecode(text, out var bytes))
                 (decoded ??= new()).Add((key, bytes));

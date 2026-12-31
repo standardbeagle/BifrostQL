@@ -19,55 +19,55 @@
     {
       "id": "card-outro",
       "title": "One database, two APIs",
-      "sub": "BifrostQL reads your SQL database and serves it as a GraphQL API, shaped by named profiles from one config."
+      "sub": "BifrostQL reads your SQL database and serves a GraphQL API shaped by named profiles from one config."
     }
   ],
   "narration": {
     "segments": [
       {
         "id": "n1",
-        "text": "We're looking at a shop's SQL Server database. Sam runs a partner storefront, and Dana works in the back office. <#0.2#> Usually you'd build two APIs and hope cost doesn't leak."
+        "text": "This shop runs SQL Server. Sam builds a partner storefront, <#0.2#> and what the shop pays per product can't show up. Normally you'd build a second API for Dana's back office."
       },
       {
         "id": "n2",
-        "text": "BifrostQL reads the shop's SQL database and serves it as a GraphQL API from one host. Its narrow base hides suppliers and purchase cost, and keeps products read only."
+        "text": "BifrostQL reads this database and serves one GraphQL API. Its first rule denies everything, so without a profile, nobody gets anything."
       },
       {
         "id": "n3",
-        "text": "Two named profiles sit on top. Storefront hides customers and orders too. Back-office explicitly widens the base for cost, suppliers, and price updates, and asks for the staff role."
+        "text": "A profile is a named set of rules, picked in a header. Storefront opens names and prices. Back office adds cost, suppliers, and price changes, for staff only."
       },
       {
         "id": "n4",
-        "text": "Sam queries storefront for products and gets names and prices, like Headlamp at 32. Ask for cost, <#0.2#> and there's no such field. Ask for customers, and there's no such table."
+        "text": "Sam asks storefront for products and sees the headlamp at 32 dollars. Ask for cost, <#0.2#> and there's no such field. Ask for customers, and there's no such table."
       },
       {
         "id": "n5",
-        "text": "Dana sends that query with the back-office header. <#0.2#> Trail tent now shows its 131 purchase cost and its supplier, Northwind Canvas. It's the same URL.",
+        "text": "Dana asks for the same products with the back-office header. <#0.2#> The trail tent sells for 249 dollars, cost the shop 131, with supplier Northwind Canvas. Yes, it's the same address.",
         "minimax": {
           "emotion": "happy"
         }
       },
       {
         "id": "n6",
-        "text": "Dana lowers the headlamp to 29.50 in back-office, and storefront shows 29.50 at once. <#0.2#> SQL Server shows one row in products. There's no copy.",
+        "text": "Dana lowers the headlamp to 29 dollars 50, and the storefront reads the new price. <#0.2#> SQL Server has one products table with that row.",
         "minimax": {
           "emotion": "happy"
         }
       },
       {
         "id": "n7",
-        "text": "Dana tries setting the headlamp to 1 through storefront, <#0.2#> and the policy answers access denied. Even for Dana, storefront keeps products read only.",
+        "text": "What if Dana tries setting it to one dollar through the storefront? <#0.2#> She gets access denied. Storefront's read only, so even Dana can't change a price there.",
         "minimax": {
           "emotion": "calm"
         }
       },
       {
         "id": "n8",
-        "text": "Sam asks for back-office without the staff role. <#0.2#> The host refuses, saying the profile requires an additional role. It never names the role."
+        "text": "Sam names back-office without the role, <#0.2#> and he's refused. The answer doesn't tell him which role he'd need, so you can't probe for it."
       },
       {
         "id": "n9",
-        "text": "Dana drops the header and queries cost. <#0.2#> Leaving the header out gives the narrow base, so cost vanishes. Callers pick their profile, so this works because the base is narrow and back-office requires staff.",
+        "text": "Dana drops the header and gets refused too. <#0.2#> Leave it out, and you get nothing, because the base opens nothing.",
         "minimax": {
           "emotion": "calm"
         }
@@ -75,7 +75,7 @@
       {
         "id": "n10",
         "at": "card-outro+0.35",
-        "text": "One database now serves Sam's storefront and Dana's back office."
+        "text": "Sam's storefront sells, and purchase cost stays in Dana's back office."
       }
     ]
   }

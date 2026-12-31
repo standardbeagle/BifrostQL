@@ -1,7 +1,7 @@
 // two-apis-profiles: one continuous take on the stage's frame page.
 //
 //   1. The two tables in SQL Server, the purchase cost beside the price.
-//   2. The narrow base rules and the two profiles in the host's own
+//   2. The closed base and the two profiles in the host's own
 //      appsettings.json.
 //   3. Sam as the storefront: products, then cost, then customers. Dana as the
 //      back office: the same products with cost and supplier.
@@ -47,18 +47,16 @@ export default async function run(d) {
   await n1.said;
 
   // --- 2. The rules -----------------------------------------------------------------------
-  await cut(d, () => showMain(d, `${stage.base}/settings`, () => !!document.querySelector('[data-mark="5"]'), {cover: false}));
+  await cut(d, () => showMain(d, `${stage.base}/settings`, () => !!document.querySelector('[data-mark="2"]'), {cover: false}));
   const n2 = beat(d, 'n2');
   await n2.at(4600);
   await light(0);
-  await n2.at(6200);
-  await light(1);
   await n2.said;
   const n3 = beat(d, 'n3');
   await n3.at(1700);
-  await light(2);
+  await light(1);
   await n3.at(4600);
-  await light(4);
+  await light(2);
   await n3.said;
 
   // --- 3. The same address, two shapes ----------------------------------------------------
@@ -119,12 +117,12 @@ export default async function run(d) {
   must(role.errors?.[0].message === 'Profile requires an additional role.' && !JSON.stringify(role).includes('staff'), `the back office asks for a role (${JSON.stringify(role)})`);
   await n8.said;
 
-  await main.set(ask(DANA, '', COST, {hero: {label: 'no such field'}}));
+  await main.set(ask(DANA, '', LIST, {hero: {label: 'refused'}}));
   const n9 = beat(d, 'n9');
   await n9.at(1500);
   const bare = await main.click();
-  must(noField(bare, 'cost', 'products'), `without the header there is no cost (${JSON.stringify(bare)})`);
+  must(bare.errors?.[0].message === 'Access denied by authorization policy.', `without the header there is nothing (${JSON.stringify(bare)})`);
   await n9.said;
-  await d.hold('payoff: the base is the narrow one', 600);
+  await d.hold('payoff: the base opens nothing', 600);
   d.mark('tagline');
 }

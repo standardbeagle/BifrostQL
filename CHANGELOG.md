@@ -74,6 +74,15 @@ apply each breaking or behaviour-change step on the way.
 
 ### Changed
 
+- **Breaking: a profile overlay may set only the keys BifrostQL names; any other key keeps its base value.** An
+  overlay may set labels, descriptions, display formats and refusal wording, declare chat tables and connectors
+  the base does not, add `polymorphic-*` links to a table without a policy, add a `concurrency-token`, and
+  tighten the tenant, soft-delete, visibility and policy rules. `soft-delete` cannot be added to a table with
+  `history` or `emit-events`. A change to any other key (among them audit, history, approval,
+  encryption, raw SQL, row ceilings, mutation forms, storage and `x-*` keys), a stricter value included, stops
+  the endpoint's load. The message names the profile and the key. Remove the change, or set
+  `allowWidening: true` on a profile callers cannot pick for themselves.
+
 - **A declarative MCP tool document that cannot work now stops the host at startup.** A document that loaded before
   may stop it. The message names the tool and the mistake. Refused: an include `detailGate` other than `"full"`
   (`"Full"` was ignored, so the gated rows were returned by default); a `root.byId` parameter whose type is not `id`;
@@ -96,6 +105,10 @@ apply each breaking or behaviour-change step on the way.
   An update that carries nothing else answers `NO_UPDATE_COLUMNS`; an upsert of an existing row or a `save`/`sync`
   node like that writes nothing.
 
+- **An S3 request for an object's sub-resource answers `501 NotImplemented`.** `?tagging`, `?acl`, `?retention`,
+  `?legal-hold`, `?versionId`, the multipart parameters and any other query parameter that selects an operation the
+  S3 endpoint does not have are refused for every method, and the object stays as it is. Reading `?partNumber=1` still
+  returns the object, which has one part.
 - **A stdio MCP server ends when its client does.** When the client closed stdin, the process kept running. The host
   now stops, with exit code 0. If the session failed, the error is logged and the process ends with a non-zero exit
   code. A host that registers `BifrostMcpAdapter` and also serves HTTP stops too, so do not register it on a server

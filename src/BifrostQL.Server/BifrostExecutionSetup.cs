@@ -40,9 +40,10 @@ namespace BifrostQL.Server
         internal const string ProfileLoadFailedMessage = "The requested profile failed to load.";
 
         /// <summary>
-        /// Wire text when the endpoint's model is refused by its own metadata validation
-        /// (<see cref="ModelConfigValidationException"/>): a server configuration fault, not a
-        /// database one, which only an operator can fix. The validator's text, which names
+        /// Wire text when the endpoint's own configuration keeps it from loading: its metadata
+        /// validation refuses the model (<see cref="ModelConfigValidationException"/>), or a step
+        /// that reads no database fails (<see cref="EndpointConfigurationException"/>). A server
+        /// fault, not a database one, which only an operator can fix. The cause's text, which names
         /// tables, columns and metadata values, goes to the log only.
         /// </summary>
         internal const string ConfigurationInvalidMessage =
@@ -119,13 +120,14 @@ namespace BifrostQL.Server
             }
             catch (Exception ex) when (FindConfigurationFault(ex) is { } configurationFault)
             {
-                // The model's metadata failed validation (a key on the wrong engine, a rule naming
-                // a missing column). Every request is refused until an operator fixes the
-                // configuration, so it is a server fault, logged at Error with the validator's
-                // text; the wire says what kind of fault it is, without that text.
+                // The endpoint's configuration keeps it from loading (a key on the wrong engine, a
+                // rule naming a missing column, a provider nobody registered). Every request is
+                // refused until an operator fixes the configuration, so it is a server fault,
+                // logged at Error with the cause; the wire says what kind of fault it is, without
+                // that text.
                 BifrostErrorSink.Attach(services.GetService<ILoggerFactory>()?.CreateLogger(nameof(BifrostErrorSink)));
                 var refusal = BifrostErrorSink.ServerFault(ConfigurationInvalidMessage,
-                    $"The endpoint's model failed metadata validation: {configurationFault.Message}", Site, ex);
+                    $"The endpoint's configuration is invalid: {configurationFault.Message}", Site, ex);
                 return (null, refusal.Message);
             }
             catch (Exception ex)
@@ -198,13 +200,13 @@ namespace BifrostQL.Server
             return (new BifrostExecutionSetup(model, schema, activeProfile, new Inputs(extensions)), null);
         }
 
-        /// <summary>The validation fault behind <paramref name="ex"/>, however deeply a loader wrapped it.</summary>
-        private static ModelConfigValidationException? FindConfigurationFault(Exception ex)
+        /// <summary>The configuration fault behind <paramref name="ex"/>, however deeply a loader wrapped it.</summary>
+        private static Exception? FindConfigurationFault(Exception ex)
         {
             for (Exception? current = ex; current is not null; current = current.InnerException)
             {
-                if (current is ModelConfigValidationException fault)
-                    return fault;
+                if (current is ModelConfigValidationException or EndpointConfigurationException)
+                    return current;
                 if (current is AggregateException aggregate && aggregate.InnerExceptions.Count == 1)
                     return FindConfigurationFault(aggregate.InnerExceptions[0]);
             }

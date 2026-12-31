@@ -129,6 +129,26 @@ apply each breaking or behaviour-change step on the way.
 - **A system-versioned SQL Server table takes inserts.** Its period columns were required in the insert input, though
   the database lets nobody write them. They are now read-only.
 
+- **A configuration fault no longer answers "Database connection failed."** A name in `operations` that nobody
+  registered, two operations under one name, an operation named like a generated field, a provider with no registered
+  factory or an unknown name, a metadata rule that does not parse and a profile that widens a base rule all sent the
+  operator to a database that was fine. They answer "The server's BifrostQL configuration is invalid; an operator must
+  correct it. The server log names the problem.", as a rule the validator refuses already did.
+
+- **`extensions.codes` names no .NET exception type.** An operation that threw a `FormatException` answered
+  `["OPERATION_FAILED","BIFROST_EXECUTION_ERROR","FORMAT"]`, and one that failed in a query answered `FORMAT` as its
+  `code`. The list now holds the error's own code, and `BIFROST_EXECUTION_ERROR` when BifrostQL raised it. A failure
+  with no code of its own has `BIFROST_EXECUTION_ERROR` as its `code`. The exception stays in the server log. A host's
+  own `IErrorInfoProvider`, registered before `AddBifrostQL`, still decides.
+
+- **With auth off, the log says why a request failed.** Every anonymous error was logged as "GraphQL Error on a link
+  request (message withheld…)", because the message may quote a link value. A host where no object, on any endpoint or
+  profile, is marked `link-read` has no such value, and now logs the message. A host that has one still withholds it.
+
+- **A GraphQL filter on a SQL Server `rowversion` works.** The base64 text a client reads was compared as text, which
+  SQL Server refuses ("Implicit conversion from data type nvarchar to timestamp is not allowed"). A dialect of your own
+  can override the new `ISqlDialect.IsRowVersion`.
+
 - **Approving a queued change that no longer changes a row is refused.** When the row was deleted after the request,
   or moved out of the requester's reach, `approve` answered `true` and `pending_changes` said `approved`, though
   nothing had been written. Now `approve` answers `CONFLICT`, nothing is recorded, and the change stays `pending`:

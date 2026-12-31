@@ -45,9 +45,11 @@ function settle(items: Placed[], first?: Placed): Placed[] {
   const placed: Placed[] = first ? [first] : [];
   for (const item of [...items].sort(readingOrder)) placed.push({ ...item, layout: below(item.layout, placed.map((other) => other.layout)) });
   placed.sort(readingOrder);
+  // Up to the nearest tile above in its columns. By edges, not row by row: a saved y can be anything.
   for (const item of placed) {
-    const others = placed.filter((other) => other !== item).map((other) => other.layout);
-    while (item.layout.y > 0 && !others.some((other) => overlaps({ ...item.layout, y: item.layout.y - 1 }, other))) item.layout = { ...item.layout, y: item.layout.y - 1 };
+    const { x, y, w } = item.layout;
+    const floor = placed.reduce((top, { layout }) => layout.x < x + w && x < layout.x + layout.w && layout.y + layout.h <= y ? Math.max(top, layout.y + layout.h) : top, 0);
+    item.layout = { ...item.layout, y: floor };
   }
   return placed;
 }
@@ -75,10 +77,12 @@ export function arrangeTiles(tiles: readonly DashboardTile[], cols: number, chan
 export function freePlace(tiles: readonly DashboardTile[], size: { w: number; h: number }, cols: number): DashboardLayout {
   const taken = tiles.map((tile) => tile.layout);
   const w = Math.min(size.w, cols);
-  for (let y = 0; ; y++) {
+  // A free place starts at the top or under a tile.
+  for (const y of [0, ...taken.map((other) => other.y + other.h)].sort((a, b) => a - b)) {
     for (let x = 0; x + w <= cols; x++) {
       const layout = { x, y, w, h: size.h };
       if (!taken.some((other) => overlaps(layout, other))) return layout;
     }
   }
+  return { x: 0, y: 0, w, h: size.h };
 }

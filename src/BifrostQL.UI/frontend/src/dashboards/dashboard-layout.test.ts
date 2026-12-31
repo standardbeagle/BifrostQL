@@ -24,6 +24,10 @@ describe("arrangeTiles", () => {
     expect(arrangeTiles(column, 12).every((item, index) => item === column[index])).toBe(true);
   });
 
+  it("arranges a saved layout with a huge row at once", () => {
+    expect(at(arrangeTiles([tile("a", 0, 1e12, 3, 1e12), tile("b", 0, 1e15, 3, 2)], 12))).toEqual({ a: [0, 0, 3, 1e12], b: [0, 1e12, 3, 2] });
+  });
+
   it("keeps a tile inside the columns", () => {
     expect(at(arrangeTiles([tile("a", 10, 0, 4, 2), tile("b", -1, 0, 20, 2)], 12))).toEqual({ b: [0, 0, 12, 2], a: [8, 2, 4, 2] });
   });

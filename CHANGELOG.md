@@ -98,6 +98,9 @@ apply each breaking or behaviour-change step on the way.
 - **An `INNER JOIN` over pgwire drops the rows that have no match.** A row whose joined row is missing, or hidden from
   the caller by the joined table's row filter, came back with NULLs. It is now left out, and `LIMIT`, `OFFSET` and
   `max-query-rows` count the joined rows.
+- **`current_schema()` over pgwire names a schema that is there.** It answered `public` whatever the database. It now
+  names the schema the caller's tables are in (`dbo` on SQL Server), the same one `information_schema` and `\dt` list.
+  With tables in several schemas it is `public`, else `dbo`, else the first by name; with no visible table it is NULL.
 
 - **The document is checked against what the MCP front door serves.** Declarative tools now work on a host with
   several GraphQL endpoints (the host failed to start), the pinned `McpAuthOptions.Profile`'s model is checked too,

@@ -79,6 +79,18 @@ apply each breaking or behaviour-change step on the way.
   Format and notes the reason under the field.
 - **A JSON column gets the text you typed.** A JSON string such as `"123"` was saved as the number 123, other strings
   were refused, and integers past 2^53 were rounded.
+- **A form field set to Dropdown on a column with no choices shows its value.** On a column that is neither a foreign
+  key nor an enum, it is now the plain input the column takes.
+- **Long plain text opens in the content panel.** A `nvarchar(max)` value the column cut off had no expand button.
+- **The record form shows a binary value's real size.** It could count one or two bytes too many.
+- **The content panel shows that it is loading** while a large value is fetched.
+- **Editing a report and saving it no longer drops parts of it.** The filter, sum totals, footer, page size, column
+  labels and lower group levels stay. When a change of table or grouping takes one of them out, the editor says which
+  before you save.
+- **A report over a saved query now runs that query's filter.** It showed the whole table. A saved query that joins
+  tables, reads another table or is gone gives a message and no rows.
+- **A stored report that is not valid says what is wrong** when you click it, instead of showing nothing.
+- **Opening and saving a chart or a form keeps fields the editor does not use.**
 
 - **`undo` and `rejectDeferredChangeSet` restore a row with columns the database fills itself.** Undoing a delete on
   a table keyed by a SQL Server `IDENTITY` or a PostgreSQL `GENERATED ALWAYS AS IDENTITY` column answered

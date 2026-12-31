@@ -265,3 +265,20 @@ describe('markedRowId', () => {
         expect(markedRowId(undefined, enrollment, -1, 'CHM200::2025')).toBe('CHM200::2025');
     });
 });
+
+// A large value takes seconds to fetch, and nothing showed until it arrived.
+describe('TableView content panel while a large value loads', () => {
+    it('opens the panel with a loading state', async () => {
+        capturedExpand = undefined;
+        mockRows = [{ id: 1, name: 'Alpha' }];
+        fetcherQuery.mockImplementation(() => new Promise(() => {}));
+        const big: Table = { ...table, columns: [...table.columns.slice(0, 2), makeColumn({ name: 'blob', label: 'Blob', dbType: 'varbinary(max)' })] };
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        render(<QueryClientProvider client={client}><FetcherProvider value={{ query: fetcherQuery } as unknown as GraphQLFetcher}><PathProvider path="/"><TableView table={big} /></PathProvider></FetcherProvider></QueryClientProvider>);
+        await openPanelAtIndex(0, 'blob');
+        expect(await screen.findByText('Loading content…')).toBeInTheDocument();
+        // Nothing to copy or edit yet, and no size or "empty" claim.
+        expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull();
+        expect(screen.queryByText(/0 bytes/)).toBeNull();
+    });
+});

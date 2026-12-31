@@ -31,6 +31,7 @@ import {
     ChevronUp,
     ChevronDown,
     WrapText,
+    Loader2,
 } from 'lucide-react';
 
 const kindIcons: Record<ContentKind, typeof Braces> = {
@@ -77,6 +78,8 @@ export interface ContentPanelTarget {
     isNull?: boolean;
     /** The column takes JSON only (native json/jsonb, or the JSON scalar). */
     jsonOnly?: boolean;
+    /** The value is still being fetched: `value` holds nothing yet. */
+    loading?: boolean;
     /** Which row this is, as a person reads it ("invoice.pdf", "Order ID 7"). */
     rowLabel?: string;
     /** The row's stored file name, when its table keeps one; names the download. */
@@ -267,7 +270,8 @@ export function ContentPanel({
     // Save button would silently discard the edit.
     // Never on binary, NULL or empty included: the editor is a textarea, and
     // its text saved into varbinary/bytea as UTF-16 bytes (H-36).
-    const canEdit = !!onSave && !target?.isReadOnly && kind !== 'binary';
+    const loading = !!target?.loading;
+    const canEdit = !!onSave && !loading && !target?.isReadOnly && kind !== 'binary';
     const isNull = !!target?.isNull;
 
     const headerContent = (
@@ -277,9 +281,11 @@ export function ContentPanel({
             <span className="text-xs text-muted-foreground shrink-0">
                 {sniffed ? (sniffed.kind === 'image' ? sniffed.mime.replace('image/', '').toUpperCase() + ' image' : sniffed.kind === 'pdf' ? 'PDF document' : kindLabels[kind]) : kindLabels[kind]}
             </span>
-            <span className="text-xs text-muted-foreground shrink-0">
-                {isNull ? 'NULL' : kind === 'binary' ? formatBinaryPreview(value) : `${value.length} chars`}
-            </span>
+            {!loading && (
+                <span className="text-xs text-muted-foreground shrink-0">
+                    {isNull ? 'NULL' : kind === 'binary' ? formatBinaryPreview(value) : `${value.length} chars`}
+                </span>
+            )}
             {target?.rowLabel && (
                 // Which row: after Next row the header named only the column (H-41).
                 <span data-testid="content-panel-row" className="truncate text-xs text-muted-foreground min-w-0">
@@ -291,16 +297,18 @@ export function ContentPanel({
 
     const toolbarContent = (
         <div className="flex items-center gap-1 px-4 pb-2">
-            <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-7 text-xs px-2"
-                onClick={handleCopy}
-            >
-                {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-                {copied ? 'Copied' : 'Copy'}
-            </Button>
+            {!loading && (
+                <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 text-xs px-2"
+                    onClick={handleCopy}
+                >
+                    {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+                    {copied ? 'Copied' : 'Copy'}
+                </Button>
+            )}
             {sniffed && (
                 <Button
                     type="button"
@@ -377,7 +385,12 @@ export function ContentPanel({
 
     const bodyContent = (
         <div className="flex-1 min-h-0 overflow-auto px-4 pb-4">
-            {editing ? (
+            {loading ? (
+                <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <Loader2 className="size-4 animate-spin" />
+                    Loading content…
+                </p>
+            ) : editing ? (
                 <div className="flex flex-col gap-2 h-full">
                     <textarea
                         ref={textareaRef}

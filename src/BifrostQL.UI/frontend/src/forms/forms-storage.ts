@@ -85,12 +85,15 @@ export function parseFormDefinition(value: unknown): FormDefinition | null {
     .map(parseFormField)
     .filter((field): field is FormField => field !== null);
 
+  // Unknown fields ride along, so a save writes them back.
   const definition: FormDefinition = {
+    ...def,
     table: def.table,
     title: def.title,
     columns: parseLayoutColumns(def.columns),
     fields,
   };
+  delete definition.subforms;
   if (Array.isArray(def.subforms)) {
     definition.subforms = def.subforms
       .map(parseSubform)
@@ -114,6 +117,7 @@ function parseSubform(value: unknown): FormSubform | null {
   if (!parentColumns || !childColumns || parentColumns.length !== childColumns.length) return null;
 
   return {
+    ...s,
     relationship: s.relationship,
     childTable: s.childTable,
     parentColumns,
@@ -135,6 +139,7 @@ function parseFormField(value: unknown): FormField | null {
   if (typeof field.column !== "string") return null;
 
   return {
+    ...field,
     column: field.column,
     label: typeof field.label === "string" ? field.label : field.column,
     control: parseControl(field.control),

@@ -111,3 +111,34 @@ describe('saving an edited report', () => {
     expect((await save(store, editor)).pageHeader).toEqual({ title: 'Renamed' });
   });
 });
+
+const savedQuery = (state: Record<string, unknown>): SavedObject => ({ id: 'q1', type: 'query', name: 'Shipped', version: 1, definition: { kind: 'bifrost.visual-query', version: 1, state: { tables: [{ table: 'dbo.orders', alias: null }], columns: [], joins: [], filter: null, rowLimit: null, ...state } } as never });
+const shipped = { op: 'leaf', children: null, criterion: { table: 'dbo.orders', column: 'status', operator: '_eq', value: 'shipped' } };
+const queryReport = report({ source: { kind: 'saved-query', id: 'q1', table: 'orders' }, columns: [{ column: 'id' }] });
+
+async function open(objects: SavedObject[]) {
+  const fetcher = liveFetcher();
+  render(<ReportsPane fetcher={fetcher as never} store={memoryStore(objects) as never} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Open orders' }));
+  const pages = () => fetcher.query.mock.calls.filter(([query]) => query.includes('ReportPage'));
+  return { fetcher, pages };
+}
+
+describe('a report over a saved query', () => {
+  it('runs with the saved query\'s filter', async () => {
+    const { pages } = await open([queryReport, savedQuery({ filter: shipped })]);
+    await waitFor(() => expect(pages()).toHaveLength(1));
+    expect(pages()[0][0]).toContain('filter: $filter');
+    expect(pages()[0][1]).toMatchObject({ filter: { status: { _eq: 'shipped' } } });
+  });
+
+  it.each([
+    ['joins tables', [savedQuery({ tables: [{ table: 'dbo.orders', alias: null }, { table: 'dbo.customers', alias: null }], joins: [{ leftTable: 'dbo.orders', leftColumns: ['id'], rightTable: 'dbo.customers', rightColumns: ['id'], type: 'inner' }] })], 'one table with no joins'],
+    ['reads another table', [savedQuery({ tables: [{ table: 'dbo.customers', alias: null }] })], 'reads customers'],
+    ['is gone', [], 'no longer exists'],
+  ])('shows no rows and says why when the saved query %s', async (_case, queries, message) => {
+    const { pages } = await open([queryReport, ...queries]);
+    expect((await screen.findByRole('alert')).textContent).toContain(message);
+    expect(pages()).toEqual([]);
+  });
+});

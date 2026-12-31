@@ -1,5 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using BifrostQL.Core.Resolvers;
+using BifrostQL.Core.Utils;
 
 namespace BifrostQL.Core.SavedObjects;
 
@@ -73,13 +75,28 @@ public static class SavedObjectJson
         }
         catch (JsonException ex)
         {
-            throw new SavedObjectValidationException($"Malformed saved-object JSON: {ex.Message}");
+            // The serializer names .NET types: its message is for the log, not the caller.
+            throw new SavedObjectValidationException(BifrostErrorSink.Sanitized(
+                DescribeBody(json), ex.Message, $"{nameof(SavedObjectJson)}.{nameof(Deserialize)}").Message);
         }
 
         if (parsed == null)
             throw new SavedObjectValidationException("Saved-object body deserialized to null.");
 
         return Validate(parsed, maxDefinitionBytes);
+    }
+
+    private static string DescribeBody(string json)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            return JsonShapeRefusal.Describe(document.RootElement, typeof(SavedObject), "Saved object ");
+        }
+        catch (JsonException)
+        {
+            return "The request body is not valid JSON.";
+        }
     }
 
     /// <summary>

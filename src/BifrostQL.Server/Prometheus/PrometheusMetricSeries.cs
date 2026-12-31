@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace BifrostQL.Server.Prometheus
@@ -30,5 +31,9 @@ namespace BifrostQL.Server.Prometheus
     public sealed record PrometheusMetricSeries(
         string MetricName,
         string? Help,
-        IReadOnlyList<PrometheusMetricSample> Samples);
+        IReadOnlyList<PrometheusMetricSample> Samples)
+    {
+        /// <summary>When the collection that produced these samples finished; cached with them.</summary>
+        internal DateTimeOffset CollectedAt { get; init; }
+    }
 }

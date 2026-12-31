@@ -90,6 +90,8 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **`bifrostql_prometheus_last_success_timestamp_seconds` is the time the served series was collected.** It was the
+  time of the scrape, so a cached series looked newer than its data. A stale series now reports it too.
 - **OData `$metadata` declares `Precision` and `Scale` on decimal properties.** With no `Scale`, CSDL reads
   `Edm.Decimal` as scale 0 although values carry decimals. The column's declared values are written, and
   `Scale="variable"` where the column declares none.

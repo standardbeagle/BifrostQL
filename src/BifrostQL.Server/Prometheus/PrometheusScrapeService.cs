@@ -129,12 +129,13 @@ namespace BifrostQL.Server.Prometheus
                 {
                     var series = await _cache.GetOrCollectAsync(
                         key,
-                        ct => _collector.CollectAsync(config, table, _options.Endpoint, collectContext, ct, effectiveCap),
+                        async ct => (await _collector.CollectAsync(config, table, _options.Endpoint, collectContext, ct, effectiveCap))
+                            with { CollectedAt = _clock() },
                         cancellationToken);
 
                     businessFamilies.AddRange(ToFamilies(series));
                     success.Add(new PrometheusExpositionSample(metricLabel, 1));
-                    lastSuccess.Add(new PrometheusExpositionSample(metricLabel, UnixSeconds(_clock())));
+                    lastSuccess.Add(new PrometheusExpositionSample(metricLabel, UnixSeconds(series.CollectedAt)));
                 }
                 catch (PrometheusCardinalityExceededException ex)
                 {
@@ -166,6 +167,7 @@ namespace BifrostQL.Server.Prometheus
                     {
                         businessFamilies.AddRange(ToFamilies(staleSeries));
                         stale.Add(new PrometheusExpositionSample(metricLabel, 1));
+                        lastSuccess.Add(new PrometheusExpositionSample(metricLabel, UnixSeconds(staleSeries.CollectedAt)));
                     }
                 }
             }

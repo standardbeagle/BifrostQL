@@ -74,35 +74,36 @@ public static class ComputedColumnConfigCollector
     /// surfaces here (schema build / dispatch collection), not at query time.
     ///
     /// The model-LESS overload skips the check: it has no privilege signal to read and is a
-    /// lower-level parsing primitive (used by <see cref="Model.ModelConfigValidator"/> and the
-    /// metadata-grammar path). The runtime paths that turn metadata into a live schema
+    /// lower-level parsing primitive. The runtime paths that turn metadata into a live schema
     /// (<see cref="Schema.TableSchemaGenerator"/>, <see cref="Resolvers.BifrostDispatcher"/>)
-    /// all pass the model, so the gate holds where it matters.
+    /// all pass the model, so the gate holds where it matters. ModelConfigValidator reports the
+    /// same refusal (<see cref="RawSqlProblem"/>) first, as the configuration fault it is.
     /// </summary>
     private static void GuardRawSql(IDbTable table, IDbModel? model, List<ComputedColumnDefinition> result)
     {
-        if (model is null)
-            return;
+        if (model is not null && RawSqlProblem(table, model, result) is { } problem)
+            throw new BifrostExecutionError(problem);
+    }
 
+    /// <summary>Why <paramref name="definitions"/> need raw SQL that <paramref name="model"/> does not enable, or null.</summary>
+    internal static string? RawSqlProblem(IDbTable table, IDbModel model, IReadOnlyList<ComputedColumnDefinition> definitions)
+    {
         // Check for a raw-SQL column BEFORE reading model metadata: the vast majority of tables
         // carry none, and the model's metadata is only relevant when one is present.
         // CS0618: the deprecated raw-SQL kind stays admin-gated and functional; this gate is the
         // very code that admin-gates it, so its reference to the [Obsolete] member is intentional.
 #pragma warning disable CS0618
-        var rawColumn = result.FirstOrDefault(d => d.Kind == ComputedColumnKind.Sql);
+        var rawColumn = definitions.FirstOrDefault(d => d.Kind == ComputedColumnKind.Sql);
 #pragma warning restore CS0618
-        if (rawColumn is null)
-            return;
+        if (rawColumn is null || Schema.SchemaGenerator.IsRawSqlEnabled(model))
+            return null;
 
-        if (Schema.SchemaGenerator.IsRawSqlEnabled(model))
-            return;
-
-        throw new BifrostExecutionError(
+        return
             $"Table '{table.GraphQlName}' declares a raw-SQL computed column '{rawColumn.Name}' via the " +
             $"deprecated '{MetadataKeys.Computed.Sql}' metadata, but raw SQL is not enabled on this model. " +
             $"Raw-SQL computed columns are an injection surface and are admin-gated: enable " +
             $"'{MetadataKeys.RawSql.Enabled}' at the model level, or migrate the column to the structured " +
-            $"'{MetadataKeys.Computed.Expression}' kind, which has no verbatim-SQL path.");
+            $"'{MetadataKeys.Computed.Expression}' kind, which has no verbatim-SQL path.";
     }
 
     /// <summary>

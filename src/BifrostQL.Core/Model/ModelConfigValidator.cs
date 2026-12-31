@@ -140,7 +140,7 @@ namespace BifrostQL.Core.Model
             foreach (var table in model.Tables)
             {
                 ValidateAdminRoleIsModelWide(table, rootAdminRole, errors);
-                ValidateComputedColumns(table, errors);
+                ValidateComputedColumns(model, table, errors);
                 ValidateColumnReference(table, MetadataKeys.Security.TenantFilter, errors);
                 ValidateLinkRead(table, errors);
                 ValidateColumnReference(table, MetadataKeys.SoftDelete.Column, errors);
@@ -432,7 +432,7 @@ namespace BifrostQL.Core.Model
         /// adds (<c>_availableTransitions</c>, <c>_can</c>) are judged with the state machine and
         /// the policy they come from.
         /// </summary>
-        private static void ValidateComputedColumns(IDbTable table, List<string> errors)
+        private static void ValidateComputedColumns(IDbModel model, IDbTable table, List<string> errors)
         {
             foreach (var key in ComputedColumnConfigCollector.DeclaredKeys)
             {
@@ -447,6 +447,9 @@ namespace BifrostQL.Core.Model
                     continue;
                 }
 
+                if (key == MetadataKeys.Computed.Sql)
+                    ValidateRawSqlColumns(model, table, definitions, errors);
+
                 foreach (var definition in definitions)
                 {
                     if (definition.Kind == ComputedColumnKind.Provider
@@ -460,6 +463,32 @@ namespace BifrostQL.Core.Model
                                 $"computed column '{definition.Name}' references a column that does not exist"));
                     }
                 }
+            }
+        }
+
+        /// <summary>
+        /// <c>computed-sql</c> needs the model's <c>raw-sql: enabled</c> and refuses comments and
+        /// statement separators. Both are the runtime's own refusals, which the schema build and
+        /// the first read would otherwise raise.
+        /// </summary>
+        private static void ValidateRawSqlColumns(
+            IDbModel model, IDbTable table, IReadOnlyList<ComputedColumnDefinition> definitions, List<string> errors)
+        {
+            var key = MetadataKeys.Computed.Sql;
+            foreach (var definition in definitions)
+            {
+                if (definition.ControlTokenProblem() is { } problem)
+                    errors.Add(Problem(table, key, definition.ExpressionOrProvider, problem));
+            }
+
+            try
+            {
+                if (ComputedColumnConfigCollector.RawSqlProblem(table, model, definitions) is { } problem)
+                    errors.Add(Problem(table, key, table.GetMetadataValue(key), problem));
+            }
+            catch (InvalidOperationException)
+            {
+                // The raw-sql value itself does not parse; it is reported on :root.
             }
         }
 

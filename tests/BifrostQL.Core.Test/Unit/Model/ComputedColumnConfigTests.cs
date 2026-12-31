@@ -40,7 +40,30 @@ public sealed class ComputedColumnConfigTests
             "  dbo.Orders [file-folder]: 'gone' - computed column 'docs' references a column that does not exist");
     }
 
+    [Fact]
+    public void Validate_ComputedSqlWithoutRawSql_FailsLoad()
+    {
+        Problems((MetadataKeys.Computed.Sql, "twice:Float:{Total} + {Total}")).Should().ContainSingle()
+            .Which.Should().StartWith("  dbo.Orders [computed-sql]: 'twice:Float:{Total} + {Total}' - " +
+                "Table 'Orders' declares a raw-SQL computed column 'twice'")
+            .And.Contain("enable 'raw-sql' at the model level");
+    }
+
+    [Fact]
+    public void Validate_ComputedSqlWithRawSql_Loads()
+        => ProblemsWithRawSql((MetadataKeys.Computed.Sql, "twice:Float:{Total} + {Total}")).Should().BeEmpty();
+
+    /// <summary>The control-token refusal used to wait for the first query that selects the field.</summary>
+    [Fact]
+    public void Validate_ComputedSqlWithControlTokens_FailsLoad()
+    {
+        ProblemsWithRawSql((MetadataKeys.Computed.Sql, "bad:Float:{Total} -- comment")).Should().Equal(
+            "  dbo.Orders [computed-sql]: '{Total} -- comment' - Computed SQL column 'bad' contains unsupported SQL control tokens.");
+    }
+
     private static string[] Problems(params (string Key, string Value)[] metadata) => Problems(rawSql: false, metadata);
+
+    private static string[] ProblemsWithRawSql(params (string Key, string Value)[] metadata) => Problems(rawSql: true, metadata);
 
     private static string[] Problems(bool rawSql, (string Key, string Value)[] metadata)
     {

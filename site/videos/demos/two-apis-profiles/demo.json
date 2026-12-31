@@ -1,0 +1,82 @@
+{
+  "name": "two-apis-profiles",
+  "posterAt": 45.0,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5556/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5556/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "One database, two APIs",
+      "sub": "BifrostQL reads your SQL database and serves it as a GraphQL API, shaped by named profiles from one config."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "We're looking at a shop's SQL Server database. Sam runs a partner storefront, and Dana works in the back office. <#0.2#> Usually you'd build two APIs and hope cost doesn't leak."
+      },
+      {
+        "id": "n2",
+        "text": "BifrostQL reads the shop's SQL database and serves it as a GraphQL API from one host. Its narrow base hides suppliers and purchase cost, and keeps products read only."
+      },
+      {
+        "id": "n3",
+        "text": "Two named profiles sit on top. Storefront hides customers and orders too. Back-office explicitly widens the base for cost, suppliers, and price updates, and asks for the staff role."
+      },
+      {
+        "id": "n4",
+        "text": "Sam queries storefront for products and gets names and prices, like Headlamp at 32. Ask for cost, <#0.2#> and there's no such field. Ask for customers, and there's no such table."
+      },
+      {
+        "id": "n5",
+        "text": "Dana sends that query with the back-office header. <#0.2#> Trail tent now shows its 131 purchase cost and its supplier, Northwind Canvas. It's the same URL.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n6",
+        "text": "Dana lowers the headlamp to 29.50 in back-office, and storefront shows 29.50 at once. <#0.2#> SQL Server shows one row in products. There's no copy.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n7",
+        "text": "Dana tries setting the headlamp to 1 through storefront, <#0.2#> and the policy answers access denied. Even for Dana, storefront keeps products read only.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n8",
+        "text": "Sam asks for back-office without the staff role. <#0.2#> The host refuses, saying the profile requires an additional role. It never names the role."
+      },
+      {
+        "id": "n9",
+        "text": "Dana drops the header and queries cost. <#0.2#> Leaving the header out gives the narrow base, so cost vanishes. Callers pick their profile, so this works because the base is narrow and back-office requires staff.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n10",
+        "at": "card-outro+0.35",
+        "text": "One database now serves Sam's storefront and Dana's back office."
+      }
+    ]
+  }
+}

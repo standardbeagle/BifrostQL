@@ -1106,6 +1106,34 @@ namespace BifrostQL.Core.Model
         }
 
         /// <summary>
+        /// Reports every <c>deny-mode</c> on the table and its columns that the policy collector's own
+        /// parser refuses, under that key; false when there is none.
+        /// </summary>
+        private static bool ReportDenyModes(IDbTable table, List<string> errors)
+        {
+            var reported = false;
+            Check(table.GetMetadataValue(MetadataKeys.Policy.DenyMode), column: null);
+            foreach (var column in table.Columns)
+                Check(column.GetMetadataValue(MetadataKeys.Policy.DenyMode), column.ColumnName);
+            return reported;
+
+            void Check(string? raw, string? column)
+            {
+                if (string.IsNullOrWhiteSpace(raw))
+                    return;
+                try
+                {
+                    Auth.PolicyConfigCollector.NormalizeDenyMode(raw);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    reported = true;
+                    errors.Add(Problem(table, MetadataKeys.Policy.DenyMode, column is null ? raw : $"{column}: {raw}", ex.Message));
+                }
+            }
+        }
+
+        /// <summary>
         /// Fail-fast validation for the authorization policy (<c>policy-*</c>). Every
         /// column named in <c>policy-read-deny</c> / <c>policy-write-deny</c> /
         /// <c>policy-row-scope</c> must exist on the table. The evaluator matches deny
@@ -1123,8 +1151,9 @@ namespace BifrostQL.Core.Model
             }
             catch (Exception ex)
             {
-                errors.Add(Problem(table, MetadataKeys.Policy.Actions,
-                    table.GetMetadataValue(MetadataKeys.Policy.Actions), ex.Message));
+                if (!ReportDenyModes(table, errors))
+                    errors.Add(Problem(table, MetadataKeys.Policy.Actions,
+                        table.GetMetadataValue(MetadataKeys.Policy.Actions), ex.Message));
                 return;
             }
 

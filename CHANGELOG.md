@@ -74,6 +74,14 @@ apply each breaking or behaviour-change step on the way.
 
 ### Changed
 
+- **pgwire: `PgWireOptions.ScramIterations` and `ScramSaltLength` declare the SCRAM settings of the credential store.**
+  The defaults, 4096 iterations and a 16-byte salt, are those of `PgScramVerifier.Derive`. A login whose verifier has
+  other settings is refused with `invalid_password`, and the log names it. If your store derives with its own values, set
+  the two options to them before you update.
+- **LDAP: the bind limits count failed binds.** A successful bind no longer counts. `MaxBindAttemptsPerAccount` (10) now
+  counts per address and bind DN. The new `MaxBindAttemptsPerAccountAcrossSources` (100) counts per bind DN over all
+  addresses; an address that signed in to that DN in the last 24 hours is not refused by it. `MaxBindAttemptsPerSource`
+  (100) still counts per address over all accounts.
 - **A declarative MCP tool document that cannot work now stops the host at startup.** A document that loaded before
   may stop it. The message names the tool and the mistake. Refused: an include `detailGate` other than `"full"`
   (`"Full"` was ignored, so the gated rows were returned by default); a `root.byId` parameter whose type is not `id`;

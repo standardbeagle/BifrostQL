@@ -90,12 +90,24 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A stdio MCP server ends when its client does.** When the client closed stdin, the process kept running. The host
+  now stops, with exit code 0. If the session failed, the error is logged and the process ends with a non-zero exit
+  code. A host that registers `BifrostMcpAdapter` and also serves HTTP stops too, so do not register it on a server
+  that is started without a client on stdin.
+
+- **MCP over HTTP is stateless on purpose, and says so.** The MCP SDK made that its default in 2.x, so the transport
+  has had no session and sent no `Mcp-Session-Id` header since that update; the code still described one. Each request
+  is served as the bearer token it carries: a second token from the same client acts as itself, a missing, expired or
+  revoked one is refused. `AddBifrostMcpHttp` now sets the mode itself. A host that chooses sessions
+  (`HttpServerTransportOptions`, after `AddBifrostMcpHttp`) gets the same identity rule; a session no longer refuses a
+  second valid token. The refusal text is now `Authentication failed: this request did not present a valid identity.`
+
 - **The document is checked against what the MCP front door serves.** Declarative tools now work on a host with
   several GraphQL endpoints (the host failed to start), the pinned `McpAuthOptions.Profile`'s model is checked too,
   and a schema reload of an endpoint the tools are not served from is not refused because of them.
 
 - **Declarative tool warnings reach the application's log.** A parameter without a description is logged once through
-  `ILogger`, and MCP on HTTP logs the tool-count warning once at host start rather than for every session.
+  `ILogger`, and MCP on HTTP logs the tool-count warning once at host start rather than for every request.
 
 - **A chat write proposal shows what will be written.** The confirmation card of a `chat-connector: plan` table could list
   a tenant or audit value the server then replaced, or a row the caller cannot see, and an approved change of such a row was
@@ -251,6 +263,13 @@ apply each breaking or behaviour-change step on the way.
 
 - **`LEN` in a computed expression counts characters on MySQL.** It counted bytes, so `LEN` of `José` answered 5 where
   the other engines answer 4. `BYTE_LEN` still counts the bytes of a binary value.
+
+- **A misspelled `self-approve` is refused on a table with `hold-events: until-approved`.** Without
+  `approval: enabled` on the same table, a value such as `flase` loaded and counted as `true`, so a requester could
+  approve or reject their own held change. The model no longer loads, and the error names the table, the value and the
+  accepted ones. `approver-role` and `self-approve` on a table that has neither `approval: enabled` nor an
+  `until-approved` hold did nothing; they are now refused too, as `history-table` without `history` is. Remove them, or
+  add the key they belong to.
 
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 

@@ -334,6 +334,37 @@ describe('ErdPane initialFilter (Open in ERD)', () => {
     expect(select.value).toBe('');
     expect(onConsumed).toHaveBeenCalledTimes(1);
   });
+
+  // A junction table has no box. The pane stays mounted, so the request for one
+  // must not leave an earlier table's neighbourhood standing as its answer.
+  it('shows the whole diagram for a table without a box, not the previous neighbourhood', async () => {
+    const table = (name: string) => ({ ...liveSchemaFixture[1], graphQlName: name, dbName: `dbo.${name}` });
+    const fetcher = { query: vi.fn().mockResolvedValue({ _dbSchema: [...liveSchemaFixture, table('auditLog')] }) };
+    const onOpen = vi.fn();
+    const view = render(<ErdPane fetcher={fetcher as never} onOpenTable={onOpen} />);
+    await screen.findByTitle('Open auditLog in editor');
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'orders' } });
+    expect(screen.queryByTitle('Open auditLog in editor')).toBeNull();
+
+    view.rerender(<ErdPane fetcher={fetcher as never} onOpenTable={onOpen} initialFilter="product_tags" onInitialFilterConsumed={vi.fn()} />);
+
+    expect(await screen.findByTitle('Open auditLog in editor')).toBeTruthy();
+    expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('');
+  });
+
+  it('leaves a schema cluster that does not hold the requested table', async () => {
+    // The cluster select appears past 100 tables.
+    const tables = Array.from({ length: 102 }, (_, i) => ({ ...liveSchemaFixture[1], graphQlName: `t${i}`, dbName: `t${i}`, schema: i < 100 ? 'sales' : 'audit' }));
+    const fetcher = { query: vi.fn().mockResolvedValue({ _dbSchema: tables }) };
+    const onOpen = vi.fn();
+    const view = render(<ErdPane fetcher={fetcher as never} onOpenTable={onOpen} />);
+    fireEvent.change(await screen.findByLabelText(/Schema cluster/, {}, { timeout: 5000 }), { target: { value: 'audit' } });
+    expect(screen.queryByTitle('Open t3 in editor')).toBeNull();
+
+    view.rerender(<ErdPane fetcher={fetcher as never} onOpenTable={onOpen} initialFilter="t3" onInitialFilterConsumed={vi.fn()} />);
+
+    expect(await screen.findByTitle('Open t3 in editor')).toBeTruthy();
+  });
 });
 
 // A-15: replacing the N-hop 1 with -1 hid every neighbour (Number("-1") went

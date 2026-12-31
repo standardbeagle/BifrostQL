@@ -133,6 +133,8 @@ apply each breaking or behaviour-change step on the way.
   then refused every read of the table. The rule takes one term, `column = {context-key}`.
 - **A caller without the context value a `policy-row-scope` needs gets `ACCESS_DENIED`**, as for a tenant filter or a
   write scope. The code was `BIFROST_EXECUTION_ERROR`; the message is the same.
+- **A wrong `deny-mode` is reported under its own key.** The load refusal named `[policy-actions]`; it now reads
+  `dbo.products [deny-mode]: 'hide' - Unknown deny-mode 'hide'. Valid modes: null, refuse.`
 
 - **A configuration fault no longer answers "Database connection failed."** A name in `operations` that nobody
   registered, two operations under one name, an operation named like a generated field, a provider with no registered

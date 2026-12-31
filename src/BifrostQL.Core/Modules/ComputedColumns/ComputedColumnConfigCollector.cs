@@ -200,18 +200,12 @@ public static class ComputedColumnConfigCollector
 
     private static IEnumerable<ComputedColumnDefinition> ParseSql(string? raw)
     {
-        foreach (var entry in SplitEntries(raw))
+        foreach (var entry in SplitSqlEntries(raw))
         {
-            var parts = entry.Split(':', 3, StringSplitOptions.TrimEntries);
-            if (parts.Length != 3)
-                continue;
-
+            var parts = ExpressionEntryParts(entry);
             var name = parts[0];
             var type = parts[1];
             var expression = parts[2];
-            if (!ComputedColumnDefinition.IsValidGraphQlName(name) || string.IsNullOrWhiteSpace(type) || string.IsNullOrWhiteSpace(expression))
-                continue;
-
             // CS0618: parsing the deprecated 'computed-sql' metadata into its Sql-kind definition
             // is the legitimate producer of the admin-gated raw-SQL path; suppress the deprecation
             // warning at this intentional reference.
@@ -228,18 +222,12 @@ public static class ComputedColumnConfigCollector
 
     private static IEnumerable<ComputedColumnDefinition> ParseExpression(string? raw)
     {
-        foreach (var entry in SplitEntries(raw))
+        foreach (var entry in SplitSqlEntries(raw))
         {
-            var parts = entry.Split(':', 3, StringSplitOptions.TrimEntries);
-            if (parts.Length != 3)
-                continue;
-
+            var parts = ExpressionEntryParts(entry);
             var name = parts[0];
             var type = parts[1];
             var exprText = parts[2];
-            if (!ComputedColumnDefinition.IsValidGraphQlName(name) || string.IsNullOrWhiteSpace(type) || string.IsNullOrWhiteSpace(exprText))
-                continue;
-
             var (expression, dependencies) = ComputedExpressionParser.Parse(exprText);
             yield return new ComputedColumnDefinition(
                 name,
@@ -255,21 +243,23 @@ public static class ComputedColumnConfigCollector
 
     private static IEnumerable<ComputedColumnDefinition> ParseProvider(string? raw)
     {
+        const string shape = "name:Type:provider[:depends=column,column]";
+        // Provider entries hold names only, never a text literal, so a quote in one (a column
+        // called owner's) does not protect a ';'.
         foreach (var entry in SplitEntries(raw))
         {
             var parts = entry.Split(':', 4, StringSplitOptions.TrimEntries);
-            if (parts.Length < 3)
-                continue;
+            if (parts.Length < 3
+                || !ComputedColumnDefinition.IsValidGraphQlName(parts[0])
+                || parts[1].Length == 0
+                || parts[2].Length == 0
+                || (parts.Length == 4 && parts[3].Length > 0 && !parts[3].StartsWith("depends=", StringComparison.OrdinalIgnoreCase)))
+                throw MalformedEntry(entry, shape);
 
             var name = parts[0];
             var type = parts[1];
             var provider = parts[2];
-            if (!ComputedColumnDefinition.IsValidGraphQlName(name)
-                || string.IsNullOrWhiteSpace(type)
-                || string.IsNullOrWhiteSpace(provider))
-                continue;
-
-            var dependencies = parts.Length == 4 && parts[3].StartsWith("depends=", StringComparison.OrdinalIgnoreCase)
+            var dependencies = parts.Length == 4 && parts[3].Length > 0
                 ? SplitList(parts[3]["depends=".Length..])
                 : Array.Empty<string>();
 
@@ -295,6 +285,40 @@ public static class ComputedColumnConfigCollector
         => string.IsNullOrWhiteSpace(raw)
             ? Array.Empty<string>()
             : raw.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    /// <summary>
+    /// The entries of a key whose expressions hold text literals: a <c>;</c> inside <c>'...'</c>
+    /// is part of the literal. A literal that never closes is refused.
+    /// </summary>
+    private static IEnumerable<string> SplitSqlEntries(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return Array.Empty<string>();
+
+        var segments = ComputedColumnDefinition.SplitOutsideLiterals(raw, ';', out var unclosed);
+        if (unclosed)
+            throw new BifrostExecutionError(
+                $"Computed column entry '{segments[^1].Trim()}' has an unclosed '...' text literal; " +
+                "close it with a single quote, and write a quote inside the text as ''.");
+
+        return segments.Select(e => e.Trim()).Where(e => e.Length > 0);
+    }
+
+    private static string[] ExpressionEntryParts(string entry)
+    {
+        var parts = entry.Split(':', 3, StringSplitOptions.TrimEntries);
+        if (parts.Length != 3
+            || !ComputedColumnDefinition.IsValidGraphQlName(parts[0])
+            || parts[1].Length == 0
+            || parts[2].Length == 0)
+            throw MalformedEntry(entry, "name:Type:expression");
+        return parts;
+    }
+
+    /// <summary>The refusal of an entry that would otherwise declare no column.</summary>
+    internal static BifrostExecutionError MalformedEntry(string entry, string shape)
+        => new($"Computed column entry '{entry}' is not '{shape}'; the name must be a GraphQL name " +
+            "and the other parts must not be empty.");
 
     /// <summary>
     /// Recursive-descent parser for the <see cref="MetadataKeys.Computed.Expression"/> grammar

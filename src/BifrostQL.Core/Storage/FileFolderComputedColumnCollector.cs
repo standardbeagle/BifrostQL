@@ -32,16 +32,13 @@ public static class FileFolderComputedColumnCollector
         foreach (var entry in raw.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             var parts = entry.Split(':', 4, StringSplitOptions.TrimEntries);
-            if (parts.Length < 3)
-                continue;
+            if (parts.Length < 3 || !ComputedColumnDefinition.IsValidGraphQlName(parts[0]))
+                throw ComputedColumnConfigCollector.MalformedEntry(entry, "name:provider:options or name:Type:provider:options");
 
             var fieldName = parts[0];
             var graphQlType = parts.Length == 3 ? "JSON" : parts[1];
             var providerType = parts.Length == 3 ? parts[1] : parts[2];
             var optionsRaw = parts.Length == 3 ? parts[2] : parts[3];
-
-            if (!ComputedColumnDefinition.IsValidGraphQlName(fieldName))
-                continue;
 
             var options = ParseOptions(optionsRaw);
             var dependencies = options.TryGetValue("depends", out var depends)

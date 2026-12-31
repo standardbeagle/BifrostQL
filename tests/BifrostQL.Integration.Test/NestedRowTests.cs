@@ -56,6 +56,78 @@ public abstract class NestedRowTests : IAsyncLifetime
     [InlineData("a composite key, one column off", """bins(save: { site: "us", bin: 1, label: "x", slots: [{ site: "us", bin: 1, slot: 1, quantity: 90 }, { site: "us", bin: 0, slot: 1, _op: delete }] })""")]
     public Task Save_ARowOfAnotherParent_IsRefused(string which, string mutation) => IsRefusedAsync(which, mutation);
 
+    // ---- save: a row that does not exist ----
+
+    [Theory]
+    [InlineData("an update", """orders(save: { id: 1, status: "paid", order_items: [{ id: 1, quantity: 40 }, { id: 999, quantity: 42 }] })""")]
+    [InlineData("a delete", """orders(save: { id: 1, status: "paid", order_items: [{ id: 1, quantity: 40 }, { id: 999, _op: delete }] })""")]
+    [InlineData("an update two levels down", """orders(save: { id: 1, status: "paid", order_items: [{ id: 2, quantity: 40, item_notes: [{ id: 4, body: "x" }, { id: 999, body: "y" }] }] })""")]
+    [InlineData("a delete two levels down", """orders(save: { id: 1, status: "paid", order_items: [{ id: 2, quantity: 40, item_notes: [{ id: 999, _op: delete }] }] })""")]
+    [InlineData("a row above a new one", """orders(save: { id: 1, status: "paid", order_items: [{ id: 999, quantity: 42, item_notes: [{ body: "new" }] }] })""")]
+    [InlineData("under a new parent", """orders(save: { customer_id: 5, region: "east", status: "open", code: "N", order_items: [{ product_id: 1, quantity: 1 }, { id: 999, quantity: 42 }] })""")]
+    [InlineData("a composite key", """bins(save: { site: "us", bin: 1, label: "x", slots: [{ site: "us", bin: 1, slot: 1, quantity: 90 }, { site: "us", bin: 1, slot: 9, quantity: 91 }] })""")]
+    public Task Save_ARowThatDoesNotExist_IsRefused(string which, string mutation) => IsRefusedAsync(which, mutation);
+
+    [Theory]
+    [InlineData("""orders(save: { id: 999, status: "paid", order_items: [{ product_id: 1, quantity: 1 }] })""")]
+    [InlineData("""orders(save: { id: 999, _op: delete, order_items: [{ product_id: 1, quantity: 1 }] })""")]
+    public async Task Save_RowsUnderARecordThatDoesNotExist_AreRefused(string mutation)
+    {
+        SkipWithoutServer();
+        var before = await Host.StoredAsync();
+
+        Error(await Host.AnswerAsync(mutation)).Should().Be(("NOT_FOUND", RootRefusal));
+
+        (await Host.StoredAsync()).Should().Be(before);
+    }
+
+    // ---- save: one answer for every row the caller cannot reach ----
+
+    // Another order's, another tenant's, another owner's, a deleted one, and none at all.
+    private static readonly int[] OutOfReach = { 3, 4, 5, 6, 999 };
+
+    [Theory]
+    [InlineData("{ id: $, quantity: 42, version: 1 }")]
+    [InlineData("{ id: $, quantity: 42, version: 9 }")]
+    [InlineData("{ id: $, quantity: 42 }")]
+    [InlineData("""{ id: $, status: "closed", version: 1 }""")]
+    [InlineData("""{ id: $, status: "nowhere", version: 1 }""")]
+    [InlineData("{ id: $, _op: delete }")]
+    [InlineData("""{ id: $, quantity: 42, version: 1, guarded_notes: [{ body: "new" }] }""")]
+    public async Task Save_TheRefusalDoesNotSayWhyARowIsOutOfReach(string line)
+    {
+        SkipWithoutServer();
+        var before = await Host.StoredAsync();
+
+        var answers = new Dictionary<int, string>();
+        foreach (var id in OutOfReach)
+            answers[id] = await Host.AnswerAsync(
+                $$"""orders(save: { id: 1, status: "paid", guarded_lines: [{ id: 1, quantity: 40, version: 1 }, {{line.Replace("$", id.ToString())}}] })""");
+
+        Error(answers[999]).Should().Be(("NOT_FOUND", Refusal));
+        answers.Values.Distinct().Should().ContainSingle("byte for byte, one answer");
+        (await Host.StoredAsync()).Should().Be(before);
+    }
+
+    [Theory]
+    [InlineData("{ id: $, quantity: 42, version: 1 }")]
+    [InlineData("""{ id: $, quantity: 42, version: 1, guarded_notes: [{ body: "new" }] }""")]
+    [InlineData("{ id: $, _op: delete }")]
+    public async Task Save_ACallerWithoutTheRight_HearsThatForEveryRow(string line)
+    {
+        SkipWithoutServer();
+        var before = await Host.StoredAsync();
+
+        var answers = new List<string>();
+        foreach (var id in OutOfReach.Append(1))
+            answers.Add(await Host.AnswerAsync(
+                $$"""orders(save: { id: 1, status: "paid", guarded_lines: [{{line.Replace("$", id.ToString())}}] })""", role: "reader"));
+
+        Error(answers[0]).Code.Should().Be("ACCESS_DENIED");
+        answers.Distinct().Should().ContainSingle();
+        (await Host.StoredAsync()).Should().Be(before);
+    }
+
     // ---- save: what is not refused ----
 
     [Fact]

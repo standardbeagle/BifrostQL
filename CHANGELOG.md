@@ -72,6 +72,9 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **The record form asks before it drops what you typed.** Moving to another record, New, Go, Close and Delete, in
+  the form or a child form, showed the next thing and lost unsaved values without a word. They now ask first.
+
 - **Charts, slicers and pivot totals say when the server's row limit cut them.** With `max-query-rows` at 100 or
   lower, a chart drew part of its groups, a slicer listed part of its values and pivot subtotals were left out,
   all without a word. Each now says so, with the server's number.

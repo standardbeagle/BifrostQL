@@ -195,8 +195,13 @@ public sealed class FkRequiresIntegrationTests
             "mutation { project_tasks_batch(actions: [{ update: { id: 1, note: \"x\" } }, { update: { id: 1, rate_id: 2 } }]) }",
             "rate_closed");
         await RefusedAsync(host,
-            "mutation { projects(save: { id: 1, name: \"renamed\", project_tasks: [{ id: 9, account_id: \"acct-a\", task_id: 2 }] }) }",
+            "mutation { projects(save: { id: 1, name: \"renamed\", project_tasks: [{ _op: insert, id: 9, account_id: \"acct-a\", task_id: 2 }] }) }",
             "task_not_live");
+        // Without _op a row that brings its key is an update, and the project has no row 9.
+        await RefusedAsync(host,
+            "mutation { projects(save: { id: 1, name: \"renamed\", project_tasks: [{ id: 9, account_id: \"acct-a\", task_id: 2 }] }) }",
+            "NOT_FOUND",
+            "This save names a row that was not found under the record it is nested in, so nothing was saved. Reload the record and try again.");
         await RefusedAsync(host,
             "mutation { projects(save: { id: 1, name: \"renamed\", project_tasks: [{ id: 1, task_id: 3 }] }) }",
             "task_not_live");

@@ -74,8 +74,6 @@ public sealed class SaveStateTransitionTests : IAsyncLifetime
     [Theory]
     [InlineData(1, "archived", "an undeclared transition")]
     [InlineData(2, "archived", "a transition whose grant the caller lacks")]
-    [InlineData(3, "closed", "another tenant's row")]
-    [InlineData(99, "closed", "no such row")]
     public async Task ARefusedTransition_RollsTheWholeTreeBack(int id, string status, string because)
     {
         var reply = await AsAnnAsync($$"""mutation { folders(save: { id: 1, name: "B", tickets: [{ id: {{id}}, status: "{{status}}" }] }) }""");
@@ -84,6 +82,18 @@ public sealed class SaveStateTransitionTests : IAsyncLifetime
             .Should().Contain("State transition is not permitted.", because);
         (await StatesAsync()).Should().Be("1:open 2:closed 3:open");
         (await _host!.CountAsync("SELECT count(*) FROM folders WHERE name = 'A'")).Should().Be(1);
+        (await AuditedAsync()).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(3, "another tenant's row")]
+    [InlineData(99, "no such row")]
+    public async Task ATransitionOfARowTheFolderDoesNotHave_IsRefusedAsNotFound(int id, string because)
+    {
+        var reply = await AsAnnAsync($$"""mutation { folders(save: { id: 1, name: "B", tickets: [{ id: 1, status: "closed" }, { id: {{id}}, status: "closed" }] }) }""");
+
+        PostgresGraphQlHost.FirstError(reply).GetProperty("extensions").GetProperty("code").GetString().Should().Be("NOT_FOUND", because);
+        (await StatesAsync()).Should().Be("1:open 2:closed 3:open");
         (await AuditedAsync()).Should().BeEmpty();
     }
 

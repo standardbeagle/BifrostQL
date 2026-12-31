@@ -72,6 +72,10 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+### Changed
+
+- **An identity with more than one tenant value is refused.** The same value twice is still one value.
+
 ### Fixed
 
 - **Editing a report and saving it no longer drops parts of it.** The filter, sum totals, footer, page size, column

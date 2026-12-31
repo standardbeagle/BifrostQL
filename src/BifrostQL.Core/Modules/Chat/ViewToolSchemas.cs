@@ -13,7 +13,7 @@ namespace BifrostQL.Core.Modules.Chat
     /// The view tools' definitions (<see cref="ViewChatConnector"/>): input schemas over the
     /// vocabulary <see cref="ViewSpecValidator"/> accepts, so the schema never offers what
     /// execution refuses, and descriptions that name only the tables and columns the tools
-    /// serve: the explore tables' visible columns, never a <c>visibility: hidden</c> one.
+    /// serve: the explore tables' read columns, never a <c>visibility: hidden</c> or a binary one.
     /// </summary>
     internal static class ViewToolSchemas
     {
@@ -30,7 +30,7 @@ namespace BifrostQL.Core.Modules.Chat
         public static IReadOnlyList<ChatToolDefinition> Build(IDbModel model, IReadOnlyList<IDbTable> tables)
         {
             var catalog = Catalog(model, tables);
-            var visible = Names(tables.SelectMany(ConnectorQuerySchema.VisibleColumns));
+            var readable = Names(tables.SelectMany(ConnectorQuerySchema.ReadColumns));
             var predicate = Names(tables.SelectMany(ConnectorQuerySchema.PredicateColumns));
             var tableNames = tables.Select(t => t.GraphQlName).ToList();
 
@@ -42,7 +42,7 @@ namespace BifrostQL.Core.Modules.Chat
                 {
                     ["type"] = "array",
                     ["minItems"] = 1,
-                    ["items"] = StringEnum(visible),
+                    ["items"] = StringEnum(readable),
                     ["description"] = "Columns to show, in order. Omit for the table's columns.",
                 },
                 ["filters"] = Filters(predicate),
@@ -182,7 +182,7 @@ namespace BifrostQL.Core.Modules.Chat
         }
 
         /// <summary>
-        /// One entry per table: its visible columns, then which of them measures and grains take.
+        /// One entry per table: its read columns, then which of them measures and grains take.
         /// A hidden column is on none of these lists.
         /// </summary>
         private static string Catalog(IDbModel model, IReadOnlyList<IDbTable> tables)
@@ -195,7 +195,7 @@ namespace BifrostQL.Core.Modules.Chat
                 var dates = AggregateSurface.DateGrainColumns(table, model.Dialect)
                     .Where(c => predicate.Contains(c.DbName)).Select(c => c.GraphQlName).ToList();
                 var entry = $"{table.GraphQlName} (columns: " +
-                            string.Join(", ", ConnectorQuerySchema.VisibleColumns(table).Select(c => c.GraphQlName));
+                            string.Join(", ", ConnectorQuerySchema.ReadColumns(table).Select(c => c.GraphQlName));
                 if (numeric.Count > 0)
                     entry += $"; numeric: {string.Join(", ", numeric)}";
                 if (dates.Count > 0)

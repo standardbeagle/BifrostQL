@@ -136,7 +136,7 @@ namespace BifrostQL.Core.Modules.Approval
 
         /// <summary>
         /// True when <paramref name="table"/> is the approval queue of a model that gates at
-        /// least one table. Such a table is written ONLY by the approval module (the enqueue in
+        /// least one table, hidden or not. Such a table is written ONLY by the approval module (the enqueue in
         /// <see cref="ApprovalInterceptMutationHook"/>, the decisions in
         /// <see cref="ApprovalDecisionService"/>), never through a mutation path: a caller who
         /// could write it could forge a change under any requester identity, or mark one
@@ -152,7 +152,7 @@ namespace BifrostQL.Core.Modules.Approval
                // Compared by name, not instance: a table object from another load of the same
                // model must not slip past the guard.
                && string.Equals(store.TableSchema, table.TableSchema, StringComparison.OrdinalIgnoreCase)
-               && model.Tables.Any(candidate => ApprovalConfig.FromTable(candidate).RequiresApproval);
+               && model.Tables.Concat(model.HiddenTables).Any(candidate => ApprovalConfig.FromTable(candidate).RequiresApproval);
 
         /// <summary>
         /// The row scope of every read of the queue. Two conditions, ANDed:

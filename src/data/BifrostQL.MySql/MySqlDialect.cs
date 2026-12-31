@@ -41,6 +41,11 @@ public sealed class MySqlDialect : LimitOffsetDialectBase
         return $"CAST({start} AS DATETIME)";
     }
 
+    /// <inheritdoc />
+    /// <remarks>The driver matches rows by default; <c>UseAffectedRows=true</c> in the connection
+    /// string counts only changed ones.</remarks>
+    public override bool UpdateCountMayOmitUnchangedRows => true;
+
     private static readonly RawSqlValidator RawSqlValidator = new(RawSqlLexicon.MySql);
 
     /// <inheritdoc />

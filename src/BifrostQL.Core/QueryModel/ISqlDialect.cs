@@ -482,6 +482,13 @@ public interface ISqlDialect
     string? StatementRowCountExpression => null;
 
     /// <summary>
+    /// Whether an UPDATE that matches a row but changes no value in it can report zero rows. False
+    /// (the default) where every matched row counts. MySQL's count depends on the connection:
+    /// <c>UseAffectedRows=true</c> leaves unchanged rows out.
+    /// </summary>
+    bool UpdateCountMayOmitUnchangedRows => false;
+
+    /// <summary>
     /// Whether a column of the given database type cannot be materialized directly by
     /// the provider (read as a CLR object) and must be cast to text in the SELECT.
     /// Defaults to false. PostgreSQL returns true for 'USER-DEFINED' types such as

@@ -48,6 +48,7 @@ import {
 } from '../lib/form-definition';
 import {
   resolveWidget,
+  plainControl,
   controlRender,
   type FieldWidgetHint,
 } from '../lib/form-widget';
@@ -293,7 +294,9 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
         if (!column) return null;
         const w = resolveWidget(field, fieldMetadata?.[field.column]);
         if (!w.visible) return null;
-        return { field, column, control: w.control, readOnly: w.readOnly, fk: singleFkOf(table, column) };
+        const fk = singleFkOf(table, column);
+        const control = w.control === 'select' && !fk && !column.enumValues?.length ? plainControl(column) : w.control;
+        return { field, column, control, readOnly: w.readOnly, fk };
       })
       .filter((b): b is BoundField => b !== null);
   }, [definition, columnByName, fieldMetadata, table]);

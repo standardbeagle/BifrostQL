@@ -146,21 +146,24 @@ namespace BifrostQL.Mcp
             var results = new JsonArray();
             var tableTotals = new JsonArray();
             var truncated = false;
-            foreach (var table in tables)
+            foreach (var searched in tables)
             {
+                var table = searched.Table;
                 if (results.Count >= TotalLimit)
                 {
                     truncated = true;
                     break;
                 }
 
-                var stringColumns = StringColumns(table);
+                var stringColumns = StringColumns(searched);
+                var keyColumns = ReadableKey(searched);
+                var displayColumn = ReadableDisplayColumn(searched);
                 QueryIntentResult result;
                 try
                 {
                     result = await executor.ExecuteAsync(new QueryIntent
                     {
-                        Query = BuildSearchQuery(table, stringColumns, term),
+                        Query = BuildSearchQuery(table, keyColumns, displayColumn, stringColumns, term),
                         UserContext = UserContexts.Copy(userContext),
                         Endpoint = endpoint,
                     }, cancellationToken);
@@ -178,7 +181,8 @@ namespace BifrostQL.Mcp
                 if (result.Rows.Count == 0)
                     continue;
 
-                var displayColumn = SchemaDescriber.DisplayColumn(table);
+                // The name the caller can send back: qualified when two readable tables share it.
+                var tableName = SchemaReadVisibility.ClientName(visible, table);
                 var ranked = result.Rows
                     .Select(row => (Row: row, Matched: MatchedColumns(stringColumns, row, term)))
                     .OrderByDescending(r => r.Matched.Count)
@@ -196,8 +200,8 @@ namespace BifrostQL.Mcp
                     }
                     results.Add(new JsonObject
                     {
-                        ["table"] = table.DbName,
-                        ["id"] = new JsonArray(table.KeyColumns
+                        ["table"] = tableName,
+                        ["id"] = new JsonArray(keyColumns
                             .Select(c => ToJsonNode(row.GetValueOrDefault(c.DbName)))
                             .ToArray()),
                         ["displayName"] = displayColumn is not null
@@ -212,7 +216,7 @@ namespace BifrostQL.Mcp
                 truncated |= totalMatches > returned;
                 tableTotals.Add(new JsonObject
                 {
-                    ["table"] = table.DbName,
+                    ["table"] = tableName,
                     ["totalMatches"] = totalMatches,
                     ["returned"] = returned,
                 });
@@ -240,40 +244,54 @@ namespace BifrostQL.Mcp
         /// with no string columns is a caller mistake worth failing fast on,
         /// whereas the automatic all-tables sweep simply skips such tables.
         /// </summary>
-        private static List<IDbTable> ResolveSearchTables(
+        private static List<VisibleTable> ResolveSearchTables(
             IDbModel model, IReadOnlyList<VisibleTable> visible, IReadOnlyList<string>? requested)
         {
             if (requested is null)
-                return visible.Select(v => v.Table)
-                    .Where(t => StringColumns(t).Count > 0)
-                    .OrderBy(t => t.DbName, StringComparer.OrdinalIgnoreCase)
+                return visible
+                    .Where(v => StringColumns(v).Count > 0)
+                    .OrderBy(v => v.Table.DbName, StringComparer.OrdinalIgnoreCase)
                     .ToList();
 
             if (requested.Count == 0)
                 throw new ToolPromptException("tables must be a non-empty array of table names, or be omitted.");
 
-            var tables = new List<IDbTable>();
+            var tables = new List<VisibleTable>();
             foreach (var name in requested)
             {
                 // Resolve through the caller's readable projection so a read-denied table is
                 // "Unknown table" — its existence and shape are not confirmed by the prompt below
                 // (invariant 4), matching bifrost_describe_table.
-                var table = ResolveVisibleTable(model, visible, name).Table;
+                var table = ResolveVisibleTable(model, visible, name);
                 if (StringColumns(table).Count == 0)
                     throw new ToolPromptException(
-                        $"Table '{table.DbName}' has no string columns to search. " +
+                        $"Table '{table.Table.DbName}' has no string columns to search. " +
                         "Omit it, or use bifrost_query with a filter on its typed columns instead.");
-                if (tables.All(t => t.DbName != table.DbName))
+                if (!tables.Contains(table))
                     tables.Add(table);
             }
             return tables;
         }
 
-        private static List<ColumnDto> StringColumns(IDbTable table) =>
-            table.Columns
+        /// <summary>
+        /// The string columns the caller may filter by. The pipeline refuses a search that compares
+        /// a denied, masked or encrypted one, and the sweep would then drop the whole table.
+        /// </summary>
+        private static List<ColumnDto> StringColumns(VisibleTable table) =>
+            table.FilterColumns
                 .Where(c => SchemaDescriber.IsStringType(c.DataType))
                 .OrderBy(c => c.OrdinalPosition)
                 .ToList();
+
+        /// <summary>
+        /// The key columns that address a hit, or none when the caller may not read all of them:
+        /// part of a key addresses nothing.
+        /// </summary>
+        private static IReadOnlyList<ColumnDto> ReadableKey(VisibleTable table) =>
+            table.HasColumns(table.Table.KeyColumns) ? table.KeyColumns : [];
+
+        private static ColumnDto? ReadableDisplayColumn(VisibleTable table) =>
+            SchemaDescriber.DisplayColumn(table.Table) is { } display && table.HasColumn(display.DbName) ? display : null;
 
         /// <summary>
         /// One-table search intent: OR of <c>_icontains</c> over every string
@@ -281,10 +299,12 @@ namespace BifrostQL.Mcp
         /// machinery), projecting the key, display, and string columns needed to
         /// address, label, and rank the matches.
         /// </summary>
-        private static GqlObjectQuery BuildSearchQuery(IDbTable table, IReadOnlyList<ColumnDto> stringColumns, string term)
+        private static GqlObjectQuery BuildSearchQuery(
+            IDbTable table, IReadOnlyList<ColumnDto> keyColumns, ColumnDto? displayColumn,
+            IReadOnlyList<ColumnDto> stringColumns, string term)
         {
-            var columns = new List<ColumnDto>(table.KeyColumns);
-            if (SchemaDescriber.DisplayColumn(table) is { } display && !columns.Contains(display))
+            var columns = new List<ColumnDto>(keyColumns);
+            if (displayColumn is { } display && !columns.Contains(display))
                 columns.Add(display);
             foreach (var column in stringColumns)
                 if (!columns.Contains(column))
@@ -293,7 +313,7 @@ namespace BifrostQL.Mcp
             var query = QueryToolCompiler.BuildQuery(table, columns);
             query.Limit = RankingCandidateLimit;
             query.IncludeResult = true;
-            query.Sort = QueryToolCompiler.DefaultSort(table);
+            query.Sort = keyColumns.Select(c => c.GraphQlName + "_asc").ToList();
 
             Dictionary<string, object?> Condition(ColumnDto column) => new()
             {

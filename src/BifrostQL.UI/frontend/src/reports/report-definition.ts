@@ -51,19 +51,25 @@ function validTotal(value: unknown): value is ReportTotal {
   return value.op === 'count' ? value.column === undefined || isGraphQlName(value.column) : isGraphQlName(value.column);
 }
 
+/** Why persisted JSON is not a report definition, as one sentence, or null when it is one. */
+export function reportDefinitionProblem(value: unknown): string | null {
+  if (!isRecord(value) || !isRecord(value.source) || !Array.isArray(value.columns)) return 'It needs a source and a list of columns.';
+  const source = value.source;
+  if (source.kind !== 'table' && source.kind !== 'saved-query') return 'source.kind must be "table" or "saved-query".';
+  if (!isGraphQlName(source.table)) return 'source.table must be a table name.';
+  if (source.kind === 'saved-query' && (typeof source.id !== 'string' || source.id.length === 0)) return 'source.id must name the saved query.';
+  if (source.filter !== undefined && (!isRecord(source.filter) || !isGraphQlName(source.filterType))) return 'source.filter must be an object, with its type in source.filterType.';
+  if (!value.columns.every((column) => isRecord(column) && isGraphQlName(column.column) && (column.label === undefined || typeof column.label === 'string'))) return 'Each entry of columns needs a column name; a label must be text.';
+  const bands = value.groupBands;
+  if (bands !== undefined && (!Array.isArray(bands) || !bands.every((band) => isRecord(band) && isGraphQlName(band.column) && (band.sortDir === undefined || band.sortDir === 'asc' || band.sortDir === 'desc') && (band.totals === undefined || Array.isArray(band.totals) && band.totals.every(validTotal))))) return 'Each entry of groupBands needs a column name, with sortDir "asc" or "desc" and valid totals.';
+  if (value.grandTotals !== undefined && (!Array.isArray(value.grandTotals) || !value.grandTotals.every(validTotal))) return 'Each entry of grandTotals needs an op (count, sum, avg, min or max) and, except for count, a column.';
+  if (value.pageSize !== undefined && (typeof value.pageSize !== 'number' || !Number.isInteger(value.pageSize) || value.pageSize < 1 || value.pageSize > 10_000)) return 'pageSize must be a whole number from 1 to 10000.';
+  return null;
+}
+
 /** Parse persisted report JSON and reject names that cannot safely enter GraphQL text. */
 export function parseReportDefinition(value: unknown): ReportDefinition | null {
-  if (!isRecord(value) || !isRecord(value.source) || !Array.isArray(value.columns)) return null;
-  const source = value.source;
-  if ((source.kind !== 'table' && source.kind !== 'saved-query') || !isGraphQlName(source.table)) return null;
-  if (source.kind === 'saved-query' && (typeof source.id !== 'string' || source.id.length === 0)) return null;
-  if (source.filter !== undefined && (!isRecord(source.filter) || !isGraphQlName(source.filterType))) return null;
-  if (!value.columns.every((column) => isRecord(column) && isGraphQlName(column.column) && (column.label === undefined || typeof column.label === 'string'))) return null;
-  const bands = value.groupBands;
-  if (bands !== undefined && (!Array.isArray(bands) || !bands.every((band) => isRecord(band) && isGraphQlName(band.column) && (band.sortDir === undefined || band.sortDir === 'asc' || band.sortDir === 'desc') && (band.totals === undefined || Array.isArray(band.totals) && band.totals.every(validTotal))))) return null;
-  if (value.grandTotals !== undefined && (!Array.isArray(value.grandTotals) || !value.grandTotals.every(validTotal))) return null;
-  if (value.pageSize !== undefined && (typeof value.pageSize !== 'number' || !Number.isInteger(value.pageSize) || value.pageSize < 1 || value.pageSize > 10_000)) return null;
-  return value as unknown as ReportDefinition;
+  return reportDefinitionProblem(value) === null ? value as ReportDefinition : null;
 }
 
 /** The internal map key of one total. Never shown to a reader: see {@link reportTotalLabel}. */

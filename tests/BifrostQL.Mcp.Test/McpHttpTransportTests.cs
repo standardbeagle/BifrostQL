@@ -1,4 +1,7 @@
+using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Claims;
+using System.Text;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Server;
@@ -12,6 +15,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using ModelContextProtocol.AspNetCore;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using Xunit;
@@ -27,7 +31,7 @@ namespace BifrostQL.Mcp.Test
     ///
     /// <para>The HTTP transport is exercised end to end: a real <see cref="McpClient"/>
     /// over the TestServer's HttpClient, JSON-RPC over the wire, with the bearer carried
-    /// in the <c>Authorization</c> header of the session-initiating request. Identity is
+    /// in the <c>Authorization</c> header of every request. Identity is
     /// derived only through slice C's credential seam + the shared auth factory — this
     /// project contains no bespoke claim mapping.</para>
     /// </summary>
@@ -35,6 +39,7 @@ namespace BifrostQL.Mcp.Test
     {
         private const string EndpointPath = "/graphql";
         private const string ValidToken = "tenant-a-token";
+        private const string OtherTenantToken = "tenant-b-token";
         private const string UnmappedIssuerToken = "unmapped-issuer-token";
 
         private readonly string _connString =
@@ -47,8 +52,7 @@ namespace BifrostQL.Mcp.Test
         // hands the whole principal to the factory. A valid token → tenant-A principal;
         // the unmapped-issuer token → a principal carrying an iss no mapper covers.
         // Revocation is modelled the way a real host models it: the validator stops
-        // resolving the token. Nothing about the SESSION changes, which is exactly the
-        // condition the per-request re-validation exists to catch.
+        // resolving the token.
         private static readonly HashSet<string> RevokedTokens = new(StringComparer.Ordinal);
 
         private static readonly McpAuthOptions Auth = new()
@@ -58,6 +62,7 @@ namespace BifrostQL.Mcp.Test
             ValidateBearerToken = token => RevokedTokens.Contains(token) ? null : token switch
             {
                 ValidToken => TenantPrincipal("user-a", "tenant-a"),
+                OtherTenantToken => TenantPrincipal("user-b", "tenant-b"),
                 UnmappedIssuerToken => UnmappedIssuerPrincipal(),
                 _ => null,
             },
@@ -84,6 +89,12 @@ namespace BifrostQL.Mcp.Test
             }
 
             DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
+            _host = await StartHostAsync();
+        }
+
+        private async Task<IHost> StartHostAsync(
+            Action<IServiceCollection>? beforeMcp = null, Action<IServiceCollection>? afterMcp = null)
+        {
             var builder = new HostBuilder().ConfigureWebHost(web =>
             {
                 web.UseTestServer();
@@ -107,7 +118,9 @@ namespace BifrostQL.Mcp.Test
                     services.AddSingleton(new OidcClaimMapperRegistry(
                         Enumerable.Empty<KeyValuePair<string, IOidcClaimMapper>>()));
                     services.AddRouting();
+                    beforeMcp?.Invoke(services);
                     services.AddBifrostMcpHttp(Auth, EndpointPath);
+                    afterMcp?.Invoke(services);
                 });
                 web.Configure(app =>
                 {
@@ -115,7 +128,7 @@ namespace BifrostQL.Mcp.Test
                     app.UseEndpoints(endpoints => endpoints.MapBifrostMcp("/mcp"));
                 });
             });
-            _host = await builder.StartAsync();
+            return await builder.StartAsync();
         }
 
         public async ValueTask DisposeAsync()
@@ -174,17 +187,84 @@ namespace BifrostQL.Mcp.Test
             error.Should().NotContain("unmapped.example");
         }
 
-        // ---- identity is re-established per REQUEST, not frozen at initialize ----
+        // ---- no session: each request is served as the token it carries ----
+
+        [Fact]
+        public async Task Http_IsStateless_WhateverTheSdkDefaultIs()
+        {
+            // The host's own earlier choice stands in for an SDK whose default is stateful.
+            using var host = await StartHostAsync(
+                beforeMcp: services => services.Configure<HttpServerTransportOptions>(o => o.Stateless = false));
+
+            using var response = await PostAsync(host, InitializeRequest, ValidToken);
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            response.Headers.Contains(SessionIdHeader).Should().BeFalse("the transport keeps no session");
+            await host.StopAsync();
+        }
 
         /// <summary>
-        /// Identity used to be resolved once at the session's initialize request and
-        /// frozen: a token that expired or was revoked kept full access until the client
-        /// disconnected. Every existing HTTP test opened a session and made ONE call, so
-        /// none of them could manifest that — this one makes a call, revokes the token,
-        /// and calls again on the SAME session.
+        /// One client, two tokens: each request gets the rows of the token it carries, and a request
+        /// without one is refused, whatever the requests before it presented. A host that chooses
+        /// sessions after <c>AddBifrostMcpHttp</c> gets the same: a session id carries no identity.
         /// </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task Http_EachRequestIsServedAsItsOwnToken_NeverAsAnEarlierOne(bool hostChoosesSessions)
+        {
+            using var host = await StartHostAsync(afterMcp: services =>
+            {
+                if (hostChoosesSessions)
+                    services.Configure<HttpServerTransportOptions>(o => o.Stateless = false);
+            });
+            using var initialize = await PostAsync(host, InitializeRequest, ValidToken);
+            var session = initialize.Headers.TryGetValues(SessionIdHeader, out var ids) ? ids.Single() : null;
+            (session is not null).Should().Be(hostChoosesSessions);
+
+            async Task<string> QueryAs(string? token)
+            {
+                using var response = await PostAsync(host, QueryOrdersRequest, token, session);
+                response.StatusCode.Should().Be(HttpStatusCode.OK);
+                return await response.Content.ReadAsStringAsync();
+            }
+
+            (await QueryAs(ValidToken)).Should().Contain("a-first").And.NotContain("b-only");
+            (await QueryAs(OtherTenantToken)).Should().Contain("b-only").And.NotContain("a-first");
+            (await QueryAs(null)).Should().Contain("Authentication failed").And.NotContain("a-first").And.NotContain("b-only");
+            (await QueryAs(ValidToken)).Should().Contain("a-first").And.NotContain("b-only");
+            await host.StopAsync();
+        }
+
         [Fact]
-        public async Task Http_TokenRevokedAfterInitialize_NextRequestOnTheSameSessionFailsClosed()
+        public async Task Http_CursorFromOneRequest_ContinuesInTheNext_ForTheSameCallerOnly()
+        {
+            await using var owner = await ConnectHttpAsync($"Bearer {ValidToken}");
+            await using var other = await ConnectHttpAsync($"Bearer {OtherTenantToken}");
+            var first = await owner.CallToolAsync("bifrost_query", new Dictionary<string, object?>
+            {
+                ["table"] = "orders", ["page"] = new Dictionary<string, object?> { ["limit"] = 1 },
+            });
+            var next = new Dictionary<string, object?>
+            {
+                ["page"] = new Dictionary<string, object?>
+                {
+                    ["cursor"] = first.StructuredContent!.Value.GetProperty("nextCursor").GetString(),
+                },
+            };
+
+            var continued = await owner.CallToolAsync("bifrost_query", next);
+            var stolen = await other.CallToolAsync("bifrost_query", next);
+
+            continued.IsError.Should().NotBeTrue();
+            continued.StructuredContent!.Value.GetProperty("rows").GetArrayLength().Should().Be(1);
+            stolen.IsError.Should().BeTrue();
+            stolen.Content.OfType<TextContentBlock>().Single().Text.Should().StartWith("Invalid cursor.");
+        }
+
+        /// <summary>A token that expired or was revoked loses access at the client's next request.</summary>
+        [Fact]
+        public async Task Http_TokenRevokedBetweenTwoRequests_TheNextOneFailsClosed()
         {
             var client = await ConnectHttpAsync($"Bearer {ValidToken}");
             try
@@ -199,8 +279,7 @@ namespace BifrostQL.Mcp.Test
                 var after = await client.CallToolAsync("bifrost_query",
                     new Dictionary<string, object?> { ["table"] = "orders", ["detail"] = "full" });
                 after.IsError.Should().BeTrue(
-                    "a revoked credential must lose the session's access at the next request, " +
-                    "not at disconnect");
+                    "a revoked credential must lose access at the next request, not at disconnect");
                 after.Content.OfType<TextContentBlock>().Single().Text
                     .Should().Contain("Authentication failed");
             }
@@ -209,41 +288,6 @@ namespace BifrostQL.Mcp.Test
                 RevokedTokens.Remove(ValidToken);
                 await client.DisposeAsync();
             }
-        }
-
-        /// <summary>
-        /// The session id alone used to be sufficient after initialize — no Authorization
-        /// header was ever looked at again. The session is now bound to the credential it
-        /// was opened with, so a request that drops or swaps the credential fails closed.
-        /// </summary>
-        [Theory]
-        [InlineData(null)]
-        [InlineData("Bearer some-other-token")]
-        public async Task SessionBoundToCredential_RequestWithMissingOrDifferentCredential_FailsClosed(
-            string? authorization)
-        {
-            var httpContext = new DefaultHttpContext { RequestServices = _host.Services };
-            if (authorization is not null)
-                httpContext.Request.Headers.Authorization = authorization;
-            var accessor = new HttpContextAccessor { HttpContext = httpContext };
-            var identity = new BifrostMcpHttpExtensions.McpHttpSessionIdentity(Auth, accessor, ValidToken);
-
-            var act = () => identity.RevalidateAsync(CancellationToken.None).AsTask();
-
-            await act.Should().ThrowAsync<McpIdentityException>();
-        }
-
-        [Fact]
-        public async Task SessionBoundToCredential_SameCredential_ProjectsTheCallersContext()
-        {
-            var httpContext = new DefaultHttpContext { RequestServices = _host.Services };
-            httpContext.Request.Headers.Authorization = $"Bearer {ValidToken}";
-            var accessor = new HttpContextAccessor { HttpContext = httpContext };
-            var identity = new BifrostMcpHttpExtensions.McpHttpSessionIdentity(Auth, accessor, ValidToken);
-
-            await identity.RevalidateAsync(CancellationToken.None);
-
-            identity.Current()["tenant_id"].Should().Be("tenant-a");
         }
 
         // ---- stdio transport (same matrix through the per-call provider) ------
@@ -401,6 +445,30 @@ namespace BifrostQL.Mcp.Test
         }
 
         // ---- helpers ---------------------------------------------------------
+
+        private const string SessionIdHeader = "Mcp-Session-Id";
+
+        private const string InitializeRequest =
+            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0"}}}""";
+
+        private const string QueryOrdersRequest =
+            """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"bifrost_query","arguments":{"table":"orders","detail":"full"}}}""";
+
+        /// <summary>One raw request, so the test sees the headers and picks the token of each.</summary>
+        private static async Task<HttpResponseMessage> PostAsync(IHost host, string body, string? token, string? session = null)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "http://localhost/mcp")
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json"),
+            };
+            request.Headers.Accept.ParseAdd("application/json");
+            request.Headers.Accept.ParseAdd("text/event-stream");
+            if (token is not null)
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            if (session is not null)
+                request.Headers.Add(SessionIdHeader, session);
+            return await host.GetTestClient().SendAsync(request);
+        }
 
         private async Task<McpClient> ConnectHttpAsync(string? authorization)
         {

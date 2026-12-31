@@ -723,7 +723,7 @@ namespace BifrostQL.Server.S3
         /// </summary>
         private static string Disposition(HttpRequest request, string? contentType)
         {
-            var asked = ContentDispositionHeaderValue.TryParse(request.Query["response-content-disposition"], out var value) ? value : null;
+            var asked = ContentDispositionHeaderValue.TryParse(request.Query["response-content-disposition"].ToString(), out var value) ? value : null;
             var name = asked is null ? null : HeaderUtilities.RemoveQuotes(asked.FileNameStar.HasValue ? asked.FileNameStar : asked.FileName).Value;
             var inline = asked is null || asked.DispositionType.Equals("inline", StringComparison.OrdinalIgnoreCase);
             return FilePresentation.For(contentType, name, inline).Disposition;

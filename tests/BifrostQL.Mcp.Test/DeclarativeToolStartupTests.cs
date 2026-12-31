@@ -318,7 +318,7 @@ public sealed class DeclarativeToolStartupTests : IAsyncLifetime
     public async Task Document_and_budget_warnings_are_logged_once_at_start()
     {
         var host = await StartAsync(Document(ReadTool(paramDescription: "\"table\": \"main.customers\"")), Auth(warnAt: 5));
-        for (var session = 0; session < 2; session++)
+        for (var connection = 0; connection < 2; connection++)
         {
             await using var client = await ConnectAsync(host);
             await client.ListToolsAsync();

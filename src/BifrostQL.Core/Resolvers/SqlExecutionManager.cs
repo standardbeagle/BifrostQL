@@ -251,6 +251,7 @@ namespace BifrostQL.Core.Resolvers
                 context.RequestServices?.GetService<BifrostQL.Core.Crypto.EnvelopeKeyManager>(),
                 ExtractRoles(userContext),
                 context.CancellationToken);
+            cryptoRead.EnsureReadable(table);
 
             if (table.IncludeResult)
             {
@@ -396,6 +397,8 @@ namespace BifrostQL.Core.Resolvers
                 context.RequestServices?.GetService<BifrostQL.Core.Crypto.EnvelopeKeyManager>(),
                 ExtractRoles(context.UserContext),
                 context.CancellationToken);
+            cryptoRead.EnsureReadable(query);
+            cryptoRead.EnsureReadable(trackedTable);
 
             // An entry carries the TRACKED table's column values as stored (for an encrypted
             // column, the ciphertext envelope): each is answered as a read of the row answers it.
@@ -827,6 +830,7 @@ namespace BifrostQL.Core.Resolvers
             // and raw ciphertext never leaves the seam (no key manager ⇒ redaction).
             var cryptoRead = await Modules.Crypto.CryptoReadProjector.CreateAsync(
                 _dbModel, keyManager, ExtractRoles(userContext), cancellationToken);
+            cryptoRead.EnsureReadable(query);
 
             var rows = new List<IReadOnlyDictionary<string, object?>>(tableData.data.Count);
             var booleans = BooleanColumns(query.DbTable, tableData.index.Keys);

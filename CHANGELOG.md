@@ -92,6 +92,15 @@ apply each breaking or behaviour-change step on the way.
   `changed_columns` cannot be used in `filter` or `sort` when the table has a column that is encrypted, hidden or
   withheld from the caller: that answers `ACCESS_DENIED`.
 
+- **Breaking: a profile overlay may set only the keys BifrostQL names; any other key keeps its base value.** An
+  overlay may set labels, descriptions, display formats and refusal wording, declare chat tables and connectors
+  the base does not, add `polymorphic-*` links to a table without a policy, add a `concurrency-token`, and
+  tighten the tenant, soft-delete, visibility and policy rules. `soft-delete` cannot be added to a table with
+  `history` or `emit-events`. A change to any other key (among them audit, history, approval,
+  encryption, raw SQL, row ceilings, mutation forms, storage and `x-*` keys), a stricter value included, stops
+  the endpoint's load. The message names the profile and the key. Remove the change, or set
+  `allowWidening: true` on a profile callers cannot pick for themselves.
+
 - **A declarative MCP tool document that cannot work now stops the host at startup.** A document that loaded before
   may stop it. The message names the tool and the mistake. Refused: an include `detailGate` other than `"full"`
   (`"Full"` was ignored, so the gated rows were returned by default); a `root.byId` parameter whose type is not `id`;
@@ -108,12 +117,28 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **An S3 request for an object's sub-resource answers `501 NotImplemented`.** `?tagging`, `?acl`, `?retention`,
+  `?legal-hold`, `?versionId`, the multipart parameters and any other query parameter that selects an operation the
+  S3 endpoint does not have are refused for every method, and the object stays as it is. Reading `?partNumber=1` still
+  returns the object, which has one part.
+- **A stdio MCP server ends when its client does.** When the client closed stdin, the process kept running. The host
+  now stops, with exit code 0. If the session failed, the error is logged and the process ends with a non-zero exit
+  code. A host that registers `BifrostMcpAdapter` and also serves HTTP stops too, so do not register it on a server
+  that is started without a client on stdin.
+
+- **MCP over HTTP is stateless on purpose, and says so.** The MCP SDK made that its default in 2.x, so the transport
+  has had no session and sent no `Mcp-Session-Id` header since that update; the code still described one. Each request
+  is served as the bearer token it carries: a second token from the same client acts as itself, a missing, expired or
+  revoked one is refused. `AddBifrostMcpHttp` now sets the mode itself. A host that chooses sessions
+  (`HttpServerTransportOptions`, after `AddBifrostMcpHttp`) gets the same identity rule; a session no longer refuses a
+  second valid token. The refusal text is now `Authentication failed: this request did not present a valid identity.`
+
 - **The document is checked against what the MCP front door serves.** Declarative tools now work on a host with
   several GraphQL endpoints (the host failed to start), the pinned `McpAuthOptions.Profile`'s model is checked too,
   and a schema reload of an endpoint the tools are not served from is not refused because of them.
 
 - **Declarative tool warnings reach the application's log.** A parameter without a description is logged once through
-  `ILogger`, and MCP on HTTP logs the tool-count warning once at host start rather than for every session.
+  `ILogger`, and MCP on HTTP logs the tool-count warning once at host start rather than for every request.
 
 - **A chat write proposal shows what will be written.** The confirmation card of a `chat-connector: plan` table could list
   a tenant or audit value the server then replaced, or a row the caller cannot see, and an approved change of such a row was
@@ -154,6 +179,30 @@ apply each breaking or behaviour-change step on the way.
 - **A stored report that is not valid says what is wrong** when you click it, instead of showing nothing.
 - **Opening and saving a chart or a form keeps fields the editor does not use.**
 
+- **`save` writes a nested row only under the parent it is nested in.** `orders(save: { id: 1, order_items: [{ id: 3,
+  quantity: 42 }] })` changed line 3 although it belonged to order 2, and a line that does not exist was skipped while
+  the save answered success. An update or a `_op: delete` of such a row, at any depth, now refuses the whole save with
+  `NOT_FOUND`, and nothing is written. The answer is the same for a row of another parent, one that does not exist and
+  one the caller may not reach (another tenant's, outside a row scope, soft-deleted), so it does not say which it was.
+  A save whose own root is not found is refused too when it has rows under it. If you moved a row to another
+  parent by nesting it there, update its foreign key instead.
+
+- **`sync` answers a row id that is not under its root with the same `NOT_FOUND`.** It tried to insert the row and
+  answered `DATABASE_ERROR`, or, on an engine that lets a client choose the id, added a row under that id. A key the
+  database does not generate still inserts.
+
+- **`sync` finds rows linked by another unique column than the parent's key.** It looked them up by the key, so it
+  missed the parent's own rows, and could take another parent's for orphans and delete them.
+
+- **An id the database gives out is refused with what to do.** An `upsert`, or a `save` or `sync` that inserts, with an
+  id for a SQL Server `IDENTITY` or PostgreSQL `GENERATED ALWAYS` column answered `DATABASE_ERROR`. It now answers
+  `COLUMN_READ_ONLY` and says to leave the id out.
+
+- **An update or delete whose `_primaryKey` and key fields name different rows is refused** with `INVALID_VALUE`. A
+  single-key update answered `INVALID_OPERATION`, and a delete or a composite-key update silently used `_primaryKey`.
+  A single-key update that sends the same key in both now answers it; it was made, and then answered
+  `INVALID_OPERATION`. `upsert` is unchanged: there `_primaryKey` wins.
+
 - **`undo` and `rejectDeferredChangeSet` restore a row with columns the database fills itself.** Undoing a delete on
   a table keyed by a SQL Server `IDENTITY` or a PostgreSQL `GENERATED ALWAYS AS IDENTITY` column answered
   `DATABASE_ERROR`, and the change set stayed `undoing`, so every retry failed the same way. Computed columns, a SQL
@@ -169,6 +218,25 @@ apply each breaking or behaviour-change step on the way.
 
 - **A system-versioned SQL Server table takes inserts.** Its period columns were required in the insert input, though
   the database lets nobody write them. They are now read-only.
+
+- **A `policy-row-scope` with more than one term is refused when the model loads.** `a = {x} OR b = {y}` loaded and
+  then refused every read of the table. The rule takes one term, `column = {context-key}`.
+- **A caller without the context value a `policy-row-scope` needs gets `ACCESS_DENIED`**, as for a tenant filter or a
+  write scope. The code was `BIFROST_EXECUTION_ERROR`; the message is the same.
+- **A wrong `deny-mode` is reported under its own key.** The load refusal named `[policy-actions]`; it now reads
+  `dbo.products [deny-mode]: 'hide' - Unknown deny-mode 'hide'. Valid modes: null, refuse.`
+- **The PostgreSQL sample databases take new rows at once.** The seeds of the organization model and the membership
+  manager inserted fixed ids without moving the id sequences past them, so the first inserts answered `CONFLICT`.
+- **A module name in a profile's `modules` that no registered module has is named in a startup warning.** It was
+  ignored without a word.
+- **A missing encryption key version is refused instead of replaced.** With the first version's file gone, a new
+  random key was made in its place, so blind-index lookups found nothing; with a middle one gone, new values were
+  written under an old key. Both now answer "The server's encryption keys are unavailable; …" and the log names the
+  key and the version. The first use of a new `key-ref` still makes its key. A key store of your own can implement the
+  new `IDataEncryptionKeyStore.ListAsync`; without it, a gap of up to three versions is noticed.
+- **A wrong root key no longer stops every read.** Tables without encrypted columns are served. Reads and writes of
+  the others answer "The server's encryption keys are unavailable; …", where they showed
+  `AUTHENTICATION_TAG_MISMATCH` and `DATABASE_ERROR`, and the log names the key the root key does not open.
 
 - **A configuration fault no longer answers "Database connection failed."** A name in `operations` that nobody
   registered, two operations under one name, an operation named like a generated field, a provider with no registered
@@ -226,6 +294,13 @@ apply each breaking or behaviour-change step on the way.
 
 - **`LEN` in a computed expression counts characters on MySQL.** It counted bytes, so `LEN` of `José` answered 5 where
   the other engines answer 4. `BYTE_LEN` still counts the bytes of a binary value.
+
+- **A misspelled `self-approve` is refused on a table with `hold-events: until-approved`.** Without
+  `approval: enabled` on the same table, a value such as `flase` loaded and counted as `true`, so a requester could
+  approve or reject their own held change. The model no longer loads, and the error names the table, the value and the
+  accepted ones. `approver-role` and `self-approve` on a table that has neither `approval: enabled` nor an
+  `until-approved` hold did nothing; they are now refused too, as `history-table` without `history` is. Remove them, or
+  add the key they belong to.
 
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 

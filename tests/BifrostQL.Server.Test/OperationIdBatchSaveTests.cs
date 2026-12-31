@@ -326,6 +326,42 @@ public sealed class OperationIdBatchSaveTests : IAsyncLifetime
         (await CountAsync("SELECT count(*) FROM operation_ids WHERE operation_id = 'op-required'")).Should().Be(1);
     }
 
+    [Theory]
+    [InlineData(2, "another author's draft")]
+    [InlineData(99, "no such draft")]
+    public async Task Save_of_a_gated_row_of_another_parent_is_refused_and_queues_nothing(int draft, string because)
+    {
+        await ExecAsync("INSERT INTO authors VALUES (1, 'ann'), (2, 'bea'); INSERT INTO drafts VALUES (1, 1, 'a'), (2, 2, 'b');");
+
+        using var reply = await SendAsync(
+            $$"""mutation { authors(save: { id: 1, name: "cy", drafts: [{ id: 1, body: "x" }, { id: {{draft}}, body: "y" }] }) }""", Writer);
+
+        var error = reply.RootElement.GetProperty("errors")[0];
+        error.GetProperty("extensions").GetProperty("code").GetString().Should().Be("NOT_FOUND", because);
+        (await CountAsync("SELECT count(*) FROM pending_changes")).Should().Be(0);
+        (await CountAsync("SELECT count(*) FROM authors WHERE name = 'ann'")).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Retried_save_replays_although_its_row_has_since_left_the_parent()
+    {
+        await ExecAsync("INSERT INTO authors VALUES (1, 'ann'), (2, 'bea'); INSERT INTO books VALUES (1, 1, 'a'), (2, 1, 'b');");
+        const string save =
+            """mutation { authors(save: { id: 1, name: "cy", books: [{ id: 1, title: "x" }, { id: 2, title: "y" }] }, _operationId: "op-moved") }""";
+        using var first = await SendAsync(save, Writer);
+        Data(first, "authors").GetRawText().Should().Be("1");
+        await ExecAsync("UPDATE books SET author_id = 2 WHERE id = 1; DELETE FROM books WHERE id = 2;");
+
+        using var retry = await SendAsync(save, Writer);
+
+        Data(retry, "authors").GetRawText().Should().Be("1", "the recorded result, and no second write");
+        (await CountAsync("SELECT count(*) FROM books")).Should().Be(1);
+
+        using var fresh = await SendAsync(save.Replace("op-moved", "op-fresh"), Writer);
+        fresh.RootElement.GetProperty("errors")[0].GetProperty("extensions").GetProperty("code").GetString().Should().Be("NOT_FOUND");
+        (await CountAsync("SELECT count(*) FROM operation_ids WHERE operation_id = 'op-fresh'")).Should().Be(0, "a refused save records no id");
+    }
+
     private async Task<JsonDocument> SendAsync(string query, params string[] roles)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "/graphql");

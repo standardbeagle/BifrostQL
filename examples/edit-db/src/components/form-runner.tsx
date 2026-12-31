@@ -39,6 +39,7 @@ import { dbSuppliesInsertValue, isFieldRequired } from '../lib/mutation-payload'
 import { isDateColumn, toDateInputValue } from '../lib/date-input';
 import { isExactScalar, isIntegerScalar } from '../lib/scalar-types';
 import { fkDestinationColumnFor, isComposite, isFkMember } from '../lib/fk';
+import { cutListText } from './fk-list-search';
 import { storedRefText, useTableRef, useTableRefValue, type TableRefValue } from '../hooks/useTableRef';
 import { useExactNumberField } from '../hooks/useExactNumberField';
 import {
@@ -736,6 +737,7 @@ function FkSelectControl({ common, fk, schema, value, required, onChange }: {
       {options.data.map((r) => (
         <option key={String(r.key)} value={String(r.key)}>{labelOf(r)}</option>
       ))}
+      {options.truncated && <option disabled>{cutListText(options.data.length, false)}</option>}
     </select>
   );
 }

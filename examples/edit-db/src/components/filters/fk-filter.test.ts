@@ -1,39 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { buildFkLookupQuery, buildFkTupleLookupQuery, fkTupleFor } from './fk-filter';
+import { canListParents, fkTupleFor } from './fk-filter';
 
 const columns = [{ name: 'id' }, { name: 'name' }, { name: 'code' }];
 
-describe('buildFkLookupQuery', () => {
-    it('builds a sorted lookup query for valid schema names', () => {
-        expect(buildFkLookupQuery('users', 'name', 'id', columns)).toBe(
-            'query Lookupusers { users(sort: [name_asc], limit: 100) { data { id: id label: name } } }',
-        );
+describe('canListParents', () => {
+    it('accepts names that are all on the parent table', () => {
+        expect(canListParents('users', 'name', ['id'], columns)).toBe(true);
+        expect(canListParents('users', 'name', ['id', 'code'], columns)).toBe(true);
     });
 
-    it('returns null for unsafe GraphQL names', () => {
-        expect(buildFkLookupQuery('users) { injected', 'name', 'id', columns)).toBeNull();
-        expect(buildFkLookupQuery('users', 'name) { injected', 'id', columns)).toBeNull();
-        expect(buildFkLookupQuery('users', 'name', 'id) { injected', columns)).toBeNull();
+    it('refuses unsafe GraphQL names', () => {
+        expect(canListParents('users) { injected', 'name', ['id'], columns)).toBe(false);
+        expect(canListParents('users', 'name) { injected', ['id'], columns)).toBe(false);
+        expect(canListParents('users', 'name', ['id', 'code) { x'], columns)).toBe(false);
     });
 
-    it('returns null when projected columns are absent from the joined table schema', () => {
-        expect(buildFkLookupQuery('users', 'missing', 'id', columns)).toBeNull();
-        expect(buildFkLookupQuery('users', 'name', 'missing', columns)).toBeNull();
-    });
-});
-
-describe('buildFkTupleLookupQuery', () => {
-    const parentColumns = [{ name: 'tenant_id' }, { name: 'order_id' }, { name: 'title' }];
-
-    it('projects the label and every destination column under positional aliases', () => {
-        expect(buildFkTupleLookupQuery('orders', 'title', ['tenant_id', 'order_id'], parentColumns))
-            .toBe('query LookupTupleorders { orders(sort: [title_asc], limit: 100) { data { label: title k0: tenant_id k1: order_id } } }');
-    });
-
-    it('refuses names that are not GraphQL names or not on the parent table', () => {
-        expect(buildFkTupleLookupQuery('orders', 'title', ['tenant_id', 'order_id) { x'], parentColumns)).toBeNull();
-        expect(buildFkTupleLookupQuery('orders', 'title', ['tenant_id', 'missing'], parentColumns)).toBeNull();
-        expect(buildFkTupleLookupQuery('orders', 'title', [], parentColumns)).toBeNull();
+    it('refuses columns absent from the parent table, no key columns, or no table', () => {
+        expect(canListParents('users', 'missing', ['id'], columns)).toBe(false);
+        expect(canListParents('users', 'name', ['id', 'missing'], columns)).toBe(false);
+        expect(canListParents('users', 'name', [], columns)).toBe(false);
+        expect(canListParents('users', 'name', ['id'], undefined)).toBe(false);
     });
 });
 

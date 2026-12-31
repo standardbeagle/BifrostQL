@@ -79,6 +79,9 @@ apply each breaking or behaviour-change step on the way.
   a grid keep the same rows; Visualize is no longer offered on a drill-down that a chart filter cannot express
   (a composite or polymorphic link).
 
+- **The foreign-key column filter reaches every linked row.** It listed the first 100 with no search and no note.
+  It now has the edit form's search box, and says when the list is cut. The edit form and form runner say so too.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

@@ -6,6 +6,7 @@ import { useEditorQueryKey } from '../lib/query-keys';
 import { rowIdOf, encodeRouteParts } from '../lib/row-id';
 import { coerceForGql, gqlTypeOf } from '../lib/fk';
 import { isGraphQlName } from '../lib/query-builder';
+import { isListCut } from '../lib/table-ref';
 
 const COMPOSITE_REF_LIMIT = 500;
 const COMPOSITE_REF_SEARCH_LIMIT = 50;
@@ -27,6 +28,8 @@ export interface CompositeTableRef {
     serverSearch: boolean;
     /** The selected key was looked up and no row of the linked table has it (an orphan). */
     unmatched: boolean;
+    /** The list stopped at its limit, so the linked table may hold more rows. */
+    truncated: boolean;
     /** The route of `currentValues` ('' when any part is empty). */
     currentRoute: string;
 }
@@ -193,5 +196,6 @@ export function useCompositeTableRef(
         serverSearch,
         unmatched: !!lookupPlan && !lookupLoading && !lookupError && lookupData !== undefined && (lookupData.values?.data?.length ?? 0) === 0,
         currentRoute,
+        truncated: isListCut(data?.values?.data?.length ?? 0, effectiveTerm ? COMPOSITE_REF_SEARCH_LIMIT : COMPOSITE_REF_LIMIT, schema.maxQueryRows),
     };
 }

@@ -74,7 +74,7 @@ apply each breaking or behaviour-change step on the way.
 
 - **Charts, slicers and pivot totals say when the server's row limit cut them.** With `max-query-rows` at 100 or
   lower, a chart drew part of its groups, a slicer listed part of its values and pivot subtotals were left out,
-  all without a word. Each now says so, with the server's number.
+  all without a word. Each now says so, with the server's number, and a running total no longer blames Top N for it.
 
 - **A KPI card over a date column counts the running period as running on its last day.** On 31 December it
   showed Q4 as a finished quarter and compared it with Q3.
@@ -93,7 +93,8 @@ apply each breaking or behaviour-change step on the way.
   text.** What they print to stdout is the same.
 
 - **A SQL Server certificate that is not trusted is said so**, with the Trust Server Certificate setting to turn
-  on, where the desktop app showed a "pre-login handshake" error. The certificate is checked as before.
+  on, where the desktop app showed a "pre-login handshake" error: for a saved server and when it lists databases. The
+  certificate is checked as before.
 - **Broken JSON is said, not saved without a word.** In the content panel, Format now says why it cannot format, and
   Save asks before it stores text that no longer parses in a text column (`Save as is` stores it). The record form keeps
   Format and notes the reason under the field.

@@ -181,9 +181,8 @@ public sealed class ComputedColumnExpressionTests
     {
         var model = BuildModelWithExprMetadata("bad:String:NOTAFUNCTION(firstName)");
         var table = model.GetTableFromDbName("People");
-        var computed = ComputedColumnConfigCollector.Find(table, "bad")!;
 
-        var act = () => computed.RenderExpression(table, SqlServerDialect.Instance, new SqlParameterCollection());
+        var act = () => ComputedColumnConfigCollector.FromTable(table);
 
         act.Should().Throw<BifrostExecutionError>().WithMessage("*NOTAFUNCTION*");
     }

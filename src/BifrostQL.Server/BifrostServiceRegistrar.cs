@@ -866,6 +866,8 @@ namespace BifrostQL.Server
             // A read-only caller (a read-only API token, or a user-context row marked read_only)
             // has its mutation operations refused before any field runs.
             services.AddSingleton<GraphQL.DI.IConfigureExecution, BifrostQL.Core.Schema.ReadOnlyCallerRefusal>();
+            // Before AddGraphQL, which would register GraphQL.NET's. TryAdd: a host's own provider wins.
+            services.TryAddSingleton<GraphQL.Execution.IErrorInfoProvider, BifrostErrorInfoProvider>();
             services.AddGraphQL(b => b
                     // Variables keep a number no decimal or double holds exactly as its own
                     // token, so a JSON column stores it verbatim (ExactNumberInputsJsonConverter).

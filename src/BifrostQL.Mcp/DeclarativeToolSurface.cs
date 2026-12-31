@@ -22,7 +22,7 @@ public static class DeclarativeToolSurface
         {
             Name = definition.Name,
             Description = definition.Description,
-            InputSchema = JsonSerializer.SerializeToElement(BuildInputSchema(definition)),
+            InputSchema = InputSchema(definition),
             OutputSchema = JsonSerializer.SerializeToElement(BuildOutputSchema(definition, root)),
             Annotations = new ToolAnnotations { ReadOnlyHint = true, IdempotentHint = true },
         };
@@ -63,6 +63,10 @@ public static class DeclarativeToolSurface
             ["truncated"] = truncated,
         };
     }
+
+    /// <summary>The input schema <c>tools/list</c> publishes, which is also what a call may pass.</summary>
+    internal static JsonElement InputSchema(DeclarativeToolDefinition definition)
+        => JsonSerializer.SerializeToElement(BuildInputSchema(definition));
 
     private static JsonObject BuildInputSchema(DeclarativeToolDefinition definition)
     {

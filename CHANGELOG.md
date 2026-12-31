@@ -72,6 +72,16 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+### Fixed
+
+- **Editing a report and saving it no longer drops parts of it.** The filter, sum totals, footer, page size, column
+  labels and lower group levels stay. When a change of table or grouping takes one of them out, the editor says which
+  before you save.
+- **A report over a saved query now runs that query's filter.** It showed the whole table. A saved query that joins
+  tables, reads another table or is gone gives a message and no rows.
+- **A stored report that is not valid says what is wrong** when you click it, instead of showing nothing.
+- **Opening and saving a chart or a form keeps fields the editor does not use.**
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

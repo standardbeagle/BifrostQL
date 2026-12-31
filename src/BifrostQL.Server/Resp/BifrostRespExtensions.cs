@@ -43,6 +43,8 @@ namespace BifrostQL.Server.Resp
             var connectionLimiter = new RespConnectionLimiter(options.MaxConnections);
             services.TryAddSingleton(connectionLimiter);
             services.TryAddSingleton<RespConnectionHandler>();
+            // A separate, small cap on peers being told they were refused.
+            var pendingRefusals = new RespConnectionLimiter(MaxPendingRefusals);
 
             // Slice-2 read commands attach at the IRespCommandHandler seam — the connection handler
             // indexes every registered handler by name for dispatch, with no edit to the loop. All
@@ -117,7 +119,7 @@ namespace BifrostQL.Server.Resp
                     {
                         if (!connectionLimiter.TryAcquire())
                         {
-                            await RefuseAsync(connection, options.ServerCertificate is null);
+                            await RefuseAsync(connection, options, pendingRefusals);
                             return;
                         }
                         // Tells the handler the slot is already held, so it does not take a second
@@ -141,21 +143,61 @@ namespace BifrostQL.Server.Resp
         }
 
         /// <summary>
-        /// Turns away an over-cap connection. On a cleartext listener the peer gets the RESP
-        /// refusal it can actually parse; on a TLS listener the refusal happens before the
-        /// handshake, where no RESP byte can be spoken, so the connection is simply aborted —
-        /// writing plaintext ahead of a ClientHello would desync the client instead of informing
-        /// it. Either way nothing is read from the peer and the slot is never held.
+        /// Turns away an over-cap connection. A cleartext peer is sent the RESP refusal and then
+        /// read from until it closes: closing a socket with the peer's first command still unread
+        /// resets the connection, and the reset takes the reply with it. That wait is bounded three
+        /// ways — <see cref="RefusalTimeout"/> for the write and the read together,
+        /// <see cref="MaxRefusalDrainBytes"/> read and discarded, and
+        /// <see cref="MaxPendingRefusals"/> peers waiting at once; past the last a peer is closed
+        /// unanswered. On a TLS listener the refusal happens before the handshake, where no RESP
+        /// byte can be spoken and no handshake is spent on a refused peer, so the connection is
+        /// simply aborted. Either way no command is interpreted and no admission slot is held.
         /// </summary>
-        private static async Task RefuseAsync(ConnectionContext connection, bool cleartext)
+        private static async Task RefuseAsync(
+            ConnectionContext connection, RespWireOptions options, RespConnectionLimiter pending)
         {
-            if (cleartext)
+            if (options.ServerCertificate is not null || !pending.TryAcquire())
             {
-                await connection.Transport.Output.WriteAsync(
-                    Encoding.ASCII.GetBytes($"-{RespProtocol.TooManyConnectionsError}\r\n"));
+                connection.Abort();
+                return;
             }
-            await connection.Transport.Output.CompleteAsync();
-            connection.Abort();
+            try
+            {
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(
+                    ProtocolConnectionClose.Requested(connection));
+                deadline.CancelAfter(options.WriteTimeout < RefusalTimeout ? options.WriteTimeout : RefusalTimeout);
+
+                await connection.Transport.Output.WriteAsync(
+                    Encoding.ASCII.GetBytes($"-{RespProtocol.TooManyConnectionsError}\r\n"), deadline.Token);
+
+                var input = connection.Transport.Input;
+                long drained = 0;
+                while (drained <= MaxRefusalDrainBytes)
+                {
+                    var read = await input.ReadAsync(deadline.Token);
+                    drained += read.Buffer.Length;
+                    input.AdvanceTo(read.Buffer.End);
+                    if (read.IsCompleted || read.IsCanceled)
+                        break;
+                }
+            }
+            // The deadline, or a peer that reset first: there is nobody left to tell.
+            catch (Exception ex) when (ex is OperationCanceledException or IOException)
+            {
+            }
+            finally
+            {
+                pending.Release();
+            }
         }
+
+        /// <summary>How long a refused peer may take to receive the refusal and close.</summary>
+        private static readonly TimeSpan RefusalTimeout = TimeSpan.FromSeconds(1);
+
+        /// <summary>Refused peers that may be waited on at once.</summary>
+        private const int MaxPendingRefusals = 16;
+
+        /// <summary>Bytes read and discarded from a refused peer before it is closed regardless.</summary>
+        private const int MaxRefusalDrainBytes = 4096;
     }
 }

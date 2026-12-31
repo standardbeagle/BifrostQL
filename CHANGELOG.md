@@ -90,6 +90,10 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A cleartext Redis client over `MaxConnections` reads `ERR max number of clients reached`.** It got a connection
+  reset, which destroyed the reply. The server now sends the reply, then waits up to 1 second for the client to close,
+  for at most 16 refused clients at once; further ones are closed unanswered. A TLS client is still closed before the
+  handshake and sees a failed handshake.
 - **The Redis port reports version `2.8.0`, so StackExchange.Redis lists keys with `SCAN`.** At `1.0.0`,
   `IServer.Keys()` sent `KEYS`, which the port does not serve. The version stays below `4.0`, where that client would
   delete with `UNLINK`.

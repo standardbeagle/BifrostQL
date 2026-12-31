@@ -111,6 +111,11 @@ apply each breaking or behaviour-change step on the way.
   id for a SQL Server `IDENTITY` or PostgreSQL `GENERATED ALWAYS` column answered `DATABASE_ERROR`. It now answers
   `COLUMN_READ_ONLY` and says to leave the id out.
 
+- **An update or delete whose `_primaryKey` and key fields name different rows is refused** with `INVALID_VALUE`. A
+  single-key update answered `INVALID_OPERATION`, and a delete or a composite-key update silently used `_primaryKey`.
+  A single-key update that sends the same key in both now answers it; it was made, and then answered
+  `INVALID_OPERATION`. `upsert` is unchanged: there `_primaryKey` wins.
+
 - **`undo` and `rejectDeferredChangeSet` restore a row with columns the database fills itself.** Undoing a delete on
   a table keyed by a SQL Server `IDENTITY` or a PostgreSQL `GENERATED ALWAYS AS IDENTITY` column answered
   `DATABASE_ERROR`, and the change set stayed `undoing`, so every retry failed the same way. Computed columns, a SQL

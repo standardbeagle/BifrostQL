@@ -2,6 +2,7 @@ namespace BifrostQL.Core.Model
 {
     public interface ITypeMapper
     {
+        bool RoundsToDeclaredScale { get; }
         string GetFilterInputTypeName(string dataType);
         string GetGraphQlInsertTypeName(string dataType, bool isNullable = false);
         string GetGraphQlType(string dataType);

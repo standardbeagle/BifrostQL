@@ -254,7 +254,8 @@ namespace BifrostQL.Server.OData
         }
 
         // CSDL reads an Edm.Decimal without Scale as scale 0, so Scale is always written: the declared
-        // one, or "variable" when the column declares none (PostgreSQL's bare numeric) or declares one
+        // one, or "variable" when the column declares none (PostgreSQL's bare numeric), the database does
+        // not keep to it (SQLite), or it is one
         // CSDL cannot express (negative, or above the precision).
         private static void WriteDecimalFacets(XmlWriter writer, ColumnDto column, ITypeMapper typeMapper)
         {
@@ -267,7 +268,7 @@ namespace BifrostQL.Server.OData
 
             var precision = column.NumericPrecision;
             var scale = column.NumericScale;
-            if (scale < 0 || scale > precision)
+            if (!typeMapper.RoundsToDeclaredScale || scale is null || scale < 0 || scale > precision)
                 (precision, scale) = (null, null);
 
             if (precision is { } p)

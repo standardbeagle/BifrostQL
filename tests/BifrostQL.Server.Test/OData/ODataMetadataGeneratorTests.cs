@@ -54,25 +54,30 @@ namespace BifrostQL.Server.Test.OData
 
         /// <summary>
         /// CSDL reads an <c>Edm.Decimal</c> without <c>Scale</c> as scale 0, so a client may drop the
-        /// decimals the service returns. The declared facets are stated; an undeclared scale is
-        /// <c>variable</c>, which CSDL 4.0 allows.
+        /// decimals the service returns. The declared facets are stated; an undeclared scale, and any
+        /// scale on SQLite, which stores a decimal as given, is <c>variable</c>, which CSDL 4.0 allows.
         /// </summary>
         [Theory]
-        [InlineData("amount", "10", "2")]
-        [InlineData("whole", "10", "0")]
-        [InlineData("loose", null, "variable")]
-        public async Task A_decimal_property_declares_its_precision_and_scale(string column, string? precision, string scale)
+        [InlineData("amount", true, "10", "2")]
+        [InlineData("whole", true, "10", "0")]
+        [InlineData("loose", true, null, "variable")]
+        [InlineData("negative", true, null, "variable")]
+        [InlineData("amount", false, null, "variable")]
+        [InlineData("whole", false, null, "variable")]
+        public async Task A_decimal_property_declares_its_precision_and_scale(
+            string column, bool databaseRounds, string? precision, string scale)
         {
             await using var harness = await ODataRealDbHarness.StartAsync("decimals", Array.Empty<string>(), new[]
             {
-                "CREATE TABLE Prices (id INTEGER PRIMARY KEY, amount DECIMAL(10,2), whole DECIMAL(10), loose NUMERIC);",
+                "CREATE TABLE Prices (id INTEGER PRIMARY KEY, amount DECIMAL(10,2), whole DECIMAL(10), loose NUMERIC, negative DECIMAL(2,-3));",
             });
             var model = await harness.ModelAsync();
             var entities = ODataModelVisibility.Project(model, Ctx("u-admin", "admin"));
             var prices = Entity(entities, "Prices");
             var name = prices.Columns.Single(c => c.DbName == column).GraphQlName;
 
-            var xml = ODataDocumentWriter.WriteMetadata(entities, model.TypeMapper);
+            var xml = ODataDocumentWriter.WriteMetadata(
+                entities, databaseRounds ? AnsiSqlTypeMapper.Instance : model.TypeMapper);
 
             var property = MetadataEntityType(xml, prices.Table.GraphQlName).Elements(Edm + "Property")
                 .Single(p => (string?)p.Attribute("Name") == name);

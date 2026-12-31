@@ -87,16 +87,16 @@ export function SchemaGate({ children }: { children: React.ReactNode }) {
 
     if (loading) {
         return (
-            <div className="flex items-center justify-center flex-1 gap-3 text-muted-foreground">
-                <Loader2 className="size-6 animate-spin" />
-                <span className="text-sm">Connecting to database...</span>
+            <div className="flex items-center justify-center flex-1 gap-3 bg-background text-foreground">
+                <Loader2 className="size-6 animate-spin text-muted-foreground" />
+                <span className="text-sm text-muted-foreground">Connecting to database...</span>
             </div>
         );
     }
 
     if (error) {
         return (
-            <div className="flex items-center justify-center flex-1">
+            <div className="flex items-center justify-center flex-1 bg-background text-foreground">
                 <Alert variant="destructive" className="max-w-lg">
                     <AlertCircle className="size-4" />
                     <AlertTitle>Database Connection Error</AlertTitle>
@@ -221,7 +221,7 @@ function Layout() {
         <SchemaGate>
         <ColumnNavProvider>
             <div
-                className={`grid h-full flex-1 ${REFLOW_MIN_HEIGHT} grid-rows-[auto_1fr] ${SIDEBAR_GRID_COLUMNS}`}
+                className={`grid h-full flex-1 bg-background text-foreground ${REFLOW_MIN_HEIGHT} grid-rows-[auto_1fr] ${SIDEBAR_GRID_COLUMNS}`}
                 style={{ '--sidebar-width': `${sidebar.size}px` } as CSSProperties}
             >
                 {/* Skip link (WCAG 2.4.1): the toolbar and the table list are ~30 Tab
@@ -309,6 +309,11 @@ interface MainFrameProps {
 
 export function MainFrame({ onLocate }: MainFrameProps) {
     const location = usePath();
-    useEffect(() => { onLocate?.(location); }, [location, onLocate]);
+    // Reported on a change of location only. A host's callback often gets a new identity on each
+    // of its own navigations (react-router's `navigate`); reporting again then would push the
+    // editor's old location over the host's Back.
+    const report = useRef(onLocate);
+    useLayoutEffect(() => { report.current = onLocate; });
+    useEffect(() => { report.current?.(location); }, [location]);
     return <Layout/>;
 }

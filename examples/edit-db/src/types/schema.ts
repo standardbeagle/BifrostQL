@@ -207,6 +207,11 @@ export interface Table {
   columns: Column[];
   /** One-to-many relationship joins */
   multiJoins: Join[];
+  /**
+   * Every one-to-many join, set when the host's `tables` list cuts `multiJoins` to the listed
+   * tables. Read it for what a write reaches, never for what to show.
+   */
+  dependentJoins?: Join[];
   /** Many-to-one relationship joins */
   singleJoins: Join[];
   /** Many-to-many bridges through junction tables (optional; absent on older servers). */

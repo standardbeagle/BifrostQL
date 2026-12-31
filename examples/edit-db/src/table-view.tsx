@@ -241,7 +241,9 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
     const dependentRequest = useMemo(() => {
         if (!deleteTarget) return null;
         const pks = deleteTarget.type === 'batch' ? deleteTarget.pks : [deleteTarget.pk];
-        return buildDependentCountsQuery(table, pks);
+        // Every incoming link, a table the host does not list included: the database deletes
+        // or refuses through it all the same.
+        return buildDependentCountsQuery({ ...table, multiJoins: table.dependentJoins ?? table.multiJoins }, pks);
     }, [deleteTarget, table]);
     const dependents = useQuery({
         queryKey: editorKey('deleteDependents', dependentRequest?.query ?? '', dependentRequest?.variables ?? {}),

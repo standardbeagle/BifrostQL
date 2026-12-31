@@ -124,6 +124,13 @@ apply each breaking or behaviour-change step on the way.
   hid it, and Save kept it that way. Tiles in the way now move down and the tiles below a gap move up; a new tile takes
   the first free place, and a saved dashboard with covered tiles opens with each in sight. A tile can also be made
   smaller, with the new ↖ button, down to a minimum for its kind.
+- The embedded editor paints its own background and text colour from the theme tokens. `class="dark"` on a
+  page with no colours of its own gave near-white text on white.
+- The embedded editor calls `onLocate` for location changes only. A callback with a new identity, as one
+  using react-router's `navigate` has, was called again and undid browser Back.
+- The embedded editor's `tables` list also applies to related data: no child column, link or read for a
+  table that is not listed. The delete confirmation still counts what the delete reaches.
+
 - **Editing a report and saving it no longer drops parts of it.** The filter, sum totals, footer, page size, column
   labels and lower group levels stay. When a change of table or grouping takes one of them out, the editor says which
   before you save.

@@ -28,7 +28,7 @@ connection string it only checks that each rule parses.
 `column` keys in a `schema.table.column` rule.
 
 <!-- generated:begin key-count -->
-Model load accepts **200** built-in keys: 57 at model scope, 117 at table scope and 48 at column scope (a key can be valid at more than one scope).
+Model load accepts **201** built-in keys: 58 at model scope, 117 at table scope and 48 at column scope (a key can be valid at more than one scope).
 <!-- generated:end key-count -->
 
 ## Keys by feature

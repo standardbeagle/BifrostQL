@@ -87,6 +87,9 @@ apply each breaking or behaviour-change step on the way.
   named it, a `chat-media-column` with vision off included. The explore, aggregate and view tools no longer offer
   binary columns, and naming one is refused: `Column 'receipt' cannot be used in 'columns'; it holds binary data.` They
   no longer list `blind-index` columns either, which no read could return.
+- **`pin_to_dashboard` pins only a view of the same conversation.** It accepted any well-formed `viewId` and sent a
+  `pin-proposal` event for a view nobody had been shown. The server remembers the views it showed in memory: after a restart,
+  or on another node, the model has to show the view again.
 
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 

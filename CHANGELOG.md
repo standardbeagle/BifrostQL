@@ -90,6 +90,7 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **OData responses carry `OData-Version: 4.0`,** on every response, errors included, as OData 4.0 requires.
 - **Each table's feed has its own Atom `<id>` and `rel="self"`.** Every feed used the configured `Link` for both.
   `rel="self"` is now the feed's URL, built from `Link`'s scheme and host (never the request's `Host`), the
   mounted path, the table and any `since`/`limit`; a `?token=` value is never included. `Link` is kept as

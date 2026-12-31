@@ -46,6 +46,16 @@ public sealed class CoveringAdvisorTests
     }
 
     [Fact]
+    public void A_table_kept_in_the_order_a_statement_asks_for_needs_no_index_for_its_sort()
+    {
+        // ORDER BY the clustered key: the table is read in that order, without a sort.
+        var c = CoveringAdvisor.Candidate(
+            Read(Orders(), [], ["id", "total"], order: [new DbaIndexKeyColumn("id", false)]), SqlServer, out var served);
+        c.Should().BeNull();
+        served.Should().BeTrue();
+    }
+
+    [Fact]
     public void An_existing_covering_index_already_serves_the_family()
     {
         var orders = Orders(BifrostDbProvider.SqlServer, Index("ix_cust_total", 5, ["customer_id"], ["total"]));

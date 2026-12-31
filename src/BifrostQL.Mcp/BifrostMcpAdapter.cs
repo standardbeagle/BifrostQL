@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using BifrostQL.Core.Auth;
 
@@ -238,6 +239,9 @@ namespace BifrostQL.Mcp
             RequirePinnedProfile(_services, _authOptions, nameof(BifrostMcpAdapter));
         }
 
+        /// <summary>Opens the session's transport; the process's stdin/stdout unless a test sets its own.</summary>
+        internal Func<ITransport>? OpenTransport { get; init; }
+
         /// <summary>What this adapter serves the declarative tools from.</summary>
         internal McpServedSurface ServedSurface => new(_authOptions.Endpoint, _authOptions);
 
@@ -468,7 +472,8 @@ namespace BifrostQL.Mcp
             cancellationToken.ThrowIfCancellationRequested();
 
             var options = await CreateServerOptionsAsync(cancellationToken);
-            var transport = new StdioServerTransport(BifrostMcpServerFactory.ServerName, _loggerFactory);
+            var transport = OpenTransport?.Invoke()
+                ?? new StdioServerTransport(BifrostMcpServerFactory.ServerName, _loggerFactory);
             _server = McpServer.Create(transport, options, _loggerFactory, serviceProvider: null);
 
             // The session outlives StartAsync: it runs until the client closes

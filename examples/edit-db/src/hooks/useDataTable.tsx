@@ -21,7 +21,7 @@ import { columnFormatter } from "../lib/format-value";
 import { defaultColumnWidth } from "./useColumnSizingPersistence";
 import { detectContentKind, isBinaryDbType, isDeferredGridColumn, isLargeValueColumn, isJsonColumn } from "../lib/content-detect";
 import {
-    getFilterOperators,
+    getColumnFilterOperators,
     getRowPkValue,
     collectFilterErrors,
     serializeColumnFilters,
@@ -397,7 +397,7 @@ export const getTableColumns = (table: Table, schema: SchemaContextValue, onExpa
             const memberJoin = !anchorJoin
                 ? table.singleJoins.find((j: Join) => (j.sourceColumnNames ?? []).includes(c.name))
                 : undefined;
-            const operators = getFilterOperators(c.paramType);
+            const operators = getColumnFilterOperators(c);
 
             const def = anchorJoin
                 ? buildJoinColumn(c, anchorJoin, table, schema, operators, onOpenColumn)

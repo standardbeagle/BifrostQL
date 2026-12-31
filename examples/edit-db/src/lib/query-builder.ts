@@ -11,6 +11,7 @@ import { coerceForGql, gqlTypeOf } from './fk';
 import { resolveChildJoin, childFieldName } from './polymorphic';
 import { anchorJoinFor, isComposite } from './fk';
 import { isBinaryDbType, isDeferredGridColumn } from './content-detect';
+import { columnDateKind } from './format-value';
 import { labelColumnOf } from './row-label';
 
 /**
@@ -163,6 +164,24 @@ function isFilterOperator(value: unknown, paramType: string): value is string {
 export function getFilterOperators(paramType: string): string[] {
     const baseType = paramType.replace("!", "");
     return columnFilterOperators[baseType] ?? columnFilterOperators.String;
+}
+
+/**
+ * The operators a column's filter offers. A date column compares whatever scalar
+ * it travels as: `date` on every engine, and PostgreSQL's timestamps, are String.
+ */
+export function getColumnFilterOperators(column: Pick<Column, "paramType" | "dbType">): string[] {
+    return columnDateKind(column) ? NUMERIC_OPERATORS : getFilterOperators(column.paramType);
+}
+
+/**
+ * The timestamp scalar whose day bounds a date-time column takes, when the
+ * column travels as String: with the local offset if the column keeps a zone.
+ */
+function dayBoundType(column: Column, gqlType: string): string {
+    if (columnDateKind(column) !== "datetime") return gqlType;
+    const zoned = /^(timestamptz$|timestamp with )/i.test(column.dbType ?? "");
+    return zoned || gqlType === "DateTimeOffset" ? "DateTimeOffset" : "DateTime";
 }
 
 function noFilter(): FilterResult {
@@ -438,7 +457,9 @@ export function buildColumnFilters(columnFilters: ColumnFiltersState, table: Tab
             if (tuple) clauses.push(tuple);
             continue;
         }
-        if (!isFilterOperator(filterValue.operator, col.paramType)) {
+        // A String date column also keeps the text operators: a saved link may hold one.
+        if (!isFilterOperator(filterValue.operator, col.paramType)
+            && !getColumnFilterOperators(col).includes(filterValue.operator)) {
             errors.push(`Operator '${String(filterValue.operator)}' is not supported for column '${cf.id}'.`);
             continue;
         }
@@ -452,7 +473,7 @@ export function buildColumnFilters(columnFilters: ColumnFiltersState, table: Tab
 
         // Validated as the UI operator above; emitted as the WIRE operator here,
         // which for a date-only bound on a timestamp column may widen to a range.
-        const wire = toWireFilter(filterValue.operator, filterValue.value, gqlType);
+        const wire = toWireFilter(filterValue.operator, filterValue.value, dayBoundType(col, gqlType));
 
         if (wire.operator === "_between" || wire.operator === "_nbetween") {
             const range = wire.value as [unknown, unknown];

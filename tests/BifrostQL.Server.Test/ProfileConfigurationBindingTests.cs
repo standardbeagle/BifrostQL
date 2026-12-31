@@ -11,6 +11,8 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Testing;
 using Xunit;
 
 namespace BifrostQL.Server.Test;
@@ -115,7 +117,25 @@ public sealed class ProfileConfigurationBindingTests : IAsyncLifetime
         profiles["open"].Modules.Should().BeNull("control: a profile that omits modules keeps every module on");
     }
 
-    private async Task StartAsync(Dictionary<string, string?> profileSettings)
+    [Fact]
+    public async Task UnknownModuleName_IsNamedInAStartupWarning()
+    {
+        var log = new FakeLogCollector();
+        await StartAsync(new Dictionary<string, string?>
+        {
+            [$"Profiles:{Profile}:modules:0"] = "Soft-Delete",
+            [$"Profiles:{Profile}:modules:1"] = "soft-delte",
+            [$"Profiles:fine:modules:0"] = "tenant-filter",
+            [$"Profiles:open:label"] = "every module",
+        }, log);
+
+        var warning = log.GetSnapshot().Where(r => r.Message.Contains("module", StringComparison.OrdinalIgnoreCase)
+            && r.Level == LogLevel.Warning).Should().ContainSingle("only one profile names an unknown module").Which.Message;
+        warning.Should().Contain($"'{Profile}'").And.Contain("'soft-delte'");
+        warning.Should().NotContain("'Soft-Delete'", "module names are matched without regard to case");
+    }
+
+    private async Task StartAsync(Dictionary<string, string?> profileSettings, FakeLogCollector? log = null)
     {
         var settings = new Dictionary<string, string?>
         {
@@ -132,6 +152,8 @@ public sealed class ProfileConfigurationBindingTests : IAsyncLifetime
             web.ConfigureServices(services =>
             {
                 services.AddRouting();
+                if (log is not null)
+                    services.AddSingleton<ILoggerFactory>(new LoggerFactory(new[] { new FakeLoggerProvider(log) }));
                 services.AddBifrostQL(o => o
                     .BindConfiguration(config.GetSection("Bifrost"))
                     .BindConnectionString($"Data Source={_dbPath}")

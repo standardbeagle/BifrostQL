@@ -26,6 +26,10 @@ namespace BifrostQL.Core.Modules.Crypto
         internal const string FilterDeniedMessage =
             "A requested column may not be used in a filter, sort, or aggregate.";
 
+        /// <summary>Whether this guard refuses <paramref name="column"/> in a filter, sort or aggregate.</summary>
+        internal static bool IsEncrypted(ColumnDto column) =>
+            !string.IsNullOrWhiteSpace(column.GetMetadataValue(MetadataKeys.Crypto.Encrypt));
+
         // Security band, alongside the encrypt-on-write transformer.
         public int Priority => 40;
 
@@ -49,7 +53,7 @@ namespace BifrostQL.Core.Modules.Crypto
                 if (!table.ColumnLookup.TryGetValue(name, out var column))
                     continue;
 
-                if (!string.IsNullOrWhiteSpace(column.GetMetadataValue(MetadataKeys.Crypto.Encrypt)))
+                if (IsEncrypted(column))
                     throw new BifrostExecutionError(FilterDeniedMessage)
                     { ErrorCode = BifrostExecutionError.AccessDeniedCode };
             }

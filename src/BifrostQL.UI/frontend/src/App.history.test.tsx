@@ -51,7 +51,7 @@ function answer(query: string): unknown {
 }
 
 const orderReads = () => reads.filter((r) => r.query.startsWith('query Getorders'));
-const lastOrderRead = () => orderReads().at(-1)!;
+const lastOrderRead = () => orderReads().slice(-1)[0];
 const address = () => decodeURIComponent(window.location.pathname + window.location.search);
 const back = () => act(async () => { window.history.back(); });
 const forward = () => act(async () => { window.history.forward(); });
@@ -89,7 +89,8 @@ afterEach(() => {
 });
 
 async function open(path: string) {
-  window.history.replaceState(null, '', path);
+  // A push drops the entries an earlier test left ahead, so history.length counts this test's only.
+  window.history.pushState(null, '', path);
   render(<App />);
   await screen.findByRole('navigation', { name: 'Tables' });
 }
@@ -110,11 +111,11 @@ describe('browser Back and Forward over the grid', () => {
     reads = [];
     await back();
     await waitFor(() => expect(address()).toBe('/orders?sort=total:asc'));
-    await waitFor(() => expect(screen.getByTitle(/^Sort by Total/).closest('th')).toHaveAttribute('aria-sort', 'ascending'));
-    expect(screen.getByTitle(/^Sort by Region/).closest('th')).not.toHaveAttribute('aria-sort', 'ascending');
+    await waitFor(() => expect(screen.getByTitle(/^Sort by Total/).closest('th')?.getAttribute('aria-sort')).toBe('ascending'));
+    expect(screen.getByTitle(/^Sort by Region/).closest('th')?.getAttribute('aria-sort')).not.toBe('ascending');
 
     await forward();
-    await waitFor(() => expect(screen.getByTitle(/^Sort by Region/).closest('th')).toHaveAttribute('aria-sort', 'ascending'));
+    await waitFor(() => expect(screen.getByTitle(/^Sort by Region/).closest('th')?.getAttribute('aria-sort')).toBe('ascending'));
   });
 
   it('brings a removed filter back', async () => {
@@ -142,12 +143,12 @@ describe('browser Back and Forward over the grid', () => {
     await screen.findByRole('group', { name: 'Grouped by Region' });
     const entries = window.history.length;
 
-    fireEvent.click(tableLink(/^customers$/i));
+    fireEvent.click(tableLink(/^customers\b/i));
     await waitFor(() => expect(address()).toBe('/customers'));
     expect(window.history.length).toBe(entries + 1);
 
     await back();
-    expect(await screen.findByRole('group', { name: 'Grouped by Region' })).toBeInTheDocument();
+    await screen.findByRole('group', { name: 'Grouped by Region' });
     expect(address()).toBe('/orders?gb=region');
   });
 
@@ -161,6 +162,6 @@ describe('browser Back and Forward over the grid', () => {
 
     await waitFor(() => expect(address()).toBe('/orders'));
     await waitFor(() => expect(orderReads().length).toBeGreaterThan(0));
-    expect(await within(screen.getByRole('grid')).findByText('west')).toBeInTheDocument();
+    await within(screen.getByRole('grid')).findByText('west');
   });
 });

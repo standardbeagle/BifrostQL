@@ -100,13 +100,13 @@ describe('filtering a date column', () => {
     it('sends a range on a date column as the two days', async () => {
         const reads = open('String!', 'date', { operator: '_between', value: ['2026-12-01', '2026-12-31'] });
         await waitFor(() => expect(reads.length).toBeGreaterThan(0));
-        expect(reads[0].variables?.filter).toEqual({ ordered_at: { _between: ['2026-12-01', '2026-12-31'] } });
+        expect(reads[0].variables?.filter).toEqual({ ordered_at: { _gte: '2026-12-01', _lte: '2026-12-31' } });
     });
 
     it('covers the whole day on a PostgreSQL timestamp', async () => {
         const reads = open('String!', 'timestamp without time zone', { operator: '_eq', value: '2026-12-01' });
         await waitFor(() => expect(reads.length).toBeGreaterThan(0));
-        expect(reads[0].variables?.filter).toEqual({ ordered_at: { _between: ['2026-12-01T00:00:00.000', '2026-12-01T23:59:59.999'] } });
+        expect(reads[0].variables?.filter).toEqual({ ordered_at: { _gte: '2026-12-01T00:00:00.000', _lte: '2026-12-01T23:59:59.999' } });
     });
 
     it('names the local zone on a PostgreSQL timestamptz', async () => {

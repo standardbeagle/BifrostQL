@@ -106,6 +106,12 @@ namespace BifrostQL.Core.QueryModel
         internal bool TotalNotSelected { get; init; }
 
         /// <summary>
+        /// The caller selected the rows but no column of them (<c>data { __typename }</c>):
+        /// the row statement projects a constant, so there is still one row per record.
+        /// </summary>
+        internal bool RowsWithoutColumns { get; init; }
+
+        /// <summary>
         /// When set, the row window is a keyset seek over each row's S3 object-key suffix
         /// (<see cref="ISqlDialect.ObjectKeyExpression"/>): rows are ordered by that text in
         /// binary order and filtered to the range's bounds, all in SQL, so a listing page
@@ -616,9 +622,13 @@ namespace BifrostQL.Core.QueryModel
                 var columnSql = string.Join(",", fullColumns.Select(n => n.ToSelectSql(dbModel, DbTable, dialect, parameters)));
                 sqls[sqlKeyName] = PagedRowWindowSql(dbModel, dialect, parameters, columnSql, filter);
             }
+            else if (RowsWithoutColumns)
+            {
+                sqls[sqlKeyName] = PagedRowWindowSql(dbModel, dialect, parameters, $"1 {dialect.EscapeIdentifier("__row")}", filter);
+            }
 
             // Without a row statement the count is the only one, and a batch needs one.
-            if (IncludeResult && !(TotalNotSelected && fullColumns.Count > 0))
+            if (IncludeResult && !(TotalNotSelected && sqls.ContainsKey(sqlKeyName)))
             {
                 // Unfiltered totals may use the dialect's catalog-backed count
                 // (SQL Server: sys.partitions) — COUNT(*) scans the table on

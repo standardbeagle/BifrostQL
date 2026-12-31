@@ -102,6 +102,18 @@ public sealed class StatementsPerRequestTests : IAsyncLifetime
         root.GetProperty("limit").GetInt32().Should().Be(7);
     }
 
+    [Theory]
+    [InlineData("{ orders(limit: 7) { data { __typename } } }", 1)]
+    [InlineData("{ orders(limit: 7) { total data { __typename } } }", 2)]
+    public async Task RowsSelectedWithoutAColumn_AreReturned(string query, int statementCount)
+    {
+        var (statements, root) = await QueryAsync(query);
+
+        statements.Should().HaveCount(statementCount);
+        root.GetProperty("data").EnumerateArray().Select(r => r.GetProperty("__typename").GetString())
+            .Should().Equal(Enumerable.Repeat("orders", 7));
+    }
+
     private async Task<(IReadOnlyList<string> Statements, JsonElement Orders)> QueryAsync(string query)
     {
         var observer = new SqlObserver();

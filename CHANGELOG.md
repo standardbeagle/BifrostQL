@@ -83,6 +83,8 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **`data { __typename }` with no column answers its rows.** It failed with `Error trying to resolve field 'data'`.
+
 - **A custom mutation transformer that reads through the write's connection without declaring it sees the batch's
   earlier rows again.** Since 0.4.57 on a table with change history, and earlier on others, a rule that counted rows
   of the written table ("at most five open orders") and did not answer `true` from `RequiresWriteTransaction` was asked

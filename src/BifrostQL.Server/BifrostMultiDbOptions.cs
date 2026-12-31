@@ -337,6 +337,7 @@ namespace BifrostQL.Server
             // Register unconditionally so a runtime ReplaceAll on this same instance
             // is visible even if it starts empty.
             services.AddSingleton(_profileRegistry);
+            services.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter, UnknownProfileModuleWarning>();
 
             BifrostServiceRegistrar.RegisterTransformerServices(
                 services,

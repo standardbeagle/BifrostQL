@@ -252,6 +252,8 @@ export default async function run(d) {
   await d.hideCursor();
   await light("Cannot query field 'gift_note'", '248,81,73');
   await onAnswer();
+  // The app restarts while the voice explains the refusal: a slow start leaves no dead air.
+  const restarted = stage.act('restart');
   await d.sleep(2200);
   await cut(async () => {
     await showMain(d, at('/terminal'), hasTerm, {cover: false});
@@ -260,7 +262,6 @@ export default async function run(d) {
   await d.sleep(500);
   const stopped = [{t: 'cmd', s: 'dotnet run --urls http://127.0.0.1:5000'}, {t: 'ok', s: up.listening}, {t: 'out', s: '^C'}];
   await term(stopped);
-  const restarted = stage.act('restart');
   await d.sleep(500);
   await term([...stopped, {t: 'cmd', s: 'dotnet run --urls http://127.0.0.1:5000'}]);
   const back = await restarted;

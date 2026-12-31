@@ -1,119 +1,131 @@
 WEBVTT
 
-00:00:00.049 --> 00:00:02.625
+00:00:00.065 --> 00:00:02.641
 We're looking at a shop's four SQL Server tables.
 
-00:00:02.625 --> 00:00:04.676
+00:00:02.641 --> 00:00:04.692
 Sam builds the shop's screens and needs
 
-00:00:04.676 --> 00:00:06.358
+00:00:04.692 --> 00:00:06.374
 orders with customers and items,
 
-00:00:06.658 --> 00:00:08.856
+00:00:06.674 --> 00:00:08.872
 but there's no API. We'll give them one.
 
-00:00:10.224 --> 00:00:12.118
+00:00:10.317 --> 00:00:12.211
 We create an empty web app.
 
-00:00:12.118 --> 00:00:14.785
+00:00:12.211 --> 00:00:14.878
 BifrostQL is a .NET library that reads
 
-00:00:14.785 --> 00:00:17.381
+00:00:14.878 --> 00:00:17.474
 your schema and serves a GraphQL API.
 
-00:00:17.381 --> 00:00:20.538
+00:00:17.474 --> 00:00:20.631
 Then we add two packages, one for SQL Server.
 
-00:00:21.875 --> 00:00:23.289
+00:00:21.968 --> 00:00:23.382
 Here's appsettings.json
 
-00:00:23.289 --> 00:00:24.949
+00:00:23.382 --> 00:00:25.042
 with the connection string.
 
-00:00:24.949 --> 00:00:26.670
+00:00:25.042 --> 00:00:26.763
 Signing in is on by default.
 
-00:00:26.670 --> 00:00:28.822
+00:00:26.763 --> 00:00:28.915
 We disable it for this laptop only,
 
-00:00:29.072 --> 00:00:31.039
+00:00:29.165 --> 00:00:31.132
 so turn it on before others connect.
 
-00:00:32.368 --> 00:00:35.529
+00:00:32.473 --> 00:00:35.634
 In Program.cs, Register plugs in the SQL Server
 
-00:00:35.529 --> 00:00:38.758
+00:00:35.634 --> 00:00:38.863
 driver, then two lines add BifrostQL to the app.
 
-00:00:39.108 --> 00:00:41.527
+00:00:39.213 --> 00:00:41.632
 Yes, that's the whole eleven-line file.
 
-00:00:42.877 --> 00:00:44.921
+00:00:42.994 --> 00:00:45.038
 We run the app on port 5000,
 
-00:00:44.921 --> 00:00:47.038
+00:00:45.038 --> 00:00:47.155
 then open its /graphiql page.
 
-00:00:48.616 --> 00:00:49.759
+00:00:49.317 --> 00:00:50.460
 This is GraphiQL,
 
-00:00:49.759 --> 00:00:52.380
+00:00:50.460 --> 00:00:53.081
 the query page included with BifrostQL.
 
-00:00:52.380 --> 00:00:54.733
+00:00:53.081 --> 00:00:55.434
 We run Sam's request across orders,
 
-00:00:54.733 --> 00:00:56.817
+00:00:55.434 --> 00:00:57.518
 customers, items, and products.
 
-00:00:57.117 --> 00:00:59.235
+00:00:57.818 --> 00:00:59.936
 That's all four tables in one request.
 
-00:01:00.385 --> 00:01:02.246
+00:01:01.086 --> 00:01:02.947
 Side by side with SQL Server,
 
-00:01:02.246 --> 00:01:04.878
+00:01:02.947 --> 00:01:05.579
 the answer matches: order 1 for Ada Park,
 
-00:01:04.878 --> 00:01:06.996
+00:01:05.579 --> 00:01:07.697
 one trail tent and two headlamps.
 
-00:01:08.323 --> 00:01:09.655
+00:01:09.069 --> 00:01:10.733
+Here's what SQL Server ran.
+
+00:01:10.733 --> 00:01:13.507
+For five orders, connecting four tables takes
+
+00:01:13.507 --> 00:01:16.527
+four queries in one round trip. At five thousand,
+
+00:01:16.827 --> 00:01:19.653
+it's still four, with no query per order.
+
+00:01:21.022 --> 00:01:22.354
 Then Sam comes back wanting
 
-00:01:09.655 --> 00:01:10.937
+00:01:22.354 --> 00:01:23.636
 a gift note on each order.
 
-00:01:10.937 --> 00:01:13.157
+00:01:23.636 --> 00:01:25.856
 So we add that column to orders in plain SQL.
 
-00:01:14.521 --> 00:01:17.567
+00:01:27.296 --> 00:01:30.342
 Add gift_note to the query now, and it's refused.
 
-00:01:17.867 --> 00:01:19.727
+00:01:30.642 --> 00:01:32.502
 The running app still has the tables
 
-00:01:19.727 --> 00:01:21.587
+00:01:32.502 --> 00:01:34.362
 as it loaded them, so we restart it.
 
-00:01:24.488 --> 00:01:27.447
+00:01:36.878 --> 00:01:39.837
 After the restart, the same query answers,
 
-00:01:27.447 --> 00:01:29.984
+00:01:39.837 --> 00:01:42.374
 and gift_note is there, null so far.
 
-00:01:30.828 --> 00:01:33.186
+00:01:43.220 --> 00:01:45.578
 So we run a mutation to write "Happy birthday"
 
-00:01:33.186 --> 00:01:35.697
+00:01:45.578 --> 00:01:48.089
 on Ada's order, and the next query reads it back.
 
-00:01:36.047 --> 00:01:38.687
+00:01:48.439 --> 00:01:51.079
 And nobody touched Program.cs.
 
-00:01:40.116 --> 00:01:42.459
+00:01:52.483 --> 00:01:54.826
 Sam has every order with its customer,
 
-00:01:42.459 --> 00:01:43.754
+00:01:54.826 --> 00:01:56.121
 items, and gift note.
 

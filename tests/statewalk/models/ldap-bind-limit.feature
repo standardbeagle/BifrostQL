@@ -1,0 +1,49 @@
+Feature: ldap-bind-limit
+
+Scenario: a known address signs in while the account's window is full
+  Do beginRight on home as client
+  Do heldSignsIn on home
+  Do beginWrong on away as client
+  Do beginWrong on away as client
+  Do beginWrong on home as client
+  Do knownFails on home
+  Do heldFails on away
+  Do heldFails on away
+  Do beginRight on home as client
+  Do knownSignsIn on home
+
+Scenario: failures from one address leave a new address its own window
+  Do beginWrong on away as client
+  Do beginWrong on away as client
+  Do beginRight on away as client
+  Expect refused rate-limited
+  Do beginRight on home as client
+  Do heldSignsIn on home
+
+Scenario: sign-ins one after another do not add up
+  Do beginRight on home as client
+  Do heldSignsIn on home
+  Do beginRight on home as client
+  Do knownSignsIn on home
+  Do beginRight on home as client
+  Do knownSignsIn on home
+  Do beginRight on home as client
+  Do knownSignsIn on home
+
+Scenario: a known address has more binds in progress than its window with the account
+  Do beginRight on home as client
+  Do heldSignsIn on home
+  Do beginRight on home as client
+  Do beginRight on home as client
+  Do beginRight on home as client
+  Do beginRight on home as client
+  Expect refused rate-limited
+
+Scenario: a day without a sign-in makes a known address new
+  Do beginRight on home as client
+  Do heldSignsIn on home
+  Do dayPasses on svc
+  Do beginRight on home as client
+  Do beginRight on home as client
+  Do beginRight on home as client
+  Expect refused rate-limited

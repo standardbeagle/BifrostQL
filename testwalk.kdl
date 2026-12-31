@@ -90,3 +90,10 @@ tier "ui-hook-models" {
   run "pnpm" "--dir" "src/BifrostQL.UI/frontend" "exec" "vitest" "run" "models" "--passWithNoTests" "--reporter=junit" "--outputFile={reports}/ui-hook-models.xml"
   reports "junit"
 }
+
+// The limits on failed LDAP binds, driven through the bind code.
+tier "ldap-bind-limit-model" {
+  named-only
+  run "bash" "tests/statewalk/ldap-bind-limit.sh"
+  reports "none"
+}

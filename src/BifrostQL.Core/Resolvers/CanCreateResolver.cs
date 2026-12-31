@@ -1,4 +1,3 @@
-using System.Text.Json;
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
@@ -40,7 +39,7 @@ public sealed class CanCreateResolver : IBifrostResolver, IFieldResolver
     public async ValueTask<object?> ResolveAsync(IBifrostFieldContext context)
     {
         var tableName = context.GetArgument<string>("table") ?? "";
-        var values = ProposedValues(context.HasArgument("values") ? context.GetArgument<object?>("values") : null);
+        var values = JsonObjectArgument.Read(context, "values", "column values") ?? new Dictionary<string, object?>();
 
         // The write path's client-name rule: an unknown, ambiguous or hidden table is one sanitized
         // miss, and a history target takes no client writes.
@@ -105,56 +104,6 @@ public sealed class CanCreateResolver : IBifrostResolver, IFieldResolver
             // A context key a tenant pin, an auto-filter claim or the write scope needs is missing:
             // the insert fails closed the same way, so the answer is no.
             return false;
-        }
-    }
-
-    /// <summary>
-    /// The proposed row: the <c>JSON</c> scalar hands the argument over as JSON text (a variable's
-    /// object, or a string literal), which must be an object. Each member becomes the CLR value a
-    /// GraphQL input of that shape would bind: text, a whole number as <see cref="long"/>, any other
-    /// number as <see cref="decimal"/>, a boolean, or null; a nested object or array stays JSON text.
-    /// </summary>
-    private static Dictionary<string, object?> ProposedValues(object? argument)
-    {
-        var values = new Dictionary<string, object?>(StringComparer.Ordinal);
-        switch (argument)
-        {
-            case null:
-                return values;
-            case IDictionary<string, object?> map:
-                foreach (var (key, value) in map)
-                    values[key] = value;
-                return values;
-            case string text:
-            {
-                JsonDocument document;
-                try
-                {
-                    document = JsonDocument.Parse(text);
-                }
-                catch (JsonException)
-                {
-                    throw new BifrostExecutionError("values must be a JSON object of column values.");
-                }
-                using (document)
-                {
-                    if (document.RootElement.ValueKind != JsonValueKind.Object)
-                        throw new BifrostExecutionError("values must be a JSON object of column values.");
-                    foreach (var member in document.RootElement.EnumerateObject())
-                        values[member.Name] = member.Value.ValueKind switch
-                        {
-                            JsonValueKind.String => member.Value.GetString(),
-                            JsonValueKind.Number => member.Value.TryGetInt64(out var whole) ? whole : member.Value.GetDecimal(),
-                            JsonValueKind.True => true,
-                            JsonValueKind.False => false,
-                            JsonValueKind.Null => null,
-                            _ => member.Value.GetRawText(),
-                        };
-                }
-                return values;
-            }
-            default:
-                throw new BifrostExecutionError("values must be a JSON object of column values.");
         }
     }
 

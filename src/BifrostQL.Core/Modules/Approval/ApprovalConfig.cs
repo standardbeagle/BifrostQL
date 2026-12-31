@@ -94,8 +94,8 @@ namespace BifrostQL.Core.Modules.Approval
                     $"'{MetadataKeys.Approval.Marker}' on '{table.TableSchema}.{table.DbName}' must be " +
                     $"'{MetadataKeys.Approval.Enabled}'; it is a plain opt-in switch, not a value.");
 
-            var approverRole = table.GetMetadataValue(MetadataKeys.Approval.ApproverRole);
-            if (string.IsNullOrWhiteSpace(approverRole))
+            var approverRole = ParseApproverRole(table);
+            if (approverRole is null)
                 throw new InvalidOperationException(
                     $"'{MetadataKeys.Approval.Marker}' on '{table.TableSchema}.{table.DbName}' requires an " +
                     $"'{MetadataKeys.Approval.ApproverRole}': an approval gate with no approver can never be " +
@@ -103,10 +103,23 @@ namespace BifrostQL.Core.Modules.Approval
 
             var selfApprove = ParseSelfApprove(table);
 
-            return new ApprovalConfig(requiresApproval: true, approverRole.Trim(), selfApprove);
+            return new ApprovalConfig(requiresApproval: true, approverRole, selfApprove);
         }
 
-        private static bool ParseSelfApprove(IDbTable table)
+        /// <summary>
+        /// The table's <c>approver-role</c>, trimmed; null when absent or blank. Shared with
+        /// <see cref="Deferred.DeferredConfig"/>, whose <c>until-approved</c> hold names its
+        /// reviewer with the same key; each caller says in its own words why it needs one.
+        /// </summary>
+        internal static string? ParseApproverRole(IDbTable table)
+            => table.GetMetadataValue(MetadataKeys.Approval.ApproverRole)?.Trim() is { Length: > 0 } role ? role : null;
+
+        /// <summary>
+        /// The table's <c>self-approve</c>: true when absent or blank, and an
+        /// <see cref="InvalidOperationException"/> on a token that is neither true nor false. The
+        /// only reading of the key, shared with <see cref="Deferred.DeferredConfig"/>.
+        /// </summary>
+        internal static bool ParseSelfApprove(IDbTable table)
         {
             var raw = table.GetMetadataValue(MetadataKeys.Approval.SelfApprove);
             if (string.IsNullOrWhiteSpace(raw))

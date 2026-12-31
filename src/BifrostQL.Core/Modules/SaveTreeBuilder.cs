@@ -57,6 +57,10 @@ public sealed class SaveTreeBuilder
         var scalar = TreeSyncEngine.ExtractScalarData(table, node);
         var op = ResolveOp(table, node, scalar);
 
+        // An existing row is written only while it hangs under the parent it is nested in.
+        var underParent = parentLink is null || op == TreeSyncOperationType.Insert
+            ? null
+            : TreeSyncEngine.UnderParent(parentLink, parentKnown, parentInstanceId);
         string? thisInstanceId = null;
         switch (op)
         {
@@ -70,6 +74,7 @@ public sealed class SaveTreeBuilder
                     Table = table,
                     OperationType = TreeSyncOperationType.Delete,
                     Data = keyData,
+                    UnderParent = underParent,
                     Depth = depth,
                 });
                 break;
@@ -87,6 +92,7 @@ public sealed class SaveTreeBuilder
                     Table = table,
                     OperationType = TreeSyncOperationType.Update,
                     Data = scalar,
+                    UnderParent = underParent,
                     Depth = depth,
                 });
                 break;
@@ -97,6 +103,7 @@ public sealed class SaveTreeBuilder
                 break;
         }
 
+        var written = operations[^1];
         // The values to hand down: an inserted parent's row as built (a generated key is not
         // known yet, so children defer to this instance); an updated/deleted parent's own.
         var thisKnown = TreeSyncEngine.KnownValues(thisInstanceId != null ? operations[^1].Data : scalar, null);
@@ -107,7 +114,11 @@ public sealed class SaveTreeBuilder
             if (children == null)
                 continue;
             foreach (var child in children)
+            {
+                var childOp = operations.Count;
                 WalkNode(multiLink.Value.ChildTable, child, depth + 1, multiLink.Value, thisKnown, thisInstanceId, operations);
+                written.HasNewRows |= operations[childOp].OperationType == TreeSyncOperationType.Insert;
+            }
         }
     }
 

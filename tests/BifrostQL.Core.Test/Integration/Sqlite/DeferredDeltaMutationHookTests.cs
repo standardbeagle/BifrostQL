@@ -422,6 +422,20 @@ public sealed class DeferredDeltaMutationHookTests : IAsyncLifetime
             .Should().Contain("hold-events").And.Contain("approver-role");
     }
 
+    // The review queue is what reads self-approve on a table with no approval gate, so its value
+    // is checked there too. The typo used to load and count as true.
+    [Fact]
+    public async Task HoldUntilApproved_WithAnUnreadableSelfApprove_RefusesModelLoad()
+    {
+        var act = () => LoadModelAsync(
+            "main.widgets { emit-events: insert; hold-events: until-approved; approver-role: manager; self-approve: flase }",
+            ":root { outbox-table: main.__outbox }");
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message
+            .Should().Contain("'self-approve' on 'main.widgets' has an unrecognized value 'flase'; " +
+                "use one of true, yes, on, 1, enabled (true) or false, no, off, 0, disabled (false).");
+    }
+
     [Fact]
     public async Task HoldEvents_OutboxWithoutHoldColumns_RefusesModelLoad()
     {
@@ -923,6 +937,68 @@ public sealed class DeferredDeltaMutationHookTests : IAsyncLifetime
         result.Errors.Should().BeNullOrEmpty();
         GraphQlJson(result).Should().Contain("false");
         (await ScalarAsync("SELECT state FROM change_sets WHERE id=97")).Should().Be("held");
+    }
+
+    private const string HoldWithoutGate =
+        "main.widgets {{ hold-events: until-approved; approver-role: manager; self-approve: {0} }}";
+
+    // Model load refuses the value, so it is put in after the load: the queue itself must not
+    // read a value it cannot understand as "the requester may decide".
+    [Theory]
+    [InlineData(true, "requester")]
+    [InlineData(false, "requester")]
+    [InlineData(true, "reviewer")]
+    [InlineData(false, "reviewer")]
+    public async Task ReviewQueue_WithAnUnreadableSelfApprove_LetsNobodyDecide(bool approve, string caller)
+    {
+        var model = await LoadModelAsync(string.Format(HoldWithoutGate, "false"), ":root { outbox-table: main.__outbox }");
+        model.GetTableFromDbName("widgets").Metadata[MetadataKeys.Approval.SelfApprove] = "flase";
+        await SeedReviewHoldAsync(107, "requester", "tenant-1");
+
+        (await DecideAsync(model, 107, approve, caller)).Should().BeFalse();
+
+        (await ScalarAsync("SELECT state FROM change_sets WHERE id=107")).Should().Be("held");
+        (await ScalarAsync("SELECT state FROM __outbox WHERE id=107")).Should().Be("pending_hold");
+    }
+
+    [Theory]
+    [InlineData(" OFF ", true, "requester", false)]
+    [InlineData(" OFF ", false, "requester", false)]
+    [InlineData(" OFF ", true, "reviewer", true)]
+    [InlineData(" OFF ", false, "reviewer", true)]
+    [InlineData("Yes", true, "requester", true)]
+    [InlineData("Yes", false, "requester", true)]
+    public async Task ReviewQueue_WithoutAnApprovalGate_FollowsSelfApprove(
+        string selfApprove, bool approve, string caller, bool decided)
+    {
+        var model = await LoadModelAsync(string.Format(HoldWithoutGate, "true"), ":root { outbox-table: main.__outbox }");
+        model.GetTableFromDbName("widgets").Metadata[MetadataKeys.Approval.SelfApprove] = selfApprove;
+        await SeedReviewHoldAsync(108, "requester", "tenant-1");
+        await Exec("UPDATE widgets SET name='edited', version=2 WHERE id=1");
+
+        (await DecideAsync(model, 108, approve, caller)).Should().Be(decided);
+
+        (await ScalarAsync("SELECT state FROM change_sets WHERE id=108"))
+            .Should().Be(!decided ? "held" : approve ? "released" : "undone");
+    }
+
+    // The approval gate trims its approver role; the review queue compared the raw text.
+    [Fact]
+    public async Task ReviewQueue_ReadsTheApproverRoleAsTheApprovalGateDoes()
+    {
+        var model = await LoadModelAsync(string.Format(HoldWithoutGate, "false"), ":root { outbox-table: main.__outbox }");
+        model.GetTableFromDbName("widgets").Metadata[MetadataKeys.Approval.ApproverRole] = " manager ";
+        await SeedReviewHoldAsync(109, "requester", "tenant-1");
+
+        (await DecideAsync(model, 109, approve: true, "reviewer")).Should().BeTrue();
+    }
+
+    private static async Task<bool> DecideAsync(IDbModel model, long id, bool approve, string caller)
+    {
+        var queue = new DeferredReviewQueue(model, new SqliteDbConnFactory(ConnString),
+            BuildMutationExecutor(model), new PolicyEvaluator());
+        var identity = Reviewer(caller, "tenant-1");
+        return approve ? await queue.ApproveAsync(id, identity) : await queue.RejectAsync(id, identity) is not null;
     }
 
     // A host without tenants stores a NULL tenant and its reviewers carry none; `tenant = NULL`

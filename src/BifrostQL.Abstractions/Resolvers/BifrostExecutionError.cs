@@ -449,6 +449,29 @@ namespace BifrostQL.Core.Resolvers
             return false;
         }
 
+        /// <summary>
+        /// The answer for an insert that brings its own value for a column the database numbers, as an
+        /// upsert with the id of a row that does not exist does.
+        /// </summary>
+        private const string GeneratedIdMessage =
+            "The database gives a new row its id, so a write cannot choose one. Leave the id out to insert a new row.";
+
+        /// <summary>
+        /// True when the exception chain holds a driver error whose code says the write gave a value to a
+        /// column only the database fills: SQL Server error 544 (an identity column) and PostgreSQL
+        /// SQLSTATE <c>428C9</c> (<c>GENERATED ALWAYS</c>). The other engines store the value.
+        /// </summary>
+        private static bool IsGeneratedValueRefused(Exception? ex)
+        {
+            for (var current = ex; current != null; current = current.InnerException)
+            {
+                if (current is DbException db
+                    && (db.SqlState == "428C9" || db.Data[SqlServerErrorNumberKey] is "544"))
+                    return true;
+            }
+            return false;
+        }
+
         /// <summary>PostgreSQL <c>insufficient_privilege</c>.</summary>
         private const string InsufficientPrivilegeSqlState = "42501";
 
@@ -618,6 +641,9 @@ namespace BifrostQL.Core.Resolvers
 
             if (IsInvalidValue(ex))
                 return new BifrostExecutionError(InvalidValueMessage, ex) { ErrorCode = InvalidValueCode };
+
+            if (IsGeneratedValueRefused(ex))
+                return new BifrostExecutionError(GeneratedIdMessage, ex) { ErrorCode = ColumnReadOnlyCode };
 
             if (IsPermissionDenied(ex))
                 return new BifrostExecutionError(PermissionDeniedMessage, ex) { ErrorCode = PermissionDeniedCode };

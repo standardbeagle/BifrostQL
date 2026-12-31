@@ -47,6 +47,22 @@ namespace BifrostQL.Core.Modules.History
         }
 
         /// <summary>
+        /// Whether some caller reads null for <paramref name="column"/> of
+        /// <paramref name="historyTable"/> because a table recorded there withholds its column of
+        /// that name. Such a field is nullable whatever the column's own constraint.
+        /// </summary>
+        public static bool MayBeWithheld(IDbModel model, IDbTable historyTable, ColumnDto column)
+            => Schema.HistorySurface.IsHistoryTarget(model, historyTable)
+               && model.Tables
+                   .Where(tracked => tracked.ColumnLookup.ContainsKey(column.ColumnName)
+                                     && ReferenceEquals(Schema.HistorySurface.ResolveReadTarget(model, tracked), historyTable))
+                   .Select(tracked => new HistoryTrailReader(tracked, new Dictionary<string, object?>()))
+                   .Any(reader => reader.Holds(column.ColumnName) == Content.TrackedValue
+                                  && (!reader.IsPlain(column.ColumnName)
+                                      || reader._policy.ReadDenyColumns.Contains(column.ColumnName)
+                                      || reader._policy.ReadRequires.ContainsKey(column.ColumnName)));
+
+        /// <summary>
         /// Refuses a client filter or sort on a trail column that holds a value this caller is not
         /// shown as stored: which entries match, and their order, would tell it.
         /// </summary>

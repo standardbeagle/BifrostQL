@@ -595,4 +595,60 @@ public class HistoryMetadataValidationTests
         var act = () => ModelConfigValidator.Validate(AutoFilteredOrders("Region:region", "maybe"));
         act.Should().Throw<InvalidOperationException>().Which.Message.Should().Contain(MetadataKeys.History.RequireScope);
     }
+
+    [Fact]
+    public void AutoFilteredTable_ScopeColumnThatCannotTakeEveryValue_IsNotCarried()
+    {
+        foreach (var historyTable in new Action<DbModelTestFixture.TableBuilder>[]
+                 {
+                     t => t.WithColumn("region", "nvarchar", isNullable: false),
+                     t => t.WithColumn("region", "int", isNullable: true),
+                 })
+            ModelConfigValidator.HistoryScopeAdvisories(AutoFilteredOrders("Region:region", historyTable: historyTable))
+                .Should().ContainSingle().Which.Should().Contain("'Region'");
+    }
+
+    [Fact]
+    public void ProfileThatStopsTheTrailFromFollowingTheAutoFilter_Widens()
+    {
+        static void Carrying(DbModelTestFixture.TableBuilder t) => t.WithColumn("region", "nvarchar", isNullable: true);
+        var scoped = AutoFilteredOrders("Region:region", historyTable: Carrying);
+        var replaced = AutoFilteredOrders("Region:region", historyTable: t =>
+        {
+            Carrying(t);
+            t.WithMetadata(MetadataKeys.Security.AutoFilter, "actor:sub");
+        });
+
+        BifrostQL.Core.Schema.ProfileOverlayGuard.FindWidening(scoped, scoped).Should().BeEmpty();
+        BifrostQL.Core.Schema.ProfileOverlayGuard.FindWidening(scoped, replaced)
+            .Should().ContainSingle().Which.Should().Contain("dbo.orders").And.Contain(MetadataKeys.Security.AutoFilter);
+    }
+
+    [Theory]
+    [InlineData(null, null, "tenant_id : Int!")]
+    [InlineData("tenant_id", null, "tenant_id : Int\n")]
+    [InlineData("tenant_id", "guest", "tenant_id : Int\n")]
+    public void HistoryTableColumn_IsNullableWhenTheTrackedTableWithholdsIt(string? readDeny, string? deniedRoles, string field)
+    {
+        var model = DbModelTestFixture.Create()
+            .WithModelMetadata(MetadataKeys.History.Table, "dbo.__history")
+            .WithTable("orders", t =>
+            {
+                t.WithSchema("dbo").WithPrimaryKey("Id").WithColumn("tenant_id", "int")
+                    .WithMetadata(MetadataKeys.History.Enabled, MetadataKeys.History.AllOperations);
+                if (readDeny is not null)
+                    t.WithMetadata(MetadataKeys.Policy.ReadDeny, readDeny);
+                if (deniedRoles is not null)
+                    t.WithMetadata(MetadataKeys.Policy.ReadDenyRoles, deniedRoles);
+            })
+            .WithTable("__history", t =>
+            {
+                WithHistoryColumns(t);
+                t.WithColumn("tenant_id", "int");
+            })
+            .Build();
+
+        var sdl = new BifrostQL.Core.Schema.TableSchemaGenerator(model.GetTableFromDbName("__history")).GetTableTypeDefinition(model);
+        sdl.ReplaceLineEndings("\n").Should().Contain(field);
+    }
 }

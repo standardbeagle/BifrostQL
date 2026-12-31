@@ -1927,8 +1927,8 @@ namespace BifrostQL.Core.Model
 
             var historyTable = HistoryConfig.FromTable(table).ResolveTargetName(model);
             return $"does not scope '{Schema.HistorySurface.HistoryFieldName(table)}': the history table '{historyTable}' " +
-                   $"carries no scope column for {string.Join(", ", missing.Select(c => $"'{c}'"))}. Add a nullable column of " +
-                   "each name to it, and every entry records the row's value there. A name the history contract uses " +
+                   $"carries no scope column for {string.Join(", ", missing.Select(c => $"'{c}'"))}. Give it a nullable column of " +
+                   "the same name, type and size for each, and every entry records the row's value there. A name the history contract uses " +
                    $"({string.Join(", ", MetadataKeys.History.HistoryColumns)}) cannot be one: rename the column, or set " +
                    $"'{MetadataKeys.Security.AutoFilter}' or '{MetadataKeys.Policy.RowScope}' on the history table itself.";
         }

@@ -1,6 +1,7 @@
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
+using BifrostQL.Core.Modules.History;
 using BifrostQL.Core.Utils;
 using System.Reflection;
 
@@ -30,6 +31,8 @@ namespace BifrostQL.Core.Schema;
 /// leaves without any policy;</item>
 /// <item><c>policy-default</c> is added as <c>deny</c>.</item>
 /// </list>
+/// A profile whose metadata stops a trail from following its table's <c>auto-filter</c> (a filter
+/// added to the history table, or another history table) widens it.
 /// Any other change to a tenant, soft-delete or policy key (including role lists, exemptions,
 /// the admin role, deny mode and the tenant context key) counts as widening: fail closed.
 /// </summary>
@@ -112,6 +115,11 @@ public static class ProfileOverlayGuard
                     (StringNormalizer.Normalize(baseTable.TableSchema), StringNormalizer.Normalize(baseTable.DbName)),
                     out var profileTable))
                 continue;
+
+            if (HistoryAutoFilterScope.For(baseModel, baseTable).IsActive
+                && HistorySurface.ResolveReadTarget(profileModel, profileTable) is not null
+                && !HistoryAutoFilterScope.For(profileModel, profileTable).IsActive)
+                widened.Add($"{name} '{MetadataKeys.Security.AutoFilter}' scopes its history in the base and not in the profile");
 
             var baseHidden = baseModel.HiddenTables.Contains(baseTable);
             if (baseHidden && profileVisible.Contains(profileTable))

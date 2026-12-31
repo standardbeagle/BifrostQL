@@ -32,11 +32,15 @@ namespace BifrostQL.Core.Modules.History
         }
 
         /// <summary>
-        /// The auto-filter columns the history table cannot carry: it has no column of that name,
-        /// or the name is one of the history contract's own. With any missing, nothing is copied
+        /// The auto-filter columns the history table cannot carry: it has no column of that name
+        /// that takes every value of the tracked one (<see cref="Carries"/>), or the name is one of
+        /// the history contract's own. With any missing, nothing is copied
         /// and the trail is not scoped by the filter; model load reports it.
         /// </summary>
         public IReadOnlyList<string> MissingColumns { get; }
+
+        /// <summary>Whether the trail is scoped by the tracked table's filter.</summary>
+        public bool IsActive => _historyTable is not null;
 
         /// <summary>
         /// The scope of <paramref name="table"/>'s trail. Empty for a table with no
@@ -75,7 +79,8 @@ namespace BifrostQL.Core.Modules.History
             foreach (var source in SourceColumns(table))
             {
                 if (!MetadataKeys.History.HistoryColumns.Contains(source, StringComparer.OrdinalIgnoreCase)
-                    && historyTable.ColumnLookup.TryGetValue(source, out var target))
+                    && historyTable.ColumnLookup.TryGetValue(source, out var target)
+                    && (!table.ColumnLookup.TryGetValue(source, out var tracked) || Carries(target, tracked)))
                     columns.Add((source, target));
                 else
                     missing.Add(source);
@@ -83,6 +88,21 @@ namespace BifrostQL.Core.Modules.History
             return missing.Count == 0
                 ? new HistoryAutoFilterScope(historyTable, columns, missing)
                 : new HistoryAutoFilterScope(null, Array.Empty<(string, ColumnDto)>(), missing);
+        }
+
+        // An entry must never fail the write it records, nor an erasure's entry, which holds no
+        // value: the column is nullable and takes whatever the tracked one does. The database fills
+        // a computed column itself.
+        private static bool Carries(ColumnDto target, ColumnDto tracked)
+        {
+            static string TypeName(ColumnDto column) => column.DataType.Split('(')[0].Trim();
+            static bool Holds(int? limit, int? needed) => limit is null || (needed is not null && limit >= needed);
+            return target.IsComputed
+                || (target.IsNullable
+                    && string.Equals(TypeName(target), TypeName(tracked), StringComparison.OrdinalIgnoreCase)
+                    && Holds(target.CharacterMaxLength, tracked.CharacterMaxLength)
+                    && Holds(target.NumericPrecision, tracked.NumericPrecision)
+                    && target.NumericScale == tracked.NumericScale);
         }
 
         /// <summary>

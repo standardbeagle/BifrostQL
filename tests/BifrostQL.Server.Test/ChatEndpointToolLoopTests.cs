@@ -132,10 +132,20 @@ namespace BifrostQL.Server.Test
             return (text!, result.IsError == true);
         }
 
-        private async Task<List<SseEvent>> AskAsync(HttpClient client, long conversation, string tenant = "tenant-a")
+        /// <summary>
+        /// Posts and reads to the turn's end, or to a confirmation card: nobody answers one here, so
+        /// an unexpected card is returned at once and not waited out.
+        /// </summary>
+        private async Task<List<SseEvent>> AskAsync(HttpClient client, long conversation)
         {
-            using var response = await _h.PostMessageAsync(client, conversation, "Please.", tenant);
-            return SseReader.Parse(await response.Content.ReadAsStringAsync());
+            using var response = await _h.PostMessageAsync(
+                client, conversation, "Please.", completion: HttpCompletionOption.ResponseHeadersRead);
+            using var reader = new StreamReader(await response.Content.ReadAsStreamAsync());
+            var events = new List<SseEvent>();
+            do
+                events.Add(await SseReader.ReadNextAsync(reader));
+            while (events[^1].Name is not ("done" or "error" or "confirmation"));
+            return events;
         }
 
         private JsonElement InputSchema(string tool)

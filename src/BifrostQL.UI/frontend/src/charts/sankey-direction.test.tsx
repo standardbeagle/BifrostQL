@@ -29,7 +29,7 @@ describe("a sankey in a narrow box", () => {
   afterEach(() => { cleanup(); });
 
   it("draws a chart's flow from left to right", () => {
-    const { container } = render(<SankeyChart data={{ kind: "sankey", nodes, links }} dimensions={[]} fill />);
+    const { container } = render(<SankeyChart type="sankey" measures={[]} data={{ kind: "sankey", nodes, links }} dimensions={[]} fill />);
     const x = barX(container);
     expect(Object.keys(x)).toEqual(["west", "open"]);
     expect(x.west).toBeLessThan(x.open);

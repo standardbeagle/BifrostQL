@@ -266,7 +266,7 @@ export function sizeUsagePoints(rows: IndexHealthRow[]): { name: string; sizeByt
 
 /** The label an action reads as on a button ("drop-index" → "Drop index"). */
 export function actionLabel(action: string): string {
-  return action.charAt(0).toUpperCase() + action.slice(1).replaceAll('-', ' ');
+  return action.charAt(0).toUpperCase() + action.slice(1).replace(/-/g, ' ');
 }
 
 /**

@@ -209,6 +209,10 @@ apply each breaking or behaviour-change step on the way.
 - **`LEN` in a computed expression counts characters on MySQL.** It counted bytes, so `LEN` of `José` answered 5 where
   the other engines answer 4. `BYTE_LEN` still counts the bytes of a binary value.
 
+- **`_rawQuery(params:)` takes an object.** Every request that sent one failed with `INVALID_OPERATION`. Each member
+  binds under its name as text, a number, a boolean or null; an object or array inside it binds as its JSON text. A
+  value that is not an object is refused with a message that says so.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

@@ -234,6 +234,21 @@ namespace BifrostQL.Core.Resolvers
         /// </summary>
         internal static void BindNegativeZeroAsText(Type parameterType) => NegativeZeroAsTextParameterTypes[parameterType] = true;
 
+        // Parameter types whose provider writes a decimal as text (see BindStandaloneDecimalAsDouble).
+        private static readonly ConcurrentDictionary<Type, bool> StandaloneDecimalAsDoubleParameterTypes = new();
+
+        /// <summary>
+        /// Registers a provider parameter type that writes a <see cref="decimal"/> as text. A column
+        /// converts that text to its own type, but SQL a caller wrote may compare the parameter with
+        /// an expression, which converts nothing, so there it is bound as a <see cref="double"/>.
+        /// Called by the dialect package (SQLite, where any text sorts above any number).
+        /// </summary>
+        internal static void BindStandaloneDecimalAsDouble(Type parameterType) => StandaloneDecimalAsDoubleParameterTypes[parameterType] = true;
+
+        /// <summary>The value to bind for a parameter of SQL a caller wrote, whose use in it is unknown.</summary>
+        internal static object? ToStandaloneValue(DbParameter parameter, object? value)
+            => value is decimal number && StandaloneDecimalAsDoubleParameterTypes.ContainsKey(parameter.GetType()) ? (double)number : value;
+
         private static bool IsNegativeZero(object? value) => value switch
         {
             double d => d == 0 && double.IsNegative(d),

@@ -74,6 +74,11 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **`UseBifrostSpa` with no web root folder stops startup.** It started, and every page of the app answered 404.
+  It now throws `InvalidOperationException` naming the folder.
+- **`UseBifrostSpa` warns when the playground sits on `/`.** `/` serves GraphiQL instead of the app; the warning
+  names the setting to change (`BifrostQL:Playground`, for example `/playground`).
+
 - **Editing a report and saving it no longer drops parts of it.** The filter, sum totals, footer, page size, column
   labels and lower group levels stay. When a change of table or grouping takes one of them out, the editor says which
   before you save.
@@ -113,11 +118,6 @@ Tag `v0.4.63` · NuGet `0.4.1326`.
   an app on React 18. The desktop UI runs on React 19.
 
 ### Fixed
-
-- **`UseBifrostSpa` with no web root folder stops startup.** It started, and every page of the app answered 404.
-  It now throws `InvalidOperationException` naming the folder.
-- **`UseBifrostSpa` warns when the playground sits on `/`.** `/` serves GraphiQL instead of the app; the warning
-  names the setting to change (`BifrostQL:Playground`, for example `/playground`).
 
 - **`data { __typename }` with no column answers its rows.** It failed with `Error trying to resolve field 'data'`.
 

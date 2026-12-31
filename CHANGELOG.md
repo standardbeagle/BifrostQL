@@ -137,6 +137,11 @@ apply each breaking or behaviour-change step on the way.
   column left out. Keys, identity, computed and `rowversion` columns and `populate` columns are not checked. If a
   trigger of yours replaces such a `null`, set `server-validation: off` on the column.
 
+- **A filter built on `ContextValueFilterTransformerBase` works with a raw claim.** A claim without a mapping arrives as
+  an array, and every query failed with `DATABASE_ERROR`. An array of one is now its value, and text is converted to
+  the column's type, as the tenant filter does. Several values, or a value the column cannot hold, answer
+  `ACCESS_DENIED`, and so do a missing and a `null` value, which had no code.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

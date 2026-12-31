@@ -141,15 +141,17 @@ namespace BifrostQL.Core.Resolvers
         /// value placeholders are drawn from one snapshot of the column set so they
         /// stay positionally paired. No columns renders the dialect's
         /// <see cref="ISqlDialect.EmptyInsertValues"/>, so the database fills every column.
+        /// A restore passes its <paramref name="identityInsert"/> here and to <see cref="ExecuteInsert"/>.
         /// </summary>
-        public static string BuildInsertInto(ISqlDialect dialect, IDbTable table, string tableRef, IEnumerable<string> columns)
+        public static string BuildInsertInto(
+            ISqlDialect dialect, IDbTable table, string tableRef, IEnumerable<string> columns, IdentityInsertSyntax? identityInsert = null)
         {
             var cols = columns.ToList();
             if (cols.Count == 0)
                 return $"INSERT INTO {tableRef}{dialect.EmptyInsertValues}";
             var columnList = string.Join(",", cols.Select(dialect.EscapeIdentifier));
             var valueList = string.Join(",", cols.Select(c => ValuePlaceholder(dialect, table, c)));
-            return $"INSERT INTO {tableRef}({columnList}) VALUES({valueList})";
+            return $"INSERT INTO {tableRef}({columnList}){identityInsert?.BeforeValues} VALUES({valueList})";
         }
 
         /// <summary>
@@ -210,9 +212,10 @@ namespace BifrostQL.Core.Resolvers
         /// <param name="transaction">Null on a connection whose transaction is SQL-level (a tree save's own).</param>
         /// <param name="insertInto">The INSERT (<see cref="BuildInsertInto"/>), without a terminator.</param>
         /// <param name="returning">The dialect's RETURNING clause for the key, or null when it has none.</param>
+        /// <param name="identityInsert">The <see cref="IdentityInsertFor"/> of a restored row, null for every other insert.</param>
         public static async ValueTask<(object? Identity, int AffectedRows)> ExecuteInsert(
             DbConnection conn, DbTransaction? transaction, ISqlDialect dialect, string insertInto, string? returning,
-            Dictionary<string, object?> data, CancellationToken cancellationToken = default)
+            Dictionary<string, object?> data, CancellationToken cancellationToken = default, IdentityInsertSyntax? identityInsert = null)
         {
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = transaction;
@@ -220,15 +223,14 @@ namespace BifrostQL.Core.Resolvers
 
             if (returning is null && dialect.StatementRowCountExpression is { } rowCount)
             {
-                cmd.CommandText = $"{insertInto};SELECT {dialect.LastInsertedIdentity} ID, {rowCount} {CountedWrite.CountColumn};";
+                cmd.CommandText = $"{identityInsert?.Before}{insertInto};SELECT {dialect.LastInsertedIdentity} ID, {rowCount} {CountedWrite.CountColumn};{identityInsert?.After}";
                 var last = await CountedWrite.ReadLastRowAsync(cmd, cancellationToken, "ID", CountedWrite.CountColumn);
                 var inserted = Math.Clamp(CountedWrite.ToCount(last[1]), 0, 1);
                 return (inserted == 0 ? null : last[0], inserted);
             }
 
-            cmd.CommandText = returning is not null
-                ? $"{insertInto}{returning};"
-                : $"{insertInto};SELECT {dialect.LastInsertedIdentity} ID;";
+            var readIdentity = returning ?? $";SELECT {dialect.LastInsertedIdentity} ID";
+            cmd.CommandText = $"{identityInsert?.Before}{insertInto}{readIdentity};{identityInsert?.After}";
 
             object? identity = null;
             var identityRead = false;
@@ -254,6 +256,16 @@ namespace BifrostQL.Core.Resolvers
             var affected = Math.Clamp(recordsAffected, 0, 1);
             return (affected == 0 ? null : identity, affected);
         }
+
+        /// <summary>
+        /// What the insert that restores a deleted row needs to store the numbers the row had
+        /// (<see cref="ISqlDialect.IdentityInsert"/>), or null when it names no identity column.
+        /// </summary>
+        internal static IdentityInsertSyntax? IdentityInsertFor(
+            ISqlDialect dialect, IDbTable table, string tableRef, IEnumerable<string> columns)
+            => columns.Any(name => table.ColumnLookup.TryGetValue(name, out var column) && column.IsIdentity)
+                ? dialect.IdentityInsert(tableRef)
+                : null;
 
         /// <summary>
         /// The key of the row one single-row insert wrote, as a column → value map, or null when

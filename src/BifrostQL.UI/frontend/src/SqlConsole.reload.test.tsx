@@ -15,7 +15,7 @@ vi.mock('./lib/native-bridge', async (importOriginal) => ({
 }));
 vi.mock('./lib/sql-bridge', () => ({
   isSqlBridgeAvailable: () => true,
-  execSql: vi.fn(),
+  execSqlScript: vi.fn(),
 }));
 const builder = vi.hoisted(() => ({ getBuilderSchema: vi.fn() }));
 vi.mock('./lib/builder-bridge', () => builder);
@@ -32,11 +32,11 @@ afterEach(() => {
 const editorView = () => EditorView.findFromDOM(document.querySelector('.cm-editor') as HTMLElement)!;
 
 async function run(sql: string) {
-  const { execSql } = await import('./lib/sql-bridge');
-  vi.mocked(execSql).mockResolvedValue({ columns: [], rows: [], rowsAffected: 0 } as never);
+  const { execSqlScript } = await import('./lib/sql-bridge');
+  vi.mocked(execSqlScript).mockResolvedValue({ outcomes: [{ result: { columns: [], rows: [], rowsAffected: 0, truncated: false }, elapsedMs: 1 }], transaction: 'none' });
   editorView().dispatch({ changes: { from: 0, to: editorView().state.doc.length, insert: sql } });
   fireEvent.click(screen.getByRole('button', { name: /^Run/ }));
-  await waitFor(() => expect(execSql).toHaveBeenCalled());
+  await waitFor(() => expect(execSqlScript).toHaveBeenCalled());
 }
 
 describe('SqlConsole schema reload', () => {

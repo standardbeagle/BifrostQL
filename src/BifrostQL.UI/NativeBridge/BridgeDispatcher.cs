@@ -187,7 +187,7 @@ namespace BifrostQL.UI.NativeBridge
             {
                 // Scrub so a connection-string parse error can't leak a password.
                 var failure = BridgeFailure.From(ex);
-                LogFailure(BifrostQL.Server.Logging.LogText.Escape(requestId), ex, failure);
+                failure.Log(_logger, requestId, ex);
                 try { SendError(requestId, failure.ToPayload()); }
                 catch (Exception sendEx) { _logger?.LogError(sendEx, "NativeBridge: failed to send error envelope"); }
             }
@@ -219,25 +219,9 @@ namespace BifrostQL.UI.NativeBridge
             catch (Exception ex)
             {
                 var failure = BridgeFailure.From(ex);
-                LogFailure(BifrostQL.Server.Logging.LogText.Escape(kind), ex, failure);
+                failure.Log(_logger, kind, ex);
                 return (true, null, failure);
             }
-        }
-
-        /// <summary>
-        /// One log line per failed handler. A statement the database refused is the console
-        /// user's own error, logged at Debug so typing bad SQL does not fill the log with
-        /// <c>fail</c> lines; anything else is a server fault, at Error. No exception object:
-        /// the default formatter would call ex.ToString(), bypassing the scrubber and leaking
-        /// driver text into the log. The message can quote the caller's SQL, so it is escaped.
-        /// </summary>
-        private void LogFailure(string request, Exception ex, BridgeFailure failure)
-        {
-            var message = BifrostQL.Server.Logging.LogText.Escape(failure.Message);
-            if (failure.ClientCaused)
-                _logger?.LogDebug("NativeBridge: handler for {Request} refused the request ({Type}): {Message}", request, ex.GetType().Name, message);
-            else
-                _logger?.LogError("NativeBridge: handler for {Request} threw {Type}: {Message}", request, ex.GetType().Name, message);
         }
 
         private void CancelRequest(JsonElement root)

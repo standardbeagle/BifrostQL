@@ -156,6 +156,36 @@ apply each breaking or behaviour-change step on the way.
   PostgreSQL or SQLite is refused the same way. An update that sets the values the row already holds is still
   approved. A client's own write that matches no row is the no-op it was.
 
+- **A `pattern`, `minlength` or `maxlength` the server cannot use is refused at startup.** A pattern with a
+  backreference or a lookaround loaded, and then every write with a value in that column answered `DATABASE_ERROR`; a
+  length like `ten` failed every write of its table and every `_dbSchema` read. The configuration is now invalid, and the
+  log names the table, column and key. A pattern on a table or column with `server-validation: off` still loads, because
+  only clients read it.
+
+- **A problem in a computed column is logged under its own metadata key.** A bad `computed-expr` was reported as
+  `[computed-plugin]`, or as `[file-folder]` with an empty value, and a syntax error in one key hid the problems of the
+  others.
+
+- **`computed-sql` without the model's `raw-sql: enabled` is reported as the configuration fault it is.** Every request
+  answered "Database connection failed." and the log named neither key nor table. The same goes for a `computed-sql`
+  column with a comment in it, which loaded and failed the queries that selected it.
+
+- **A `computed-expr` with an unknown function is refused at startup.** `REVERSE(name)` loaded, and each query that
+  selected the field failed.
+
+- **An explicit `null` for a `NOT NULL` column answers `<field> is required.`** Without a `required` rule it reached the
+  database and answered `DATABASE_ERROR`. This holds for a column with a default too, because a default fills only a
+  column left out. Keys, identity, computed and `rowversion` columns and `populate` columns are not checked. If a
+  trigger of yours replaces such a `null`, set `server-validation: off` on the column.
+
+- **A filter built on `ContextValueFilterTransformerBase` works with a raw claim.** A claim without a mapping arrives as
+  an array, and every query failed with `DATABASE_ERROR`. An array of one is now its value, and text is converted to
+  the column's type, as the tenant filter does. Several values, or a value the column cannot hold, answer
+  `ACCESS_DENIED`, and so do a missing and a `null` value, which had no code.
+
+- **`LEN` in a computed expression counts characters on MySQL.** It counted bytes, so `LEN` of `José` answered 5 where
+  the other engines answer 4. `BYTE_LEN` still counts the bytes of a binary value.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

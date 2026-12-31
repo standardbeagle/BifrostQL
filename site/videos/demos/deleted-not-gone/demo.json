@@ -1,0 +1,79 @@
+{
+  "name": "deleted-not-gone",
+  "posterAt": 45.0,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5546/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5546/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Deleted, but not gone",
+      "sub": "BifrostQL reads your SQL database and serves a GraphQL API with soft delete and timed undo."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Here's a shop's products table in SQL Server. Dana manages the catalog. Today, a mistaken delete means restoring a backup, <#0.2#> or the database refuses because orders point at it."
+      },
+      {
+        "id": "n2",
+        "text": "BifrostQL reads the shop's SQL database and serves it as a GraphQL API. To make API deletes reversible, we add deleted_at, deleted_by, and version, the undo tables, and soft-delete rules with a seven-day undo window."
+      },
+      {
+        "id": "n3",
+        "text": "Dana deletes product 3, the headlamp, by mistake, sending version 1. The mutation answers 1. We've all picked the wrong row."
+      },
+      {
+        "id": "n4",
+        "text": "Now products lists two items instead of three: the trail tent and camp stove. Ask for product 3, <#0.2#> and you get nothing."
+      },
+      {
+        "id": "n5",
+        "text": "Look in SQL Server, though, <#0.25#> and the headlamp is still there. The API ran an update and filled in who made this delete, Dana, and when.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n6",
+        "text": "You don't need SQL access for the recycle bin. Query products with _onlyDeleted set to true, and there's the headlamp. Anyone who can read products can see it."
+      },
+      {
+        "id": "n7",
+        "text": "To bring it back, Dana looks in change_sets. Her delete is listed there with her name and the date the undo window expires."
+      },
+      {
+        "id": "n8",
+        "text": "So she runs undo on change set I.D. 1. <#0.2#> One row is undone, and the headlamp is back in the list.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n9",
+        "text": "Undo works during that seven-day window if the row hasn't changed, and policy rules can limit it to managers. <#0.15#> A direct SQL delete still removes the row.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n10",
+        "at": "card-outro+0.35",
+        "text": "Dana has the headlamp back, and nobody touched a backup."
+      }
+    ]
+  }
+}

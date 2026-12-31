@@ -105,6 +105,39 @@ public sealed class CompositeForeignKeyTests
         multi.ParentIds.Should().HaveCount(2);
     }
 
+    // Two tables may differ only in case; a key belongs to the one it spells, hidden or not.
+    [Fact]
+    public void ForeignKeyRelationshipStrategy_ExactSpellingWins_AcrossHiddenTables()
+    {
+        static DbTable Table(string name, params string[] columns)
+        {
+            var lookup = columns.ToDictionary(
+                c => c, c => new ColumnDto { ColumnName = c, GraphQlName = c }, StringComparer.OrdinalIgnoreCase);
+            return new DbTable
+            {
+                DbName = name, GraphQlName = name, NormalizedName = name, TableSchema = "public",
+                ColumnLookup = lookup, GraphQlLookup = lookup,
+            };
+        }
+        var child = Table("orders", "id", "user_id");
+        var published = Table("users", "id");
+        var hidden = Table("Users", "id");
+        var otherHidden = Table("USERS", "id");
+        var model = new DbModel { Tables = new[] { child, published }, HiddenTables = new[] { otherHidden, hidden } };
+
+        new ForeignKeyRelationshipStrategy().DiscoverRelationships(model, new[]
+        {
+            new DbForeignKey
+            {
+                ConstraintName = "fk", ChildTableSchema = "public", ChildTableName = "orders", ChildColumnNames = new[] { "user_id" },
+                ParentTableSchema = "public", ParentTableName = "Users", ParentColumnNames = new[] { "id" },
+            },
+        });
+
+        child.SingleLinks.Should().BeEmpty();
+        child.WriteOnlyLinks.Should().ContainSingle().Which.ParentTable.Should().BeSameAs(hidden);
+    }
+
     [Fact]
     public void ForeignKeyRelationshipStrategy_SingleColumnFK_StillCreatesLink()
     {

@@ -100,12 +100,14 @@ public sealed class BifrostProfile
     public string? RequireRole { get; init; }
 
     /// <summary>
-    /// Lets this profile's <see cref="Metadata"/> widen the base rules for tenant isolation, soft
-    /// delete, visibility and authorization policy (un-hide a column, drop or change a tenant
-    /// filter, grant an action the base withholds). Off by default: an overlay that widens any of
-    /// them fails the profile's build, so a caller who selects the profile by header or query
-    /// parameter gets an error instead of the wider schema. Set it only on a profile gated by
-    /// <see cref="RequireRole"/> or assigned by the host's identity.
+    /// Lets this profile's <see cref="Metadata"/> change any base rule (un-hide a column, drop or
+    /// change a tenant filter, grant an action the base withholds, change an audit, history,
+    /// approval, encryption, raw SQL, row ceiling or storage key). Off by default: an overlay may
+    /// then set presentation keys such as labels, add chat tables, connectors, links and a
+    /// concurrency token, and tighten tenant, soft-delete, visibility and policy rules.
+    /// Any other change fails the profile's build, so a caller who selects the
+    /// profile by header or query parameter gets an error instead of the wider schema. Set it only
+    /// on a profile gated by <see cref="RequireRole"/> or assigned by the host's identity.
     /// </summary>
     public bool AllowWidening { get; init; }
 

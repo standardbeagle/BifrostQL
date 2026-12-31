@@ -522,7 +522,8 @@ namespace BifrostQL.Core.Modules.Chat
             {
                 // Hidden columns resolve exactly like nonexistent ones, and the
                 // valid-columns feedback discloses only visible names.
-                var column = ConnectorQuerySchema.ResolveColumn(table, property.Name, "rows");
+                var column = ConnectorQuerySchema.ResolveColumn(
+                    table, property.Name, "rows", ConnectorQuerySchema.VisibleColumns(table));
                 GuardColumnForOperation(table, operation, column);
                 var value = RowValue(column, property.Value);
                 display[column.GraphQlName] = value;

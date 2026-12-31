@@ -83,6 +83,10 @@ apply each breaking or behaviour-change step on the way.
   conversation's system row ends in `approved, 0 of 1 rows affected`. A write to a table with `approval: enabled` is
   reported as waiting for its second approval instead of as failed. `ChatToolConfirmationOutcome` and
   `ChatToolConfirmationDecisionActivity` carry the counts (`AffectedRows`, `ProposedRows`).
+- **The chat's read tools never return binary columns.** `explore_<table>` sent a blob to the model as base64 when the model
+  named it, a `chat-media-column` with vision off included. The explore, aggregate and view tools no longer offer
+  binary columns, and naming one is refused: `Column 'receipt' cannot be used in 'columns'; it holds binary data.` They
+  no longer list `blind-index` columns either, which no read could return.
 
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 

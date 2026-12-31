@@ -41,10 +41,17 @@ export function runClient(cmd, bin, args, {env = {}, input} = {}) {
   return {cmd, out: r.stdout.replace(/\s+$/, '')};
 }
 
+// The same for a command the server refuses: `out` is the client's own error.
+export function runRefused(cmd, bin, args, {env = {}} = {}) {
+  const r = spawnSync(bin, args, {encoding: 'utf8', timeout: 20000, env: {...process.env, ...env}});
+  if (r.status === 0 || !r.stderr) throw new Error(`${cmd}: expected a refusal, got exit ${r.status}`);
+  return {cmd, out: r.stderr.replace(/\s+$/, '')};
+}
+
 // How psql names the Postgres door; its password is in PGPASSWORD.
 export const psqlTo = (port, user) => `host=127.0.0.1 port=${port} user=${user} dbname=bifrost sslmode=require`;
 
-export const psql = ({port, secrets}) => (user, sql) => runClient(sql, 'psql',
+export const psql = ({port, secrets, run = runClient}) => (user, sql) => run(sql, 'psql',
   [psqlTo(port, user), '-X', '-P', 'pager=off', '-c', sql],
   {env: {PGPASSWORD: secrets[user]}});
 

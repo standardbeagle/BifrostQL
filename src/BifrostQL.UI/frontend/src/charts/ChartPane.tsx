@@ -18,9 +18,12 @@ import { usePaneReturn } from "../PaneDeck";
 import { useDialogs } from "../lib/dialogs";
 import { useDraftGuard } from "../lib/draft-guard";
 import { useDesignStatus } from "../lib/design-status";
+import { ceilingNote, cutAtCeiling } from "../lib/row-ceiling";
 import { DefinitionFilters } from "../dashboards/DefinitionFilters";
 import { chooseSaveSlot } from "../lib/saved-names";
 import { columnLabelsOf, isNumericColumn, PANE_SCHEMA_QUERY, paneColumnLabel, resolveForeignLabels, toPaneTables, type PaneColumn, type PaneTable } from "../lib/pane-schema";
+
+type ChartTable = Pick<PaneTable, "foreignLabels"> & Partial<Pick<PaneTable, "columns" | "maxQueryRows">>;
 
 /**
  * Run a chart's aggregate and map it, with its foreign-key dimensions named by
@@ -29,7 +32,7 @@ import { columnLabelsOf, isNumericColumn, PANE_SCHEMA_QUERY, paneColumnLabel, re
  * dashboard's chart tile. It asks the server what its aggregates support
  * (once per fetcher) and refuses a chart that needs more.
  */
-export async function runChart(fetcher: GraphQLFetcher, definition: ChartDefinition, table: Pick<PaneTable, "foreignLabels"> & Partial<Pick<PaneTable, "columns">> | undefined): Promise<ChartData> {
+export async function runChart(fetcher: GraphQLFetcher, definition: ChartDefinition, table: ChartTable | undefined): Promise<ChartData> {
   const refused = nonNumericMeasureProblem(definition, table?.columns);
   if (refused) throw new Error(refused);
   let data: ChartData;
@@ -79,7 +82,7 @@ export function readableChartError(reason: unknown, columns: readonly PaneColumn
   return notANumber(paneColumnLabel(columns ? { columns: [...columns] } : undefined, match[1]));
 }
 
-async function runChartAggregate(fetcher: GraphQLFetcher, definition: ChartDefinition, table: Pick<PaneTable, "foreignLabels"> & Partial<Pick<PaneTable, "columns">> | undefined): Promise<ChartData> {
+async function runChartAggregate(fetcher: GraphQLFetcher, definition: ChartDefinition, table: ChartTable | undefined): Promise<ChartData> {
   const capabilities = await aggregateCapabilitiesFor(fetcher);
   // A KPI card or gauge with no dimension is one aggregate with no groupBy.
   if (chartIsTotalOnly(definition)) {
@@ -90,6 +93,15 @@ async function runChartAggregate(fetcher: GraphQLFetcher, definition: ChartDefin
   // The grand totals (a KPI card, a gauge, a percent of total) come in the same document.
   const needsTotals = chartNeedsTotals(definition);
   let totals: Record<string, number | null> | undefined;
+  const ceiling = table?.maxQueryRows;
+  const asked = (toChartDefinitionV2(definition).topN ?? MAX_CHART_CATEGORIES) + 1;
+  // Groups cut at the server's ceiling: keep one fewer than it, which is known to leave some out, and say so.
+  const finish = (rows: Record<string, unknown>[], map: (rows: Record<string, unknown>[]) => ChartData): ChartData => {
+    if (!cutAtCeiling(rows.length, asked, ceiling)) return finishChartData(map(rows), definition, totals);
+    const data = map(rows.slice(0, ceiling! - 1));
+    const incomplete = `Not complete: ${ceilingNote(ceiling!)}, so this chart leaves groups out.`;
+    return finishChartData(data.kind === "cartesian" ? { ...data, truncated: true, incomplete } : { ...data, incomplete }, definition, totals);
+  };
   const aggregate = async (grain?: TimeGrain) => {
     const { query, variables } = buildChartAggregateQuery(definition, { capabilities, grain });
     const result = await fetcher.query<Record<string, unknown>>(needsTotals ? withTotals(query, definition) : query, variables);
@@ -100,14 +112,14 @@ async function runChartAggregate(fetcher: GraphQLFetcher, definition: ChartDefin
   // server, at the grain its data spans.
   const dimension = toChartDefinitionV2(definition).dimension;
   if (dimension && !dimension.grain && definition.chartType !== "sankey" && table?.columns?.some((column) => column.graphQlName === dimension.column && column.supportsDateGrain)) {
-    const { grain, rows } = await runAtTimeGrain(dimension.column, aggregate);
+    const { grain, rows } = await runAtTimeGrain(dimension.column, aggregate, ceiling);
     const seriesColumns = chartGroupFields(definition).slice(1).filter((field) => !field.grain).map((field) => field.column);
     const labels = seriesColumns.length ? await resolveForeignLabels(fetcher, table, seriesColumns, (column) => rows.map((row) => row[column])) : undefined;
-    return finishChartData(mapChartRows(rows, definition, labels, grain), definition, totals);
+    return finish(rows, (kept) => mapChartRows(kept, definition, labels, grain));
   }
   const rows = await aggregate();
   const labels = await resolveForeignLabels(fetcher, table, chartGroupFields(definition).filter((field) => !field.grain).map((field) => field.column), (column) => rows.map((row) => row[column]));
-  return finishChartData(mapChartRows(rows, definition, labels), definition, totals);
+  return finish(rows, (kept) => mapChartRows(kept, definition, labels));
 }
 
 const emptyDefinition = (table: string): ChartDefinitionV2 => ({ kind: "bifrost.chart", version: 2, source: { kind: "table", table }, measures: [{ op: "count" }], chartType: "bar" });
@@ -154,7 +166,7 @@ export function ChartPane({ fetcher, initialDefinition, initialName, onInitialDe
   // The chart runs once the schema has answered: its foreign-key labels come
   // from it, and running before would send every aggregate twice.
   const [schemaAnswered, setSchemaAnswered] = useState(false);
-  useEffect(() => { void fetcher.query<{ _dbSchema: Parameters<typeof toPaneTables>[0] }>(PANE_SCHEMA_QUERY).then((value) => setTables(toPaneTables(value._dbSchema ?? []))).catch(fail).finally(() => setSchemaAnswered(true)); }, [fetcher]);
+  useEffect(() => { void fetcher.query<{ _maxQueryRows?: number; _dbSchema: Parameters<typeof toPaneTables>[0] }>(PANE_SCHEMA_QUERY).then((value) => setTables(toPaneTables(value._dbSchema ?? [], value._maxQueryRows))).catch(fail).finally(() => setSchemaAnswered(true)); }, [fetcher]);
   useEffect(() => { let live = true; void aggregateCapabilitiesFor(fetcher).then((value) => { if (live) setCapabilities(value); }); return () => { live = false; }; }, [fetcher]);
   const listCharts = () => { void store.list(CHART_SAVED_OBJECT_TYPE).then((objects) => setSavedCharts(objects.filter((object) => openChart(object) !== null))).catch(fail); };
   useEffect(listCharts, [store]);
@@ -278,7 +290,7 @@ export function ChartPane({ fetcher, initialDefinition, initialName, onInitialDe
     {!error && data && isEmptyChartData(data) && <p role="status">No data matches this chart.</p>}
     {definition.source.table && definition.chartType !== "sankey" && <ChartShapeEditor definition={definition} table={selectedTable} grains={capabilities.dateGrains} onChange={update} />}
     {levels.length > 1 && <DrillBreadcrumb levels={levels} path={drillPath} table={selectedTable} onPath={setDrillPath} />}
-    {data?.kind === "cartesian" && data.truncated && <p role="status" className="bifrost-pane-hint">Showing the top {data.points.length} groups; more groups exist.</p>}
+    {data?.kind === "cartesian" && data.truncated && !data.incomplete && <p role="status" className="bifrost-pane-hint">Showing the top {data.points.length} groups; more groups exist.</p>}
     {data?.kind === "cartesian" && data.derivedNotice && <p role="status" className="bifrost-pane-hint">{data.derivedNotice}</p>}
     {data && !isEmptyChartData(data) && <div ref={visual} className="bifrost-chart-visual"><ChartPreview type={definition.chartType} data={data} measures={definition.measures} dimensions={shownColumns} definition={shown} onDrill={markClick} /></div>}
     {showTable && data && !isEmptyChartData(data) && <ChartDataTable data={data} measures={definition.measures} dimensions={shownColumns} caption={chartName || "Chart data"} onDrill={showRows} actions={tableActions} />}

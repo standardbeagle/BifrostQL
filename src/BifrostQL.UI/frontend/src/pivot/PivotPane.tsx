@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { exportAllRows, filenameFor, mimeFor, type GraphQLFetcher, type SavedObject, type SavedObjectsClient } from "@standardbeagle/edit-db";
 import { saveTextFile } from "../lib/save-file";
 import type { ChartDrillFilter } from "../charts/chart-model";
-import { buildPivotTotalsQuery, cellColors, dataBar, keyOf, matrixScale, NEGATIVE_BAR, parsePivotTotals, type MatrixFormat, type PivotTotals } from "./matrix-format";
+import { buildPivotTotalsQuery, cellColors, dataBar, keyOf, matrixScale, NEGATIVE_BAR, parsePivotTotals, totalsMayBeCut, type MatrixFormat, type PivotTotals } from "./matrix-format";
+import { ceilingNote } from "../lib/row-ceiling";
 import { parseQueryDefinition, type SavedQueryDefinition } from "../designer/saved-query";
 import { toFilter } from "../designer/designer-state";
 import { resolveDesignerSource } from "../lib/visual-filter";
@@ -149,7 +150,7 @@ export function PivotPane({ fetcher, initialDefinition, initialName, onInitialDe
   const fields: Table["columns"] = selected?.columns ?? [];
   const ready = !!active && active.rowKeys.length > 0 && !!active.pivotColumn && !!active.valueColumn;
 
-  useEffect(() => { void fetcher.query<{ _dbSchema: Parameters<typeof toPaneTables>[0] }>(PANE_SCHEMA_QUERY).then((data) => setTables(toPaneTables(data._dbSchema ?? []))).catch((reason) => setError(String(reason))); }, [fetcher]);
+  useEffect(() => { void fetcher.query<{ _maxQueryRows?: number; _dbSchema: Parameters<typeof toPaneTables>[0] }>(PANE_SCHEMA_QUERY).then((data) => setTables(toPaneTables(data._dbSchema ?? [], data._maxQueryRows))).catch((reason) => setError(String(reason))); }, [fetcher]);
   const listSaved = () => { void store.list(PIVOT_SAVED_OBJECT_TYPE).then(setSaved).catch((reason) => setError(String(reason))); };
   useEffect(listSaved, [store]);
   // Puts a pivot on screen as the design on record: an opened saved pivot, or one handed in.
@@ -194,8 +195,10 @@ export function PivotPane({ fetcher, initialDefinition, initialName, onInitialDe
     let live = true;
     try {
       const groups = queried.rowKeys.length > 1 ? new Set(result.rows.map((row) => keyOf(row, queried.rowKeys.slice(0, 1)))).size : 0;
-      const { query, variables } = buildPivotTotalsQuery(queried, { rows: result.rows.length, columns: result.columns.length, groups });
-      void fetcher.query<Record<string, unknown>>(query, variables).then((data) => { if (live) setTotals(parsePivotTotals(data, queried)); })
+      const shown = { rows: result.rows.length, columns: result.columns.length, groups };
+      const { query, variables } = buildPivotTotalsQuery(queried, shown);
+      const ceiling = selected?.maxQueryRows;
+      void fetcher.query<Record<string, unknown>>(query, variables).then((data) => { if (live) setTotals({ ...parsePivotTotals(data, queried), ...(totalsMayBeCut(data, shown, ceiling) ? { incomplete: `Some totals may be missing: ${ceilingNote(ceiling!)}.` } : {}) }); })
         .catch((reason) => { if (live) setTotalsError(reason instanceof Error ? reason.message : String(reason)); });
     } catch (reason) { setTotalsError(reason instanceof Error ? reason.message : String(reason)); }
     return () => { live = false; };
@@ -260,6 +263,7 @@ export function PivotPane({ fetcher, initialDefinition, initialName, onInitialDe
     {visibleError && <p role="alert">{visibleError}</p>}
     {!visibleError && !ready && <p>Choose rows, a pivot column, and a value to preview a server pivot.</p>}
     {showTotals && totalsError && <p role="status" className="bifrost-pane-hint">Totals could not be computed: {totalsError}</p>}
+    {showTotals && totals?.incomplete && <p role="status" className="bifrost-pane-hint">{totals.incomplete}</p>}
     {result && <PivotGrid result={result} label={(column) => paneColumnLabel(selected, column)} measure={pivotMeasureFormat(definition.aggregate, fields.find((field) => field.graphQlName === definition.valueColumn))} format={format} totals={showTotals ? totals : null} onDrill={drill} />}
   </section>;
 }

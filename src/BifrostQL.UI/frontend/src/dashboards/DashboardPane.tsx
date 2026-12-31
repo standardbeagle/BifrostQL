@@ -300,8 +300,8 @@ export function useDashboardSchema(fetcher: GraphQLFetcher): { schema: SchemaTab
   useEffect(() => {
     let live = true;
     setSchema(null); setSchemaError(null);
-    fetcher.query<{ _dbSchema: Parameters<typeof toPaneTables>[0] }>(PANE_SCHEMA_QUERY)
-      .then((result) => { if (live) setSchema(toPaneTables(result._dbSchema ?? [])); })
+    fetcher.query<{ _maxQueryRows?: number; _dbSchema: Parameters<typeof toPaneTables>[0] }>(PANE_SCHEMA_QUERY)
+      .then((result) => { if (live) setSchema(toPaneTables(result._dbSchema ?? [], result._maxQueryRows)); })
       .catch((reason) => { if (live) setSchemaError(reason instanceof Error ? reason.message : String(reason)); });
     return () => { live = false; };
   }, [fetcher]);

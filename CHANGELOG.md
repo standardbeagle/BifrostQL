@@ -74,6 +74,10 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **Charts, slicers and pivot totals say when the server's row limit cut them.** With `max-query-rows` at 100 or
+  lower, a chart drew part of its groups, a slicer listed part of its values and pivot subtotals were left out,
+  all without a word. Each now says so, with the server's number.
+
 - **A KPI card over a date column counts the running period as running on its last day.** On 31 December it
   showed Q4 as a finished quarter and compared it with Q3.
 

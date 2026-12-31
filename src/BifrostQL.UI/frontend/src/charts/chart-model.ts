@@ -2,6 +2,7 @@ import { columnLabel } from "@bifrostql/react";
 import { aggregateLabel } from "../lib/aggregate-label";
 import { foreignLabelOf, type ForeignLabelMaps } from "../lib/pane-schema";
 import { groupKeyFilter, groupKeyId, groupKeyLabel, groupKeyOf, NULL_GROUP_LABEL, type GroupKey } from "../lib/group-key";
+import { cutAtCeiling } from "../lib/row-ceiling";
 
 /**
  * Every chart type a definition can name. The pane draws IMPLEMENTED_CHART_TYPES;
@@ -122,7 +123,7 @@ export interface SankeyLink { source: number; target: number; value: number; }
  */
 export type ChartData =
   | {
-    kind: "cartesian"; points: ChartPoint[]; truncated?: boolean;
+    kind: "cartesian"; points: ChartPoint[]; truncated?: boolean; /** Set when the server's row ceiling cut the groups: the sentence that says so. */ incomplete?: string;
     /**
      * A stacked chart's segments, one per value of the series column. Each
      * point holds the first measure per segment under the segment's `key`.
@@ -485,23 +486,25 @@ export function mapAggregateRows(rows: readonly Record<string, unknown>[], defin
  * grain's aggregate and returns its rows. A grain past the category cap stops
  * the descent at the grain above it.
  */
-export async function runAtTimeGrain(dimension: string, run: (grain: TimeGrain) => Promise<Record<string, unknown>[]>): Promise<{ grain: TimeGrain; rows: Record<string, unknown>[] }> {
+export async function runAtTimeGrain(dimension: string, run: (grain: TimeGrain) => Promise<Record<string, unknown>[]>, ceiling?: number): Promise<{ grain: TimeGrain; rows: Record<string, unknown>[] }> {
   const present = (rows: Record<string, unknown>[]) => rows.map((row) => timeParts(row[dimension])).filter((item): item is TimeParts => item !== null);
   const span = (parts: TimeParts[]) => parts.length === 0 ? 0 : Math.max(...parts.map(dayNumber)) - Math.min(...parts.map(dayNumber));
+  // More groups than a chart draws, or than one request returns, is too fine a grain.
+  const tooMany = (rows: unknown[]) => rows.length > MAX_CHART_CATEGORIES || cutAtCeiling(rows.length, MAX_CHART_CATEGORIES + 1, ceiling);
   const years = await run("year");
   const yearParts = present(years);
-  if (years.length > MAX_CHART_CATEGORIES || yearParts.length === 0 || span(yearParts) > 3 * 366) return { grain: "year", rows: years };
+  if (tooMany(years) || yearParts.length === 0 || span(yearParts) > 3 * 366) return { grain: "year", rows: years };
   const months = await run("month");
   // Month starts understate the span by under a month: past three years of
   // month starts the data spans more, and past 62 days of them it still does.
-  if (months.length > MAX_CHART_CATEGORIES || span(present(months)) > 3 * 366) return { grain: "year", rows: years };
+  if (tooMany(months) || span(present(months)) > 3 * 366) return { grain: "year", rows: years };
   if (span(present(months)) > 62) return { grain: "month", rows: months };
   const days = await run("day");
   const dayParts = present(days);
-  if (days.length > MAX_CHART_CATEGORIES || chooseTimeGrain(dayParts) === "month") return { grain: "month", rows: months };
+  if (tooMany(days) || chooseTimeGrain(dayParts) === "month") return { grain: "month", rows: months };
   if (span(dayParts) < 1 && dayParts.some((parts) => parts.hasTime)) {
     const hours = await run("hour");
-    if (hours.length <= MAX_CHART_CATEGORIES) return { grain: "hour", rows: hours };
+    if (!tooMany(hours)) return { grain: "hour", rows: hours };
   }
   return { grain: "day", rows: days };
 }

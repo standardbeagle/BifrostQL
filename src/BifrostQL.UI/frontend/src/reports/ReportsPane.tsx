@@ -69,8 +69,8 @@ export function ReportsPane({ fetcher, store = reportStore }: { fetcher: GraphQL
   usePaneReturn(listReports);
   useEffect(() => {
     let live = true;
-    fetcher.query<{ _dbSchema: Parameters<typeof toPaneTables>[0] }>(PANE_SCHEMA_QUERY)
-      .then((result) => { if (live) setTables(toPaneTables(result._dbSchema ?? [])); })
+    fetcher.query<{ _maxQueryRows?: number; _dbSchema: Parameters<typeof toPaneTables>[0] }>(PANE_SCHEMA_QUERY)
+      .then((result) => { if (live) setTables(toPaneTables(result._dbSchema ?? [], result._maxQueryRows)); })
       .catch((reason) => { if (live) fail(reason); });
     return () => { live = false; };
   }, [fetcher]);

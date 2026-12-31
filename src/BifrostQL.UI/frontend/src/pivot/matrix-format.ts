@@ -1,3 +1,4 @@
+import { cutAtCeiling } from "../lib/row-ceiling";
 import { DIVERGING_COLORS, divergingColor, inkFor, sequentialColor } from "../charts/palette";
 import { groupKeyId } from "../lib/group-key";
 import { type PivotAggregate, type PivotDefinition, type PivotPayload } from "./pivot-model";
@@ -108,7 +109,22 @@ export function buildPivotTotalsQuery(definition: PivotDefinition, shown: { rows
   return { query: `query PivotTotals${filter ? `($filter: ${filterType})` : ""} { ${fields.join(" ")} }`, variables: filter ? { filter } : {} };
 }
 
+/**
+ * Whether the server's row ceiling may have left totals out: a list shorter
+ * than the matrix needs and as long as the ceiling, or the sparse per-group
+ * cells cut there (buildPivotTotalsQuery's limits).
+ */
+export function totalsMayBeCut(data: Record<string, unknown>, shown: { rows: number; columns: number; groups: number }, ceiling: number | undefined): boolean {
+  if (!ceiling) return false;
+  const length = (alias: string) => (data[alias] as unknown[] | undefined)?.length ?? 0;
+  const short = (alias: string, needed: number) => length(alias) < needed && length(alias) >= ceiling;
+  return short("_rowTotals", shown.rows) || short("_columnTotals", shown.columns) || short("_groupTotals", shown.groups)
+    || cutAtCeiling(length("_groupCells"), shown.groups * shown.columns + 1, ceiling);
+}
+
 export interface PivotTotals {
+  /** Set when totals may be missing: the sentence that says so. */
+  incomplete?: string;
   /** By row key (keyOf the row's key values). Every map here is keyed by lib/group-key's groupKeyId, so NULL, "" and "(null)" are three keys. */
   rows: Map<string, number | null>;
   /** By pivot column value (groupKeyId of pivotColumnKey(header)). */

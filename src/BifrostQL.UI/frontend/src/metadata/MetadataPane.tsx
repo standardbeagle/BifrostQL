@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useDialogs } from '../lib/dialogs';
 import { useReportUnsavedWork } from '../lib/unsaved-work';
 import { reloadSchema, useSchemaReloaded } from '../lib/schema-reload';
+import { useDesignStatus } from '../lib/design-status';
 import {
   applyProfile, getProfiles, previewTools, saveProfile, validateProfile,
   type MetadataTable, type ProfileDefinition, type ProfileState, type ValidationProblem,
@@ -34,7 +35,6 @@ const newDraft = (from?: ProfileDefinition, name = ''): Draft => ({
   // A copy keeps the original's rules but not its label: the profile picker lists profiles by
   // label, and the server refuses a second profile that shows the same one.
   label: from ? `${from.label || from.name} (copy)` : '',
-import { useDesignStatus } from '../lib/design-status';
   form: rulesToForm(from?.metadata ?? []),
   saved: null,
 });

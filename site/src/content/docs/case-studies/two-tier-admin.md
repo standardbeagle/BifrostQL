@@ -53,6 +53,7 @@ The curated admin and the SQL console are separate surfaces, and the server deci
     "Provider": "sqlserver",
     "Metadata": [
       ":root { user-audit-key: user_id; }",
+      "dbo.app_users { visibility: hidden; }",
       "dbo.bookings  { soft-delete: deleted_at; soft-delete-by: deleted_by; }",
       "dbo.customers { soft-delete: deleted_at; soft-delete-by: deleted_by; }",
 
@@ -77,6 +78,8 @@ fix the trust store rather than reaching for
 which would leave the connection interceptable by anyone on the path.
 
 `DisableAuth: true` is what a local-auth-only host sets: `BindStandardConfig` refuses to start without either it or a `JwtSettings` section, and this host has no OIDC provider to put in `JwtSettings`. It turns off BifrostQL's built-in login gate, so `Program.cs` below gates `/graphql` itself. `Bifrost:RootKey` is the base64-encoded 32-byte key that seals the MFA secrets.
+
+BifrostQL serves every table unless a metadata rule says otherwise, so `dbo.app_users { visibility: hidden; }` takes the sign-in table out of the GraphQL schema; no role can query or mutate its email addresses, password hashes, or roles. Signing in still works because it reads `dbo.app_users` directly and doesn't go through GraphQL, which means you manage accounts and roles outside this API in a migration, a script, or your own administration tool. Keep in mind that `_rawQuery` isn't covered by `visibility: hidden` because raw SQL reads whatever the database login can read, so the on-call role can read `dbo.app_users` too and should go only to people you trust with it.
 
 The last rule configures raw SQL and query caps:
 

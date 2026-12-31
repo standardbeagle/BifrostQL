@@ -68,7 +68,8 @@ For a local-auth-only host, set `BifrostQL:DisableAuth` to `true` in `appsetting
     "RootKey": "<base64-encoded-32-byte-key>"
   },
   "BifrostQL": {
-    "DisableAuth": true
+    "DisableAuth": true,
+    "Metadata": ["dbo.app_users { visibility: hidden }"]
   }
 }
 ```
@@ -139,6 +140,8 @@ CREATE TABLE app_users (
     roles         VARCHAR(1024)
 );
 ```
+
+BifrostQL serves every table in the database unless a metadata rule says otherwise, and `app_users` holds password hashes and roles. The `dbo.app_users { visibility: hidden }` rule above takes that table out of the GraphQL schema for every role, while signing in keeps working because sign-in reads the table itself. If the table has another name (`options.UserTable`), use that name in the rule instead, and manage accounts and roles in a migration, a script, or a tool of your own.
 
 Hash passwords with ASP.NET Core's `PasswordHasher<string>` (from `Microsoft.AspNetCore.Identity`), passing the login value as the user argument:
 

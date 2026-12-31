@@ -72,8 +72,6 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
-### Fixed
-
 - **Charts, slicers and pivot totals say when the server's row limit cut them.** With `max-query-rows` at 100 or
   lower, a chart drew part of its groups, a slicer listed part of its values and pivot subtotals were left out,
   all without a word. Each now says so, with the server's number.

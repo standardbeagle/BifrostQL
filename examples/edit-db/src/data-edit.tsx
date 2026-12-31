@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ComponentProps, ReactElement, ReactNode, useEffect, useId, useMemo, useState } from "react";
+import { ComponentProps, ReactElement, ReactNode, useId, useMemo, useState } from "react";
 import { useForm, useStore, AnyFieldApi, ReactFormExtendedApi } from "@tanstack/react-form";
 import { useSchema } from "./hooks/useSchema";
 import { useParams, useNavigate } from "./lib/router";
@@ -18,6 +18,8 @@ import { isComposite } from "./lib/fk";
 import { isDateColumn, isDateTimeColumn, toDateInputValue, preserveUntouchedDateValues } from "./lib/date-input";
 import { dbSuppliesInsertValue, isFieldRequired, offersExplicitNull, restoreBlankNulls } from "./lib/mutation-payload";
 import { matchesLabel } from "./lib/label-match";
+import { useFkSearch } from "./hooks/useFkSearch";
+import { FkSearchBox, cutListText } from "./components/fk-list-search";
 import { unmatchedKeyText } from "./lib/row-label";
 import { usableEnumLabels } from "./lib/format-value";
 import { useExactNumberField } from "./hooks/useExactNumberField";
@@ -1058,31 +1060,6 @@ function ContentField({ column, form, isInsert = false }: { column: Column; form
     );
 }
 
-/**
- * Debounced search state shared by the FK dropdowns. The option-list fetch is
- * deferred until the dropdown opens (fetch-on-open) so a form with many FK
- * fields doesn't fire a query per field on dialog mount; the debounce keeps each
- * keystroke from firing a query. Closing the dropdown resets the search so the
- * next open starts clean.
- */
-function useFkSearch() {
-    const [search, setSearch] = useState('');
-    const [debounced, setDebounced] = useState('');
-    const [open, setOpen] = useState(false);
-
-    useEffect(() => {
-        const t = setTimeout(() => setDebounced(search), 300);
-        return () => clearTimeout(t);
-    }, [search]);
-
-    const onOpenChange = (isOpen: boolean) => {
-        setOpen(isOpen);
-        if (!isOpen) { setSearch(''); setDebounced(''); }
-    };
-
-    return { search, setSearch, debounced, open, onOpenChange };
-}
-
 interface FkSelectShellProps {
     field: AnyFieldApi;
     column: Column;
@@ -1098,6 +1075,8 @@ interface FkSelectShellProps {
     loadError: unknown;
     /** When set, renders the composite-FK badge and spans both grid columns. */
     composite?: { cols: number };
+    /** Said under the list when it does not hold every parent row. */
+    cutNote?: string | null;
     /** The `<SelectItem>` option list (differs per FK kind). */
     children: ReactNode;
 }
@@ -1119,6 +1098,7 @@ function FkSelectShell({
     onOpenChange,
     loadError,
     composite,
+    cutNote,
     children,
 }: FkSelectShellProps) {
     const { ariaProps } = fieldA11y(field, errorId);
@@ -1138,25 +1118,9 @@ function FkSelectShell({
                     <SelectValue placeholder={`Select ${column.label}`} />
                 </SelectTrigger>
                 <SelectContent>
-                    {/* Search box for FK lists that can hold many parent rows.
-                        Stop propagation only for typing keys so Radix's typeahead
-                        doesn't hijack them — Escape (close) and Arrow/Enter (move
-                        into the list) still pass through. */}
-                    <div className="px-1 pb-1 sticky top-0 bg-popover z-10">
-                        <Input
-                            aria-label={`Search ${column.label}`}
-                            value={search}
-                            onChange={(e) => setSearch(e.target.value)}
-                            onKeyDown={(e) => {
-                                if (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Delete') {
-                                    e.stopPropagation();
-                                }
-                            }}
-                            placeholder="Search…"
-                            className="h-7 text-xs"
-                        />
-                    </div>
+                    <FkSearchBox label={column.label} value={search} onChange={setSearch} />
                     {children}
+                    {cutNote && <div className="px-2 py-1.5 text-xs text-muted-foreground">{cutNote}</div>}
                 </SelectContent>
             </Select>
             {/* Fail fast and visibly: a failed option fetch otherwise reads
@@ -1235,6 +1199,7 @@ function ParentField({ column, join, form, schema, isRequired }: ParentFieldProp
                     setSearch={setSearch}
                     onOpenChange={onOpenChange}
                     loadError={parentData.error}
+                    cutNote={parentData.truncated ? cutListText(parentData.data.length, parentData.serverSearch) : null}
                 >
                     {!isRequired && (
                         <SelectItem value={NONE_VALUE} className="text-muted-foreground">(none)</SelectItem>
@@ -1343,6 +1308,7 @@ function CompositeParentField({ column, join, form, schema, isRequired }: Compos
                     onOpenChange={onOpenChange}
                     loadError={parents.error}
                     composite={{ cols: sourceCols.length }}
+                    cutNote={parents.truncated ? cutListText(parents.data.length, parents.serverSearch) : null}
                 >
                     {/* The stored key with no row among the options (still loading,
                         or an orphan, T-07) keeps an item, so the closed Select

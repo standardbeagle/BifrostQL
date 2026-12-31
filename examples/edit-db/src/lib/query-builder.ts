@@ -1120,11 +1120,10 @@ export function buildQueryRequest(
     // claims are active — that query returns rows the user believes are filtered
     // out, and select-all + Delete over it destroys the wrong rows. Same refusal
     // shape as the unresolvable-drill branch: null, and the caller reports it.
-    // A by-id or drill grid applies only its own column filters (the header
-    // filter belongs to the main grid), as before.
-    const scoped = !!id;
+    // On a by-id or drill grid the filters narrow the rows inside its scope;
+    // which grid reads the URL's quick search is the caller's to say.
     if (collectFilterErrors(table, filterString, columnFilters).length > 0) return null;
-    const { filter } = gridFilterInput(table, scoped ? '' : filterString, columnFilters);
+    const { filter } = gridFilterInput(table, filterString, columnFilters);
 
     if (id && (filterColumn || filterTable)) {
         return buildDrillQuery(table, schema, tableSchema, dataColumns, allFields, filter, id, filterTable, filterColumn, forExport);
@@ -1135,6 +1134,33 @@ export function buildQueryRequest(
     }
 
     return buildListQuery(table, filter, allFields);
+}
+
+/**
+ * The scope of a grid opened by key, as a `TableFilter<T>Input` value, for a
+ * reader that takes only a filter (Visualize). Undefined for an unscoped grid;
+ * null when a root filter cannot express the scope (a composite or polymorphic
+ * drill, which traverses the parent).
+ */
+export function scopeFilterInput(
+    table: Table,
+    schema: SchemaContextValue,
+    id?: string,
+    filterTable?: string,
+    filterColumn?: string,
+): Record<string, unknown> | null | undefined {
+    if (!id) return undefined;
+    if (filterTable || filterColumn) {
+        const drill = resolveDrillDown(table, schema, filterTable, filterColumn);
+        if (!drill || !canFlatFilterDrill(drill)) return null;
+        return { [drill.childJoin.destinationColumnNames[0]]: { _eq: buildPkEqVariables(id, drill.parentTable).id } };
+    }
+    const keys = getPkTypes(table);
+    if (keys.length === 0) return null;
+    const variables = buildPkEqVariables(id, table);
+    if (keys.length === 1) return { [keys[0].name]: { _eq: variables.id } };
+    if (keys.some((key) => !(`pk_${key.name}` in variables))) return null;
+    return { and: keys.map((key) => ({ [key.name]: { _eq: variables[`pk_${key.name}`] } })) };
 }
 
 /** The grid document alone; see {@link buildQueryRequest} for its variables. */

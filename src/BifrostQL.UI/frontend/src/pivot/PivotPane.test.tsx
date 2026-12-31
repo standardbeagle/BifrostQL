@@ -105,7 +105,7 @@ describe("PivotPane", () => {
 
   it("exports the entire rendered matrix with the shared exporter", async () => {
     const csv = await buildPivotCsv({ ...payload.salesPivot, truncated: false });
-    expect(csv.split("\r\n")).toEqual(["region,Q1,Q2,(null),(empty)", "north,12,7,1,2", "south,3,9,0,0"]);
+    expect(csv.split("\r\n")).toEqual(["\uFEFFregion,Q1,Q2,(null),(empty)", "north,12,7,1,2", "south,3,9,0,0"]);
   });
 
   // R2-12 sibling: the aggregate picker read "sum" and "avg"; each option is named.
@@ -240,7 +240,7 @@ describe("PivotPane", () => {
 
     it("exports the labels it shows", async () => {
       const csv = await buildPivotCsv({ ...rowsPayload.ordersPivot, truncated: false, labels: { customer_id: new Map([["1", "Ada"]]) } }, (column) => column === "customer_id" ? "Customer" : column);
-      expect(csv.split("\r\n")).toEqual(["Customer,Open", "Ada,5", "2,6", "3,7", "4,8"]);
+      expect(csv.split("\r\n")).toEqual(["\uFEFFCustomer,Open", "Ada,5", "2,6", "3,7", "4,8"]);
     });
 
     // T-07: a target labelled by its own key had no lookup, so customer 4,
@@ -315,6 +315,7 @@ describe("PivotPane matrix: totals, formatting and drill-through", () => {
 
   it("writes the totals into the CSV", async () => {
     const csv = await buildPivotCsv({ ...matrix.salesPivot, truncated: false }, (column) => column, parsePivotTotals({ _rowTotals: [{ region: "north", _sum: { amount: 17 } }, { region: "south", _sum: { amount: 50 } }], _columnTotals: [{ quarter: "Q1", _sum: { amount: 33 } }, { quarter: "Q2", _sum: { amount: 30 } }], _grandTotal: [{ _sum: { amount: 31.25 } }] }, { ...withTotals, rowKeys: ["region"], pivotColumn: "quarter", valueColumn: "amount", aggregate: "sum" }));
+    expect(csv.startsWith("\uFEFF")).toBe(true);
     expect(csv.trim().split(/\r?\n/)).toEqual(["region,Q1,Q2,Total", "north,10,30,17", "south,50,,50", "Total,33,30,31.25"]);
   });
 });

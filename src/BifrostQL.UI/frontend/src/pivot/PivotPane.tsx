@@ -95,7 +95,7 @@ export async function buildPivotCsv(result: PivotPayload, label: (column: string
   const rows = result.rows.map((row) => [...result.rowKeys.map((key) => foreignLabelOf(result.labels, key, row[key]) ?? row[key]), ...result.columns.map((column) => row.cells[column]), ...(totals ? [totals.rows.get(keyOf(row, result.rowKeys)) ?? null] : [])]);
   if (totals) rows.push([...result.rowKeys.map((_, index) => index === 0 ? "Total" : ""), ...result.columns.map((column) => totals.columns.get(groupKeyId(pivotColumnKey(result, column))) ?? null), totals.grand]);
   const exported = await exportAllRows({
-    headers, format: "csv",
+    headers, format: "csv", csv: { bom: true },
     fetchPage: async (offset, limit) => ({ total: rows.length, rows: rows.slice(offset, offset + limit) }),
   });
   return exported.content;

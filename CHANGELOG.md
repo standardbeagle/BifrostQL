@@ -160,6 +160,17 @@ apply each breaking or behaviour-change step on the way.
 - **A system-versioned SQL Server table takes inserts.** Its period columns were required in the insert input, though
   the database lets nobody write them. They are now read-only.
 
+- **The quick search narrows a drill-down, link or by-key grid.** It changed the address and nothing else. It now
+  filters the rows of that grid, never beyond the parent row or key it was opened for. Export and Visualize on such
+  a grid keep the same rows; Visualize is no longer offered on a drill-down that a chart filter cannot express
+  (a composite or polymorphic link).
+
+- **The foreign-key column filter reaches every linked row.** It listed the first 100 with no search and no note.
+  It now has the edit form's search box, and says when the list is cut. The edit form and form runner say so too.
+
+- **Every CSV file from the desktop UI starts with a UTF-8 BOM,** so Excel reads non-ASCII names. Report, chart,
+  pivot, space map and flow files did not; grid, sidebar and SQL result files already did.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

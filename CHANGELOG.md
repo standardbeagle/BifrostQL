@@ -136,6 +136,30 @@ apply each breaking or behaviour-change step on the way.
 - **A stored report that is not valid says what is wrong** when you click it, instead of showing nothing.
 - **Opening and saving a chart or a form keeps fields the editor does not use.**
 
+- **`save` writes a nested row only under the parent it is nested in.** `orders(save: { id: 1, order_items: [{ id: 3,
+  quantity: 42 }] })` changed line 3 although it belonged to order 2, and a line that does not exist was skipped while
+  the save answered success. An update or a `_op: delete` of such a row, at any depth, now refuses the whole save with
+  `NOT_FOUND`, and nothing is written. The answer is the same for a row of another parent, one that does not exist and
+  one the caller may not reach (another tenant's, outside a row scope, soft-deleted), so it does not say which it was.
+  A save whose own root is not found is refused too when it has rows under it. If you moved a row to another
+  parent by nesting it there, update its foreign key instead.
+
+- **`sync` answers a row id that is not under its root with the same `NOT_FOUND`.** It tried to insert the row and
+  answered `DATABASE_ERROR`, or, on an engine that lets a client choose the id, added a row under that id. A key the
+  database does not generate still inserts.
+
+- **`sync` finds rows linked by another unique column than the parent's key.** It looked them up by the key, so it
+  missed the parent's own rows, and could take another parent's for orphans and delete them.
+
+- **An id the database gives out is refused with what to do.** An `upsert`, or a `save` or `sync` that inserts, with an
+  id for a SQL Server `IDENTITY` or PostgreSQL `GENERATED ALWAYS` column answered `DATABASE_ERROR`. It now answers
+  `COLUMN_READ_ONLY` and says to leave the id out.
+
+- **An update or delete whose `_primaryKey` and key fields name different rows is refused** with `INVALID_VALUE`. A
+  single-key update answered `INVALID_OPERATION`, and a delete or a composite-key update silently used `_primaryKey`.
+  A single-key update that sends the same key in both now answers it; it was made, and then answered
+  `INVALID_OPERATION`. `upsert` is unchanged: there `_primaryKey` wins.
+
 - **`undo` and `rejectDeferredChangeSet` restore a row with columns the database fills itself.** Undoing a delete on
   a table keyed by a SQL Server `IDENTITY` or a PostgreSQL `GENERATED ALWAYS AS IDENTITY` column answered
   `DATABASE_ERROR`, and the change set stayed `undoing`, so every retry failed the same way. Computed columns, a SQL
@@ -238,6 +262,13 @@ apply each breaking or behaviour-change step on the way.
 - **Local sign-in works on PostgreSQL when the user table's id is a number or a `uuid`.** MFA enrollment, the second
   factor, the session check, a password change and the member lookup compared the id as text, which PostgreSQL refuses,
   so they answered 500.
+
+- **A misspelled `self-approve` is refused on a table with `hold-events: until-approved`.** Without
+  `approval: enabled` on the same table, a value such as `flase` loaded and counted as `true`, so a requester could
+  approve or reject their own held change. The model no longer loads, and the error names the table, the value and the
+  accepted ones. `approver-role` and `self-approve` on a table that has neither `approval: enabled` nor an
+  `until-approved` hold did nothing; they are now refused too, as `history-table` without `history` is. Remove them, or
+  add the key they belong to.
 
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 

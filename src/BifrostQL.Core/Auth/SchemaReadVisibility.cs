@@ -1,4 +1,5 @@
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules.Crypto;
 
 namespace BifrostQL.Core.Auth;
 
@@ -11,6 +12,7 @@ public sealed record VisibleTable
 {
     private readonly HashSet<string> _columnNames;
     private IReadOnlyList<ColumnDto>? _keyColumns;
+    private readonly IReadOnlyList<ColumnDto>? _filterColumns;
 
     public VisibleTable(IDbTable table, IReadOnlyList<ColumnDto> columns)
     {
@@ -35,6 +37,19 @@ public sealed record VisibleTable
 
     /// <summary>The columns of <see cref="Table"/> this identity may read, in table order.</summary>
     public IReadOnlyList<ColumnDto> Columns { get; }
+
+    /// <summary>
+    /// The columns of <see cref="Columns"/> this identity may also filter, sort or aggregate by,
+    /// in table order. A masked column (selected as null) and an encrypted one are readable, but
+    /// the pipeline refuses a request that compares them, so a surface that builds its own
+    /// predicate over a table takes its columns from here. A projection made without a policy
+    /// has no such difference: every column.
+    /// </summary>
+    public IReadOnlyList<ColumnDto> FilterColumns
+    {
+        get => _filterColumns ?? Columns;
+        internal init => _filterColumns = value;
+    }
 
     /// <summary>
     /// The model's dialect type mapper, when the projection had the model. A surface that renders
@@ -266,7 +281,13 @@ public static class SchemaReadVisibility
             return null;
         }
 
-        return new VisibleTable(table, VisibleColumns(table, policy, identity)) { TypeMapper = model?.TypeMapper };
+        var columns = VisibleColumns(table, policy, identity);
+        return new VisibleTable(table, columns)
+        {
+            TypeMapper = model?.TypeMapper,
+            FilterColumns = columns.Where(c => !EncryptedColumnReadGuard.IsEncrypted(c)
+                && Evaluator.GetReadDisposition(policy, c.DbName, identity) == ReadColumnDisposition.Allow).ToList(),
+        };
     }
 
 

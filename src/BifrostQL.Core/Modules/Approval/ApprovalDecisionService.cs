@@ -71,10 +71,13 @@ public sealed class ApprovalDecisionService
             foreach (var column in target.KeyColumns)
                 values.Remove(column.ColumnName);
 
-            // A queued soft-delete payload contains the physical UPDATE's stamped columns.
-            // Replay its logical DELETE with only its predicate: the normal mutation pipeline
-            // re-applies soft-delete, tenant, policy, audit, and encryption transformers.
-            if (action == MutationIntentAction.Delete)
+            // A queued soft-delete payload contains the physical UPDATE's stamped columns. Replay its
+            // logical DELETE with only what its requester sent, the key and any condition beside it:
+            // the normal mutation pipeline re-applies soft-delete, tenant, policy, audit, and encryption
+            // transformers. Without a key the change names no row, so nothing of it is replayed.
+            if (action == MutationIntentAction.Delete && keyValues.Length > 0)
+                ApprovalInterceptMutationHook.KeepDeleteCondition(_model, target, values, requesterContext);
+            else if (action == MutationIntentAction.Delete)
                 values.Clear();
         }
         // The pipeline judged the queued row's file references when it was submitted.

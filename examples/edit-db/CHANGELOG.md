@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed
+- The editor paints its own background and text colour from `--ui-background` and `--ui-foreground`,
+  so `class="dark"` on a page with no colours of its own no longer gives near-white text on white.
+- `onLocate` is called for location changes only, not again when the callback's identity changes.
+- `tables`: a shown table no longer has child columns, links or reads for a table that is not listed.
+
 ### React 19
 - **The editor runs on React 19 as well as React 18.** The peer range is `^18.2.0 || ^19.0.0` (was `^18.3.1`).
   Nothing changes for an app on React 18.

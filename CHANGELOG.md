@@ -88,6 +88,13 @@ Tag `v0.4.63` · NuGet `0.4.1326`.
 
 ### Fixed
 
+- The embedded editor paints its own background and text colour from the theme tokens. `class="dark"` on a
+  page with no colours of its own gave near-white text on white.
+- The embedded editor calls `onLocate` for location changes only. A callback with a new identity, as one
+  using react-router's `navigate` has, was called again and undid browser Back.
+- The embedded editor's `tables` list also applies to related data: no child column, link or read for a
+  table that is not listed. The delete confirmation still counts what the delete reaches.
+
 - **`data { __typename }` with no column answers its rows.** It failed with `Error trying to resolve field 'data'`.
 
 - **A custom mutation transformer that reads through the write's connection without declaring it sees the batch's

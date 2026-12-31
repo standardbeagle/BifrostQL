@@ -154,4 +154,16 @@ describe('Editor tables allow-list', () => {
         // The shown table's own foreign key still reads its linked row.
         expect(gridReads[0]).toMatch(/customer_id customers/);
     });
+
+    it('still says what a delete reaches in a table that is not listed', async () => {
+        const { fetcher } = fakeFetcher();
+        render(<Editor fetcher={fetcher} uiPath="/orders" tables={['customers', 'orders']} />);
+        const grid = await screen.findByRole('grid');
+        await within(grid).findByText('7');
+
+        fireEvent.click(within(grid).getAllByRole('button', { name: 'Delete row' })[0]);
+
+        const confirm = await screen.findByRole('dialog');
+        await waitFor(() => expect(confirm).toHaveTextContent('order_items'));
+    });
 });

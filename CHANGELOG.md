@@ -90,6 +90,11 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **The Redis port's `SCAN` cursor is an unsigned integer, so `redis-cli --scan` and client libraries reach every
+  key.** `redis-cli --scan` stopped after the first page and reported no error. The server now keeps each position and
+  returns a number that names it. A cursor works only on the connection that was given it, for the same table, pattern
+  and identity, until `ScanCursorTtl`; a connection holds 64 positions and drops the oldest. `ScanCursorSecret` is
+  obsolete and ignored, so a cursor no longer works after a restart or on another instance.
 - **The document is checked against what the MCP front door serves.** Declarative tools now work on a host with
   several GraphQL endpoints (the host failed to start), the pinned `McpAuthOptions.Profile`'s model is checked too,
   and a schema reload of an endpoint the tools are not served from is not refused because of them.

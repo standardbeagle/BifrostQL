@@ -22,8 +22,9 @@ namespace BifrostQL.Server.Resp
     /// read commands (never executed against an unvalidated name). COUNT is a page-size HINT, clamped to
     /// <see cref="RespProtocol.MaxScanPageSize"/> (default <see cref="RespProtocol.DefaultScanPageSize"/>); a
     /// non-positive COUNT is a syntax error. TYPE is accepted and ignored — a Bifrost row has no single Redis
-    /// type, so filtering by it would be dishonest. The cursor is opaque and encodes only a PK position; a
-    /// malformed cursor is a clean <c>-ERR</c> and executes nothing. Any unexpected server fault is logged and
+    /// type, so filtering by it would be dishonest. The cursor is an unsigned integer that names a position
+    /// this connection holds (<see cref="RespScanCursors"/>); any other cursor is a clean <c>-ERR</c> and
+    /// executes nothing. Any unexpected server fault is logged and
     /// answered with a SANITIZED error, never Bifrost-internal exception text.</para>
     /// </summary>
     internal sealed class RespScanCommandHandler : IRespCommandHandler
@@ -51,23 +52,20 @@ namespace BifrostQL.Server.Resp
                 if (table is null)
                     return RespValue.Err(matchError!);
 
-                // The binding is re-derived from the LIVE request — the resolved table, the MATCH
-                // pattern the caller sent, and the session's identity — and folded into the MAC
-                // without being transmitted. A cursor minted for another table, another pattern or
-                // another principal therefore recomputes a different MAC and fails closed, so a
-                // client cannot page one table and swap in another mid-sequence.
-                var cursorKey = context.Services.GetRequiredService<RespScanCursorKey>();
+                // Derived from the LIVE request — the resolved table, the MATCH pattern the caller
+                // sent, and the session's identity — so a cursor issued for another table, pattern or
+                // principal fails closed: a client cannot page one table and swap in another.
+                var cursorPolicy = context.Services.GetRequiredService<RespScanCursorPolicy>();
                 var binding = new RespScanBinding(
                     $"{table.TableSchema}.{table.DbName}",
                     parsed.MatchPattern!,
-                    RespScanCursor.FingerprintIdentity(context.Session.UserContext));
+                    ProtocolIdentityFingerprint.Of(context.Session.UserContext));
 
-                // Forgery, tampering, cross-context replay and expiry are ONE outcome, and an
-                // unusable cursor is refused EXPLICITLY: treating it as "start from the top" would
-                // turn a tampered cursor into a silent full re-scan.
-                if (!RespScanCursor.TryValidate(
-                        parsed.Cursor, binding, cursorKey.Secret, cursorKey.Clock(), cursorKey.Ttl,
-                        out var cursorSegments))
+                // Unknown, cross-context and expired are ONE outcome, and an unusable cursor is
+                // refused EXPLICITLY: treating it as "start from the top" would turn it into a
+                // silent full re-scan.
+                if (!context.Session.ScanCursors.TryResume(
+                        parsed.Cursor, binding, cursorPolicy.Clock(), cursorPolicy.Ttl, out var cursorSegments))
                     return RespValue.Err($"{RespProtocol.ErrPrefix}invalid cursor");
 
                 IReadOnlyList<object?>? afterKey = null;
@@ -90,7 +88,7 @@ namespace BifrostQL.Server.Resp
 
                 var nextCursor = page.NextAfterKey is null
                     ? RespProtocol.ScanStartCursor
-                    : RespScanCursor.Issue(page.NextAfterKey, cursorKey.Clock(), binding, cursorKey.Secret);
+                    : context.Session.ScanCursors.Issue(page.NextAfterKey, binding, cursorPolicy.Clock());
 
                 var keyItems = page.Keys.Select(k => (RespValue)RespValue.Bulk(k)).ToArray();
                 return RespValue.Arr(RespValue.Bulk(nextCursor), RespValue.Arr(keyItems));

@@ -29,15 +29,12 @@ namespace BifrostQL.Server.Test.Resp
 
         private TestDatabase _database = null!;
         private IHost _host = null!;
-        // One options instance and one cursor key for the harness's life: each RunAsync is a new
-        // session, and a SCAN cursor minted in one session must validate in the next.
         private readonly RespWireOptions _options = new()
         {
             RequireAuthentication = true,
             Endpoint = EndpointPath,
             AllowCleartextAuth = true,
         };
-        private RespScanCursorKey? _cursorKey;
 
         public TestEngine Engine { get; private init; }
 
@@ -84,12 +81,11 @@ namespace BifrostQL.Server.Test.Resp
         {
             var store = new FakeRespCredentialStore().Add(LoginUser, LoginSecret, principal);
             var options = _options;
-            _cursorKey ??= RespScanCursorKey.Resolve(options, NullLogger.Instance);
             var handlerServices = new ServiceCollection()
                 .AddSingleton(_host.Services.GetRequiredService<IQueryIntentExecutor>())
                 .AddSingleton(_host.Services.GetRequiredService<IMutationIntentExecutor>())
                 .AddSingleton(options)
-                .AddSingleton(_cursorKey)
+                .AddSingleton(new RespScanCursorPolicy(options.ScanCursorTtl))
                 .BuildServiceProvider();
 
             await using var fixture = await RespFixture.StartAsync(store, handlerServices, options, RespDataHandlers.All());

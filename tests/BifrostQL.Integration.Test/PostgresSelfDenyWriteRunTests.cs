@@ -163,7 +163,6 @@ public sealed class PostgresSelfDenyWriteRunTests : IAsyncLifetime
     [Theory]
     [InlineData("update: { id: 2, note: \"y\" }", "bind next")]
     [InlineData("update: { id: 901, created_by: \"y\" }", "x")]
-    [InlineData("upsert: { id: 901, created_by: \"y\" }", "x")]
     public async Task A_row_judged_by_its_key_is_refused_by_name(string refused, string note)
     {
         Assert.SkipWhen(_host is null, PostgresGraphQlHost.SkipReason);

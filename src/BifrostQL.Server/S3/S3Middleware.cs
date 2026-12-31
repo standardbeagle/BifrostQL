@@ -281,11 +281,21 @@ namespace BifrostQL.Server.S3
                 var leavesOperationAlone =
                     name.Equals("x-id", StringComparison.OrdinalIgnoreCase)                   // the operation name an SDK adds
                     || name.StartsWith("x-amz-", StringComparison.OrdinalIgnoreCase)          // presigning
-                    || name.StartsWith("response-", StringComparison.OrdinalIgnoreCase);      // response header overrides, not applied
+                    || name.StartsWith("response-", StringComparison.OrdinalIgnoreCase)       // response header overrides
+                    || AsksForTheOnlyPart(request, name);
                 if (!leavesOperationAlone)
                     throw S3ProtocolException.NotImplemented();
             }
         }
+
+        /// <summary>
+        /// Whether the query asks to read part 1. Every object here has one part, so that is the
+        /// object itself, and the AWS SDKs' transfer managers open an ordinary download with it.
+        /// </summary>
+        private static bool AsksForTheOnlyPart(HttpRequest request, string name)
+            => name.Equals("partNumber", StringComparison.OrdinalIgnoreCase)
+                && request.Query[name] == "1"
+                && (HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method));
 
         /// <summary>
         /// Serves GetObject/HeadObject through the authorized <see cref="FileObjectSeam"/>:

@@ -336,7 +336,7 @@ namespace BifrostQL.Server.Test.S3
                 {
                     "acl", "annotation", "attributes", "encryption", "legal-hold", "renameObject", "restore",
                     "retention", "select&select-type=2", "tagging", "torrent", "uploads", "uploadId=u1",
-                    "uploadId=u1&partNumber=1", "partNumber=1", "versionId=null", "versionId=v1&tagging",
+                    "uploadId=u1&partNumber=1", "partNumber=2", "versionId=null", "versionId=v1&tagging",
                     "x-id=PutObject&tagging", "TAGGING", "not-an-s3-subresource",
                 })
                     data.Add(method, "?" + query);
@@ -360,6 +360,13 @@ namespace BifrostQL.Server.Test.S3
             xml.Element("Code")!.Value.Should().Be("NotImplemented");
             await ExistingObjectIsUnchanged();
         }
+
+        [Theory]
+        [InlineData("PUT")]
+        [InlineData("POST")]
+        [InlineData("DELETE")]
+        public Task A_part_number_on_a_write_is_not_implemented(string method)
+            => An_object_subresource_is_not_implemented_and_leaves_the_object_as_it_is(method, "?partNumber=1");
 
         [Fact]
         public async Task A_copy_onto_an_object_subresource_is_not_implemented_and_leaves_the_object_as_it_is()

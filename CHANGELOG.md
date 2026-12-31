@@ -97,6 +97,11 @@ apply each breaking or behaviour-change step on the way.
 - **Declarative tool warnings reach the application's log.** A parameter without a description is logged once through
   `ILogger`, and MCP on HTTP logs the tool-count warning once at host start rather than for every session.
 
+- **A form field set to Dropdown on a column with no choices shows its value.** On a column that is neither a foreign
+  key nor an enum, it is now the plain input the column takes.
+- **Long plain text opens in the content panel.** A `nvarchar(max)` value the column cut off had no expand button.
+- **The record form shows a binary value's real size.** It could count one or two bytes too many.
+- **The content panel shows that it is loading** while a large value is fetched.
 - **Editing a report and saving it no longer drops parts of it.** The filter, sum totals, footer, page size, column
   labels and lower group levels stay. When a change of table or grouping takes one of them out, the editor says which
   before you save.

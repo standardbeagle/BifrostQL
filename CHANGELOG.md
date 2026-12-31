@@ -90,6 +90,11 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A host that calls `UseBifrostQL()` answers a refused gRPC call in gRPC.** A call with no credential, or with one the host
+  does not accept, got an HTTP 401, a 403, or a redirect to the browser login from `UseBifrostQL()`'s login gate. It now
+  gets the gRPC status `UNAUTHENTICATED` with `The request could not be authenticated.`, as on a host without
+  `UseBifrostQL()`. The gate still refuses the same calls, and every other route keeps its answer.
+
 - **The gRPC front door no longer logs at startup that authentication and writes are unavailable.** Both work. The two
   `ldap-member` errors for a composite-key relationship no longer say "in this slice".
 

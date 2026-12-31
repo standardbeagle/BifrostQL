@@ -329,7 +329,7 @@ public class LdapMappingValidationTests
     [Fact]
     public void Validate_CompositeMembershipRelationship_Throws()
     {
-        // A composite-key relationship is explicitly unsupported in this slice — rejected by
+        // A composite-key relationship is explicitly unsupported — rejected by
         // name rather than silently taking the first key column (composite-pk-compliance spirit).
         var model = DbModelTestFixture.Create()
             .WithModelMetadata(MetadataKeys.Ldap.BaseDn, "dc=example,dc=com")

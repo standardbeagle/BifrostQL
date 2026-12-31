@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using BifrostQL.Core.Auth;
 using BifrostQL.Server.Auth;
+using BifrostQL.Server.Grpc;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Http;
@@ -16,6 +17,10 @@ namespace BifrostQL.Server
         /// (bearer token or JSON request) gets 401; a browser is sent to the OIDC login, which returns
         /// it to <c>/</c>, or to the local path and query it asked for when
         /// <c>JwtSettings:RetainRequestUrl</c> is true. Authenticated requests continue.
+        ///
+        /// <para>A call on the gRPC front door's port is refused with the gRPC status
+        /// <c>UNAUTHENTICATED</c> instead, for a missing or invalid credential and for an identity
+        /// from an issuer the host does not map.</para>
         /// </summary>
         public static IApplicationBuilder UseUiAuth(this IApplicationBuilder app)
             => app.UseUiAuth(admitAnonymous: null);
@@ -44,6 +49,14 @@ namespace BifrostQL.Server
                         }
                     }
 
+                    // A gRPC client reads grpc-status, not the HTTP status, and can follow no login
+                    // redirect. The call is refused here all the same: nothing behind this gate runs.
+                    if (GrpcListenerIsolation.IsGrpcCall(context))
+                    {
+                        await GrpcListenerIsolation.RefuseUnauthenticatedAsync(context);
+                        return;
+                    }
+
                     // API/Bearer clients must get a 401, not an interactive OIDC 302 redirect
                     // to a login page they cannot follow. Only browser-style requests get the
                     // OIDC challenge. This keeps `Authorization: Bearer` and JSON API callers
@@ -68,6 +81,8 @@ namespace BifrostQL.Server
                 {
                     if (await NormalizeOidcPrincipalAsync(context))
                         await next.Invoke(context);
+                    else if (GrpcListenerIsolation.IsGrpcCall(context))
+                        await GrpcListenerIsolation.RefuseUnauthenticatedAsync(context);
                 }
             });
             return app;

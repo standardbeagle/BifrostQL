@@ -104,6 +104,12 @@ apply each breaking or behaviour-change step on the way.
   operator to a database that was fine. They answer "The server's BifrostQL configuration is invalid; an operator must
   correct it. The server log names the problem.", as a rule the validator refuses already did.
 
+- **`extensions.codes` names no .NET exception type.** An operation that threw a `FormatException` answered
+  `["OPERATION_FAILED","BIFROST_EXECUTION_ERROR","FORMAT"]`, and one that failed in a query answered `FORMAT` as its
+  `code`. The list now holds the error's own code, and `BIFROST_EXECUTION_ERROR` when BifrostQL raised it. A failure
+  with no code of its own has `BIFROST_EXECUTION_ERROR` as its `code`. The exception stays in the server log. A host's
+  own `IErrorInfoProvider`, registered before `AddBifrostQL`, still decides.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

@@ -102,8 +102,9 @@ apply each breaking or behaviour-change step on the way.
   descriptor set, `grpcurl` for example, now prints and accepts `nextPageToken`, `affectedRows` and `customerId`; it
   printed `next_page_token`, `affected_rows` and `customer_id`. The original field names are still accepted in requests.
   Two columns whose JSON names would be the same (`customer_id` and `customerId`) keep their own names. Field numbers,
-  the field-number manifest, the binary messages and generated clients do not change. A script that reads `grpcurl`'s
-  output by the old names needs the new ones.
+  the field-number manifest and the binary messages do not change. A client generated from the exported descriptor set
+  keeps its classes and members; only the descriptor embedded in it (and Java's doc comments) carries the JSON names. A
+  script that reads `grpcurl`'s output by the old names needs the new ones.
 
 - **A stdio MCP server ends when its client does.** When the client closed stdin, the process kept running. The host
   now stops, with exit code 0. If the session failed, the error is logged and the process ends with a non-zero exit

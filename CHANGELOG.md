@@ -142,6 +142,9 @@ apply each breaking or behaviour-change step on the way.
   the column's type, as the tenant filter does. Several values, or a value the column cannot hold, answer
   `ACCESS_DENIED`, and so do a missing and a `null` value, which had no code.
 
+- **`LEN` in a computed expression counts characters on MySQL.** It counted bytes, so `LEN` of `José` answered 5 where
+  the other engines answer 4. `BYTE_LEN` still counts the bytes of a binary value.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

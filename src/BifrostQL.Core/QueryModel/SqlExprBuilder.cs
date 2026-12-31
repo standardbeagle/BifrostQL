@@ -160,7 +160,8 @@ public sealed class SqlExprBuilder
     /// <summary><c>LOWER(x)</c>.</summary>
     public Expr Lower(Expr value) => Fn("LOWER", value);
 
-    /// <summary><c>LEN(x)</c> (lowered to <c>LENGTH</c> on the non-SQL-Server dialects).</summary>
+    /// <summary><c>LEN(x)</c>: the characters of a text (<c>LEN</c> on SQL Server, which leaves
+    /// out trailing spaces, <c>CHAR_LENGTH</c> on MySQL, <c>LENGTH</c> elsewhere).</summary>
     public Expr Len(Expr value) => Fn("LEN", value);
 
     /// <summary><c>ABS(x)</c>.</summary>

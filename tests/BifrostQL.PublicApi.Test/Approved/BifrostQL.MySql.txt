@@ -49,6 +49,7 @@ namespace BifrostQL.MySql
         protected override string LowerDateDiff(BifrostQL.Core.QueryModel.SqlExpr.DateDiff node, System.Func<BifrostQL.Core.QueryModel.SqlExpr, string> lowerOperand) { }
         protected override string LowerDatePart(BifrostQL.Core.QueryModel.SqlExpr.DatePart node, System.Func<BifrostQL.Core.QueryModel.SqlExpr, string> lowerOperand) { }
         protected override string LowerJsonGet(BifrostQL.Core.QueryModel.SqlExpr.JsonGet node, System.Func<BifrostQL.Core.QueryModel.SqlExpr, string> lowerOperand) { }
+        protected override string MapFunctionName(string name) { }
         protected override string PercentEncodeUtf8(string textExpression) { }
         public override BifrostQL.Core.QueryModel.TextComparisonPlan PlanTextComparison(string? columnCollation, System.Collections.Generic.IReadOnlyList<string> comparedText) { }
         public override string ReferenceLockClause(bool keyColumnsOnly) { }

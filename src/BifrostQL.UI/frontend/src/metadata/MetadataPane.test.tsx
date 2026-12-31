@@ -148,7 +148,8 @@ describe("MetadataPane status line", () => {
     await newProfile();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText('Saved "Sales assistant".');
-    fireEvent.change(screen.getByLabelText(/^Label/), { target: { value: 'Sales' } });
+    // The first "Label" field is the profile's own; the table editor open below has column ones.
+    fireEvent.change(screen.getAllByLabelText(/^Label/)[0], { target: { value: 'Sales' } });
     expect(screen.queryByText('Saved "Sales assistant".')).toBeNull();
   });
 });

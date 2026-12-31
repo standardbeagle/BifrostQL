@@ -35,8 +35,9 @@ namespace BifrostQL.Mcp
     /// under the caller's own scope.</para>
     ///
     /// <para>The key is per process (<see cref="ProcessKey"/>): a cursor does not survive a restart
-    /// or resolve on another instance. An MCP Streamable HTTP session is held by one instance, and
-    /// an expired or foreign cursor only means the agent starts the query again.</para>
+    /// or resolve on another instance. MCP over HTTP is stateless, so behind a load balancer without
+    /// client affinity the next page can reach an instance that refuses the cursor; the agent then
+    /// starts the query again.</para>
     /// </summary>
     internal sealed record QueryCursor
     {

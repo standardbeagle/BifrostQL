@@ -97,6 +97,20 @@ public sealed class DeferredDeltaStoreReadTests : IAsyncLifetime
         changeSets.Should().Contain("\"held\"").And.NotContain("errors");
     }
 
+    // Hiding the tables a store serves does not turn the store into an ordinary table.
+    [Fact]
+    public async Task Stores_StayClosed_WhenTheTableTheyServeIsHidden()
+    {
+        var model = await LoadAsync(DeferredRules.Append("main.widgets { visibility: hidden }").ToArray());
+
+        (await QueryAsync(model, "{ change_set_deltas { data { id before_image } } }"))
+            .Should().Contain("Access denied by authorization policy.").And.NotContain(Image);
+        var trail = model.Tables.Single(t => t.DbName == "__history");
+        HistorySurface.IsHistoryTarget(model, trail).Should().BeTrue();
+        DbSchema.FromModel(model).Query.Fields.Should().NotContain(f => f.Name == trail.GraphQlName)
+            .And.Contain(f => f.Name == "change_sets");
+    }
+
     [Fact]
     public async Task IntentRead_OfTheDeltaStore_IsRefused()
     {

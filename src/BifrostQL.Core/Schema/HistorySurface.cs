@@ -78,7 +78,8 @@ namespace BifrostQL.Core.Schema
         private static IReadOnlySet<IDbTable> ComputeTargets(IDbModel model)
         {
             var targets = new HashSet<IDbTable>(); // reference identity — model tables are singletons per model
-            foreach (var table in model.Tables)
+            // A target serves hidden tables too.
+            foreach (var table in model.Tables.Concat(model.HiddenTables))
             {
                 if (ResolveReadTarget(model, table) is { } target)
                     targets.Add(target);

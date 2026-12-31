@@ -119,39 +119,39 @@ namespace BifrostQL.Server
                 return true;
 
             var principal = context.User;
-            var mapper = registry.ResolveFor(principal);
-            if (mapper == null)
-            {
-                // No mapper resolved. A principal with no issuer claim is a local-auth
-                // login and is read through the local claim path — fine. But a principal
-                // that carries an `iss` from a provider this deployment has NOT mapped
-                // must be rejected: falling through would read it through the local claim
-                // shape, silently dropping its tenant/role claims and running security
-                // checks against a stripped identity. Fail closed instead.
-                var issuer = principal.FindFirstValue("iss");
-                if (!string.IsNullOrWhiteSpace(issuer))
-                {
-                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
-                    return false;
-                }
-                return true;
-            }
-
-            // Already normalized on a previous request in this cookie session.
-            if (principal.FindFirstValue(LocalAuthClaims.Provider) == mapper.Provider)
-                return true;
-
             AppIdentity identity;
             try
             {
+                var mapper = registry.ResolveFor(principal);
+                if (mapper == null)
+                {
+                    // No mapper resolved. A principal with no issuer claim is a local-auth
+                    // login and is read through the local claim path — fine. But a principal
+                    // that carries an `iss` from a provider this deployment has NOT mapped
+                    // must be rejected: falling through would read it through the local claim
+                    // shape, silently dropping its tenant/role claims and running security
+                    // checks against a stripped identity. Fail closed instead.
+                    if (!string.IsNullOrWhiteSpace(SingleValueClaim.Read(principal, "iss")))
+                    {
+                        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                        return false;
+                    }
+                    return true;
+                }
+
+                // Already normalized on a previous request in this cookie session.
+                if (SingleValueClaim.Read(principal, LocalAuthClaims.Provider) == mapper.Provider)
+                    return true;
+
                 identity = mapper.Map(principal);
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
             {
-                // The mapper refuses a malformed provider principal (no subject claim).
-                // Answer 403 here — the same status the HTTP mounts answer for the same
-                // condition (protocol-adapter-security invariant 9) — instead of letting
-                // the mapper's fault, which names the provider, escape to the host (M13).
+                // A malformed provider principal: no subject claim, or two different values for a
+                // claim that holds one (SingleValueClaim). Answer 403 here — the same status the
+                // HTTP mounts answer for the same condition (protocol-adapter-security invariant 9)
+                // — instead of letting the fault, which names the provider or the claim, escape to
+                // the host (M13).
                 context.RequestServices.GetService<ILoggerFactory>()
                     ?.CreateLogger(typeof(UIAuthMiddleware))
                     .LogWarning(ex, "OIDC principal could not be normalized; refusing the request.");

@@ -56,6 +56,9 @@ public abstract class SqlDialectBase : ISqlDialect
     public virtual string EmptyInsertValues => " DEFAULT VALUES";
 
     /// <inheritdoc />
+    public virtual IdentityInsertSyntax IdentityInsert(string tableReference) => IdentityInsertSyntax.None;
+
+    /// <inheritdoc />
     public virtual string? ReturningIdentityClause => _returningIdentityClause;
 
     /// <inheritdoc />

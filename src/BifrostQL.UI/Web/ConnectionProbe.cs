@@ -25,7 +25,7 @@ namespace BifrostQL.UI.Web
         public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(5);
 
         /// <summary>The reason for a SQL Server whose certificate failed validation; the caller adds the remedy.</summary>
-        public const string UntrustedServer = "the server's TLS certificate was not trusted.";
+        public const string CertificateRefused = "the server's TLS certificate was not trusted.";
 
         /// <summary>The production probe: <see cref="ProbeAsync"/> with <see cref="DefaultTimeout"/>.</summary>
         public static Task<string?> Default(ConnectionProbeTarget target, CancellationToken ct)
@@ -62,7 +62,7 @@ namespace BifrostQL.UI.Web
             {
                 // SqlClient's own words for this are a "pre-login handshake ... error: 35".
                 if (target.Connection.Provider == BifrostDbProvider.SqlServer && VaultEndpoints.IsCertificateValidationFailure(ex))
-                    return UntrustedServer;
+                    return CertificateRefused;
                 var message = SecretScrubber.Scrub(ex.Message);
                 return string.IsNullOrWhiteSpace(message) ? "the database refused the connection." : message;
             }

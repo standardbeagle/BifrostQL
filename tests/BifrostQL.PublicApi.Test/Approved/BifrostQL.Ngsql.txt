@@ -42,6 +42,7 @@ namespace BifrostQL.Ngsql
         public override string CastParameterReference(string placeholder, string? dataType) { }
         public override bool ComparesAsUuid(string? dataType) { }
         public override string? DateBucket(string columnSql, string dataType, BifrostQL.Core.QueryModel.DateGrain grain) { }
+        public override BifrostQL.Core.QueryModel.IdentityInsertSyntax IdentityInsert(string tableReference) { }
         public override bool InsertReturnsKeyColumn(System.Collections.Generic.IReadOnlyList<string> keyColumns) { }
         protected override string KeyIntText(string integer) { }
         protected override string KeyTextInt(string text) { }

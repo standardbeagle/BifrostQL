@@ -90,6 +90,9 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **OData `$metadata` declares `Precision` and `Scale` on decimal properties.** With no `Scale`, CSDL reads
+  `Edm.Decimal` as scale 0 although values carry decimals. The column's declared values are written, and
+  `Scale="variable"` where the column declares none.
 - **OData responses carry `OData-Version: 4.0`,** on every response, errors included, as OData 4.0 requires.
 - **Each table's feed has its own Atom `<id>` and `rel="self"`.** Every feed used the configured `Link` for both.
   `rel="self"` is now the feed's URL, built from `Link`'s scheme and host (never the request's `Host`), the

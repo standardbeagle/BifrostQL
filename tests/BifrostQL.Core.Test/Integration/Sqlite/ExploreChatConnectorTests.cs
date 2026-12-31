@@ -349,17 +349,15 @@ public sealed class ExploreChatConnectorTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task DefaultProjection_LeavesOutBinaryColumns()
+    public async Task ReadColumns_LeaveOutBinaryColumns()
     {
-        // A blob column in the select-all default turned every explore call into up to
-        // ExploreRowCap+1 base64 payloads, nearly all trimmed again by the payload cap.
         var model = await _reads.GetModelAsync(EndpointPath);
         var photos = model.GetTableFromDbName("photos");
 
-        ExploreChatConnector.DefaultProjection(photos).Select(c => c.ColumnName)
+        ConnectorQuerySchema.ReadColumns(photos).Select(c => c.ColumnName)
             .Should().BeEquivalentTo("id", "caption");
         ConnectorQuerySchema.VisibleColumns(photos).Select(c => c.ColumnName)
-            .Should().Contain(new[] { "image", "thumb" }, "control: the binary columns are visible, only the default drops them");
+            .Should().Contain(new[] { "image", "thumb" }, "control: the binary columns are published, only the read tools leave them out");
     }
 
     [Theory]

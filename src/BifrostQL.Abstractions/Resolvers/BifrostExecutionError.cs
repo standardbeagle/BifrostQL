@@ -418,7 +418,8 @@ namespace BifrostQL.Core.Resolvers
         /// True when the exception chain holds a driver error whose code says the database login
         /// lacks the privilege for the statement (<see cref="PermissionDeniedCode"/>). Read from the
         /// code, never the text: PostgreSQL SQLSTATE <c>42501</c>; SQL Server errors 229 (object),
-        /// 230 (column) and 262 (database) in <c>Data["HelpLink.EvtID"]</c>; MySQL server errors
+        /// 230 (column), 262 (database) and 1088 (no <c>ALTER</c> on the table) in
+        /// <c>Data["HelpLink.EvtID"]</c>; MySQL server errors
         /// 1142 (table), 1143 (column) and 1044 (database), whose SQLSTATE <c>42000</c> is shared
         /// with syntax errors; SQLite primary codes 8 <c>SQLITE_READONLY</c> and 23
         /// <c>SQLITE_AUTH</c>. Pinned against the real engines by
@@ -432,7 +433,7 @@ namespace BifrostQL.Core.Resolvers
                     continue;
                 if (db.SqlState == InsufficientPrivilegeSqlState)
                     return true;
-                if (db.Data[SqlServerErrorNumberKey] is "229" or "230" or "262")
+                if (db.Data[SqlServerErrorNumberKey] is "229" or "230" or "262" or "1088")
                     return true;
                 if (db.Data[MySqlServerErrorCodeKey] is 1142 or 1143 or 1044)
                     return true;

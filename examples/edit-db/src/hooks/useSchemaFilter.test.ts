@@ -35,7 +35,7 @@ describe('hideUnlistedChildren', () => {
             manyToManyJoins: [bridge('enrollments', 'courses'), bridge('memberships', 'clubs'), bridge('notes', 'authors')],
         } as unknown as Table;
         const shown = [students, table('enrollments'), table('courses'), table('clubs'), table('notes')]
-            .map((t) => ({ multiJoins: [], singleJoins: [], ...t }) as Table);
+            .map((t) => ({ ...t, multiJoins: t.multiJoins ?? [], singleJoins: t.singleJoins ?? [] }));
 
         const [cut] = hideUnlistedChildren(shown);
 

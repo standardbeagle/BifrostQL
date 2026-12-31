@@ -271,6 +271,14 @@ apply each breaking or behaviour-change step on the way.
   `until-approved` hold did nothing; they are now refused too, as `history-table` without `history` is. Remove them, or
   add the key they belong to.
 
+- **A change over two tables can be reviewed when only one of them has `hold-events: until-approved`.** The timed
+  release left such a change set to a reviewer, but `deferredReviewQueue` did not show it and approve and reject
+  refused it. Unless it was undone in its window, its events stayed parked for good. It is now in the queue. To decide
+  it, a reviewer must be allowed to approve every `until-approved` table in it, and the requester only if each of
+  those tables allows `self-approve`; the other tables ask for no approver. Seeing it still takes `read` on every
+  table, and rejecting it the right to write every table it restores. Change sets that are stuck today appear in the
+  queue after the update.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

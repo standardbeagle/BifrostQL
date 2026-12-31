@@ -37,6 +37,14 @@ public sealed class DeferredConfig
     internal DeferredReview? Review { get; }
 
     /// <summary>
+    /// Whether a held change set over <paramref name="tables"/> ends by review: true when any of
+    /// them is until-approved, since one transaction is approved or rejected whole. The timed
+    /// release skips exactly these sets and the review queue shows exactly these, so every held
+    /// set has a way to end.
+    /// </summary>
+    internal static bool AwaitsReview(IEnumerable<IDbTable> tables) => tables.Any(table => FromTable(table).Review is not null);
+
+    /// <summary>
     /// True when <paramref name="table"/> is the reverse-delta store
     /// (<see cref="MetadataKeys.Deferred.ChangeSetDelta.Table"/>) of a model with at least one
     /// deferrable table. Its rows hold full before/after images of every deferrable table's rows,

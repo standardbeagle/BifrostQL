@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using BifrostQL.Core.Crypto;
+using BifrostQL.Core.Resolvers;
 using FluentAssertions;
 using Xunit;
 
@@ -149,7 +150,8 @@ public class CryptoPrimitivesTests
         await new EnvelopeKeyManager(new ConfigRootKeyProvider(Key(9)), store).GetDataKeyAsync("config:pii");
 
         Func<Task> act = async () => await new EnvelopeKeyManager(new ConfigRootKeyProvider(Key(8)), store).GetDataKeyAsync("config:pii");
-        await act.Should().ThrowAsync<CryptographicException>("a different root key cannot unwrap the DEK");
+        (await act.Should().ThrowAsync<BifrostExecutionError>("a different root key cannot unwrap the DEK"))
+            .Which.Message.Should().NotContain("config:pii");
     }
 
     [Fact]

@@ -281,7 +281,9 @@ namespace BifrostQL.Core.Modules.Chat
         /// offset — a concurrent append between the two reads shifts the window by at
         /// most the appended rows, never outside the conversation. A message row with
         /// a non-string role or content (external writes; masked ciphertext is still a
-        /// string) is a data/config fault reported fail-fast, not silently skipped.
+        /// string) is a data/config fault reported fail-fast, not silently skipped. A
+        /// message with blank text is left out: it says nothing, and a provider refuses
+        /// it, so one blank row would end every later turn of the conversation.
         /// </summary>
         public async Task<IReadOnlyList<ChatCompletionMessage>> ListRecentMessagesAsync(
             IDictionary<string, object?> authContext, object conversationId, int limit,
@@ -305,7 +307,8 @@ namespace BifrostQL.Core.Modules.Chat
                 if (row[contentKey] is not string content)
                     throw new BifrostExecutionError(
                         $"A message in conversation '{conversationId}' has no content; the row was not written through the chat store.");
-                history.Add(new ChatCompletionMessage(role, content));
+                if (!string.IsNullOrWhiteSpace(content))
+                    history.Add(new ChatCompletionMessage(role, content));
             }
             return history;
         }

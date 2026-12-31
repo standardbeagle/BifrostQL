@@ -547,3 +547,12 @@ INSERT INTO event_attendance (tenant_id, event_id, member_id, checked_in_at) VAL
 (1, 1, 2, '2024-05-18 08:50:00'),
 (2, 3, 5, '2024-06-15 06:55:00'),
 (2, 3, 6, '2024-06-15 06:57:00');
+
+-- The rows above with explicit ids did not advance their identity sequences: continue after them.
+SELECT setval(pg_get_serial_sequence('tenants', 'tenant_id'), (SELECT max(tenant_id) FROM tenants));
+SELECT setval(pg_get_serial_sequence('roles', 'role_id'), (SELECT max(role_id) FROM roles));
+SELECT setval(pg_get_serial_sequence('app_users', 'user_id'), (SELECT max(user_id) FROM app_users));
+SELECT setval(pg_get_serial_sequence('households', 'household_id'), (SELECT max(household_id) FROM households));
+SELECT setval(pg_get_serial_sequence('members', 'member_id'), (SELECT max(member_id) FROM members));
+SELECT setval(pg_get_serial_sequence('membership_plans', 'plan_id'), (SELECT max(plan_id) FROM membership_plans));
+SELECT setval(pg_get_serial_sequence('events', 'event_id'), (SELECT max(event_id) FROM events));

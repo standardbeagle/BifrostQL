@@ -106,6 +106,18 @@ public sealed record ComputedColumnDefinition(
     };
 
     /// <summary>
+    /// The refusal of a raw-SQL column whose text holds a statement separator or a comment, or
+    /// null. <see cref="RenderSqlExpression"/> refuses it on every read; model load reports it.
+    /// </summary>
+    internal string? ControlTokenProblem()
+        => ExpressionOrProvider.Contains(';')
+            || ExpressionOrProvider.Contains("--", StringComparison.Ordinal)
+            || ExpressionOrProvider.Contains("/*", StringComparison.Ordinal)
+            || ExpressionOrProvider.Contains("*/", StringComparison.Ordinal)
+            ? $"Computed SQL column '{Name}' contains unsupported SQL control tokens."
+            : null;
+
+    /// <summary>
     /// DEPRECATED — renders a raw-SQL (<see cref="ComputedColumnKind.Sql"/>) computed column
     /// by verbatim emission of the author string with <c>{column}</c> substitution, guarded
     /// only by a lexical token blocklist. This is the injection surface this feature is
@@ -119,11 +131,8 @@ public sealed record ComputedColumnDefinition(
         if (Kind != ComputedColumnKind.Sql)
             throw new InvalidOperationException("Only SQL computed columns can render SQL expressions.");
 
-        if (ExpressionOrProvider.Contains(';')
-            || ExpressionOrProvider.Contains("--", StringComparison.Ordinal)
-            || ExpressionOrProvider.Contains("/*", StringComparison.Ordinal)
-            || ExpressionOrProvider.Contains("*/", StringComparison.Ordinal))
-            throw new BifrostExecutionError($"Computed SQL column '{Name}' contains unsupported SQL control tokens.");
+        if (ControlTokenProblem() is { } problem)
+            throw new BifrostExecutionError(problem);
 
         return PlaceholderPattern.Replace(ExpressionOrProvider, match =>
         {

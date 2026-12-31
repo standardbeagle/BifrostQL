@@ -304,6 +304,12 @@ public sealed class MySqlDialect : LimitOffsetDialectBase
     protected override string BinaryOrder(string textExpression) => $"CAST({textExpression} AS BINARY)";
 
     /// <inheritdoc />
+    /// <remarks>MySQL's <c>LENGTH</c> counts the bytes of a text too; <c>CHAR_LENGTH</c> counts
+    /// its characters.</remarks>
+    protected override string MapFunctionName(string name)
+        => name == "LEN" ? "CHAR_LENGTH" : base.MapFunctionName(name);
+
+    /// <inheritdoc />
     /// <remarks>
     /// MySQL's CAST accepts only its own target types: <c>CHAR</c> for text and <c>SIGNED</c>
     /// for integers (the ANSI <c>TEXT</c>/<c>INTEGER</c> the base emits are rejected by MySQL's

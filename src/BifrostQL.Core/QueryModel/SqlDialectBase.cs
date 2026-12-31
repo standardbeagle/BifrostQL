@@ -307,6 +307,9 @@ public abstract class SqlDialectBase : ISqlDialect
     public virtual bool IsRowVersion(string dataType) => false;
 
     /// <inheritdoc />
+    public virtual bool UpdateCountMayOmitUnchangedRows => false;
+
+    /// <inheritdoc />
     public virtual bool RequiresTextCast(string dataType) => false;
 
     /// <inheritdoc />

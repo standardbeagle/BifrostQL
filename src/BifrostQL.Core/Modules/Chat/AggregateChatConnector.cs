@@ -270,9 +270,7 @@ namespace BifrostQL.Core.Modules.Chat
                 ResolveColumn = (name, argument) =>
                     table.GraphQlLookup.TryGetValue(name, out var column) && readableNames.Contains(column.GraphQlName)
                         ? column
-                        : throw new ChatToolInputException(
-                            $"Unknown column '{name}' in '{argument}' on {table.GraphQlName}. " +
-                            $"Valid columns: {string.Join(", ", readable.Select(c => c.GraphQlName))}."),
+                        : throw ConnectorQuerySchema.UnusableColumn(table, projected, readable, name, argument),
                 IsReadable = column => readableNames.Contains(column.GraphQlName),
                 ColumnName = column => column.GraphQlName,
                 Refuse = message => new ChatToolInputException(message),

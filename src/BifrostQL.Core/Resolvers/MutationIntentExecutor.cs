@@ -36,7 +36,7 @@ public enum MutationIntentAction
 /// compile-time impossibility rather than a runtime check; reflection is not a
 /// wire and is not part of the threat model.
 /// Same shape as <see cref="Modules.History.HistoryErasure.Marker"/> and
-/// <c>ApprovalInterceptMutationHook.MarkApprovedReplay</c>.</para>
+/// <c>ApprovedReplay</c>.</para>
 /// </summary>
 public sealed class MutationRestoreCapability
 {
@@ -151,6 +151,11 @@ public sealed class MutationIntent
     /// write naming a hidden column is refused like a policy-denied column.
     /// </summary>
     public HiddenColumnWrite? HiddenColumnWrite { get; init; }
+
+    /// <summary>
+    /// Set on the one write that applies an approved change, see <see cref="Modules.Approval.ApprovedReplay"/>.
+    /// </summary>
+    internal Modules.Approval.ApprovedReplay? ApprovedReplay { get; init; }
 
     /// <summary>
     /// The caller's operation id for this write, as the adapter's wire carried it (gRPC
@@ -349,6 +354,7 @@ public sealed class MutationIntentExecutor : IMutationIntentExecutor
             RestoreHardDeleted = restore is { IsSoftDeleted: false },
             // Only BifrostQL's own engines hold these capabilities (see the refusal above).
             EnginePredicate = intent.HiddenColumnWrite is not null || intent.HiddenTableAccess is not null,
+            InitialMutationState = intent.ApprovedReplay?.ToMutationState(),
             WriteScope = writeScope,
             RecordsOperationId = writeScope is not null,
             CancellationToken = cancellationToken,

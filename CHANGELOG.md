@@ -90,6 +90,12 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **What an approved change sets off follows the usual rules.** A workflow started by an approved change now runs its
+  writes like any other write: `encrypt` columns are encrypted, their `blind-index` is filled in and their validation
+  rules are checked. The `audit_log` row of a state transition is written the same way, and when `audit_log` itself
+  needs approval, the row is queued; before, it was refused. A value that such a write stored in an `encrypt` column
+  before this version is stored as it was sent: write it again to have it encrypted.
+
 - **A stdio MCP server ends when its client does.** When the client closed stdin, the process kept running. The host
   now stops, with exit code 0. If the session failed, the error is logged and the process ends with a non-zero exit
   code. A host that registers `BifrostMcpAdapter` and also serves HTTP stops too, so do not register it on a server

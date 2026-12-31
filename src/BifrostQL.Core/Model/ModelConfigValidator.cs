@@ -425,50 +425,39 @@ namespace BifrostQL.Core.Model
                 errors.Add($"  {table.TableSchema}.{table.DbName} [{MetadataKeys.Policy.AdminRole}]: the admin role is model-wide; declare it once on :root");
         }
 
+        /// <summary>
+        /// The keys that declare computed columns, each read by itself through
+        /// <see cref="ComputedColumnConfigCollector.Declared"/>: a problem is reported under the
+        /// key it is in, and one bad key does not hide another's problems. The columns the engine
+        /// adds (<c>_availableTransitions</c>, <c>_can</c>) are judged with the state machine and
+        /// the policy they come from.
+        /// </summary>
         private static void ValidateComputedColumns(IDbTable table, List<string> errors)
         {
-            IReadOnlyList<ComputedColumnDefinition> definitions;
-            try
+            foreach (var key in ComputedColumnConfigCollector.DeclaredKeys)
             {
-                definitions = ComputedColumnConfigCollector.FromTable(table);
-            }
-            catch (Exception ex)
-            {
-                // FromTable parses computed-sql, computed-plugin, and file-folder; we
-                // cannot tell which one threw, so attribute the failure to whichever
-                // computed key is actually present (rather than always blaming sql).
-                var (key, value) = FirstPresentComputedKey(table);
-                errors.Add(Problem(table, key, value, ex.Message));
-                return;
-            }
-
-            foreach (var definition in definitions)
-            {
-                // Attribute the problem to the metadata key that produced the definition.
-                // computed-sql carries placeholders in Dependencies; computed-plugin carries
-                // depends= columns; file-folder (Provider + Options) carries depends= columns too.
-                // CS0618: validating the deprecated-but-functional raw-SQL kind still requires
-                // naming it here.
-#pragma warning disable CS0618
-                var key = definition.Kind == ComputedColumnKind.Sql
-                    ? MetadataKeys.Computed.Sql
-                    : definition.Options != null
-                        ? MetadataKeys.FileStorage.Folder
-                        : MetadataKeys.Computed.Provider;
-#pragma warning restore CS0618
-
-                if (definition.Kind == ComputedColumnKind.Provider
-                    && string.IsNullOrWhiteSpace(definition.ExpressionOrProvider))
+                IReadOnlyList<ComputedColumnDefinition> definitions;
+                try
                 {
-                    errors.Add(Problem(table, key, definition.Name, "provider name is empty"));
+                    definitions = ComputedColumnConfigCollector.Declared(table, key);
+                }
+                catch (Exception ex)
+                {
+                    errors.Add(Problem(table, key, table.GetMetadataValue(key), ex.Message));
+                    continue;
                 }
 
-                foreach (var dependency in definition.Dependencies)
+                foreach (var definition in definitions)
                 {
-                    if (!ColumnExists(table, dependency))
+                    if (definition.Kind == ComputedColumnKind.Provider
+                        && string.IsNullOrWhiteSpace(definition.ExpressionOrProvider))
+                        errors.Add(Problem(table, key, definition.Name, "provider name is empty"));
+
+                    foreach (var dependency in definition.Dependencies)
                     {
-                        errors.Add(Problem(table, key, dependency,
-                            $"computed column '{definition.Name}' references a column that does not exist"));
+                        if (!ColumnExists(table, dependency))
+                            errors.Add(Problem(table, key, dependency,
+                                $"computed column '{definition.Name}' references a column that does not exist"));
                     }
                 }
             }
@@ -3071,23 +3060,6 @@ namespace BifrostQL.Core.Model
         /// </summary>
         private static bool DbColumnExists(IDbTable table, string name)
             => !string.IsNullOrWhiteSpace(name) && table.ColumnLookup.ContainsKey(name);
-
-        /// <summary>
-        /// Picks the computed-* metadata key actually present on the table so a parse
-        /// failure is attributed to the real source rather than always to computed-sql.
-        /// </summary>
-        private static (string Key, string? Value) FirstPresentComputedKey(IDbTable table)
-        {
-            var sql = table.GetMetadataValue(MetadataKeys.Computed.Sql);
-            if (!string.IsNullOrWhiteSpace(sql))
-                return (MetadataKeys.Computed.Sql, sql);
-
-            var plugin = table.GetMetadataValue(MetadataKeys.Computed.Provider);
-            if (!string.IsNullOrWhiteSpace(plugin))
-                return (MetadataKeys.Computed.Provider, plugin);
-
-            return (MetadataKeys.FileStorage.Folder, table.GetMetadataValue(MetadataKeys.FileStorage.Folder));
-        }
 
         /// <summary>
         /// Whether the table's ROWS are narrowed by a policy derived from the caller's

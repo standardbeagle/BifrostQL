@@ -121,6 +121,10 @@ apply each breaking or behaviour-change step on the way.
   log names the table, column and key. A pattern on a table or column with `server-validation: off` still loads, because
   only clients read it.
 
+- **A problem in a computed column is logged under its own metadata key.** A bad `computed-expr` was reported as
+  `[computed-plugin]`, or as `[file-folder]` with an empty value, and a syntax error in one key hid the problems of the
+  others.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

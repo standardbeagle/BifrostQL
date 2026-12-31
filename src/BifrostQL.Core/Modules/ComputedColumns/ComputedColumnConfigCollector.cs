@@ -28,13 +28,35 @@ public static class ComputedColumnConfigCollector
     public static IReadOnlyList<ComputedColumnDefinition> FromTable(IDbTable table, IDbModel? model)
         => Memo.GetOrCompute(table, model, model?.EavConfigs, () => Collect(table, model));
 
+    /// <summary>The table metadata keys that declare computed columns, in the order their fields are emitted.</summary>
+    internal static readonly IReadOnlyList<string> DeclaredKeys = new[]
+    {
+        MetadataKeys.Computed.Sql,
+        MetadataKeys.Computed.Expression,
+        MetadataKeys.Computed.Provider,
+        MetadataKeys.FileStorage.Folder,
+    };
+
+    /// <summary>
+    /// The computed columns one of <see cref="DeclaredKeys"/> declares on <paramref name="table"/>.
+    /// ModelConfigValidator reads the keys one by one through this, so it can name the one at fault.
+    /// </summary>
+    internal static IReadOnlyList<ComputedColumnDefinition> Declared(IDbTable table, string key)
+    {
+        var raw = table.GetMetadataValue(key);
+        return key switch
+        {
+            MetadataKeys.Computed.Sql => ParseSql(raw).ToList(),
+            MetadataKeys.Computed.Expression => ParseExpression(raw).ToList(),
+            MetadataKeys.Computed.Provider => ParseProvider(raw).ToList(),
+            MetadataKeys.FileStorage.Folder => FileFolderComputedColumnCollector.FromTable(table),
+            _ => throw new System.Diagnostics.UnreachableException(key),
+        };
+    }
+
     private static IReadOnlyList<ComputedColumnDefinition> Collect(IDbTable table, IDbModel? model)
     {
-        var result = new List<ComputedColumnDefinition>();
-        result.AddRange(ParseSql(table.GetMetadataValue(MetadataKeys.Computed.Sql)));
-        result.AddRange(ParseExpression(table.GetMetadataValue(MetadataKeys.Computed.Expression)));
-        result.AddRange(ParseProvider(table.GetMetadataValue(MetadataKeys.Computed.Provider)));
-        result.AddRange(FileFolderComputedColumnCollector.FromTable(table));
+        var result = DeclaredKeys.SelectMany(key => Declared(table, key)).ToList();
         AddStateMachineTransitions(table, result);
         AddRowCapabilities(table, result);
         AddEavMeta(table, model, result);

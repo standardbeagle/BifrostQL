@@ -203,12 +203,14 @@ export function ErdPane({ fetcher, onOpenTable, initialFilter, onInitialFilterCo
   const [error, setError] = useState<string | null>(null);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   useEffect(() => { let active = true; fetcher.query<{ _dbSchema: ErdSchemaTable[] }>(GET_ERD_SCHEMA).then((result) => layoutErd(mapSchemaToErd(normalizeErdSchema(result._dbSchema)))).then((next) => { if (active) setGraph(next); }).catch((reason: Error) => { if (active) setError(reason.message); }); return () => { active = false; }; }, [fetcher]);
-  // Apply the shell's focus request once the graph is in; an unknown table
-  // (junction tables are folded away, names can drift) consumes without focusing
-  // rather than leaving a stale request armed.
+  // Apply the shell's focus request once the graph is in. A table with no box
+  // (junction tables are folded away, names can drift) shows the whole diagram,
+  // never an earlier request's neighbourhood. A schema cluster picked before
+  // would hide a table of another schema, so the request leaves it too.
   useEffect(() => {
     if (!initialFilter || graph.nodes.length === 0) return;
-    if (graph.nodes.some((node) => node.id === initialFilter)) setFilter(initialFilter);
+    setFilter(graph.nodes.some((node) => node.id === initialFilter) ? initialFilter : '');
+    setCluster('');
     onInitialFilterConsumed?.();
   }, [initialFilter, graph, onInitialFilterConsumed]);
   const schemaNames = useMemo(() => [...new Set(graph.nodes.map((node) => schemaName(node.data)))], [graph]);

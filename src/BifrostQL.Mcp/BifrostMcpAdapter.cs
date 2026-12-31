@@ -4,8 +4,10 @@ using BifrostQL.Core.Resolvers;
 using BifrostQL.Server;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using BifrostQL.Core.Auth;
 
@@ -178,7 +180,8 @@ namespace BifrostQL.Mcp
     /// Hosts a BifrostQL MCP server over stdio as an <see cref="IProtocolAdapter"/>.
     /// Register with <c>AddBifrostQL(o =&gt; o.AddProtocolAdapter&lt;BifrostMcpAdapter&gt;())</c>;
     /// the host process's stdin/stdout then speak MCP (JSON-RPC), so nothing else
-    /// in the process may write to stdout.
+    /// in the process may write to stdout. When the client closes stdin the adapter
+    /// stops the host, whatever else that host serves.
     ///
     /// <para><b>Identity (stdio dev mode).</b> A stdio MCP session carries no
     /// per-request principal: the caller is whoever launched the process, so the
@@ -237,6 +240,12 @@ namespace BifrostQL.Mcp
                 nameof(BifrostMcpAdapter), $"{nameof(McpAuthOptions)}.{nameof(McpAuthOptions.Endpoint)}");
             RequirePinnedProfile(_services, _authOptions, nameof(BifrostMcpAdapter));
         }
+
+        /// <summary>Opens the session's transport; the process's stdin/stdout unless a test sets its own.</summary>
+        internal Func<ITransport>? OpenTransport { get; init; }
+
+        /// <summary>What this adapter serves the declarative tools from.</summary>
+        internal McpServedSurface ServedSurface => new(_authOptions.Endpoint, _authOptions);
 
         /// <summary>
         /// Builds the per-call user-context provider selected by <paramref name="authOptions"/>.
@@ -356,8 +365,8 @@ namespace BifrostQL.Mcp
         }
 
         /// <summary>
-        /// Resolves the HTTP transport's per-session principal by extracting the bearer from the
-        /// session-initiating request's <c>Authorization</c> header (slice C's
+        /// Resolves the principal of one HTTP request by extracting the bearer from its
+        /// <c>Authorization</c> header (slice C's
         /// <see cref="McpCredentialSources.ExtractBearerToken"/> seam) and running the async
         /// credential exchange / validation. Like <see cref="ValidateBearerAsync"/> — the stdio path —
         /// it is <b>awaited end to end</b>: the token-exchange I/O never crosses a
@@ -465,13 +474,48 @@ namespace BifrostQL.Mcp
             cancellationToken.ThrowIfCancellationRequested();
 
             var options = await CreateServerOptionsAsync(cancellationToken);
-            var transport = new StdioServerTransport(BifrostMcpServerFactory.ServerName, _loggerFactory);
+            var transport = OpenTransport?.Invoke()
+                ?? new StdioServerTransport(BifrostMcpServerFactory.ServerName, _loggerFactory);
             _server = McpServer.Create(transport, options, _loggerFactory, serviceProvider: null);
 
             // The session outlives StartAsync: it runs until the client closes
-            // stdin or the host stops. Faults surface on StopAsync (graceful
-            // shutdown always awaits the session) rather than being swallowed.
-            _runTask = _server.RunAsync(_stopping.Token);
+            // stdin or the host stops. A fault also surfaces on StopAsync, so the
+            // host's run throws and the process ends with a non-zero exit code.
+            _runTask = RunSessionAsync(_server, _stopping.Token);
+        }
+
+        /// <summary>
+        /// Runs the session and, when it ended by itself, stops the host: a stdio server without
+        /// its one client can do nothing more.
+        /// </summary>
+        private async Task RunSessionAsync(McpServer server, CancellationToken stopping)
+        {
+            try
+            {
+                await server.RunAsync(stopping);
+                if (!stopping.IsCancellationRequested)
+                    _logger.LogInformation("The MCP client closed stdin; stopping the host.");
+            }
+            catch (Exception ex) when (!stopping.IsCancellationRequested)
+            {
+                _logger.LogError(ex, "The stdio MCP session failed; stopping the host.");
+                throw;
+            }
+            finally
+            {
+                if (!stopping.IsCancellationRequested)
+                    StopHost();
+            }
+        }
+
+        private void StopHost()
+        {
+            if (_services.GetService<IHostApplicationLifetime>() is not { } lifetime
+                || lifetime.ApplicationStopping.IsCancellationRequested)
+                return;
+            // Runs at once on a started host. Stopping one that is still starting would make its
+            // start throw, although the client only left early.
+            lifetime.ApplicationStarted.Register(lifetime.StopApplication);
         }
 
         public async Task StopAsync(CancellationToken cancellationToken)

@@ -100,14 +100,7 @@ public sealed class TreeSyncStateLoader
         if (depth + 1 >= _maxDepth || rows.Count == 0)
             return;
 
-        var keyCol = SingleKey(table);
-        if (keyCol == null)
-            return;
-        var parents = new List<(Dictionary<string, object?> Row, object Pk)>(rows.Count);
-        foreach (var row in rows)
-            if (row.TryGetValue(keyCol.ColumnName, out var parentPk) && parentPk != null)
-                parents.Add((row, parentPk));
-        if (parents.Count == 0)
+        if (SingleKey(table) is not { } keyCol)
             return;
 
         foreach (var (linkKey, link) in table.MultiLinks)
@@ -116,8 +109,20 @@ public sealed class TreeSyncStateLoader
                 continue;
 
             var childTable = link.ChildTable;
-            var fkColumn = link.ChildId?.ColumnName;
-            if (fkColumn == null)
+            // The children are read by one column of the link, the one that refers to the parent's key if
+            // there is one, and must match on the others too. The key itself is not always part of it: a
+            // foreign key may name another unique column, and rows found by the key would be another parent's.
+            var pairs = TreeSyncEngine.LinkColumnPairs(link).ToList();
+            if (pairs.Count == 0)
+                continue;
+            var by = pairs.FindIndex(p => string.Equals(p.Parent, keyCol.ColumnName, StringComparison.OrdinalIgnoreCase));
+            var (fkColumn, referencedColumn) = pairs[Math.Max(by, 0)];
+            pairs.RemoveAt(Math.Max(by, 0));
+            var parents = new List<(Dictionary<string, object?> Row, object Pk)>(rows.Count);
+            foreach (var row in rows)
+                if (row.TryGetValue(referencedColumn, out var referenced) && referenced != null)
+                    parents.Add((row, referenced));
+            if (parents.Count == 0)
                 continue;
 
             var childrenByParent = await LoadChildrenAsync(
@@ -138,6 +143,11 @@ public sealed class TreeSyncStateLoader
             foreach (var (row, pk) in parents)
             {
                 var children = ChildrenOf(childrenByParent, pk);
+                if (pairs.Count > 0)
+                    children = children.Where(child => pairs.All(p =>
+                        child.TryGetValue(p.Child, out var held) && held != null
+                        && row.TryGetValue(p.Parent, out var expected) && expected != null
+                        && ParentKey.Of(held).Equals(ParentKey.Of(expected)))).ToList();
                 row[linkKey] = children;
                 level.AddRange(children);
             }
@@ -160,7 +170,7 @@ public sealed class TreeSyncStateLoader
         return rows.Count > 0 ? rows[0] : null;
     }
 
-    // The children of every parent in parentPks, grouped by parent key, in database order.
+    // The children that refer to each value in parentPks, grouped by it, in database order.
     private async Task<Dictionary<ParentKey, List<Dictionary<string, object?>>>> LoadChildrenAsync(
         IDbTable childTable, string fkColumn, IReadOnlyList<object> parentPks,
         LinkConstantPredicate? predicate, DbConnection conn, CancellationToken cancellationToken)

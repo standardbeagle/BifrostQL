@@ -1,35 +1,80 @@
 using System.Text.Json;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Server.SchemaReload;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
 namespace BifrostQL.Mcp
 {
+    /// <summary>A front door that serves the declarative tools: its endpoint and, through its options, its pinned profile.</summary>
+    internal sealed record McpServedSurface(string? Endpoint, McpAuthOptions Options);
+
     /// <summary>
-    /// Checks the declarative tool document against the endpoint's model: at host start (a
-    /// mismatch refuses to start) and before every schema reload swaps a new model in (a mismatch
-    /// fails that reload the same way, and the previous model, which the tools match, stays).
+    /// Checks the declarative tool document against the model of each endpoint (and pinned profile)
+    /// an MCP front door serves: at host start (a mismatch refuses to start) and before every schema
+    /// reload swaps a new model in (a mismatch fails that reload the same way, and the previous
+    /// model, which the tools match, stays).
     /// </summary>
     public sealed class DeclarativeToolDocumentValidator(
         DeclarativeToolDocumentProvider documents,
         IQueryIntentExecutor executor) : IHostedService, ISchemaReloadCheck
     {
+        private readonly IServiceProvider? _services;
+
+        internal DeclarativeToolDocumentValidator(
+            DeclarativeToolDocumentProvider documents, IQueryIntentExecutor executor, IServiceProvider services)
+            : this(documents, executor)
+            => _services = services;
+
         public async Task StartAsync(CancellationToken cancellationToken)
         {
             var document = await documents.GetAsync(cancellationToken);
-            var model = await executor.GetModelAsync();
-            ThrowIfInvalid(document, model);
+            var served = ServedSurfaces();
+            // No front door registered (an embedding host): the single endpoint's model.
+            if (served.Count == 0)
+            {
+                ThrowIfInvalid(document, await executor.GetModelAsync());
+                return;
+            }
+
+            foreach (var surface in served)
+            {
+                ThrowIfInvalid(document, await executor.GetModelAsync(surface.Endpoint));
+                var profile = BifrostMcpAdapter.RequirePinnedProfile(
+                    _services!, surface.Options, nameof(DeclarativeToolDocumentValidator));
+                if (profile is not null)
+                    ThrowIfInvalid(document, await executor.GetModelAsync(surface.Endpoint,
+                        new Dictionary<string, object?> { [BifrostProfile.UserContextKey] = profile }));
+            }
+        }
+
+        private IReadOnlyList<McpServedSurface> ServedSurfaces()
+        {
+            if (_services is null)
+                return [];
+            var served = _services.GetServices<McpServedSurface>().ToList();
+            // The stdio adapter is registered by type (AddProtocolAdapter), so it is asked.
+            if (_services.GetService<IServiceProviderIsService>()?.IsService(typeof(BifrostMcpAdapter)) == true)
+                served.Add(_services.GetRequiredService<BifrostMcpAdapter>().ServedSurface);
+            return served;
         }
 
         public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
         /// <summary>
-        /// Startup validates the one model <c>GetModelAsync()</c> resolves, which exists only on a
-        /// single-endpoint host, so the reload of that endpoint is the one a reload check sees.
+        /// A reload of an endpoint no front door serves the tools from is not checked. With no
+        /// front door, startup checked the sole endpoint's model, so any reload is that one.
         /// </summary>
         async Task ISchemaReloadCheck.CheckAsync(string endpoint, IDbModel model, CancellationToken cancellationToken)
-            => ThrowIfInvalid(await documents.GetAsync(cancellationToken), model);
+        {
+            var served = ServedSurfaces();
+            if (served.Count != 0 && !served.Any(surface => surface.Endpoint is null ||
+                    string.Equals(surface.Endpoint, endpoint, StringComparison.OrdinalIgnoreCase)))
+                return;
+            ThrowIfInvalid(await documents.GetAsync(cancellationToken), model);
+        }
 
         private static void ThrowIfInvalid(DeclarativeToolDocument document, IDbModel model)
         {
@@ -57,6 +102,63 @@ namespace BifrostQL.Mcp
         }
 
         private static void ValidateTool(DeclarativeToolDefinition tool, IDbModel model, List<string> errors)
+        {
+            var before = errors.Count;
+            ValidateReferences(tool, model, errors);
+            if (errors.Count == before)
+                Compile(tool, model, errors);
+        }
+
+        // What tools/list and a call build from the definition, so a tool that starts also lists
+        // and compiles. The reference checks come first: they report every mistake at once.
+        private static void Compile(DeclarativeToolDefinition tool, IDbModel model, List<string> errors)
+        {
+            try
+            {
+                if (tool.IsMutation)
+                {
+                    DeclarativeMutationTool.BuildTool(tool);
+                    return;
+                }
+                DeclarativeQueryToolCompiler.Check(tool, model);
+                DeclarativeToolSurface.BuildTool(tool, model);
+            }
+            catch (InvalidOperationException ex)
+            {
+                errors.Add(ex.Message);
+            }
+        }
+
+        // A second result under one name replaces the first in the returned row.
+        private static void CheckResultNames(DeclarativeToolDefinition tool, IDbTable table, List<string> errors)
+        {
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var fields = tool.Root.Fields.Select(field =>
+                table.ColumnLookup.TryGetValue(field, out var column) || table.GraphQlLookup.TryGetValue(field, out column)
+                    ? column.DbName
+                    : field);
+            var included = tool.Include.SelectMany(include =>
+            {
+                var results = new List<string>();
+                if (include.Fields is not null) results.Add(include.As);
+                if (include.Aggregate is { } aggregate)
+                {
+                    if (aggregate.Count) results.Add($"{include.As}_count");
+                    if (aggregate.Sum is not null) results.Add($"{include.As}_sum");
+                    if (aggregate.Avg is not null) results.Add($"{include.As}_avg");
+                    if (aggregate.Min is not null) results.Add($"{include.As}_min");
+                    if (aggregate.Max is not null) results.Add($"{include.As}_max");
+                }
+                return results;
+            });
+            foreach (var name in fields.Concat(included))
+            {
+                if (!names.Add(name))
+                    errors.Add($"Tool '{tool.Name}' returns the name '{name}' more than once.");
+            }
+        }
+
+        private static void ValidateReferences(DeclarativeToolDefinition tool, IDbModel model, List<string> errors)
         {
             var prefix = $"Tool '{tool.Name}'";
             foreach (var (name, parameter) in tool.Params)
@@ -87,6 +189,7 @@ namespace BifrostQL.Mcp
 
             foreach (var field in tool.Root.Fields)
                 CheckColumn(table, field, $"{prefix} at root.fields", errors);
+            CheckResultNames(tool, table, errors);
 
             for (var index = 0; index < tool.Include.Count; index++)
             {

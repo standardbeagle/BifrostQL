@@ -44,6 +44,19 @@ public static class DeclarativeQueryToolCompiler
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(executor);
 
+        var (table, keyColumns, columns, includes) = Check(definition, model);
+        return new CompiledDeclarativeQueryTool(
+            definition.Name, definition.Root.ById, DetailDefault(definition), table, keyColumns, columns, includes, model, executor, endpoint);
+    }
+
+    /// <summary>
+    /// Resolves everything <paramref name="definition"/> declares against <paramref name="model"/>,
+    /// throwing <see cref="InvalidOperationException"/> naming the tool and the mistake. The one
+    /// compile: host start, tools/list and each call all go through it.
+    /// </summary>
+    internal static (IDbTable Table, ColumnDto[] KeyColumns, ColumnDto[] Columns, CompiledInclude[] Includes) Check(
+        DeclarativeToolDefinition definition, IDbModel model)
+    {
         var table = model.Tables.FirstOrDefault(candidate =>
             string.Equals($"{candidate.TableSchema}.{candidate.DbName}", definition.Root.Table,
                 StringComparison.OrdinalIgnoreCase))
@@ -65,18 +78,26 @@ public static class DeclarativeQueryToolCompiler
             throw new InvalidOperationException(
                 $"Tool '{definition.Name}' root.byId parameter '{definition.Root.ById}' targets '{idParameter.Table}', not root table '{definition.Root.Table}'.");
 
+        if (definition.Params.TryGetValue("detail", out var detailParameter) && detailParameter.Default is { } detailDefault &&
+            (detailDefault.ValueKind != JsonValueKind.String || detailDefault.GetString() is not ("summary" or "full")))
+            throw new InvalidOperationException(
+                $"Tool '{definition.Name}' at params.detail.default must be \"summary\" or \"full\".");
+
         var columns = definition.Root.Fields.Select(field => ResolveColumn(table, field, definition.Name)).ToArray();
-        var includes = definition.Include.Select(include => CompileInclude(definition.Name, table, include)).ToArray();
-        return new CompiledDeclarativeQueryTool(
-            definition.Name, definition.Root.ById, DetailDefault(definition), table, keyColumns, columns, includes, model, executor, endpoint);
+        var includes = definition.Include
+            .Select((include, index) => CompileInclude(definition.Name, table, columns, include, index))
+            .ToArray();
+        return (table, keyColumns, columns, includes);
     }
 
     private static string DetailDefault(DeclarativeToolDefinition definition) =>
         definition.Params.TryGetValue("detail", out var detail) && detail.Default is { } value && value.ValueKind == JsonValueKind.String
             ? value.GetString() ?? "summary" : "summary";
 
-    private static CompiledInclude CompileInclude(string toolName, IDbTable root, DeclarativeToolInclude include)
+    private static CompiledInclude CompileInclude(
+        string toolName, IDbTable root, IReadOnlyList<ColumnDto> rootColumns, DeclarativeToolInclude include, int index)
     {
+        var path = $"Tool '{toolName}' at include[{index}]";
         var link = root.SingleLinks.TryGetValue(include.Relation, out var single) ? single
             : root.MultiLinks.TryGetValue(include.Relation, out var multi) ? multi
             : null;
@@ -87,8 +108,29 @@ public static class DeclarativeQueryToolCompiler
         var related = manyToMany?.TargetTable
             ?? (ReferenceEquals(link!.ParentTable, root) ? link.ChildTable : link.ParentTable);
         var fields = (include.Fields ?? []).Select(field => ResolveColumn(related, field, toolName)).ToArray();
-        var sort = include.Sort is null ? null : CompileIncludeSort(related, include.Sort);
-        return new CompiledInclude(include, link, manyToMany, related, fields, sort);
+        var sort = include.Sort is null ? null : At($"{path}.sort", () => CompileIncludeSort(related, include.Sort));
+        if (include.Filter is { } filter)
+            At($"{path}.filter", () => QueryToolCompiler.CompileFilter(related, filter));
+        var compiled = new CompiledInclude(include, link, manyToMany, related, fields, sort);
+        // Attach it to a throwaway root, as a call does: aggregates resolve only then.
+        At(path, () =>
+        {
+            compiled.Apply(QueryToolCompiler.BuildQuery(root, rootColumns));
+            return true;
+        });
+        return compiled;
+    }
+
+    private static T At<T>(string path, Func<T> compile)
+    {
+        try
+        {
+            return compile();
+        }
+        catch (Exception ex) when (ex is ToolPromptException or BifrostExecutionError or InvalidOperationException or ArgumentException)
+        {
+            throw new InvalidOperationException($"{path}: {ex.Message}", ex);
+        }
     }
 
     private static string CompileIncludeSort(IDbTable table, string sort)
@@ -169,13 +211,20 @@ public sealed class CompiledDeclarativeQueryTool
         var query = QueryToolCompiler.BuildQuery(_table, _columns);
         query.QueryType = QueryType.Single;
         query.Filter = TableFilter.FromPrimaryKey(keyValues, _keyColumns, _table);
-        var detail = arguments.TryGetValue("detail", out var detailArgument) && detailArgument.ValueKind == JsonValueKind.String
-            ? detailArgument.GetString() : _defaultDetail;
-        if (detail is not ("summary" or "full"))
-            throw new ToolPromptException($"Invalid detail '{detail}'. Allowed values: summary, full.");
+        var detail = Detail(arguments);
         foreach (var include in _includes.Where(include => include.Definition.DetailGate != "full" || detail == "full"))
             include.Apply(query, includeCollections);
         return query;
+    }
+
+    private string Detail(IReadOnlyDictionary<string, JsonElement> arguments)
+    {
+        if (!arguments.TryGetValue("detail", out var argument) || argument.ValueKind == JsonValueKind.Null)
+            return _defaultDetail;
+        var detail = argument.ValueKind == JsonValueKind.String ? argument.GetString()! : argument.GetRawText();
+        return argument.ValueKind == JsonValueKind.String && detail is "summary" or "full"
+            ? detail
+            : throw new ToolPromptException($"Invalid detail '{detail}'. Allowed values: summary, full.");
     }
 
     public Task<QueryIntentResult> ExecuteAsync(
@@ -227,8 +276,7 @@ public sealed class CompiledDeclarativeQueryTool
             throw new ToolPromptException($"Missing required parameter '{IdParameterName}' for tool '{Name}'.");
         var rootKeyValues = ParseKeyValues(id);
         var rootKeyByDbName = BuildKeyMap(rootKeyValues);
-        var detail = arguments.TryGetValue("detail", out var detailArgument) && detailArgument.ValueKind == JsonValueKind.String
-            ? detailArgument.GetString() : _defaultDetail;
+        var detail = Detail(arguments);
         var output = new Dictionary<string, DeclarativeCollectionResult>(StringComparer.Ordinal);
         foreach (var include in _includes.Where(item => item.Definition.Fields is not null &&
                      (item.Definition.DetailGate != "full" || detail == "full")))

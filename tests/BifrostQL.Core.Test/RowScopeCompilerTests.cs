@@ -65,6 +65,7 @@ public class RowScopeCompilerTests
         var ex = Assert.Throws<BifrostExecutionError>(() =>
             RowScopeCompiler.Compile("tenant_id = {tenant_id}", TableOf("Orders", "tenant_id"), AnsiSqlTypeMapper.Instance, EmptyContext));
 
+        ex.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode, "a missing tenant or write-scope key answers the same");
         // Non-leaking: the message must not echo the column or table name.
         ex.Message.Should().NotContain("tenant_id");
         ex.Message.Should().NotContain("Orders");
@@ -78,6 +79,7 @@ public class RowScopeCompilerTests
         var ex = Assert.Throws<BifrostExecutionError>(() =>
             RowScopeCompiler.Compile("tenant_id = {tenant_id}", TableOf("Orders", "tenant_id"), AnsiSqlTypeMapper.Instance, context));
 
+        ex.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
         ex.Message.Should().NotContain("tenant_id");
         ex.Message.Should().NotContain("Orders");
     }

@@ -389,6 +389,7 @@ namespace BifrostQL.Core.Resolvers
                 // the stored content, so roll back rather than commit what cannot be confirmed.
                 if (affected == 0 && ctx.StoredContent is not null)
                     throw new BifrostExecutionError("The database did not create the row, so its file was not kept.");
+                MutationCommandExecutor.EnsureReplayWroteRow(hookContext, affected);
                 // policy-write-scope judges the row as the database stored it (defaults and AFTER
                 // INSERT triggers included), before any hook or event can see it.
                 await transformResult.EnsureInsertedRowInScopeAsync(data, identity, affected);
@@ -522,6 +523,16 @@ namespace BifrostQL.Core.Resolvers
                     return;
                 }
                 result = await MutationCommandExecutor.ExecuteCountedWrite(conn, transaction, dialect, sql, updatedData, additionalFilter.Parameters, ctx.CancellationToken);
+
+                // An approved change that sets what the row already holds is applied, whatever the
+                // connection counts: a zero may not mean "no row" here.
+                if (result == 0 && dialect.UpdateCountMayOmitUnchangedRows
+                    && ApprovalInterceptMutationHook.IsStampedReplay(hookContext)
+                    && await MutationCommandExecutor.UpdateTargetExistsAsync(
+                        conn, transaction, dialect, table, propertyInfo.keyData, additionalFilter.WhereSuffix,
+                        additionalFilter.Parameters, ctx.CancellationToken))
+                    result = 1;
+                MutationCommandExecutor.EnsureReplayWroteRow(hookContext, result);
 
                 // A zero-row update under a concurrency-token guard is a lost update:
                 // the token predicate matched no row, so the stored version moved since
@@ -725,6 +736,7 @@ namespace BifrostQL.Core.Resolvers
             if (ApprovalInterceptMutationHook.TryGetDivertMessage(hookContext, out var divertMessage))
                 return new DeleteOutcome(0, divertMessage, MutationType.Update, dbData);
             var result = await MutationCommandExecutor.ExecuteCountedWrite(conn, transaction, dialect, sql, dbData, additionalFilter.Parameters, ctx.CancellationToken);
+            MutationCommandExecutor.EnsureReplayWroteRow(hookContext, result);
             // Soft delete is modeled as an UPDATE; emit an update event (hook skips zero-row).
             await MutationNotifier.RunInTransactionHooksAsync(ctx.Services, hookContext, result, result);
             return new DeleteOutcome(result, null, MutationType.Update, dbData);
@@ -754,6 +766,7 @@ namespace BifrostQL.Core.Resolvers
             if (ApprovalInterceptMutationHook.TryGetDivertMessage(hookContext, out var divertMessage))
                 return new DeleteOutcome(0, divertMessage, MutationType.Delete, deleteData);
             var result = await MutationCommandExecutor.ExecuteCountedWrite(conn, transaction, dialect, sql, deleteData, additionalFilter.Parameters, ctx.CancellationToken);
+            MutationCommandExecutor.EnsureReplayWroteRow(hookContext, result);
             await MutationNotifier.RunInTransactionHooksAsync(ctx.Services, hookContext, result, result);
             return new DeleteOutcome(result, null, MutationType.Delete, deleteData);
         }

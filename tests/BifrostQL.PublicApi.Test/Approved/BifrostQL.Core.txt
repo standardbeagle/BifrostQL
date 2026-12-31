@@ -2714,9 +2714,11 @@ namespace BifrostQL.Core.Modules.Chat
     public sealed class ChatToolConfirmationDecisionActivity : BifrostQL.Core.Modules.Chat.ChatCompletionEvent, System.IEquatable<BifrostQL.Core.Modules.Chat.ChatToolConfirmationDecisionActivity>
     {
         public ChatToolConfirmationDecisionActivity(string ToolName, string ConfirmationId, string Table, string Operation, bool Approved, string? Reason) { }
+        public int? AffectedRows { get; init; }
         public bool Approved { get; init; }
         public string ConfirmationId { get; init; }
         public string Operation { get; init; }
+        public int ProposedRows { get; init; }
         public string? Reason { get; init; }
         public string Table { get; init; }
         public string ToolName { get; init; }
@@ -2724,6 +2726,7 @@ namespace BifrostQL.Core.Modules.Chat
     public sealed class ChatToolConfirmationOutcome : System.IEquatable<BifrostQL.Core.Modules.Chat.ChatToolConfirmationOutcome>
     {
         public ChatToolConfirmationOutcome(bool Approved, string? Reason, BifrostQL.Core.Modules.Chat.ChatToolResult Result) { }
+        public int? AffectedRows { get; init; }
         public bool Approved { get; init; }
         public string? Reason { get; init; }
         public BifrostQL.Core.Modules.Chat.ChatToolResult Result { get; init; }
@@ -3886,6 +3889,7 @@ namespace BifrostQL.Core.QueryModel
         string? StoredRowVersionExpression { get; }
         string? TransactionSettingStatement { get; }
         string? TransactionStartProbe { get; }
+        bool UpdateCountMayOmitUnchangedRows { get; }
         string UpdateLockClause { get; }
         string UpdateLockTableHint { get; }
         string UtcNowSql { get; }
@@ -4183,6 +4187,7 @@ namespace BifrostQL.Core.QueryModel
         public virtual string? StoredRowVersionExpression { get; }
         public virtual string? TransactionSettingStatement { get; }
         public virtual string? TransactionStartProbe { get; }
+        public virtual bool UpdateCountMayOmitUnchangedRows { get; }
         public virtual string UpdateLockClause { get; }
         public virtual string UpdateLockTableHint { get; }
         public virtual string UtcNowSql { get; }

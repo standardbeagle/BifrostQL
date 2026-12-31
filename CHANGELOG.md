@@ -213,6 +213,9 @@ apply each breaking or behaviour-change step on the way.
   binds under its name as text, a number, a boolean or null; an object or array inside it binds as its JSON text. A
   value that is not an object is refused with a message that says so.
 
+- **`_table` answers.** Every request failed: `filter` could not be read, and neither could the result's own fields. A
+  filter whose operator is unknown, or is given the wrong kind of value, is refused with a message.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

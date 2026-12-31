@@ -21,19 +21,20 @@ using Xunit;
 namespace BifrostQL.Server.Test;
 
 /// <summary>
-/// The <c>JSON</c> argument that holds an object, <c>_rawQuery(params:)</c>, sent as a client
-/// sends it: a request body through the production registrar, so the value passes the schema's
-/// <c>JSON</c> scalar before the resolver reads it. The resolver tests hand the resolver a
-/// dictionary, which that scalar never produces, and stayed green while every request with an
-/// object failed.
+/// The <c>JSON</c> arguments that hold an object, <c>_rawQuery(params:)</c> and
+/// <c>_table(filter:)</c>, sent as a client sends them: a request body through the production
+/// registrar, so the value passes the schema's <c>JSON</c> scalar before the resolver reads it. The
+/// resolver tests hand the resolver a dictionary, which that scalar never produces, and stayed
+/// green while every request with an object failed.
 /// </summary>
 public sealed class JsonObjectArgumentWireTests : IAsyncLifetime
 {
     private const string RawQuery = "query($sql: String!, $params: JSON) { _rawQuery(sql: $sql, params: $params) }";
+    private const string TableQuery = "query($filter: JSON) { _table(name: \"items\", filter: $filter) { tableName totalCount rows columns { name dataType isNullable isPrimaryKey } } }";
 
     private const string Ddl =
-        "CREATE TABLE items (id INT PRIMARY KEY, name VARCHAR(20) NOT NULL, price DECIMAL(10, 2) NOT NULL, note VARCHAR(20) NULL);" +
-        "INSERT INTO items (id, name, price, note) VALUES (1, 'a', 1.25, NULL), (2, 'b', 2.50, 'x'), (3, 'c', 3.75, NULL);";
+        "CREATE TABLE items (id INT PRIMARY KEY, name VARCHAR(20) NOT NULL, price DECIMAL(10, 2) NOT NULL, note VARCHAR(20) NULL, internal_ref VARCHAR(20) NULL);" +
+        "INSERT INTO items (id, name, price, note, internal_ref) VALUES (1, 'a', 1.25, NULL, 'r1'), (2, 'b', 2.50, 'x', 'r2'), (3, 'c', 3.75, NULL, 'r3');";
 
     private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"json-object-argument-{Guid.NewGuid():N}.db");
     private TestDatabase? _database;
@@ -84,7 +85,8 @@ public sealed class JsonObjectArgumentWireTests : IAsyncLifetime
         {
             ["Bifrost:DisableAuth"] = "true",
             ["Bifrost:Path"] = "/graphql",
-            ["Bifrost:Metadata:0"] = ":root { raw-sql: enabled }",
+            ["Bifrost:Metadata:0"] = ":root { raw-sql: enabled; generic-table: enabled }",
+            ["Bifrost:Metadata:1"] = "*.items.internal_ref { visibility: hidden }",
         }).Build();
         _host = await new HostBuilder().ConfigureWebHost(web =>
         {
@@ -244,5 +246,55 @@ public sealed class JsonObjectArgumentWireTests : IAsyncLifetime
 
         rows.Select(r => r.GetProperty("id").GetInt32()).Should().Equal(2);
         none.Should().BeEmpty("a comparison with NULL is never true");
+    }
+
+    [Theory]
+    [InlineData("{\"name\":{\"_eq\":\"b\"}}", new[] { 2 })]
+    [InlineData("{\"id\":{\"_gte\":2,\"_lt\":3}}", new[] { 2 })]
+    [InlineData("{\"price\":{\"_gt\":1.25}}", new[] { 2, 3 })]
+    [InlineData("{\"name\":{\"_in\":[\"a\",\"c\"]}}", new[] { 1, 3 })]
+    [InlineData("{\"id\":{\"_between\":[1,2]}}", new[] { 1, 2 })]
+    [InlineData("{\"note\":{\"_eq\":null}}", new[] { 1, 3 })]
+    [InlineData("{\"note\":{\"_null\":false}}", new[] { 2 })]
+    [InlineData("{}", new[] { 1, 2, 3 })]
+    [InlineData("null", new[] { 1, 2, 3 })]
+    public async Task Table_FiltersByAnObject(string filter, int[] ids)
+    {
+        await StartAsync();
+
+        var body = await PostAsync(TableQuery, $"{{\"filter\":{filter}}}");
+
+        body.TryGetProperty("errors", out _).Should().BeFalse(body.GetRawText());
+        var table = body.GetProperty("data").GetProperty("_table");
+        table.GetProperty("rows").EnumerateArray().Select(r => r.GetProperty("id").GetInt32()).Should().Equal(ids);
+        table.GetProperty("totalCount").GetInt32().Should().Be(ids.Length);
+        table.GetProperty("rows").EnumerateArray().Any(r => r.TryGetProperty("internal_ref", out _)).Should().BeFalse(
+            "the table's own query does not publish it either");
+        table.GetProperty("tableName").GetString().Should().Be("items");
+        var columns = table.GetProperty("columns").EnumerateArray().ToList();
+        columns.Select(c => c.GetProperty("name").GetString()).Should().Equal("id", "name", "price", "note");
+        columns.Select(c => c.GetProperty("isPrimaryKey").GetBoolean()).Should().Equal(true, false, false, false);
+        columns[3].GetProperty("isNullable").GetBoolean().Should().BeTrue();
+        columns[1].GetProperty("dataType").GetString().Should().NotBeNullOrEmpty();
+    }
+
+    [Theory]
+    [InlineData("[1]", "filter must be a JSON object")]
+    [InlineData("{\"name\":\"b\"}", "must be an object of operators")]
+    [InlineData("{\"nope\":{\"_eq\":1}}", "unknown column")]
+    [InlineData("{\"internal_ref\":{\"_eq\":\"r1\"}}", "unknown column")]
+    [InlineData("{\"name\":{\"and\":[{\"name\":{\"_eq\":\"b\"}}]}}", "Unknown filter operator")]
+    [InlineData("{\"name\":{\"_eq\":{\"name\":{\"_eq\":\"b\"}}}}", "takes a single value")]
+    [InlineData("{\"name\":{\"_eq\":[\"b\"]}}", "takes a single value")]
+    [InlineData("{\"id\":{\"_nin\":2}}", "takes a list")]
+    [InlineData("{\"id\":{\"_in\":[{\"a\":1}]}}", "takes a list")]
+    [InlineData("{\"note\":{\"_null\":\"false\"}}", "takes true or false")]
+    public async Task Table_SaysWhatIsWrongWithAFilter(string filter, string message)
+    {
+        await StartAsync();
+
+        var body = await PostAsync(TableQuery, $"{{\"filter\":{filter}}}");
+
+        ErrorMessage(body).Should().Contain(message);
     }
 }

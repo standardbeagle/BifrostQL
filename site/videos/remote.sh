@@ -55,7 +55,9 @@ sync() {
   # git's own view of the checkout (tracked + untracked, ignored excluded):
   # rsync's gitignore merge reads `!` as "clear the list", not negation.
   list=$(mktemp)
-  (cd "$repo" && git ls-files -z --cached --others --exclude-standard) > "$list"
+  # A tracked file deleted here but not yet staged is still listed: leave it out.
+  (cd "$repo" && git ls-files -z --cached --others --exclude-standard |
+    while IFS= read -r -d '' f; do if [ -e "$f" ] || [ -L "$f" ]; then printf '%s\0' "$f"; fi; done) > "$list"
   rsync -az --from0 --files-from="$list" "$repo/" "$H:$RD/repo/"
   # Files the last sync sent that this checkout no longer has (deleted or
   # renamed here) go too: a stale test or source file breaks the remote build.

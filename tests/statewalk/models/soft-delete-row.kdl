@@ -1,0 +1,58 @@
+// One row of a table with soft-delete and soft-delete-by: live, deleted, purged. Only a delete moves it to
+// deleted and says who did it; an update that carries the two columns writes the others.
+// soft-delete-row.mmd is the state diagram `statewalk check` writes from this file.
+//
+//   testwalk --tier soft-delete-model     checks this model and its variant, and drives BifrostQL through it on SQLite
+//
+// Not here: the restore of a deferred undo (MutationIntentExecutorTests), and the other write routes and
+// databases (SoftDeleteServerColumnsTests).
+model "soft-delete-row"
+fixture "one-row"               // the table holds row 1, live
+actor "edna" role="editor"      // may read, create and update
+actor "della" role="deleter"    // may delete too
+actor "piers" role="purger"     // may delete too, and holds soft-delete-hard-role
+
+machine "Row" {
+    state "Live" initial=#true observe="the row is stored without a deletion time"
+    state "Deleted" observe="the row is stored with a deletion time"
+    state "Purged" terminal=#true observe="the row is not stored"
+    field "deletedBy" ref="actor" observe="the row's soft-delete-by column"
+    field "listed" type="bool" initial=#true observe="a query returns the row"
+    field "deleter" ref="actor" description="who sent the delete that was accepted"
+    instance "r1"
+
+    action "edit" {
+        roles "editor" "deleter" "purger"
+        requires "self is Live"
+        else
+    }
+    action "editWithDeletionColumns" description="changes the note and sends a deletion time and a name along" {
+        roles "editor" "deleter" "purger"
+        requires "self is Live"
+        else
+    }
+    action "editWithEmptyDeletionColumns" description="changes the note and sends the two columns as null" {
+        roles "editor" "deleter" "purger"
+        requires "self is Live"
+        else
+    }
+    action "delete" {
+        roles "deleter" "purger"
+        requires "self is Live"
+        else { to "Deleted"; set "deletedBy" "actor"; set "deleter" "actor"; set "listed" #false; }
+    }
+    action "purge" description="_hardDelete: true" {
+        roles "purger"
+        requires "self in (Live, Deleted)"
+        else { to "Purged"; set "deletedBy" "none"; set "deleter" "none"; set "listed" #false; }
+    }
+
+    invariant "deleted-only-by-a-delete" "self is Deleted => deleter != none"
+    invariant "names-who-deleted-it" "deletedBy == deleter"
+    invariant "listed-while-live" "self is Live => listed"
+    invariant "hidden-once-deleted" "listed => self is Live"
+}
+
+variant "an-update-sets-the-columns" expect="deleted-only-by-a-delete" description="a model made wrong on purpose, which the check must reject: the update moves the row" {
+    add "Row.editWithDeletionColumns" { case "self is Live" { to "Deleted"; set "listed" #false; } }
+}

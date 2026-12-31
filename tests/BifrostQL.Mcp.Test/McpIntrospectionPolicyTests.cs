@@ -362,13 +362,13 @@ namespace BifrostQL.Mcp.Test
             {
                 var read = await CallAsync(client, "bifrost_query",
                     new Dictionary<string, object?> { ["table"] = "no_such_table" });
-                var write = await CallAsync(client, tool, new Dictionary<string, object?>
+                var write = await CallAsync(client, tool, await client.TakenByAsync(tool, new Dictionary<string, object?>
                 {
                     ["table"] = "no_such_table",
                     ["id"] = 1,
                     ["values"] = new Dictionary<string, object?> { ["name"] = "x" },
                     ["set"] = new Dictionary<string, object?> { ["name"] = "x" },
-                });
+                }));
 
                 write.IsError.Should().BeTrue($"{tool} on an unknown table must be a tool error, not a fault");
                 write.Content.OfType<TextContentBlock>().Single().Text

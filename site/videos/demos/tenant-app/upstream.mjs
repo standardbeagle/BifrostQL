@@ -14,11 +14,10 @@
 // file). Each person's token carries their company as a `tenant` claim; the
 // metadata names that claim (tenant-context-key) and puts tenant-filter on
 // every table with a TenantId column.
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {REPO, runUpstream, devToken, HOST_PROJECT} from '../../stage/stage.mjs';
+import {REPO, runUpstream, signedIn, HOST_PROJECT} from '../../stage/stage.mjs';
 import {consolePage, settingsPage} from '../../stage/console-page.mjs';
 import {seedSql, TENANTS} from './db/seed.mjs';
 
@@ -43,29 +42,23 @@ await runUpstream('tenant-app', WORK, async (stage) => {
 
   fs.rmSync(APP, {recursive: true, force: true});
   fs.cpSync(path.join(here, 'app'), APP, {recursive: true});
-  // The host's bearer settings (the key reaches it only through its
-  // environment) and the two people's tokens, each carrying their tenant.
-  const bearer = {Issuer: 'fieldstone-dev', Audience: 'fieldstone-app'};
-  const devSigningKey = crypto.randomBytes(32).toString('hex');
-  const token = (sub, name, t) => devToken({sub, name, issuer: bearer.Issuer, audience: bearer.Audience, key: devSigningKey,
-    claims: {tenant: String(t.id), company: t.name}});
+  // The two people, each carrying their tenant in their token.
   const [OAK, BLUE] = TENANTS;
-  const ANA = token('ana', 'Ana', OAK);
-  const BEN = token('ben', 'Ben', BLUE);
-  const headers = (t) => ({Authorization: `Bearer ${t}`});
-  const claimsOf = (t) => JSON.parse(Buffer.from(t.split('.')[1], 'base64url').toString('utf8'));
-  stage.actions['claims'] = async () => ({ana: claimsOf(ANA), ben: claimsOf(BEN)});
+  const tenant = (t) => ({tenant: String(t.id), company: t.name});
+  const people = signedIn({issuer: 'fieldstone-dev', audience: 'fieldstone-app', people: {
+    ana: {name: 'Ana', claims: tenant(OAK)},
+    ben: {name: 'Ben', claims: tenant(BLUE)},
+  }});
 
   stage.routes['/console'] = async () => ({body: consolePage({title: 'GraphQL'})});
   await stage.startVite('app', {config: path.join(APP, 'vite.config.mjs'), port: PORTS.app,
-    env: {BIFROST_REPO: REPO, BIFROST_HOST: `http://127.0.0.1:${PORTS.host}`, VITE_FIELDSTONE_TOKENS: JSON.stringify({ana: ANA, ben: BEN})}});
+    env: {BIFROST_REPO: REPO, BIFROST_HOST: `http://127.0.0.1:${PORTS.host}`, VITE_FIELDSTONE_TOKENS: JSON.stringify(people.tokens)}});
 
   let hostFile = null;
   let hostLine = '';
   stage.actions['start-host'] = async () => {
     const h = await stage.startHost('host', {db, port: PORTS.host, provider: 'sqlserver', metadata: METADATA,
-      settings: {BifrostQL: {DisableAuth: false}, JwtSettings: {Bearer: bearer}},
-      env: {JwtSettings__Bearer__SigningKey: devSigningKey}, readyHeaders: headers(ANA), project: HOST_PROJECT});
+      ...people.host, readyHeaders: people.headers.ana, project: HOST_PROJECT});
     hostFile = h.appsettings;
     hostLine = `$ dotnet BifrostHost.dll  ✓ ready in ${(h.readyMs / 1000).toFixed(1)} s`;
     return {url: h.url, readyMs: h.readyMs, line: hostLine};
@@ -82,19 +75,7 @@ await runUpstream('tenant-app', WORK, async (stage) => {
       {mark: [TENANT_RULE, TENANT_KEY], footer: hostLine, size: 22, collapse: ['ConnectionStrings', 'JwtSettings']})};
   };
 
-  stage.actions['sql'] = async ({sql}) => ({out: db.sql(`SET NOCOUNT ON;\n${sql}\nGO\n`)});
-  // A SELECT for the console: rows keyed by the select list's column names.
-  stage.actions['sql-rows'] = async ({sql}) => {
-    const columns = sql.replace(/^SELECT\s+(TOP\s+\d+\s+)?/i, '').split(/\s+FROM\s+/i)[0].split(',').map((c) => c.trim().split(/\s+AS\s+/i).pop());
-    const out = db.sql(`SET NOCOUNT ON;\n${sql}\nGO\n`);
-    const rows = out.split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l.trim())
-      .map((l) => Object.fromEntries(l.split('\t').map((v, i) => [columns[i], v.trim()])));
-    return {columns, rows};
-  };
-  const graphql = (h) => async ({query}) => (await fetch(`http://127.0.0.1:${PORTS.host}/graphql`, {method: 'POST',
-    headers: {'Content-Type': 'application/json', ...h}, body: JSON.stringify({query})})).json();
-  stage.actions['graphql-ana'] = graphql(headers(ANA));
-  stage.actions['graphql-ben'] = graphql(headers(BEN));
+  stage.consoleActions({db, graphql: `http://127.0.0.1:${PORTS.host}/graphql`, people});
 
   stage.serveFrame(PORTS.frame, {main: '/console', title: 'Fieldstone'});
 });

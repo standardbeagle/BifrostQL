@@ -181,7 +181,7 @@ In `filter`, `_eq` is one of several operators (`_neq`, `_gt`, `_in`, `_contains
 
 Check the terminal if a request fails or the host stops:
 
-- **Missing `Register`**: The host starts, logs `No factory registered for provider 'SqlServer'`, and answers `"Database connection failed."` Add `DbConnFactoryResolver.Register` to `Program.cs`.
+- **Missing `Register`**: The host starts, logs `No factory registered for provider 'SqlServer'`, and answers every request with `"The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem."` Add `DbConnFactoryResolver.Register` to `Program.cs`.
 - **Refused certificate**: Requests answer `"Database connection failed."` with a TLS error logged. Add `TrustServerCertificate=True` locally, or use a trusted certificate.
 - **Wrong login or database**: Requests answer `"Database connection failed."` with the login or database error logged. Check `Server`, `Database`, `User Id`, and `Password` in `appsettings.json`.
 - **Missing auth config**: Dropping `DisableAuth` without `JwtSettings` stops startup with `"GraphQL auth is enabled and JwtSettings is missing from config"`. Keep `"DisableAuth": true` locally, or configure [Authentication](/BifrostQL/guides/authentication/).

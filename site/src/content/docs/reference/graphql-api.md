@@ -361,6 +361,8 @@ can answer it (for example HTTP 503). `LOCK_ROW_NOT_FOUND` and
 `ROW_LOCK_UNSUPPORTED` are raised to host operation code that locks rows. An operation that does
 not catch one returns it to the client with that `extensions.code`.
 
+`extensions.codes` lists the error's own code, plus `BIFROST_EXECUTION_ERROR` when BifrostQL raised it, and never names a .NET exception type; a host can change that by registering its own `IErrorInfoProvider` before `AddBifrostQL`.
+
 Example error response for a PostgreSQL foreign-key violation:
 
 ```json

@@ -74,6 +74,11 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **MCP's `bifrost_search` finds rows in a table that has a hidden, masked or encrypted text column.** It used to
+  compare every text column, the server refused that read, and the whole table dropped out of the results without a
+  word. It now searches the columns the caller may filter by. When two schemas have a table of the same name, each hit
+  names its table as `schema.name`, so the name works in the next call.
+
 - **A form field set to Dropdown on a column with no choices shows its value.** On a column that is neither a foreign
   key nor an enum, it is now the plain input the column takes.
 - **Long plain text opens in the content panel.** A `nvarchar(max)` value the column cut off had no expand button.

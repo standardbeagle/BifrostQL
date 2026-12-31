@@ -2,6 +2,7 @@ using System.Data.Common;
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
+using BifrostQL.Core.Modules.Approval;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Model;
 using static BifrostQL.Core.Resolvers.DbParameterBinder;
@@ -129,6 +130,41 @@ namespace BifrostQL.Core.Resolvers
                     $"Lost update on '{tableName}'; concurrency token no longer matches.",
                     nameof(EnsureAffectedRows), BifrostExecutionError.ConflictCode);
             }
+        }
+
+        /// <summary>
+        /// The zero-row policy of an approved change's replay, asked right after its write and
+        /// before <see cref="EnsureAffectedRows"/>. Zero rows is a legitimate no-op for a caller's
+        /// own write, but this transaction also records the change as approved, so committing it
+        /// would claim a change that never happened: the throw rolls the stamp back and the change
+        /// stays pending. Every other write passes.
+        /// </summary>
+        internal static void EnsureReplayWroteRow(MutationObserverContext hookContext, int affected)
+        {
+            if (affected <= 0 && ApprovalInterceptMutationHook.IsStampedReplay(hookContext))
+                throw ApprovalInterceptMutationHook.ReplayWroteNoRow(
+                    $"{hookContext.Table.TableSchema}.{hookContext.Table.DbName}");
+        }
+
+        /// <summary>
+        /// Whether the row a keyed update addressed is there under the update's own predicate: what
+        /// a zero count means on a dialect that may count only changed rows
+        /// (<see cref="ISqlDialect.UpdateCountMayOmitUnchangedRows"/>). A locking read, so it sees
+        /// the row the update saw and not the transaction's snapshot.
+        /// </summary>
+        internal static async Task<bool> UpdateTargetExistsAsync(
+            DbConnection conn, DbTransaction? transaction, ISqlDialect dialect, IDbTable table,
+            Dictionary<string, object?> keyData, string whereSuffix, IReadOnlyList<SqlParameterInfo> extraParameters,
+            CancellationToken cancellationToken)
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText =
+                $"SELECT 1 FROM {dialect.TableReference(table.TableSchema, table.DbName)}{dialect.UpdateLockTableHint} " +
+                $"WHERE {BuildKeyPredicate(dialect, table, keyData)}{whereSuffix}{dialect.UpdateLockClause};";
+            cmd.Transaction = transaction;
+            AddParameters(cmd, keyData);
+            AddExtraParameters(cmd, extraParameters);
+            return await cmd.ExecuteScalarAsync(cancellationToken) is not null;
         }
 
         internal const string ConcurrencyConflictMessage =

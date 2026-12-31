@@ -43,6 +43,7 @@ namespace BifrostQL.Core.Modules.Chat
 
         private readonly IQueryIntentExecutor _reads;
         private readonly ChatConnectorOptions _options;
+        private readonly ShownChatViews _shownViews = new();
 
         public ViewChatConnector(IQueryIntentExecutor reads, ChatConnectorOptions? options = null)
         {
@@ -80,9 +81,10 @@ namespace BifrostQL.Core.Modules.Chat
             ArgumentNullException.ThrowIfNull(authContext);
             using var document = ParseObject(inputJson);
             var input = document.RootElement;
+            var conversation = ShownChatViews.Conversation.Of(endpoint, authContext);
 
             if (toolName == ChatViewTools.PinToDashboard)
-                return Pin(input);
+                return Pin(input, conversation);
 
             if (!ChatViewTools.KindByTool.ContainsKey(toolName))
                 throw new ChatToolInputException($"Unknown view tool '{toolName}'.");
@@ -92,6 +94,13 @@ namespace BifrostQL.Core.Modules.Chat
             var scope = new Scope(model, authContext);
             var run = new Run(_reads, model, endpoint, authContext, cancellationToken);
 
+            var result = await ShowAsync(toolName, scope, run, input);
+            _shownViews.Add(result.View!.ViewId, conversation);
+            return result;
+        }
+
+        private async Task<ChatToolResult> ShowAsync(string toolName, Scope scope, Run run, JsonElement input)
+        {
             switch (toolName)
             {
                 case ChatViewTools.ShowGrid:
@@ -176,9 +185,13 @@ namespace BifrostQL.Core.Modules.Chat
             return new ChatToolResult { TextPayload = summary.ToJsonString(), View = view };
         }
 
-        private static ChatToolResult Pin(JsonElement input)
+        private ChatToolResult Pin(JsonElement input, ShownChatViews.Conversation conversation)
         {
             var proposal = ViewSpecValidator.Pin(input);
+            // One text for an id no view has and for another conversation's view.
+            if (!_shownViews.Contains(proposal.ViewId, conversation))
+                throw new ChatToolInputException(
+                    "No view in this conversation has that viewId. Show the view again and use the viewId the tool returns.");
             var summary = new JsonObject
             {
                 ["proposed"] = true,

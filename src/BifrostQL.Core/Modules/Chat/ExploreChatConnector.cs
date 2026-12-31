@@ -8,7 +8,6 @@ using System.Threading.Tasks;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
-using BifrostQL.Core.Utils;
 
 namespace BifrostQL.Core.Modules.Chat
 {
@@ -113,7 +112,7 @@ namespace BifrostQL.Core.Modules.Chat
                 "matching rows as JSON; supports per-column filters, sorting, limit/offset paging, " +
                 "and a columns projection.";
             return ConnectorQuerySchema.ToolDescription(
-                description, table, config, ConnectorQuerySchema.VisibleColumns(table));
+                description, table, config, ConnectorQuerySchema.ReadColumns(table));
         }
 
         private static string BuildInputSchema(IDbTable table)
@@ -121,7 +120,8 @@ namespace BifrostQL.Core.Modules.Chat
             // Filters and sort exclude encrypted columns: a predicate over an
             // encrypted column is a plaintext oracle, and the read guard rejects it
             // downstream — the schema must not offer what execution refuses.
-            // Projection keeps them (values arrive decrypted or masked).
+            // Projection keeps them (values arrive decrypted or masked). Binary columns
+            // are in neither.
             var predicateColumns = ConnectorQuerySchema.PredicateColumns(table).ToList();
             var schema = new JsonObject
             {
@@ -140,7 +140,7 @@ namespace BifrostQL.Core.Modules.Chat
                         {
                             ["type"] = "string",
                             ["enum"] = ConnectorQuerySchema.ColumnNameArray(
-                                ConnectorQuerySchema.VisibleColumns(table)),
+                                ConnectorQuerySchema.ReadColumns(table)),
                         },
                         ["minItems"] = 1,
                     },
@@ -224,20 +224,9 @@ namespace BifrostQL.Core.Modules.Chat
                 var effectiveLimit = Math.Min(limit ?? _options.ExploreRowCap, _options.ExploreRowCap);
                 return new ExploreInput(
                     filter, sortTokens,
-                    projection ?? DefaultProjection(table), effectiveLimit, offset);
+                    projection ?? ConnectorQuerySchema.ReadColumns(table).ToList(), effectiveLimit, offset);
             }
         }
-
-        /// <summary>
-        /// Visible columns minus the binary family. A blob in every row turned a plain
-        /// <c>explore_&lt;table&gt;</c> call into up to ExploreRowCap+1 base64 payloads, almost
-        /// all trimmed away again by the payload cap; a model that wants one names it in
-        /// <c>columns</c>, and the media connector is the surface for binary content.
-        /// </summary>
-        internal static IReadOnlyList<ColumnDto> DefaultProjection(IDbTable table) =>
-            ConnectorQuerySchema.VisibleColumns(table)
-                .Where(c => !ChatConnectorConfig.BinaryColumnTypes.Contains(StringNormalizer.NormalizeType(c.DataType)))
-                .ToList();
 
         private static IReadOnlyList<ColumnDto> ParseColumns(IDbTable table, JsonElement columns)
         {
@@ -249,7 +238,7 @@ namespace BifrostQL.Core.Modules.Chat
             {
                 if (element.ValueKind != JsonValueKind.String)
                     throw new ChatToolInputException("'columns' must be a non-empty array of column names.");
-                projection.Add(ConnectorQuerySchema.ResolveColumn(table, element.GetString()!, "columns"));
+                projection.Add(ConnectorQuerySchema.ResolveReadColumn(table, element.GetString()!, "columns"));
             }
             return projection;
         }

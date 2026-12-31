@@ -74,7 +74,14 @@ export function ContentViewer({ value, dbType, onExpand, deferred, jsonNull }: C
     const kind = detectContentKind(str, dbType);
 
     if (kind === 'text') {
-        return <span>{str}</span>;
+        if (!onExpand) return <span>{str}</span>;
+        // Short enough to be plain text, but the column can still cut it.
+        return (
+            <span className="inline-flex items-center gap-1.5 max-w-full">
+                <span className="truncate min-w-0">{str}</span>
+                <ExpandContentButton onExpand={onExpand} />
+            </span>
+        );
     }
 
     if (kind === 'binary') {

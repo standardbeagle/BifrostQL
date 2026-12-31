@@ -136,8 +136,8 @@ public sealed record ValidationRules
     /// Required because the column is NOT NULL and the value cannot come from
     /// elsewhere (no default, not identity, not computed, not auto-populated) —
     /// <see cref="ColumnDto.RequiresInsertValue"/>, the rule the insert input
-    /// type also reads. Drives client UI hints;
-    /// the database itself enforces it server-side.
+    /// type also reads. Drives client UI hints. On the server the insert input type refuses the
+    /// omitted column, and the validator an explicit null.
     /// </summary>
     public bool RequiredImplied { get; init; }
 
@@ -150,8 +150,7 @@ public sealed record ValidationRules
         // MySQL ENUM column), which the database enforces anyway.
         var declaredEnumValues = ParseEnumValues(column.GetMetadataValue(MetadataKeys.Enum.Values));
         var enumValues = declaredEnumValues ?? column.NativeEnumValues;
-        var metadataMaxLength = Utils.MetadataNumber.PositiveIntOrNull(
-            column.GetMetadataValue(MetadataKeys.Validation.MaxLength), MetadataKeys.Validation.MaxLength);
+        var metadataMaxLength = DeclaredLength(column, MetadataKeys.Validation.MaxLength);
         // The captured schema length counts characters for character types and
         // bytes for binary ones; route it to the matching rule so a character
         // count is never compared against a byte budget (or vice versa).
@@ -168,11 +167,10 @@ public sealed record ValidationRules
             Min = Clean(column.GetMetadataValue(MetadataKeys.Validation.Min)),
             Max = Clean(column.GetMetadataValue(MetadataKeys.Validation.Max)),
             Step = Clean(column.GetMetadataValue(MetadataKeys.Validation.Step)),
-            MinLength = Utils.MetadataNumber.PositiveIntOrNull(
-                column.GetMetadataValue(MetadataKeys.Validation.MinLength), MetadataKeys.Validation.MinLength),
+            MinLength = DeclaredLength(column, MetadataKeys.Validation.MinLength),
             MaxLength = metadataMaxLength ?? (isBinary ? null : schemaLength),
             LengthUnit = column.TextLengthUnit,
-            Pattern = Clean(column.GetMetadataValue(MetadataKeys.Validation.Pattern)),
+            Pattern = DeclaredPattern(column),
             PatternMessage = Clean(column.GetMetadataValue(MetadataKeys.Validation.PatternMessage))
                 ?? Clean(column.GetMetadataValue(MetadataKeys.DataType.Title)),
             EnumValues = enumValues,
@@ -188,6 +186,17 @@ public sealed record ValidationRules
                 && column.GetMetadataValue(MetadataKeys.AutoPopulate.Marker) == null,
         };
     }
+
+    /// <summary>
+    /// The one reading of <c>minlength</c> and <c>maxlength</c> (<paramref name="key"/>): null when
+    /// absent, an <see cref="InvalidOperationException"/> when it is no positive integer.
+    /// ModelConfigValidator calls this at load.
+    /// </summary>
+    internal static int? DeclaredLength(ColumnDto column, string key)
+        => Utils.MetadataNumber.PositiveIntOrNull(column.GetMetadataValue(key), key);
+
+    /// <summary>The one reading of <c>pattern</c>: trimmed, null when absent or blank.</summary>
+    internal static string? DeclaredPattern(ColumnDto column) => Clean(column.GetMetadataValue(MetadataKeys.Validation.Pattern));
 
     /// <summary>Min as a decimal bound, when it parses as one.</summary>
     public bool TryMinDecimal(out decimal value) => TryDecimalStr(Min, out value);

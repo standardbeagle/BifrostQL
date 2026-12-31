@@ -661,9 +661,11 @@ namespace BifrostQL.Core.Crypto
         public byte[] GetCachedBlindIndexKey(string keyRef, ReadOnlySpan<byte> columnBinding)
         {
             if (!TryGetCachedDataKey(keyRef, null, out var dek))
-                throw new InvalidOperationException(
-                    $"The data-encryption key for '{keyRef}' was not loaded before the query rewrite; " +
-                    "warm the key manager on the request's async path first.");
+                throw _unavailable.ContainsKey(keyRef)
+                    ? DataKeyUnavailable.Refusal()
+                    : new InvalidOperationException(
+                        $"The data-encryption key for '{keyRef}' was not loaded before the query rewrite; " +
+                        "warm the key manager on the request's async path first.");
             return DeriveBlindIndexKey(dek, columnBinding);
         }
 
@@ -695,18 +697,27 @@ namespace BifrostQL.Core.Crypto
             return wrapped;
         }
 
-        private static byte[] Unwrap(byte[] rootKey, byte[] wrapped, string keyRef)
+        private byte[] Unwrap(byte[] rootKey, byte[] wrapped, string keyRef)
         {
-            if (wrapped.Length < FieldCipher.NonceSize + FieldCipher.TagSize)
-                throw new CryptographicException($"Wrapped DEK for '{keyRef}' is corrupt (too short).");
+            if (wrapped.Length != FieldCipher.NonceSize + FieldCipher.TagSize + FieldCipher.KeySize)
+                throw Unavailable(keyRef, $"The stored data-encryption key {Describe(keyRef)} is corrupt: it has the wrong length ({wrapped.Length} bytes).");
 
             var aad = Encoding.UTF8.GetBytes(keyRef);
             var nonce = wrapped.AsSpan(0, FieldCipher.NonceSize);
             var tag = wrapped.AsSpan(FieldCipher.NonceSize, FieldCipher.TagSize);
             var cipher = wrapped.AsSpan(FieldCipher.NonceSize + FieldCipher.TagSize);
             var dek = new byte[cipher.Length];
-            using var aes = new AesGcm(rootKey, FieldCipher.TagSize);
-            aes.Decrypt(nonce, cipher, tag, dek, aad); // throws if the root key is wrong or the ref was tampered
+            try
+            {
+                using var aes = new AesGcm(rootKey, FieldCipher.TagSize);
+                aes.Decrypt(nonce, cipher, tag, dek, aad);
+            }
+            catch (CryptographicException ex)
+            {
+                throw Unavailable(keyRef,
+                    $"The root key does not open data-encryption key {Describe(keyRef)}: the configured root key is " +
+                    "not the one that wrapped it, or the stored key was changed.", ex);
+            }
             return dek;
         }
     }

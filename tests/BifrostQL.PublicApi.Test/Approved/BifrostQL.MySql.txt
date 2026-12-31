@@ -30,6 +30,7 @@ namespace BifrostQL.MySql
         public override string EmptyInsertValues { get; }
         public override string LikeEscapeClause { get; }
         public override string SkipLockedClause { get; }
+        public override bool UpdateCountMayOmitUnchangedRows { get; }
         public override string UpdateLockClause { get; }
         public override string UtcNowSql { get; }
         public override System.Threading.Tasks.Task<BifrostQL.Core.QueryModel.ReadOnlySqlScope> BeginReadOnlyScopeAsync(System.Data.Common.DbConnection connection, System.Threading.CancellationToken cancellationToken) { }

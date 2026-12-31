@@ -90,6 +90,9 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **An S3 request for an object's sub-resource answers `501 NotImplemented`.** `?tagging`, `?acl`, `?retention`,
+  `?legal-hold`, `?versionId`, the multipart parameters and any other query parameter that selects an operation the
+  S3 endpoint does not have are refused for every method, and the object stays as it is.
 - **The document is checked against what the MCP front door serves.** Declarative tools now work on a host with
   several GraphQL endpoints (the host failed to start), the pinned `McpAuthOptions.Profile`'s model is checked too,
   and a schema reload of an endpoint the tools are not served from is not refused because of them.

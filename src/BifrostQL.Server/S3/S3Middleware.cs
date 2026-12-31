@@ -260,10 +260,31 @@ namespace BifrostQL.Server.S3
                 return;
             }
 
+            RefuseObjectSubresource(request);
+
             // Object-level: GetObject (GET) / HeadObject (HEAD).
             await GetOrHeadObjectAsync(
                 context, userContext, requestId,
                 bucket: resource[..slash], key: resource[(slash + 1)..], headOnly: isHead);
+        }
+
+        /// <summary>
+        /// Refuses a request whose query addresses something other than the object itself: a
+        /// sub-resource (<c>?tagging</c>, <c>?acl</c>), a part of a multipart upload, a version.
+        /// S3 selects those operations by query parameter on the object's own path and method, so
+        /// only parameters known to leave the operation alone pass; any other answers 501.
+        /// </summary>
+        private static void RefuseObjectSubresource(HttpRequest request)
+        {
+            foreach (var name in request.Query.Keys)
+            {
+                var leavesOperationAlone =
+                    name.Equals("x-id", StringComparison.OrdinalIgnoreCase)                   // the operation name an SDK adds
+                    || name.StartsWith("x-amz-", StringComparison.OrdinalIgnoreCase)          // presigning
+                    || name.StartsWith("response-", StringComparison.OrdinalIgnoreCase);      // response header overrides, not applied
+                if (!leavesOperationAlone)
+                    throw S3ProtocolException.NotImplemented();
+            }
         }
 
         /// <summary>
@@ -351,6 +372,8 @@ namespace BifrostQL.Server.S3
                 // A write with no object key addresses a bucket/the service; not a goal.
                 throw S3ProtocolException.NotImplemented();
 
+            RefuseObjectSubresource(context.Request);
+
             var bucket = resource[..slash];
             var key = resource[(slash + 1)..];
 
@@ -392,9 +415,6 @@ namespace BifrostQL.Server.S3
             var declaredHash = request.Headers["x-amz-content-sha256"].ToString();
             if (declaredHash.StartsWith("STREAMING-", StringComparison.OrdinalIgnoreCase))
                 throw S3ProtocolException.NotImplemented("Chunked/streaming uploads are not supported.");
-            if (request.Query.ContainsKey("uploads") || request.Query.ContainsKey("uploadId")
-                || request.Query.ContainsKey("partNumber"))
-                throw S3ProtocolException.NotImplemented("Multipart upload is not supported.");
 
             // A non-chunked PutObject must declare its length; without it there is no
             // completeness check and no signed-length invariant to hold to.
@@ -466,10 +486,6 @@ namespace BifrostQL.Server.S3
             string destBucket, string destKey)
         {
             var request = context.Request;
-
-            // UploadPartCopy (multipart) is a non-goal.
-            if (request.Query.ContainsKey("uploadId") || request.Query.ContainsKey("partNumber"))
-                throw S3ProtocolException.NotImplemented("Multipart copy is not supported.");
 
             var (srcBucket, srcKey) = S3CopySource.Parse(request.Headers["x-amz-copy-source"].ToString());
 
@@ -553,9 +569,6 @@ namespace BifrostQL.Server.S3
             HttpContext context, IDictionary<string, object?> userContext, string requestId,
             string bucket, string key)
         {
-            if (context.Request.Query.ContainsKey("uploadId"))
-                throw S3ProtocolException.NotImplemented("Multipart upload is not supported.");
-
             try
             {
                 await _seam.DeleteAsync(bucket, key, userContext, context.RequestAborted);

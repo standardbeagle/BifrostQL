@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { BuilderSchema } from "../lib/builder-bridge";
 import { loadFormFieldMetadata } from "./form-field-metadata";
 import type { SavedObject } from "@standardbeagle/edit-db";
+import { createUnsavedWorkStore, UnsavedWorkProvider } from "../lib/unsaved-work";
 
 const runnerProps = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 
@@ -185,5 +186,44 @@ describe("loadFormFieldMetadata", () => {
     await expect(loadFormFieldMetadata("dbo.orders", respond(404, null))).resolves.toBeUndefined();
     await expect(loadFormFieldMetadata("dbo.orders", respond(200, { entities: { "dbo.other": { fields: {} } } }))).resolves.toBeUndefined();
     await expect(loadFormFieldMetadata("dbo.orders", vi.fn(async () => { throw new Error("offline"); }))).resolves.toBeUndefined();
+  });
+});
+
+describe("FormBuilderPane unsaved form entry", () => {
+  async function runForm() {
+    const unsaved = createUnsavedWorkStore();
+    const store = memoryStore();
+    const loadFieldMetadata = vi.fn(async () => undefined);
+    const fetcher = { query: vi.fn() } as never;
+    const pane = (current: typeof fetcher | undefined) => (
+      <UnsavedWorkProvider store={unsaved}>
+        <FormBuilderPane fetcher={current} loadFieldMetadata={loadFieldMetadata} store={store} />
+      </UnsavedWorkProvider>
+    );
+    const view = render(pane(fetcher));
+    fireEvent.change(await screen.findByRole("combobox"), { target: { value: "dbo.orders" } });
+    fireEvent.click(screen.getByRole("button", { name: "Run form" }));
+    await screen.findByTestId("runner");
+    const report = (dirty: boolean) => act(() => { (runnerProps[runnerProps.length - 1]?.onUnsavedChange as (d: boolean) => void)(dirty); });
+    return { unsaved, report, withFetcher: (current: typeof fetcher | undefined) => view.rerender(pane(current)) };
+  }
+
+  it("reports the running form's unsaved values to the shell", async () => {
+    const { unsaved, report } = await runForm();
+    report(true);
+    expect(unsaved.pending()).toContain("record form entry");
+    report(false);
+    expect(unsaved.pending()).not.toContain("record form entry");
+  });
+
+  // A transport or profile switch leaves the pane without a fetcher for a
+  // render, which unmounted the runner and its typed values.
+  it("keeps a form with unsaved values running while the fetcher is replaced", async () => {
+    const { report, withFetcher } = await runForm();
+    report(true);
+    withFetcher(undefined);
+    expect(screen.queryByTestId("runner")).not.toBeNull();
+    report(false);
+    expect(screen.queryByTestId("runner")).toBeNull();
   });
 });

@@ -73,6 +73,9 @@ apply each breaking or behaviour-change step on the way.
 ## Unreleased
 
 - **A Sankey chart in a narrow dashboard tile no longer runs backwards.** The chart kept 130 pixels free on each side, so in a tile narrower than that its width went below zero and the flow was drawn mirrored, with the target column on the left. The labels sit inside the bars, so the chart now uses the whole width. The flow diagrams in the Performance pane had the same fault.
+- **The record form asks before it drops what you typed.** Moving to another record, New, Go, Close and Delete, in
+  the form or a child form, showed the next thing and lost unsaved values without a word. They now ask first.
+
 - **Charts, slicers and pivot totals say when the server's row limit cut them.** With `max-query-rows` at 100 or
   lower, a chart drew part of its groups, a slicer listed part of its values and pivot subtotals were left out,
   all without a word. Each now says so, with the server's number, and a running total no longer blames Top N for it.

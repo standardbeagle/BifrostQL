@@ -106,6 +106,15 @@ apply each breaking or behaviour-change step on the way.
 - **Long plain text opens in the content panel.** A `nvarchar(max)` value the column cut off had no expand button.
 - **The record form shows a binary value's real size.** It could count one or two bytes too many.
 - **The content panel shows that it is loading** while a large value is fetched.
+- **A refused saved object says what is wrong in plain words.** A `PUT /_saved-objects` with a wrong type or a missing
+  property answered 400 with the .NET serializer's message and type names. It now names the property and what it should
+  be, for example `Saved object 'definition' is required.`; the serializer's message goes to the debug log. The desktop
+  app's query builder and profile requests do the same, and a request that fails on JSON in the desktop window is now
+  answered instead of dropped.
+- **A dashboard tile no longer covers another.** Dragging or resizing a tile could put it on top of a neighbour, which
+  hid it, and Save kept it that way. Tiles in the way now move down and the tiles below a gap move up; a new tile takes
+  the first free place, and a saved dashboard with covered tiles opens with each in sight. A tile can also be made
+  smaller, with the new ↖ button, down to a minimum for its kind.
 - **Editing a report and saving it no longer drops parts of it.** The filter, sum totals, footer, page size, column
   labels and lower group levels stay. When a change of table or grouping takes one of them out, the editor says which
   before you save.

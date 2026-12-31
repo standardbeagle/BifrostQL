@@ -235,12 +235,68 @@ describe("DashboardPane", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save dashboard" }));
     await waitFor(() => expect(store.put).toHaveBeenCalled());
     const persisted = store.put.mock.calls[store.put.mock.calls.length - 1][0].definition;
-    expect(persisted.tiles.find((tile: any) => tile.id === "orders").layout).toEqual({ x: 9, y: 0, w: 4, h: 4 });
+    expect(persisted.tiles.find((tile: any) => tile.id === "orders").layout).toEqual({ x: 8, y: 3, w: 4, h: 4 });
     await waitFor(() => expect(store.list).toHaveBeenCalledTimes(2));
     fireEvent.click(screen.getByRole("button", { name: "New dashboard" }));
     fireEvent.click(screen.getByRole("button", { name: "Operations" }));
-    expect((screen.getByLabelText("Order count tile") as HTMLElement).style.gridColumn).toBe("10 / span 4");
-    expect((screen.getByLabelText("Order count tile") as HTMLElement).style.gridRow).toBe("1 / span 4");
+    expect((screen.getByLabelText("Order count tile") as HTMLElement).style.gridColumn).toBe("9 / span 4");
+    expect((screen.getByLabelText("Order count tile") as HTMLElement).style.gridRow).toBe("4 / span 4");
+  });
+
+  // Drag copied the target's position and Resize only added: a tile could lie on another and hide it.
+  const boxes = () => screen.getAllByRole("article").map((tile) => {
+    const [x, w] = (tile as HTMLElement).style.gridColumn.split(" / span ").map(Number);
+    const [y, h] = (tile as HTMLElement).style.gridRow.split(" / span ").map(Number);
+    return { name: tile.getAttribute("aria-label")!, x: x - 1, y: y - 1, w, h };
+  });
+  const covered = () => boxes().flatMap((a, index, all) => all.slice(index + 1)
+    .filter((b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h)
+    .map((b) => `${a.name} + ${b.name}`));
+  const box = (name: string) => boxes().find((tile) => tile.name === `${name} tile`)!;
+  const edit = async (store = memoryStore()) => {
+    await openDashboardPane(store);
+    fireEvent.click(screen.getByRole("button", { name: "Edit dashboard" }));
+    await waitFor(() => expect((screen.getByRole("button", { name: "Add count" }) as HTMLButtonElement).disabled).toBe(false));
+  };
+
+  it("keeps a tile dragged onto another from covering it", async () => {
+    await edit();
+    fireEvent.drop(screen.getByLabelText("Recent orders tile"), { dataTransfer: { getData: () => "orders" } });
+    expect(covered()).toEqual([]);
+  });
+
+  it("makes room below a tile that is resized", async () => {
+    await edit();
+    fireEvent.click(screen.getByRole("button", { name: "Resize Regional chart" }));
+    expect(covered()).toEqual([]);
+    expect(box("Recent orders").y).toBeGreaterThanOrEqual(6);
+  });
+
+  it("puts an added tile on a free place", async () => {
+    await edit();
+    fireEvent.click(screen.getByRole("button", { name: "Add table" }));
+    await screen.findByRole("article", { name: "Orders (dbo) tile" });
+    expect(covered()).toEqual([]);
+  });
+
+  it("opens a saved dashboard with covered tiles with every tile in sight, and does not call it unsaved", async () => {
+    const stacked: DashboardDefinition = { ...definition, tiles: definition.tiles.map((tile) => ({ ...tile, layout: { x: 0, y: 0, w: 6, h: 4 } })) };
+    await edit(memoryStore([dashboard(stacked)]));
+    expect(covered()).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "New dashboard" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("shrinks a tile down to its kind's smallest size", async () => {
+    await edit();
+    const shrink = () => screen.getByRole("button", { name: "Shrink Regional chart" }) as HTMLButtonElement;
+    fireEvent.click(shrink());
+    expect(box("Regional chart")).toMatchObject({ w: 5, h: 4 });
+    for (let step = 0; step < 8 && !shrink().disabled; step++) fireEvent.click(shrink());
+    expect(box("Regional chart")).toMatchObject({ w: 3, h: 4 });
+    expect(shrink().disabled).toBe(true);
+    expect(covered()).toEqual([]);
   });
 
   it("has no edit affordances in view mode", async () => {
@@ -420,9 +476,9 @@ describe("new dashboard tiles", () => {
   ] }]);
 
   it("titles each kind by what it shows", () => {
-    const chart = newDashboardTile("chart", auditLog, 0, 12, "a");
-    const count = newDashboardTile("count", auditLog, 1, 12, "b");
-    const table = newDashboardTile("table", auditLog, 2, 12, "c");
+    const chart = newDashboardTile("chart", auditLog, 12, "a");
+    const count = newDashboardTile("count", auditLog, 12, "b");
+    const table = newDashboardTile("table", auditLog, 12, "c");
     expect(chart.title).toBe("Count of Audit Log by Happened At");
     expect(count.title).toBe("Count of Audit Log");
     expect(count.config).toEqual({ table: "audit_log", label: "Audit Log rows" });

@@ -1,7 +1,6 @@
 // What SQL Server ran for one request, by its own statistics: a line per query
 // with the table it reads and the rows it returned. window.runs(i) shows the
-// i-th request's column ({title, rows: {table: n}}), window.total() the count
-// under the columns.
+// i-th request's column ({title, limit, rows: {table: n}}).
 const n = (v) => v.toLocaleString('en-US');
 
 export function queriesPage(statements, requests) {
@@ -19,7 +18,7 @@ export function queriesPage(statements, requests) {
   tfoot td{border-top:3px solid #3fb950;font-family:Inter,'Segoe UI',system-ui,sans-serif;font-weight:800;font-size:31px;color:#7ee787;padding-top:18px}
   .c{opacity:0;transition:opacity .45s}.on{opacity:1}
 </style></head><body><header><b>SQL Server</b><span>the queries it ran for one request, and the rows each returned</span></header>
-<table><thead><tr><th></th><th></th>${requests.map((r, k) => `<th class="c c${k}">rows with<b>${r.title}</b></th>`).join('')}</tr></thead>
+<table><thead><tr><th></th><th></th>${requests.map((r, k) => `<th class="c c${k}">limit: ${r.limit}<b>${r.title}</b></th>`).join('')}</tr></thead>
 <tbody>${statements.map(row).join('')}</tbody>
 <tfoot><tr><td></td><td class="sql" style="color:#7ee787">sent together, in one round trip</td>${requests.map((r, k) => `<td class="c c${k}">${statements.length} queries</td>`).join('')}</tr></tfoot></table>
 <script>window.runs = (i) => document.querySelectorAll('.c' + i).forEach((e) => e.classList.add('on'));</script></body></html>`;

@@ -129,7 +129,7 @@ GO
       const [batch, times, rows, us, table, sql] = l.split('\t');
       return {batch, times: Number(times), rows: Number(rows), us: Number(us), sql, table};
     });
-    const run = {title, batches: new Set(ran.map((q) => q.batch)).size, times: ran.map((q) => q.times), tables: ran.map((q) => q.table), us: ran.map((q) => q.us),
+    const run = {title, limit: orders, batches: new Set(ran.map((q) => q.batch)).size, times: ran.map((q) => q.times), tables: ran.map((q) => q.table), us: ran.map((q) => q.us),
       rows: Object.fromEntries(ran.map((q) => [q.table, q.rows]))};
     console.log('queries', JSON.stringify(run), JSON.stringify(ran.map((q) => q.sql)));
     measured.push(run);

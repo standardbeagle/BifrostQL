@@ -14,6 +14,7 @@ first reached NuGet with the next tag, and the section is headed by that tag.
 
 | Tag | Date | NuGet build |
 |-----|------|-------------|
+| v0.4.63 | 2026-12-31 | pending |
 | v0.4.62 | 2026-12-29 | 0.4.1293 |
 | v0.4.61 | 2026-12-27 | 0.4.1245 |
 | v0.4.60 | 2026-12-26 | 0.4.1192 |
@@ -70,6 +71,10 @@ To upgrade across several builds, read every section from your build up to the t
 apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
+
+## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
+
+Tag `v0.4.63` · NuGet pending.
 
 ### Changed
 

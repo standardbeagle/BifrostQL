@@ -64,6 +64,49 @@ public sealed class PgwireEngineAnswersTests
         (await QueryAsync(conn, $"SELECT id FROM {schema}.orders WHERE id = 1")).Should().Equal("1");
     }
 
+    public static TheoryData<TestEngine, string, string> BadValues()
+    {
+        var data = new TheoryData<TestEngine, string, string>();
+        foreach (var engine in new[] { TestEngine.SqlServer, TestEngine.Postgres })
+        {
+            data.Add(engine, "id", "notavalue");
+            data.Add(engine, "id", "99999999999999");
+            data.Add(engine, "total", "notavalue");
+            data.Add(engine, "tag", "notavalue");
+            data.Add(engine, "placed_at", "notavalue");
+            data.Add(engine, "placed_at", "2026-13-45");
+        }
+        // MySQL compares a number with text by reading what it can, so only a date is refused.
+        data.Add(TestEngine.MySql, "placed_at", "notavalue");
+        data.Add(TestEngine.MySql, "placed_at", "2026-13-45");
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(BadValues))]
+    public async Task A_value_its_column_cannot_hold_is_a_data_exception(TestEngine engine, string column, string value)
+    {
+        Assert.SkipUnless(TestDatabases.IsConfigured(engine), TestDatabases.NotConfiguredReason(engine));
+        await using var host = await Host.StartAsync(engine, "pgwire bad value");
+        await using var conn = await host.ConnectAsync();
+
+        foreach (var (sql, parameter) in new[]
+                 {
+                     ($"SELECT id FROM orders WHERE {column} = '{value}'", null),
+                     ($"SELECT id FROM orders WHERE {column} > $1", value),
+                 })
+        {
+            var refused = (await FluentActions.Awaiting(() => QueryAsync(conn, sql, parameter))
+                .Should().ThrowAsync<PostgresException>(sql)).Which;
+
+            refused.SqlState.Should().Be("22000", sql);
+            refused.MessageText.Should().Be("a value could not be read as its column's type.");
+            refused.ToString().Should().NotContain(value).And.NotContain("onversion failed");
+        }
+
+        (await QueryAsync(conn, "SELECT id FROM orders WHERE id = 1")).Should().Equal("1");
+    }
+
     // ------------------------------------------------------------------ client
 
     private static async Task<List<string>> QueryAsync(NpgsqlConnection conn, string sql, string? parameter = null)

@@ -162,7 +162,7 @@ describe('Editor tables allow-list', () => {
         await within(grid).findByText('7');
 
         // The row's Delete key; its hover toolbar needs a pointer jsdom does not have.
-        fireEvent.keyDown(within(grid).getByText('7').closest('tr')!, { key: 'Delete' });
+        fireEvent.keyDown(within(grid).getByText('7').closest('td')!, { key: 'Delete' });
 
         const confirm = await screen.findByRole('dialog');
         await waitFor(() => expect(confirm).toHaveTextContent('order_items'));

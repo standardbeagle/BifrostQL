@@ -239,10 +239,17 @@ async function fetchRows(
   return { rows, truncated: result.truncated };
 }
 
+/** The definition a query can be built from. A saved query is read by the pane first: running one unread would show unfiltered rows. */
+function runnableDefinition(input: ReportDefinition): ReportDefinition {
+  const definition = parseReportDefinition(input);
+  if (!definition) throw new Error('Invalid report definition.');
+  if (definition.source.kind === 'saved-query') throw new Error("The report's saved query has not been read.");
+  return definition;
+}
+
 /** Fetch detail pages and totals independently. Totals are never calculated from detail rows. */
 export async function runReport(fetcher: GraphQLFetcher, definitionInput: ReportDefinition, pageSize = definitionInput.pageSize ?? 500, options: RunReportOptions = {}): Promise<ReportData> {
-  const definition = parseReportDefinition(definitionInput);
-  if (!definition) throw new Error('Invalid report definition.');
+  const definition = runnableDefinition(definitionInput);
   const filter = filterArgs(definition);
   // A band can hold at most as many groups as the detail rows it prints, so the
   // group window matches the row cap (the server still clamps it to its own
@@ -270,8 +277,7 @@ export async function runReport(fetcher: GraphQLFetcher, definitionInput: Report
 }
 
 async function exportReportCsv(fetcher: GraphQLFetcher, definitionInput: ReportDefinition, pageSize: number, options: RunReportOptions = {}): Promise<ExportResult> {
-  const definition = parseReportDefinition(definitionInput);
-  if (!definition) throw new Error('Invalid report definition.');
+  const definition = runnableDefinition(definitionInput);
   const source = sourceOf(definition);
   const filter = filterArgs(definition);
   // The same row order as the run on screen.

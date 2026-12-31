@@ -101,6 +101,11 @@ public sealed class DeferredUndoEngine
             // Renew the claim before each inverse; a runner that lost it stops here rather
             // than racing the new owner.
             claim = await RenewClaimAsync(changeSetId, claim, cancellationToken);
+            if (delta.IsErased)
+            {
+                conflicts.Add(new DeferredUndoConflict(delta.Table, delta.Pk, BifrostExecutionError.ErasedCode));
+                continue;
+            }
             try
             {
                 if (resuming && await InverseAlreadyAppliedAsync(delta, cancellationToken))
@@ -114,7 +119,7 @@ public sealed class DeferredUndoEngine
                     conflicts.Add(new DeferredUndoConflict(delta.Table, delta.Pk, BifrostExecutionError.ForeignKeyViolationCode));
                     continue;
                 }
-                var result = await _mutations.ExecuteAsync(ToInverseIntent(delta, userContext, toWrite: true), cancellationToken);
+                var result = await _mutations.ExecuteAsync(ToInverseIntent(delta, DeferredErasedRows.Replaying(userContext, delta.Id), toWrite: true), cancellationToken);
                 // Every inverse must report exactly one affected row. A null count
                 // has no success semantics; zero includes policy/tenant narrowing,
                 // and any other count means the addressed inverse was not singular.
@@ -163,6 +168,7 @@ public sealed class DeferredUndoEngine
         or BifrostExecutionError.ExclusionViolationCode
         or BifrostExecutionError.ValidationFailedCode
         or BifrostExecutionError.AccessDeniedCode
+        or BifrostExecutionError.ErasedCode
         or BifrostExecutionError.InvalidValueCode;
 
     /// <summary>
@@ -191,14 +197,15 @@ public sealed class DeferredUndoEngine
         foreach (var delta in deltas)
         {
             var table = FindTable(delta.Table);
-            var intent = ToInverseIntent(delta, userContext);
-            var (mutationType, data) = ChainInput(table, intent);
+            // An erased row's values are gone, so its write is judged by its kind and the columns it would set.
+            var intent = delta.IsErased ? null : ToInverseIntent(delta, userContext);
+            var (mutationType, data) = intent is null ? ErasedInput(table, delta) : ChainInput(table, intent);
             var context = new MutationTransformContext
             {
                 Model = _model,
                 UserContext = userContext,
-                RestoreSoftDeleted = intent.Restore is { IsSoftDeleted: true },
-                RestoreHardDeleted = intent.Restore is { IsSoftDeleted: false },
+                RestoreSoftDeleted = intent?.Restore is { IsSoftDeleted: true },
+                RestoreHardDeleted = intent?.Restore is { IsSoftDeleted: false },
                 CancellationToken = cancellationToken,
             };
             string? refusal;
@@ -238,6 +245,25 @@ public sealed class DeferredUndoEngine
             foreach (var (name, value) in key)
                 data[name] = value;
         return (MutationType.Delete, data);
+    }
+
+    /// <summary>
+    /// The mutation type and columns of the inverse an erased row's delta had: an image holds every column. The values
+    /// are gone, so a column with <c>writable-values</c> stands in with one of them and is judged by its grants alone.
+    /// </summary>
+    private static (MutationType, Dictionary<string, object?>) ErasedInput(IDbTable table, Delta delta)
+    {
+        if (delta.Op == "insert")
+            return (MutationType.Delete, DeserializeObject(delta.Pk, "primary key"));
+        var isUpdate = delta.Op == "update";
+        var writable = PolicyConfigCollector.FromTable(table).WritableValues;
+        var data = table.Columns
+            .Where(column => !column.IsComputed && !(isUpdate && (column.IsIdentity || table.KeyColumns.Contains(column))))
+            .ToDictionary(
+                column => column.ColumnName,
+                column => (object?)(writable.TryGetValue(column.DbName, out var values) ? values.FirstOrDefault() : null),
+                StringComparer.OrdinalIgnoreCase);
+        return (isUpdate ? MutationType.Update : MutationType.Insert, data);
     }
 
     /// <param name="toWrite">The intent is for the executor; without it the data is plain values, as a single transformer reads them.</param>
@@ -388,11 +414,11 @@ public sealed class DeferredUndoEngine
         var rows = new List<Delta>();
         await using var connection = await WriteConnection.OpenAsync(_connections, cancellationToken);
         await using var command = connection.CreateCommand();
-        command.CommandText = $"SELECT {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.Table)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.Pk)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.Op)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.InverseOp)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.BeforeImage)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.AfterImage)} FROM {_connections.Dialect.TableReference(table.TableSchema, table.DbName)} WHERE {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.ChangeSetId)} = @id ORDER BY {_connections.Dialect.EscapeIdentifier("id")} DESC";
+        command.CommandText = $"SELECT {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.Id)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.Table)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.Pk)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.Op)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.InverseOp)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.BeforeImage)}, {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.AfterImage)} FROM {_connections.Dialect.TableReference(table.TableSchema, table.DbName)} WHERE {_connections.Dialect.EscapeIdentifier(MetadataKeys.Deferred.ChangeSetDelta.Column.ChangeSetId)} = @id ORDER BY {_connections.Dialect.EscapeIdentifier("id")} DESC";
         Add(command, "@id", changeSetId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
-            rows.Add(new Delta(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.IsDBNull(4) ? null : reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetString(5)));
+            rows.Add(new Delta(Convert.ToInt64(reader.GetValue(0)), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetString(5), reader.IsDBNull(6) ? null : reader.GetString(6)));
         return rows;
     }
 
@@ -612,7 +638,10 @@ public sealed class DeferredUndoEngine
     };
     private static void Add(DbCommand command, string name, object? value) { var parameter = command.CreateParameter(); parameter.ParameterName = name; parameter.Value = value ?? DBNull.Value; command.Parameters.Add(parameter); }
     private sealed record ChangeSet(string State, DateTimeOffset ExpiresAt);
-    private sealed record Delta(string Table, string Pk, string Op, string InverseOp, string? BeforeImage, string? AfterImage);
+    private sealed record Delta(long Id, string Table, string Pk, string Op, string InverseOp, string? BeforeImage, string? AfterImage)
+    {
+        public bool IsErased => string.Equals(InverseOp, DeferredErasedRows.Erased, StringComparison.Ordinal);
+    }
 }
 
 public sealed record DeferredUndoResult(long ChangeSetId, int UndoneRows, int ConflictRows, bool AlreadyUndone)
@@ -646,6 +675,6 @@ public sealed record DeferredUndoResult(long ChangeSetId, int UndoneRows, int Co
 /// it references a row that is gone), <c>CHECK_VIOLATION</c>, <c>EXCLUSION_VIOLATION</c>,
 /// <c>VALIDATION_FAILED</c> (a trigger's listed refusal or a write rule), <c>ACCESS_DENIED</c> (the
 /// row is outside the caller's write scope, or is their own and carries a self-deny field; a caller
-/// who may not write the table at all is refused the whole undo before any row runs) or
-/// <c>INVALID_VALUE</c>.</param>
+/// who may not write the table at all is refused the whole undo before any row runs), <c>INVALID_VALUE</c> or
+/// <c>ERASED</c> (the row was erased, and the undo store holds none of its values).</param>
 public sealed record DeferredUndoConflict(string Table, string Key, string Reason);

@@ -21,6 +21,8 @@ namespace BifrostQL.Core.Modules.Deferred;
 /// delete deltas retain the pre-delete token in their before-image. The delta and its held change
 /// set use the mutation's connection, so either both commit with the write or a hook failure
 /// rolls all three back.
+/// <para>A delete that erases its row (<see cref="HistoryErasure.IsErasurePurge"/>) records no delta and no
+/// change set: it clears what the store holds of the row (<see cref="DeferredErasedRows"/>).</para>
 /// </summary>
 public sealed class DeferredDeltaMutationHook : IInTransactionMutationHook
 {
@@ -107,6 +109,14 @@ public sealed class DeferredDeltaMutationHook : IInTransactionMutationHook
             throw new BifrostExecutionError(
                 "Deferred delta writer was invoked without an open mutation transaction.");
 
+        if (HistoryErasure.Erases(context))
+        {
+            await DeferredErasedRows.ClearRowAsync(
+                context, ResolveKeyData(context.Table, context.Data, context.Result, before: null, MutationType.Delete));
+            return;
+        }
+        await DeferredErasedRows.EnsureNotErasedAsync(context);
+
         var capturedBefore = context.MutationType == MutationType.Insert
             ? null
             : GetRequiredCapturedBeforeImage(context);
@@ -147,7 +157,7 @@ public sealed class DeferredDeltaMutationHook : IInTransactionMutationHook
         {
             [MetadataKeys.Deferred.ChangeSetDelta.Column.ChangeSetId] = changeSet.Id,
             [MetadataKeys.Deferred.ChangeSetDelta.Column.Table] = $"{table.TableSchema}.{table.DbName}",
-            [MetadataKeys.Deferred.ChangeSetDelta.Column.Pk] = JsonSerializer.Serialize(key),
+            [MetadataKeys.Deferred.ChangeSetDelta.Column.Pk] = JsonSerializer.Serialize(StoredKey(key, before ?? after)),
             [MetadataKeys.Deferred.ChangeSetDelta.Column.Op] = operation.ToString().ToLowerInvariant(),
             [MetadataKeys.Deferred.ChangeSetDelta.Column.InverseOp] = InverseOperation(operation),
             [MetadataKeys.Deferred.ChangeSetDelta.Column.BeforeImage] = before is null ? null : JsonSerializer.Serialize(before),
@@ -157,6 +167,12 @@ public sealed class DeferredDeltaMutationHook : IInTransactionMutationHook
             [MetadataKeys.Deferred.ChangeSetDelta.Column.AfterImage] = after is null ? null : JsonSerializer.Serialize(after),
             [MetadataKeys.Deferred.ChangeSetDelta.Column.CreatedAt] = DateTime.UtcNow,
         };
+
+    /// <summary>The key as the row holds it: a case-insensitive column finds its row by other spellings too.</summary>
+    private static Dictionary<string, object?> StoredKey(Dictionary<string, object?> key, IReadOnlyDictionary<string, object?>? row)
+        => key.ToDictionary(
+            part => part.Key,
+            part => row is not null && row.TryGetValue(part.Key, out var stored) && stored is not null ? stored : part.Value);
 
     private static async ValueTask<ActiveChangeSet> GetOrCreateChangeSetAsync(MutationSetContext context, DeferredConfig config)
     {

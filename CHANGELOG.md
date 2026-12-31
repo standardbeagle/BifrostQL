@@ -72,6 +72,24 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+### Added
+
+- **`<table>History` follows the table's `auto-filter`.** Give the history table a nullable column named after each
+  column the filter scopes reads on, and every entry records the row's value there (the old value for a delete). The
+  trail then applies the table's own filter: the same alternatives, the same bypass role, and `ACCESS_DENIED` for a
+  missing claim. Entries without a value in those columns, such as older ones, are read only by the bypass role until
+  you fill the columns in. A history table with an `auto-filter` or `policy-row-scope` of its own keeps that one. When
+  the columns are not there, model load logs a warning and the trail reads as before;
+  `:root { history-require-scope: enabled }` makes it a load error.
+
+### Changed
+
+- **A trail entry shows each recorded column as the row itself does.** Blind-index and `visibility: hidden` columns are
+  in neither image nor in `changed_columns`, for older entries too; blind-index columns are no longer recorded.
+  `changed_columns` leaves out a column the caller may not read, and the policy applies to the key in `entity_id` and
+  to the scope columns. `before`, `after` and `changed_columns` cannot be used in `filter` or `sort` when the table has
+  a column that is encrypted, hidden or withheld from the caller: that answers `ACCESS_DENIED`.
+
 ### Fixed
 
 - **`undo` and `rejectDeferredChangeSet` restore a row with columns the database fills itself.** Undoing a delete on

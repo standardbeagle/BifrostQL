@@ -1,6 +1,6 @@
 {
   "name": "quickstart",
-  "posterAt": 65.0,
+  "posterAt": 77.0,
   "setup": {
     "upstream": "./upstream.mjs",
     "waitFor": "http://127.0.0.1:5361/",
@@ -60,28 +60,35 @@
       },
       {
         "id": "n8",
-        "text": "Then Sam comes back wanting a gift note on each order. So we add that column to orders in plain SQL."
+        "text": "Here's what SQL Server ran. For five orders, connecting four tables takes four queries in one round trip. At five thousand, <#0.2#> it's still four, with no query per order.",
+        "minimax": {
+          "emotion": "happy"
+        }
       },
       {
         "id": "n9",
+        "text": "Then Sam comes back wanting a gift note on each order. So we add that column to orders in plain SQL."
+      },
+      {
+        "id": "n10",
         "text": "Add gift_note to the query now, and it's refused. <#0.2#> The running app still has the tables as it loaded them, so we restart it.",
         "minimax": {
           "emotion": "calm"
         }
       },
       {
-        "id": "n10",
+        "id": "n11",
         "text": "After the restart, the same query answers, and gift_note is there, null so far."
       },
       {
-        "id": "n11",
+        "id": "n12",
         "text": "So we run a mutation to write \"Happy birthday\" on Ada's order, and the next query reads it back. <#0.25#> And nobody touched Program.cs.",
         "minimax": {
           "emotion": "happy"
         }
       },
       {
-        "id": "n12",
+        "id": "n13",
         "at": "card-outro+0.35",
         "text": "Sam has every order with its customer, items, and gift note."
       }

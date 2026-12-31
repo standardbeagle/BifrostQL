@@ -8,6 +8,7 @@
 // that none of its build settings reach the project.
 //   create   dotnet new web, then the two dotnet add package commands, for real
 //   run      appsettings.json and Program.cs written, then dotnet run
+//   measure  the nested request, and what SQL Server's statistics say it ran
 //   restart  the same process stopped and started again
 // Every line the terminal shows is one that command printed.
 import fs from 'node:fs';
@@ -17,6 +18,7 @@ import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {gql, portFree, runUpstream} from '../../stage/stage.mjs';
 import {consolePage, settingsPage, sourcePage, terminalPage} from '../../stage/console-page.mjs';
+import {queriesPage} from './queries-page.mjs';
 import {schemaPage, sqlServerSchema} from '../../stage/schema-page.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -107,6 +109,49 @@ await runUpstream('quickstart', WORK, async (stage) => {
     return stage.actions['sql-rows']({sql: 'SELECT COLUMN_NAME, DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = \'orders\' ORDER BY ORDINAL_POSITION'});
   };
 
+  // One nested request, and what SQL Server's own statistics say it ran: the
+  // tables read, in order, with the rows each query returned.
+  const measured = [];
+  const measure = async (title, orders) => {
+    db.sql('ALTER DATABASE SCOPED CONFIGURATION CLEAR PROCEDURE_CACHE;\nGO\n');
+    const answer = await gql(`${URL_}/graphql`, `{ orders(limit: ${orders}) { data { id status customers { name } order_items { data { quantity products { name price } } } } } }`);
+    if (answer.orders.data.length !== orders) throw new Error(`asked for ${orders} orders, got ${answer.orders.data.length}`);
+    const ran = db.sql(`SET NOCOUNT ON;
+SELECT CONVERT(varchar(100), s.sql_handle, 1), s.execution_count, s.last_rows, s.last_elapsed_time,
+  LEFT(SUBSTRING(q.tail, 1, 200), CHARINDEX(']', q.tail) - 1), REPLACE(REPLACE(LEFT(q.text, 200), CHAR(10), ' '), CHAR(13), ' ')
+FROM sys.dm_exec_query_stats s CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) t CROSS APPLY sys.dm_exec_plan_attributes(s.plan_handle) a
+CROSS APPLY (SELECT SUBSTRING(t.text, s.statement_start_offset / 2 + 1, (IIF(s.statement_end_offset = -1, DATALENGTH(t.text), s.statement_end_offset) - s.statement_start_offset) / 2 + 1)) p(text)
+CROSS APPLY (SELECT p.text, RIGHT(p.text, CHARINDEX(REVERSE('[dbo].['), REVERSE(p.text)) - 1)) q(text, tail) -- from the last table it names, the one it reads
+WHERE a.attribute = 'dbid' AND a.value = DB_ID() AND t.text LIKE '%[[]orders]%' AND t.text NOT LIKE '%dm_exec_query_stats%'
+ORDER BY s.sql_handle, s.statement_start_offset;
+GO
+`).split('\n').filter((l) => l.startsWith('0x')).map((l) => {
+      const [batch, times, rows, us, table, sql] = l.split('\t');
+      return {batch, times: Number(times), rows: Number(rows), us: Number(us), sql, table};
+    });
+    const run = {title, batches: new Set(ran.map((q) => q.batch)).size, times: ran.map((q) => q.times), tables: ran.map((q) => q.table), us: ran.map((q) => q.us),
+      rows: Object.fromEntries(ran.map((q) => [q.table, q.rows]))};
+    console.log('queries', JSON.stringify(run), JSON.stringify(ran.map((q) => q.sql)));
+    measured.push(run);
+    return run;
+  };
+  // The same request on the shop's five orders, then after 4,995 more
+  // orders, removed again: the rest of the film goes on with the five.
+  stage.actions.measure = async () => {
+    await measure('5 orders', 5);
+    db.sql(`SET NOCOUNT ON; SET XACT_ABORT ON; BEGIN TRAN;
+SELECT TOP (4995) ROW_NUMBER() OVER (ORDER BY (SELECT 1)) AS i INTO #n FROM sys.all_objects a CROSS JOIN sys.all_objects b;
+INSERT INTO customers (name, email) SELECT CONCAT('Customer ', i), CONCAT('c', i, '@example.com') FROM #n WHERE i <= 997;
+INSERT INTO orders (customer_id, region, status) SELECT i % 1000 + 1, IIF(i % 2 = 0, 'west', 'east'), 'open' FROM #n;
+INSERT INTO order_items (order_id, product_id, quantity) SELECT id, id % 3 + 1, 1 FROM orders WHERE id > 5 UNION ALL SELECT id, (id + 1) % 3 + 1, 2 FROM orders WHERE id > 5;
+COMMIT;
+GO
+`);
+    await measure('5,000 orders', 5000);
+    db.sql('DELETE FROM order_items WHERE order_id > 5; DELETE FROM orders WHERE id > 5; DELETE FROM customers WHERE id > 3;\nGO\n');
+    return {measured};
+  };
+
   const read = (f) => fs.readFileSync(path.join(APP, f), 'utf8');
   stage.routes['/schema'] = async () => ({body: schemaPage(sqlServerSchema(db), {title: 'Shop', kicker: 'the database behind the store',
     order: ['customers', 'orders', 'products', 'order_items'], columns: 2, zoom: 1.6})});
@@ -122,6 +167,7 @@ await runUpstream('quickstart', WORK, async (stage) => {
     return {body: sourcePage('Program.cs', 'ShopApi · the whole file', text, [[1, text.split('\n').length]],
       {size: 25, mark: ['DbConnFactoryResolver.Register', 'AddBifrostQL', 'UseBifrostQL']})};
   };
+  stage.routes['/queries'] = async () => ({body: queriesPage(measured[0].tables.map((table) => ({table})), measured)});
   stage.state.app = {url: URL_};
   stage.serveFrame(PORT, {main: '/schema', title: 'Shop'});
 }, {roots: [ROOT]});

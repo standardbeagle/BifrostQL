@@ -6,7 +6,8 @@
 //   2. dotnet new web and the two packages.
 //   3. appsettings.json, then Program.cs, then dotnet run.
 //   4. GraphiQL: the nested orders query, and the same order read in SQL.
-//   5. A gift_note column added in SQL: refused until a restart, then it answers.
+//   5. What SQL Server ran for that request, for five orders and for five thousand.
+//   6. A gift_note column added in SQL: refused until a restart, then it answers.
 import {onPage, showMain, sideFrame, split, stageClient, unsplit} from '../../../stage/take.mjs';
 
 const must = (cond, what) => { if (!cond) throw new Error(`take: ${what}`); };
@@ -25,6 +26,8 @@ const NESTED = `{
     }
   }
 }`;
+// ms into the line at which each column of the queries page fills in.
+const QUERIES = {few: 1900, many: 6900};
 const NOTE = 'Happy birthday';
 const WRITE_NOTE = `mutation {
   orders(update: {
@@ -175,6 +178,7 @@ export default async function run(d) {
     `order 1 holds a trail tent and two headlamps (${JSON.stringify(first.order_items)})`);
   await d.hideCursor();
   await d.unfocus({ms: 900}); // the whole query beside its answer
+  const measuring = stage.act('measure'); // off camera; its page follows the SQL answer
   await n6;
 
   await cut(async () => {
@@ -203,14 +207,33 @@ export default async function run(d) {
   await d.hideCursor();
   await n7;
 
-  // --- 5. A new column ------------------------------------------------------------------------
+  // --- 5. Four tables, four queries -----------------------------------------------------------
+  // SQL Server's own statistics for the same request, on five orders and then five thousand.
+  const TABLES = ['customers', 'order_items', 'orders', 'products'];
+  const {measured} = await measuring;
+  for (const m of measured) {
+    must(m.batches === 1 && m.times.every((t) => t === 1), `${m.title}: one batch, run once (${JSON.stringify(m)})`);
+    must(JSON.stringify([...m.tables].sort()) === JSON.stringify(TABLES), `${m.title}: one query per table (${JSON.stringify(m.tables)})`);
+  }
+  must(measured[0].rows.orders === 5 && measured[1].rows.orders === 5000, `5 orders, then 5,000 (${JSON.stringify(measured)})`);
   await cut(async () => {
     await unsplit(d);
+    await showMain(d, at('/queries'), () => typeof window.runs === 'function', {cover: false});
+  });
+  const n8 = d.say('n8', {wait: false});
+  await d.sleep(QUERIES.few);
+  await cf().evaluate(() => window.runs(0));
+  await d.sleep(QUERIES.many - QUERIES.few);
+  await cf().evaluate(() => window.runs(1));
+  await n8;
+
+  // --- 6. A new column ------------------------------------------------------------------------
+  await cut(async () => {
     await showMain(d, at('/sql'), hasConsole, {cover: false});
     await cf().evaluate((c) => window.consoleSet(c), {title: 'SQL Server', endpoint: 'Shop · the columns of orders', action: 'sql-alter',
       request: 'ALTER TABLE orders ADD gift_note NVARCHAR(200) NULL'});
   });
-  const n8 = d.say('n8', {wait: false});
+  const n9 = d.say('n9', {wait: false});
   await d.sleep(1300);
   await d.click(cf().getByRole('button', {name: /^Run/}), {after: 100});
   await cf().waitForFunction(() => window.consoleRuns === 1);
@@ -218,10 +241,10 @@ export default async function run(d) {
   await lightCells(cf(), 'tr:last-child td'); // the new column is the last
   await d.hideCursor();
   await d.frame([onPage(d, {x: 0, y: 0, width: 800, height: 450})], {pad: 0, ms: 700});
-  await n8;
+  await n9;
 
   await cut(() => openGraphiql(true));
-  const n9 = d.say('n9', {wait: false});
+  const n10 = d.say('n10', {wait: false});
   await onQuery(500);
   await typeQuery(READ_NOTE, 900);
   await d.click(cf().locator('.graphiql-execute-button'), {after: 100});
@@ -242,21 +265,21 @@ export default async function run(d) {
   await term([...stopped, {t: 'cmd', s: 'dotnet run --urls http://127.0.0.1:5000'}]);
   const back = await restarted;
   await term([...stopped, {t: 'cmd', s: 'dotnet run --urls http://127.0.0.1:5000'}, {t: 'ok', s: back.listening}]);
-  await n9;
+  await n10;
   await d.sleep(300);
 
   await cut(() => openGraphiql(true));
-  const n10 = d.say('n10', {wait: false});
+  const n11 = d.say('n11', {wait: false});
   await onQuery(500);
   await typeQuery(READ_NOTE, 700);
   must((await execute('"gift_note"')).orders.data[0].gift_note === null, 'the new field answers, empty so far');
   await d.hideCursor();
   await light('"gift_note": null');
   await onAnswer(600);
-  await n10;
+  await n11;
   await d.sleep(300);
 
-  const n11 = d.say('n11', {wait: false});
+  const n12 = d.say('n12', {wait: false});
   await onQuery(500);
   await typeQuery(WRITE_NOTE, 1200);
   must((await execute('"orders": 1')).orders === 1, 'the note is written to order 1');
@@ -270,7 +293,7 @@ export default async function run(d) {
   await d.hideCursor();
   await light(`"gift_note": "${NOTE}"`);
   await onAnswer(600);
-  await n11;
+  await n12;
   await d.hold('payoff: the new column answers', 1200);
   d.mark('tagline');
 }

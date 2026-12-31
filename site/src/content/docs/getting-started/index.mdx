@@ -14,7 +14,7 @@ Here you build that API over SQL Server from an empty folder, run a nested query
 <DemoVideo
   scene="quickstart"
   title="From an empty folder to a nested GraphQL API"
-  description="Wiring up the shop database in SQL Server, querying nested orders in the browser, and adding a gift_note column."
+  description="Wiring up the shop database in SQL Server, querying four related tables in four SQL queries in the browser, and adding a gift_note column."
 />
 
 ## Install
@@ -165,6 +165,15 @@ The shop has three open orders, and `total` counts every match regardless of pag
 ```
 
 Many-to-one fields return a nested object and keep their table's name, so one customer is `customers { name }` and one product is `products { name price }`. One-to-many fields like `order_items` return a paged object with `data`. Decimals like `price` arrive as strings (`"249.00"`).
+
+### Four tables, four queries
+
+BifrostQL sends one SQL query per table in the request, all together in one round trip. That number depends on the tables, not the rows: connecting `orders`, `customers`, `order_items`, and `products` runs four queries whether you have 5 orders or 5,000. There is no query per order. Selecting `total` on `orders`, as the request above does, adds one count query; a nested `total` inside `order_items` adds none. See [How it avoids N+1](/BifrostQL/concepts/n-plus-one/).
+
+| Tables in the request | SQL queries (5 orders) | SQL queries (5,000 orders) |
+| --- | --- | --- |
+| `orders`, `customers`, `order_items`, `products` | 4 | 4 |
+| Same four tables plus root `total` | 5 | 5 |
 
 In `filter`, `_eq` is one of several operators (`_neq`, `_gt`, `_in`, `_contains`). Table fields return 100 rows by default with a default ceiling of 10,000 rows, which `max-query-rows` changes; see [Queries](/BifrostQL/guides/queries/).
 

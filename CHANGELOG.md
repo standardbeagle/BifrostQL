@@ -74,6 +74,12 @@ apply each breaking or behaviour-change step on the way.
 
 ### Changed
 
+- **gRPC server reflection and the data calls share one contract.** Reflection describes the methods and fields the
+  caller's own calls serve, from the same model, with the field numbers the server decodes, in write requests too.
+  Each reflection request is answered from the schema as loaded at that moment. A caller who may not see a table's
+  whole key is shown `List`, `Stream` and `Insert` for it, not the methods that address a row by key. Export the
+  descriptor set again for clients generated from one.
+
 - **A declarative MCP tool document that cannot work now stops the host at startup.** A document that loaded before
   may stop it. The message names the tool and the mistake. Refused: an include `detailGate` other than `"full"`
   (`"Full"` was ignored, so the gated rows were returned by default); a `root.byId` parameter whose type is not `id`;

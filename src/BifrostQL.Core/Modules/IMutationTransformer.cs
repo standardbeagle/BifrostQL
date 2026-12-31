@@ -653,7 +653,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         // A pointer the server made becomes its text here; one the caller sent is judged below.
         var callerPointers = Storage.FilePointerGuard.TakeCallerPointers(table, mutationType, currentData);
         // Binary columns arrive as base64 text (the form reads emit); bind their bytes.
-        BinaryInputDecoder.Decode(table, currentData);
+        BinaryInputDecoder.Decode(table, currentData, context.Model.TypeMapper);
         // A NaN or infinity arrives as the string every JSON door spells it with; bind the double.
         NonFiniteInputDecoder.Decode(table, currentData);
         var errors = Array.Empty<string>();

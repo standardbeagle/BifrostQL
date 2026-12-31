@@ -98,6 +98,7 @@ apply each breaking or behaviour-change step on the way.
 - **OData `$metadata` declares `Precision` and `Scale` on decimal properties.** With no `Scale`, CSDL reads
   `Edm.Decimal` as scale 0 although values carry decimals. The column's declared values are written, and
   `Scale="variable"` where the column declares none.
+- **OData `$metadata` declares `Precision="7"` on date-time properties.** CSDL reads a missing one as whole seconds.
 - **OData responses carry `OData-Version: 4.0`,** on every response, errors included, as OData 4.0 requires.
 - **Each table's feed has its own Atom `<id>` and `rel="self"`.** Every feed used the configured `Link` for both.
   `rel="self"` is now the feed's URL, built from `Link`'s scheme and host (never the request's `Host`), the
@@ -107,6 +108,7 @@ apply each breaking or behaviour-change step on the way.
   the old `ETag`, so a reader that revalidated got `304` and never saw the edit. The `ETag` is now computed from the
   feed document itself. Only `If-None-Match` answers `304`: `If-Modified-Since` alone gets the whole feed, because
   `Last-Modified` is the newest item timestamp, which an edit need not move. Readers refetch once after the upgrade.
+  Responses to a bearer token say `Cache-Control: private, no-cache`, so a cache asks again before it reuses one.
 - **A stdio MCP server ends when its client does.** When the client closed stdin, the process kept running. The host
   now stops, with exit code 0. If the session failed, the error is logged and the process ends with a non-zero exit
   code. A host that registers `BifrostMcpAdapter` and also serves HTTP stops too, so do not register it on a server

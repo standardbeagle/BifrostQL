@@ -96,7 +96,7 @@ namespace BifrostQL.Server.Feeds
             // request no-store so a shared cache never retains it, and set it up-front so it is present on
             // errors and 304s alike (slice-3 advisory). Bearer requests get a plain private marker.
             var carriesQueryToken = context.Request.Query.ContainsKey(TokenQueryKey);
-            context.Response.Headers.CacheControl = carriesQueryToken ? "private, no-store" : "private";
+            context.Response.Headers.CacheControl = carriesQueryToken ? "private, no-store" : "private, no-cache";
 
             try
             {

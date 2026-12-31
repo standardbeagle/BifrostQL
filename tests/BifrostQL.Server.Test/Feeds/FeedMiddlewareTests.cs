@@ -297,10 +297,10 @@ namespace BifrostQL.Server.Test.Feeds
         }
 
         [Fact]
-        public async Task A_bearer_response_is_marked_private()
+        public async Task A_bearer_response_is_private_and_revalidated_before_reuse()
         {
             var ctx = await Run(Path: "/posts.rss", bearer: Principal());
-            ctx.Response.Headers.CacheControl.ToString().Should().Be("private");
+            ctx.Response.Headers.CacheControl.ToString().Should().Be("private, no-cache");
         }
 
         // ================= validator: token-free, principal-partitioned =================

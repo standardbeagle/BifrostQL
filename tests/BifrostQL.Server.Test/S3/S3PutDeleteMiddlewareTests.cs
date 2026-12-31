@@ -65,6 +65,7 @@ namespace BifrostQL.Server.Test.S3
             "main.assets.data { file: json }",
             "main.parts.image { file: json }",
             "main.parts.photo { file: `type:image;maxSize:8;accept:image/png` }",
+            "main.parts.contract { file: `type:document;upload:hosted` }",
         };
 
         private string[] SeedSql() => new[]
@@ -79,7 +80,7 @@ namespace BifrostQL.Server.Test.S3
                 $"(5, 'tenant-a', NULL)",  // fresh single-PK target, no object
                 $"(7, 'tenant-b', NULL)",  // cross-tenant destination: owned by tenant-b
             }),
-            "CREATE TABLE parts (region TEXT, sku TEXT, image TEXT, photo TEXT, PRIMARY KEY(region, sku))",
+            "CREATE TABLE parts (region TEXT, sku TEXT, image TEXT, photo TEXT, contract TEXT, PRIMARY KEY(region, sku))",
             "INSERT INTO parts(region, sku, image) VALUES ('us', 'widget', NULL)", // composite-PK target
         };
 
@@ -342,6 +343,28 @@ namespace BifrostQL.Server.Test.S3
             XElement.Load(ctx.Response.Body).Element("Code")!.Value.Should().Be(code);
             log.Collector.GetSnapshot().Should().NotContain(e => e.Level >= LogLevel.Warning);
             (await RunGet(GetA("/parts/photo/us/widget"))).Status.Should().Be(404);
+        }
+
+        [Fact]
+        public async Task A_column_that_takes_upload_addresses_refuses_an_s3_write()
+        {
+            var (status, xml) = await RunError(PutA("/parts/contract/us/widget", new byte[4], "application/pdf"));
+
+            status.Should().Be(400);
+            xml.Element("Code")!.Value.Should().Be("InvalidRequest");
+        }
+
+        [Fact]
+        public async Task The_log_of_a_refused_file_holds_no_control_character_of_the_caller()
+        {
+            var log = new FakeLogger<S3Middleware>();
+            var ctx = PutA("/parts/photo/us/widget", new byte[4], "image/x\u001b[2J");
+            ctx.Response.Body = new MemoryStream();
+            await Build(logger: log).InvokeAsync(ctx);
+
+            var refused = log.Collector.GetSnapshot().Should().ContainSingle(e => e.Message.Contains("refused the file")).Subject;
+            refused.Message.Should().NotContain("\u001b");
+            refused.Exception.Should().BeNull();
         }
 
         [Fact]

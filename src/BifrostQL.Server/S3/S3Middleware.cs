@@ -4,9 +4,11 @@ using System.Security.Cryptography;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Storage;
 using BifrostQL.Core.Storage.Transfers;
+using BifrostQL.Server.Logging;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging;
+using Microsoft.Net.Http.Headers;
 
 namespace BifrostQL.Server.S3
 {
@@ -149,10 +151,11 @@ namespace BifrostQL.Server.S3
             catch (BifrostExecutionError ex) when (RefusedFile(ex) is not null)
             {
                 // The column does not take this file. The caller can act on it, so it is a 400 and
-                // not a fault an SDK retries. The wire carries fixed text; the column's rule stays in the log.
+                // not a fault an SDK retries. The wire carries fixed text; the column's rule stays in the
+                // log, escaped because its message quotes the caller's Content-Type.
                 _logger.LogInformation(
-                    ex, "S3 {Method} {Path} refused the file (request {RequestId}).",
-                    context.Request.Method, LoggedPath(context.Request), requestId);
+                    "S3 {Method} {Path} refused the file (request {RequestId}): {Reason}",
+                    context.Request.Method, LoggedPath(context.Request), requestId, LogText.Escape(ex.Message));
                 var refused = RefusedFile(ex)!;
                 await WriteErrorAsync(context, refused.HttpStatus, refused.Code, refused.Message, requestId);
             }
@@ -199,12 +202,14 @@ namespace BifrostQL.Server.S3
         private static bool IsConflictCondition(BifrostExecutionError ex)
             => ex.ErrorCode is BifrostExecutionError.ConflictCode or BifrostExecutionError.ExclusionViolationCode;
 
-        /// <summary>The answer for a file outside the column's <c>accept</c> or <c>maxSize</c>, or null for any other error.</summary>
+        /// <summary>The answer for a file the column or its bucket does not take, or null for any other error.</summary>
         private static S3ProtocolException? RefusedFile(BifrostExecutionError ex) => ex.ErrorCode switch
         {
             FileStorageErrors.FileTooLargeCode => S3ProtocolException.EntityTooLarge(),
             FileStorageErrors.ContentTypeRequiredCode or FileStorageErrors.ContentTypeNotAllowedCode
                 => S3ProtocolException.InvalidArgument("The object's content type is not accepted here."),
+            FileStorageErrors.UploadTokenRequiredCode
+                => S3ProtocolException.InvalidRequest("Objects under this prefix cannot be written over S3."),
             _ => null,
         };
 
@@ -301,7 +306,7 @@ namespace BifrostQL.Server.S3
                 var leavesOperationAlone =
                     name.Equals("x-id", StringComparison.OrdinalIgnoreCase)                   // the operation name an SDK adds
                     || name.StartsWith("x-amz-", StringComparison.OrdinalIgnoreCase)          // presigning
-                    || name.StartsWith("response-", StringComparison.OrdinalIgnoreCase)       // response header overrides
+                    || name.StartsWith("response-", StringComparison.OrdinalIgnoreCase)       // response header overrides: Disposition honours one
                     || AsksForTheOnlyPart(request, name);
                 if (!leavesOperationAlone)
                     throw S3ProtocolException.NotImplemented();
@@ -712,6 +717,19 @@ namespace BifrostQL.Server.S3
         }
 
         /// <summary>
+        /// The object's <c>Content-Disposition</c>. A <c>response-content-disposition</c> in the query
+        /// may name the file or ask for a download; it cannot make a type show in place that
+        /// <see cref="FilePresentation"/> does not allow.
+        /// </summary>
+        private static string Disposition(HttpRequest request, string? contentType)
+        {
+            var asked = ContentDispositionHeaderValue.TryParse(request.Query["response-content-disposition"], out var value) ? value : null;
+            var name = asked is null ? null : HeaderUtilities.RemoveQuotes(asked.FileNameStar.HasValue ? asked.FileNameStar : asked.FileName).Value;
+            var inline = asked is null || asked.DispositionType.Equals("inline", StringComparison.OrdinalIgnoreCase);
+            return FilePresentation.For(contentType, name, inline).Disposition;
+        }
+
+        /// <summary>
         /// Writes the common object headers for a 200/206 (and the HEAD equivalents):
         /// content type, the served byte count, ETag, last-modified, Accept-Ranges,
         /// persisted user metadata, and — for a partial response — Content-Range.
@@ -722,10 +740,10 @@ namespace BifrostQL.Server.S3
         {
             var response = context.Response;
             // The type is the uploader's word and S3 clients read it back, so it is served as stored.
-            // What a browser may show in place is the rule every file download follows.
+            // What a browser may show in place is FilePresentation's rule, whatever the request asks.
             response.ContentType = string.IsNullOrEmpty(obj.ContentType) ? "application/octet-stream" : obj.ContentType;
             response.Headers.XContentTypeOptions = "nosniff";
-            response.Headers.ContentDisposition = FilePresentation.For(obj.ContentType, name: null, inline: true).Disposition;
+            response.Headers.ContentDisposition = Disposition(context.Request, obj.ContentType);
             response.ContentLength = count;
             response.Headers.AcceptRanges = "bytes";
             response.Headers["x-amz-request-id"] = requestId;

@@ -95,10 +95,12 @@ apply each breaking or behaviour-change step on the way.
   S3 endpoint does not have are refused for every method, and the object stays as it is. Reading `?partNumber=1` still
   returns the object, which has one part.
 - **An S3 download tells a browser how to show it.** Every object carries `X-Content-Type-Options: nosniff` and a
-  `Content-Disposition`: PNG, JPEG, GIF, WebP and PDF are `inline`, every other type is an `attachment`. The stored
+  `Content-Disposition`: PNG, JPEG, GIF, WebP and PDF are `inline`, every other type is an `attachment`. A
+  `response-content-disposition` in the request can name the file and ask for an `attachment`. The stored
   `Content-Type` is unchanged.
-- **An S3 upload the column refuses answers `400`,** `InvalidArgument` for a content type outside `accept` and
-  `EntityTooLarge` for a file above `maxSize`, so an SDK no longer retries it as a server fault.
+- **An S3 upload the column or its bucket refuses answers `400`,** so an SDK no longer retries it as a server fault:
+  `InvalidArgument` for a missing or unaccepted content type, `EntityTooLarge` for a file above the size limit, and
+  `InvalidRequest` for a column that takes its files through upload addresses (`upload`).
 - **The document is checked against what the MCP front door serves.** Declarative tools now work on a host with
   several GraphQL endpoints (the host failed to start), the pinned `McpAuthOptions.Profile`'s model is checked too,
   and a schema reload of an endpoint the tools are not served from is not refused because of them.

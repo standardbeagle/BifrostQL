@@ -184,6 +184,24 @@ namespace BifrostQL.Server.Test.S3
             ctx.Response.ContentLength.Should().Be(Full.Length);
         }
 
+        [Theory]
+        [InlineData(23, "attachment; filename=\"invoice.pdf\"", "attachment; filename*=UTF-8''invoice.pdf")]
+        [InlineData(23, "attachment; filename*=UTF-8''caf%C3%A9.pdf", "attachment; filename*=UTF-8''caf%C3%A9.pdf")]
+        [InlineData(23, "attachment", "attachment")]
+        [InlineData(23, "inline; filename=\"a.pdf\"", "inline; filename*=UTF-8''a.pdf")]
+        [InlineData(20, "inline; filename=\"page.html\"", "attachment; filename*=UTF-8''page.html")]
+        [InlineData(23, "attachment; filename=\"../../etc/x.pdf\"", "attachment; filename*=UTF-8''x.pdf")]
+        [InlineData(20, "x\r\nSet-Cookie: a=b", "attachment")]
+        public async Task A_request_can_name_the_download_but_not_show_an_unsafe_type_in_place(int id, string asked, string disposition)
+        {
+            var (status, _, ctx) = await Run(S3TestSigner.BuildHeaderSigned(
+                method: "GET", path: $"/assets/data/{id}", query: "?response-content-disposition=" + Uri.EscapeDataString(asked),
+                signTime: SignTime, secret: SecretA, accessKeyId: KeyA));
+
+            status.Should().Be(200);
+            ctx.Response.Headers.ContentDisposition.ToString().Should().Be(disposition);
+        }
+
         [Fact]
         public async Task Get_zero_byte_object_returns_empty_200()
         {

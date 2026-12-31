@@ -1,6 +1,7 @@
 using System.Data.Common;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules.Deferred;
+using BifrostQL.Core.Resolvers;
 
 namespace BifrostQL.Tool.Commands;
 
@@ -41,9 +42,9 @@ public sealed class UndoScrubCommand : ICommand
                 output.WriteSuccess($"Cleared {cleared} stored change(s) of erased rows.");
             return 0;
         }
-        catch (DbException ex)
+        catch (Exception ex) when (ex is DbException or BifrostExecutionError)
         {
-            return Fail(output, ex.Message);
+            return Fail(output, $"{ex.Message} What was cleared stays cleared; {Name} can be run again.");
         }
     }
 

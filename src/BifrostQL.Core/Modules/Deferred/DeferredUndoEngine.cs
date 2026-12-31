@@ -253,12 +253,19 @@ public sealed class DeferredUndoEngine
     /// </summary>
     private static (MutationType, Dictionary<string, object?>) ErasedInput(IDbTable table, Delta delta)
     {
+        var token = table.GetMetadataValue(MetadataKeys.Concurrency.Token);
         if (delta.Op == "insert")
-            return (MutationType.Delete, DeserializeObject(delta.Pk, "primary key"));
+        {
+            var key = new Dictionary<string, object?>(DeserializeObject(delta.Pk, "primary key"), StringComparer.OrdinalIgnoreCase);
+            if (!string.IsNullOrWhiteSpace(token))
+                key[token] = null;
+            return (MutationType.Delete, key);
+        }
         var isUpdate = delta.Op == "update";
         var writable = PolicyConfigCollector.FromTable(table).WritableValues;
         var data = table.Columns
-            .Where(column => !column.IsComputed && !(isUpdate && (column.IsIdentity || table.KeyColumns.Contains(column))))
+            .Where(column => (!column.IsComputed || (isUpdate && string.Equals(column.ColumnName, token, StringComparison.OrdinalIgnoreCase)))
+                && !(isUpdate && (column.IsIdentity || table.KeyColumns.Contains(column))))
             .ToDictionary(
                 column => column.ColumnName,
                 column => (object?)(writable.TryGetValue(column.DbName, out var values) ? values.FirstOrDefault() : null),

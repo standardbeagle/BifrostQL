@@ -422,9 +422,9 @@ bifrost undo-scrub --config bifrostql.json
 ```
 
 The config file must hold the server's metadata rules, because they name the history tables.
-After an upgrade, run it once every server is on the new version. You can run it again at any time. A key
-that was used again after the erasure keeps the deltas of its new row. From .NET, call
-`DeferredErasedRows.ClearRecordedErasuresAsync`.
+After an upgrade, run it once every server is on the new version. You can run it again at
+any time, for example on a schedule. A key that was used again after the erasure keeps the
+deltas of its new row. From .NET, call `DeferredErasedRows.ClearRecordedErasuresAsync`.
 
 It does not find a row whose erasure left no `erase` entry, which happens with a custom
 history writer that records none. It also does not remove a row that an undo already put

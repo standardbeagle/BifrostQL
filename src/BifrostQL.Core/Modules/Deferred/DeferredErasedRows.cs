@@ -275,20 +275,23 @@ public static class DeferredErasedRows
         DbConnection connection, DbTransaction? transaction, ISqlDialect dialect, IDbTable deltaTable, IReadOnlyList<long> ids,
         CancellationToken cancellationToken)
     {
+        // The hint keeps an erasure's scan off other transactions' rows, which it must not wait for while it holds
+        // its own. On its own connection the update holds nothing yet, and waits.
+        var hint = transaction is null ? "" : dialect.SkipLockedTableHint;
         foreach (var chunk in ids.Chunk(IdsPerUpdate))
         {
             await using var command = connection.CreateCommand();
             command.Transaction = transaction;
             command.CommandText =
-                $"UPDATE {dialect.TableReference(deltaTable.TableSchema, deltaTable.DbName)}{dialect.SkipLockedTableHint} SET " +
+                $"UPDATE {dialect.TableReference(deltaTable.TableSchema, deltaTable.DbName)}{hint} SET " +
                 $"{dialect.EscapeIdentifier(ChangeSetDelta.Column.InverseOp)}=@erased, " +
                 $"{dialect.EscapeIdentifier(ChangeSetDelta.Column.BeforeImage)}=NULL, {dialect.EscapeIdentifier(ChangeSetDelta.Column.AfterImage)}=NULL " +
                 $"WHERE {dialect.EscapeIdentifier(ChangeSetDelta.Column.Id)} IN ({string.Join(",", chunk.Select((_, i) => $"@id{i}"))})";
             Add(command, "@erased", Erased);
             for (var i = 0; i < chunk.Length; i++)
                 Add(command, $"@id{i}", chunk[i]);
-            // The hint keeps a scan off other transactions' rows; none of these may be passed over.
-            if (await command.ExecuteNonQueryAsync(cancellationToken) != chunk.Length)
+            // None of these may be passed over.
+            if (await command.ExecuteCountedWriteAsync(dialect, cancellationToken) != chunk.Length)
                 throw new BifrostExecutionError("The undo store changed while an erased row was cleared from it.")
                 {
                     ErrorCode = BifrostExecutionError.ConflictCode,

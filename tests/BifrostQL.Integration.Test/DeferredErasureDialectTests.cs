@@ -392,18 +392,18 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
     /// <summary>MySQL reads a backslash in a string as an escape.</summary>
     protected virtual string Literal(string text) => text;
 
-    private Task InsertMemberAsync(string code, string email)
+    protected Task InsertMemberAsync(string code, string email)
         => WriteAsync(MutationIntentAction.Insert, "members", new() { ["code"] = code, ["email"] = email });
 
     private Task InsertExpiredAsync(string table, int id)
         => WriteAsync(MutationIntentAction.Insert, table, new() { ["id"] = id, ["email"] = "guest@example.com", ["expires_at"] = LongAgo });
 
-    private async Task WriteAsync(
+    protected async Task WriteAsync(
         MutationIntentAction action, string table, Dictionary<string, object?> data, Dictionary<string, object?>? caller = null)
         => (await _mutations.ExecuteAsync(new MutationIntent { Table = table, Action = action, Data = data, UserContext = caller ?? Nobody }))
             .AffectedRows.Should().Be(1);
 
-    private async Task PurgeAsync(int rows)
+    protected async Task PurgeAsync(int rows)
     {
         var reader = new QueryIntentExecutor(_endpoints, new QueryTransformerService(new FilterTransformersWrap
         {
@@ -418,10 +418,10 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
 
     private async Task<long> LatestAsync() => Convert.ToInt64(await ScalarAsync("SELECT MAX(id) FROM change_sets"));
 
-    private async Task<long> CountAsync(string table, string where)
+    protected async Task<long> CountAsync(string table, string where)
         => Convert.ToInt64(await ScalarAsync($"SELECT COUNT(*) FROM {table} WHERE {where}"));
 
-    private async Task ExecAsync(string sql) => await ScalarAsync(sql);
+    protected async Task ExecAsync(string sql) => await ScalarAsync(sql);
 
     private async Task<object?> ScalarAsync(string sql)
     {
@@ -525,6 +525,24 @@ public sealed class SqlServerDeferredErasureDialectTests : DeferredErasureDialec
     protected override string Time => "DATETIME2";
     protected override string Identity => "INT IDENTITY(1,1) PRIMARY KEY";
     protected override string Flag => "BIT";
+
+    [Theory]
+    [InlineData("OFF")]
+    [InlineData("ON")]
+    public async Task APurge_ClearsTheDeltas_WhateverTheDriverCounts(string rowVersioning)
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await ExecAsync($"ALTER DATABASE CURRENT SET READ_COMMITTED_SNAPSHOT {rowVersioning} WITH ROLLBACK IMMEDIATE");
+        await ExecAsync("CREATE TABLE audit (id INT IDENTITY PRIMARY KEY, delta_id BIGINT NOT NULL)");
+        await ExecAsync("CREATE TRIGGER audited ON change_set_deltas AFTER UPDATE AS INSERT INTO audit (delta_id) SELECT id FROM inserted");
+        await InsertMemberAsync("M1", "ann@example.com");
+        await WriteAsync(MutationIntentAction.Delete, "members", new() { ["code"] = "M1" });
+
+        await PurgeAsync(1);
+
+        (await CountAsync("change_set_deltas", "before_image IS NOT NULL OR after_image IS NOT NULL")).Should().Be(0);
+        (await CountAsync("audit", "1=1")).Should().Be(2, "control: the trigger wrote rows of its own");
+    }
 
     protected override async Task<IDbConnFactory> CreateDatabaseAsync()
     {

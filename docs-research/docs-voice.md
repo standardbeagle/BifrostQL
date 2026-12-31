@@ -41,7 +41,7 @@ Write like you're talking to a developer at the next desk, using whole sentences
 
 **`site/videos/demos/front-doors/demo.json`**
 - Before (first script, `n7`): "keeps every login to its own region. Yes, that's the whole rule."
-- After (as filmed, `n8`): "Here's why two orders were missing. <#0.2#> One rule on the orders table in appsettings.json sets tenant-filter to region, keeping each login to its own region's orders."
+- After (as filmed, `n7`): "Here's why two orders were missing. <#0.2#> One rule on orders in appsettings.json sets tenant-filter to region. Each login carries its own region, so it only sees matching orders."
 - The rewrite scopes the rule to `orders`, drops the overclaiming aside, and puts a pause mark before the reveal.
 
 ## Shared example

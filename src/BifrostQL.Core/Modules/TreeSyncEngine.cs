@@ -585,7 +585,7 @@ public sealed class TreeSyncEngine
 
     // (child column, parent column) for each column of the link. A link whose column lists
     // disagree in length falls back to its first columns (a polymorphic link has one each).
-    private static IEnumerable<(string Child, string Parent)> LinkColumnPairs(TableLinkDto link)
+    internal static IEnumerable<(string Child, string Parent)> LinkColumnPairs(TableLinkDto link)
     {
         var childIds = link.ChildIds;
         var parentIds = link.ParentIds;

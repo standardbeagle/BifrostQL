@@ -104,6 +104,9 @@ apply each breaking or behaviour-change step on the way.
   answered `DATABASE_ERROR`, or, on an engine that lets a client choose the id, added a row under that id. A key the
   database does not generate still inserts.
 
+- **`sync` finds rows linked by another unique column than the parent's key.** It looked them up by the key, so it
+  missed the parent's own rows, and could take another parent's for orphans and delete them.
+
 - **`undo` and `rejectDeferredChangeSet` restore a row with columns the database fills itself.** Undoing a delete on
   a table keyed by a SQL Server `IDENTITY` or a PostgreSQL `GENERATED ALWAYS AS IDENTITY` column answered
   `DATABASE_ERROR`, and the change set stayed `undoing`, so every retry failed the same way. Computed columns, a SQL

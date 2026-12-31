@@ -524,6 +524,47 @@ public sealed class WorkflowExecutorTransactionTests : IAsyncLifetime
         (await AuditRowsAsync()).Should().Be(succeeds ? 1 : 0);
     }
 
+    /// <summary>
+    /// The branches of a <c>parallel</c> step share the run's transaction, so once one fails the others are
+    /// turned away. The trace tells the one that failed from the ones that never ran.
+    /// </summary>
+    [Fact]
+    public async Task AWorkflowRun_WhoseParallelBranchFails_TracesWhichBranchItWas()
+    {
+        var (executor, user, provider) = BuildExecutor("member", 1);
+        await using var _ = provider;
+        var workflow = new WorkflowDefinition
+        {
+            Name = "charge",
+            Trigger = new WorkflowTrigger { Type = "manual" },
+            Steps = new[]
+            {
+                new WorkflowStep
+                {
+                    Name = "charge",
+                    Type = "parallel",
+                    Payload = Json("""
+                        { "steps": [
+                          { "name": "fee", "type": "mutation", "payload": { "table": "payments", "action": "insert", "values": { "tenant_id": 1, "membership_id": 1, "amount": 99 } } },
+                          { "name": "audit", "type": "mutation", "payload": { "table": "audit_log", "action": "insert", "values": { "tenant_id": 1, "action": "refused", "entity_type": "payments", "entity_id": "1" } } },
+                          { "name": "tax", "type": "mutation", "payload": { "table": "payments", "action": "insert", "values": { "tenant_id": 1, "membership_id": 1, "amount": 9 } } }
+                        ] }
+                        """),
+                },
+            },
+        };
+
+        var result = await new WorkflowRunner(new Dictionary<string, WorkflowDefinition>(), executor)
+            .RunAsync(workflow, new Dictionary<string, object?>(), user);
+
+        result.Trace.Select(t => (t.StepName, t.Error)).Should().Equal(
+            ("fee", null),
+            ("audit", "Workflow step failed."),
+            ("tax", "Workflow step did not run, because another step failed."),
+            ("charge", "Workflow step failed."));
+        (await PaymentsAsync()).Should().Be(0);
+    }
+
     [Fact]
     public async Task AWorkflowRun_WhoseTransactionCannotOpen_Fails_AndACancelledOneThrows()
     {

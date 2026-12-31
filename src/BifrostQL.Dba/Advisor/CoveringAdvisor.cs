@@ -115,8 +115,9 @@ public static class CoveringAdvisor
         {
             // No seek. A covering index that hands back the order skips the sort: an ordered scan
             // of the (narrower) index instead of a scan and a sort of the table.
-            if (covering && p.Order.Count > 0 && keys.Count > 0 && keys[0].Column == p.Order[0].Column && !wholeRow)
-                return rows * width / 8192d;
+            // The table's own b-tree in that order does the same at the price of a plain scan.
+            if (covering && p.Order.Count > 0 && keys.Count > 0 && keys[0].Column == p.Order[0].Column)
+                return wholeRow ? t.Pages : rows * width / 8192d;
             return double.PositiveInfinity;
         }
         var matched = Math.Max(1, rows * sel);

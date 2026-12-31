@@ -72,6 +72,15 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+### Fixed
+
+- **The desktop app's index advisor reads only your database's statements.** The server's statement statistics hold
+  every database's queries, so a staging copy with the same table names could add indexes to the list. The advisor now
+  skips those statements and says how many.
+
+- **The index advisor no longer suggests an index in the order a table is already kept in.** It counted a read ordered
+  by the clustered key as a sort, and offered a copy of that key to avoid it.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

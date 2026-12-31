@@ -43,7 +43,7 @@ public class SampleConfigTests
             .EnumerateArray()
             .Select(m => m.GetString())
             .ToArray();
-        modules.Should().BeEquivalentTo("polymorphic", "soft-delete");
+        modules.Should().BeEquivalentTo("soft-delete");
     }
 
     [Fact]

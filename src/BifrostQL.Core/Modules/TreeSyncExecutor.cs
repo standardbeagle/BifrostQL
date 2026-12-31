@@ -396,6 +396,8 @@ public sealed class TreeSyncExecutor
                 foreach (var op in level)
                 {
                     var node = await PrepareNodeAsync(op);
+                    if (node is null)
+                        continue;
                     if (node.DivertMessage is not null)
                         pendingApproval = node.DivertMessage;
                     else
@@ -408,6 +410,8 @@ public sealed class TreeSyncExecutor
                 foreach (var op in level)
                 {
                     var node = await PrepareNodeAsync(op);
+                    if (node is null)
+                        continue;
                     if (node.DivertMessage is not null)
                     {
                         pendingApproval = node.DivertMessage;
@@ -442,8 +446,8 @@ public sealed class TreeSyncExecutor
         return new TreeRun(rootId, pendingApproval, rootWrite, transitions);
 
         // Links the node to its parents, runs its transformer chain and its before-commit hooks,
-        // and reports an approval divert; writes nothing.
-        async Task<PreparedNode> PrepareNodeAsync(TreeSyncOperation op)
+        // and reports an approval divert; writes nothing. Null for a node with nothing to write.
+        async Task<PreparedNode?> PrepareNodeAsync(TreeSyncOperation op)
         {
             cancellationToken.ThrowIfCancellationRequested();
             // Resolve FK links BEFORE transforming so audit / policy see the
@@ -493,6 +497,9 @@ public sealed class TreeSyncExecutor
                     ctx = ctx.With(currentRow: await MutationCommandExecutor.LoadCurrentStateMachineRow(
                         conn, transaction, _dialect, op.Table, key, transformers, ctx, cancellationToken));
                 var result = await transformers.TransformAsync(op.Table, mutationType, data, ctx);
+                // A node that names nothing but server-set columns has no write of its own.
+                if (result.ErrorCode == MutationArgumentBinder.NoUpdateColumnsCode)
+                    return null;
                 result.ThrowIfDenied();
                 transformResult = result;
 

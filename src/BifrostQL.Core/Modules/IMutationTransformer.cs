@@ -84,6 +84,14 @@ public sealed class MutationTransformResult
     internal SelfDenyRule? SelfDeny { get; init; }
 
     /// <summary>
+    /// Set by <see cref="AuditMutationTransformer"/> on an update left with nothing to set once the
+    /// server's own columns are dropped. The wrap turns it into the
+    /// <see cref="Resolvers.MutationArgumentBinder.NoUpdateColumnsCode"/> refusal after every other
+    /// check, so that code always means the caller was allowed the write. Only the engine sets it.
+    /// </summary>
+    internal bool NothingToSet { get; init; }
+
+    /// <summary>
     /// Every single-row insert path calls this right after its INSERT and before the
     /// in-transaction hooks: a row outside the caller's write scope throws <c>ACCESS_DENIED</c>,
     /// rolling the write back. No-op when the table has no write scope for this caller.
@@ -669,6 +677,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         var conflictOnNoRows = false;
         WriteScopeGuard.InsertedRowCheck? insertedRowCheck = null;
         SelfDenyRule? selfDeny = null;
+        var nothingToSet = false;
 
         // A link object (link-read) is closed to a write its own policy lines do not open, whatever
         // chain the host composed: the read twin is decided in LinkRead.TryScope at the read funnel.
@@ -719,6 +728,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
             stateTransition ??= result.StateTransition;
             conflictOnNoRows |= result.ConflictOnNoRows;
             selfDeny ??= result.SelfDeny;
+            nothingToSet |= result.NothingToSet;
         }
 
         // A workflow transition's write lands only while the row still holds the state the step
@@ -808,6 +818,14 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         {
             errors = new[] { refusal.Message };
             errorCode = refusal.Code;
+        }
+
+        // Last of all: an upsert or a tree node answers this one as a no-op, so it may not stand
+        // in front of a refusal.
+        if (errors.Length == 0 && nothingToSet)
+        {
+            errors = new[] { Resolvers.MutationArgumentBinder.NoUpdateColumnsMessage };
+            errorCode = Resolvers.MutationArgumentBinder.NoUpdateColumnsCode;
         }
 
         return new MutationTransformResult

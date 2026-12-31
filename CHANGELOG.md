@@ -74,6 +74,11 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **The server sets the columns that say who deleted a row and when.** The columns `soft-delete` and `soft-delete-by`
+  name, and those marked `populate: deleted-on` or `deleted-by`, are written by a delete or a restore only. An
+  insert or update may still carry them, so a whole row can be sent back: the values are ignored, as for `created-by`. An update that carries nothing else answers `NO_UPDATE_COLUMNS`; an upsert of an
+  existing row or a `save`/`sync` node like that writes nothing.
+
 - **MCP's `bifrost_search` finds rows in a table that has a hidden, masked or encrypted text column.** It used to
   compare every text column, the server refused that read, and the whole table dropped out of the results without a
   word. It now searches the columns the caller may filter by. When two schemas have a table of the same name, each hit

@@ -108,6 +108,7 @@ namespace BifrostQL.Server
             Inputs sharedExtensions;
             try
             {
+                Core.Workflows.WorkflowDefinitionsCheck.ThrowIfInvalid(services);
                 sharedExtensions = await loadEndpoint();
             }
             catch (UnknownBifrostEndpointException ex)
@@ -120,12 +121,12 @@ namespace BifrostQL.Server
             catch (Exception ex) when (FindConfigurationFault(ex) is { } configurationFault)
             {
                 // The model's metadata failed validation (a key on the wrong engine, a rule naming
-                // a missing column). Every request is refused until an operator fixes the
+                // a missing column), or the host's workflow definitions did. Every request is refused until an operator fixes the
                 // configuration, so it is a server fault, logged at Error with the validator's
                 // text; the wire says what kind of fault it is, without that text.
                 BifrostErrorSink.Attach(services.GetService<ILoggerFactory>()?.CreateLogger(nameof(BifrostErrorSink)));
                 var refusal = BifrostErrorSink.ServerFault(ConfigurationInvalidMessage,
-                    $"The endpoint's model failed metadata validation: {configurationFault.Message}", Site, ex);
+                    $"The endpoint's configuration failed validation: {configurationFault.Message}", Site, ex);
                 return (null, refusal.Message);
             }
             catch (Exception ex)

@@ -46,9 +46,7 @@ namespace BifrostQL.Server
             services.AddSingleton<IReadOnlyDictionary<string, WorkflowDefinition>>(
                 new Dictionary<string, WorkflowDefinition>(StringComparer.OrdinalIgnoreCase));
             services.AddSingleton<IWorkflowDataExecutor>(sp => sp.GetRequiredService<IBifrostWorkflowExecutor>());
-            services.AddSingleton<IWorkflowRunner>(sp => new WorkflowRunner(
-                sp.GetRequiredService<IReadOnlyDictionary<string, WorkflowDefinition>>(),
-                sp.GetRequiredService<IWorkflowDataExecutor>()));
+            services.AddSingleton<IWorkflowRunner>(sp => new ConfiguredWorkflowRunner(sp));
             services.AddSingleton<WorkflowTriggerHost>();
             services.AddSingleton<WorkflowScheduler>();
             services.AddSingleton<MutationObservers>(sp =>

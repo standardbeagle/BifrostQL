@@ -90,6 +90,13 @@ apply each breaking or behaviour-change step on the way.
 - **A system-versioned SQL Server table takes inserts.** Its period columns were required in the insert input, though
   the database lets nobody write them. They are now read-only.
 
+- **Workflow definitions that cannot be loaded refuse every request before it writes.** With two workflows of one
+  name the host answered reads, and every write answered `INVALID_OPERATION` although its row was stored. Reads and
+  writes now answer `The server's BifrostQL configuration is invalid; an operator must correct it. The server log
+  names the problem.`, and the log names the workflow. `IWorkflowRunner.RunAsync` returns a failed run with that
+  message and the code `invalid_configuration`. An observer of a committed write that cannot be built is logged and no
+  longer turns the write's answer into an error.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

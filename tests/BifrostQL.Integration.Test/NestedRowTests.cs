@@ -189,6 +189,45 @@ public abstract class NestedRowTests : IAsyncLifetime
         (await Host.StoredAsync()).Should().Be(before);
     }
 
+    // ---- sync ----
+
+    [Theory]
+    [InlineData("another order's line", """orders(sync: { id: 1, status: "paid", order_items: [{ id: 1, quantity: 40 }, { id: 2, quantity: 2 }, { id: 3, product_id: 12, quantity: 42 }] })""")]
+    [InlineData("no such line", """orders(sync: { id: 1, status: "paid", order_items: [{ id: 1, quantity: 40 }, { id: 2, quantity: 2 }, { id: 999, product_id: 12, quantity: 42 }] })""")]
+    [InlineData("the line with key 0", """orders(sync: { id: 1, status: "paid", order_items: [{ id: 0, product_id: 14, quantity: 42 }, { id: 2, quantity: 2 }] })""")]
+    [InlineData("another line's note", """orders(sync: { id: 1, status: "paid", order_items: [{ id: 2, quantity: 40, item_notes: [{ id: 1, body: "x" }, { id: 4, body: "y" }] }] })""")]
+    [InlineData("no such note", """orders(sync: { id: 1, status: "paid", order_items: [{ id: 2, quantity: 40, item_notes: [{ id: 999, body: "x" }, { id: 4, body: "y" }] }] })""")]
+    [InlineData("under a new order", """orders(sync: { customer_id: 5, region: "east", status: "open", code: "N", order_items: [{ product_id: 1, quantity: 1 }, { id: 3, product_id: 12, quantity: 42 }] })""")]
+    public Task Sync_ARowNotUnderThisRoot_IsRefusedAsInASave(string which, string mutation) => IsRefusedAsync(which, mutation);
+
+    [Fact]
+    public async Task Sync_TheRefusalDoesNotSayWhyARowIsOutOfReach()
+    {
+        SkipWithoutServer();
+        var before = await Host.StoredAsync();
+
+        var answers = new Dictionary<int, string>();
+        foreach (var id in OutOfReach)
+            answers[id] = await Host.AnswerAsync(
+                $$"""orders(sync: { id: 1, status: "paid", guarded_lines: [{ id: 1, quantity: 40, version: 1 }, { id: {{id}}, tenant_id: "a", owner_id: "ann", status: "open", quantity: 42, version: 1 }] })""");
+
+        Error(answers[999]).Should().Be(("NOT_FOUND", Refusal));
+        answers.Values.Distinct().Should().ContainSingle("byte for byte, one answer");
+        (await Host.StoredAsync()).Should().Be(before);
+    }
+
+    [Fact]
+    public async Task Sync_RowsUnderTheirOwnParent_AreWritten()
+    {
+        SkipWithoutServer();
+
+        await SucceedsAsync("""orders(sync: { id: 1, status: "paid", order_items: [{ id: 1, quantity: 41 }, { product_id: 15, quantity: 43 }] })""");
+        await SucceedsAsync("""orders(sync: { id: 0, status: "paid", order_items: [{ id: 0, quantity: 50 }] })""");
+
+        (await Host.RowsAsync("SELECT order_id, product_id, quantity FROM order_items ORDER BY 1, 2"))
+            .Should().Equal("0,14,50", "1,10,41", "1,15,43", "2,12,3", "2,13,4");
+    }
+
     // ---- helpers ----
 
     private async Task IsRefusedAsync(string which, string mutation)

@@ -410,7 +410,11 @@ namespace BifrostQL.Core.Modules.Chat
                                 confirmation.Table,
                                 confirmation.Operation,
                                 outcome.Approved,
-                                outcome.Reason);
+                                outcome.Reason)
+                            {
+                                ProposedRows = confirmation.Rows.Count,
+                                AffectedRows = outcome.AffectedRows,
+                            };
                             result = outcome.Result;
                         }
 

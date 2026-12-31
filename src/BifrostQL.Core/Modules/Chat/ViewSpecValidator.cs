@@ -132,13 +132,12 @@ namespace BifrostQL.Core.Modules.Chat
                 var names = StringList(columnsElement, "columns");
                 if (names.Count == 0)
                     throw Refuse("'columns' must be a non-empty array of column names, or be omitted.");
-                columns = names.Select(n => ProjectedColumn(table, readable, n, "columns"))
+                columns = names.Select(n => ProjectedColumn(scope, table, readable, n, "columns"))
                     .DistinctBy(c => c.DbName).ToList();
             }
             else
             {
-                var defaults = ExploreChatConnector.DefaultProjection(table).Select(c => c.DbName).ToHashSet();
-                columns = readable.Where(c => defaults.Contains(c.DbName)).ToList();
+                columns = readable;
                 if (columns.Count == 0)
                     throw Refuse($"{table.GraphQlName} has no columns this view can show.");
             }
@@ -452,21 +451,20 @@ namespace BifrostQL.Core.Modules.Chat
             return table;
         }
 
-        /// <summary>The visible columns the caller's policy projection keeps: what a grid may show.</summary>
+        /// <summary>The read columns the caller's policy projection keeps: what a grid may show.</summary>
         public static IReadOnlyList<ColumnDto> ReadableColumns(IDbTable table, IDictionary<string, object?> authContext)
         {
             var projected = SchemaReadVisibility.ProjectTable(table, authContext);
-            return ConnectorQuerySchema.VisibleColumns(table)
+            return ConnectorQuerySchema.ReadColumns(table)
                 .Where(c => projected?.HasColumn(c.ColumnName) == true)
                 .ToList();
         }
 
         private static ColumnDto ProjectedColumn(
-            IDbTable table, IReadOnlyList<ColumnDto> readable, string name, string argument) =>
+            Scope scope, IDbTable table, IReadOnlyList<ColumnDto> readable, string name, string argument) =>
             readable.FirstOrDefault(c => string.Equals(c.GraphQlName, name, StringComparison.Ordinal))
-            ?? throw Refuse(
-                $"Unknown column '{name}' in '{argument}' on {table.GraphQlName}. " +
-                $"Valid columns: {string.Join(", ", readable.Select(c => c.GraphQlName))}.");
+            ?? throw ConnectorQuerySchema.UnusableColumn(
+                table, SchemaReadVisibility.ProjectTable(table, scope.AuthContext), readable, name, argument);
 
         private static TableFilter? Filters(
             IDbTable table, AggregateIntentSurface surface, IReadOnlyDictionary<string, JsonElement> args) =>

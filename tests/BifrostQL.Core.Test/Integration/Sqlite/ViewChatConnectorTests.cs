@@ -544,9 +544,13 @@ public sealed class ViewChatConnectorTests : IAsyncLifetime
     {
         var before = await RowCountsAsync();
         var reads = new CountingReads(Reads(Scope()));
-        var viewId = ChatViewSpec.NewViewId();
+        var connector = new ViewChatConnector(reads);
+        var viewId = (await connector.ExecuteAsync(ChatViewTools.ShowGrid, """{"table":"customer"}""",
+            EndpointPath, Tenant(1), CancellationToken.None)).View!.ViewId;
+        var shown = reads.Calls;
+        shown.Should().BeGreaterThan(0, "control: the counter sees a view tool's reads");
 
-        var result = await new ViewChatConnector(reads).ExecuteAsync(ChatViewTools.PinToDashboard,
+        var result = await connector.ExecuteAsync(ChatViewTools.PinToDashboard,
             $$"""{"viewId":"{{viewId}}","dashboard":"Q2 review","title":"Top products"}""",
             EndpointPath, Tenant(1), CancellationToken.None);
 
@@ -555,13 +559,21 @@ public sealed class ViewChatConnectorTests : IAsyncLifetime
         result.PinProposal.Title.Should().Be("Top products");
         result.View.Should().BeNull();
         Payload(result)["proposed"]!.GetValue<bool>().Should().BeTrue();
-        reads.Calls.Should().Be(0, "a pin proposal touches no data");
+        reads.Calls.Should().Be(shown, "a pin proposal touches no data");
         (await RowCountsAsync()).Should().Equal(before, "a pin proposal writes nothing");
+    }
 
-        // Paired control: the counter sees a view tool's reads.
-        await new ViewChatConnector(reads).ExecuteAsync(ChatViewTools.ShowGrid, """{"table":"customer"}""",
-            EndpointPath, Tenant(1), CancellationToken.None);
-        reads.Calls.Should().BeGreaterThan(0);
+    [Fact]
+    public void The_shown_views_forget_the_oldest_past_their_capacity()
+    {
+        var views = new ShownChatViews();
+        var conversation = new ShownChatViews.Conversation(EndpointPath, "7");
+        for (var i = 0; i <= ShownChatViews.Capacity; i++)
+            views.Add($"v{i}", conversation);
+
+        views.Contains("v0", conversation).Should().BeFalse();
+        views.Contains("v1", conversation).Should().BeTrue();
+        views.Contains($"v{ShownChatViews.Capacity}", conversation).Should().BeTrue();
     }
 
     [Fact]

@@ -74,7 +74,7 @@ namespace BifrostQL.Core.Modules.Crypto
                 foreach (var column in table.Columns)
                     if (IsEncrypted(column))
                         Validation.ExtendedServerValidationTransformer.ValidatePlaintext(
-                            table, column, mutationType, data, errors);
+                            table, column, mutationType, data, context, errors);
             }
 
             foreach (var (key, value) in data)

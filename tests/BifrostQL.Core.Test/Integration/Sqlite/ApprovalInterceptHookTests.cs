@@ -688,8 +688,9 @@ public sealed class ApprovalInterceptHookTests : IAsyncLifetime
         await enqueueOwnTenant.Should().ThrowAsync<BifrostExecutionError>();
 
         var approver = ApproverContext("bob", "manager");
-        (await ExecuteGraphQlAsync("mutation { approve(pendingChangeId: \"1\") }", approver))
-            .Errors.Should().BeNullOrEmpty();
+        AssertWroteNoRow(await ExecuteGraphQlAsync("mutation { approve(pendingChangeId: \"1\") }", approver));
+        (await CountAsync("pending_changes", "id = 1 AND \"state\" = 'pending' AND approver IS NULL AND decided_at IS NULL"))
+            .Should().Be(1, "nothing was written, so nothing was approved");
         (await ExecuteGraphQlAsync("mutation { approve(pendingChangeId: \"2\") }", approver))
             .Errors.Should().BeNullOrEmpty();
 
@@ -911,6 +912,76 @@ public sealed class ApprovalInterceptHookTests : IAsyncLifetime
         result.Errors.Should().NotBeNullOrEmpty();
         (await CountAsync("orders", "name = 'seed-order'")).Should().Be(1, "the failed replay cannot insert a second target row");
         (await CountAsync("pending_changes", "id = 1 AND \"state\" = 'pending'")).Should().Be(1, "the failed replay rolls back the approval transition");
+    }
+
+    /// <summary>What an approver's client gets for a replay that wrote no row, whatever the reason.</summary>
+    private static void AssertWroteNoRow(ExecutionResult result)
+    {
+        var error = result.Errors.Should().ContainSingle().Which;
+        error.Code.Should().Be("CONFLICT");
+        error.Message.Should().Be(
+            "The change wrote no row, so it was not applied and is still pending. Its row may be gone, changed since " +
+            "the request, or out of the requester's reach. Reject the change, or approve it again once the row can be written.");
+    }
+
+    [Fact]
+    public async Task GraphQlApprove_OfAnUpdateWhoseRowIsGone_AnswersConflict_AndTheChangeCanStillBeRejected()
+    {
+        var executor = BuildExecutor();
+        Func<Task> enqueue = () => executor.ExecuteAsync(new MutationIntent
+        {
+            Table = "orders", Action = MutationIntentAction.Update, PrimaryKey = new object?[] { 10 },
+            Data = new Dictionary<string, object?> { ["name"] = "renamed" },
+            UserContext = RequesterContext(), Endpoint = EndpointPath,
+        });
+        await enqueue.Should().ThrowAsync<BifrostExecutionError>();
+        await Exec("DELETE FROM orders WHERE id = 10");
+
+        AssertWroteNoRow(await ExecuteGraphQlAsync("mutation { approve(pendingChangeId: \"1\") }", ApproverContext("bob", "manager")));
+
+        (await CountAsync("pending_changes", "\"state\" = 'pending' AND approver IS NULL AND decided_at IS NULL")).Should().Be(1);
+        (await ExecuteGraphQlAsync("mutation { reject(pendingChangeId: \"1\", reason: \"row deleted\") }", ApproverContext("bob", "manager")))
+            .Errors.Should().BeNullOrEmpty();
+        (await CountAsync("pending_changes", "\"state\" = 'rejected' AND reason = 'row deleted'")).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task GraphQlApprove_OfOneNodeOfANestedSave_WhoseRowIsGone_LeavesThatNodePending()
+    {
+        await Exec("INSERT INTO blogs (id, name) VALUES (1, 'B')");
+        await Exec("INSERT INTO posts (id, blog_id, title) VALUES (1, 1, 'first')");
+        var queued = await ExecuteGraphQlAsync(
+            "mutation { blogs(sync: { id: 1, name: \"B2\", posts: [ { id: 1, title: \"edited\" } ] }) }", RequesterContext());
+        queued.Errors!.Single().Message.Should().Contain("pending approval");
+        (await PendingRowsAsync()).Select(p => (p.Table, p.Op)).Should().Equal(("main.blogs", "update"), ("main.posts", "update"));
+        await Exec("DELETE FROM posts");
+        var approver = ApproverContext("bob", "manager");
+
+        AssertWroteNoRow(await ExecuteGraphQlAsync("mutation { approve(pendingChangeId: \"2\") }", approver));
+        (await ExecuteGraphQlAsync("mutation { approve(pendingChangeId: \"1\") }", approver)).Errors.Should().BeNullOrEmpty();
+
+        (await PendingRowsAsync()).Select(p => p.State).Should().Equal("approved", "pending");
+        (await CountAsync("blogs", "name = 'B2'")).Should().Be(1);
+    }
+
+    /// <summary>
+    /// The built-in executor always reports a count. One a host put in place may not: null is
+    /// not success, and since it may have committed the stamp the text does not claim "pending".
+    /// </summary>
+    [Fact]
+    public async Task GraphQlApprove_ByAnExecutorThatReportsNoCount_IsNotAnsweredAsDone()
+    {
+        await EnqueueAsync(BuildExecutor(), "uncounted", RequesterContext());
+        var uncounted = Substitute.For<IMutationIntentExecutor>();
+        uncounted.ExecuteAsync(default!, default).ReturnsForAnyArgs(new MutationIntentResult { Value = 11 });
+
+        var result = await ExecuteGraphQlAsync("mutation { approve(pendingChangeId: \"1\") }",
+            ApproverContext("bob", "manager"), mutations: uncounted);
+
+        var error = result.Errors.Should().ContainSingle().Which;
+        error.Message.Should().Be("The approval could not be confirmed: the write did not report whether it changed a row. " +
+            "Check the row and the pending change before deciding again.");
+        await uncounted.ReceivedWithAnyArgs(1).ExecuteAsync(default!, default);
     }
 
     [Fact]

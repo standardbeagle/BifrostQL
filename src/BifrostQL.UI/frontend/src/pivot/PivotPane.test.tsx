@@ -61,7 +61,7 @@ describe("PivotPane", () => {
 
   it("keeps the last successful grid visible and gives later cardinality errors actionable guidance", async () => {
     let pivots = 0;
-    const live = { query: vi.fn((query: string) => query.includes("PaneSchema") ? Promise.resolve(schema) : ++pivots === 1 ? Promise.resolve(payload) : Promise.reject(new Error("Pivot column 'quarter' has 101 distinct values in scope, exceeding the limit of 100. Add a filter to narrow the pivot column, or pivot on a lower-cardinality column."))) };
+    const live = { query: vi.fn((query: string) => query.includes("PaneSchema") ? Promise.resolve(schema) : ++pivots === 1 ? Promise.resolve(payload) : Promise.reject(new Error("Pivot column 'quarter' has more than 100 distinct values in scope, the most one pivot can have. Add a filter to narrow the pivot column, or pivot on a lower-cardinality column."))) };
     render(<PivotPane fetcher={live as never} initialDefinition={definition} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
     await screen.findByText("12");
     fireEvent.change(screen.getByLabelText("Pivot aggregate"), { target: { value: "count" } });

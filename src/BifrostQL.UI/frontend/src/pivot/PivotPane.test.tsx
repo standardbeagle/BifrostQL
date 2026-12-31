@@ -386,3 +386,36 @@ describe("an unsaved pivot", () => {
     await waitFor(() => expect((screen.getByLabelText("Pivot name") as HTMLInputElement).value).toBe("Quarterly"));
   });
 });
+
+describe("PivotPane rows, filter and status", () => {
+  const store = () => ({ list: vi.fn().mockResolvedValue([]), put: vi.fn(async (item) => ({ ...item, version: 1 })) });
+
+  it("does not offer the Columns field as a row, and says why a dropped one is refused", async () => {
+    render(<PivotPane fetcher={fetcher() as never} initialDefinition={definition} store={store() as never} />);
+    await screen.findByText("12");
+    const picker = screen.getByLabelText("Add pivot row");
+    expect(within(picker).queryByRole("option", { name: "Quarter" })).toBeNull();
+    expect(within(picker).getByRole("option", { name: "Amount" })).toBeTruthy();
+    fireEvent.drop(screen.getByRole("group", { name: "Pivot rows" }), { dataTransfer: { getData: () => "quarter" } });
+    expect(screen.getByText("Quarter is the Columns field, so it can't also be a row.")).toBeTruthy();
+  });
+
+  it("shows a table source's filter and removes it", async () => {
+    const live = fetcher();
+    render(<PivotPane fetcher={live as never} initialDefinition={{ ...definition, source: { kind: "table", table: "sales", filter: { region: { _eq: "north" } }, filterType: "TableFiltersalesInput" } }} store={store() as never} />);
+    await screen.findByText("12");
+    expect(screen.getByRole("region", { name: "Pivot filters" }).textContent).toContain("Region: north");
+    fireEvent.click(screen.getByRole("button", { name: "Remove filter Region: north" }));
+    await waitFor(() => expect(String(live.query.mock.calls[live.query.mock.calls.length - 1][0])).not.toContain("$filter"));
+    expect(screen.queryByRole("region", { name: "Pivot filters" })).toBeNull();
+  });
+
+  it("drops \"Saved\" once the pivot is changed", async () => {
+    render(<PivotPane fetcher={fetcher() as never} initialDefinition={definition} store={store() as never} />);
+    fireEvent.change(screen.getByLabelText("Pivot name"), { target: { value: "Quarterly" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save pivot" }));
+    await screen.findByText('Saved "Quarterly".');
+    fireEvent.change(screen.getByLabelText("Pivot aggregate"), { target: { value: "count" } });
+    expect(screen.queryByText('Saved "Quarterly".')).toBeNull();
+  });
+});

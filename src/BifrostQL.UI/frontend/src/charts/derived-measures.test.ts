@@ -59,6 +59,13 @@ describe("derived measures", () => {
     // The share still divides by the server total; the running total is refused.
     expect(cut.points.map((point) => [point.values[plotKey(running)], point.values[plotKey(share)]])).toEqual([[null, 0.25], [null, 0.75]]);
     expect(cut.derivedNotice).toMatch(/running total needs every group/);
+    expect(cut.derivedNotice).toMatch(/only its top groups/);
+    // The server's row limit cut this one: no Top N to blame, or to remove.
+    const limited = applyDerivedMeasures({ ...data, truncated: true, incomplete: "The row limit cut the groups." }, [running, { ...running, derived: { kind: "period-over-period", offset: 1 } }], false);
+    if (limited.kind !== "cartesian") throw new Error("cartesian expected");
+    expect(limited.derivedNotice).toMatch(/running total needs every group, and the server did not return them all/);
+    expect(limited.derivedNotice).toMatch(/needs every period, and the server did not return them all/);
+    expect(limited.derivedNotice).not.toMatch(/top groups/);
   });
 
   it("names and formats what a derived measure plots", () => {

@@ -135,7 +135,7 @@ That returns `1`. A `_batch` mutation runs multiple writes in one transaction. A
 }
 ```
 
-Measured on SQL Server, fetching 50 `orders` with `customers` and `order_items` sends **4 statements in one round trip** (`orders`, its count, `customers`, `order_items`), the same 4 for 5 orders or 50. BifrostQL parses the query, builds one statement per table (joining children to the parent key page) plus the root count, and runs one batch. For those 50 orders, a resolver that queries per row runs 101 queries (1 + 50 + 50), while DataLoader is wired by hand per relationship and takes one round trip per nesting level.
+Measured on SQL Server, fetching 50 `orders` with `customers` and `order_items` sends **3 statements in one round trip** (`orders`, `customers`, `order_items`), the same 3 for 5 orders or 50, and selecting `total` adds a count. BifrostQL parses the query, builds one statement per table (joining children to the parent key page), and runs one batch. For those 50 orders, a resolver that queries per row runs 101 queries (1 + 50 + 50), while DataLoader is wired by hand per relationship and takes one round trip per nesting level.
 
 ## Rules in Metadata
 

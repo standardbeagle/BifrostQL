@@ -71,10 +71,7 @@ For each table referenced in the query, BifrostQL generates a single parameteriz
 SELECT [orderId], [customerId] FROM [dbo].[orders]
   WHERE ... ORDER BY [orderId] asc OFFSET 0 ROWS FETCH NEXT 50 ROWS ONLY;
 
--- Query 2: Count
-SELECT COUNT(*) FROM [dbo].[orders] WHERE ...;
-
--- Query 3: Joined table (customers scoped to the paged parent window)
+-- Query 2: Joined table (customers scoped to the paged parent window)
 SELECT [a].[JoinId] [src_id], [b].[name] AS [name]
   FROM (
     SELECT DISTINCT [JoinId]
@@ -117,7 +114,7 @@ One-to-many and many-to-many nested collections return the same paged wrapper (`
 
 ## What this means in practice
 
-For the query at the top of this page, BifrostQL generates **3 SQL statements** (parent rows from `orders`, the root count query, and joined rows from `customers`) in **1 database round-trip**. Every root table field runs as a paged query and includes a count statement (on SQL Server, unfiltered counts read `sys.partitions` with a `COUNT(*)` fallback).
+For the query at the top of this page, BifrostQL generates **2 SQL statements** (parent rows from `orders` and joined rows from `customers`) in **1 database round-trip**. A count statement is added only when the request selects `total` on the root field (on SQL Server, unfiltered counts read `sys.partitions` with a `COUNT(*)` fallback).
 
 | Nesting depth | Tables queried | Naive resolvers | DataLoader | BifrostQL |
 |--------------|---------------|----------------|------------|-----------|

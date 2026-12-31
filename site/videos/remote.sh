@@ -99,7 +99,10 @@ sync_files() {
 }
 
 remote() { # remote <name> <command>: run booked in the remote checkout
-  ssh "$H" "cd $RD/repo && export AGNT_ENGINE=\$HOME/$RD/agnt/site/screenshots/engine PATH=\$HOME/.local/bin:\$PATH && fleet-run hold --name 'bifrost-video:$1' --kind job --cores $CORES --mem $MEM -- bash -lc $(printf %q "$2") </dev/null"
+  # The turn comes before the booking: a run that waits for another film holds no
+  # cores. The render lock inside the booking stays, for checkouts without the turn;
+  # taking that one first would hold it while waiting for cores they have booked.
+  ssh "$H" "cd $RD/repo && export AGNT_ENGINE=\$HOME/$RD/agnt/site/screenshots/engine PATH=\$HOME/.local/bin:\$PATH && flock -o /tmp/bifrost-video-turn.lock fleet-run hold --name 'bifrost-video:$1' --kind job --cores $CORES --mem $MEM -- bash -lc $(printf %q "$2") </dev/null"
 }
 
 cmd=${1:-}; shift || true

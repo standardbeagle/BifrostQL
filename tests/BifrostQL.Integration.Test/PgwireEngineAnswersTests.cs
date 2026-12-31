@@ -48,6 +48,22 @@ public sealed class PgwireEngineAnswersTests
         (await QueryAsync(conn, join + " LIMIT 2 OFFSET 2")).Should().Equal("6|west|30.00");
     }
 
+    [Theory]
+    [InlineData(TestEngine.SqlServer)]
+    [InlineData(TestEngine.Postgres)]
+    [InlineData(TestEngine.MySql)]
+    public async Task The_current_schema_is_the_one_the_tables_are_in(TestEngine engine)
+    {
+        Assert.SkipUnless(TestDatabases.IsConfigured(engine), TestDatabases.NotConfiguredReason(engine));
+        await using var host = await Host.StartAsync(engine, "pgwire current schema");
+        await using var conn = await host.ConnectAsync();
+
+        var schema = (await QueryAsync(conn, "SELECT current_schema()")).Should().ContainSingle().Subject;
+
+        (await QueryAsync(conn, "SELECT table_schema FROM information_schema.tables WHERE table_name = 'orders'")).Should().Equal(schema);
+        (await QueryAsync(conn, $"SELECT id FROM {schema}.orders WHERE id = 1")).Should().Equal("1");
+    }
+
     // ------------------------------------------------------------------ client
 
     private static async Task<List<string>> QueryAsync(NpgsqlConnection conn, string sql, string? parameter = null)

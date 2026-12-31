@@ -31,7 +31,7 @@ namespace BifrostQL.Core.Utils
                 return null;
 
             string Refuse(string expected) => path.Length == 0
-                ? $"The request body must be {expected}."
+                ? "The request body must be a JSON object."
                 : $"{subject}'{path}' must be {expected}.";
 
             if (target.IsEnum)

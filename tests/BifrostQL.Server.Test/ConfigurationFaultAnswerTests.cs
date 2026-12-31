@@ -1,0 +1,142 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules;
+using BifrostQL.Core.Operations;
+using BifrostQL.Core.Resolvers;
+using BifrostQL.Sqlite;
+using FluentAssertions;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Xunit;
+
+namespace BifrostQL.Server.Test;
+
+/// <summary>
+/// An endpoint its own configuration keeps from loading answers the configuration sentence and
+/// logs the cause. Each of these answered "Database connection failed." although the database was
+/// reachable, because only <see cref="ModelConfigValidationException"/> was told apart.
+/// </summary>
+[Collection(ErrorSinkLoggerCollection.Name)]
+public sealed class ConfigurationFaultAnswerTests : IAsyncLifetime
+{
+    private const string ConfigurationInvalid =
+        "The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem.";
+
+    private readonly CapturedLogs _logs = new();
+    private readonly ILogger? _previousSink = BifrostErrorSink.Logger;
+    private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"config-fault-{Guid.NewGuid():N}.db");
+
+    public async ValueTask InitializeAsync()
+    {
+        BifrostErrorSink.Logger = _logs.CreateLogger(nameof(BifrostErrorSink));
+        DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
+        await using var conn = new SqliteConnection($"Data Source={_dbPath}");
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL, owner TEXT NULL);";
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        BifrostErrorSink.Logger = _previousSink;
+        SqliteConnection.ClearAllPools();
+        if (File.Exists(_dbPath)) File.Delete(_dbPath);
+        return ValueTask.CompletedTask;
+    }
+
+    /// <summary>What is wrong, how the host is set up that way, and the cause the log must name.</summary>
+    public static TheoryData<string, string> Faults => new()
+    {
+        { "an operation nobody registered", "'operations' lists 'priceLine', but no server operation with that name is registered" },
+        { "two operations under one name", "Two server operations are registered under the name 'notes'" },
+        { "an operation named like a generated field", "'notes'" },
+        { "an unknown provider name", "Unknown provider 'oracle'" },
+        { "a rule that does not parse", "Invalid metadata rule 'main.notes'" },
+        { "a profile that widens a base rule", "Profile 'wide' metadata widens the base rules" },
+    };
+
+    [Theory]
+    [MemberData(nameof(Faults))]
+    public async Task AFaultInTheConfiguration_AnswersTheConfigurationSentence_AndLogsTheCause(string fault, string cause)
+    {
+        using var host = await StartAsync(fault switch
+        {
+            "an operation nobody registered" => o => Bind(o, ":root { operations: priceLine }"),
+            "two operations under one name" => o => Bind(o).AddOperation<NamedNotes>().AddOperation<AlsoNamedNotes>(),
+            "an operation named like a generated field" => o => Bind(o, ":root { operations: notes }").AddOperation<NamedNotes>(),
+            "an unknown provider name" => o => Bind(o).BindProvider("oracle"),
+            // Without a metadata source the host refuses this rule at startup; with one, the
+            // endpoint's first load is what parses it.
+            "a rule that does not parse" => o => Bind(o, "main.notes").AddMetadataSources([new FileMetadataSource(["main.notes { label: body }"])]),
+            "a profile that widens a base rule" => o => Bind(o, "main.notes.owner { visibility: hidden }")
+                .AddProfile(new BifrostProfile { Name = "wide", Metadata = ["main.notes.owner { visibility: visible }"] }),
+            _ => throw new ArgumentOutOfRangeException(nameof(fault)),
+        });
+
+        var message = await MessageAsync(host);
+
+        message.Should().Be(ConfigurationInvalid, $"{fault} is no database fault; the log says: {string.Join("\n", _logs.Messages)}");
+        _logs.Messages.Should().Contain(m => m.Contains(cause, StringComparison.Ordinal), "the answer sends the operator to the log");
+    }
+
+    /// <summary>Control: a database that cannot be opened still says so.</summary>
+    [Fact]
+    public async Task AnUnreachableDatabase_StillAnswersThatTheConnectionFailed()
+    {
+        var missing = Path.Combine(Path.GetTempPath(), $"no-such-{Guid.NewGuid():N}", "x.db");
+        using var host = await StartAsync(o => Bind(o).BindConnectionString($"Data Source={missing};Mode=ReadOnly"));
+
+        (await MessageAsync(host)).Should().Be("Database connection failed.");
+    }
+
+    private BifrostSetupOptions Bind(BifrostSetupOptions options, params string[] rules)
+    {
+        var values = new Dictionary<string, string?> { ["Bifrost:DisableAuth"] = "true", ["Bifrost:Path"] = "/graphql" };
+        for (var i = 0; i < rules.Length; i++)
+            values[$"Bifrost:Metadata:{i}"] = rules[i];
+        var config = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+        return options.BindConfiguration(config.GetSection("Bifrost"))
+            .BindConnectionString($"Data Source={_dbPath}")
+            .BindProvider("sqlite");
+    }
+
+    private Task<IHost> StartAsync(Action<BifrostSetupOptions> configure)
+        => new HostBuilder().ConfigureWebHost(web =>
+        {
+            web.UseTestServer();
+            web.ConfigureLogging(logging => logging.AddProvider(_logs));
+            web.ConfigureServices(services =>
+            {
+                services.AddRouting();
+                services.AddBifrostQL(configure);
+            });
+            web.Configure(app => app.UseBifrostQL());
+        }).StartAsync();
+
+    private static async Task<string?> MessageAsync(IHost host)
+    {
+        using var reply = await host.GetTestClient().PostAsync("/graphql", JsonContent.Create(new { query = "{ __typename }" }));
+        var body = await reply.Content.ReadAsStringAsync();
+        using var json = JsonDocument.Parse(body);
+        json.RootElement.TryGetProperty("errors", out var errors).Should().BeTrue(body);
+        return errors[0].GetProperty("message").GetString();
+    }
+
+    private class NamedNotes : IBifrostOperation
+    {
+        public string Name => "notes";
+        public BifrostOperationKind Kind => BifrostOperationKind.Query;
+        public string Signature => ": Int";
+        public ValueTask<object?> ExecuteAsync(BifrostOperationContext context) => new(1);
+    }
+
+    private sealed class AlsoNamedNotes : NamedNotes;
+}

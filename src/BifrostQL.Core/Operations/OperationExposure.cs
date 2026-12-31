@@ -81,7 +81,9 @@ internal static partial class OperationExposure
     /// <summary>
     /// The registered operations this model exposes, in config order. Throws when a listed
     /// name has no registration (the config promises a field that cannot exist), or when two
-    /// registrations share a name.
+    /// registrations share a name: a <see cref="ModelConfigValidationException"/>, the fault every
+    /// other invalid configuration raises, although only the host knows its registrations and so
+    /// <c>ModelConfigValidator</c> cannot check them.
     /// </summary>
     public static IReadOnlyList<ExposedOperation> Resolve(IDbModel model, IReadOnlyList<IBifrostOperation> registered)
     {
@@ -89,7 +91,7 @@ internal static partial class OperationExposure
         foreach (var operation in registered)
         {
             if (!byName.TryAdd(operation.Name, operation))
-                throw new InvalidOperationException(
+                throw new ModelConfigValidationException(
                     $"Two server operations are registered under the name '{operation.Name}'.");
         }
 
@@ -100,7 +102,7 @@ internal static partial class OperationExposure
         var tenantRequired = IsTenantRequired(model);
         return listed.Select(entry => byName.TryGetValue(entry.Name, out var operation)
                 ? new ExposedOperation(operation, entry.Grants, tenantRequired)
-                : throw new InvalidOperationException(
+                : throw new ModelConfigValidationException(
                     $"'{MetadataKeys.Operations.Exposed}' lists '{entry.Name}', but no server operation with " +
                     "that name is registered (AddOperation)."))
             .ToArray();

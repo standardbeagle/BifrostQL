@@ -304,6 +304,9 @@ public abstract class SqlDialectBase : ISqlDialect
     public virtual string? StatementRowCountExpression => null;
 
     /// <inheritdoc />
+    public virtual bool IsRowVersion(string dataType) => false;
+
+    /// <inheritdoc />
     public virtual bool UpdateCountMayOmitUnchangedRows => false;
 
     /// <inheritdoc />

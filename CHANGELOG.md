@@ -90,6 +90,10 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **Each table's feed has its own Atom `<id>` and `rel="self"`.** Every feed used the configured `Link` for both.
+  `rel="self"` is now the feed's URL, built from `Link`'s scheme and host (never the request's `Host`), the
+  mounted path, the table and any `since`/`limit`; a `?token=` value is never included. `Link` is kept as
+  `rel="alternate"`. The feed `<id>` changes once; entry ids do not, so readers do not see old entries again.
 - **A syndication feed's `ETag` changes when the served feed changes.** An edited title, body or link used to keep
   the old `ETag`, so a reader that revalidated got `304` and never saw the edit. The `ETag` is now computed from the
   feed document itself. Only `If-None-Match` answers `304`: `If-Modified-Since` alone gets the whole feed, because

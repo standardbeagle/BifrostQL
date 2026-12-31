@@ -136,6 +136,8 @@ namespace BifrostQL.Server.Feeds
                 var document = await _planner.BuildAsync(
                     table, request, userContext, _feed, _options.Endpoint, context.RequestAborted);
 
+                document = document.WithSelfLink(SelfLink(context, model, table, format, request));
+
                 var conditional = FeedConditionalRequest.Evaluate(
                     document, format,
                     FeedConditionalRequest.IdentityPartition(userContext),
@@ -202,6 +204,44 @@ namespace BifrostQL.Server.Feeds
 
             static string Require(string table)
                 => table.Length > 0 ? table : throw FeedProtocolException.NotFound();
+        }
+
+        /// <summary>
+        /// The URL of the feed being served: the scheme and host of the configured
+        /// <see cref="FeedOptions.Link"/>, then the mounted path, the table and the format suffix. The
+        /// request's <c>Host</c> is client-supplied and is never used; a <c>Link</c> that is not an
+        /// http(s) URL yields a relative reference. Only the parsed <c>since</c>/<c>limit</c> are
+        /// carried over, so a query credential cannot reach the output.
+        /// </summary>
+        private string SelfLink(
+            HttpContext context, IDbModel model, IDbTable table, FeedFormat format, FeedRequest request)
+        {
+            // Map leaves the request's own casing on PathBase; use the configured spelling.
+            var pathBase = context.Request.PathBase.Value ?? string.Empty;
+            var prefix = _options.RoutePrefix.TrimEnd('/');
+            if (pathBase.EndsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                pathBase = pathBase[..^prefix.Length] + prefix;
+
+            // A GraphQL name can also be another table's DB name, which the route refuses as ambiguous.
+            var name = ReferenceEquals(FeedTableResolver.Resolve(model.Tables, table.GraphQlName), table)
+                ? table.GraphQlName
+                : $"{table.TableSchema}.{table.DbName}";
+            var suffix = format == FeedFormat.Atom ? "atom" : "rss";
+            var path = new PathString(pathBase).Add(new PathString($"/{name}.{suffix}")).ToUriComponent();
+
+            var origin = Uri.TryCreate(_feed.Link, UriKind.Absolute, out var link)
+                         && (link.Scheme == Uri.UriSchemeHttp || link.Scheme == Uri.UriSchemeHttps)
+                ? $"{link.Scheme}://{link.Authority}"
+                : string.Empty;
+
+            var query = new List<string>(2);
+            if (request.Since is { } since)
+                query.Add("since=" + Uri.EscapeDataString(
+                    since.ToString("yyyy-MM-ddTHH:mm:ss.FFFFFFFZ", System.Globalization.CultureInfo.InvariantCulture)));
+            if (request.Limit is { } limit)
+                query.Add("limit=" + limit.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+            return origin + path + (query.Count == 0 ? string.Empty : "?" + string.Join("&", query));
         }
 
         /// <summary>

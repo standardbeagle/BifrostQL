@@ -73,6 +73,26 @@ public sealed class AdvisorIntegrationTests(ITestOutputHelper output)
             "the DMV entry is that statement's own need, folded into it");
     }
 
+    [Fact]
+    public async Task Statements_of_another_database_on_the_server_do_not_steer_the_advice()
+    {
+        // The plan cache holds every database's statements, and a staging copy has the same table names.
+        Assert.SkipUnless(DbaTestDb.IsConfigured(BifrostDbProvider.SqlServer), DbaTestDb.NotConfiguredReason(BifrostDbProvider.SqlServer));
+        await using var db = await DbaTestDb.CreateAsync(BifrostDbProvider.SqlServer, "dba-advisor-otherdb");
+        var own = Convert.ToString(await db.ScalarAsync("SELECT DB_NAME()"), System.Globalization.CultureInfo.InvariantCulture)!;
+        async Task<DbaIndexSuggestions> SuggestAsync(string? ranIn)
+        {
+            var session = WithWorkload(await db.SessionAsync(), new FixtureWorkload([new DbaWorkloadStatement("paid-day", PaidDayQuery, 1_000, 10_000, 5_000, ranIn)]));
+            return (await session.Provider.AdvisorSource.SuggestAsync(session, new DbaIndexSuggestionsRequest(2, null, null, true, null), CancellationToken.None)).Data!;
+        }
+
+        (await SuggestAsync(own)).Suggestions.Should().NotBeEmpty("the statement ran here");
+        (await SuggestAsync(null)).Suggestions.Should().NotBeEmpty("an unnamed database is taken as this one");
+        var other = await SuggestAsync(own + "_staging");
+        other.Suggestions.Should().BeEmpty("the statement ran in another database");
+        other.Notes.Should().Contain("1 statement ran in another database on this server and was skipped.");
+    }
+
     [Theory]
     [MemberData(nameof(DbaTestDb.Engines), MemberType = typeof(DbaTestDb))]
     public async Task Level_2_from_a_workload_keys_on_the_filter_covers_the_selected_columns_and_applies_to_an_index_the_plan_uses(BifrostDbProvider engine)

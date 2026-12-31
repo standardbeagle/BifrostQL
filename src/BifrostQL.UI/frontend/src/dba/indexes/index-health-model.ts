@@ -264,10 +264,9 @@ export function sizeUsagePoints(rows: IndexHealthRow[]): { name: string; sizeByt
   return points;
 }
 
-/** The label an action reads as on a button ("rebuild" → "Rebuild"). */
+/** The label an action reads as on a button ("drop-index" → "Drop index"). */
 export function actionLabel(action: string): string {
-  if (action === 'update-statistics') return 'Update statistics';
-  return action.charAt(0).toUpperCase() + action.slice(1);
+  return action.charAt(0).toUpperCase() + action.slice(1).replaceAll('-', ' ');
 }
 
 /**

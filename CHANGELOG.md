@@ -148,6 +148,12 @@ apply each breaking or behaviour-change step on the way.
 - Data editor: a grid that opened grouped (`?gb=...`) loads its rows when you choose **No grouping**.
 - Data editor: every date and date-time column, on all four databases, filters with date operators and a date picker, and typed text such as `2026-12` no longer reads as a day in another month.
 
+- **The desktop app's index advisor reads only your database's statements.** The server's statement statistics hold
+  every database's queries, so a staging copy with the same table names could add indexes to the list. The advisor now
+  skips those statements and says how many.
+
+- **The index advisor no longer suggests an index in the order a table is already kept in.** It counted a read ordered
+  by the clustered key as a sort, and offered a copy of that key to avoid it.
 - **`undo` and `rejectDeferredChangeSet` restore a row with columns the database fills itself.** Undoing a delete on
   a table keyed by a SQL Server `IDENTITY` or a PostgreSQL `GENERATED ALWAYS AS IDENTITY` column answered
   `DATABASE_ERROR`, and the change set stayed `undoing`, so every retry failed the same way. Computed columns, a SQL

@@ -128,6 +128,32 @@ namespace BifrostQL.Server.Test.S3
             ctx.Response.Headers["x-amz-meta-purpose"].ToString().Should().Be("demo");
         }
 
+        [Theory]
+        [InlineData("?x-id=GetObject")]
+        [InlineData("?response-content-type=text%2Fplain&response-cache-control=no-cache")]
+        [InlineData("?x-amz-checksum-mode=ENABLED")]
+        [InlineData("?partNumber=1")] // an SDK transfer manager's first request; the object has one part
+        public async Task Get_with_a_parameter_that_addresses_no_subresource_returns_the_object(string query)
+        {
+            var (status, body, _) = await Run(S3TestSigner.BuildHeaderSigned(
+                method: "GET", path: "/assets/data/1", query: query, signTime: SignTime,
+                secret: SecretA, accessKeyId: KeyA));
+
+            status.Should().Be(200);
+            body.Should().Equal(Full);
+        }
+
+        [Fact]
+        public async Task Head_of_part_one_describes_the_object()
+        {
+            var (status, _, ctx) = await Run(S3TestSigner.BuildHeaderSigned(
+                method: "HEAD", path: "/assets/data/1", query: "?partNumber=1", signTime: SignTime,
+                secret: SecretA, accessKeyId: KeyA));
+
+            status.Should().Be(200);
+            ctx.Response.ContentLength.Should().Be(Full.Length);
+        }
+
         [Fact]
         public async Task Get_zero_byte_object_returns_empty_200()
         {

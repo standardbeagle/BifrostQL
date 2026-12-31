@@ -176,6 +176,19 @@ public sealed class TreeSyncExecutor
     internal const string MissingParentMessage =
         "This save adds a row under a record that the database did not store, or gave no key for, so nothing was saved.";
 
+    /// <summary>
+    /// The refusal of a tree that names a stored row it cannot reach. One text for a row that hangs
+    /// under another parent, that does not exist, or that the caller may not write (another tenant's,
+    /// one a policy hides, a soft-deleted one), so the answer never says which it was.
+    /// </summary>
+    internal const string RowNotFoundMessage =
+        "This save names a row that was not found under the record it is nested in, so nothing was saved. " +
+        "Reload the record and try again.";
+
+    /// <summary><see cref="RowNotFoundMessage"/> for the record at the top of the tree.</summary>
+    internal const string RootNotFoundMessage =
+        "The record this save changes was not found, so nothing was saved, and neither were the rows under it.";
+
     // Reruns attempt while it fails as a deadlock victim (BifrostExecutionError.IsDeadlockVictim
     // reads the driver code: SQL Server 1205, PostgreSQL 40P01, MySQL 1213; a 40001 serialization
     // failure is not one and runs once), at most
@@ -367,6 +380,26 @@ public sealed class TreeSyncExecutor
         (MutationType Type, int AffectedRows)? rootWrite = null;
         var transitions = new List<StateTransitionInfo>();
 
+        // Two kinds of row are looked for before the first write, because their own statement comes too
+        // late to say they are there: one that gets new rows, which are inserted first, and one an
+        // earlier delete of this tree may take with it (a foreign key that cascades). For the second,
+        // kept here, a statement's zero rows is no answer. Every other row is found by its statement.
+        var found = new HashSet<TreeSyncOperation>();
+        var deletedTables = new HashSet<IDbTable>();
+        foreach (var op in operations)
+        {
+            var isDelete = op.OperationType == TreeSyncOperationType.Delete;
+            if (MustBeFound(op) && isDelete && deletedTables.Any(t => Refers(op.Table, t)))
+            {
+                await EnsureFoundAsync(op);
+                found.Add(op);
+            }
+            else if (MustBeFound(op) && op.HasNewRows)
+                await EnsureFoundAsync(op, beforeItsOwnWrite: true);
+            if (isDelete)
+                deletedTables.Add(op.Table);
+        }
+
         // One level at a time: a run of operations with the same verb, depth and table. Inserts
         // are ordered by depth, so every parent of a level was written by an earlier level.
         for (var start = 0; start < operations.Count;)
@@ -441,6 +474,55 @@ public sealed class TreeSyncExecutor
 
         return new TreeRun(rootId, pendingApproval, rootWrite, transitions);
 
+        // A row this tree names, and may not pass by when its statement matches nothing: every nested
+        // one, and the root when the tree writes rows under it.
+        bool MustBeFound(TreeSyncOperation op)
+            => op.OperationType != TreeSyncOperationType.Insert && !op.Inferred
+               && (op.UnderParent is not null || (op.Depth == 0 && operations.Count > 1));
+
+        // Asks for the row under its parent and the caller's row scope, and refuses the tree when it
+        // is not there.
+        async Task EnsureFoundAsync(TreeSyncOperation op, bool beforeItsOwnWrite = false)
+        {
+            if (FullKeyOf(op.Table, op.Data) is not { } key)
+                return;
+            var scope = op.UnderParent;
+            if (transformers != null)
+            {
+                var allowed = await MutationCommandExecutor.RowScopeAsync(
+                    op.Table, MapMutationType(op.OperationType), key, transformers,
+                    TransformContext(op, MutationObserverContext.NewMutationState()), skipApplicationBand: beforeItsOwnWrite);
+                // A caller who may not write the table at all hears that, whatever row was named.
+                if (allowed.ErrorCode == BifrostExecutionError.AccessDeniedCode)
+                    allowed.ThrowIfDenied();
+                scope = allowed.AdditionalFilter;
+            }
+            var row = await MutationCommandExecutor.LoadRowByKey(
+                conn, transaction, _dialect, op.Table, key.Keys, key, forUpdate: true, cancellationToken, scope);
+            if (row is null)
+                throw new BifrostExecutionError(op.Depth == 0 ? RootNotFoundMessage : RowNotFoundMessage)
+                { ErrorCode = BifrostExecutionError.NotFoundCode };
+        }
+
+        MutationTransformContext TransformContext(TreeSyncOperation op, IDictionary<string, object?> nodeState) => new()
+        {
+            Model = model ?? throw new ArgumentNullException(nameof(model),
+                "A model is required when a mutation-transformer pipeline is supplied."),
+            UserContext = userContext ?? new Dictionary<string, object?>(),
+            Services = services,
+            // The tree's connection and transaction: null on the tree's own
+            // connection, whose transaction is SQL-level BEGIN/COMMIT (commands run
+            // on the ambient transaction); the operation's DbTransaction in a scope.
+            Connection = conn,
+            Transaction = transaction,
+            Dialect = _dialect,
+            RecordsOperationId = recordsOperationId,
+            ModuleArguments = ModuleArguments,
+            MutationState = nodeState,
+            RequiredScope = op.UnderParent,
+            CancellationToken = cancellationToken,
+        };
+
         // Links the node to its parents, runs its transformer chain and its before-commit hooks,
         // and reports an approval divert; writes nothing.
         async Task<PreparedNode> PrepareNodeAsync(TreeSyncOperation op)
@@ -464,35 +546,23 @@ public sealed class TreeSyncExecutor
                 op.Data.Keys.Select(k => ToDbColumnName(op.Table, k)),
                 StringComparer.OrdinalIgnoreCase);
             (string WhereSuffix, IReadOnlyList<SqlParameterInfo> Parameters) additionalFilter
-                = ("", Array.Empty<SqlParameterInfo>());
+                = MutationCommandExecutor.RenderAdditionalFilter(op.UnderParent, _dialect);
             // This node's per-action bag, shared by its transformer chain and both hook phases.
             var nodeState = MutationObserverContext.NewMutationState();
 
             MutationTransformResult? transformResult = null;
             if (transformers != null)
             {
-                var ctx = new MutationTransformContext
-                {
-                    Model = model ?? throw new ArgumentNullException(nameof(model),
-                        "A model is required when a mutation-transformer pipeline is supplied."),
-                    UserContext = userContext ?? new Dictionary<string, object?>(),
-                    Services = services,
-                    // The tree's connection and transaction: null on the tree's own
-                    // connection, whose transaction is SQL-level BEGIN/COMMIT (commands run
-                    // on the ambient transaction); the operation's DbTransaction in a scope.
-                    Connection = conn,
-                    Transaction = transaction,
-                    Dialect = _dialect,
-                    RecordsOperationId = recordsOperationId,
-                    ModuleArguments = ModuleArguments,
-                    MutationState = nodeState,
-                    CancellationToken = cancellationToken,
-                };
+                var ctx = TransformContext(op, nodeState);
                 // The state-machine check judges the stored state, read as a single-row update reads it.
                 if (mutationType == MutationType.Update && FullKeyOf(op.Table, op.Data) is { } key)
                     ctx = ctx.With(currentRow: await MutationCommandExecutor.LoadCurrentStateMachineRow(
                         conn, transaction, _dialect, op.Table, key, transformers, ctx, cancellationToken));
                 var result = await transformers.TransformAsync(op.Table, mutationType, data, ctx);
+                // A refusal that rests on the stored row (its state, a missing token) must not say
+                // that a row the save cannot reach differs from one that is not there.
+                if (result.Errors.Length > 0 && result.ErrorCode != BifrostExecutionError.AccessDeniedCode && MustBeFound(op))
+                    await EnsureFoundAsync(op);
                 result.ThrowIfDenied();
                 transformResult = result;
 
@@ -550,6 +620,9 @@ public sealed class TreeSyncExecutor
                     if (recordsOperationId)
                         throw new BifrostExecutionError("This write requires approval, so it cannot record an operation id.")
                         { ErrorCode = OperationId.OperationIdExecution.UnsupportedCode };
+                    // Queued, its statement never runs: ask here, or a row of another parent is queued.
+                    if (MustBeFound(op))
+                        await EnsureFoundAsync(op);
                     divertMessage = message;
                 }
             }
@@ -583,6 +656,8 @@ public sealed class TreeSyncExecutor
                     return (id, inserted);
                 case MutationType.Update:
                     var updated = await ExecuteUpdateAsync(conn, transaction, op.Table, node.Data, node.AdditionalFilter, cancellationToken);
+                    if (updated == 0 && MustBeFound(op) && !found.Contains(op))
+                        await EnsureFoundAsync(op);
                     MutationCommandExecutor.EnsureAffectedRows(
                         updated, node.ConflictOnNoRows, op.Inferred,
                         $"{op.Table.TableSchema}.{op.Table.DbName}");
@@ -593,6 +668,8 @@ public sealed class TreeSyncExecutor
                         throw new BifrostExecutionError(
                             "A delete requires a primary key or at least one predicate column to scope the affected rows.");
                     var deleted = await ExecuteDeleteAsync(conn, transaction, op.Table, deleteData, node.AdditionalFilter, cancellationToken);
+                    if (deleted == 0 && MustBeFound(op) && !found.Contains(op))
+                        await EnsureFoundAsync(op);
                     MutationCommandExecutor.EnsureAffectedRows(
                         deleted, node.ConflictOnNoRows, op.Inferred,
                         $"{op.Table.TableSchema}.{op.Table.DbName}");
@@ -668,6 +745,23 @@ public sealed class TreeSyncExecutor
         MutationObserverContext? HookContext,
         string? DivertMessage,
         MutationTransformResult? TransformResult);
+
+    // Whether a row of table can refer, directly or through other tables, to a row of target.
+    private static bool Refers(IDbTable table, IDbTable target)
+    {
+        var seen = new HashSet<IDbTable>();
+        var pending = new Queue<IDbTable>();
+        pending.Enqueue(table);
+        while (pending.TryDequeue(out var next))
+            foreach (var parent in next.SingleLinks.Values.Select(link => link.ParentTable))
+            {
+                if (ReferenceEquals(parent, target))
+                    return true;
+                if (seen.Add(parent))
+                    pending.Enqueue(parent);
+            }
+        return false;
+    }
 
     // The row's full primary key, database-named; null when the data does not hold all of it.
     private static Dictionary<string, object?>? FullKeyOf(IDbTable table, IReadOnlyDictionary<string, object?> data)

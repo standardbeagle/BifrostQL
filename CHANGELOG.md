@@ -110,6 +110,10 @@ apply each breaking or behaviour-change step on the way.
   with no code of its own has `BIFROST_EXECUTION_ERROR` as its `code`. The exception stays in the server log. A host's
   own `IErrorInfoProvider`, registered before `AddBifrostQL`, still decides.
 
+- **With auth off, the log says why a request failed.** Every anonymous error was logged as "GraphQL Error on a link
+  request (message withheld…)", because the message may quote a link value. A host where no object, on any endpoint or
+  profile, is marked `link-read` has no such value, and now logs the message. A host that has one still withholds it.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

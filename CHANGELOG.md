@@ -153,6 +153,8 @@ apply each breaking or behaviour-change step on the way.
   every database's queries, so a staging copy with the same table names could add indexes to the list. The advisor now
   skips those statements and says how many.
 
+- **Index health's Maintenance column covers the text that scrolls under it.** On a row that wraps to two lines, bits
+  of that text showed below its buttons.
 - **The index advisor no longer suggests an index in the order a table is already kept in.** It counted a read ordered
   by the clustered key as a sort, and offered a copy of that key to avoid it.
 - **`undo` and `rejectDeferredChangeSet` restore a row with columns the database fills itself.** Undoing a delete on

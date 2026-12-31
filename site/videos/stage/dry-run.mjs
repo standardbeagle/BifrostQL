@@ -49,6 +49,7 @@ let browser, page, code = 0;
 try {
   for (let i = 0; ; i++) {
     try { if ((await fetch(spec.setup.waitFor)).ok) break; } catch { /* not yet */ }
+    if (up.exitCode !== null || up.signalCode) throw new Error(`the stage ended before it was ready (exit ${up.exitCode ?? up.signalCode})`);
     if (i > 1200) throw new Error('upstream never answered');
     await new Promise((r) => setTimeout(r, 500));
   }

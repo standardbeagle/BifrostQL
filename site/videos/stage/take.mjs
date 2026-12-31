@@ -98,6 +98,12 @@ async function navigateMain(d, url, ready, timeout, reload) {
 export async function preloadSide(d, url, frac = 0.5) { await d.page.evaluate(([u, f]) => window.__stage.preload(u, f), [url, frac]); }
 export async function split(d, url, frac = 0.5) { await d.page.evaluate(([u, f]) => window.__stage.split(u, f), [url, frac]); }
 export async function unsplit(d) { await d.page.evaluate(() => window.__stage.unsplit()); }
+// A rectangle of the page as it lies on screen now: d.frame and d.push read a
+// plain rectangle through the current camera, so a second close-up needs this.
+export const onPage = (d, r) => {
+  const {s, tx, ty} = d.cam || {s: 1, tx: 0, ty: 0};
+  return {x: r.x * s + tx, y: r.y * s + ty, width: r.width * s, height: r.height * s};
+};
 export const sideFrame = (d) => d.page.frames().find((f) => f.name() === '__stage_side');
 
 // The assistant's session log in the engine's lane. Lines stack; the lane

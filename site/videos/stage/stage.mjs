@@ -173,7 +173,7 @@ export function createDatabase(engine, purpose, {name: fixed} = {}) {
 // Throws when something already listens on the port (a process a crashed take
 // left behind would otherwise answer the readiness probe for this one). Waits
 // up to `waitMs` for a port a restart just released.
-async function portFree(port, {waitMs = 5000} = {}) {
+export async function portFree(port, {waitMs = 5000} = {}) {
   const deadline = Date.now() + waitMs;
   for (;;) {
     const free = await new Promise((resolve) => {
@@ -343,7 +343,7 @@ export class Stage {
   // auth on (settings.BifrostQL.DisableAuth false plus JwtSettings) answers an
   // anonymous probe with 401: pass `readyHeaders` (a bearer token, devToken).
   async startHost(id, {db, port, provider, metadata = [], settings = {}, project = 'src/BifrostQL.Host', tfm = 'net10.0',
-    env = {}, environment = 'Development', readyQuery = SCHEMA_PROBE, readyHeaders = {}} = {}) {
+    ports = [], env = {}, environment = 'Development', readyQuery = SCHEMA_PROBE, readyHeaders = {}} = {}) {
     const root = path.join(this.workDir, id);
     fs.mkdirSync(root, {recursive: true});
     const appsettings = {
@@ -360,8 +360,8 @@ export class Stage {
     if (!fs.existsSync(dll)) throw new Error(`${dll} is missing: stage.build({projects: ['${project}']}) first`);
     const url = `http://127.0.0.1:${port}`;
     await this.stopProc(id); // a restart: free our own port first
-    await portFree(port);
-    const spec = {db, port, provider, metadata, settings, project, tfm, env, environment, readyQuery, readyHeaders};
+    for (const p of [port, ...ports]) await portFree(p); // ports: the others its settings open
+    const spec = {db, port, ports, provider, metadata, settings, project, tfm, env, environment, readyQuery, readyHeaders};
     const {readyMs} = await this.spawn(id, 'dotnet', [dll, '--contentRoot', root, '--urls', url], {
       env: {ASPNETCORE_ENVIRONMENT: environment, DOTNET_NOLOGO: '1', ...env},
       ready: () => httpOk(`${url}/graphql`, {method: 'POST', headers: {'Content-Type': 'application/json', ...readyHeaders},

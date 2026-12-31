@@ -461,6 +461,9 @@ public class ModelConfigValidatorSecurityTests
     [InlineData("tenant_id = {tenant_id} = x")]
     [InlineData("tenant_id == {tenant_id}")]
     [InlineData("tenant_id = {}")]
+    [InlineData("tenant_id = {tenant_id} OR region = {region}")]
+    [InlineData("tenant_id = {tenant_id},{region}")]
+    [InlineData("tenant_id = {{tenant_id}}")]
     public void Validate_PolicyRowScopeMalformed_ThrowsAtLoad(string expression)
     {
         // RowScopeCompiler refuses each of these on every request to the table

@@ -191,7 +191,7 @@ namespace BifrostQL.UI.Web
                         app.Services.GetRequiredService<ILogger<Program>>().LogWarning(
                             "Vault connect to '{ServerName}' refused before binding: {Reason}",
                             server.Name, BifrostQL.Server.Logging.LogText.Escape(unreachable));
-                        if (unreachable == ConnectionProbe.CertificateNotTrusted)
+                        if (unreachable == ConnectionProbe.UntrustedServer)
                             unreachable += " " + CertificateRemedy(server);
                         return Results.BadRequest(new
                         {

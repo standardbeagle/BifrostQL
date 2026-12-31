@@ -256,6 +256,18 @@ namespace BifrostQL.Server.Test.Resp
         }
 
         [Fact]
+        public async Task Auth_UnknownUserAndWrongPassword_GetTheSameReply()
+        {
+            await using var fixture = await StartAsync(WithUser());
+
+            await fixture.Client.SendCommandAsync("AUTH", "ghost", "nope");
+            var unknown = Error(await ReadAsync(fixture));
+            await fixture.Client.SendCommandAsync("AUTH", User, "nope");
+
+            Error(await ReadAsync(fixture)).Should().Be(unknown);
+        }
+
+        [Fact]
         public async Task SubjectLessIdentity_IsRejected_NeverAnonymous()
         {
             // Arrange: the password is correct, but the mapped principal has no subject — the

@@ -644,6 +644,13 @@ namespace BifrostQL.Server.Test.Pgwire
             return this;
         }
 
+        /// <summary>Provisions a login whose verifier has its own iteration count and salt length.</summary>
+        public FakePgCredentialStore Add(string username, string secret, ClaimsPrincipal principal, int iterations, int saltBytes)
+        {
+            _logins[username] = new PgLogin(PgScramVerifier.Derive(secret, iterations, saltBytes), principal);
+            return this;
+        }
+
         public Task<PgLogin?> FindAsync(string username, CancellationToken cancellationToken)
             => Task.FromResult(_logins.TryGetValue(username, out var login) ? login : null);
     }

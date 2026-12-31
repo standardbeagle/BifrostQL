@@ -3,6 +3,7 @@ using System.Net.Security;
 using System.Security.Cryptography;
 using System.Security.Authentication;
 using System.Text;
+using BifrostQL.Server.Logging;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -163,7 +164,7 @@ namespace BifrostQL.Server.Pgwire
                 }
 
                 // Per-source and per-account throttle, checked BEFORE any credential lookup or
-                // hash work. SCRAM and cleartext both verify through PBKDF2(4096), so an
+                // hash work. SCRAM and cleartext both verify through PBKDF2, so an
                 // unbounded attempt rate is an unauthenticated CPU-exhaustion vector, and a free
                 // reconnect per guess makes the account axis necessary too. It runs after the
                 // cleartext-needs-TLS refusal, which reads no credential and costs nothing. The
@@ -176,7 +177,7 @@ namespace BifrostQL.Server.Pgwire
                     return;
                 }
 
-                var login = await _credentials.FindAsync(username, handshakeToken);
+                var login = WithDeclaredScramSettings(username, await _credentials.FindAsync(username, handshakeToken));
                 bool verified;
                 try
                 {
@@ -400,8 +401,33 @@ namespace BifrostQL.Server.Pgwire
             }
         }
 
+        /// <summary>
+        /// The login, or null when its verifier does not have the declared iteration count and salt
+        /// length. An unknown name is answered with the declared settings, so every login that is
+        /// served must have them too; one that differs is answered like an unknown name, and the
+        /// operator is told in the log.
+        /// </summary>
+        private PgLogin? WithDeclaredScramSettings(string username, PgLogin? login)
+        {
+            if (login is null
+                || (login.Verifier.Iterations == _options.ScramIterations
+                    && login.Verifier.Salt.Length == _options.ScramSaltLength))
+                return login;
+            _logger.LogError(
+                "pgwire: login {Username} is refused: its verifier has {Iterations} iterations and a {SaltLength}-byte salt, " +
+                "but PgWireOptions declares {DeclaredIterations} and {DeclaredSaltLength}. Set ScramIterations and " +
+                "ScramSaltLength to what the credential store uses, or derive this login's verifier again.",
+                LogText.Escape(username), login.Verifier.Iterations, login.Verifier.Salt.Length,
+                _options.ScramIterations, _options.ScramSaltLength);
+            return null;
+        }
+
+        /// <summary>The verifier an unknown name is checked against: the declared settings, and keys nothing matches.</summary>
+        private PgScramVerifier Decoy(string username) =>
+            PgScramVerifier.Decoy(username, _options.ScramIterations, _options.ScramSaltLength);
+
         /// <summary>AuthenticationCleartextPassword challenge; constant-time secret compare.</summary>
-        private static async Task<bool> AuthenticateCleartextAsync(Stream stream, string username, PgLogin? login, CancellationToken ct)
+        private async Task<bool> AuthenticateCleartextAsync(Stream stream, string username, PgLogin? login, CancellationToken ct)
         {
             await PgProtocolIO.WriteMessageAsync(stream, PgWireProtocol.AuthenticationRequest,
                 PgBackend.AuthenticationCleartextPassword(), ct);
@@ -416,7 +442,7 @@ namespace BifrostQL.Server.Pgwire
             // enumeration): both sides run one PBKDF2 with the same iteration count. Run the
             // verify unconditionally BEFORE the null check — short-circuiting on
             // `login is null` would skip the PBKDF2 and leak existence by timing.
-            var verifier = login?.Verifier ?? PgScramVerifier.Decoy(username);
+            var verifier = login?.Verifier ?? Decoy(username);
             var matches = verifier.VerifyPassword(Encoding.UTF8.GetString(supplied));
             return login is not null && matches;
         }
@@ -439,7 +465,7 @@ namespace BifrostQL.Server.Pgwire
             // identical, with a salt derived from the username so it is stable across
             // connections) so it fails at the proof step like a wrong password, not with an
             // earlier, distinguishable error or a salt that changes per connection.
-            var scram = ScramSha256Server.Create(login?.Verifier ?? PgScramVerifier.Decoy(username));
+            var scram = ScramSha256Server.Create(login?.Verifier ?? Decoy(username));
             try
             {
                 var serverFirst = scram.HandleClientFirst(clientFirst);

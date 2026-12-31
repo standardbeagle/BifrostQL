@@ -10,6 +10,7 @@ using BifrostQL.Server.Auth;
 using BifrostQL.Server.Pgwire;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace BifrostQL.Server.Test.Pgwire
@@ -255,6 +256,162 @@ namespace BifrostQL.Server.Test.Pgwire
             alice1.Should().Be(alice2, "a stored verifier has one salt");
             ghost1.Should().Be(ghost2, "the decoy salt must be a deterministic function of the username");
             ghost1.Should().NotBe(phantom, "a constant decoy salt would mark every unknown user");
+        }
+
+        [Theory]
+        [InlineData(8192, 16)]
+        [InlineData(4096, 24)]
+        [InlineData(10_000, 48)]
+        public async Task Scram_LoginOutsideTheDeclaredSettings_IsAnsweredLikeAnUnknownName(int iterations, int saltBytes)
+        {
+            var store = new FakePgCredentialStore()
+                .Add("alice", "s3cret", TenantPrincipal("user-alice", "tenant-a"), iterations, saltBytes);
+            var options = new PgWireOptions { AuthMethod = PgAuthMethod.ScramSha256 };
+            var handler = new PgConnectionHandler(store, BifrostAuthContextFactory.Instance, EmptyServices(), options);
+
+            var known = await FailedScramAsync(handler, "alice", "s3cret");
+            var unknown = await FailedScramAsync(handler, "ghost", "s3cret");
+
+            known.Should().Be(unknown, "the server-first message has one form for every name");
+        }
+
+        [Theory]
+        [InlineData(8192, 16)]
+        [InlineData(4096, 24)]
+        [InlineData(10_000, 48)]
+        public async Task Scram_DeclaredSettings_AreAnsweredForEveryName(int iterations, int saltBytes)
+        {
+            var store = new FakePgCredentialStore()
+                .Add("alice", "s3cret", TenantPrincipal("user-alice", "tenant-a"), iterations, saltBytes);
+            var options = new PgWireOptions { ScramIterations = iterations, ScramSaltLength = saltBytes };
+            var handler = new PgConnectionHandler(store, BifrostAuthContextFactory.Instance, EmptyServices(), options);
+
+            (await FailedScramAsync(handler, "alice", "wrong")).Should().Be(($"i={iterations}", saltBytes));
+            (await FailedScramAsync(handler, "ghost", "wrong")).Should().Be(($"i={iterations}", saltBytes));
+
+            var (client, cleanup) = await StartConnectionAsync(handler, "203.0.113.31");
+            await client.SendStartupAsync("alice");
+            await client.DoScramAsync("s3cret");
+            (await client.WaitForReadyOrErrorAsync().WaitAsync(Timeout)).ReadyForQuery.Should().BeTrue();
+            await cleanup();
+        }
+
+        [Theory]
+        [InlineData(1)]
+        [InlineData(16)]
+        [InlineData(PgScramVerifier.MaxSaltLength)]
+        public void Decoy_SaltIsStablePerName_AtEveryDeclaredLength(int saltLength)
+        {
+            var salt = PgScramVerifier.Decoy("ghost", 4096, saltLength).Salt;
+
+            salt.Should().HaveCount(saltLength);
+            PgScramVerifier.Decoy("ghost", 4096, saltLength).Salt.Should().Equal(salt);
+            if (saltLength > 1)
+                PgScramVerifier.Decoy("phantom", 4096, saltLength).Salt.Should().NotEqual(salt);
+        }
+
+        [Fact]
+        public async Task Cleartext_UnknownName_CostsTheDeclaredIterations()
+        {
+            // 1,000,000 iterations take a hundred times the rest of the exchange, so the fastest of
+            // three runs shows them whatever else the machine does. 4096 would be over at once.
+            const int iterations = 1_000_000;
+            var store = new FakePgCredentialStore()
+                .Add("alice", "s3cret", TenantPrincipal("user-alice", "tenant-a"), iterations, saltBytes: 16);
+            var handler = new PgConnectionHandler(store, BifrostAuthContextFactory.Instance, EmptyServices(),
+                new PgWireOptions
+                {
+                    AuthMethod = PgAuthMethod.Cleartext,
+                    AllowCleartextPasswordWithoutTls = true,
+                    ScramIterations = iterations,
+                });
+
+            async Task<TimeSpan> FastestRefusalAsync(string username)
+            {
+                var fastest = TimeSpan.MaxValue;
+                for (var run = 0; run < 3; run++)
+                {
+                    var (client, cleanup) = await StartConnectionAsync(handler, "203.0.113.32");
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    await client.SendStartupAsync(username);
+                    await client.DoCleartextAsync("wrong");
+                    (await client.WaitForReadyOrErrorAsync().WaitAsync(Timeout)).WasRejected.Should().BeTrue();
+                    if (clock.Elapsed < fastest) fastest = clock.Elapsed;
+                    await cleanup();
+                }
+                return fastest;
+            }
+
+            var known = await FastestRefusalAsync("alice");
+            (await FastestRefusalAsync("ghost")).Should().BeGreaterThan(known / 4);
+        }
+
+        [Fact]
+        public async Task LoginOutsideTheDeclaredSettings_IsLoggedForTheOperator_OnOneLine()
+        {
+            var store = new FakePgCredentialStore()
+                .Add("al\nice", "s3cret", TenantPrincipal("user-alice", "tenant-a"), iterations: 8192, saltBytes: 24);
+            using var logs = new CapturedLogs();
+            using var loggers = LoggerFactory.Create(b => b.AddProvider(logs));
+            var handler = new PgConnectionHandler(store, BifrostAuthContextFactory.Instance, EmptyServices(), new PgWireOptions(),
+                logger: loggers.CreateLogger<PgConnectionHandler>());
+
+            await FailedScramAsync(handler, "al\nice", "s3cret");
+            await FailedScramAsync(handler, "ghost", "s3cret");
+
+            var line = logs.Messages.Should().ContainSingle(m => m.Contains("ScramIterations")).Subject;
+            line.Should().StartWith("Error").And.Contain("8192").And.Contain("24-byte").And.NotContain("\n");
+        }
+
+        [Theory]
+        [InlineData(0, 16)]
+        [InlineData(4096, 0)]
+        [InlineData(4096, PgScramVerifier.MaxSaltLength + 1)]
+        public async Task Adapter_RefusesToStart_OnImpossibleScramSettings(int iterations, int saltLength)
+        {
+            using var cert = CreateSelfSignedCert();
+            var adapter = new PgWireAdapter(
+                new PgWireOptions { ServerCertificate = cert, ScramIterations = iterations, ScramSaltLength = saltLength },
+                new FakePgCredentialStore());
+
+            await adapter.Awaiting(a => a.StartAsync(CancellationToken.None))
+                .Should().ThrowAsync<ArgumentOutOfRangeException>().WithMessage("*Scram*");
+        }
+
+        [Fact]
+        public async Task Cleartext_LoginOutsideTheDeclaredSettings_IsRefused()
+        {
+            var store = new FakePgCredentialStore()
+                .Add("alice", "s3cret", TenantPrincipal("user-alice", "tenant-a"), iterations: 8192, saltBytes: 16);
+            await using var fixture = await PgFixture.StartAsync(store, EmptyServices(),
+                new PgWireOptions { AuthMethod = PgAuthMethod.Cleartext, AllowCleartextPasswordWithoutTls = true });
+
+            var client = new PgHandshakeClient(fixture.ClientStream);
+            await client.SendStartupAsync("alice");
+            await client.DoCleartextAsync("s3cret");
+            var result = await client.WaitForReadyOrErrorAsync().WaitAsync(Timeout);
+
+            result.ReadyForQuery.Should().BeFalse();
+            result.ErrorSqlState.Should().Be(PgWireProtocol.SqlStateInvalidPassword);
+        }
+
+        /// <summary>
+        /// Runs one SCRAM exchange that must end in invalid_password and returns the form of its
+        /// server-first message: the iteration count and the salt's length.
+        /// </summary>
+        private static async Task<(string Iterations, int SaltBytes)> FailedScramAsync(
+            PgConnectionHandler handler, string username, string password)
+        {
+            var (client, cleanup) = await StartConnectionAsync(handler, "203.0.113.30");
+            await client.SendStartupAsync(username);
+            await client.DoScramExpectingFailureAsync(password);
+            var fields = client.LastServerFirst!.Split(',');
+            var form = (fields.Single(f => f.StartsWith("i=", StringComparison.Ordinal)),
+                Convert.FromBase64String(fields.Single(f => f.StartsWith("s=", StringComparison.Ordinal))[2..]).Length);
+            var result = await client.WaitForReadyOrErrorAsync().WaitAsync(Timeout);
+            result.ErrorSqlState.Should().Be(PgWireProtocol.SqlStateInvalidPassword);
+            await cleanup();
+            return form;
         }
 
         [Fact]

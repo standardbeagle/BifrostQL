@@ -73,7 +73,8 @@ namespace BifrostQL.Server.Test.Pgwire
 
             result.HasError.Should().BeFalse();
             result.Fields.Should().BeEmpty();
-            result.CommandTag.Should().BeNullOrEmpty("EmptyQueryResponse stands in for CommandComplete");
+            result.IsEmpty.Should().BeTrue("EmptyQueryResponse stands in for CommandComplete");
+            result.CommandTag.Should().BeNullOrEmpty();
             result.TransactionStatus.Should().Be('I');
             await executor.DidNotReceiveWithAnyArgs().ExecuteAsync(default!, default);
 
@@ -84,10 +85,11 @@ namespace BifrostQL.Server.Test.Pgwire
 
         [Theory]
         [InlineData("-- hidden\nSELECT id FROM users")]
+        [InlineData("-- hidden\rSELECT id FROM users")]
         [InlineData("SELECT id FROM users -- trailing")]
         [InlineData("/* block */")]
         [InlineData("- - ping")]
-        public async Task A_comment_beside_a_statement_is_still_refused(string sql)
+        public async Task A_comment_beside_a_statement_or_in_a_block_is_refused(string sql)
         {
             var executor = FakeExecutor(UsersTable(), Array.Empty<IReadOnlyDictionary<string, object?>>(), out _);
             await using var fixture = await PgSession.StartAsync(executor);

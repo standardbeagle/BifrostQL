@@ -49,13 +49,16 @@ namespace BifrostQL.Server.Pgwire
         /// </summary>
         public bool IsEmpty { get; }
 
+        // Either one ends a -- comment, as in PostgreSQL's lexer.
+        private static readonly char[] LineEnds = { '\n', '\r' };
+
         private static bool HoldsNoStatement(string text)
         {
             for (var i = 0; i < text.Length; i++)
             {
                 if (char.IsWhiteSpace(text[i]) || text[i] == ';') continue;
                 if (string.CompareOrdinal(text, i, "--", 0, 2) != 0) return false;
-                i = text.IndexOf('\n', i);
+                i = text.IndexOfAny(LineEnds, i);
                 if (i < 0) return true;
             }
             return true;

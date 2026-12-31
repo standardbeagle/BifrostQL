@@ -673,3 +673,17 @@ describe('FormRunnerView — foreign key and money fields', () => {
     await waitFor(() => expect(db.getRows()[0].total).toBe('1400.5'));
   });
 });
+
+// A Dropdown saved for a column with nothing to choose from drew an empty
+// select: the stored value was invisible.
+describe('FormRunnerView — a Dropdown on a column with no choices', () => {
+  it('shows the stored value in the input the column takes', async () => {
+    const db = makeDb(usersTable, [{ id: 1, name: 'Ada', active: true }]);
+    const { wrapper } = harness({ query: db.query as GraphQLFetcher['query'] });
+    const def = { ...usersDef, fields: usersDef.fields.map((f) => (f.column === 'id' ? f : { ...f, control: 'select' as const })) };
+    render(createElement(FormRunnerView, { table: usersTable, definition: def }), { wrapper });
+    await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('Ada'));
+    expect(screen.getByLabelText('Name').tagName).toBe('INPUT');
+    expect(screen.getByLabelText('Active')).toBeChecked();
+  });
+});

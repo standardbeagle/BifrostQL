@@ -39,7 +39,7 @@ public sealed class DeferredConfig
     /// <summary>
     /// True when <paramref name="table"/> is the reverse-delta store
     /// (<see cref="MetadataKeys.Deferred.ChangeSetDelta.Table"/>) of a model with at least one
-    /// deferrable table. Its rows hold full before/after images of every deferrable table's rows,
+    /// deferrable table, hidden or not. Its rows hold full before/after images of every deferrable table's rows,
     /// across tenants and outside those tables' policies, so no API read may reach it: the
     /// deferred-effects hook and the undo, release and review engines read it with direct SQL.
     /// <see cref="FilterTransformersWrap"/> refuses every read, the read twin of the write refusal
@@ -52,7 +52,7 @@ public sealed class DeferredConfig
             || ModelTableReference.Find(model, MetadataKeys.Deferred.ChangeSetDelta.Table) is not { } store
             || !string.Equals(store.TableSchema, table.TableSchema, StringComparison.OrdinalIgnoreCase))
             return false;
-        return model.Tables.Any(candidate =>
+        return model.Tables.Concat(model.HiddenTables).Any(candidate =>
         {
             try { return FromTable(candidate).IsDeferrable; }
             catch (InvalidOperationException) { return true; } // unparseable: fail closed

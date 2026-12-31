@@ -91,8 +91,8 @@ builder.Services.AddSingleton(new McpAuthOptions
 ```
 
 For a shared deployment there is an HTTP variant, `AddBifrostMcpHttp` plus
-`MapBifrostMcp("/mcp")`, where each session's identity comes from the `Authorization:
-Bearer` header on the request that initiates it. Both hosts build the identical tool
+`MapBifrostMcp("/mcp")`, where each request's identity comes from its own
+`Authorization: Bearer` header. Both hosts build the identical tool
 surface from the same factory; they differ in transport and in how identity arrives.
 
 Whichever host, the adapter parses no claims itself. It hands the principal to

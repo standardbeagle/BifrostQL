@@ -191,10 +191,10 @@ namespace BifrostQL.Mcp
                 declarativeTools, beforeRequestAsync, userContextProviderAsync, warnOverBudget: true);
 
         /// <summary>
-        /// The options for one HTTP session. The mount already warned about the tool budget at host
-        /// start, so a session does not repeat it.
+        /// The options for one HTTP request (the transport is stateless). The mount already warned
+        /// about the tool budget at host start, so a request does not repeat it.
         /// </summary>
-        internal static McpServerOptions CreateSessionOptions(
+        internal static McpServerOptions CreateRequestOptions(
             IQueryIntentExecutor executor, string? endpoint, Func<IDictionary<string, object?>> userContextProvider,
             IMutationIntentExecutor? mutationExecutor, McpAuthOptions authOptions, ILogger logger,
             DeclarativeToolDocument? declarativeTools, Func<CancellationToken, ValueTask> beforeRequestAsync)
@@ -404,7 +404,7 @@ namespace BifrostQL.Mcp
         ///
         /// <para>The memo is scoped to the CALL and never outlives it, deliberately: a session-wide
         /// cache would keep serving a revoked or expired credential until disconnect — the
-        /// fail-open the HTTP transport's per-request revalidation exists to prevent. A failed
+        /// fail-open the HTTP transport's per-request identity exists to prevent. A failed
         /// resolution is not memoized either, so a refusal is re-derived rather than pinned.</para>
         /// </summary>
         private static Func<CancellationToken, ValueTask<IDictionary<string, object?>>> OncePerCall(

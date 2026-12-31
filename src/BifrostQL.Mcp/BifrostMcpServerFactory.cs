@@ -188,6 +188,28 @@ namespace BifrostQL.Mcp
             DeclarativeToolDocument? declarativeTools = null,
             Func<CancellationToken, ValueTask>? beforeRequestAsync = null,
             Func<CancellationToken, ValueTask<IDictionary<string, object?>>>? userContextProviderAsync = null)
+            => Create(executor, endpoint, userContextProvider, mutationExecutor, enableWrites, toolPolicy, logger,
+                declarativeTools, beforeRequestAsync, userContextProviderAsync, warnOverBudget: true);
+
+        /// <summary>
+        /// The options for one HTTP session. The mount already warned about the tool budget at host
+        /// start, so a session does not repeat it.
+        /// </summary>
+        internal static McpServerOptions CreateSessionOptions(
+            IQueryIntentExecutor executor, string? endpoint, Func<IDictionary<string, object?>> userContextProvider,
+            IMutationIntentExecutor? mutationExecutor, McpAuthOptions authOptions, ILogger logger,
+            DeclarativeToolDocument? declarativeTools, Func<CancellationToken, ValueTask> beforeRequestAsync)
+            => Create(executor, endpoint, userContextProvider, mutationExecutor, authOptions.EnableWrites,
+                authOptions.ToolPolicy, logger, declarativeTools, beforeRequestAsync,
+                userContextProviderAsync: null, warnOverBudget: false);
+
+        private static McpServerOptions Create(
+            IQueryIntentExecutor executor, string? endpoint, Func<IDictionary<string, object?>>? userContextProvider,
+            IMutationIntentExecutor? mutationExecutor, bool enableWrites, McpToolPolicyOptions? toolPolicy,
+            ILogger? logger, DeclarativeToolDocument? declarativeTools,
+            Func<CancellationToken, ValueTask>? beforeRequestAsync,
+            Func<CancellationToken, ValueTask<IDictionary<string, object?>>>? userContextProviderAsync,
+            bool warnOverBudget)
         {
             if (executor is null) throw new ArgumentNullException(nameof(executor));
             if (userContextProvider is not null && userContextProviderAsync is not null)
@@ -219,7 +241,7 @@ namespace BifrostQL.Mcp
             var declarativeCount = declarativeTools is null ? 0
                 : declarativeTools.Tools.Count(tool => !tool.IsMutation)
                   + (writesActive ? declarativeTools.Tools.Count(tool => tool.IsMutation) : 0);
-            EnforceToolBudget(declaredTools.Count + declarativeCount, policy.Budget, logger);
+            EnforceToolBudget(declaredTools.Count + declarativeCount, policy.Budget, warnOverBudget ? logger : null);
 
             // Per-identity tool filtering (fail-closed). Built once from the policy so tools/list and
             // tools/call agree: a role-gated tool hidden from a caller's list is also refused by name.
@@ -310,9 +332,9 @@ namespace BifrostQL.Mcp
 
         /// <summary>
         /// Builds the full listed tool surface: the always-declared built-in tools
-        /// plus any declarative tools, whose surfaces are compiled against the
-        /// endpoint's cached model (compilation fails the list before publishing an
-        /// invalid tool). Per-identity gating is applied by the caller.
+        /// plus any declarative tools, whose surfaces are built from the
+        /// endpoint's cached model (a tool that does not compile against it is
+        /// withheld). Per-identity gating is applied by the caller.
         /// </summary>
         private static async ValueTask<List<Tool>> BuildListedToolsAsync(
             IQueryIntentExecutor executor, string? endpoint,
@@ -341,9 +363,6 @@ namespace BifrostQL.Mcp
                         tools.Add(DeclarativeMutationTool.BuildTool(definition));
                     continue;
                 }
-                // Compile eagerly so an invalid declarative tool fails the list rather than
-                // publishing a surface that would only fault on call.
-                _ = DeclarativeQueryToolCompiler.Compile(definition, model, executor, endpoint);
                 tools.Add(DeclarativeToolSurface.BuildTool(definition, model));
             }
             return tools;
@@ -644,6 +663,20 @@ namespace BifrostQL.Mcp
                 return ErrorResult($"Tool '{parameters.Name}' is not available for the current identity.");
             }
 
+            var declarative = declarativeTools?.Tools.FirstOrDefault(tool => tool.Name == parameters.Name);
+            if (declarative is { IsMutation: true } && !writesActive)
+                return DisabledWriteSurfaceResult(parameters.Name);
+
+            // Every tool refuses an argument its input schema does not declare, before anything
+            // runs: dropped silently, it reads as applied.
+            if (InputSchemaOf(parameters.Name, declarative, writesActive) is { } inputSchema
+                && ToolArguments.UnknownArgumentMessage(parameters.Name, inputSchema, parameters.Arguments) is { } unknown)
+            {
+                // Identity first: a caller who establishes none is told that, not the tool's arguments.
+                await userContextProvider(cancellationToken);
+                return ErrorResult(unknown);
+            }
+
             // Data tools (read + write): argument mistakes surface as prompt-style tool
             // errors (ToolPromptException), and execution-layer rejections (missing tenant
             // context, policy-denied column, unsupported filter shape) surface the same
@@ -667,9 +700,6 @@ namespace BifrostQL.Mcp
             // Declarative tools: same unskippable intent path (transformers apply) and the
             // same funnel as every other op class. The gate check above already refused any
             // role-gated declarative tool the caller may not see.
-            var declarative = declarativeTools?.Tools.FirstOrDefault(tool => tool.Name == parameters.Name);
-            if (declarative is { IsMutation: true } && !writesActive)
-                return DisabledWriteSurfaceResult(parameters.Name);
             // One model for the check and the run: a reload between them could not slip a model
             // the check never saw under the call.
             var declarativeModel = declarative is null
@@ -679,13 +709,8 @@ namespace BifrostQL.Mcp
                 return ErrorResult(DeclarativeToolAvailability.UnavailableMessage(declarative.Name));
             if (declarative is { IsMutation: true })
             {
-                // ENABLE GATE FIRST — before any param validation, model lookup, or intent
-                // construction. A disabled write surface builds zero intent and cannot be
-                // probed for behavior (protocol-adapter-security invariant 7). writesActive
-                // implies a non-null mutationExecutor by construction.
-                if (!writesActive)
-                    return DisabledWriteSurfaceResult(parameters.Name);
-
+                // The enable gate already ran above, so writesActive holds here and implies a
+                // non-null mutationExecutor by construction.
                 IReadOnlyDictionary<string, JsonElement> mutationArgs = parameters.Arguments is null
                     ? new Dictionary<string, JsonElement>()
                     : new Dictionary<string, JsonElement>(parameters.Arguments);
@@ -735,6 +760,15 @@ namespace BifrostQL.Mcp
                 default:
                     throw new McpProtocolException($"Unknown tool '{parameters.Name}'.", McpErrorCode.InvalidParams);
             }
+        }
+
+        private static JsonElement? InputSchemaOf(string toolName, DeclarativeToolDefinition? declarative, bool writesActive)
+        {
+            if (declarative is null)
+                return BuildTools(writesActive).FirstOrDefault(tool => tool.Name == toolName)?.InputSchema;
+            return declarative.IsMutation
+                ? DeclarativeMutationTool.BuildTool(declarative).InputSchema
+                : DeclarativeToolSurface.InputSchema(declarative);
         }
 
         private static async ValueTask<ListResourcesResult> ListResourcesAsync(

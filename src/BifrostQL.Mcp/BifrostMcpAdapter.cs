@@ -238,6 +238,9 @@ namespace BifrostQL.Mcp
             RequirePinnedProfile(_services, _authOptions, nameof(BifrostMcpAdapter));
         }
 
+        /// <summary>What this adapter serves the declarative tools from.</summary>
+        internal McpServedSurface ServedSurface => new(_authOptions.Endpoint, _authOptions);
+
         /// <summary>
         /// Builds the per-call user-context provider selected by <paramref name="authOptions"/>.
         /// Identity flows ONLY through <paramref name="authContextFactory"/>: in bearer mode the

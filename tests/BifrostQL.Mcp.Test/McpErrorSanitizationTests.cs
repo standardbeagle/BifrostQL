@@ -157,13 +157,13 @@ namespace BifrostQL.Mcp.Test
 
         private static async Task<string> CallTextAsync(McpClient client, string toolName)
         {
-            var result = await client.CallToolAsync(toolName, new Dictionary<string, object?>
+            var result = await client.CallToolAsync(toolName, await client.TakenByAsync(toolName, new Dictionary<string, object?>
             {
                 ["table"] = "orders",
                 ["id"] = 1,
                 ["term"] = "probe",
                 ["group_by"] = "name",
-            });
+            }));
 
             // Asserting only IsError would be VACUOUS: the MCP SDK wraps an escaped handler
             // exception into an isError result all by itself. The MESSAGE is what differs.

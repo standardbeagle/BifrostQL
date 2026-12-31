@@ -340,7 +340,7 @@ namespace BifrostQL.Core.QueryModel
             // A binary column reads as base64, so a client compares it with that text: bind the
             // bytes it names, as a write does (BinaryInputDecoder). The text itself matched nothing.
             if (kind is OperatorKind.Comparison or OperatorKind.InList or OperatorKind.Between)
-                value = Modules.BinaryInputDecoder.DecodeFilterValue(column.ColumnType, value);
+                value = Modules.BinaryInputDecoder.DecodeFilterValue(column.ColumnType, value, dialect);
 
             // A pattern matches text. A column the read projection casts to text (a
             // Postgres timestamp, uuid or enum, typed String) is matched as that text:

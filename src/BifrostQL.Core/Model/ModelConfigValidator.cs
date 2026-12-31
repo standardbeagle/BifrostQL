@@ -140,7 +140,7 @@ namespace BifrostQL.Core.Model
             foreach (var table in model.Tables)
             {
                 ValidateAdminRoleIsModelWide(table, rootAdminRole, errors);
-                ValidateComputedColumns(table, errors);
+                ValidateComputedColumns(model, table, errors);
                 ValidateColumnReference(table, MetadataKeys.Security.TenantFilter, errors);
                 ValidateLinkRead(table, errors);
                 ValidateColumnReference(table, MetadataKeys.SoftDelete.Column, errors);
@@ -184,6 +184,7 @@ namespace BifrostQL.Core.Model
                     ValidateActorPopulator(model, table, column, errors);
                     ValidateCrypto(table, column, errors);
                     ValidateEnumLabels(columnRef, column.GetMetadataValue, errors, column.NativeEnumValues);
+                    ValidateColumnRules(table, column, columnRef, errors);
                     ValidateDescription(columnRef, () => MetadataDescriptions.Of(column), errors);
                 }
             }
@@ -253,6 +254,32 @@ namespace BifrostQL.Core.Model
             {
                 errors.Add($"  {objectRef} [{MetadataKeys.Enum.Labels}]: {ex.Message}");
             }
+        }
+
+        /// <summary>
+        /// The <c>minlength</c>, <c>maxlength</c> and <c>pattern</c> of a column, read by the
+        /// functions every write reads them with: an unusable one would load and then fail every
+        /// write of the column. A pattern on a column that opts out of server validation is only
+        /// published to clients, whose own engine judges it.
+        /// </summary>
+        private static void ValidateColumnRules(IDbTable table, ColumnDto column, string columnRef, List<string> errors)
+        {
+            foreach (var key in new[] { MetadataKeys.Validation.MinLength, MetadataKeys.Validation.MaxLength })
+            {
+                try
+                {
+                    Modules.Validation.ValidationRules.DeclaredLength(column, key);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    errors.Add($"  {columnRef} [{key}]: {ex.Message}");
+                }
+            }
+
+            if (Modules.Validation.ValidationRules.DeclaredPattern(column) is { } pattern
+                && Modules.Validation.ExtendedServerValidationTransformer.Enforces(table, column)
+                && Modules.Validation.ExtendedServerValidationTransformer.PatternProblem(pattern) is { } problem)
+                errors.Add($"  {columnRef} [{MetadataKeys.Validation.Pattern}]: '{pattern}' - {problem}");
         }
 
         /// <summary>
@@ -398,52 +425,70 @@ namespace BifrostQL.Core.Model
                 errors.Add($"  {table.TableSchema}.{table.DbName} [{MetadataKeys.Policy.AdminRole}]: the admin role is model-wide; declare it once on :root");
         }
 
-        private static void ValidateComputedColumns(IDbTable table, List<string> errors)
+        /// <summary>
+        /// The keys that declare computed columns, each read by itself through
+        /// <see cref="ComputedColumnConfigCollector.Declared"/>: a problem is reported under the
+        /// key it is in, and one bad key does not hide another's problems. The columns the engine
+        /// adds (<c>_availableTransitions</c>, <c>_can</c>) are judged with the state machine and
+        /// the policy they come from.
+        /// </summary>
+        private static void ValidateComputedColumns(IDbModel model, IDbTable table, List<string> errors)
         {
-            IReadOnlyList<ComputedColumnDefinition> definitions;
-            try
+            foreach (var key in ComputedColumnConfigCollector.DeclaredKeys)
             {
-                definitions = ComputedColumnConfigCollector.FromTable(table);
-            }
-            catch (Exception ex)
-            {
-                // FromTable parses computed-sql, computed-plugin, and file-folder; we
-                // cannot tell which one threw, so attribute the failure to whichever
-                // computed key is actually present (rather than always blaming sql).
-                var (key, value) = FirstPresentComputedKey(table);
-                errors.Add(Problem(table, key, value, ex.Message));
-                return;
-            }
-
-            foreach (var definition in definitions)
-            {
-                // Attribute the problem to the metadata key that produced the definition.
-                // computed-sql carries placeholders in Dependencies; computed-plugin carries
-                // depends= columns; file-folder (Provider + Options) carries depends= columns too.
-                // CS0618: validating the deprecated-but-functional raw-SQL kind still requires
-                // naming it here.
-#pragma warning disable CS0618
-                var key = definition.Kind == ComputedColumnKind.Sql
-                    ? MetadataKeys.Computed.Sql
-                    : definition.Options != null
-                        ? MetadataKeys.FileStorage.Folder
-                        : MetadataKeys.Computed.Provider;
-#pragma warning restore CS0618
-
-                if (definition.Kind == ComputedColumnKind.Provider
-                    && string.IsNullOrWhiteSpace(definition.ExpressionOrProvider))
+                IReadOnlyList<ComputedColumnDefinition> definitions;
+                try
                 {
-                    errors.Add(Problem(table, key, definition.Name, "provider name is empty"));
+                    definitions = ComputedColumnConfigCollector.Declared(table, key);
+                }
+                catch (Exception ex)
+                {
+                    errors.Add(Problem(table, key, table.GetMetadataValue(key), ex.Message));
+                    continue;
                 }
 
-                foreach (var dependency in definition.Dependencies)
+                if (key == MetadataKeys.Computed.Sql)
+                    ValidateRawSqlColumns(model, table, definitions, errors);
+
+                foreach (var definition in definitions)
                 {
-                    if (!ColumnExists(table, dependency))
+                    if (definition.Kind == ComputedColumnKind.Provider
+                        && string.IsNullOrWhiteSpace(definition.ExpressionOrProvider))
+                        errors.Add(Problem(table, key, definition.Name, "provider name is empty"));
+
+                    foreach (var dependency in definition.Dependencies)
                     {
-                        errors.Add(Problem(table, key, dependency,
-                            $"computed column '{definition.Name}' references a column that does not exist"));
+                        if (!ColumnExists(table, dependency))
+                            errors.Add(Problem(table, key, dependency,
+                                $"computed column '{definition.Name}' references a column that does not exist"));
                     }
                 }
+            }
+        }
+
+        /// <summary>
+        /// <c>computed-sql</c> needs the model's <c>raw-sql: enabled</c> and refuses comments and
+        /// statement separators. Both are the runtime's own refusals, which the schema build and
+        /// the first read would otherwise raise.
+        /// </summary>
+        private static void ValidateRawSqlColumns(
+            IDbModel model, IDbTable table, IReadOnlyList<ComputedColumnDefinition> definitions, List<string> errors)
+        {
+            var key = MetadataKeys.Computed.Sql;
+            foreach (var definition in definitions)
+            {
+                if (definition.ControlTokenProblem() is { } problem)
+                    errors.Add(Problem(table, key, definition.ExpressionOrProvider, problem));
+            }
+
+            try
+            {
+                if (ComputedColumnConfigCollector.RawSqlProblem(table, model, definitions) is { } problem)
+                    errors.Add(Problem(table, key, table.GetMetadataValue(key), problem));
+            }
+            catch (InvalidOperationException)
+            {
+                // The raw-sql value itself does not parse; it is reported on :root.
             }
         }
 
@@ -1061,6 +1106,34 @@ namespace BifrostQL.Core.Model
         }
 
         /// <summary>
+        /// Reports every <c>deny-mode</c> on the table and its columns that the policy collector's own
+        /// parser refuses, under that key; false when there is none.
+        /// </summary>
+        private static bool ReportDenyModes(IDbTable table, List<string> errors)
+        {
+            var reported = false;
+            Check(table.GetMetadataValue(MetadataKeys.Policy.DenyMode), column: null);
+            foreach (var column in table.Columns)
+                Check(column.GetMetadataValue(MetadataKeys.Policy.DenyMode), column.ColumnName);
+            return reported;
+
+            void Check(string? raw, string? column)
+            {
+                if (string.IsNullOrWhiteSpace(raw))
+                    return;
+                try
+                {
+                    Auth.PolicyConfigCollector.NormalizeDenyMode(raw);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    reported = true;
+                    errors.Add(Problem(table, MetadataKeys.Policy.DenyMode, column is null ? raw : $"{column}: {raw}", ex.Message));
+                }
+            }
+        }
+
+        /// <summary>
         /// Fail-fast validation for the authorization policy (<c>policy-*</c>). Every
         /// column named in <c>policy-read-deny</c> / <c>policy-write-deny</c> /
         /// <c>policy-row-scope</c> must exist on the table. The evaluator matches deny
@@ -1078,8 +1151,9 @@ namespace BifrostQL.Core.Model
             }
             catch (Exception ex)
             {
-                errors.Add(Problem(table, MetadataKeys.Policy.Actions,
-                    table.GetMetadataValue(MetadataKeys.Policy.Actions), ex.Message));
+                if (!ReportDenyModes(table, errors))
+                    errors.Add(Problem(table, MetadataKeys.Policy.Actions,
+                        table.GetMetadataValue(MetadataKeys.Policy.Actions), ex.Message));
                 return;
             }
 
@@ -3044,23 +3118,6 @@ namespace BifrostQL.Core.Model
         /// </summary>
         private static bool DbColumnExists(IDbTable table, string name)
             => !string.IsNullOrWhiteSpace(name) && table.ColumnLookup.ContainsKey(name);
-
-        /// <summary>
-        /// Picks the computed-* metadata key actually present on the table so a parse
-        /// failure is attributed to the real source rather than always to computed-sql.
-        /// </summary>
-        private static (string Key, string? Value) FirstPresentComputedKey(IDbTable table)
-        {
-            var sql = table.GetMetadataValue(MetadataKeys.Computed.Sql);
-            if (!string.IsNullOrWhiteSpace(sql))
-                return (MetadataKeys.Computed.Sql, sql);
-
-            var plugin = table.GetMetadataValue(MetadataKeys.Computed.Provider);
-            if (!string.IsNullOrWhiteSpace(plugin))
-                return (MetadataKeys.Computed.Provider, plugin);
-
-            return (MetadataKeys.FileStorage.Folder, table.GetMetadataValue(MetadataKeys.FileStorage.Folder));
-        }
 
         /// <summary>
         /// Whether the table's ROWS are narrowed by a policy derived from the caller's

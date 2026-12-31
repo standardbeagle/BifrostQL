@@ -318,12 +318,18 @@ namespace BifrostQL.Server
             }
 
             services.AddSingleton(this);
-            services.AddSingleton(BuildPathCache());
+            var pathCache = BuildPathCache();
+            services.AddSingleton(pathCache);
             var userContextFunctions = new UserContextFunctionDeclarations();
+            var linkReads = new LinkReadDeclarations(pathCache, _profileRegistry);
             foreach (var endpoint in _endpoints)
-                userContextFunctions.Add(endpoint.Path.ToLowerInvariant(),
-                    endpoint.Metadata, endpoint.MetadataSources);
+            {
+                var path = endpoint.Path.ToLowerInvariant();
+                userContextFunctions.Add(path, endpoint.Metadata, endpoint.MetadataSources);
+                linkReads.Add(path, endpoint.Metadata, endpoint.MetadataSources);
+            }
             services.AddSingleton(userContextFunctions);
+            services.AddSingleton(linkReads);
             services.AddSingleton<IHttpContextAccessor, HttpContextAccessor>();
 
             BifrostServiceRegistrar.RegisterWorkflowServices(services);
@@ -331,6 +337,7 @@ namespace BifrostQL.Server
             // Register unconditionally so a runtime ReplaceAll on this same instance
             // is visible even if it starts empty.
             services.AddSingleton(_profileRegistry);
+            services.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter, UnknownProfileModuleWarning>();
 
             BifrostServiceRegistrar.RegisterTransformerServices(
                 services,

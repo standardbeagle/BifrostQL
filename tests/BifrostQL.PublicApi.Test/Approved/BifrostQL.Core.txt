@@ -423,11 +423,13 @@ namespace BifrostQL.Core.Crypto
     public sealed class FileDataEncryptionKeyStore : BifrostQL.Core.Crypto.IDataEncryptionKeyStore
     {
         public FileDataEncryptionKeyStore(string rootDirectory) { }
+        public System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyCollection<string>?> ListAsync(string prefix, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.ValueTask<byte[]?> LoadAsync(string keyRef, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.ValueTask StoreAsync(string keyRef, byte[] wrappedDek, System.Threading.CancellationToken cancellationToken = default) { }
     }
     public interface IDataEncryptionKeyStore
     {
+        System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyCollection<string>?> ListAsync(string prefix, System.Threading.CancellationToken cancellationToken = default);
         System.Threading.Tasks.ValueTask<byte[]?> LoadAsync(string keyRef, System.Threading.CancellationToken cancellationToken = default);
         System.Threading.Tasks.ValueTask StoreAsync(string keyRef, byte[] wrappedDek, System.Threading.CancellationToken cancellationToken = default);
     }
@@ -438,6 +440,7 @@ namespace BifrostQL.Core.Crypto
     public sealed class InMemoryDataEncryptionKeyStore : BifrostQL.Core.Crypto.IDataEncryptionKeyStore
     {
         public InMemoryDataEncryptionKeyStore() { }
+        public System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyCollection<string>?> ListAsync(string prefix, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.ValueTask<byte[]?> LoadAsync(string keyRef, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.ValueTask StoreAsync(string keyRef, byte[] wrappedDek, System.Threading.CancellationToken cancellationToken = default) { }
     }
@@ -2714,9 +2717,11 @@ namespace BifrostQL.Core.Modules.Chat
     public sealed class ChatToolConfirmationDecisionActivity : BifrostQL.Core.Modules.Chat.ChatCompletionEvent, System.IEquatable<BifrostQL.Core.Modules.Chat.ChatToolConfirmationDecisionActivity>
     {
         public ChatToolConfirmationDecisionActivity(string ToolName, string ConfirmationId, string Table, string Operation, bool Approved, string? Reason) { }
+        public int? AffectedRows { get; init; }
         public bool Approved { get; init; }
         public string ConfirmationId { get; init; }
         public string Operation { get; init; }
+        public int ProposedRows { get; init; }
         public string? Reason { get; init; }
         public string Table { get; init; }
         public string ToolName { get; init; }
@@ -2724,6 +2729,7 @@ namespace BifrostQL.Core.Modules.Chat
     public sealed class ChatToolConfirmationOutcome : System.IEquatable<BifrostQL.Core.Modules.Chat.ChatToolConfirmationOutcome>
     {
         public ChatToolConfirmationOutcome(bool Approved, string? Reason, BifrostQL.Core.Modules.Chat.ChatToolResult Result) { }
+        public int? AffectedRows { get; init; }
         public bool Approved { get; init; }
         public string? Reason { get; init; }
         public BifrostQL.Core.Modules.Chat.ChatToolResult Result { get; init; }
@@ -3912,6 +3918,7 @@ namespace BifrostQL.Core.QueryModel
         string GetOperator(string op);
         BifrostQL.Core.QueryModel.IdentityInsertSyntax IdentityInsert(string tableReference);
         bool InsertReturnsKeyColumn(System.Collections.Generic.IReadOnlyList<string> keyColumns);
+        bool IsRowVersion(string dataType);
         string LikePattern(string paramName, BifrostQL.Core.QueryModel.LikePatternType patternType);
         string? ListenStatement(string channel);
         string LowerExpression(BifrostQL.Core.QueryModel.SqlExpr expr, BifrostQL.Core.Model.IDbTable table, BifrostQL.Core.QueryModel.SqlParameterCollection parameters, string? tableAlias = null);
@@ -4214,6 +4221,7 @@ namespace BifrostQL.Core.QueryModel
         public virtual string GetOperator(string op) { }
         public virtual BifrostQL.Core.QueryModel.IdentityInsertSyntax IdentityInsert(string tableReference) { }
         public virtual bool InsertReturnsKeyColumn(System.Collections.Generic.IReadOnlyList<string> keyColumns) { }
+        public virtual bool IsRowVersion(string dataType) { }
         protected abstract string KeyIntText(string integer);
         protected abstract string KeyTextInt(string text);
         protected abstract string KeyTextLength(string text);

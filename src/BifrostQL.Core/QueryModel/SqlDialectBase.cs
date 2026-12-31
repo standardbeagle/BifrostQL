@@ -304,6 +304,9 @@ public abstract class SqlDialectBase : ISqlDialect
     public virtual string? StatementRowCountExpression => null;
 
     /// <inheritdoc />
+    public virtual bool IsRowVersion(string dataType) => false;
+
+    /// <inheritdoc />
     public virtual bool UpdateCountMayOmitUnchangedRows => false;
 
     /// <inheritdoc />
@@ -814,8 +817,9 @@ public abstract class SqlDialectBase : ISqlDialect
     /// (UPPER/LOWER/LEN/BYTE_LEN/COALESCE/ABS/ROUND) is closed: an unrecognized name throws a
     /// <see cref="BifrostExecutionError"/> naming the symbol rather than passing arbitrary
     /// text through as a function call. Most names are identical across engines; only
-    /// LEN and BYTE_LEN differ (SQL Server overrides them), so the default maps both to the
-    /// <c>LENGTH</c> used by PostgreSQL, MySQL, and SQLite, which counts bytes on a binary value.
+    /// LEN (a text's characters) and BYTE_LEN (a binary value's bytes) differ. The default maps
+    /// both to the <c>LENGTH</c> of PostgreSQL and SQLite, which counts characters of a text and
+    /// bytes of a binary value; SQL Server and MySQL override what does not fit.
     /// </summary>
     protected virtual string MapFunctionName(string name) => name switch
     {

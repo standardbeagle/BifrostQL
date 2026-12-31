@@ -91,10 +91,12 @@ namespace BifrostQL.Mcp
                         $"Example: {{\"{column.ColumnName}\":{{\"_eq\":\"value\"}}}} or {{\"{column.ColumnName}\":{{\"_in\":[1,2,3]}}}}.");
 
                 var clrValue = ToClrValue(property.Value);
-                if (ListOperators.Contains(op) && clrValue is not IEnumerable<object?>)
+                var isRange = op is FilterOperators.Between or FilterOperators.NBetween;
+                if (ListOperators.Contains(op) &&
+                    (clrValue is not IEnumerable<object?> list || (isRange && list.Count() != 2)))
                     throw new ToolPromptException(
                         $"Operator '{op}' requires an array value, e.g. " +
-                        (op is FilterOperators.Between or FilterOperators.NBetween
+                        (isRange
                             ? $"{{\"{column.ColumnName}\":{{\"{op}\":[low,high]}}}} (exactly two bounds)."
                             : $"{{\"{column.ColumnName}\":{{\"{op}\":[v1,v2]}}}}."));
                 ops[op] = clrValue;

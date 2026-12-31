@@ -186,7 +186,7 @@ public sealed class SqlExprLoweringTest
         sql.Should().Be(expected);
     }
 
-    // --- Function name mapping: LEN is SQL Server, LENGTH elsewhere --------------------
+    // --- Function name mapping: LEN counts a text's characters -------------------------
 
     [Fact]
     public void LowerExpression_LenFunction_MapsPerDialect()
@@ -197,8 +197,9 @@ public sealed class SqlExprLoweringTest
             .Should().Be("LEN([Name])");
         PostgresDialect.Instance.LowerExpression(expr, UsersTable(), new SqlParameterCollection())
             .Should().Be("LENGTH(\"Name\")");
+        // MySQL's LENGTH counts the bytes of a text.
         MySqlDialect.Instance.LowerExpression(expr, UsersTable(), new SqlParameterCollection())
-            .Should().Be("LENGTH(`Name`)");
+            .Should().Be("CHAR_LENGTH(`Name`)");
         SqliteDialect.Instance.LowerExpression(expr, UsersTable(), new SqlParameterCollection())
             .Should().Be("LENGTH(\"Name\")");
     }

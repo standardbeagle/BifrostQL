@@ -64,7 +64,12 @@ public sealed class QueryTransformerService : IQueryTransformerService
         if (_keyManager is null)
             return;
         foreach (var keyRef in BlindIndexedKeyRefs(model))
-            await _keyManager.GetDataKeyAsync(keyRef, cancellationToken);
+        {
+            // The model may name keys this query does not need. A failed one was logged, and is
+            // refused by GetCachedBlindIndexKey if a predicate does need it.
+            try { await _keyManager.GetDataKeyAsync(keyRef, cancellationToken); }
+            catch (BifrostExecutionError) { }
+        }
     }
 
     private static IEnumerable<string> BlindIndexedKeyRefs(IDbModel model)

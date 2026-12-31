@@ -171,14 +171,7 @@ namespace BifrostQL.Server
             var carried = await UserContextFunctionStep.CarriedClaimTypesAsync(context.RequestServices).ConfigureAwait(false);
             if (carried.Count > 0 && normalized.Identity is ClaimsIdentity normalizedIdentity)
             {
-                foreach (var claim in principal.Claims)
-                {
-                    // Never the issuer: on the normalized cookie it would route the principal
-                    // back through the provider's mapper.
-                    if (carried.Contains(claim.Type) && claim.Type != "iss"
-                        && !normalizedIdentity.HasClaim(claim.Type, claim.Value))
-                        normalizedIdentity.AddClaim(new Claim(claim.Type, claim.Value, claim.ValueType));
-                }
+                UserContextArgumentReader.CarryClaims(principal, normalizedIdentity, carried);
             }
 
             await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, normalized)

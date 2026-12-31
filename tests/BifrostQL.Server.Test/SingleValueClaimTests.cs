@@ -146,7 +146,90 @@ namespace BifrostQL.Server.Test
             logged.Exception!.Message.Should().Contain($"'{type}'").And.NotContain(first).And.NotContain(second);
         }
 
+        // ---- claims carried on the re-issued session cookie ----
+
+        [Theory]
+        [InlineData("sub")]
+        [InlineData(ClaimTypes.NameIdentifier)]
+        public void CarriedSubject_BesideACustomMappersId_StillSignsIn_AndReachesTheFunction(string rawType)
+        {
+            // A host's own mapper may give the identity an id that is not the raw subject.
+            var session = Session(new AppIdentity(id: "google:42", provider: "custom"), "claim:sub", (rawType, "42"));
+
+            Project(session)["id"].Should().Be("google:42");
+            UserContextArgumentReader.Claim(session, "sub").Should().Be("42");
+        }
+
+        [Fact]
+        public void CarriedTenant_NeverBecomesTheSessionsTenant()
+        {
+            var session = Session(new AppIdentity(id: "42", provider: "custom"),
+                $"claim:{LocalAuthClaims.Tenant}", (LocalAuthClaims.Tenant, First));
+
+            Project(session).Should().NotContainKey(MetadataKeys.Auth.DefaultTenantContextKey);
+            UserContextArgumentReader.Claim(session, LocalAuthClaims.Tenant).Should().Be(First);
+        }
+
+        [Fact]
+        public void CarriedSubject_EqualToTheMappedId_KeepsItsName()
+        {
+            var session = Session(new AppIdentity(id: "42", provider: "oidc:google"), "claim:sub", ("sub", "42"));
+
+            session.HasClaim("sub", "42").Should().BeTrue();
+            Project(session)["id"].Should().Be("42");
+        }
+
+        [Fact]
+        public void CarriedName_OnAProvidersOwnPrincipal_IsNotRead()
+            => UserContextArgumentReader.Claim(
+                    Principal(("iss", GoogleIssuer), ("sub", First), ("bifrost:carried:sub", Second)), "sub")
+                .Should().Be(First);
+
+        // ---- endpoints that act on the caller without projecting it ----
+
+        [Theory]
+        [InlineData(ClaimTypes.NameIdentifier)]
+        [InlineData(LocalAuthClaims.Provider)]
+        public async Task MfaEndpoints_TwoDifferentValues_Are403(string type)
+        {
+            var context = new DefaultHttpContext
+            {
+                RequestServices = Services(),
+                User = LocalPrincipal(type, (type, LocalUserStore.ProviderName), (type, Second)),
+            };
+
+            (await LocalMfaEndpoint.SignedInAsync(context)).Should().BeNull();
+            context.Response.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+        }
+
+        [Fact]
+        public async Task AdminEndpoints_TwoDifferentSubjects_Are403()
+        {
+            await using var services = new ServiceCollection()
+                .AddSingleton(new LocalAuthOptions { AdminRole = "admin" }).BuildServiceProvider();
+            var context = new DefaultHttpContext
+            {
+                RequestServices = services,
+                User = Principal((ClaimTypes.NameIdentifier, First), (ClaimTypes.NameIdentifier, Second), (ClaimTypes.Role, "admin")),
+            };
+            context.Request.Method = HttpMethods.Post;
+            context.Request.ContentType = "application/json";
+            context.Request.Body = new MemoryStream("{\"userId\":\"target\"}"u8.ToArray());
+
+            (await LocalAuthEndpoint.ReadAdminTargetAsync(context)).Should().BeNull();
+            context.Response.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+        }
+
         // ---- helpers ----
+
+        /// <summary>The session principal the login gate re-issues for <paramref name="identity"/>.</summary>
+        private static ClaimsPrincipal Session(AppIdentity identity, string arguments, params (string, string)[] raw)
+        {
+            var session = LocalAuthEndpoint.BuildPrincipal(identity);
+            UserContextArgumentReader.CarryClaims(Principal(raw), (ClaimsIdentity)session.Identity!,
+                UserContextArgumentReader.ClaimTypes(UserContextFunctionConfig.ParseArguments(arguments)));
+            return session;
+        }
 
         private static void AssertNamesClaimOnly(Exception refusal, string claimType)
             => refusal.Message.Should().Contain($"'{claimType}'").And.NotContain(First).And.NotContain(Second);

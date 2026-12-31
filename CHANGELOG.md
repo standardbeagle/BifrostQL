@@ -79,6 +79,39 @@ apply each breaking or behaviour-change step on the way.
 - **ER diagram: the exported PNG keeps arrowheads, dashed lines and edge labels**, and says "No primary key (read-only)" as the diagram does.
 - **ER diagram: a relationship label no longer covers its whole line.**
 - **ER diagram: "Open in ERD" on a junction table shows the whole diagram**, not the previously chosen table's neighbourhood.
+- **MCP's `bifrost_search` finds rows in a table that has a hidden, masked or encrypted text column.** It used to
+  compare every text column, the server refused that read, and the whole table dropped out of the results without a
+  word. It now searches the columns the caller may filter by. When two schemas have a table of the same name, each hit
+  names its table as `schema.name`, so the name works in the next call.
+
+- **A form field set to Dropdown on a column with no choices shows its value.** On a column that is neither a foreign
+  key nor an enum, it is now the plain input the column takes.
+- **Long plain text opens in the content panel.** A `nvarchar(max)` value the column cut off had no expand button.
+- **The record form shows a binary value's real size.** It could count one or two bytes too many.
+- **The content panel shows that it is loading** while a large value is fetched.
+- **Editing a report and saving it no longer drops parts of it.** The filter, sum totals, footer, page size, column
+  labels and lower group levels stay. When a change of table or grouping takes one of them out, the editor says which
+  before you save.
+- **A report over a saved query now runs that query's filter.** It showed the whole table. A saved query that joins
+  tables, reads another table or is gone gives a message and no rows.
+- **A stored report that is not valid says what is wrong** when you click it, instead of showing nothing.
+- **Opening and saving a chart or a form keeps fields the editor does not use.**
+
+- **`undo` and `rejectDeferredChangeSet` restore a row with columns the database fills itself.** Undoing a delete on
+  a table keyed by a SQL Server `IDENTITY` or a PostgreSQL `GENERATED ALWAYS AS IDENTITY` column answered
+  `DATABASE_ERROR`, and the change set stayed `undoing`, so every retry failed the same way. Computed columns, a SQL
+  Server `rowversion` and the period columns of a system-versioned table had the same effect, on the undo of an update
+  too. The row now comes back under its old number, and the database fills the rest. A change set left `undoing`
+  finishes on the next `undo`. A client's own insert still cannot choose a number the database refuses. On SQL Server
+  the restore uses `SET IDENTITY_INSERT`, for which the login needs `ALTER` on the table; without it the undo answers
+  `PERMISSION_DENIED` and can be tried again once it is granted. A dialect of your own can override the new
+  `ISqlDialect.IdentityInsert`.
+
+- **A delete that names a SQL Server `rowversion` works.** It failed with `DATABASE_ERROR`, and so did the undo of an
+  insert into a table whose concurrency token is one.
+
+- **A system-versioned SQL Server table takes inserts.** Its period columns were required in the insert input, though
+  the database lets nobody write them. They are now read-only.
 
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 

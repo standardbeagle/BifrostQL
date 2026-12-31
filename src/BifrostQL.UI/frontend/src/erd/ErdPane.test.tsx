@@ -174,10 +174,13 @@ describe('ErdPane relationships and export', () => {
     try {
       const { container } = render(<div className="erd-canvas-host"><ErdPane fetcher={fetcher as never} onOpenTable={vi.fn()} /></div>);
       await screen.findByTitle('Open comments in editor');
-      // What React Flow puts on the page: an SVG edge layer inside the viewport.
+      // What React Flow puts on the page: an SVG edge layer inside the viewport,
+      // each path in the group RelationshipEdge draws for its relationship.
+      const [edge] = mapSchemaToErd(normalizeErdSchema(polymorphicSchemaFixture)).edges;
       const viewport = document.createElement('div');
       viewport.className = 'react-flow__viewport';
-      viewport.innerHTML = '<svg><path class="react-flow__edge-path" d="M 0 0 L 100 100"></path></svg>';
+      viewport.innerHTML = '<svg><g><path class="react-flow__edge-path" d="M 0 0 L 100 100"></path></g></svg>';
+      viewport.querySelector('g')!.dataset.erdEdge = edge.id;
       container.querySelector('.erd-canvas')!.appendChild(viewport);
 
       fireEvent.click(screen.getByRole('button', { name: 'Export PNG' }));

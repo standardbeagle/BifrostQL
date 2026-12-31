@@ -365,6 +365,7 @@ namespace BifrostQL.Core.Auth
     {
         public VisibleTable(BifrostQL.Core.Model.IDbTable table, System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Model.ColumnDto> columns) { }
         public System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Model.ColumnDto> Columns { get; }
+        public System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Model.ColumnDto> FilterColumns { get; }
         public System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Model.ColumnDto> KeyColumns { get; }
         public BifrostQL.Core.Model.IDbTable Table { get; }
         public BifrostQL.Core.Model.ITypeMapper? TypeMapper { get; init; }
@@ -3903,6 +3904,7 @@ namespace BifrostQL.Core.QueryModel
         string EscapeIdentifier(string identifier);
         string EscapeLikeValue(string value);
         string GetOperator(string op);
+        BifrostQL.Core.QueryModel.IdentityInsertSyntax IdentityInsert(string tableReference);
         bool InsertReturnsKeyColumn(System.Collections.Generic.IReadOnlyList<string> keyColumns);
         string LikePattern(string paramName, BifrostQL.Core.QueryModel.LikePatternType patternType);
         string? ListenStatement(string channel);
@@ -3925,6 +3927,14 @@ namespace BifrostQL.Core.QueryModel
         string? UnfilteredCountSql(string? schema, string tableName);
         string UtcNowPlusSecondsSql(int seconds);
         BifrostQL.Core.Resolvers.RawSqlValidationResult ValidateReadOnlySql(string sql);
+    }
+    public sealed class IdentityInsertSyntax
+    {
+        public static readonly BifrostQL.Core.QueryModel.IdentityInsertSyntax None;
+        public IdentityInsertSyntax() { }
+        public string After { get; init; }
+        public string Before { get; init; }
+        public string BeforeValues { get; init; }
     }
     public static class JoinKeyNames
     {
@@ -4194,6 +4204,7 @@ namespace BifrostQL.Core.QueryModel
         protected string EscapeKeySegment(BifrostQL.Core.QueryModel.SqlDialectBase.KeySegmentText text) { }
         public virtual string EscapeLikeValue(string value) { }
         public virtual string GetOperator(string op) { }
+        public virtual BifrostQL.Core.QueryModel.IdentityInsertSyntax IdentityInsert(string tableReference) { }
         public virtual bool InsertReturnsKeyColumn(System.Collections.Generic.IReadOnlyList<string> keyColumns) { }
         protected abstract string KeyIntText(string integer);
         protected abstract string KeyTextInt(string text);

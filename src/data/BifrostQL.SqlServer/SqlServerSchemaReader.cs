@@ -134,7 +134,11 @@ SELECT DB_NAME() AS TABLE_CATALOG
        END) AS NUMERIC_SCALE
       ,CAST(c.is_identity AS int) AS IS_IDENTITY
       -- rowversion (DATA_TYPE 'timestamp') is engine-assigned on every write: read-only like a computed column.
-      ,CASE WHEN c.is_computed = 1 OR ISNULL(st.name, ut.name) = 'timestamp' THEN 1 ELSE 0 END AS IS_COMPUTED
+      -- So are the period columns of a system-versioned table. sys.columns has generated_always_type since
+      -- SQL Server 2016; on an older server the name in the subquery is before_2016's.
+      ,CASE WHEN c.is_computed = 1 OR ISNULL(st.name, ut.name) = 'timestamp'
+            OR (SELECT generated_always_type FROM sys.columns g WHERE g.object_id = c.object_id AND g.column_id = c.column_id) <> 0
+            THEN 1 ELSE 0 END AS IS_COMPUTED
       -- A bound default, identity or rowversion is server-assigned.
       ,CASE WHEN c.default_object_id <> 0 OR ISNULL(st.name, ut.name) = 'timestamp'
             OR c.is_identity = 1
@@ -154,6 +158,7 @@ SELECT DB_NAME() AS TABLE_CATALOG
   INNER JOIN sys.columns c ON c.object_id = o.object_id
   LEFT JOIN sys.types ut ON ut.user_type_id = c.user_type_id
   LEFT JOIN sys.types st ON st.user_type_id = c.system_type_id
+  CROSS JOIN (SELECT 0 AS generated_always_type) before_2016
   WHERE o.type IN ('U', 'V')
   ORDER BY TABLE_CATALOG, TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION
 OPTION (KEEPFIXED PLAN);

@@ -61,6 +61,18 @@ public sealed class ComputedColumnConfigTests
             "  dbo.Orders [computed-sql]: '{Total} -- comment' - Computed SQL column 'bad' contains unsupported SQL control tokens.");
     }
 
+    [Fact]
+    public void Validate_ExpressionWithAnUnknownFunction_FailsLoad()
+    {
+        Problems((MetadataKeys.Computed.Expression, "x:String:REVERSE(Name)")).Should().Equal(
+            "  dbo.Orders [computed-expr]: 'x:String:REVERSE(Name)' - Unknown SQL function 'REVERSE'. " +
+            "Allowed functions: UPPER, LOWER, LEN, BYTE_LEN, ABS, ROUND, COALESCE.");
+    }
+
+    [Fact]
+    public void Validate_ExpressionWithAKnownFunctionInAnyCase_Loads()
+        => Problems((MetadataKeys.Computed.Expression, "x:String:upper(coalesce(Name, 'none'))")).Should().BeEmpty();
+
     private static string[] Problems(params (string Key, string Value)[] metadata) => Problems(rawSql: false, metadata);
 
     private static string[] ProblemsWithRawSql(params (string Key, string Value)[] metadata) => Problems(rawSql: true, metadata);

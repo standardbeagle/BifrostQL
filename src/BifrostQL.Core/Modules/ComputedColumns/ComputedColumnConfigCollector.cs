@@ -302,10 +302,9 @@ public static class ComputedColumnConfigCollector
     /// references, string/numeric literals, allow-listed function calls, and <c>||</c>
     /// concatenation — because the whole point of the Expression kind is that the author cannot
     /// express verbatim SQL: literals become <see cref="SqlExpr.Lit"/> (bound parameters at
-    /// lowering) and bare identifiers become <see cref="SqlExpr.Col"/> (schema-validated). The
-    /// closed function allow-list is enforced once, at lowering
-    /// (<c>SqlDialectBase.MapFunctionName</c>), so it is not duplicated here. Syntax errors
-    /// fail fast with <see cref="BifrostExecutionError"/> at config-collection time.
+    /// lowering) and bare identifiers become <see cref="SqlExpr.Col"/> (schema-validated). A
+    /// function outside the closed allow-list (<see cref="SqlExprFunctions"/>) and a syntax error
+    /// both fail with <see cref="BifrostExecutionError"/> at config-collection time.
     /// </summary>
     private static class ComputedExpressionParser
     {
@@ -383,6 +382,9 @@ public static class ComputedColumnConfigCollector
                     if (position < tokens.Count && tokens[position].Kind == TokenKind.LParen)
                     {
                         position++;
+                        var function = token.Text.ToUpperInvariant();
+                        if (SqlExprFunctions.UnknownProblem(function) is { } unknown)
+                            throw new BifrostExecutionError(unknown);
                         var args = new List<SqlExpr>();
                         if (position < tokens.Count && tokens[position].Kind != TokenKind.RParen)
                         {
@@ -394,7 +396,7 @@ public static class ComputedColumnConfigCollector
                             }
                         }
                         Expect(tokens, ref position, TokenKind.RParen);
-                        return new SqlExpr.Fn(token.Text.ToUpperInvariant(), args);
+                        return new SqlExpr.Fn(function, args);
                     }
 
                     dependencies.Add(token.Text);

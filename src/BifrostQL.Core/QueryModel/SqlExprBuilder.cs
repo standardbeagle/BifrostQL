@@ -54,16 +54,20 @@ public static class SqlExprFunctions
     /// <summary>True when <paramref name="name"/> is an exact (case-sensitive) allow-list entry.</summary>
     public static bool IsKnown(string name) => _arities.ContainsKey(name);
 
+    /// <summary>The refusal of a <paramref name="name"/> outside the allow-list, or null when it is known.</summary>
+    internal static string? UnknownProblem(string name)
+        => IsKnown(name) ? null : $"Unknown SQL function '{name}'. Allowed functions: {string.Join(", ", _arities.Keys)}.";
+
     /// <summary>
     /// Validates a function call at build time. Throws <see cref="SqlExprBuildException"/> naming the
     /// offending symbol when the function is unknown or the argument count is out of range.
     /// </summary>
     public static void ValidateCall(string name, int argCount)
     {
-        if (!_arities.TryGetValue(name, out var arity))
-            throw new SqlExprBuildException(
-                $"Unknown SQL function '{name}'. Allowed functions: {string.Join(", ", _arities.Keys)}.");
+        if (UnknownProblem(name) is { } unknown)
+            throw new SqlExprBuildException(unknown);
 
+        var arity = _arities[name];
         var tooFew = argCount < arity.Min;
         var tooMany = arity.Max is int max && argCount > max;
         if (tooFew || tooMany)

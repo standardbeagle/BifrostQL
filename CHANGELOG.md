@@ -129,6 +129,9 @@ apply each breaking or behaviour-change step on the way.
   answered "Database connection failed." and the log named neither key nor table. The same goes for a `computed-sql`
   column with a comment in it, which loaded and failed the queries that selected it.
 
+- **A `computed-expr` with an unknown function is refused at startup.** `REVERSE(name)` loaded, and each query that
+  selected the field failed.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

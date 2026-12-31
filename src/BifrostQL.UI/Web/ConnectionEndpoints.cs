@@ -16,7 +16,7 @@ namespace BifrostQL.UI.Web
             Results.Json(new { error = "Database servers can only be listed from this machine.", databases = Array.Empty<string>() },
                 statusCode: StatusCodes.Status403Forbidden);
 
-        private const string UntrustedServerError = "Could not connect: " + ConnectionProbe.UntrustedServer
+        private const string CertificateRefusedError = "Could not connect: " + ConnectionProbe.CertificateRefused
             + " If you trust this server and its certificate is self-signed or internally issued, tick \"Trust Server Certificate\". "
             + "That accepts any certificate the server presents, so only do it on a network path you trust.";
 
@@ -67,8 +67,8 @@ namespace BifrostQL.UI.Web
                 }
                 catch (Exception ex)
                 {
-                    if (attempted is { } engine && ConnectionProbe.IsUntrustedServer(engine, ex))
-                        return Results.BadRequest(new { error = UntrustedServerError, databases = Array.Empty<string>() });
+                    if (attempted is { } engine && ConnectionProbe.IsCertificateRefused(engine, ex))
+                        return Results.BadRequest(new { error = CertificateRefusedError, databases = Array.Empty<string>() });
                     return Results.BadRequest(new { error = SecretScrubber.Scrub(ex.Message) ?? "", databases = Array.Empty<string>() });
                 }
             });

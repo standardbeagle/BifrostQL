@@ -74,6 +74,16 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **MCP's `bifrost_search` finds rows in a table that has a hidden, masked or encrypted text column.** It used to
+  compare every text column, the server refused that read, and the whole table dropped out of the results without a
+  word. It now searches the columns the caller may filter by. When two schemas have a table of the same name, each hit
+  names its table as `schema.name`, so the name works in the next call.
+
+- **A form field set to Dropdown on a column with no choices shows its value.** On a column that is neither a foreign
+  key nor an enum, it is now the plain input the column takes.
+- **Long plain text opens in the content panel.** A `nvarchar(max)` value the column cut off had no expand button.
+- **The record form shows a binary value's real size.** It could count one or two bytes too many.
+- **The content panel shows that it is loading** while a large value is fetched.
 - **Editing a report and saving it no longer drops parts of it.** The filter, sum totals, footer, page size, column
   labels and lower group levels stay. When a change of table or grouping takes one of them out, the editor says which
   before you save.
@@ -97,6 +107,13 @@ apply each breaking or behaviour-change step on the way.
 
 - **A system-versioned SQL Server table takes inserts.** Its period columns were required in the insert input, though
   the database lets nobody write them. They are now read-only.
+
+- **Approving a queued change that no longer changes a row is refused.** When the row was deleted after the request,
+  or moved out of the requester's reach, `approve` answered `true` and `pending_changes` said `approved`, though
+  nothing had been written. Now `approve` answers `CONFLICT`, nothing is recorded, and the change stays `pending`:
+  reject it, or approve it again once the row can be written. An insert that a trigger drops on
+  PostgreSQL or SQLite is refused the same way. An update that sets the values the row already holds is still
+  approved. A client's own write that matches no row is the no-op it was.
 
 - **A misspelled `self-approve` is refused on a table with `hold-events: until-approved`.** Without
   `approval: enabled` on the same table, a value such as `flase` loaded and counted as `true`, so a requester could

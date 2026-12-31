@@ -158,6 +158,27 @@ namespace BifrostQL.Mcp.Test
             });
         }
 
+        [Fact]
+        public async Task Search_ReadsBothTablesThatShareAName_AndNamesEachSoItResolvesAgain()
+        {
+            var visible = AnonymousVisible(Model());
+            foreach (var args in new[]
+            {
+                new Dictionary<string, object?> { ["term"] = "match" },
+                new Dictionary<string, object?> { ["term"] = "match", ["tables"] = new[] { "sales.orders", "hr.orders", "HR.orders" } },
+            })
+            {
+                await WithClientAsync(new OneRowExecutor(Model()), async client =>
+                {
+                    var found = (await client.CallToolAsync("bifrost_search", args)).StructuredContent!.Value;
+                    foreach (var list in new[] { "results", "tables" })
+                        found.GetProperty(list).EnumerateArray().Select(r => r.GetProperty("table").GetString()!)
+                            .Should().BeEquivalentTo(new[] { "hr.orders", "sales.orders" }, "each hit's table goes back to bifrost_row_context as it is")
+                            .And.AllSatisfy(name => SchemaReadVisibility.FindByClientName(visible, name).Should().NotBeNull());
+                });
+            }
+        }
+
         private static async Task<string> ErrorTextAsync(McpClient client, string table)
         {
             var result = await client.CallToolAsync("bifrost_describe_table",
@@ -174,9 +195,26 @@ namespace BifrostQL.Mcp.Test
                 => throw new InvalidOperationException("schema tools never execute a data read");
         }
 
-        private static async Task WithClientAsync(IDbModel model, Func<McpClient, Task> body)
+        /// <summary>Answers every read with one row whose text columns hold "a match".</summary>
+        private sealed class OneRowExecutor(IDbModel model) : IQueryIntentExecutor
         {
-            var options = BifrostMcpServerFactory.CreateServerOptions(new ModelOnlyExecutor(model));
+            public Task<IDbModel> GetModelAsync(string? endpoint = null) => Task.FromResult(model);
+
+            public Task<QueryIntentResult> ExecuteAsync(QueryIntent intent, CancellationToken cancellationToken = default)
+                => Task.FromResult(new QueryIntentResult
+                {
+                    Rows = [intent.Query.DbTable.Columns.ToDictionary(c => c.DbName, c => c.IsPrimaryKey ? (object?)1 : "a match")],
+                    TotalCount = 1,
+                    Sql = "",
+                });
+        }
+
+        private static Task WithClientAsync(IDbModel model, Func<McpClient, Task> body)
+            => WithClientAsync(new ModelOnlyExecutor(model), body);
+
+        private static async Task WithClientAsync(IQueryIntentExecutor executor, Func<McpClient, Task> body)
+        {
+            var options = BifrostMcpServerFactory.CreateServerOptions(executor);
             var clientToServer = new Pipe();
             var serverToClient = new Pipe();
             var transport = new StreamServerTransport(

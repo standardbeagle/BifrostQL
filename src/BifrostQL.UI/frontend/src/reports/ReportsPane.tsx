@@ -86,13 +86,13 @@ export function draftToDefinition(draft: ReportDraft): ReportDefinition {
 }
 
 /** What saving would take out of the saved report beyond what the editor shows as unchecked. */
-function removedByDraft(draft: ReportDraft, table: PaneTable | undefined): string[] {
+function removedByDraft(draft: ReportDraft, savedTable: PaneTable | undefined): string[] {
   const base = draft.base?.definition;
   if (!base || !draft.table) return [];
   const bands = base.groupBands ?? [];
   const sameTable = base.source.table === draft.table;
   if (sameTable && draft.groupBy) return [];
-  const label = (total: ReportTotal) => reportTotalLabel(total, sameTable ? (column) => paneColumnLabel(table, column) : undefined);
+  const label = (total: ReportTotal) => reportTotalLabel(total, (column) => paneColumnLabel(savedTable, column));
   const subtotals = columnTotals(bands.flatMap((band) => band.totals ?? [])).map((total) => `the ${label(total)} group subtotal`);
   const removed = sameTable ? subtotals : [
     ...(base.source.filter ? ['the filter'] : []),
@@ -182,7 +182,7 @@ export function ReportsPane({ fetcher, store = reportStore }: { fetcher: GraphQL
   const reportTable = useMemo(() => tables.find((t) => t.graphQlName === definition?.source.table), [tables, definition?.source.table]);
   const presentation = useMemo(() => ({ table: reportTable }), [reportTable]);
   const canSave = !!draft && !!draft.table && draft.columns.length > 0 && draft.name.trim() !== '';
-  const removed = draft ? removedByDraft(draft, table) : [];
+  const removed = draft ? removedByDraft(draft, reportTable) : [];
   // Back on the saved report's own table, its columns and grouping come back with it.
   const chooseTable = (name: string) => {
     if (!draft) return;

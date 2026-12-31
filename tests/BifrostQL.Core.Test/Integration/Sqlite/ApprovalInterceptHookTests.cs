@@ -1008,6 +1008,19 @@ public sealed class ApprovalInterceptHookTests : IAsyncLifetime
     // ---- the store is written only by the approval module, never through a mutation path ----
 
     [Fact]
+    public async Task TheStore_IsTheApprovalQueue_WhenEveryGatedTableIsHidden()
+    {
+        var rules = Rules.Append(
+            "main.orders, main.scoped_orders, main.blogs, main.posts, main.gated_posts { visibility: hidden }").ToArray();
+        var model = await new DbModelLoader(new SqliteDbConnFactory(ConnString), new MetadataLoader(rules)).LoadAsync();
+        var store = model.Tables.Single(t => t.DbName == PendingChangeStore.TableName);
+
+        PendingChangeStore.IsApprovalQueue(model, store).Should().BeTrue();
+        var write = () => TableMutationPipeline.GuardNotHistoryTarget(store, model);
+        write.Should().Throw<BifrostExecutionError>().Which.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
+    }
+
+    [Fact]
     public async Task StoreWrites_ThroughGraphQlOrTheIntentSeam_AreRefused_AndChangeNothing()
     {
         // Before the fix the store was an ordinary published table: any caller could insert a

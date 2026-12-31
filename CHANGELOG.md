@@ -97,6 +97,11 @@ apply each breaking or behaviour-change step on the way.
 - **Declarative tool warnings reach the application's log.** A parameter without a description is logged once through
   `ILogger`, and MCP on HTTP logs the tool-count warning once at host start rather than for every session.
 
+- **MCP's `bifrost_search` finds rows in a table that has a hidden, masked or encrypted text column.** It used to
+  compare every text column, the server refused that read, and the whole table dropped out of the results without a
+  word. It now searches the columns the caller may filter by. When two schemas have a table of the same name, each hit
+  names its table as `schema.name`, so the name works in the next call.
+
 - **A form field set to Dropdown on a column with no choices shows its value.** On a column that is neither a foreign
   key nor an enum, it is now the plain input the column takes.
 - **Long plain text opens in the content panel.** A `nvarchar(max)` value the column cut off had no expand button.
@@ -125,6 +130,13 @@ apply each breaking or behaviour-change step on the way.
 
 - **A system-versioned SQL Server table takes inserts.** Its period columns were required in the insert input, though
   the database lets nobody write them. They are now read-only.
+
+- **Approving a queued change that no longer changes a row is refused.** When the row was deleted after the request,
+  or moved out of the requester's reach, `approve` answered `true` and `pending_changes` said `approved`, though
+  nothing had been written. Now `approve` answers `CONFLICT`, nothing is recorded, and the change stays `pending`:
+  reject it, or approve it again once the row can be written. An insert that a trigger drops on
+  PostgreSQL or SQLite is refused the same way. An update that sets the values the row already holds is still
+  approved. A client's own write that matches no row is the no-op it was.
 
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 

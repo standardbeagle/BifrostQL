@@ -90,6 +90,9 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **The gRPC front door no longer logs at startup that authentication and writes are unavailable.** Both work. The two
+  `ldap-member` errors for a composite-key relationship no longer say "in this slice".
+
 - **The gRPC front door's descriptors carry proto3 JSON names.** A client that works from reflection or from the exported
   descriptor set, `grpcurl` for example, now prints and accepts `nextPageToken`, `affectedRows` and `customerId`; it
   printed `next_page_token`, `affected_rows` and `customer_id`. The original field names are still accepted in requests.

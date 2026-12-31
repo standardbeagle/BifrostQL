@@ -72,6 +72,27 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+### Fixed
+
+- **A KPI card over a date column counts the running period as running on its last day.** On 31 December it
+  showed Q4 as a finished quarter and compared it with Q3.
+
+- **The Charts and Pivot panes show the filter their data is under, and let you remove it.** A chart made with the
+  grid's Visualize, or saved that way, narrowed its numbers without saying so.
+
+- **The pivot no longer offers the Columns field as a row**, and says why when one is dragged onto Rows.
+
+- **"Saved" goes away once you change a chart, pivot, form or metadata profile**, so it no longer stands beside
+  unsaved changes.
+
+- **`bifrostui vault remove` and `vault export` exit 1 for a server that is not in the vault.**
+
+- **`bifrostui vault export` and `vault list --json` warn on stderr that the output holds passwords in plain
+  text.** What they print to stdout is the same.
+
+- **A SQL Server certificate that is not trusted is said so**, with the Trust Server Certificate setting to turn
+  on, where the desktop app showed a "pre-login handshake" error. The certificate is checked as before.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

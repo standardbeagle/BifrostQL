@@ -576,7 +576,7 @@ namespace BifrostQL.Server.Auth
             var dialect = _connFactory.Dialect;
             await using var conn = await WriteConnection.OpenAsync(_connFactory, cancellationToken).ConfigureAwait(false);
 
-            var row = await ReadUserRowAsync(conn, dialect, _options.LoginColumn, login, cancellationToken)
+            var row = await ReadUserRowAsync(conn, dialect, byId: false, login, cancellationToken)
                 .ConfigureAwait(false);
             if (row is null || string.IsNullOrEmpty(row.Id) || string.IsNullOrEmpty(row.PasswordHash))
             {
@@ -635,7 +635,7 @@ namespace BifrostQL.Server.Auth
             var dialect = _connFactory.Dialect;
             await using var conn = await WriteConnection.OpenAsync(_connFactory, cancellationToken).ConfigureAwait(false);
 
-            var row = await ReadUserRowAsync(conn, dialect, _options.IdColumn, id, cancellationToken)
+            var row = await ReadUserRowAsync(conn, dialect, byId: true, id, cancellationToken)
                 .ConfigureAwait(false);
             if (row is null || string.IsNullOrEmpty(row.Id) || string.IsNullOrEmpty(row.Login)
                 || string.IsNullOrEmpty(row.PasswordHash))
@@ -663,7 +663,7 @@ namespace BifrostQL.Server.Auth
             bool Disabled);
 
         private async Task<UserRow?> ReadUserRowAsync(
-            DbConnection conn, ISqlDialect dialect, string keyColumn, string keyValue, CancellationToken cancellationToken)
+            DbConnection conn, ISqlDialect dialect, bool byId, string keyValue, CancellationToken cancellationToken)
         {
             await using var command = conn.CreateCommand();
             command.CommandText =
@@ -675,12 +675,20 @@ namespace BifrostQL.Server.Auth
                 $"{dialect.EscapeIdentifier(_options.LoginColumn)}" +
                 (_options.DisabledColumn is { } disabled ? $", {dialect.EscapeIdentifier(disabled)} " : " ") +
                 $"FROM {dialect.EscapeIdentifier(_options.UserTable)} " +
-                $"WHERE {dialect.EscapeIdentifier(keyColumn)} = @key";
+                $"WHERE {dialect.EscapeIdentifier(byId ? _options.IdColumn : _options.LoginColumn)} = @key";
 
             var keyParam = command.CreateParameter();
             keyParam.ParameterName = "@key";
-            keyParam.DbType = DbType.String;
-            keyParam.Value = keyValue;
+            if (byId)
+            {
+                // The id column may be a number or a uuid; the id is carried as its text.
+                DbParameterBinder.SetUntypedText(keyParam, keyValue);
+            }
+            else
+            {
+                keyParam.DbType = DbType.String;
+                keyParam.Value = keyValue;
+            }
             command.Parameters.Add(keyParam);
 
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -753,8 +761,7 @@ namespace BifrostQL.Server.Auth
 
             var idParam = command.CreateParameter();
             idParam.ParameterName = "@id";
-            idParam.DbType = DbType.String;
-            idParam.Value = id;
+            DbParameterBinder.SetUntypedText(idParam, id);
             command.Parameters.Add(idParam);
 
             if (expectedHash is not null)
@@ -813,8 +820,7 @@ namespace BifrostQL.Server.Auth
 
             var userIdParam = command.CreateParameter();
             userIdParam.ParameterName = "@userId";
-            userIdParam.DbType = DbType.String;
-            userIdParam.Value = userId;
+            DbParameterBinder.SetUntypedText(userIdParam, userId);
             command.Parameters.Add(userIdParam);
 
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);

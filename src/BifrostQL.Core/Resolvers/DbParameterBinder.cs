@@ -234,6 +234,29 @@ namespace BifrostQL.Core.Resolvers
         /// </summary>
         internal static void BindNegativeZeroAsText(Type parameterType) => NegativeZeroAsTextParameterTypes[parameterType] = true;
 
+        // Parameter type -> how its provider leaves a text value untyped (see BindUntypedTextWith).
+        private static readonly ConcurrentDictionary<Type, Action<DbParameter>> UntypedTextBinders = new();
+
+        /// <summary>
+        /// Registers how a provider parameter type binds text with no declared type, for a server that
+        /// will not compare a text parameter with a column of another type. Called by the dialect
+        /// package (PostgreSQL).
+        /// </summary>
+        internal static void BindUntypedTextWith(Type parameterType, Action<DbParameter> binder) => UntypedTextBinders[parameterType] = binder;
+
+        /// <summary>
+        /// Binds the text of a value whose column's type the caller does not know, so that it compares
+        /// as that type: a key read from an integer, uuid or text column and carried as a string. The
+        /// other servers convert a text parameter to the column's type themselves.
+        /// </summary>
+        internal static void SetUntypedText(DbParameter parameter, string text)
+        {
+            parameter.DbType = DbType.String;
+            parameter.Value = text;
+            if (UntypedTextBinders.TryGetValue(parameter.GetType(), out var binder))
+                binder(parameter);
+        }
+
         // Parameter types whose provider writes a decimal as text (see BindStandaloneDecimalAsDouble).
         private static readonly ConcurrentDictionary<Type, bool> StandaloneDecimalAsDoubleParameterTypes = new();
 

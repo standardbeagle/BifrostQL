@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
-import { binaryDataUrl, detectContentKind, isBinaryDbType, isLongTextDbType, sniffBinaryContent } from '@/lib/content-detect';
+import { binaryDataUrl, detectContentKind, formatBinaryPreview, isBinaryDbType, isLongTextDbType, sniffBinaryContent } from '@/lib/content-detect';
 import { reformatJsonText } from '@/lib/json-text';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -135,13 +135,6 @@ export function ContentEditor({
 }
 
 function BinaryViewer({ name, label, value }: { name: string; label: string; value: string }) {
-    const byteLength = value ? Math.ceil(value.length * 3 / 4) : 0;
-    const sizeLabel = byteLength < 1024
-        ? `${byteLength} bytes`
-        : byteLength < 1024 * 1024
-            ? `${(byteLength / 1024).toFixed(1)} KB`
-            : `${(byteLength / (1024 * 1024)).toFixed(1)} MB`;
-
     // Show first 256 chars of base64 as hex-like preview
     const preview = value
         ? value.slice(0, 256) + (value.length > 256 ? '...' : '')
@@ -156,7 +149,7 @@ function BinaryViewer({ name, label, value }: { name: string; label: string; val
                 <Binary className="size-3.5 text-muted-foreground" />
                 {label}
                 <span className="text-xs text-muted-foreground font-normal ml-1">
-                    (binary, {sizeLabel})
+                    (binary, {formatBinaryPreview(value)})
                 </span>
             </Label>
             {sniffed?.kind === 'image' ? (

@@ -131,6 +131,8 @@ apply each breaking or behaviour-change step on the way.
 
 - **A `policy-row-scope` with more than one term is refused when the model loads.** `a = {x} OR b = {y}` loaded and
   then refused every read of the table. The rule takes one term, `column = {context-key}`.
+- **A caller without the context value a `policy-row-scope` needs gets `ACCESS_DENIED`**, as for a tenant filter or a
+  write scope. The code was `BIFROST_EXECUTION_ERROR`; the message is the same.
 
 - **A configuration fault no longer answers "Database connection failed."** A name in `operations` that nobody
   registered, two operations under one name, an operation named like a generated field, a provider with no registered

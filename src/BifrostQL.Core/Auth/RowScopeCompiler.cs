@@ -54,9 +54,9 @@ public static class RowScopeCompiler
         var term = Parse(expression);
 
         if (!userContext.TryGetValue(term.ContextKey, out var value))
-            throw new BifrostExecutionError(MissingContextMessage);
+            throw new BifrostExecutionError(MissingContextMessage) { ErrorCode = BifrostExecutionError.AccessDeniedCode };
         if (value is null)
-            throw new BifrostExecutionError(MissingContextMessage);
+            throw new BifrostExecutionError(MissingContextMessage) { ErrorCode = BifrostExecutionError.AccessDeniedCode };
 
         return TableFilterFactory.Equals(table, term.Column,
             ContextValueCoercer.Coerce(typeMapper, table, term.Column, value));

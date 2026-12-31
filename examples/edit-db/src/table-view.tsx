@@ -368,9 +368,11 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
         if (!panel || !panelRow) return null;
         const col = table.columns.find((c: Column) => c.name === panel.columnName);
         if (!col) return null;
-        // Deferred (large-value) columns: wait for the on-demand fetch — rendering
-        // the editor before the value arrives would present real content as ''.
-        if (panelNeedsFetch && (panelValueLoading || panelValueError)) return null;
+        // Deferred (large-value) columns: while the on-demand fetch runs the panel
+        // opens in its loading state, which shows no value and offers no edit —
+        // an editor here would present real content as ''.
+        if (panelNeedsFetch && panelValueError) return null;
+        const valueLoading = panelNeedsFetch && panelValueLoading;
         const rawValue = panelNeedsFetch ? panelFetchedValue : panelRow[panel.columnName];
         // Native JSON columns come back parsed (object/array/number/string) — always
         // serialize so the panel edits canonical JSON text (a stored JSON string
@@ -392,7 +394,8 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
             dbType: col.dbType,
             rowKey: panelPkRoute ?? `row-${panel.rowIndex}`,
             isReadOnly: col.isReadOnly || col.isPrimaryKey || col.isIdentity,
-            isNull: rawValue === null || rawValue === undefined,
+            isNull: !valueLoading && (rawValue === null || rawValue === undefined),
+            loading: valueLoading,
             rowLabel: (fileNameColumn ? textOrUndefined(panelRow[fileNameColumn]) : undefined)
                 ?? ownRowLabel(panelRow, table)
                 ?? (panel.pk ? describeRecordKey(table, panel.pk) : `Row ${panel.rowIndex + 1}`),

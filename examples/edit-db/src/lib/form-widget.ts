@@ -11,6 +11,9 @@
  */
 
 import type { FormControlType, FormField } from './form-definition';
+import type { Column } from '../types/schema';
+import { isDateColumn, isDateTimeColumn } from './date-input';
+import { isBooleanScalar, isNumericScalar } from './scalar-types';
 
 /** Structural subset of the app-metadata `FieldMetadata` this module reads. */
 export interface FieldWidgetHint {
@@ -84,4 +87,14 @@ export function controlRender(control: FormControlType): ControlRender {
     default:
       return { kind: 'input', type: 'text' };
   }
+}
+
+/**
+ * The control a column takes when its `select` has nothing to choose from (no
+ * foreign key, no enum values): an empty dropdown would hide the stored value.
+ */
+export function plainControl(column: Column): FormControlType {
+  if (isBooleanScalar(column.paramType)) return 'checkbox';
+  if (isDateColumn(column)) return isDateTimeColumn(column) ? 'datetime' : 'date';
+  return isNumericScalar(column.paramType) ? 'number' : 'text';
 }

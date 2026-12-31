@@ -98,6 +98,12 @@ apply each breaking or behaviour-change step on the way.
 - **A system-versioned SQL Server table takes inserts.** Its period columns were required in the insert input, though
   the database lets nobody write them. They are now read-only.
 
+- **A configuration fault no longer answers "Database connection failed."** A name in `operations` that nobody
+  registered, two operations under one name, an operation named like a generated field, a provider with no registered
+  factory or an unknown name, a metadata rule that does not parse and a profile that widens a base rule all sent the
+  operator to a database that was fine. They answer "The server's BifrostQL configuration is invalid; an operator must
+  correct it. The server log names the problem.", as a rule the validator refuses already did.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

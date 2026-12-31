@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules.History;
 using BifrostQL.Core.QueryModel;
@@ -107,10 +108,11 @@ public static class DeferredErasedRows
 
     /// <summary>The user context for an inverse write, naming the delta it replays for <see cref="EnsureNotErasedAsync"/>.</summary>
     internal static IDictionary<string, object?> Replaying(IDictionary<string, object?> userContext, long deltaId)
-        => new Dictionary<string, object?>(userContext, (userContext as Dictionary<string, object?>)?.Comparer)
-        {
-            [ReplayedDeltaKey] = new ReplayedDelta(deltaId),
-        };
+    {
+        var context = UserContexts.Copy(userContext);
+        context[ReplayedDeltaKey] = new ReplayedDelta(deltaId);
+        return context;
+    }
 
     /// <summary>
     /// Refuses an undo's inverse write whose delta was cleared after the undo read it. Asked after the write, on

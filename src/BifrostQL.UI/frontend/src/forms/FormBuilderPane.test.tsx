@@ -40,6 +40,17 @@ function memoryStore(initial: SavedObject[] = []) {
   };
 }
 
+describe("FormBuilderPane status line", () => {
+  it("drops \"Saved\" once the form is changed", async () => {
+    render(<FormBuilderPane store={memoryStore()} />);
+    fireEvent.change(await screen.findByRole("combobox"), { target: { value: "dbo.orders" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText('Saved "Orders"');
+    fireEvent.click(screen.getByRole("button", { name: "Move notes up" }));
+    expect(screen.queryByText('Saved "Orders"')).toBeNull();
+  });
+});
+
 describe("FormBuilderPane run form", () => {
   it("hands the app-metadata overlay's field hints to the runner", async () => {
     const hints = { notes: { widget: "textarea", visible: true, readOnly: true } };

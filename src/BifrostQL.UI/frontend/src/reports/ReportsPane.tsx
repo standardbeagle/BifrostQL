@@ -8,6 +8,9 @@ import { chooseSaveSlot } from '../lib/saved-names';
 import { openReport, reportStore, REPORT_TYPE, saveReport } from './report-store';
 import { reportTotalLabel, type ReportDefinition, type ReportGroupBand, type ReportTotal } from './report-definition';
 import { isBinaryColumn, PANE_SCHEMA_QUERY, toPaneTables, paneColumnLabel, type PaneTable } from '../lib/pane-schema';
+import { parseQueryDefinition } from '../designer/saved-query';
+import { SAVED_QUERY_TYPE } from '../designer/saved-query-store';
+import { resolveSavedQueryPivotSource } from '../pivot/PivotPane';
 import './reports.css';
 
 /** What the report editor edits: the parts of a ReportDefinition it offers. */
@@ -112,6 +115,29 @@ function definitionToDraft(name: string, definition: ReportDefinition): ReportDr
 }
 
 /**
+ * The definition a report runs as. A saved-query source is read from its saved
+ * query, under the pivot's rule (one table, no joins); one that can't be read
+ * gives the reason and no definition, so its table is never shown unfiltered.
+ * Null while the saved queries or the schema are still loading.
+ */
+function runnableReport(definition: ReportDefinition, queries: readonly SavedObject[] | null, tables: readonly PaneTable[]): { definition: ReportDefinition } | { problem: string } | null {
+  if (definition.source.kind !== 'saved-query') return { definition };
+  if (!queries || tables.length === 0) return null;
+  const { id, kind: _kind, ...source } = definition.source;
+  const saved = queries.find((query) => query.id === id);
+  if (!saved) return { problem: 'Its saved query no longer exists.' };
+  const query = parseQueryDefinition(saved.definition);
+  if (!query) return { problem: `Its saved query "${saved.name}" is not one this version can read.` };
+  if (query.state.tables.length !== 1 || query.state.joins.length !== 0) return { problem: `A report can run a saved query only when it reads one table with no joins, and "${saved.name}" does not.` };
+  try {
+    const { table, filter, filterType } = resolveSavedQueryPivotSource(query, tables);
+    if (table !== source.table) return { problem: `Its saved query "${saved.name}" reads ${table}, not ${source.table}.` };
+    // The saved query's filter replaces the report's copy of it; a query without one leaves the report's own.
+    return { definition: { ...definition, source: { ...source, kind: 'table', ...(filter ? { filter, filterType } : {}) } } };
+  } catch (reason) { return { problem: reason instanceof Error ? reason.message : String(reason) }; }
+}
+
+/**
  * Saved reports: list, run, and author. Before UI-031 the pane only listed and
  * ran saved reports, and nothing in the UI called saveReport, so a user could
  * never make the first one. The editor covers the common report: one table,
@@ -124,6 +150,8 @@ export function ReportsPane({ fetcher, store = reportStore }: { fetcher: GraphQL
   // Non-null while the editor is open: a new report, or the selected one.
   const [draft, setDraft] = useState<ReportDraft | null>(null);
   const [tables, setTables] = useState<PaneTable[]>([]);
+  // The saved queries a report's source can name; null until they are read.
+  const [queries, setQueries] = useState<SavedObject[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { confirm, dialogs } = useDialogs();
   // The editor's draft against the one it opened with: New report and picking a
@@ -131,7 +159,10 @@ export function ReportsPane({ fetcher, store = reportStore }: { fetcher: GraphQL
   const guard = useDraftGuard<ReportDraft | null>(draft, null, 'report design', confirm, 'The report');
   const editDraft = (next: ReportDraft | null) => { setDraft(next); guard.settle(next); };
   const fail = (reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason));
-  const listReports = () => { void store.list(REPORT_TYPE).then(setReports).catch(fail); };
+  const listReports = () => {
+    void store.list(REPORT_TYPE).then(setReports).catch(fail);
+    void store.list(SAVED_QUERY_TYPE).then(setQueries).catch(fail);
+  };
   useEffect(listReports, [store]);
   // Kept mounted across pane switches: pick up reports saved elsewhere meanwhile.
   usePaneReturn(listReports);
@@ -143,6 +174,7 @@ export function ReportsPane({ fetcher, store = reportStore }: { fetcher: GraphQL
     return () => { live = false; };
   }, [fetcher]);
   const definition = selected ? openReport(selected) : null;
+  const run = useMemo(() => definition && runnableReport(definition, queries, tables), [definition, queries, tables]);
   const table = useMemo(() => tables.find((t) => t.graphQlName === draft?.table), [tables, draft?.table]);
   // A binary column prints as base64 (140 KB of it for one PNG) and groups by its bytes: it is not offered (H-49).
   const readableColumns = useMemo(() => (table?.columns ?? []).filter((column) => !isBinaryColumn(column)), [table]);
@@ -227,7 +259,9 @@ export function ReportsPane({ fetcher, store = reportStore }: { fetcher: GraphQL
             <button type="button" className="bifrost-btn" onClick={() => editDraft(definitionToDraft(selected.name, definition))}>Edit report</button>
             <button type="button" className="bifrost-btn bifrost-btn--danger" onClick={() => void remove()}>Delete report</button>
           </div>
-          <ReportRunner definition={definition} fetcher={fetcher} presentation={presentation} />
+          {!run ? <p className="bifrost-pane-empty">Reading the saved query…</p>
+            : 'problem' in run ? <p role="alert" className="bifrost-pane-error">"{selected.name}" can't run. {run.problem}</p>
+            : <ReportRunner definition={run.definition} fetcher={fetcher} presentation={presentation} />}
         </>
       ) : <p className="bifrost-pane-empty">Select a saved report to run it, or make one with New report.</p>}
     </div>

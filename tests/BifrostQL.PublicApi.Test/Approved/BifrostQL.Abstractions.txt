@@ -638,6 +638,7 @@ namespace BifrostQL.Core.Resolvers
         public static bool IsDeadlockCode(string code) { }
         public static bool IsDeadlockVictim(System.Exception? ex) { }
         public static bool IsInvalidValue(System.Exception? ex) { }
+        public static bool IsMissingRequiredValue(System.Exception? ex) { }
         public static bool IsPermissionDenied(System.Exception? ex) { }
         public static bool IsStatementTimeout(System.Exception? ex) { }
         public static bool IsUniqueViolation(System.Exception? ex) { }

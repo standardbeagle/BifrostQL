@@ -48,6 +48,28 @@ namespace BifrostQL.Server.Resp
                     ErrorCode: BifrostExecutionError.InvalidValueCode or BifrostQL.Core.Storage.FileStorageErrors.FileReferenceNotAllowedCode
                 })
                 return RespProtocol.InvalidValueError;
+            // Also the caller's value, though its code does not say so: a model rule refused it
+            // (validation gives that no code), or the database found a required column with none
+            // (DATABASE_ERROR).
+            if (ex is ValueRefusedError
+                || (ex is BifrostExecutionError { ErrorCode: BifrostExecutionError.DatabaseErrorCode }
+                    && BifrostExecutionError.IsMissingRequiredValue(ex)))
+                return RespProtocol.InvalidValueError;
+            // The database refused the write for what is, or is not, already stored: the caller's to
+            // resolve. Which table, column or constraint never crosses the wire.
+            if (ex is BifrostExecutionError
+                {
+                    ErrorCode: BifrostExecutionError.ConflictCode or BifrostExecutionError.ForeignKeyViolationCode
+                    or BifrostExecutionError.CheckViolationCode or BifrostExecutionError.ExclusionViolationCode
+                    or BifrostExecutionError.ValidationFailedCode
+                })
+                return RespProtocol.ConstraintError;
+            if (ex is BifrostExecutionError { ErrorCode: BifrostExecutionError.SaveConflictCode })
+                return RespProtocol.SaveConflictError;
+            if (ex is BifrostExecutionError { ErrorCode: BifrostExecutionError.StatementTimeoutCode })
+                return RespProtocol.StatementTimeoutError;
+            if (ex is BifrostExecutionError { ErrorCode: BifrostExecutionError.PermissionDeniedCode })
+                return RespProtocol.AccessDeniedError;
             return RespProtocol.InternalError;
         }
     }

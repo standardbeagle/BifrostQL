@@ -395,24 +395,66 @@ namespace BifrostQL.Core.Resolvers
         }
 
         /// <summary>
-        /// True when the exception chain holds a driver error whose SQLSTATE says a value could not
-        /// be read as its column's type (class 22, the data exceptions a bad input raises). Read from
-        /// the SQLSTATE rather than the text, which echoes the value. SQL Server reports no SQLSTATE,
-        /// so its conversion errors stay <c>DATABASE_ERROR</c>. MySQL refuses a label an
-        /// <c>ENUM</c> or <c>SET</c> column lacks with error 1265 under SQLSTATE <c>01000</c>, so
-        /// that one is read from the server error number.
+        /// True when the exception chain holds a driver error whose code says a value could not be
+        /// read as, or does not fit, its column's type. Read from the code rather than the text, which
+        /// echoes the value: PostgreSQL SQLSTATE class 22 (<c>22P02</c>, <c>22007</c>, <c>22008</c>,
+        /// <c>22003</c>, <c>22001</c>); SQL Server, which reports no SQLSTATE, the conversion,
+        /// overflow and truncation numbers in <c>Data["HelpLink.EvtID"]</c>; MySQL error 1265 (a label
+        /// an <c>ENUM</c> or <c>SET</c> column lacks) and 1366 (text for a number column). Pinned
+        /// against the real engines by <c>RespWriteFaultReplyTests</c>.
         /// </summary>
         public static bool IsInvalidValue(Exception? ex)
         {
             for (var current = ex; current != null; current = current.InnerException)
             {
-                if (current is DbException { SqlState: "22P02" or "22007" or "22008" or "22003" })
+                if (current is DbException { SqlState: "22P02" or "22007" or "22008" or "22003" or "22001" })
                     return true;
-                if (current is DbException mySql && mySql.Data[MySqlServerErrorCodeKey] is MySqlDataTruncatedErrorCode)
+                if (current is DbException mySql
+                    && mySql.Data[MySqlServerErrorCodeKey] is MySqlDataTruncatedErrorCode or MySqlIncorrectValueErrorCode)
+                    return true;
+                if (current is DbException sqlServer
+                    && sqlServer.Data[SqlServerErrorNumberKey] is string number
+                    && SqlServerInvalidValueNumbers.Contains(number))
                     return true;
             }
             return false;
         }
+
+        /// <summary>
+        /// True when the exception chain holds a driver error whose code says a column that requires
+        /// a value was given none: SQL Server 515, PostgreSQL <c>23502</c>, MySQL 1048 and 1364,
+        /// SQLite extended code 1299. <see cref="FromDatabaseException"/> still answers such a
+        /// failure as <see cref="DatabaseErrorCode"/>; a front door that words bad input asks this.
+        /// </summary>
+        public static bool IsMissingRequiredValue(Exception? ex)
+        {
+            for (var current = ex; current != null; current = current.InnerException)
+            {
+                if (current is DbException db
+                    && (db.SqlState == "23502"
+                        || db.Data[SqlServerErrorNumberKey] is "515"
+                        || db.Data[MySqlServerErrorCodeKey] is 1048 or 1364
+                        || SqliteExtendedErrorCode(db) is SqliteNotNullExtendedCode))
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// SQL Server's "this value is not one this column can hold": date and time conversion (241,
+        /// 242, 295, 296), string conversion (235, 245, 293, 8114, 8169), overflow (220, 244, 248,
+        /// 8115) and truncation (2628, 8152).
+        /// </summary>
+        private static readonly HashSet<string> SqlServerInvalidValueNumbers = new(StringComparer.Ordinal)
+        {
+            "220", "235", "241", "242", "244", "245", "248", "293", "295", "296", "2628", "8114", "8115", "8152", "8169",
+        };
+
+        /// <summary>SQLite <c>SQLITE_CONSTRAINT_NOTNULL</c>.</summary>
+        private const int SqliteNotNullExtendedCode = 1299;
+
+        /// <summary>MySQL error 1366 <c>ER_TRUNCATED_WRONG_VALUE_FOR_FIELD</c>.</summary>
+        private const int MySqlIncorrectValueErrorCode = 1366;
 
         /// <summary>
         /// True when the exception chain holds a driver error whose code says the database login

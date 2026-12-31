@@ -223,6 +223,18 @@ namespace BifrostQL.Server.Resp
         public const string InvalidValueError = "ERR a value in the command is not valid for its column";
 
         /// <summary>
+        /// Refusal for a write a database constraint or trigger rejected: a duplicate key, a missing
+        /// or still-referenced related row, a failed check. Fixed and identifier-free.
+        /// </summary>
+        public const string ConstraintError = "ERR the write conflicts with a constraint or with the stored data";
+
+        /// <summary>A write rolled back to end a deadlock: nothing was saved, and it can be sent again.</summary>
+        public const string SaveConflictError = "TRYAGAIN " + BifrostQL.Core.Resolvers.BifrostExecutionError.SaveConflictMessage;
+
+        /// <summary>A command whose database statement ran past its time limit.</summary>
+        public const string StatementTimeoutError = "ERR " + BifrostQL.Core.Resolvers.BifrostExecutionError.StatementTimeoutMessage;
+
+        /// <summary>
         /// Refusal for a command the authorization policy denied. Uses Redis's own
         /// <c>-NOPERM</c> prefix, which clients already treat as a terminal permission
         /// failure rather than a retryable server fault. Deliberately identifier-free: the

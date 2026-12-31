@@ -90,6 +90,12 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A write the Redis port refuses says why instead of `ERR internal error`.** A value its column cannot hold, a null
+  for a required column or a value a model rule refuses reads `ERR a value in the command is not valid for its column`.
+  A duplicate key, a foreign-key or check failure or a trigger refusal reads `ERR the write conflicts with a constraint
+  or with the stored data`, a deadlock `TRYAGAIN`, a statement timeout and a missing database privilege their own
+  replies. No reply carries the database's message or a table, column or constraint name. SQL Server conversion,
+  overflow and truncation failures are now `INVALID_VALUE` on every door, not `DATABASE_ERROR`.
 - **A cleartext Redis client over `MaxConnections` reads `ERR max number of clients reached`.** It got a connection
   reset, which destroyed the reply. The server now sends the reply, then waits up to 1 second for the client to close,
   for at most 16 refused clients at once; further ones are closed unanswered. A TLS client is still closed before the

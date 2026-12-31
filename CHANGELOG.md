@@ -74,6 +74,10 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A dashboard tile no longer covers another.** Dragging or resizing a tile could put it on top of a neighbour, which
+  hid it, and Save kept it that way. Tiles in the way now move down and the tiles below a gap move up; a new tile takes
+  the first free place, and a saved dashboard with covered tiles opens with each in sight. A tile can also be made
+  smaller, with the new ↖ button, down to a minimum for its kind.
 - **`undo` and `rejectDeferredChangeSet` restore a row with columns the database fills itself.** Undoing a delete on
   a table keyed by a SQL Server `IDENTITY` or a PostgreSQL `GENERATED ALWAYS AS IDENTITY` column answered
   `DATABASE_ERROR`, and the change set stayed `undoing`, so every retry failed the same way. Computed columns, a SQL

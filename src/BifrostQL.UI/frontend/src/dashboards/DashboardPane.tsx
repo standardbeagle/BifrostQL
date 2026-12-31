@@ -19,6 +19,7 @@ import { parseQueryDefinition } from "../designer/saved-query";
 import { resolveDesignerSource, resolveDesignerTable } from "../lib/visual-filter";
 import { assertDashboardName, blankDashboard, SLICER_CONTROLS, type SlicerControl, type SlicerTileConfig, type CountTileConfig, type DashboardDefinition, type DashboardLayout, type DashboardTile, type TableTileConfig } from "./dashboard-model";
 import { openChart } from "../charts/chart-store";
+import { arrangeTiles, freePlace, shrunk } from "./dashboard-layout";
 import { dashboardStore, DASHBOARD_SAVED_OBJECT_TYPE, openDashboard, saveDashboard } from "./dashboard-store";
 import "./dashboard.css";
 import { DashboardExportActions } from "./DashboardExportActions";
@@ -53,9 +54,10 @@ export function chartDimensionFor(table: Pick<PaneTable, "columns">): string | u
  * Happened At", "Count of Audit Log", "Audit Log". The defaults were "Chart
  * tile", "Count tile" and "Table tile" over a bare number. Exported for tests.
  */
-export function newDashboardTile(kind: DashboardTile["kind"], table: PaneTable, ordinal: number, cols: number, id: string): DashboardTile {
+export function newDashboardTile(kind: DashboardTile["kind"], table: PaneTable, cols: number, id: string): DashboardTile {
   const fields = table.columns.map((column) => column.graphQlName);
-  const layout = { x: (ordinal * 3) % cols, y: Math.floor(ordinal / 4) * 4, w: kind === "table" ? 6 : 3, h: kind === "chart" ? 6 : 4 };
+  // The tile's size; the pane puts it on the first free place.
+  const layout = { x: 0, y: 0, w: Math.min(kind === "table" ? 6 : 3, cols), h: kind === "chart" ? 6 : 4 };
   if (kind === "chart") {
     const dimension = chartDimensionFor(table);
     const measures = [{ op: "count" as const }];
@@ -78,7 +80,7 @@ export function newDashboardTile(kind: DashboardTile["kind"], table: PaneTable, 
  * (a binding names its own table). Exported for tests.
  */
 export function retargetDashboardTile(tile: DashboardTile, table: PaneTable, cols: number): DashboardTile {
-  const fresh = newDashboardTile(tile.kind, table, 0, cols, tile.id);
+  const fresh = newDashboardTile(tile.kind, table, cols, tile.id);
   return { ...fresh, layout: tile.layout, ...(tile.refreshSeconds !== undefined ? { refreshSeconds: tile.refreshSeconds } : {}) };
 }
 
@@ -232,7 +234,7 @@ export function DashboardPane({ fetcher, store = dashboardStore, openDashboardId
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
   };
   const updateTile = (id: string, update: (tile: DashboardTile) => DashboardTile) => setDefinition((current) => ({ ...current, tiles: current.tiles.map((tile) => tile.id === id ? update(tile) : tile) }));
-  const removeTile = (id: string) => setDefinition((current) => ({ ...current, tiles: current.tiles.filter((tile) => tile.id !== id) }));
+  const removeTile = (id: string) => setDefinition((current) => ({ ...current, tiles: arrangeTiles(current.tiles.filter((tile) => tile.id !== id), current.grid.cols) }));
   // A new tile starts on the first table, and focus goes to its table picker
   // so the next keystrokes choose the table it should show (T-03: count and
   // table tiles were stuck on the first table, with no way to change it).
@@ -242,7 +244,10 @@ export function DashboardPane({ fetcher, store = dashboardStore, openDashboardId
     const table = schema?.[0];
     if (!table) return;
     const id = randomUuid();
-    setDefinition((current) => ({ ...current, tiles: [...current.tiles, newDashboardTile(kind, table, current.tiles.length, current.grid.cols, id)] }));
+    setDefinition((current) => {
+      const tile = newDashboardTile(kind, table, current.grid.cols, id);
+      return { ...current, tiles: [...current.tiles, { ...tile, layout: freePlace(current.tiles, tile.layout, current.grid.cols) }] };
+    });
     setFocusTable(id);
   };
   const tableByName = (graphQlName: string | undefined) => schema?.find((table) => table.graphQlName === graphQlName);
@@ -274,8 +279,13 @@ export function DashboardPane({ fetcher, store = dashboardStore, openDashboardId
     return byTable;
   }, [objects, schema]);
   const setTileConfig = (id: string, config: SlicerTileConfig) => updateTile(id, (tile) => ({ ...tile, config, title: paneColumnLabel(tableByName(config.target.table), config.target.column) }));
-  const move = (id: string, target: DashboardLayout) => updateTile(id, (tile) => ({ ...tile, layout: { ...tile.layout, x: target.x, y: target.y } }));
-  const resize = (id: string) => updateTile(id, (tile) => ({ ...tile, layout: { ...tile.layout, w: Math.min(definition.grid.cols, tile.layout.w + 1), h: tile.layout.h + 1 } }));
+  const place = (id: string, layoutOf: (tile: DashboardTile) => DashboardLayout) => setDefinition((current) => {
+    const tile = current.tiles.find((item) => item.id === id);
+    return tile ? { ...current, tiles: arrangeTiles(current.tiles, current.grid.cols, { id, layout: layoutOf(tile) }) } : current;
+  });
+  const move = (id: string, target: DashboardLayout) => place(id, (tile) => ({ ...tile.layout, x: target.x, y: target.y }));
+  const resize = (id: string) => place(id, (tile) => ({ ...tile.layout, w: tile.layout.w + 1, h: tile.layout.h + 1 }));
+  const shrink = (id: string) => place(id, (tile) => shrunk(tile.kind, tile.layout));
 
   return <DashboardProviders filterContext={filterContext} reloadToken={reloadToken} schemaAnswered={schema !== null || schemaError !== null}><section className="bifrost-dashboard-pane bifrost-split bifrost-controls" aria-label="Dashboards">{dialogs}
     <nav className="bifrost-dashboard-list bifrost-split__side" aria-label="Dashboards"><h2>Dashboards</h2>{editMode && <button type="button" onClick={() => void draft.replaceDraft(startNew, { action: "start a new dashboard", confirmLabel: "Discard and start new" })}>New dashboard</button>}{dashboards.map((object) => <button type="button" key={object.id} aria-pressed={active?.id === object.id} onClick={() => void open(object)}>{object.name}</button>)}</nav>
@@ -287,7 +297,7 @@ export function DashboardPane({ fetcher, store = dashboardStore, openDashboardId
       {error && <p role="alert">{error}</p>}
       {editMode && schemaError && <p role="alert">Schema failed to load, so new tiles cannot be added: {schemaError}</p>}
       <div className="bifrost-dashboard-grid" style={{ "--dashboard-columns": definition.grid.cols } as CSSProperties} role="group" aria-label="Dashboard tile grid">
-        {definition.tiles.map((tile) => <DashboardTileView key={tile.id} tile={tile} savedById={savedById} schema={schema} fetcher={fetcher} editMode={editMode} savedCharts={savedCharts} savedQueriesByTable={savedQueriesByTable} focusTable={focusTable === tile.id} onFocused={clearFocusTable} onConfig={setTileConfig} onBind={bind} onRetarget={retarget} onMove={move} onResize={resize} onRemove={removeTile} onOpenTable={onOpenTable} />)}
+        {definition.tiles.map((tile) => <DashboardTileView key={tile.id} tile={tile} savedById={savedById} schema={schema} fetcher={fetcher} editMode={editMode} savedCharts={savedCharts} savedQueriesByTable={savedQueriesByTable} focusTable={focusTable === tile.id} onFocused={clearFocusTable} onConfig={setTileConfig} onBind={bind} onRetarget={retarget} onMove={move} onResize={resize} onShrink={shrink} onRemove={removeTile} onOpenTable={onOpenTable} />)}
       </div>
     </section>
   </section></DashboardProviders>;
@@ -379,13 +389,13 @@ export function EmbeddedDashboard({ fetcher, definition: initial, label, onDrill
     <section className="bifrost-dashboard-embedded" aria-label={label}>
       <DashboardFilterBar filtering={filtering} schema={schema} tiles={definition.tiles} />
       <div className="bifrost-dashboard-grid" style={{ "--dashboard-columns": definition.grid.cols } as CSSProperties} role="group" aria-label={`${label} tiles`}>
-        {definition.tiles.map((tile) => <DashboardTileView key={tile.id} tile={tile} savedById={NO_SAVED_OBJECTS} schema={schema} fetcher={fetcher} editMode={false} savedCharts={[]} savedQueriesByTable={NO_SAVED_QUERIES} focusTable={false} onFocused={ignore} onConfig={ignore} onBind={ignore} onRetarget={ignore} onMove={ignore} onResize={ignore} onRemove={ignore} onOpenTable={onOpenTable} />)}
+        {definition.tiles.map((tile) => <DashboardTileView key={tile.id} tile={tile} savedById={NO_SAVED_OBJECTS} schema={schema} fetcher={fetcher} editMode={false} savedCharts={[]} savedQueriesByTable={NO_SAVED_QUERIES} focusTable={false} onFocused={ignore} onConfig={ignore} onBind={ignore} onRetarget={ignore} onMove={ignore} onResize={ignore} onShrink={ignore} onRemove={ignore} onOpenTable={onOpenTable} />)}
       </div>
     </section>
   </DashboardProviders>;
 }
 
-function DashboardTileView({ tile, savedById, schema, fetcher, editMode, savedCharts, savedQueriesByTable, focusTable, onFocused, onConfig, onBind, onRetarget, onMove, onResize, onRemove, onOpenTable }: { tile: DashboardTile; savedById: Map<string, SavedObject>; schema: readonly SchemaTable[] | null; fetcher: GraphQLFetcher; editMode: boolean; savedCharts: SavedObject[]; savedQueriesByTable: Map<string, SavedObject[]>; focusTable: boolean; onFocused: () => void; onConfig: (id: string, config: SlicerTileConfig) => void; onBind: (tile: DashboardTile, ref: string, shown: string | undefined) => void; onRetarget: (id: string, table: string) => void; onMove: (id: string, target: DashboardLayout) => void; onResize: (id: string) => void; onRemove: (id: string) => void; onOpenTable?: (table: string) => void }) {
+function DashboardTileView({ tile, savedById, schema, fetcher, editMode, savedCharts, savedQueriesByTable, focusTable, onFocused, onConfig, onBind, onRetarget, onMove, onResize, onShrink, onRemove, onOpenTable }: { tile: DashboardTile; savedById: Map<string, SavedObject>; schema: readonly SchemaTable[] | null; fetcher: GraphQLFetcher; editMode: boolean; savedCharts: SavedObject[]; savedQueriesByTable: Map<string, SavedObject[]>; focusTable: boolean; onFocused: () => void; onConfig: (id: string, config: SlicerTileConfig) => void; onBind: (tile: DashboardTile, ref: string, shown: string | undefined) => void; onRetarget: (id: string, table: string) => void; onMove: (id: string, target: DashboardLayout) => void; onResize: (id: string) => void; onShrink: (id: string) => void; onRemove: (id: string) => void; onOpenTable?: (table: string) => void }) {
   const [dragged, setDragged] = useState<string | null>(null);
   // Memoised on the tile and the saved-object map: resolveTile builds a fresh
   // config object, and a fresh config re-runs the tile's request effect. During
@@ -408,7 +418,7 @@ function DashboardTileView({ tile, savedById, schema, fetcher, editMode, savedCh
         the rest of the tile: the controls used to float absolutely over the
         title ("Chart tiBuilt-in config"), the resize glyph sat on "Remove", and
         content taller than the tile was clipped (R1-11). */}
-    <header className="bifrost-dashboard-tile__header"><h3 title={tile.title}>{tile.title}</h3>{editMode && <div className="bifrost-dashboard-tile__controls">{schema && schema.length > 0 && <select ref={tablePicker} aria-label={`Table for ${tile.title}`} value={shown ?? ""} onChange={(event) => onRetarget(tile.id, event.target.value)}>{!schema.some((table) => table.graphQlName === shown) && <option value="" disabled>Choose a table</option>}{schema.map((table) => <option key={`${table.schema}.${table.dbName}`} value={table.graphQlName}>{table.label}</option>)}</select>}{(tile.kind === "chart" || bindable.length > 0 || tile.ref) && <select aria-label={`${savedLabel} for ${tile.title}`} value={tile.ref ?? ""} onChange={(event) => onBind(tile, event.target.value, shown)}><option value="">{tile.kind === "chart" ? "Built-in config" : "All rows"}</option>{tile.ref && !bindable.some((object) => object.id === tile.ref) && <option value={tile.ref}>{savedById.get(tile.ref)?.name ?? tile.ref}</option>}{bindable.map((object) => <option key={object.id} value={object.id}>{object.name}</option>)}</select>}{tile.kind === "slicer" && "kind" in resolved && resolved.kind === "slicer" && <SlicerControls config={resolved.config} title={tile.title} table={schema?.find((item) => item.graphQlName === shown)} onChange={(config) => onConfig(tile.id, config)} />}<span className="bifrost-dashboard-drag" role="img" aria-label={`Drag ${tile.title}`} title="Drag tile">⠿</span><button type="button" aria-label={`Remove ${tile.title}`} onClick={() => onRemove(tile.id)}>Remove</button><button type="button" className="bifrost-dashboard-resize" aria-label={`Resize ${tile.title}`} onClick={() => onResize(tile.id)}>↘</button></div>}
+    <header className="bifrost-dashboard-tile__header"><h3 title={tile.title}>{tile.title}</h3>{editMode && <div className="bifrost-dashboard-tile__controls">{schema && schema.length > 0 && <select ref={tablePicker} aria-label={`Table for ${tile.title}`} value={shown ?? ""} onChange={(event) => onRetarget(tile.id, event.target.value)}>{!schema.some((table) => table.graphQlName === shown) && <option value="" disabled>Choose a table</option>}{schema.map((table) => <option key={`${table.schema}.${table.dbName}`} value={table.graphQlName}>{table.label}</option>)}</select>}{(tile.kind === "chart" || bindable.length > 0 || tile.ref) && <select aria-label={`${savedLabel} for ${tile.title}`} value={tile.ref ?? ""} onChange={(event) => onBind(tile, event.target.value, shown)}><option value="">{tile.kind === "chart" ? "Built-in config" : "All rows"}</option>{tile.ref && !bindable.some((object) => object.id === tile.ref) && <option value={tile.ref}>{savedById.get(tile.ref)?.name ?? tile.ref}</option>}{bindable.map((object) => <option key={object.id} value={object.id}>{object.name}</option>)}</select>}{tile.kind === "slicer" && "kind" in resolved && resolved.kind === "slicer" && <SlicerControls config={resolved.config} title={tile.title} table={schema?.find((item) => item.graphQlName === shown)} onChange={(config) => onConfig(tile.id, config)} />}<span className="bifrost-dashboard-drag" role="img" aria-label={`Drag ${tile.title}`} title="Drag tile">⠿</span><button type="button" aria-label={`Remove ${tile.title}`} onClick={() => onRemove(tile.id)}>Remove</button><button type="button" className="bifrost-dashboard-resize" aria-label={`Shrink ${tile.title}`} title="Make smaller" disabled={shrunk(tile.kind, tile.layout).w === tile.layout.w && shrunk(tile.kind, tile.layout).h === tile.layout.h} onClick={() => onShrink(tile.id)}>↖</button><button type="button" className="bifrost-dashboard-resize" aria-label={`Resize ${tile.title}`} title="Make larger" onClick={() => onResize(tile.id)}>↘</button></div>}
       {context.unaffected.length > 0 && tile.kind !== "slicer" && <p className="bifrost-dashboard-chip" title="No many-to-one link from this tile's table reaches the filtered table, so these filters do not apply to it.">Not affected by: {[...new Set(context.unaffected.map((filter) => paneColumnLabel(tables.find((item) => item.graphQlName === filter.target.table), filter.target.column)))].join(", ")}</p>}</header>
     <div className="bifrost-dashboard-tile__body">{"error" in resolved ? <p className="bifrost-dashboard-error" role="alert">{resolved.error}</p> : "pending" in resolved ? <p>{resolved.pending}</p> : resolved.kind === "chart" ? <ChartTile id={tile.id} title={tile.title} fetcher={fetcher} definition={resolved.config} refreshSeconds={tile.refreshSeconds} contextKey={contextKey} table={schema?.find((item) => item.graphQlName === resolved.config.source.table)} /> : resolved.kind === "count" ? <CountTile fetcher={fetcher} config={resolved.config} refreshSeconds={tile.refreshSeconds} contextKey={contextKey} /> : resolved.kind === "slicer" ? <SlicerBody id={tile.id} fetcher={fetcher} config={resolved.config} contextKey={contextKey} table={schema?.find((item) => item.graphQlName === resolved.config.target.table)} /> : <TableTile fetcher={fetcher} config={resolved.config} refreshSeconds={tile.refreshSeconds} contextKey={contextKey} onOpenTable={onOpenTable} table={schema?.find((item) => item.graphQlName === resolved.config.table)} />}</div>
   </article>;

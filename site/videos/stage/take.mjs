@@ -140,3 +140,40 @@ export async function dblclick(d, target) {
   d.sfx('click');
   await d.page.mouse.dblclick(x, y);
 }
+
+// The request console (console-page.mjs) in any frame: set a request, press its
+// Run on camera or off it, and get the answer the page shows.
+export function consoleIn(d, frame) {
+  const ready = () => frame().waitForFunction(() => typeof window.consoleSet === 'function', null, {timeout: 20000});
+  const answered = async (n) => {
+    await frame().waitForFunction((k) => window.consoleRuns > k, n, {timeout: 20000});
+    return frame().evaluate(() => window.consoleLast);
+  };
+  const runs = () => frame().evaluate(() => window.consoleRuns);
+  return {
+    ready,
+    set: async (c) => { await ready(); await frame().evaluate((x) => window.consoleSet(x), c); },
+    run: async () => { const n = await runs(); await frame().evaluate(() => document.getElementById('run').click()); return answered(n); },
+    click: async () => { const n = await runs(); await d.click(frame().getByRole('button', {name: /^Run/}), {after: 150}); await d.hideCursor(); return answered(n); },
+    checked: () => frame().evaluate(() => window.consoleCheck),
+  };
+}
+
+// A hard cut: a still covers the apps while `change` runs, then lifts.
+export async function cut(d, change) {
+  await d.page.evaluate((s) => window.__stage.cover(s), await d.snapshot());
+  await d.unfocus({ms: 0});
+  try { await change(); } finally { await d.sleep(150); await d.page.evaluate(() => window.__stage.uncover()); await d.sleep(260); }
+}
+
+// A line of narration and its clock: `at(ms)` waits until that long after it began.
+export function beat(d, id) {
+  const start = Date.now();
+  return {said: d.say(id, {wait: false}), at: (ms) => d.sleep(Math.max(0, ms - (Date.now() - start)))};
+}
+
+// The side pane's frame, once it is there.
+export async function waitSide(d) {
+  for (let i = 0; i < 200; i++) { const f = sideFrame(d); if (f) return f; await d.sleep(100); }
+  throw new Error('take: side frame never loaded');
+}

@@ -375,6 +375,22 @@ export class Stage {
     return host;
   }
 
+  // A host's appsettings.json as it is on disk, for a settings page: the
+  // password masked, and the lines no film is about left out. Throws when a
+  // secret from the host's environment stands in the file.
+  shownSettings(id) {
+    const h = this[`_host_${id}`];
+    if (!h) throw new Error(`no host ${id}`);
+    const text = fs.readFileSync(h.appsettings, 'utf8');
+    for (const [k, v] of Object.entries(h.spec.env)) {
+      if (/key|secret|password/i.test(k) && String(v).length > 15 && text.includes(v)) throw new Error(`${k} leaked into ${id}'s appsettings.json`);
+    }
+    const a = JSON.parse(text.replace(/((?:Password|Pwd)=)[^;"]*/gi, '$1•••'));
+    delete a.Logging;
+    delete a.BifrostQL.Path; delete a.BifrostQL.Playground;
+    return a;
+  }
+
   async restartHost(id, {metadata} = {}) {
     const h = this[`_host_${id}`];
     if (!h) throw new Error(`no host ${id}`);

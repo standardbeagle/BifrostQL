@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { BuilderSchema } from "../lib/builder-bridge";
 import { loadFormFieldMetadata } from "./form-field-metadata";
 import type { SavedObject } from "@standardbeagle/edit-db";
-import { act } from "react";
 import { createUnsavedWorkStore, UnsavedWorkProvider } from "../lib/unsaved-work";
 
 const runnerProps = vi.hoisted(() => [] as Array<Record<string, unknown>>);

@@ -34,6 +34,7 @@ const newDraft = (from?: ProfileDefinition, name = ''): Draft => ({
   // A copy keeps the original's rules but not its label: the profile picker lists profiles by
   // label, and the server refuses a second profile that shows the same one.
   label: from ? `${from.label || from.name} (copy)` : '',
+import { useDesignStatus } from '../lib/design-status';
   form: rulesToForm(from?.metadata ?? []),
   saved: null,
 });
@@ -96,7 +97,6 @@ export function MetadataPane({ onApplied }: MetadataPaneProps) {
   const [problems, setProblems] = useState<ValidationProblem[] | null>(null);
   const [localProblems, setLocalProblems] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<{ diff: ToolDiff[]; baseline: string } | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -132,6 +132,7 @@ export function MetadataPane({ onApplied }: MetadataPaneProps) {
     ? JSON.stringify(rules) !== JSON.stringify(draft.saved.metadata ?? []) || draft.label.trim() !== (draft.saved.label ?? '')
     : draft.name.trim() !== '' || rules.length > 0);
   useReportUnsavedWork('An unsaved metadata profile', dirty);
+  const [status, setStatus] = useDesignStatus<string>(draft && [draft.name, draft.label, tab === 'rules' ? rulesText : rules.join('\n')]);
 
   const columnNames = useMemo(() => new Set((state?.tables ?? []).flatMap((t) => t.columns.map((c) => c.graphQlName))), [state]);
 
@@ -145,7 +146,7 @@ export function MetadataPane({ onApplied }: MetadataPaneProps) {
     setPreviewError(null);
     setSnippet(null);
     setError(null);
-    setStatus('');
+    setStatus(null);
   };
 
   const openSaved = async (profile: ProfileDefinition) => {

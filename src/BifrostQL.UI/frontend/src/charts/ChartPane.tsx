@@ -17,6 +17,8 @@ import { useDrillPath } from "./use-drill-path";
 import { usePaneReturn } from "../PaneDeck";
 import { useDialogs } from "../lib/dialogs";
 import { useDraftGuard } from "../lib/draft-guard";
+import { useDesignStatus } from "../lib/design-status";
+import { DefinitionFilters } from "../dashboards/DefinitionFilters";
 import { chooseSaveSlot } from "../lib/saved-names";
 import { columnLabelsOf, isNumericColumn, PANE_SCHEMA_QUERY, paneColumnLabel, resolveForeignLabels, toPaneTables, type PaneColumn, type PaneTable } from "../lib/pane-schema";
 
@@ -128,7 +130,7 @@ export function ChartPane({ fetcher, initialDefinition, initialName, onInitialDe
   const [error, setError] = useState<string | null>(null);
   // Bumped by Refresh: the chart re-runs its aggregate over data changed elsewhere.
   const [reloadToken, setReloadToken] = useState(0);
-  const [status, setStatus] = useState<string | null>(null);
+  const [status, setStatus] = useDesignStatus<string>({ definition, chartName });
   const [showTable, setShowTable] = useState(false);
   // What this server's aggregates support beyond groupBy; pickers that need more stay hidden.
   const [capabilities, setCapabilities] = useState<AggregateCapabilities>(NO_AGGREGATE_CAPABILITIES);
@@ -268,6 +270,7 @@ export function ChartPane({ fetcher, initialDefinition, initialName, onInitialDe
       <button type="button" disabled={!data || isEmptyChartData(data)} onClick={() => void exportCsv()}>Export CSV</button></header>
     <div className="bifrost-chart-save"><label>Chart name <input aria-label="Chart name" value={chartName} onChange={(e) => setChartName(e.target.value)} /></label><button type="button" onClick={() => void save()}>Save chart</button><button type="button" onClick={() => void draft.replaceDraft(() => { const blank = { definition: emptyDefinition(""), chartName: "Untitled chart" }; setDefinition(blank.definition); setChartName(blank.chartName); setActiveChart(null); setStatus(null); draft.settle(blank); }, { action: "start a new chart", confirmLabel: "Discard and start new" })}>New chart</button>{activeChart && <button type="button" onClick={() => void remove()}>Delete chart</button>}<label>Open saved chart <select aria-label="Open saved chart" value="" onChange={(e) => load(e.target.value)}><option value="">Open a saved chart</option>{savedCharts.map((chart) => <option key={chart.id} value={chart.id}>{chart.name}</option>)}</select></label></div>
     <div className="bifrost-chart-measures">{definition.measures.map((measure, index) => <MeasureEditor key={index} index={index} measure={measure} measures={definition.measures} chartType={definition.chartType} columns={selectedTable?.columns ?? []} countDistinct={capabilities.countDistinct} onChange={(next) => update({ measures: definition.measures.map((m, i) => i === index ? next : m) })} onRemove={definition.measures.length > 1 ? () => update({ measures: definition.measures.filter((_, i) => i !== index) }) : undefined} />)}</div>
+    <DefinitionFilters label="Chart filters" filter={definition.source.filter} table={selectedTable} onChange={(filter) => update({ source: { kind: "table", table: definition.source.table, ...(filter ? { filter, filterType: definition.source.filterType } : {}) } })} />
     {status && <p role="status">{status}</p>}
     {error && <p role="alert">{error}</p>}
     {!error && problem && <p role="status" className="bifrost-pane-hint">{problem}</p>}

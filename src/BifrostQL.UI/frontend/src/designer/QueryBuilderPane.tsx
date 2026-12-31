@@ -57,6 +57,7 @@ import { useReportUnsavedWork } from "../lib/unsaved-work";
 import { useSchemaGeneration } from "../lib/schema-reload";
 import { rowCount } from "../lib/plural";
 import { IntegerInput } from "../lib/IntegerInput";
+import { useDesignStatus } from "../lib/design-status";
 
 /** The saved query currently open in the designer (id is stable across renames). */
 interface ActiveQuery {
@@ -132,10 +133,6 @@ export function QueryBuilderPane({
   const [active, setActive] = useState<ActiveQuery | null>(null);
   const [savedDefinition, setSavedDefinition] = useState<SavedQueryDefinition | null>(null);
   const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null);
-  // A status line speaks for the design it was set on: "Saved "X"." beside the
-  // unsaved dot, after an edit, read as saved (R2-07). It is kept with the
-  // design's JSON and shown only while the design still matches.
-  const [statusEntry, setStatusEntry] = useState<{ text: string; design: string } | null>(null);
 
   const available = isBuilderBridgeAvailable();
   // In-app confirm/prompt (UI-040): these were window.confirm/window.prompt.
@@ -159,10 +156,7 @@ export function QueryBuilderPane({
     if (savedSnapshot === null) return state.tables.length > 0;
     return design !== savedSnapshot;
   }, [state, design, savedSnapshot]);
-  const status = statusEntry !== null && statusEntry.design === design ? statusEntry.text : null;
-  const setStatus = useCallback((text: string | null) => {
-    setStatusEntry(text === null ? null : { text, design: JSON.stringify(stateRef.current) });
-  }, []);
+  const [status, setStatus] = useDesignStatus<string>(state);
   useReportUnsavedWork("query builder design", dirty);
 
   // Degraded mode: the design on the canvas references something the database no

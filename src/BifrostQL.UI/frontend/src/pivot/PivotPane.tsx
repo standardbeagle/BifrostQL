@@ -13,6 +13,8 @@ import { formatCellForDisplay, formatMeasureForDisplay } from "@bifrostql/react"
 import { usePaneReturn } from "../PaneDeck";
 import { useDialogs } from "../lib/dialogs";
 import { useDraftGuard } from "../lib/draft-guard";
+import { useDesignStatus } from "../lib/design-status";
+import { DefinitionFilters } from "../dashboards/DefinitionFilters";
 import { chooseSaveSlot } from "../lib/saved-names";
 import { aggregateOpName } from "../lib/aggregate-label";
 import { groupKeyFilter, groupKeyId, groupKeyLabel, groupKeyOf, groupKeySpoken } from "../lib/group-key";
@@ -117,10 +119,10 @@ export function PivotPane({ fetcher, initialDefinition, initialName, onInitialDe
   const [error, setError] = useState<string | null>(null);
   // Bumped by Refresh: the pivot re-runs over data changed elsewhere.
   const [reloadToken, setReloadToken] = useState(0);
-  const [status, setStatus] = useState<string | null>(null);
   // Formatting and totals change how the matrix is drawn, not the pivot query, so they live apart from it.
   const [format, setFormat] = useState<MatrixFormat>(initialDefinition?.format ?? "none");
   const [showTotals, setShowTotals] = useState(initialDefinition?.totals !== false);
+  const [status, setStatus] = useDesignStatus<string>({ definition, format, showTotals, name });
   // The definition the shown matrix was queried with, so its totals ask the same question.
   const [queried, setQueried] = useState<PivotDefinition | null>(null);
   const [totals, setTotals] = useState<PivotTotals | null>(null);
@@ -201,7 +203,12 @@ export function PivotPane({ fetcher, initialDefinition, initialName, onInitialDe
 
   const update = (patch: Partial<PivotDefinition>) => setDefinition((current) => ({ ...current, ...patch }));
   const chooseTable = (table: string) => update({ source: { kind: "table", table }, rowKeys: [], pivotColumn: "", valueColumn: "" });
-  const addRow = (field: string) => { if (field && field !== definition.pivotColumn) update({ rowKeys: [...definition.rowKeys.filter((key) => key !== field), field] }); };
+  const addRow = (field: string) => {
+    if (!field) return;
+    // The list leaves the Columns field out; a dropped one is refused out loud.
+    if (field === definition.pivotColumn) setStatus(`${paneColumnLabel(selected, field)} is the Columns field, so it can't also be a row.`);
+    else update({ rowKeys: [...definition.rowKeys.filter((key) => key !== field), field] });
+  };
   const removeRow = (field: string) => update({ rowKeys: definition.rowKeys.filter((key) => key !== field) });
   // Re-saving a loaded pivot updates it (same id + version) instead of minting a duplicate.
   // A saved-query source picks no table in the Table select: its backing table
@@ -241,9 +248,11 @@ export function PivotPane({ fetcher, initialDefinition, initialName, onInitialDe
       {sourceKind === "saved-query" && <label>Saved query <select aria-label="Pivot saved query" value={definition.source.savedQueryRef ?? ""} onChange={(event) => update({ source: { ...definition.source, savedQueryRef: event.target.value } })}><option value="">Choose a saved query</option>{savedQueries.map(({ object }) => <option value={object.id} key={object.id}>{object.name}</option>)}</select></label>}
       <button type="button" aria-label="Refresh pivot data" title="Re-run the pivot over the current data" onClick={() => setReloadToken((token) => token + 1)}>Refresh</button></header>
     <p className="bifrost-pivot-field-list" role="group" aria-label="Pivot fields">Choose fields in Rows, Columns and Values below, or drag one of these onto them: {fields.map((field) => <button key={field.graphQlName} type="button" draggable onDragStart={(event) => event.dataTransfer.setData("text/plain", field.graphQlName)}>{field.label}</button>)}</p>
-    <div className="bifrost-pivot-wells"><RowsWell fields={fields} values={definition.rowKeys} onAdd={addRow} onRemove={removeRow} /><FieldWell label="Columns" fields={fields} value={definition.pivotColumn} onChange={(pivotColumn) => update({ pivotColumn, rowKeys: definition.rowKeys.filter((key) => key !== pivotColumn) })} /><ValueWell fields={fields} value={definition.valueColumn} aggregate={definition.aggregate} onColumn={(valueColumn) => update({ valueColumn })} onAggregate={(aggregate) => update(pivotValueAllowed(aggregate, fields.find((field) => field.graphQlName === definition.valueColumn)) ? { aggregate } : { aggregate, valueColumn: "" })} /></div>
+    <div className="bifrost-pivot-wells"><RowsWell fields={fields} columnsField={definition.pivotColumn} values={definition.rowKeys} onAdd={addRow} onRemove={removeRow} /><FieldWell label="Columns" fields={fields} value={definition.pivotColumn} onChange={(pivotColumn) => update({ pivotColumn, rowKeys: definition.rowKeys.filter((key) => key !== pivotColumn) })} /><ValueWell fields={fields} value={definition.valueColumn} aggregate={definition.aggregate} onColumn={(valueColumn) => update({ valueColumn })} onAggregate={(aggregate) => update(pivotValueAllowed(aggregate, fields.find((field) => field.graphQlName === definition.valueColumn)) ? { aggregate } : { aggregate, valueColumn: "" })} /></div>
     <div className="bifrost-pivot-save"><label>Pivot name <input aria-label="Pivot name" value={name} onChange={(event) => setName(event.target.value)} /></label><button type="button" onClick={() => void save()}>Save pivot</button>{activePivot && <button type="button" onClick={() => void remove()}>Delete pivot</button>}<label>Open saved pivot <select aria-label="Open saved pivot" value="" onChange={(event) => load(event.target.value)}><option value="">Open a saved pivot</option>{saved.filter((item) => openPivot(item) !== null).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>{result && <button type="button" onClick={() => void exportMatrix()}>Export CSV</button>}</div>
     <div className="bifrost-pivot-format"><label>Cell formatting <select aria-label="Pivot cell formatting" value={format} onChange={(event) => setFormat(event.target.value as MatrixFormat)}><option value="none">None</option><option value="scale">Colour scale</option><option value="bars">Data bars</option></select></label><label className="bifrost-pivot-format__check"><input type="checkbox" checked={showTotals} onChange={(event) => setShowTotals(event.target.checked)} /> Show totals</label></div>
+    {/* A table source's own filter (an Assistant card's); a saved query's is the query's. */}
+    {definition.source.kind === "table" && <DefinitionFilters label="Pivot filters" filter={definition.source.filter} table={selected} onChange={(filter) => update({ source: { kind: "table", table: definition.source.table, ...(filter ? { filter, filterType: definition.source.filterType } : {}) } })} />}
     {status && <p role="status">{status}</p>}
     {/* Shown as the server words it: its too-many-columns message already says
         to add a filter or pick a lower-cardinality column, and appending the
@@ -255,8 +264,8 @@ export function PivotPane({ fetcher, initialDefinition, initialName, onInitialDe
   </section>;
 }
 
-function RowsWell({ fields, values, onAdd, onRemove }: { fields: Table["columns"]; values: string[]; onAdd: (field: string) => void; onRemove: (field: string) => void }) {
-  return <fieldset aria-label="Pivot rows" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); onAdd(event.dataTransfer.getData("text/plain")); }}><legend>Rows</legend><select aria-label="Add pivot row" value="" onChange={(event) => onAdd(event.target.value)}><option value="">Add a column</option>{fields.filter((field) => !values.includes(field.graphQlName)).map((field) => <option key={field.graphQlName} value={field.graphQlName}>{field.label}</option>)}</select><ul>{values.map((field) => <li key={field}>{paneColumnLabel({ columns: [...fields] }, field)} <button type="button" aria-label={`Remove pivot row ${field}`} onClick={() => onRemove(field)}>Remove</button></li>)}</ul></fieldset>;
+function RowsWell({ fields, columnsField, values, onAdd, onRemove }: { fields: Table["columns"]; columnsField: string; values: string[]; onAdd: (field: string) => void; onRemove: (field: string) => void }) {
+  return <fieldset aria-label="Pivot rows" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); onAdd(event.dataTransfer.getData("text/plain")); }}><legend>Rows</legend><select aria-label="Add pivot row" value="" onChange={(event) => onAdd(event.target.value)}><option value="">Add a column</option>{fields.filter((field) => field.graphQlName !== columnsField && !values.includes(field.graphQlName)).map((field) => <option key={field.graphQlName} value={field.graphQlName}>{field.label}</option>)}</select><ul>{values.map((field) => <li key={field}>{paneColumnLabel({ columns: [...fields] }, field)} <button type="button" aria-label={`Remove pivot row ${field}`} onClick={() => onRemove(field)}>Remove</button></li>)}</ul></fieldset>;
 }
 
 function FieldWell({ label, fields, value, onChange }: { label: string; fields: Table["columns"]; value: string; onChange: (field: string) => void }) {

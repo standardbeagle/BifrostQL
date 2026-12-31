@@ -21,6 +21,16 @@ public sealed class SqlServerDialect : SqlDialectBase
     public override string? StatementRowCountExpression => "@@ROWCOUNT";
 
     /// <inheritdoc />
+    /// <remarks>SQL Server: <c>SET IDENTITY_INSERT</c>, which needs <c>ALTER</c> on the table. A
+    /// command with parameters runs in <c>sp_executesql</c>, and the option ends with that scope, so
+    /// an insert that fails before the <c>OFF</c> leaves it neither to the transaction nor to the pool.</remarks>
+    public override IdentityInsertSyntax IdentityInsert(string tableReference) => new()
+    {
+        Before = $"SET IDENTITY_INSERT {tableReference} ON;",
+        After = $"SET IDENTITY_INSERT {tableReference} OFF;",
+    };
+
+    /// <inheritdoc />
     /// <remarks>SQL Server: an inline or multi-statement table-valued function. SQL Server forbids side effects in a function, so it cannot write.</remarks>
     public override string? TableFunctionSelect(string schema, string functionName, IReadOnlyList<string> parameterReferences)
         => SelectFromTableFunction(schema, functionName, parameterReferences);

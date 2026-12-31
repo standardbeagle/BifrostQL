@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using BifrostQL.Core.Crypto;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Resolvers;
 
 namespace BifrostQL.Core.Modules.Crypto
 {
@@ -28,6 +29,7 @@ namespace BifrostQL.Core.Modules.Crypto
         private readonly EnvelopeKeyManager? _keyManager;
         private readonly HashSet<string> _roles;
         private readonly bool _isAdmin;
+        private readonly IReadOnlySet<string> _unavailableKeyRefs;
 
         // Columns whose decrypt failure this projector already reported. A projector lives
         // for one read, so a table full of undecryptable values logs once per column, not
@@ -41,8 +43,8 @@ namespace BifrostQL.Core.Modules.Crypto
         public static async ValueTask<CryptoReadProjector> CreateAsync(IDbModel model, EnvelopeKeyManager? keyManager,
             IEnumerable<string> callerRoles, CancellationToken cancellationToken = default)
         {
-            await WarmAsync(model, keyManager, cancellationToken);
-            return new CryptoReadProjector(model, keyManager, callerRoles, unmaskAll: false);
+            var unavailable = await WarmAsync(model, keyManager, cancellationToken);
+            return new CryptoReadProjector(model, keyManager, callerRoles, unmaskAll: false, unavailable);
         }
 
         /// <summary>
@@ -52,29 +54,64 @@ namespace BifrostQL.Core.Modules.Crypto
         internal static async ValueTask<CryptoReadProjector> CreateUnmaskedAsync(IDbModel model,
             EnvelopeKeyManager? keyManager, CancellationToken cancellationToken = default)
         {
-            await WarmAsync(model, keyManager, cancellationToken);
-            return new CryptoReadProjector(model, keyManager, Array.Empty<string>(), unmaskAll: true);
+            var unavailable = await WarmAsync(model, keyManager, cancellationToken);
+            return new CryptoReadProjector(model, keyManager, Array.Empty<string>(), unmaskAll: true, unavailable);
         }
 
-        private static async ValueTask WarmAsync(IDbModel model, EnvelopeKeyManager? keyManager,
+        /// <summary>
+        /// Loads the data keys of the model's encrypted columns and returns the key-refs that could
+        /// not be loaded. The failure is logged there; it must not refuse a table that needs no key.
+        /// </summary>
+        private static async ValueTask<IReadOnlySet<string>> WarmAsync(IDbModel model, EnvelopeKeyManager? keyManager,
             CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(model);
+            var unavailable = new HashSet<string>(StringComparer.Ordinal);
             if (keyManager is null)
-                return;
+                return unavailable;
             var keyRefs = model.Tables
                 .SelectMany(table => table.Columns)
                 .Where(column => !string.IsNullOrWhiteSpace(column.GetMetadataValue(MetadataKeys.Crypto.Encrypt)))
                 .Select(column => column.GetMetadataValue(MetadataKeys.Crypto.KeyRef))
                 .Where(keyRef => !string.IsNullOrWhiteSpace(keyRef))
                 .Select(keyRef => keyRef!)
-                .ToList();
-            if (keyRefs.Count > 0)
-                await keyManager.WarmAsync(keyRefs, cancellationToken);
+                .Distinct(StringComparer.Ordinal);
+            foreach (var keyRef in keyRefs)
+            {
+                try { await keyManager.WarmAsync(new[] { keyRef }, cancellationToken); }
+                catch (BifrostExecutionError) { unavailable.Add(keyRef); }
+            }
+            return unavailable;
         }
 
-        private CryptoReadProjector(IDbModel model, EnvelopeKeyManager? keyManager, IEnumerable<string> callerRoles, bool unmaskAll)
+        /// <summary>
+        /// Refuses a read of <paramref name="table"/> when the key of one of its encrypted columns
+        /// could not be loaded, whichever columns the read selects: a wrong key must not look like
+        /// ordinary masking.
+        /// </summary>
+        internal void EnsureReadable(IDbTable table)
         {
+            if (_unavailableKeyRefs.Count > 0 && table.Columns.Any(IsUnavailable))
+                throw DataKeyUnavailable.Refusal();
+        }
+
+        /// <summary><see cref="EnsureReadable(IDbTable)"/> for every table a query reads.</summary>
+        internal void EnsureReadable(QueryModel.GqlObjectQuery query)
+        {
+            EnsureReadable(query.DbTable);
+            foreach (var join in query.RecurseJoins)
+                EnsureReadable(join.ConnectedTable.DbTable);
+        }
+
+        private bool IsUnavailable(ColumnDto column)
+            => !string.IsNullOrWhiteSpace(column.GetMetadataValue(MetadataKeys.Crypto.Encrypt))
+                && column.GetMetadataValue(MetadataKeys.Crypto.KeyRef) is { } keyRef
+                && _unavailableKeyRefs.Contains(keyRef);
+
+        private CryptoReadProjector(IDbModel model, EnvelopeKeyManager? keyManager, IEnumerable<string> callerRoles, bool unmaskAll,
+            IReadOnlySet<string> unavailableKeyRefs)
+        {
+            _unavailableKeyRefs = unavailableKeyRefs;
             _keyManager = keyManager;
             _roles = new HashSet<string>(callerRoles ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
             _isAdmin = unmaskAll || Auth.PolicyEvaluator.AdminRoleOf(model) is { } adminRole && _roles.Contains(adminRole);
@@ -100,6 +137,10 @@ namespace BifrostQL.Core.Modules.Crypto
 
             if (raw is null)
                 return null;
+
+            // Every read calls EnsureReadable first; one that did not is refused here.
+            if (IsUnavailable(column))
+                throw DataKeyUnavailable.Refusal();
 
             var keyRef = column.GetMetadataValue(MetadataKeys.Crypto.KeyRef);
             var canUnmask = _isAdmin || HoldsUnmaskRole(column);

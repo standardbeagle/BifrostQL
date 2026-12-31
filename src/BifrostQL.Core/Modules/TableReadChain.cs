@@ -138,6 +138,7 @@ public sealed class TableReadChain
         var crypto = projection == ReadProjection.InternalDiff
             ? await CryptoReadProjector.CreateUnmaskedAsync(model, keyManager, cancellationToken)
             : await CryptoReadProjector.CreateAsync(model, keyManager, PolicyIdentity.ExtractRoles(context), cancellationToken);
+        crypto.EnsureReadable(table);
 
         return new TableReadChain(table, filterTransformers, transformContext, crypto, projection);
     }

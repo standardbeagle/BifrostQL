@@ -50,7 +50,14 @@ fi
 CORES=${RENDER_CORES:-8}
 MEM=${RENDER_MEM:-5G}
 
+# One sync of this checkout at a time: they share the runner's copy and its
+# manifest, and two at once delete each other's files there.
 sync() {
+  local lock=${TMPDIR:-/tmp}/bifrost-video-sync-$(basename "$repo").lock
+  ( flock 9; sync_files 9>&- ) 9> "$lock"
+}
+
+sync_files() {
   ssh "$H" "mkdir -p $RD/repo $RD/agnt/site/screenshots && cd $RD/repo && { [ -d .git ] || git init -q; }"
   # git's own view of the checkout (tracked + untracked, ignored excluded):
   # rsync's gitignore merge reads `!` as "clear the list", not negation.

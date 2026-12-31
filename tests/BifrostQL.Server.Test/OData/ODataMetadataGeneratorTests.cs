@@ -134,6 +134,11 @@ namespace BifrostQL.Server.Test.OData
             EdmType("total").Should().Be("Edm.Double");         // REAL
             EdmType("created_at").Should().Be("Edm.DateTimeOffset"); // DATETIME (OData v4 instant)
 
+            // CSDL reads a date-time without Precision as whole seconds.
+            System.Xml.Linq.XDocument.Parse(ODataDocumentWriter.WriteMetadata([memberOrders], model.TypeMapper))
+                .Descendants().Single(p => (string?)p.Attribute("Name") == "created_at")
+                .Attribute("Precision")!.Value.Should().Be("7");
+
             // Nullability is projected from the column, not guessed.
             memberOrders.Columns.Single(c => c.DbName == "id").IsNullable.Should().BeFalse();
             memberOrders.Columns.Single(c => c.DbName == "total").IsNullable.Should().BeTrue();

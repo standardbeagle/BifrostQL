@@ -233,6 +233,10 @@ namespace BifrostQL.Server.OData
                 writer.WriteAttributeString("Type", type);
                 if (type == "Edm.Decimal")
                     WriteDecimalFacets(writer, column, typeMapper);
+                // CSDL reads a missing Precision as whole seconds. 7 digits is the finest any supported
+                // database stores, and what the values are written with.
+                else if (type == "Edm.DateTimeOffset")
+                    writer.WriteAttributeString("Precision", "7");
                 writer.WriteAttributeString("Nullable", column.IsNullable ? "true" : "false");
                 writer.WriteEndElement(); // Property
             }

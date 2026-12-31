@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Storage;
+using BifrostQL.Core.Storage.Transfers;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging;
@@ -145,6 +146,16 @@ namespace BifrostQL.Server.S3
                 var conflict = S3ProtocolException.Conflict();
                 await WriteErrorAsync(context, conflict.HttpStatus, conflict.Code, conflict.Message, requestId);
             }
+            catch (BifrostExecutionError ex) when (RefusedFile(ex) is not null)
+            {
+                // The column does not take this file. The caller can act on it, so it is a 400 and
+                // not a fault an SDK retries. The wire carries fixed text; the column's rule stays in the log.
+                _logger.LogInformation(
+                    ex, "S3 {Method} {Path} refused the file (request {RequestId}).",
+                    context.Request.Method, LoggedPath(context.Request), requestId);
+                var refused = RefusedFile(ex)!;
+                await WriteErrorAsync(context, refused.HttpStatus, refused.Code, refused.Message, requestId);
+            }
             catch (Exception ex)
             {
                 // Every other failure is a fault: a driver error, a disposed connection, an
@@ -187,6 +198,15 @@ namespace BifrostQL.Server.S3
         /// <summary>A write refused because it conflicts with stored rows.</summary>
         private static bool IsConflictCondition(BifrostExecutionError ex)
             => ex.ErrorCode is BifrostExecutionError.ConflictCode or BifrostExecutionError.ExclusionViolationCode;
+
+        /// <summary>The answer for a file outside the column's <c>accept</c> or <c>maxSize</c>, or null for any other error.</summary>
+        private static S3ProtocolException? RefusedFile(BifrostExecutionError ex) => ex.ErrorCode switch
+        {
+            FileStorageErrors.FileTooLargeCode => S3ProtocolException.EntityTooLarge(),
+            FileStorageErrors.ContentTypeRequiredCode or FileStorageErrors.ContentTypeNotAllowedCode
+                => S3ProtocolException.InvalidArgument("The object's content type is not accepted here."),
+            _ => null,
+        };
 
         private static S3ProtocolException NotFoundForRequest(HttpRequest request)
             => (request.Path.Value ?? string.Empty).Trim('/').Contains('/')
@@ -701,7 +721,11 @@ namespace BifrostQL.Server.S3
             long start, long count, long totalLength, bool partial)
         {
             var response = context.Response;
+            // The type is the uploader's word and S3 clients read it back, so it is served as stored.
+            // What a browser may show in place is the rule every file download follows.
             response.ContentType = string.IsNullOrEmpty(obj.ContentType) ? "application/octet-stream" : obj.ContentType;
+            response.Headers.XContentTypeOptions = "nosniff";
+            response.Headers.ContentDisposition = FilePresentation.For(obj.ContentType, name: null, inline: true).Disposition;
             response.ContentLength = count;
             response.Headers.AcceptRanges = "bytes";
             response.Headers["x-amz-request-id"] = requestId;

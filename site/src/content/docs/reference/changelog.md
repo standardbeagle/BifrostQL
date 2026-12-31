@@ -23,11 +23,31 @@ their fixes are in the full changelog.
 
 ## Unreleased
 
+## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
+
+Tag `v0.4.63` · NuGet pending.
+
 ### Changed
+
+- **A GraphQL query counts a table's rows only when you ask for `total`.** Every query on a table used to send a
+  `COUNT(*)` along with its rows. Now four connected tables are four SQL statements in one round trip, however many
+  rows come back; selecting `total` adds the count. The answers are the same.
 
 - **`@standardbeagle/edit-db` runs on React 19 as well as React 18.** Its peer range is now
   `^18.2.0 || ^19.0.0`. `@bifrostql/react` already allowed both and is now tested on both. Nothing changes for
   an app on React 18. The desktop UI runs on React 19.
+
+### Fixed
+
+- **`data { __typename }` with no column answers its rows.** It failed with `Error trying to resolve field 'data'`.
+
+- **A custom mutation transformer that reads through the write's connection without declaring it sees the batch's
+  earlier rows again.** Since 0.4.57 on a table with change history, and earlier on others, a rule that counted rows
+  of the written table ("at most five open orders") and did not answer `true` from `RequiresWriteTransaction` was asked
+  about every row of a shared statement before any was written, so all of them passed. BifrostQL now notices the first
+  read of `MutationTransformContext.Connection` or `Transaction`, and judges and writes that row and the ones after it
+  one by one. Declaring the read is still the cheaper
+  way ([bulk batch performance](https://standardbeagle.github.io/BifrostQL/reference/bulk-batch-performance/)).
 
 ## 0.4.62 — 2026-12-29 (webhooks and logins after a database restart, workflows without a request, concurrency tokens)
 

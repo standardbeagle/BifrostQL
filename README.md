@@ -7,7 +7,7 @@ BifrostQL is a .NET library that reads an existing SQL Server, PostgreSQL, MySQL
 [![BifrostQL.Server](https://img.shields.io/nuget/v/BifrostQL.Server?label=BifrostQL.Server)](https://www.nuget.org/packages/BifrostQL.Server)
 [![@bifrostql/react](https://img.shields.io/npm/v/@bifrostql/react?label=%40bifrostql%2Freact)](https://www.npmjs.com/package/@bifrostql/react)
 
-[![Watch: one order, read through GraphQL, psql, redis-cli and OData](site/public/videos/front-doors-poster.png)](https://dev.standardbeagle.com/BifrostQL/)
+[![Watch: one BifrostQL config connects SQL Server to the web app, analyst, old service, and bookkeeper](site/public/videos/front-doors-poster.png)](https://dev.standardbeagle.com/BifrostQL/)
 
 *One `shop` order read through GraphQL, `psql`, `redis-cli`, and OData under the same tenant and policy rules.*
 

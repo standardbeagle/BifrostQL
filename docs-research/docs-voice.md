@@ -40,9 +40,9 @@ Write like you're talking to a developer at the next desk, using whole sentences
 - Use `"emotion"` sparingly, putting `"happy"` only on payoffs and `"calm"` only on limits.
 
 **`site/videos/demos/front-doors/demo.json`**
-- Before (first script, `n7`): "keeps every login to its own region. Yes, that's the whole rule."
-- After (as filmed, `n7`): "Here's why two orders were missing. <#0.2#> One rule on orders in appsettings.json sets tenant-filter to region. Each login carries its own region, so it only sees matching orders."
-- The rewrite scopes the rule to `orders`, drops the overclaiming aside, and puts a pause mark before the reveal.
+- Before (first version, `n1`): "In psql, the Postgres command line, a shop's west-region login lists three orders. <#0.25#> There's no Postgres server. Those rows live in SQL Server."
+- After (as filmed, `n1` and `n2`): "This shop runs SQL Server. The web app, the analyst, an old service, and the bookkeeper all need its orders, <#0.2#> but they speak different languages. You write the web app's API, copy nightly to Postgres for the analyst, sync Redis for the old service, and export weekly for the bookkeeper. You've probably maintained this."
+- The old film started with the product's trick, and the rewrite starts with the integration mess a small business really has, so the solution means something.
 
 ## Shared example
 
@@ -54,4 +54,8 @@ Pull verified facts from the code and live runs before anyone writes prose. A wr
 
 ## The user's remarks
 
-None yet.
+These remarks came from the review on 31 December 2026.
+
+- On the front-doors film, the user wrote: "The entire video needs the setup of bifrost gives you multiple interfaces to your data. It has one config and multiple ways to access it. Lay out the thorny integration landscape for an SMB integration setup, then present the solution". Set up the real integration problem a team already maintains before you present BifrostQL, and state the main premise early so each step connects back to it.
+- On the quickstart film and page, the user wrote: "Highlight that connecting 4 tables does 4 effiicient queries no matter how many rows." Call out the concrete query or scaling payoff right beside the example that proves it, so readers see why the behavior matters at real table sizes.
+- On the README, the user approved it as it was. Use `README.md` as the baseline for voice, structure, and level of detail on the remaining pages.

@@ -1,110 +1,140 @@
 WEBVTT
 
-00:00:00.032 --> 00:00:02.407
-In psql, the Postgres command line,
+00:00:00.036 --> 00:00:01.666
+This shop runs SQL Server.
 
-00:00:02.407 --> 00:00:05.528
-a shop's west-region login lists three orders.
+00:00:01.666 --> 00:00:04.236
+The web app, the analyst, an old service,
 
-00:00:05.878 --> 00:00:07.464
-There's no Postgres server.
+00:00:04.236 --> 00:00:06.681
+and the bookkeeper all need its orders,
 
-00:00:07.464 --> 00:00:09.226
-Those rows live in SQL Server.
+00:00:06.981 --> 00:00:08.658
+but they speak different languages.
 
-00:00:10.364 --> 00:00:12.482
-SQL Server's orders table has
+00:00:09.211 --> 00:00:10.729
+You write the web app's API,
 
-00:00:12.732 --> 00:00:15.822
-five. We'll come back to the two missing orders.
+00:00:10.729 --> 00:00:12.953
+copy nightly to Postgres for the analyst,
 
-00:00:15.822 --> 00:00:17.561
-psql connects to BifrostQL,
+00:00:12.953 --> 00:00:14.634
+sync Redis for the old service,
 
-00:00:17.561 --> 00:00:19.879
-a .NET library that reads SQL Server
+00:00:14.634 --> 00:00:16.641
+and export weekly for the bookkeeper.
 
-00:00:19.879 --> 00:00:22.454
-rows and answers in the tool's language.
+00:00:16.641 --> 00:00:18.376
+You've probably maintained this.
 
-00:00:23.498 --> 00:00:26.078
-The web app uses that west login over GraphQL
+00:00:18.926 --> 00:00:20.421
+Each integration gets its own
 
-00:00:26.078 --> 00:00:28.315
-to fetch order 1, with Ada Park and her
+00:00:20.421 --> 00:00:22.123
+login and rule for west and east.
 
-00:00:28.315 --> 00:00:30.666
-tent and headlamps nested in one request.
+00:00:22.423 --> 00:00:25.080
+Then order 1 ships. SQL Server says shipped,
 
-00:00:31.679 --> 00:00:34.398
-What if an old service only knows Redis? Here's
+00:00:25.080 --> 00:00:27.919
+but the copy, cache, and export still say open.
 
-00:00:34.398 --> 00:00:37.291
-redis-cli pulling that same open order by its key.
+00:00:28.960 --> 00:00:31.314
+BifrostQL is a .NET library you host
 
-00:00:38.293 --> 00:00:40.559
-The bookkeeper's spreadsheet expects OData,
+00:00:31.314 --> 00:00:33.864
+as one service connected to SQL Server.
 
-00:00:40.559 --> 00:00:42.351
-so curl checks that read-only feed
+00:00:34.164 --> 00:00:35.528
+One config, many ways
 
-00:00:42.351 --> 00:00:44.195
-and gets west's three orders again.
+00:00:35.528 --> 00:00:37.802
+in. It speaks each tool's language.
 
-00:00:45.211 --> 00:00:47.597
-Now watch this. The web app ships
+00:00:39.194 --> 00:00:40.519
+In appsettings.json,
 
-00:00:47.597 --> 00:00:50.056
-order 1 with a mutation, and psql,
+00:00:40.519 --> 00:00:42.970
+you start with the connection string.
 
-00:00:50.056 --> 00:00:52.298
-redis-cli, and OData all answer
+00:00:42.970 --> 00:00:45.288
+One rule on orders keeps each login
 
-00:00:52.598 --> 00:00:54.119
-shipped. It's one table,
+00:00:45.288 --> 00:00:48.137
+to its own region. Then you switch on OData
 
-00:00:54.119 --> 00:00:55.830
-so there's no copy to sync.
+00:00:48.137 --> 00:00:50.588
+and set the Postgres and Redis ports.
 
-00:00:57.758 --> 00:00:59.469
-Here's why two orders were missing.
+00:00:52.080 --> 00:00:54.492
+Now real clients connect: psql signs
 
-00:00:59.769 --> 00:01:02.155
-One rule on orders in appsettings.json
+00:00:54.492 --> 00:00:57.239
+in as west and lists west's three orders.
 
-00:01:02.155 --> 00:01:03.976
-sets tenant-filter to region.
+00:00:57.539 --> 00:00:59.471
+There's no Postgres server behind it.
 
-00:01:03.976 --> 00:01:06.111
-Each login carries its own region,
+00:01:00.574 --> 00:01:03.707
+The web app queries GraphQL for order 1: Ada Park,
 
-00:01:06.111 --> 00:01:08.121
-so it only sees matching orders.
+00:01:03.707 --> 00:01:06.778
+her trail tent, and two headlamps in one request.
 
-00:01:09.443 --> 00:01:11.375
-The east login asks for order 1.
+00:01:07.865 --> 00:01:09.039
+For the old service,
 
-00:01:11.675 --> 00:01:14.614
-All four come back empty, because it's west's.
+00:01:09.039 --> 00:01:11.211
+redis-cli fetches order 1 by its key.
 
-00:01:14.614 --> 00:01:16.340
-When psql lists all orders,
+00:01:11.211 --> 00:01:13.442
+Then curl reads the bookkeeper's OData
 
-00:01:16.340 --> 00:01:18.576
-east gets the missing two: 2 and 5.
+00:01:13.442 --> 00:01:15.555
+feed and gets the same three orders.
 
-00:01:20.611 --> 00:01:22.799
-Here's the setup. Postgres and Redis
+00:01:16.694 --> 00:01:19.597
+The web app ships order 1 with a mutation.
 
-00:01:22.799 --> 00:01:25.473
-each need a Program.cs line and certificate.
+00:01:19.597 --> 00:01:22.155
+Ask psql, redis-cli, and OData again,
 
-00:01:25.473 --> 00:01:27.965
-OData takes a setting. All three stay off
+00:01:22.455 --> 00:01:23.803
+and all answer shipped.
 
-00:01:27.965 --> 00:01:30.821
-by default and need a class that checks logins.
+00:01:23.803 --> 00:01:25.093
+Nothing needs syncing,
 
-00:01:31.750 --> 00:01:34.425
-That's how psql talks to a SQL Server table.
+00:01:25.093 --> 00:01:26.500
+because there's no copy.
+
+00:01:28.632 --> 00:01:31.202
+The east login asks all four for order 1
+
+00:01:31.502 --> 00:01:32.545
+and gets nothing.
+
+00:01:32.545 --> 00:01:35.062
+That's the same one rule from the config.
+
+00:01:35.062 --> 00:01:37.149
+Then psql lists east's two orders.
+
+00:01:39.074 --> 00:01:40.903
+In Program.cs, Postgres and Redis
+
+00:01:40.903 --> 00:01:42.954
+each take one line and a certificate.
+
+00:01:42.954 --> 00:01:45.614
+You also write one class that checks the logins.
+
+00:01:45.614 --> 00:01:48.053
+The extra doors stay off until you add them.
+
+00:01:48.883 --> 00:01:50.707
+One config now, and every tool
+
+00:01:50.707 --> 00:01:52.045
+reads the same orders.
 

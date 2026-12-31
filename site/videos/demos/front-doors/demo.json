@@ -1,6 +1,6 @@
 {
   "name": "front-doors",
-  "posterAt": 54.5,
+  "posterAt": 35.0,
   "setup": {
     "upstream": "./upstream.mjs",
     "waitFor": "http://127.0.0.1:5351/",
@@ -18,61 +18,69 @@
     },
     {
       "id": "card-outro",
-      "title": "One database, many front doors",
-      "sub": "BifrostQL reads your database schema and answers in the languages your tools speak."
+      "title": "One config, many ways in",
+      "sub": "Serve your SQL database over GraphQL, Postgres, Redis, OData, and more."
     }
   ],
   "narration": {
     "segments": [
       {
         "id": "n1",
-        "text": "In psql, the Postgres command line, a shop's west-region login lists three orders. <#0.25#> There's no Postgres server. Those rows live in SQL Server."
+        "text": "This shop runs SQL Server. The web app, the analyst, an old service, and the bookkeeper all need its orders, <#0.2#> but they speak different languages."
       },
       {
         "id": "n2",
-        "text": "SQL Server's orders table has <#0.15#> five. We'll come back to the two missing orders. psql connects to BifrostQL, a .NET library that reads SQL Server rows and answers in the tool's language."
+        "text": "You write the web app's API, copy nightly to Postgres for the analyst, sync Redis for the old service, and export weekly for the bookkeeper. You've probably maintained this."
       },
       {
         "id": "n3",
-        "text": "The web app uses that west login over GraphQL to fetch order 1, with Ada Park and her tent and headlamps nested in one request."
+        "text": "Each integration gets its own login and rule for west and east. <#0.2#> Then order 1 ships. SQL Server says shipped, but the copy, cache, and export still say open."
       },
       {
         "id": "n4",
-        "text": "What if an old service only knows Redis? Here's redis-cli pulling that same open order by its key."
+        "text": "BifrostQL is a .NET library you host as one service connected to SQL Server. <#0.2#> One config, many ways in. It speaks each tool's language.",
+        "minimax": {
+          "emotion": "happy"
+        }
       },
       {
         "id": "n5",
-        "text": "The bookkeeper's spreadsheet expects OData, so curl checks that read-only feed and gets west's three orders again."
+        "text": "In appsettings.json, you start with the connection string. One rule on orders keeps each login to its own region. Then you switch on OData and set the Postgres and Redis ports."
       },
       {
         "id": "n6",
-        "text": "Now watch this. The web app ships order 1 with a mutation, and psql, redis-cli, and OData all answer <#0.2#> shipped. It's one table, so there's no copy to sync.",
-        "minimax": {
-          "emotion": "happy"
-        }
+        "text": "Now real clients connect: psql signs in as west and lists west's three orders. <#0.2#> There's no Postgres server behind it."
       },
       {
         "id": "n7",
-        "text": "Here's why two orders were missing. <#0.2#> One rule on orders in appsettings.json sets tenant-filter to region. Each login carries its own region, so it only sees matching orders."
+        "text": "The web app queries GraphQL for order 1: Ada Park, her trail tent, and two headlamps in one request."
       },
       {
         "id": "n8",
-        "text": "The east login asks for order 1. <#0.2#> All four come back empty, because it's west's. When psql lists all orders, east gets the missing two: 2 and 5.",
+        "text": "For the old service, redis-cli fetches order 1 by its key. Then curl reads the bookkeeper's OData feed and gets the same three orders."
+      },
+      {
+        "id": "n9",
+        "text": "The web app ships order 1 with a mutation. Ask psql, redis-cli, and OData again, <#0.2#> and all answer shipped. Nothing needs syncing, because there's no copy.",
         "minimax": {
           "emotion": "happy"
         }
       },
       {
-        "id": "n9",
-        "text": "Here's the setup. Postgres and Redis each need a Program.cs line and certificate. OData takes a setting. All three stay off by default and need a class that checks logins.",
+        "id": "n10",
+        "text": "The east login asks all four for order 1 <#0.2#> and gets nothing. That's the same one rule from the config. Then psql lists east's two orders."
+      },
+      {
+        "id": "n11",
+        "text": "In Program.cs, Postgres and Redis each take one line and a certificate. You also write one class that checks the logins. The extra doors stay off until you add them.",
         "minimax": {
           "emotion": "calm"
         }
       },
       {
-        "id": "n10",
+        "id": "n12",
         "at": "card-outro+0.35",
-        "text": "That's how psql talks to a SQL Server table."
+        "text": "One config now, and every tool reads the same orders."
       }
     ]
   }

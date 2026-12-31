@@ -20,8 +20,9 @@ import path from 'node:path';
 import {execFileSync, spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {REPO, devToken, gql, runUpstream} from '../../stage/stage.mjs';
-import {consolePage, rulePage, settingsPage, sourcePage} from '../../stage/console-page.mjs';
+import {settingsPage, sourcePage} from '../../stage/console-page.mjs';
 import {doorsPage} from './doors-page.mjs';
+import {mapPage} from './map-page.mjs';
 
 // Indented JSON, one-field objects and closing brackets on one line, so that a nested answer fits its pane.
 const pretty = (v) => JSON.stringify(v, null, 2).replace(/\{\s*("[^"]+": (?:"[^"]*"|[\w.-]+))\s*\}/g, '{ $1 }').replace(/([}\]])\n\s*(?=[}\]])/g, '$1 ');
@@ -92,20 +93,18 @@ await runUpstream('front-doors', WORK, async (stage) => {
     },
   };
   stage.actions.door = ({door, user, command}) => doors[door](user, command);
-  stage.actions['sql-rows'] = async ({sql}) => {
-    const columns = sql.replace(/^SELECT\s+/i, '').split(/\s+FROM\s+/i)[0].split(',').map((c) => c.trim());
-    const rows = db.sql(`SET NOCOUNT ON;\n${sql}\nGO\n`).split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l.trim())
-      .map((l) => Object.fromEntries(l.split('\t').map((v, i) => [columns[i], v.trim()])));
-    return {columns, rows};
-  };
   spawnSync('docker', ['image', 'inspect', REDIS_IMAGE], {stdio: 'ignore'}).status === 0 || execFileSync('docker', ['pull', '-q', REDIS_IMAGE]);
 
   stage.routes['/doors'] = async () => ({body: doorsPage({redis: `127.0.0.1:${PORTS.redis}`})});
-  stage.routes['/sql'] = async () => ({body: consolePage({title: 'SQL Server'})});
-  stage.routes['/rule'] = async () => {
-    const line = JSON.parse(fs.readFileSync(host.appsettings, 'utf8')).BifrostQL.Metadata.find((m) => m === TENANT_RULE);
-    if (!line) throw new Error(`the host's appsettings.json has no ${TENANT_RULE}`);
-    return {body: rulePage('appsettings.json', 'the BifrostQL host', line)};
+  stage.routes['/map'] = async () => ({body: mapPage()});
+  // The host's own appsettings.json, the parts this film is about; the password masked.
+  stage.routes['/config'] = async () => {
+    const file = JSON.parse(fs.readFileSync(host.appsettings, 'utf8'));
+    if (!file.BifrostQL.Metadata.includes(TENANT_RULE)) throw new Error(`the host's appsettings.json has no ${TENANT_RULE}`);
+    if (file.ConnectionStrings.bifrost !== db.conn) throw new Error("the host's connection string is not the Shop database's");
+    return {body: settingsPage('appsettings.json', 'the BifrostQL host', {ConnectionStrings: {bifrost: db.display},
+      BifrostQL: {Metadata: file.BifrostQL.Metadata}, OData: file.OData, PgPort: file.PgPort, RedisPort: file.RedisPort},
+    {size: 25, mark: [db.display, TENANT_RULE, 'Enabled', 'PgPort', 'RedisPort']})};
   };
   const program = fs.readFileSync(path.join(REPO, HOST, 'Program.cs'), 'utf8');
   const lineOf = (needle) => program.split('\n').findIndex((l) => l.includes(needle)) + 1;
@@ -114,10 +113,6 @@ await runUpstream('front-doors', WORK, async (stage) => {
   stage.routes['/program'] = async () => ({body: sourcePage('Program.cs', 'the host', program, [[from, to]],
     {size: 25, mark: ['AddBifrostPgwire(', 'AddBifrostResp(', 'new Logins(']})});
 
-  // OData is a setting, not a line of code: the section as the host reads it.
-  stage.routes['/odata-setting'] = async () => ({body: settingsPage('appsettings.json', 'the BifrostQL host',
-    {OData: JSON.parse(fs.readFileSync(host.appsettings, 'utf8')).OData}, {size: 34, mark: ['Enabled']})});
-
   stage.state.odata = odata;
-  stage.serveFrame(PORTS.frame, {main: '/doors', title: 'Shop'});
+  stage.serveFrame(PORTS.frame, {main: '/map', title: 'Shop'});
 });

@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using BifrostQL.Core.Resolvers;
 
 namespace BifrostQL.Core.Crypto
 {
@@ -66,6 +67,14 @@ namespace BifrostQL.Core.Crypto
 
         /// <summary>Stores the wrapped DEK for <paramref name="keyRef"/>, overwriting any prior value.</summary>
         ValueTask StoreAsync(string keyRef, byte[] wrappedDek, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// The stored keys whose name starts with <paramref name="prefix"/> (ordinal), or null when
+        /// this store cannot list its keys. <see cref="EnvelopeKeyManager"/> uses it to notice a
+        /// lost key version: without a list it looks only a few versions past the first missing one.
+        /// </summary>
+        ValueTask<IReadOnlyCollection<string>?> ListAsync(string prefix, CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<IReadOnlyCollection<string>?>(null);
     }
 
     /// <summary>Process-memory wrapped-DEK store. Thread-safe. Not durable across restarts.</summary>
@@ -81,6 +90,10 @@ namespace BifrostQL.Core.Crypto
             _wrapped[keyRef] = (byte[])wrappedDek.Clone();
             return ValueTask.CompletedTask;
         }
+
+        public ValueTask<IReadOnlyCollection<string>?> ListAsync(string prefix, CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<IReadOnlyCollection<string>?>(
+                _wrapped.Keys.Where(key => key.StartsWith(prefix, StringComparison.Ordinal)).ToList());
     }
 
     /// <summary>
@@ -173,8 +186,23 @@ namespace BifrostQL.Core.Crypto
             }
         }
 
-        private string PathFor(string keyRef)
-            => Path.Combine(_rootDir, Convert.ToHexString(Encoding.UTF8.GetBytes(keyRef)).ToLowerInvariant());
+        public ValueTask<IReadOnlyCollection<string>?> ListAsync(string prefix, CancellationToken cancellationToken = default)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(prefix);
+            var keys = new List<string>();
+            foreach (var path in Directory.EnumerateFiles(_rootDir, FileNameFor(prefix) + "*"))
+            {
+                // Any other file an operator keeps here (a backup copy) is not a key.
+                try { keys.Add(Encoding.UTF8.GetString(Convert.FromHexString(Path.GetFileName(path)))); }
+                catch (FormatException) { }
+            }
+            return ValueTask.FromResult<IReadOnlyCollection<string>?>(keys);
+        }
+
+        private string PathFor(string keyRef) => Path.Combine(_rootDir, FileNameFor(keyRef));
+
+        private static string FileNameFor(string keyRef)
+            => Convert.ToHexString(Encoding.UTF8.GetBytes(keyRef)).ToLowerInvariant();
 
         private static void TryDelete(string path)
         {
@@ -184,12 +212,37 @@ namespace BifrostQL.Core.Crypto
     }
 
     /// <summary>
+    /// The refusal for a stored data-encryption key this server cannot use: the root key does not
+    /// open it, or a version is missing. It is the only <see cref="BifrostExecutionError"/>
+    /// <see cref="EnvelopeKeyManager"/> throws, and it names nothing; the manager logs which key and
+    /// why. A plain error, not a subtype: GraphQL derives the wire code from the type's name.
+    /// </summary>
+    internal static class DataKeyUnavailable
+    {
+        private const string WireMessage =
+            "The server's encryption keys are unavailable; an operator must correct them. The server log names the key.";
+
+        /// <summary>A fresh refusal for a request whose key fault is already logged.</summary>
+        internal static BifrostExecutionError Refusal() => new(WireMessage);
+
+        /// <summary>Logs the fault and returns its refusal, without the cause: GraphQL lists the codes of inner exceptions.</summary>
+        internal static BifrostExecutionError Fault(string detail, Exception? cause)
+            => BifrostErrorSink.ServerFault(WireMessage, detail, nameof(EnvelopeKeyManager), cause);
+    }
+
+    /// <summary>
     /// Envelope key manager: resolves a <c>key-ref</c> to its plaintext DEK by
     /// unwrapping the stored wrapped-DEK with the root key, generating and wrapping a
     /// fresh random DEK on first use. Wrapping is AES-256-GCM with the key-ref bound as
     /// AAD, so a wrapped DEK cannot be relocated to another key-ref. Unwrapped DEKs are
     /// cached in memory (standard envelope-encryption practice) so hot columns do not
     /// re-unwrap per row.
+    /// <para>
+    /// Fail-closed: only the first version of a key-ref with no stored version, and the next
+    /// version of a rotation, are ever generated. A missing version (its file was lost), or one the
+    /// root key does not open, is refused with a <see cref="BifrostExecutionError"/> whose text
+    /// names nothing; the log names the key and the version.
+    /// </para>
     /// </summary>
     public sealed class EnvelopeKeyManager
     {
@@ -268,41 +321,109 @@ namespace BifrostQL.Core.Crypto
         public ValueTask<byte[]> GetDataKeyAsync(string keyRef, CancellationToken cancellationToken = default)
         {
             ThrowIfInvalidKeyRef(keyRef);
-            return ResolveDekAsync(keyRef, cancellationToken);
+            return ResolveDekAsync(keyRef, 1, DekCreation.FirstVersion, cancellationToken);
         }
 
         /// <summary>
         /// Returns the 32-byte plaintext DEK for a SPECIFIC <paramref name="version"/> of
         /// <paramref name="keyRef"/> — the version-directed resolution a value written under an
         /// old DEK needs to decrypt after rotation. Version 1 is the original/unversioned slot;
-        /// higher versions are created by <see cref="RotateAsync"/>.
+        /// higher versions are created only by <see cref="RotateAsync"/>, so asking for one that is
+        /// not stored is refused.
         /// </summary>
         public ValueTask<byte[]> GetDataKeyAsync(string keyRef, int version, CancellationToken cancellationToken = default)
         {
             ThrowIfInvalidKeyRef(keyRef);
             if (version < 1)
                 throw new ArgumentOutOfRangeException(nameof(version), version, "DEK version must be >= 1.");
-            return ResolveDekAsync(StoreKeyFor(keyRef, version), cancellationToken);
+            return ResolveDekAsync(keyRef, version, version == 1 ? DekCreation.FirstVersion : DekCreation.Never, cancellationToken);
         }
 
         /// <summary>
-        /// Returns the current (highest) DEK version for <paramref name="keyRef"/> — the
-        /// version new writes must encrypt under. Ensures version 1 exists (generating it on
-        /// first use), then probes contiguous higher versions created by <see cref="RotateAsync"/>.
+        /// Returns the current (highest) DEK version for <paramref name="keyRef"/>, the version new
+        /// writes must encrypt under, generating version 1 when no version is stored. Refuses when a
+        /// version below the highest is missing: writing on under an older version would hide the
+        /// loss, and rotating would mint the lost version a second time.
         /// </summary>
         public async ValueTask<int> GetCurrentVersionAsync(string keyRef, CancellationToken cancellationToken = default)
         {
             ThrowIfInvalidKeyRef(keyRef);
-            // Ensure the base (v1) slot exists so a fresh key-ref reports version 1.
-            await ResolveDekAsync(keyRef, cancellationToken);
-            var version = 1;
-            // Rotation always mints current+1, so persisted versions are contiguous: probe
-            // upward until a slot is absent. A version already unwrapped in this process is
-            // known to exist, so only the slot past it costs a store read.
-            while (_dekCache.ContainsKey(StoreKeyFor(keyRef, version + 1))
-                   || await _store.LoadAsync(StoreKeyFor(keyRef, version + 1), cancellationToken) is not null)
-                version++;
-            return version;
+            var versions = await StoredVersionsAsync(keyRef, cancellationToken);
+            if (FirstMissing(versions) is { } missing)
+                throw MissingVersion(keyRef, missing, versions.Last());
+            // Version 1 must open even when it is not the newest: the blind index derives from it.
+            await ResolveDekAsync(keyRef, 1, DekCreation.FirstVersion, cancellationToken);
+            return Math.Max(1, versions.LastOrDefault());
+        }
+
+        /// <summary>
+        /// How many slots past the first missing version are read in a store that cannot list its
+        /// keys (<see cref="IDataEncryptionKeyStore.ListAsync"/>).
+        /// </summary>
+        internal const int UnlistedLookahead = 3;
+
+        // The highest version of a key-ref after which UnlistedLookahead slots were found empty.
+        // Rotation mints one version at a time, so those slots need no second look.
+        private readonly ConcurrentDictionary<string, int> _verifiedEnd = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// The versions of <paramref name="keyRef"/> that exist, ascending: stored ones, and those
+        /// this process already unwrapped (a version stays usable here after its file is lost).
+        /// </summary>
+        private async ValueTask<IReadOnlyList<int>> StoredVersionsAsync(string keyRef, CancellationToken cancellationToken)
+        {
+            var versions = new SortedSet<int>();
+            foreach (var storeKey in _dekCache.Keys)
+                if (TryGetVersion(storeKey, keyRef, out var cached))
+                    versions.Add(cached);
+
+            if (await GuardedAsync(keyRef, () => _store.ListAsync(keyRef, cancellationToken)) is { } listed)
+            {
+                foreach (var storeKey in listed)
+                    if (TryGetVersion(storeKey, keyRef, out var stored))
+                        versions.Add(stored);
+                // A listing taken while another process stores a first key and rotates it may show
+                // the second without the first. Only a slot that also loads as absent is missing.
+                while (FirstMissing(versions.ToList()) is { } gap && await ExistsAsync(keyRef, gap, cancellationToken))
+                    versions.Add(gap);
+                return versions.ToList();
+            }
+
+            var end = 0;
+            while (versions.Contains(end + 1) || await ExistsAsync(keyRef, end + 1, cancellationToken))
+                versions.Add(++end);
+            if (_verifiedEnd.TryGetValue(keyRef, out var verified) && verified == end)
+                return versions.ToList();
+            for (var version = end + 2; version <= end + 1 + UnlistedLookahead; version++)
+                if (await ExistsAsync(keyRef, version, cancellationToken))
+                    versions.Add(version);
+            if (FirstMissing(versions.ToList()) is null)
+                _verifiedEnd[keyRef] = end;
+            return versions.ToList();
+        }
+
+        private async ValueTask<bool> ExistsAsync(string keyRef, int version, CancellationToken cancellationToken)
+        {
+            var storeKey = StoreKeyFor(keyRef, version);
+            return await GuardedAsync(storeKey, () => _store.LoadAsync(storeKey, cancellationToken)) is not null;
+        }
+
+        /// <summary>The version of <paramref name="keyRef"/> that <paramref name="storeKey"/> holds, if it holds one.</summary>
+        private static bool TryGetVersion(string storeKey, string keyRef, out int version)
+        {
+            version = 1;
+            return string.Equals(storeKey, keyRef, StringComparison.Ordinal)
+                || (IsVersionSlotOfAnotherKeyRef(storeKey, out var baseKeyRef, out version)
+                    && string.Equals(baseKeyRef, keyRef, StringComparison.Ordinal));
+        }
+
+        /// <summary>The lowest version missing below the highest of <paramref name="versions"/> (ascending), or null.</summary>
+        private static int? FirstMissing(IReadOnlyList<int> versions)
+        {
+            for (var i = 0; i < versions.Count; i++)
+                if (versions[i] != i + 1)
+                    return i + 1;
+            return null;
         }
 
         /// <summary>
@@ -319,15 +440,17 @@ namespace BifrostQL.Core.Crypto
             // Materialize (generate + persist) the new version's slot so GetCurrentVersionAsync
             // sees it as the new highest. Resolution is first-writer-wins, so a lost race adopts
             // the winner's DEK rather than orphaning data.
-            await ResolveDekAsync(StoreKeyFor(keyRef, next), cancellationToken);
+            await ResolveDekAsync(keyRef, next, DekCreation.Rotation, cancellationToken);
             return next;
         }
 
         /// <summary>
-        /// Brings every DEK version of each key-ref into the in-process cache — version 1
-        /// through the current one — so the synchronous per-row read paths
+        /// Brings every stored DEK version of each key-ref into the in-process cache, so the
+        /// synchronous per-row read paths
         /// (<see cref="TryGetCachedDataKey"/>, <see cref="GetCachedBlindIndexKey"/>) can run
-        /// without I/O. Call it from the async edge of a request before projecting rows.
+        /// without I/O. Call it from the async edge of a request before projecting rows. A missing
+        /// version is logged and left out: the values written under it read as redacted, while the
+        /// others stay readable. A version the root key does not open is refused.
         /// </summary>
         public async ValueTask WarmAsync(IEnumerable<string> keyRefs, CancellationToken cancellationToken = default)
         {
@@ -344,9 +467,13 @@ namespace BifrostQL.Core.Crypto
                     && now - probedAt < VersionProbeInterval.TotalMilliseconds)
                     continue;
 
-                var current = await GetCurrentVersionAsync(keyRef, cancellationToken);
-                for (var version = 2; version <= current; version++)
-                    await ResolveDekAsync(StoreKeyFor(keyRef, version), cancellationToken);
+                var versions = await StoredVersionsAsync(keyRef, cancellationToken);
+                if (FirstMissing(versions) is { } missing)
+                    _ = MissingVersion(keyRef, missing, versions.Last()); // logs it
+                if (versions.Count == 0)
+                    await ResolveDekAsync(keyRef, 1, DekCreation.FirstVersion, cancellationToken);
+                foreach (var version in versions)
+                    await ResolveDekAsync(keyRef, version, DekCreation.Never, cancellationToken);
                 _lastVersionProbe[keyRef] = now;
             }
         }
@@ -380,13 +507,28 @@ namespace BifrostQL.Core.Crypto
         private static string StoreKeyFor(string keyRef, int version)
             => version <= 1 ? keyRef : keyRef + VersionSeparator + version.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
-        /// <summary>
-        /// Resolves (unwrapping, or generating + wrapping + persisting on first use) the DEK for
-        /// a store key. The store key doubles as the wrap AAD, so a wrapped DEK cannot be
-        /// relocated to another key-ref OR another version. Cached in memory per store key.
-        /// </summary>
-        private async ValueTask<byte[]> ResolveDekAsync(string storeKey, CancellationToken cancellationToken)
+        /// <summary>When <see cref="ResolveDekAsync"/> may generate a DEK for an empty slot.</summary>
+        private enum DekCreation
         {
+            /// <summary>Never: an empty slot is a lost or unknown version.</summary>
+            Never,
+
+            /// <summary>Only when the key-ref has no other version: its first use.</summary>
+            FirstVersion,
+
+            /// <summary><see cref="RotateAsync"/> mints the version after the current one.</summary>
+            Rotation,
+        }
+
+        /// <summary>
+        /// Resolves the DEK of one version of a key-ref: unwraps the stored one, or generates, wraps
+        /// and persists one when <paramref name="creation"/> allows it. The store key doubles as the
+        /// wrap AAD, so a wrapped DEK cannot be relocated to another key-ref OR another version.
+        /// Cached in memory per store key.
+        /// </summary>
+        private async ValueTask<byte[]> ResolveDekAsync(string keyRef, int version, DekCreation creation, CancellationToken cancellationToken)
+        {
+            var storeKey = StoreKeyFor(keyRef, version);
             if (_dekCache.TryGetValue(storeKey, out var cached))
                 return (byte[])cached.Clone();
 
@@ -400,37 +542,26 @@ namespace BifrostQL.Core.Crypto
                     return (byte[])cached.Clone();
 
                 var rootKey = _rootKeys.GetRootKey();
-                var wrapped = await _store.LoadAsync(storeKey, cancellationToken);
-                byte[] dek;
+                var wrapped = await GuardedAsync(storeKey, () => _store.LoadAsync(storeKey, cancellationToken));
                 if (wrapped is null)
                 {
-                    // Generate + persist. The store is persist-if-absent (first-writer-wins)
-                    // for a durable/cross-process backend, so our store call may be a no-op if
-                    // another manager already won the race. We therefore re-load and adopt
-                    // the AUTHORITATIVE persisted bytes instead of trusting our own freshly
-                    // generated DEK: otherwise the losing manager would cache and return a
-                    // DEK that no writer persisted, orphaning anything it then encrypts.
-                    // With the in-memory store (store overwrites) the re-load returns exactly
-                    // what we just stored.
-                    var justWrapped = Wrap(rootKey, RandomNumberGenerator.GetBytes(FieldCipher.KeySize), storeKey);
-                    await _store.StoreAsync(storeKey, justWrapped, cancellationToken);
-                    // A null here means the store failed to persist AND holds nothing — fail
-                    // fast rather than fall back to our own un-persisted DEK, which would cache
-                    // a key no writer stored and orphan everything encrypted under it on
-                    // restart. (The durable store's contract is that a returned DEK is a
-                    // persisted DEK.)
-                    var authoritative = await _store.LoadAsync(storeKey, cancellationToken)
-                        ?? throw new CryptographicException(
-                            $"Data-encryption key for '{storeKey}' was not persisted by the key store; " +
-                            "refusing to use an unpersisted key that would make encrypted data unrecoverable.");
-                    dek = Unwrap(rootKey, authoritative, storeKey);
-                }
-                else
-                {
-                    dek = Unwrap(rootKey, wrapped, storeKey);
+                    var stored = creation == DekCreation.Rotation
+                        ? Array.Empty<int>()
+                        : await StoredVersionsAsync(keyRef, cancellationToken);
+                    // A new DEK in a lost slot would not open what the lost one encrypted, and a
+                    // new version 1 would derive another blind-index key, so lookups would find
+                    // nothing without saying why.
+                    if (stored.Contains(version)) // another process stored it since the load above
+                        wrapped = await GuardedAsync(storeKey, () => _store.LoadAsync(storeKey, cancellationToken));
+                    else if (creation != DekCreation.Never && stored.Count == 0)
+                        wrapped = await GenerateAsync(rootKey, storeKey, cancellationToken);
+                    if (wrapped is null)
+                        throw MissingVersion(keyRef, version, stored.LastOrDefault());
                 }
 
+                var dek = Unwrap(rootKey, wrapped, storeKey);
                 _dekCache[storeKey] = dek;
+                _unavailable.TryRemove(storeKey, out _);
                 return (byte[])dek.Clone();
             }
             finally
@@ -438,6 +569,69 @@ namespace BifrostQL.Core.Crypto
                 _generateLock.Release();
             }
         }
+
+        // Generate + persist. The store is persist-if-absent (first-writer-wins) for a
+        // durable/cross-process backend, so our store call may be a no-op if another manager
+        // already won the race. We therefore re-load and adopt the AUTHORITATIVE persisted bytes
+        // instead of trusting our own freshly generated DEK: otherwise the losing manager would
+        // cache and return a DEK that no writer persisted, orphaning anything it then encrypts.
+        // With the in-memory store (store overwrites) the re-load returns exactly what we stored.
+        private Task<byte[]> GenerateAsync(byte[] rootKey, string storeKey, CancellationToken cancellationToken)
+            => GuardedAsync(storeKey, async () =>
+            {
+                var justWrapped = Wrap(rootKey, RandomNumberGenerator.GetBytes(FieldCipher.KeySize), storeKey);
+                await _store.StoreAsync(storeKey, justWrapped, cancellationToken);
+                // A null here means the store failed to persist AND holds nothing — fail fast
+                // rather than fall back to our own un-persisted DEK, which would cache a key no
+                // writer stored and orphan everything encrypted under it on restart.
+                return await _store.LoadAsync(storeKey, cancellationToken)
+                    ?? throw new CryptographicException(
+                        "The key was not persisted by the key store; refusing to use an unpersisted key " +
+                        "that would make encrypted data unrecoverable.");
+            });
+
+        // Store keys that could not be used, with when that was last logged. A broken key is hit by
+        // every request, so it is logged once per FaultLogInterval, not once per request.
+        private readonly ConcurrentDictionary<string, long> _unavailable = new(StringComparer.Ordinal);
+
+        internal static readonly TimeSpan FaultLogInterval = TimeSpan.FromSeconds(30);
+
+        /// <summary>Logs why <paramref name="storeKey"/> cannot be used and returns the wire-safe refusal.</summary>
+        private BifrostExecutionError Unavailable(string storeKey, string detail, Exception? cause = null)
+        {
+            var now = Environment.TickCount64;
+            if (!_unavailable.TryGetValue(storeKey, out var loggedAt) || now - loggedAt >= FaultLogInterval.TotalMilliseconds)
+            {
+                _unavailable[storeKey] = now;
+                return DataKeyUnavailable.Fault(detail, cause);
+            }
+            return DataKeyUnavailable.Refusal();
+        }
+
+        private BifrostExecutionError MissingVersion(string keyRef, int version, int highest)
+            => Unavailable(StoreKeyFor(keyRef, version),
+                $"Data-encryption key '{keyRef}' version {version} is missing from the key store" +
+                (highest > version ? $", though version {highest} is there" : "") +
+                "; restore it from a backup. No replacement was generated: it could not decrypt what the missing key encrypted.");
+
+        // A store that fails (an unreadable file, a KMS that does not answer) is the server's fault,
+        // and its text may name a path.
+        private async Task<T> GuardedAsync<T>(string storeKey, Func<ValueTask<T>> read)
+        {
+            try
+            {
+                return await read();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                throw Unavailable(storeKey, $"The key store failed for data-encryption key {Describe(storeKey)}.", ex);
+            }
+        }
+
+        private static string Describe(string storeKey)
+            => IsVersionSlotOfAnotherKeyRef(storeKey, out var keyRef, out var version)
+                ? $"'{keyRef}' version {version}"
+                : $"'{storeKey}' version 1";
 
         /// <summary>
         /// Derives the per-column blind-index key from the ORIGINAL (version 1) DEK for
@@ -461,14 +655,17 @@ namespace BifrostQL.Core.Crypto
         /// <summary>
         /// <see cref="GetBlindIndexKeyAsync"/> from the cache, for the synchronous query rewrite.
         /// Version 1 never changes once persisted, so one <see cref="WarmAsync"/> per manager
-        /// suffices. Throws when the key-ref was never warmed: no token can be derived.
+        /// suffices. Throws when the key could not be loaded, or the key-ref was never warmed: no
+        /// token can be derived.
         /// </summary>
         public byte[] GetCachedBlindIndexKey(string keyRef, ReadOnlySpan<byte> columnBinding)
         {
             if (!TryGetCachedDataKey(keyRef, null, out var dek))
-                throw new InvalidOperationException(
-                    $"The data-encryption key for '{keyRef}' was not loaded before the query rewrite; " +
-                    "warm the key manager on the request's async path first.");
+                throw _unavailable.ContainsKey(keyRef)
+                    ? DataKeyUnavailable.Refusal()
+                    : new InvalidOperationException(
+                        $"The data-encryption key for '{keyRef}' was not loaded before the query rewrite; " +
+                        "warm the key manager on the request's async path first.");
             return DeriveBlindIndexKey(dek, columnBinding);
         }
 
@@ -500,18 +697,27 @@ namespace BifrostQL.Core.Crypto
             return wrapped;
         }
 
-        private static byte[] Unwrap(byte[] rootKey, byte[] wrapped, string keyRef)
+        private byte[] Unwrap(byte[] rootKey, byte[] wrapped, string keyRef)
         {
-            if (wrapped.Length < FieldCipher.NonceSize + FieldCipher.TagSize)
-                throw new CryptographicException($"Wrapped DEK for '{keyRef}' is corrupt (too short).");
+            if (wrapped.Length != FieldCipher.NonceSize + FieldCipher.TagSize + FieldCipher.KeySize)
+                throw Unavailable(keyRef, $"The stored data-encryption key {Describe(keyRef)} is corrupt: it has the wrong length ({wrapped.Length} bytes).");
 
             var aad = Encoding.UTF8.GetBytes(keyRef);
             var nonce = wrapped.AsSpan(0, FieldCipher.NonceSize);
             var tag = wrapped.AsSpan(FieldCipher.NonceSize, FieldCipher.TagSize);
             var cipher = wrapped.AsSpan(FieldCipher.NonceSize + FieldCipher.TagSize);
             var dek = new byte[cipher.Length];
-            using var aes = new AesGcm(rootKey, FieldCipher.TagSize);
-            aes.Decrypt(nonce, cipher, tag, dek, aad); // throws if the root key is wrong or the ref was tampered
+            try
+            {
+                using var aes = new AesGcm(rootKey, FieldCipher.TagSize);
+                aes.Decrypt(nonce, cipher, tag, dek, aad);
+            }
+            catch (CryptographicException ex)
+            {
+                throw Unavailable(keyRef,
+                    $"The root key does not open data-encryption key {Describe(keyRef)}: the configured root key is " +
+                    "not the one that wrapped it, or the stored key was changed.", ex);
+            }
             return dek;
         }
     }

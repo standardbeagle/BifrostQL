@@ -58,6 +58,47 @@ namespace BifrostQL.Server.Test.Pgwire
             result.TransactionStatus.Should().Be('I'); // autocommit idle
         }
 
+        [Theory]
+        [InlineData("-- ping")]                     // pgx's Ping, which Grafana's "Save & test" sends
+        [InlineData("")]
+        [InlineData(" ; ")]
+        [InlineData("-- one\n  -- two\n;")]
+        public async Task A_query_without_a_statement_gets_the_empty_answer_and_runs_nothing(string sql)
+        {
+            var executor = FakeExecutor(UsersTable(), Array.Empty<IReadOnlyDictionary<string, object?>>(), out _);
+            await using var fixture = await PgSession.StartAsync(executor);
+
+            await fixture.Client.SendQueryAsync(sql);
+            var result = await fixture.Client.ReadQueryResultAsync().WaitAsync(Timeout);
+
+            result.HasError.Should().BeFalse();
+            result.Fields.Should().BeEmpty();
+            result.CommandTag.Should().BeNullOrEmpty("EmptyQueryResponse stands in for CommandComplete");
+            result.TransactionStatus.Should().Be('I');
+            await executor.DidNotReceiveWithAnyArgs().ExecuteAsync(default!, default);
+
+            // The session goes on.
+            await fixture.Client.SendQueryAsync("SELECT id FROM users");
+            (await fixture.Client.ReadQueryResultAsync().WaitAsync(Timeout)).CommandTag.Should().Be("SELECT 0");
+        }
+
+        [Theory]
+        [InlineData("-- hidden\nSELECT id FROM users")]
+        [InlineData("SELECT id FROM users -- trailing")]
+        [InlineData("/* block */")]
+        [InlineData("- - ping")]
+        public async Task A_comment_beside_a_statement_is_still_refused(string sql)
+        {
+            var executor = FakeExecutor(UsersTable(), Array.Empty<IReadOnlyDictionary<string, object?>>(), out _);
+            await using var fixture = await PgSession.StartAsync(executor);
+
+            await fixture.Client.SendQueryAsync(sql);
+            var result = await fixture.Client.ReadQueryResultAsync().WaitAsync(Timeout);
+
+            result.HasError.Should().BeTrue();
+            await executor.DidNotReceiveWithAnyArgs().ExecuteAsync(default!, default);
+        }
+
         [Fact]
         public async Task Select_ManyRows_FlushesOncePerResult_NotOncePerRow()
         {

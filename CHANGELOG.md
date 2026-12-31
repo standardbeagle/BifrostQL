@@ -106,6 +106,11 @@ apply each breaking or behaviour-change step on the way.
   which one failed. They come before the `parallel` entry, in the order you wrote them. A step that never ran because
   another one had failed says `Workflow step did not run, because another step failed.`
 
+- **A workflow's insert step hands on the key of the row it wrote.** Its output held only the values sent, so
+  `{{ steps.order.id }}` was null. It now has the key columns too, by GraphQL field name, for a number the database
+  gave (0 included), also as part of a composite key. A key that a column default or a trigger fills is known only for
+  a single-column key on PostgreSQL.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

@@ -305,7 +305,18 @@ public sealed class WorkflowRunner : IWorkflowRunner
         var values = ResolveObject(RequiredProperty(payload, "values"), context);
 
         if (string.Equals(action, "insert", StringComparison.OrdinalIgnoreCase))
-            await context.Executor.InsertAsync(table, values, context.UserContext, context.CancellationToken);
+        {
+            var key = new WorkflowInsertedKey();
+            var keyedContext = Auth.UserContexts.Copy(context.UserContext);
+            keyedContext[WorkflowInsertedKey.ContextKey] = key;
+            await context.Executor.InsertAsync(table, values, keyedContext, context.CancellationToken);
+            // A later step refers to the row by the key it got. What the step sent stays as sent.
+            foreach (var (field, value) in key.Fields)
+            {
+                if (!values.TryGetValue(field, out var sent) || sent is null)
+                    values[field] = value;
+            }
+        }
         else if (string.Equals(action, "update", StringComparison.OrdinalIgnoreCase))
         {
             // An update that finds no row passes unless the step requires it: running workflows rely on that.

@@ -107,6 +107,31 @@ apply each breaking or behaviour-change step on the way.
 - **ER diagram: the exported PNG keeps arrowheads, dashed lines and edge labels**, and says "No primary key (read-only)" as the diagram does.
 - **ER diagram: a relationship label no longer covers its whole line.**
 - **ER diagram: "Open in ERD" on a junction table shows the whole diagram**, not the previously chosen table's neighbourhood.
+### Changed
+
+- **A declarative MCP tool document that cannot work now stops the host at startup.** A document that loaded before
+  may stop it. The message names the tool and the mistake. Refused: an include `detailGate` other than `"full"`
+  (`"Full"` was ignored, so the gated rows were returned by default); a `root.byId` parameter whose type is not `id`;
+  an include `sort` or `filter` that does not compile (unknown column or operator, `_between` without two bounds); an
+  include with neither `fields` nor an `aggregate` measure, or with an empty `fields`; two results under one name (two
+  includes with the same `as`, or an `as` that is a root field's name); a `detail` parameter defaulting to anything
+  but `summary` or `full`. Over MCP on HTTP, a duplicate tool name, a built-in tool's name or more tools than the hard
+  cap stop the host too; before, every `initialize` answered HTTP 500.
+
+- **Every MCP tool refuses an argument it does not declare**, built-in and declarative, instead of ignoring it:
+  `Tool 'create_order' does not take the argument 'region'. It takes: customerId. Nothing was run.` Unknown properties
+  inside `page`, `groupByGrain`, `measures` and `orderBy` are refused the same way. So are a `page` that is not an
+  object and a declarative tool's `detail` that is not a string.
+
+### Fixed
+
+- **The document is checked against what the MCP front door serves.** Declarative tools now work on a host with
+  several GraphQL endpoints (the host failed to start), the pinned `McpAuthOptions.Profile`'s model is checked too,
+  and a schema reload of an endpoint the tools are not served from is not refused because of them.
+
+- **Declarative tool warnings reach the application's log.** A parameter without a description is logged once through
+  `ILogger`, and MCP on HTTP logs the tool-count warning once at host start rather than for every session.
+
 - **A chat write proposal shows what will be written.** The confirmation card of a `chat-connector: plan` table could list
   a tenant or audit value the server then replaced, or a row the caller cannot see, and an approved change of such a row was
   recorded as plain `approved`. Columns the server sets are no longer offered to the model and are refused
@@ -213,6 +238,25 @@ apply each breaking or behaviour-change step on the way.
 
 - **Every CSV file from the desktop UI starts with a UTF-8 BOM,** so Excel reads non-ASCII names. Report, chart,
   pivot, space map and flow files did not; grid, sidebar and SQL result files already did.
+- **A `policy-row-scope` with more than one term is refused when the model loads.** `a = {x} OR b = {y}` loaded and
+  then refused every read of the table. The rule takes one term, `column = {context-key}`.
+- **A caller without the context value a `policy-row-scope` needs gets `ACCESS_DENIED`**, as for a tenant filter or a
+  write scope. The code was `BIFROST_EXECUTION_ERROR`; the message is the same.
+- **A wrong `deny-mode` is reported under its own key.** The load refusal named `[policy-actions]`; it now reads
+  `dbo.products [deny-mode]: 'hide' - Unknown deny-mode 'hide'. Valid modes: null, refuse.`
+- **The PostgreSQL sample databases take new rows at once.** The seeds of the organization model and the membership
+  manager inserted fixed ids without moving the id sequences past them, so the first inserts answered `CONFLICT`.
+- **A module name in a profile's `modules` that no registered module has is named in a startup warning.** It was
+  ignored without a word.
+- **A missing encryption key version is refused instead of replaced.** With the first version's file gone, a new
+  random key was made in its place, so blind-index lookups found nothing; with a middle one gone, new values were
+  written under an old key. Both now answer "The server's encryption keys are unavailable; …" and the log names the
+  key and the version. The first use of a new `key-ref` still makes its key. A key store of your own can implement the
+  new `IDataEncryptionKeyStore.ListAsync`; without it, a gap of up to three versions is noticed.
+- **A wrong root key no longer stops every read.** Tables without encrypted columns are served. Reads and writes of
+  the others answer "The server's encryption keys are unavailable; …", where they showed
+  `AUTHENTICATION_TAG_MISMATCH` and `DATABASE_ERROR`, and the log names the key the root key does not open.
+
 - **A configuration fault no longer answers "Database connection failed."** A name in `operations` that nobody
   registered, two operations under one name, an operation named like a generated field, a provider with no registered
   factory or an unknown name, a metadata rule that does not parse and a profile that widens a base rule all sent the

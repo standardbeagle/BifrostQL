@@ -58,13 +58,13 @@ namespace BifrostQL.Mcp.Test
         {
             await WithClientAsync(async client =>
             {
-                var result = await client.CallToolAsync(toolName, new Dictionary<string, object?>
+                var result = await client.CallToolAsync(toolName, await client.TakenByAsync(toolName, new Dictionary<string, object?>
                 {
                     ["table"] = "orders",
                     ["id"] = 1,
                     ["term"] = "probe",
                     ["group_by"] = "name",
-                });
+                }));
 
                 result.IsError.Should().BeTrue(
                     $"{toolName} must route through the same funnel as every other tools/call op class, " +

@@ -156,3 +156,7 @@ INSERT INTO audit_log (tenant_id, actor_user_id, action, entity_type, entity_id,
 (1, 1, 'invitation.sent', 'invitations', '1', 'Invitation sent to frank@acme.example as member', '2024-05-01 10:00:00'),
 (2, 4, 'membership.status_changed', 'organization_memberships', '5', 'Erin Edwards membership set to suspended', '2024-04-20 15:45:00'),
 (2, 4, 'invitation.sent', 'invitations', '2', 'Invitation sent to grace@globex.example as admin', '2024-05-03 13:00:00');
+
+-- The rows above with explicit ids did not advance their identity sequences: continue after them.
+SELECT setval(pg_get_serial_sequence('roles', 'role_id'), (SELECT max(role_id) FROM roles));
+SELECT setval(pg_get_serial_sequence('app_users', 'user_id'), (SELECT max(user_id) FROM app_users));

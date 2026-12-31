@@ -32,6 +32,15 @@ public sealed class ApprovalDecisionService
         _policy = policy ?? new PolicyEvaluator();
     }
 
+    private const string UnconfirmedMessage =
+        "The approval could not be confirmed: the write did not report whether it changed a row. " +
+        "Check the row and the pending change before deciding again.";
+
+    /// <summary>
+    /// Applies a pending change as its requester and records it as approved, in one transaction.
+    /// Returns only when the change wrote its row. A change that wrote none is refused with
+    /// <c>CONFLICT</c> and stays pending, so it can be rejected, or approved once the row can be written.
+    /// </summary>
     public async Task ApproveAsync(long pendingChangeId, IDictionary<string, object?> approverContext,
         CancellationToken cancellationToken = default)
     {
@@ -73,8 +82,9 @@ public sealed class ApprovalDecisionService
 
         // The replay applies the data write AND (via the intercept hook's before-commit phase)
         // stamps the pending -> approved transition inside ONE transaction. If either fails the
-        // whole thing rolls back, so a decision is never half-applied.
-        await _mutations.ExecuteAsync(new MutationIntent
+        // whole thing rolls back, so a decision is never half-applied. A write that changes no
+        // row fails it too (MutationCommandExecutor.EnsureReplayWroteRow).
+        var result = await _mutations.ExecuteAsync(new MutationIntent
         {
             // Schema-qualified: a bare DbName is ambiguous when another schema holds the same name.
             Table = $"{target.TableSchema}.{target.DbName}",
@@ -87,6 +97,19 @@ public sealed class ApprovalDecisionService
             // audit), hidden or not; the replay re-runs every transformer.
             HiddenColumnWrite = HiddenColumnWrite.Granted,
         }, cancellationToken);
+        switch (result.AffectedRows)
+        {
+            case > 0:
+                return;
+            case null:
+                // Only an executor a host put in place reports no count. It may have committed the
+                // stamp, so this neither answers success nor says that the change is still pending.
+                throw new BifrostExecutionError(UnconfirmedMessage);
+            default:
+                // The pipeline answered before its write, so nothing was stamped: a delete queued
+                // on a table without a primary key names no row to replay on.
+                throw ApprovalInterceptMutationHook.ReplayWroteNoRow($"{target.TableSchema}.{target.DbName}");
+        }
     }
 
     /// <summary>

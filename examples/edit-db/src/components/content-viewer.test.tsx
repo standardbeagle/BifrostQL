@@ -60,3 +60,13 @@ describe('ContentViewer expand control (preview variant)', () => {
         expect(onExpand).toHaveBeenCalledTimes(1);
     });
 });
+
+// nvarchar(max) text short enough to be plain, but cut by the column, had no way into the side panel.
+describe('ContentViewer plain large text', () => {
+    it('offers the expander', () => {
+        const onExpand = vi.fn();
+        const { container } = render(<ContentViewer value={'A note about the tent. '.repeat(6)} dbType="nvarchar(max)" onExpand={onExpand} />);
+        fireEvent.click(container.querySelector('button[aria-label="Expand content"]')!);
+        expect(onExpand).toHaveBeenCalledTimes(1);
+    });
+});

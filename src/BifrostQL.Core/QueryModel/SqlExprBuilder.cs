@@ -54,16 +54,20 @@ public static class SqlExprFunctions
     /// <summary>True when <paramref name="name"/> is an exact (case-sensitive) allow-list entry.</summary>
     public static bool IsKnown(string name) => _arities.ContainsKey(name);
 
+    /// <summary>The refusal of a <paramref name="name"/> outside the allow-list, or null when it is known.</summary>
+    internal static string? UnknownProblem(string name)
+        => IsKnown(name) ? null : $"Unknown SQL function '{name}'. Allowed functions: {string.Join(", ", _arities.Keys)}.";
+
     /// <summary>
     /// Validates a function call at build time. Throws <see cref="SqlExprBuildException"/> naming the
     /// offending symbol when the function is unknown or the argument count is out of range.
     /// </summary>
     public static void ValidateCall(string name, int argCount)
     {
-        if (!_arities.TryGetValue(name, out var arity))
-            throw new SqlExprBuildException(
-                $"Unknown SQL function '{name}'. Allowed functions: {string.Join(", ", _arities.Keys)}.");
+        if (UnknownProblem(name) is { } unknown)
+            throw new SqlExprBuildException(unknown);
 
+        var arity = _arities[name];
         var tooFew = argCount < arity.Min;
         var tooMany = arity.Max is int max && argCount > max;
         if (tooFew || tooMany)
@@ -156,7 +160,8 @@ public sealed class SqlExprBuilder
     /// <summary><c>LOWER(x)</c>.</summary>
     public Expr Lower(Expr value) => Fn("LOWER", value);
 
-    /// <summary><c>LEN(x)</c> (lowered to <c>LENGTH</c> on the non-SQL-Server dialects).</summary>
+    /// <summary><c>LEN(x)</c>: the characters of a text (<c>LEN</c> on SQL Server, which leaves
+    /// out trailing spaces, <c>CHAR_LENGTH</c> on MySQL, <c>LENGTH</c> elsewhere).</summary>
     public Expr Len(Expr value) => Fn("LEN", value);
 
     /// <summary><c>ABS(x)</c>.</summary>

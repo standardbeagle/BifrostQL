@@ -258,4 +258,31 @@ public class SchemaReadVisibilityTests
         orders.HasColumn("internal_note").Should().BeFalse();
         orders.HasColumn("internalNote").Should().BeFalse("either spelling");
     }
+
+    [Theory]
+    [InlineData("member", new[] { "id", "name" })]
+    [InlineData("admin", new[] { "id", "name", "phone" })]
+    public void Filter_columns_leave_out_what_the_pipeline_refuses_to_compare(string role, string[] expected)
+    {
+        // A masked column is selected as null and an encrypted one is decrypted on read, so both
+        // are readable columns; the pipeline still refuses a filter, sort or aggregate on them.
+        var model = DbModelTestFixture.Create()
+            .WithModelMetadata(MetadataKeys.Policy.AdminRole, "admin")
+            .WithTable("staff", t => t
+                .WithSchema("dbo")
+                .WithPrimaryKey("id")
+                .WithColumn("name")
+                .WithColumn("phone")
+                .WithColumn("ssn")
+                .WithMetadata(MetadataKeys.Policy.Actions, "read")
+                .WithMetadata(MetadataKeys.Policy.ReadDeny, "phone")
+                .WithColumnMetadata("phone", MetadataKeys.Policy.DenyMode, "null")
+                .WithColumnMetadata("ssn", MetadataKeys.Crypto.Encrypt, "aes-gcm"))
+            .Build();
+
+        var staff = Table(SchemaReadVisibility.Project(model, Ctx("u1", role)), "staff");
+
+        staff.Columns.Select(c => c.DbName).Should().Equal("id", "name", "phone", "ssn");
+        staff.FilterColumns.Select(c => c.DbName).Should().Equal(expected);
+    }
 }

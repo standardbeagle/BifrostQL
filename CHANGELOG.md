@@ -72,8 +72,62 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+### Changed
+
+- **A declarative MCP tool document that cannot work now stops the host at startup.** A document that loaded before
+  may stop it. The message names the tool and the mistake. Refused: an include `detailGate` other than `"full"`
+  (`"Full"` was ignored, so the gated rows were returned by default); a `root.byId` parameter whose type is not `id`;
+  an include `sort` or `filter` that does not compile (unknown column or operator, `_between` without two bounds); an
+  include with neither `fields` nor an `aggregate` measure, or with an empty `fields`; two results under one name (two
+  includes with the same `as`, or an `as` that is a root field's name); a `detail` parameter defaulting to anything
+  but `summary` or `full`. Over MCP on HTTP, a duplicate tool name, a built-in tool's name or more tools than the hard
+  cap stop the host too; before, every `initialize` answered HTTP 500.
+
+- **Every MCP tool refuses an argument it does not declare**, built-in and declarative, instead of ignoring it:
+  `Tool 'create_order' does not take the argument 'region'. It takes: customerId. Nothing was run.` Unknown properties
+  inside `page`, `groupByGrain`, `measures` and `orderBy` are refused the same way. So are a `page` that is not an
+  object and a declarative tool's `detail` that is not a string.
+
 ### Fixed
 
+- **The document is checked against what the MCP front door serves.** Declarative tools now work on a host with
+  several GraphQL endpoints (the host failed to start), the pinned `McpAuthOptions.Profile`'s model is checked too,
+  and a schema reload of an endpoint the tools are not served from is not refused because of them.
+
+- **Declarative tool warnings reach the application's log.** A parameter without a description is logged once through
+  `ILogger`, and MCP on HTTP logs the tool-count warning once at host start rather than for every session.
+
+- **A chat write proposal shows what will be written.** The confirmation card of a `chat-connector: plan` table could list
+  a tenant or audit value the server then replaced, or a row the caller cannot see, and an approved change of such a row was
+  recorded as plain `approved`. Columns the server sets are no longer offered to the model and are refused
+  (`Column 'region' on 'tickets' is read-only. The server sets its value.`). An update or delete that names a row that does
+  not exist or that the caller cannot see is refused before any card, with one text for both; so is a proposal that names a
+  row twice. When an approved write affects fewer rows than the card listed, the tool result says so and the
+  conversation's system row ends in `approved, 0 of 1 rows affected`. A write to a table with `approval: enabled` is
+  reported as waiting for its second approval instead of as failed. `ChatToolConfirmationOutcome` and
+  `ChatToolConfirmationDecisionActivity` carry the counts (`AffectedRows`, `ProposedRows`).
+- **The chat's read tools never return binary columns.** `explore_<table>` sent a blob to the model as base64 when the model
+  named it, a `chat-media-column` with vision off included. The explore, aggregate and view tools no longer offer
+  binary columns, and naming one is refused: `Column 'receipt' cannot be used in 'columns'; it holds binary data.` They
+  no longer list `blind-index` columns either, which no read could return.
+- **`pin_to_dashboard` pins only a view of the same conversation.** It accepted any well-formed `viewId` and sent a
+  `pin-proposal` event for a view nobody had been shown. The server remembers the views it showed in memory: after a restart,
+  or on another node, the model has to show the view again.
+- **A blank model answer no longer ends a chat conversation.** It was stored as an empty message, and every later turn ended in
+  `internal-error`. The turn now ends in `provider-error` with `The model returned an empty answer.` and stores no
+  assistant message; it is `retryable` unless a write was approved during that turn. Blank messages already stored are left out of what
+  the model reads, so affected conversations work again.
+
+- **MCP's `bifrost_search` finds rows in a table that has a hidden, masked or encrypted text column.** It used to
+  compare every text column, the server refused that read, and the whole table dropped out of the results without a
+  word. It now searches the columns the caller may filter by. When two schemas have a table of the same name, each hit
+  names its table as `schema.name`, so the name works in the next call.
+
+- **A form field set to Dropdown on a column with no choices shows its value.** On a column that is neither a foreign
+  key nor an enum, it is now the plain input the column takes.
+- **Long plain text opens in the content panel.** A `nvarchar(max)` value the column cut off had no expand button.
+- **The record form shows a binary value's real size.** It could count one or two bytes too many.
+- **The content panel shows that it is loading** while a large value is fetched.
 - **Editing a report and saving it no longer drops parts of it.** The filter, sum totals, footer, page size, column
   labels and lower group levels stay. When a change of table or grouping takes one of them out, the editor says which
   before you save.
@@ -97,6 +151,63 @@ apply each breaking or behaviour-change step on the way.
 
 - **A system-versioned SQL Server table takes inserts.** Its period columns were required in the insert input, though
   the database lets nobody write them. They are now read-only.
+
+- **A configuration fault no longer answers "Database connection failed."** A name in `operations` that nobody
+  registered, two operations under one name, an operation named like a generated field, a provider with no registered
+  factory or an unknown name, a metadata rule that does not parse and a profile that widens a base rule all sent the
+  operator to a database that was fine. They answer "The server's BifrostQL configuration is invalid; an operator must
+  correct it. The server log names the problem.", as a rule the validator refuses already did.
+
+- **`extensions.codes` names no .NET exception type.** An operation that threw a `FormatException` answered
+  `["OPERATION_FAILED","BIFROST_EXECUTION_ERROR","FORMAT"]`, and one that failed in a query answered `FORMAT` as its
+  `code`. The list now holds the error's own code, and `BIFROST_EXECUTION_ERROR` when BifrostQL raised it. A failure
+  with no code of its own has `BIFROST_EXECUTION_ERROR` as its `code`. The exception stays in the server log. A host's
+  own `IErrorInfoProvider`, registered before `AddBifrostQL`, still decides.
+
+- **With auth off, the log says why a request failed.** Every anonymous error was logged as "GraphQL Error on a link
+  request (message withheld…)", because the message may quote a link value. A host where no object, on any endpoint or
+  profile, is marked `link-read` has no such value, and now logs the message. A host that has one still withholds it.
+
+- **A GraphQL filter on a SQL Server `rowversion` works.** The base64 text a client reads was compared as text, which
+  SQL Server refuses ("Implicit conversion from data type nvarchar to timestamp is not allowed"). A dialect of your own
+  can override the new `ISqlDialect.IsRowVersion`.
+
+- **Approving a queued change that no longer changes a row is refused.** When the row was deleted after the request,
+  or moved out of the requester's reach, `approve` answered `true` and `pending_changes` said `approved`, though
+  nothing had been written. Now `approve` answers `CONFLICT`, nothing is recorded, and the change stays `pending`:
+  reject it, or approve it again once the row can be written. An insert that a trigger drops on
+  PostgreSQL or SQLite is refused the same way. An update that sets the values the row already holds is still
+  approved. A client's own write that matches no row is the no-op it was.
+
+- **A `pattern`, `minlength` or `maxlength` the server cannot use is refused at startup.** A pattern with a
+  backreference or a lookaround loaded, and then every write with a value in that column answered `DATABASE_ERROR`; a
+  length like `ten` failed every write of its table and every `_dbSchema` read. The configuration is now invalid, and the
+  log names the table, column and key. A pattern on a table or column with `server-validation: off` still loads, because
+  only clients read it.
+
+- **A problem in a computed column is logged under its own metadata key.** A bad `computed-expr` was reported as
+  `[computed-plugin]`, or as `[file-folder]` with an empty value, and a syntax error in one key hid the problems of the
+  others.
+
+- **`computed-sql` without the model's `raw-sql: enabled` is reported as the configuration fault it is.** Every request
+  answered "Database connection failed." and the log named neither key nor table. The same goes for a `computed-sql`
+  column with a comment in it, which loaded and failed the queries that selected it.
+
+- **A `computed-expr` with an unknown function is refused at startup.** `REVERSE(name)` loaded, and each query that
+  selected the field failed.
+
+- **An explicit `null` for a `NOT NULL` column answers `<field> is required.`** Without a `required` rule it reached the
+  database and answered `DATABASE_ERROR`. This holds for a column with a default too, because a default fills only a
+  column left out. Keys, identity, computed and `rowversion` columns and `populate` columns are not checked. If a
+  trigger of yours replaces such a `null`, set `server-validation: off` on the column.
+
+- **A filter built on `ContextValueFilterTransformerBase` works with a raw claim.** A claim without a mapping arrives as
+  an array, and every query failed with `DATABASE_ERROR`. An array of one is now its value, and text is converted to
+  the column's type, as the tenant filter does. Several values, or a value the column cannot hold, answer
+  `ACCESS_DENIED`, and so do a missing and a `null` value, which had no code.
+
+- **`LEN` in a computed expression counts characters on MySQL.** It counted bytes, so `LEN` of `José` answered 5 where
+  the other engines answer 4. `BYTE_LEN` still counts the bytes of a binary value.
 
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 

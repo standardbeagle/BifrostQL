@@ -362,13 +362,13 @@ namespace BifrostQL.Mcp.Test
             {
                 var read = await CallAsync(client, "bifrost_query",
                     new Dictionary<string, object?> { ["table"] = "no_such_table" });
-                var write = await CallAsync(client, tool, new Dictionary<string, object?>
+                var write = await CallAsync(client, tool, await client.TakenByAsync(tool, new Dictionary<string, object?>
                 {
                     ["table"] = "no_such_table",
                     ["id"] = 1,
                     ["values"] = new Dictionary<string, object?> { ["name"] = "x" },
                     ["set"] = new Dictionary<string, object?> { ["name"] = "x" },
-                });
+                }));
 
                 write.IsError.Should().BeTrue($"{tool} on an unknown table must be a tool error, not a fault");
                 write.Content.OfType<TextContentBlock>().Single().Text
@@ -475,6 +475,49 @@ namespace BifrostQL.Mcp.Test
                 customer.IsError.Should().NotBe(true, customer.Content.OfType<TextContentBlock>().FirstOrDefault()?.Text);
                 customer.StructuredContent!.Value.GetProperty("children").EnumerateArray()
                     .Select(c => c.GetProperty("table").GetString()).Should().Contain("ledger_entries");
+            });
+        }
+
+        // The search compared every string column, denied ones included, so the read was refused and
+        // the whole table dropped out of the results without a word: a caller who may read staff.name
+        // found nobody by name. It searches the caller's readable columns.
+        [Fact]
+        public async Task Anonymous_Search_FindsRowsByReadableColumns_AndNeverByTheDeniedOne()
+        {
+            await WithClientAsync(AnonymousProvider(), async client =>
+            {
+                foreach (var args in new[]
+                {
+                    new Dictionary<string, object?> { ["term"] = "ann" },
+                    new Dictionary<string, object?> { ["term"] = "ann", ["tables"] = new[] { "staff" } },
+                })
+                {
+                    var found = await CallAsync(client, "bifrost_search", args);
+                    found.IsError.Should().NotBe(true, found.Content.OfType<TextContentBlock>().FirstOrDefault()?.Text);
+                    var hit = found.StructuredContent!.Value.GetProperty("results").EnumerateArray().Should().ContainSingle().Subject;
+                    hit.GetProperty("table").GetString().Should().Be("staff");
+                    hit.GetProperty("displayName").GetString().Should().Be("Ann");
+                    hit.GetProperty("matchedColumns").EnumerateArray().Select(c => c.GetString()).Should().Equal("name");
+                }
+
+                var byDenied = await CallAsync(client, "bifrost_search",
+                    new Dictionary<string, object?> { ["term"] = "000-00" });
+                byDenied.IsError.Should().NotBe(true);
+                byDenied.StructuredContent!.Value.GetProperty("results").EnumerateArray().Should().BeEmpty(
+                    "a match on a denied column would confirm its value");
+            });
+        }
+
+        [Fact]
+        public async Task Admin_Search_StillMatchesEveryStringColumn()
+        {
+            await WithClientAsync(RoleProvider("admin"), async client =>
+            {
+                var found = await CallAsync(client, "bifrost_search",
+                    new Dictionary<string, object?> { ["term"] = "000-00-0002" });
+                var hit = found.StructuredContent!.Value.GetProperty("results").EnumerateArray().Should().ContainSingle().Subject;
+                hit.GetProperty("displayName").GetString().Should().Be("Ben");
+                hit.GetProperty("matchedColumns").EnumerateArray().Select(c => c.GetString()).Should().Equal("ssn");
             });
         }
 

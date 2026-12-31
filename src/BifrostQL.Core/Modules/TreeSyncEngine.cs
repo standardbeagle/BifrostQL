@@ -3,6 +3,7 @@ using BifrostQL.Core.Utils;
 using System.Globalization;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules.Deferred;
+using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
 
 namespace BifrostQL.Core.Modules;
@@ -79,6 +80,20 @@ public sealed class TreeSyncOperation
     /// The depth level in the tree (0 = root).
     /// </summary>
     public required int Depth { get; init; }
+
+    /// <summary>
+    /// For an update or delete of a nested row: that the stored row hangs under the parent it is
+    /// nested in (<see cref="TreeSyncEngine.UnderParent"/>). The executor puts it on the statement
+    /// and refuses the whole tree when no such row is found. Null for the root, for an insert and
+    /// for a delete the diff inferred from rows it read.
+    /// </summary>
+    internal TableFilter? UnderParent { get; init; }
+
+    /// <summary>
+    /// For an update or delete in a save: whether the tree inserts rows directly under this one.
+    /// Inserts are written first, so the executor finds this row before them.
+    /// </summary>
+    internal bool HasNewRows { get; set; }
 }
 
 /// <summary>
@@ -180,9 +195,23 @@ public sealed class TreeSyncEngine
                     Table = table,
                     OperationType = TreeSyncOperationType.Update,
                     Data = changedData,
+                    UnderParent = parentLink is null ? null : UnderParent(parentLink, parentKnown, parentInstanceId),
                     Depth = depth,
                 });
             }
+        }
+        else if (parentLink != null && NamesStoredRow(table, scalarData, parentLink, parentKnown))
+        {
+            // Named by a key that no row under this parent has: not a new row. The executor refuses it.
+            operations.Add(new TreeSyncOperation
+            {
+                Table = table,
+                OperationType = TreeSyncOperationType.Update,
+                Data = scalarData,
+                UnderParent = Nowhere,
+                Depth = depth,
+            });
+            return;
         }
         else
         {
@@ -198,6 +227,71 @@ public sealed class TreeSyncEngine
 
         DiffChildren(table, submitted, existing, depth, thisKnown, thisInstanceId, operations);
     }
+
+    /// <summary>
+    /// Whether a submitted child the stored tree lacks still names a stored row, by a key a new row
+    /// cannot bring: one the database generates, or one that spells another parent than the child
+    /// is nested in. Any other full key is the caller's own choice for a new row.
+    /// </summary>
+    private static bool NamesStoredRow(
+        IDbTable table, Dictionary<string, object?> scalarData, TableLinkDto parentLink,
+        IReadOnlyDictionary<string, object?>? parentKnown)
+        => HasPrimaryKeyValues(table, scalarData)
+           && (table.KeyColumns.Any(k => k.IsIdentity)
+               || LinkColumnPairs(parentLink).Any(pair =>
+                   IsKeyColumn(table, pair.Child)
+                   && parentKnown != null && parentKnown.TryGetValue(pair.Parent, out var parentValue)
+                   && !ValuesEqual(scalarData[pair.Child], parentValue)));
+
+    private static bool IsKeyColumn(IDbTable table, string columnName)
+        => table.KeyColumns.Any(k => string.Equals(k.ColumnName, columnName, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The condition that a stored child hangs under the existing parent it is nested in: every column
+    /// of the link holds the parent's value, and a polymorphic link its discriminator. A parent column
+    /// outside the parent's key is read from the stored parent, never from what the caller sent for it.
+    /// No stored row hangs under a parent this tree inserts (<paramref name="parentInstanceId"/>).
+    /// </summary>
+    internal static TableFilter UnderParent(
+        TableLinkDto link, IReadOnlyDictionary<string, object?>? parentKnown, string? parentInstanceId)
+    {
+        var (child, parent) = (link.ChildTable, link.ParentTable);
+        if (parentInstanceId != null || parentKnown == null || parent.KeyColumns.Any(k => !parentKnown.ContainsKey(k.ColumnName)))
+            return Nowhere;
+
+        var conditions = LinkColumnPairs(link)
+            .Select(pair => IsKeyColumn(parent, pair.Parent)
+                ? TableFilterFactory.Equals(child, pair.Child, parentKnown[pair.Parent])
+                : HoldsStoredValue(child, pair.Child, parent, pair.Parent, parentKnown))
+            .ToList();
+        if (conditions.Count == 0)
+            return Nowhere;
+        if (link.TypePredicate is { } predicate)
+            conditions.Add(TableFilterFactory.Equals(child, predicate.Column.ColumnName, predicate.Value));
+        return conditions.Aggregate(TableFilter.CombineAnd);
+    }
+
+    /// <summary>The condition no stored row meets.</summary>
+    private static readonly TableFilter Nowhere = TableFilter.MutationPredicate(
+        (_, _) => new ParameterizedSql("1 = 0", Array.Empty<SqlParameterInfo>()));
+
+    // child column = the value the stored parent row holds, for a link to a unique column that is not the key.
+    private static TableFilter HoldsStoredValue(
+        IDbTable child, string childColumn, IDbTable parent, string parentColumn, IReadOnlyDictionary<string, object?> parentKnown)
+        => TableFilter.MutationPredicate((dialect, parameters) =>
+        {
+            var before = parameters.Parameters.Count;
+            var key = parent.KeyColumns.Select(column =>
+            {
+                var value = parentKnown[column.ColumnName];
+                var name = parameters.AddParameter(value).Name;
+                return $"p.{dialect.EscapeIdentifier(column.ColumnName)} = " +
+                       DbParameterBinder.ComparisonPlaceholder(dialect, name, column.ParameterDataType, value);
+            }).ToList();
+            var sql = $"{dialect.EscapeIdentifier(childColumn)} = (SELECT p.{dialect.EscapeIdentifier(parentColumn)} " +
+                      $"FROM {dialect.TableReference(parent.TableSchema, parent.DbName)} p WHERE {string.Join(" AND ", key)})";
+            return new ParameterizedSql(sql, parameters.Parameters.Skip(before).ToList());
+        });
 
     internal static string AddInsertOperation(
         IDbTable table,
@@ -305,7 +399,7 @@ public sealed class TreeSyncEngine
 
             foreach (var submittedChild in submittedChildren)
             {
-                var childKey = GetPrimaryKeyValue(childTable, submittedChild);
+                var childKey = GetPrimaryKeyValue(childTable, ExtractScalarData(childTable, submittedChild));
                 Dictionary<string, object?>? matchingExisting = null;
 
                 if (childKey != null && existingByKey.TryGetValue(childKey, out matchingExisting))
@@ -491,7 +585,7 @@ public sealed class TreeSyncEngine
 
     // (child column, parent column) for each column of the link. A link whose column lists
     // disagree in length falls back to its first columns (a polymorphic link has one each).
-    private static IEnumerable<(string Child, string Parent)> LinkColumnPairs(TableLinkDto link)
+    internal static IEnumerable<(string Child, string Parent)> LinkColumnPairs(TableLinkDto link)
     {
         var childIds = link.ChildIds;
         var parentIds = link.ParentIds;

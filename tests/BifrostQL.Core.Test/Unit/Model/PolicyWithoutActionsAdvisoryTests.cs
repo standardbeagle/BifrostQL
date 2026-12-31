@@ -79,6 +79,16 @@ public sealed class PolicyWithoutActionsAdvisoryTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task HiddenTableWhoseTenantColumnDoesNotExist_IsNamed()
+    {
+        var model = await Load(
+            "main.tblLog { tenant-filter: tenant_idd; visibility: hidden }", "main.tblStock { visibility: hidden }");
+
+        ModelConfigValidator.PolicyAdvisories(model).Should().ContainSingle()
+            .Which.Should().StartWith("main.tblLog is hidden and its tenant-filter names 'tenant_idd'");
+    }
+
+    [Fact]
     public async Task TheAdvisoryLeavesTheTableDenied()
     {
         var model = await Load("main.tblStock { policy-write-deny: reorder_pt }");

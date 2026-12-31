@@ -200,6 +200,19 @@ public sealed class TreeSyncEngine
                 });
             }
         }
+        else if (parentLink != null && NamesStoredRow(table, scalarData, parentLink, parentKnown))
+        {
+            // Named by a key that no row under this parent has: not a new row. The executor refuses it.
+            operations.Add(new TreeSyncOperation
+            {
+                Table = table,
+                OperationType = TreeSyncOperationType.Update,
+                Data = scalarData,
+                UnderParent = Nowhere,
+                Depth = depth,
+            });
+            return;
+        }
         else
         {
             thisInstanceId = AddInsertOperation(table, scalarData, parentLink, parentKnown, parentInstanceId, depth, operations);
@@ -214,6 +227,21 @@ public sealed class TreeSyncEngine
 
         DiffChildren(table, submitted, existing, depth, thisKnown, thisInstanceId, operations);
     }
+
+    /// <summary>
+    /// Whether a submitted child the stored tree lacks still names a stored row, by a key a new row
+    /// cannot bring: one the database generates, or one that spells another parent than the child
+    /// is nested in. Any other full key is the caller's own choice for a new row.
+    /// </summary>
+    private static bool NamesStoredRow(
+        IDbTable table, Dictionary<string, object?> scalarData, TableLinkDto parentLink,
+        IReadOnlyDictionary<string, object?>? parentKnown)
+        => HasPrimaryKeyValues(table, scalarData)
+           && (table.KeyColumns.Any(k => k.IsIdentity)
+               || LinkColumnPairs(parentLink).Any(pair =>
+                   IsKeyColumn(table, pair.Child)
+                   && parentKnown != null && parentKnown.TryGetValue(pair.Parent, out var parentValue)
+                   && !ValuesEqual(scalarData[pair.Child], parentValue)));
 
     private static bool IsKeyColumn(IDbTable table, string columnName)
         => table.KeyColumns.Any(k => string.Equals(k.ColumnName, columnName, StringComparison.OrdinalIgnoreCase));
@@ -371,7 +399,7 @@ public sealed class TreeSyncEngine
 
             foreach (var submittedChild in submittedChildren)
             {
-                var childKey = GetPrimaryKeyValue(childTable, submittedChild);
+                var childKey = GetPrimaryKeyValue(childTable, ExtractScalarData(childTable, submittedChild));
                 Dictionary<string, object?>? matchingExisting = null;
 
                 if (childKey != null && existingByKey.TryGetValue(childKey, out matchingExisting))

@@ -100,6 +100,10 @@ apply each breaking or behaviour-change step on the way.
   A save whose own root is not found is refused too when it has rows under it. If you moved a row to another
   parent by nesting it there, update its foreign key instead.
 
+- **`sync` answers a row id that is not under its root with the same `NOT_FOUND`.** It tried to insert the row and
+  answered `DATABASE_ERROR`, or, on an engine that lets a client choose the id, added a row under that id. A key the
+  database does not generate still inserts.
+
 - **`undo` and `rejectDeferredChangeSet` restore a row with columns the database fills itself.** Undoing a delete on
   a table keyed by a SQL Server `IDENTITY` or a PostgreSQL `GENERATED ALWAYS AS IDENTITY` column answered
   `DATABASE_ERROR`, and the change set stayed `undoing`, so every retry failed the same way. Computed columns, a SQL

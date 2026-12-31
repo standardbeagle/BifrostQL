@@ -46,8 +46,8 @@ namespace BifrostQL.Server
         /// </summary>
         public void ReportTo(EngineMetrics? metrics)
         {
-            if (metrics is not null)
-                Interlocked.CompareExchange(ref _metrics, metrics, null);
+            if (metrics is not null && Interlocked.CompareExchange(ref _metrics, metrics, null) is null)
+                metrics.ReportsConnections(_adapter);
         }
 
         /// <summary>Current number of admitted connections (for diagnostics/tests).</summary>

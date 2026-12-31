@@ -93,6 +93,7 @@ namespace BifrostQL.Core.Observers
 
         // active_connections[adapter]
         private readonly long[] _connections = new long[AdapterCount];
+        private readonly bool[] _connectionsReported = new bool[AdapterCount];
 
         private volatile bool _enabled;
 
@@ -140,17 +141,26 @@ namespace BifrostQL.Core.Observers
             _transformerDuration[(int)operation].Observe(seconds);
         }
 
-        /// <summary>Increments the active-connection gauge for an adapter (a wire connection opened).</summary>
+        /// <summary>
+        /// Says that a door reports its connections for this adapter, so its gauge reads 0, and not
+        /// nothing, while none is open.
+        /// </summary>
+        public void ReportsConnections(EngineAdapter adapter)
+            => Volatile.Write(ref _connectionsReported[(int)adapter], true);
+
+        /// <summary>
+        /// Increments the active-connection gauge for an adapter (a wire connection opened).
+        /// <para>Counted also while <see cref="Enabled"/> is false: a connection outlives that switch,
+        /// and an open or a close missed would leave the gauge wrong for good.</para>
+        /// </summary>
         public void ConnectionOpened(EngineAdapter adapter)
         {
-            if (!_enabled) return;
             Interlocked.Increment(ref _connections[(int)adapter]);
         }
 
         /// <summary>Decrements the active-connection gauge for an adapter (a wire connection closed).</summary>
         public void ConnectionClosed(EngineAdapter adapter)
         {
-            if (!_enabled) return;
             Interlocked.Decrement(ref _connections[(int)adapter]);
         }
 
@@ -180,8 +190,11 @@ namespace BifrostQL.Core.Observers
             var connections = new List<EngineConnectionReading>(AdapterCount);
             for (var a = 0; a < AdapterCount; a++)
             {
-                var active = Interlocked.Read(ref _connections[a]);
-                connections.Add(new EngineConnectionReading((EngineAdapter)a, active));
+                var active = _enabled ? Interlocked.Read(ref _connections[a]) : 0;
+                connections.Add(new EngineConnectionReading((EngineAdapter)a, active)
+                {
+                    Reported = _enabled && Volatile.Read(ref _connectionsReported[a]),
+                });
             }
 
             return new EngineMetricsSnapshot(requests, sql, transformer, connections);
@@ -255,7 +268,11 @@ namespace BifrostQL.Core.Observers
         double Sum);
 
     /// <summary>One active-connection gauge reading: the adapter and its current active count.</summary>
-    public sealed record EngineConnectionReading(EngineAdapter Adapter, long Active);
+    public sealed record EngineConnectionReading(EngineAdapter Adapter, long Active)
+    {
+        /// <summary>Whether a door reports its connections for this adapter.</summary>
+        public bool Reported { get; init; }
+    }
 
     /// <summary>An immutable point-in-time reading of every engine instrument, for exposition rendering.</summary>
     public sealed record EngineMetricsSnapshot(

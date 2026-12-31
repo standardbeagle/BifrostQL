@@ -107,6 +107,7 @@ namespace BifrostQL.Server.Test.Prometheus
             var metrics = app.Services.GetRequiredService<EngineMetrics>();
             string Render() => EngineMetricsExposition.Render(metrics.Snapshot());
             var label = door == "ldaps" ? "ldap" : door;
+            Render().Should().Contain(Line(label, 0), "a door with nobody connected reads 0");
 
             using (var client = new TcpClient())
             {
@@ -115,8 +116,8 @@ namespace BifrostQL.Server.Test.Prometheus
                 Render().Should().Contain(Line(label, 1));
             }
 
-            await WaitForAsync(() => !Render().Contains($"adapter=\"{label}\""));
-            Render().Should().NotContain($"adapter=\"{label}\"", "a closed connection leaves the gauge");
+            await WaitForAsync(() => Render().Contains(Line(label, 0)));
+            Render().Should().Contain(Line(label, 0), "a closed connection leaves the gauge");
         }
 
         [Fact]
@@ -142,7 +143,7 @@ namespace BifrostQL.Server.Test.Prometheus
 
             socket.DeliverClose();
             await run.WaitAsync(Timeout);
-            Render().Should().NotContain("adapter=\"binary\"");
+            Render().Should().Contain(Line("binary", 0));
         }
 
         private sealed class FakeWebSocketFeature(WebSocket socket) : IHttpWebSocketFeature

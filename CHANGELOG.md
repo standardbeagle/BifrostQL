@@ -92,12 +92,12 @@ apply each breaking or behaviour-change step on the way.
 
 - **`bifrostql_engine_active_connections` moves.** Nothing updated it. It now counts the admitted connections of
   pgwire, RESP, LDAP (with LDAPS), gRPC and the binary WebSocket, by `adapter` label; `ldap` and `binary` are new
-  values. Plain HTTP requests are not counted.
+  values. A door with nobody connected reads 0. Plain HTTP requests are not counted.
 - **`bifrostql_prometheus_last_success_timestamp_seconds` is the time the served series was collected.** It was the
   time of the scrape, so a cached series looked newer than its data. A stale series now reports it too.
 - **OData `$metadata` declares `Precision` and `Scale` on decimal properties.** With no `Scale`, CSDL reads
   `Edm.Decimal` as scale 0 although values carry decimals. The column's declared values are written, and
-  `Scale="variable"` where the column declares none.
+  `Scale="variable"` where the column declares none and on SQLite, which does not keep to a declared scale.
 - **OData `$metadata` declares `Precision="7"` on date-time properties.** CSDL reads a missing one as whole seconds.
 - **OData responses carry `OData-Version: 4.0`,** on every response, errors included, as OData 4.0 requires.
 - **Each table's feed has its own Atom `<id>` and `rel="self"`.** Every feed used the configured `Link` for both.

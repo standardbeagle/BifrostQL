@@ -35,7 +35,7 @@ import { buildSingleRowQuery, buildRowsByPkQuery, buildDependentCountsQuery } fr
 import { useSchema } from './hooks/useSchema';
 import { describeDeleteRows, dependentEffect, dependentEffectText, DELETE_RULES_QUERY } from './lib/delete-summary';
 import { summableColumns } from './lib/grid-grouping';
-import { gridFilterInput, tableFilterTypeName } from './lib/query-builder';
+import { gridFilterInput, scopeFilterInput, tableFilterTypeName } from './lib/query-builder';
 import { useFetcher } from './common/fetcher';
 import { useEditorCacheScope, useEditorQueryKey } from './lib/query-keys';
 import type { ColumnFiltersState } from '@tanstack/react-table';
@@ -61,6 +61,8 @@ interface TableViewParams {
      * page's main grid sets it, so one Ctrl+G opens one dialog.
      */
     goToRecord?: boolean;
+    /** The grid the route opened: the header's quick search narrows it. */
+    routeGrid?: boolean;
 }
 
 type DeleteTarget =
@@ -74,10 +76,11 @@ type DeleteTarget =
  * alike. Filters the grid could not apply are left out, as the grid refuses
  * them. No identifier text is accepted from the UI.
  */
-export function chartFilter(filters: ColumnFiltersState, table: Table, quickSearch = ''): Record<string, unknown> | undefined {
-    // The header quick search narrows the grid too; a chart of the grid that
-    // dropped it charted rows the grid was not showing (UI-018).
-    return gridFilterInput(table, quickSearch, filters).filter;
+export function chartFilter(filters: ColumnFiltersState, table: Table, quickSearch = '', scope?: Record<string, unknown>): Record<string, unknown> | undefined {
+    // The header quick search and a drill or by-key scope narrow the grid too;
+    // a chart that dropped one charted rows the grid was not showing (UI-018).
+    const own = gridFilterInput(table, quickSearch, filters).filter;
+    return scope && own ? { and: [scope, own] } : scope ?? own;
 }
 
 /**
@@ -104,6 +107,7 @@ interface PanelState {
 
 /** TableView's grid fits its page size to its height before the first read (UI-028). */
 const WAIT_FOR_PAGE_SIZE = { waitForPageSize: true } as const;
+const ROUTE_GRID_OPTIONS = { waitForPageSize: true, routeGrid: true } as const;
 
 /**
  * The grid row to mark: the row the content panel shows while it is open
@@ -119,7 +123,7 @@ export function markedRowId(
     return panelRow ? rowIdOf(panelRow, table, panelRowIndex) : selectedRowId;
 }
 
-export function TableView({ table, id, filterTable, filterColumn, selectedRowId, onRowSelect, onOpenColumn, stackingEnabled, onToggleStacking, goToRecord = false }: TableViewParams): JSX.Element {
+export function TableView({ table, id, filterTable, filterColumn, selectedRowId, onRowSelect, onOpenColumn, stackingEnabled, onToggleStacking, goToRecord = false, routeGrid = false }: TableViewParams): JSX.Element {
     const deleteMutation = useDeleteMutation(table);
 
     const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
@@ -197,7 +201,7 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
         onGroupingSumChange,
         onClearQuickSearch,
         onClearAllFilters,
-    } = useDataTable(table, id, filterTable, filterColumn, handleExpandContent, onOpenColumn, WAIT_FOR_PAGE_SIZE);
+    } = useDataTable(table, id, filterTable, filterColumn, handleExpandContent, onOpenColumn, routeGrid ? ROUTE_GRID_OPTIONS : WAIT_FOR_PAGE_SIZE);
 
     const handleConfirmDelete = useCallback(async () => {
         if (!deleteTarget) return;
@@ -597,12 +601,13 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
     );
 
     const { search: routeSearch } = useSearchParams();
-    // A grid scoped by `id` does not read the URL's quick search (useDataTable).
-    const quickSearch = id ? '' : routeSearch.get('filter') ?? '';
+    // The URL's quick search is the unscoped grid's, or the route grid's (useDataTable).
+    const quickSearch = id && !routeGrid ? '' : routeSearch.get('filter') ?? '';
     // Chips for the quick search and the drill/link scope; DataTable adds the column filters'.
     const filterChips = useFilterChipSources({ table, id, filterTable, filterColumn, quickSearch, onClearQuickSearch });
+    const scope = useMemo(() => scopeFilterInput(table, schema, id, filterTable, filterColumn), [table, schema, id, filterTable, filterColumn]);
     const handleVisualize = useCallback(() => {
-        const filter = chartFilter(columnFilters, table, quickSearch);
+        const filter = chartFilter(columnFilters, table, quickSearch, scope ?? undefined);
         window.dispatchEvent(new CustomEvent('bifrostql:visualize', {
             detail: {
                 table: table.graphQlName,
@@ -614,7 +619,7 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
                 filterType: tableFilterTypeName(table),
             },
         }));
-    }, [columnFilters, table, quickSearch]);
+    }, [columnFilters, table, quickSearch, scope]);
 
     if (error) return (
         <Alert variant="destructive" className="m-2">
@@ -671,7 +676,8 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
                 grouping={grouping}
                 onGroupingChange={onGroupingChange}
                 onGroupingSumChange={onGroupingSumChange}
-                onVisualize={handleVisualize}
+                // A scope a chart's filter cannot express would chart the whole table.
+                onVisualize={scope === null ? undefined : handleVisualize}
                 onRefresh={handleRefresh}
                 onCopyRow={copyRowText}
                 rowCeiling={schema.maxQueryRows}

@@ -72,6 +72,13 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+### Fixed
+
+- **The quick search narrows a drill-down, link or by-key grid.** It changed the address and nothing else. It now
+  filters the rows of that grid, never beyond the parent row or key it was opened for. Export and Visualize on such
+  a grid keep the same rows; Visualize is no longer offered on a drill-down that a chart filter cannot express
+  (a composite or polymorphic link).
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

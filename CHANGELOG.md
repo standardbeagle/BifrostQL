@@ -78,6 +78,16 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **MCP's `bifrost_search` finds rows in a table that has a hidden, masked or encrypted text column.** It used to
+  compare every text column, the server refused that read, and the whole table dropped out of the results without a
+  word. It now searches the columns the caller may filter by. When two schemas have a table of the same name, each hit
+  names its table as `schema.name`, so the name works in the next call.
+
+- **A form field set to Dropdown on a column with no choices shows its value.** On a column that is neither a foreign
+  key nor an enum, it is now the plain input the column takes.
+- **Long plain text opens in the content panel.** A `nvarchar(max)` value the column cut off had no expand button.
+- **The record form shows a binary value's real size.** It could count one or two bytes too many.
+- **The content panel shows that it is loading** while a large value is fetched.
 - **Editing a report and saving it no longer drops parts of it.** The filter, sum totals, footer, page size, column
   labels and lower group levels stay. When a change of table or grouping takes one of them out, the editor says which
   before you save.

@@ -409,7 +409,8 @@ namespace BifrostQL.Core.Resolvers
 
         /// <summary>
         /// The <c>COUNT(*)</c> a node's <c>=&gt;count</c> result set carries, or null when
-        /// the set is absent or empty: it exists only for an <c>IncludeResult</c> node.
+        /// the set is absent or empty: it exists only for an <c>IncludeResult</c> node whose
+        /// total was asked for.
         /// </summary>
         private static int? ReadTotalCount(
             IDictionary<string, (IDictionary<string, int> index, IList<object?[]> data)> data, string keyName)

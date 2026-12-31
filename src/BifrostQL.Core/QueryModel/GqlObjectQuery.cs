@@ -99,6 +99,13 @@ namespace BifrostQL.Core.QueryModel
         public bool IncludeResult { get; set; }
 
         /// <summary>
+        /// A paged root read whose caller did not select <c>total</c>: the count statement is
+        /// left out, so the request costs one statement per table. Only the GraphQL builder
+        /// sets it, because only there does the selection say that nobody reads the total.
+        /// </summary>
+        internal bool TotalNotSelected { get; init; }
+
+        /// <summary>
         /// When set, the row window is a keyset seek over each row's S3 object-key suffix
         /// (<see cref="ISqlDialect.ObjectKeyExpression"/>): rows are ordered by that text in
         /// binary order and filtered to the range's bounds, all in SQL, so a listing page
@@ -610,7 +617,8 @@ namespace BifrostQL.Core.QueryModel
                 sqls[sqlKeyName] = PagedRowWindowSql(dbModel, dialect, parameters, columnSql, filter);
             }
 
-            if (IncludeResult)
+            // Without a row statement the count is the only one, and a batch needs one.
+            if (IncludeResult && !(TotalNotSelected && fullColumns.Count > 0))
             {
                 // Unfiltered totals may use the dialect's catalog-backed count
                 // (SQL Server: sys.partitions) — COUNT(*) scans the table on

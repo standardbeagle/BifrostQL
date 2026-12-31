@@ -203,13 +203,13 @@ public abstract class HistoryTrailScopeTestBase : IAsyncLifetime
         {
             var entries = await TrailAsync(model, "people", caller);
             entries.Should().HaveCount(4);
-            foreach (var entry in entries)
-            {
-                entry.GetRawText().Should().NotContain("tax_bidx");
-                ChangedColumns(entry).Should().Contain(Op(entry) == "update" ? "tax_id" : "name");
-            }
+            entries.Should().OnlyContain(entry => !entry.GetRawText().Contains("tax_bidx"));
+            entries.Select(Op).Should().Equal("insert", "update", "delete", "update");
+            ChangedColumns(entries[0]).Should().Contain("name").And.Contain("tax_id");
+            ChangedColumns(entries[1]).Should().Equal("tax_id");
+            ChangedColumns(entries[2]).Should().Contain("name").And.Contain("tax_id");
+            ChangedColumns(entries[3]).Should().Equal("name");
         }
-        ChangedColumns((await TrailAsync(model, "people", new Dictionary<string, object?>()))[1]).Should().Equal("tax_id");
     }
 
     [Fact]

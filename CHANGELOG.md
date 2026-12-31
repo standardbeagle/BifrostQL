@@ -72,6 +72,17 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+### Changed
+
+- **Breaking: a profile overlay may set only the keys BifrostQL names; any other key keeps its base value.** An
+  overlay may set labels, descriptions, display formats and refusal wording, declare chat tables and connectors
+  the base does not, add `polymorphic-*` links to a table without a policy, add a `concurrency-token`, and
+  tighten the tenant, soft-delete, visibility and policy rules. `soft-delete` cannot be added to a table with
+  `history` or `emit-events`. A change to any other key (among them audit, history, approval,
+  encryption, raw SQL, row ceilings, mutation forms, storage and `x-*` keys), a stricter value included, stops
+  the endpoint's load. The message names the profile and the key. Remove the change, or set
+  `allowWidening: true` on a profile callers cannot pick for themselves.
+
 ### Fixed
 
 - **A chat write proposal shows what will be written.** The confirmation card of a `chat-connector: plan` table could list

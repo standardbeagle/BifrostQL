@@ -25,7 +25,7 @@ their fixes are in the full changelog.
 
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
-Tag `v0.4.63` · NuGet pending.
+Tag `v0.4.63` · NuGet `0.4.1326`.
 
 ### Changed
 

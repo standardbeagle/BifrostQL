@@ -2569,6 +2569,10 @@ namespace BifrostQL.Core.Model
             /// REQUIRED when <see cref="Marker"/> is present: an approval gate with no
             /// approver is fail-open (nobody can approve, or worse, anybody can) and must not
             /// load. There is no implicit/default approver role ever.
+            /// <para>
+            /// Also required with <c>hold-events: until-approved</c>, where the holder may approve or
+            /// reject the held change. Refused at model load on a table that has neither key.
+            /// </para>
             /// </summary>
             public const string ApproverRole = "approver-role";
 
@@ -2578,6 +2582,10 @@ namespace BifrostQL.Core.Model
             /// Defaults to <c>true</c>. Accepts <c>true</c>, <c>yes</c>, <c>on</c>, <c>1</c>,
             /// <c>enabled</c> or <c>false</c>, <c>no</c>, <c>off</c>, <c>0</c>, <c>disabled</c>
             /// (case-insensitive); any other value refuses model load.
+            /// <para>
+            /// Also read with <c>hold-events: until-approved</c>, where it covers approving and
+            /// rejecting the held change. Refused at model load on a table that has neither key.
+            /// </para>
             /// <para>The tokens are <see cref="TrueValues"/> and <see cref="FalseValues"/>.</para>
             /// </summary>
             public const string SelfApprove = "self-approve";

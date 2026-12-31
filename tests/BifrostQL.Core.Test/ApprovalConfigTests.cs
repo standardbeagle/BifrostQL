@@ -164,6 +164,32 @@ public class ApprovalConfigTests
             .And.Contain(MetadataKeys.Approval.ApproverRole);
     }
 
+    // approver-role / self-approve with nothing on the table that waits for an approver: the
+    // author believes the table is reviewed and it is not.
+    [Theory]
+    [InlineData(MetadataKeys.Approval.ApproverRole, "manager", null)]
+    [InlineData(MetadataKeys.Approval.SelfApprove, "false", null)]
+    [InlineData(MetadataKeys.Approval.SelfApprove, "flase", null)]
+    // hold-events counts only on a deferrable table.
+    [InlineData(MetadataKeys.Approval.SelfApprove, "false", "until-approved")]
+    public void Validate_ApprovalKeyWithNothingToApprove_IsHardError(string key, string value, string? holdEvents)
+    {
+        var model = DbModelTestFixture.Create()
+            .WithTable("Orders", t =>
+            {
+                t.WithSchema("dbo").WithPrimaryKey("Id").WithColumn("Total", "decimal").WithMetadata(key, value);
+                if (holdEvents is not null)
+                    t.WithMetadata(MetadataKeys.Deferred.HoldEvents, holdEvents);
+            })
+            .Build();
+
+        var act = () => ModelConfigValidator.Validate(model);
+
+        act.Should().Throw<InvalidOperationException>()
+            .Which.Message.Should().Contain($"dbo.Orders [{key}]: '{value}' - set without")
+            .And.Contain("this key has no effect");
+    }
+
     // --- Criterion 3: the pending_changes lifecycle is expressed via the state-machine
     // module's metadata and enforced by StateMachineMutationTransformer; NO second enum. ---
 

@@ -71,6 +71,13 @@ namespace BifrostQL.Core.Model
         public IDictionary<string, TableLinkDto> SingleLinks { get; init; } = new Dictionary<string, TableLinkDto>(StringComparer.InvariantCultureIgnoreCase);
         public IDictionary<string, TableLinkDto> MultiLinks { get; init; } = new Dictionary<string, TableLinkDto>(StringComparer.InvariantCultureIgnoreCase);
         public IDictionary<string, ManyToManyLink> ManyToManyLinks { get; init; } = new Dictionary<string, ManyToManyLink>(StringComparer.InvariantCultureIgnoreCase);
+        /// <summary>
+        /// This table's foreign keys no field, filter or join follows, so they are not in
+        /// <see cref="SingleLinks"/>: the parent is a hidden table or a history table. A write still
+        /// references the parent row, so the write check reads them
+        /// (<see cref="Modules.TenantForeignKeyMutationTransformer"/>).
+        /// </summary>
+        internal IList<TableLinkDto> WriteOnlyLinks { get; init; } = new List<TableLinkDto>();
         private ColumnDto[]? _keyColumns;
         // Materialized once: the column set is fixed after model build (ColumnLookup is
         // only read post-construction), and hot per-request paths (RESP key parsing,
@@ -201,6 +208,7 @@ namespace BifrostQL.Core.Model
                 SingleLinks = SingleLinks,
                 MultiLinks = MultiLinks,
                 ManyToManyLinks = ManyToManyLinks,
+                WriteOnlyLinks = WriteOnlyLinks,
                 ColumnPrefixGroups = ColumnPrefixGroups,
                 Indexes = Indexes,
                 LoginGrants = LoginGrants,
@@ -228,6 +236,7 @@ namespace BifrostQL.Core.Model
                 SingleLinks = SingleLinks,
                 MultiLinks = MultiLinks,
                 ManyToManyLinks = ManyToManyLinks,
+                WriteOnlyLinks = WriteOnlyLinks,
                 ColumnPrefixGroups = ColumnPrefixGroups,
                 Indexes = Indexes,
                 LoginGrants = LoginGrants,
@@ -254,6 +263,7 @@ namespace BifrostQL.Core.Model
                 SingleLinks = SingleLinks,
                 MultiLinks = MultiLinks,
                 ManyToManyLinks = ManyToManyLinks,
+                WriteOnlyLinks = WriteOnlyLinks,
                 ColumnPrefixGroups = prefixGroups,
                 Indexes = Indexes,
                 LoginGrants = LoginGrants,

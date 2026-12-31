@@ -135,7 +135,7 @@ namespace BifrostQL.Core.Resolvers
             {
                 var p = cmd.CreateParameter();
                 p.ParameterName = name.StartsWith("@") ? name : $"@{name}";
-                p.Value = value ?? DBNull.Value;
+                p.Value = DbParameterBinder.ToStandaloneValue(p, value) ?? DBNull.Value;
                 cmd.Parameters.Add(p);
             }
         }

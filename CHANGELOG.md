@@ -95,13 +95,24 @@ apply each breaking or behaviour-change step on the way.
   empty answer. A comment beside a statement is still refused.
 - **A `DATE` column arrives over pgwire as a date.** On SQL Server and MySQL it carried a time part
   (`2026-12-01 00:00:00`), which Grafana's driver refused.
+- **A stdio MCP server ends when its client does.** When the client closed stdin, the process kept running. The host
+  now stops, with exit code 0. If the session failed, the error is logged and the process ends with a non-zero exit
+  code. A host that registers `BifrostMcpAdapter` and also serves HTTP stops too, so do not register it on a server
+  that is started without a client on stdin.
+
+- **MCP over HTTP is stateless on purpose, and says so.** The MCP SDK made that its default in 2.x, so the transport
+  has had no session and sent no `Mcp-Session-Id` header since that update; the code still described one. Each request
+  is served as the bearer token it carries: a second token from the same client acts as itself, a missing, expired or
+  revoked one is refused. `AddBifrostMcpHttp` now sets the mode itself. A host that chooses sessions
+  (`HttpServerTransportOptions`, after `AddBifrostMcpHttp`) gets the same identity rule; a session no longer refuses a
+  second valid token. The refusal text is now `Authentication failed: this request did not present a valid identity.`
 
 - **The document is checked against what the MCP front door serves.** Declarative tools now work on a host with
   several GraphQL endpoints (the host failed to start), the pinned `McpAuthOptions.Profile`'s model is checked too,
   and a schema reload of an endpoint the tools are not served from is not refused because of them.
 
 - **Declarative tool warnings reach the application's log.** A parameter without a description is logged once through
-  `ILogger`, and MCP on HTTP logs the tool-count warning once at host start rather than for every session.
+  `ILogger`, and MCP on HTTP logs the tool-count warning once at host start rather than for every request.
 
 - **A chat write proposal shows what will be written.** The confirmation card of a `chat-connector: plan` table could list
   a tenant or audit value the server then replaced, or a row the caller cannot see, and an approved change of such a row was

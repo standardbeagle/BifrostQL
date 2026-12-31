@@ -1,4 +1,3 @@
-using System.Data;
 using System.Data.Common;
 using System.Diagnostics;
 using System.Globalization;
@@ -12,6 +11,7 @@ using BifrostQL.UI.Web;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using MySqlConnector;
+using DbState = System.Data.ConnectionState;
 
 namespace BifrostQL.UI.NativeBridge
 {
@@ -79,7 +79,7 @@ namespace BifrostQL.UI.NativeBridge
                 try
                 {
                     // Inside the try: a database that cannot be reached is the first statement's error.
-                    if (conn.State == ConnectionState.Closed && outcomes.Count == 0)
+                    if (conn.State == DbState.Closed && outcomes.Count == 0)
                         await conn.OpenAsync(ct);
                     var cancelAtCap = onlyReads && DbaStatementGuard.CanCancelPartway(sql, active.Provider);
                     onlyReads = cancelAtCap;
@@ -117,7 +117,7 @@ namespace BifrostQL.UI.NativeBridge
         private static async Task<UncommittedTransaction> RollBackOpenTransactionAsync(
             DbConnection conn, BifrostDbProvider provider, int timeoutSeconds, ILogger? logger)
         {
-            if (conn.State != ConnectionState.Open)
+            if (conn.State != DbState.Open)
                 return UncommittedTransaction.Unknown;
             try
             {

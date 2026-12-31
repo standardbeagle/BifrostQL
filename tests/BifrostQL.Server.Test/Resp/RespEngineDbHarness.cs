@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.MySql;
 using BifrostQL.Ngsql;
@@ -36,6 +37,8 @@ namespace BifrostQL.Server.Test.Resp
             AllowCleartextAuth = true,
         };
 
+        private readonly StatementCounter _statements = new();
+
         public TestEngine Engine { get; private init; }
 
         /// <summary>The host's real read executor, for driving another front door (OData, gRPC) over the same database.</summary>
@@ -45,9 +48,14 @@ namespace BifrostQL.Server.Test.Resp
 
         public string ConnectionString => _database.ConnectionString;
 
-        public static async Task<RespEngineDbHarness> StartAsync(TestEngine engine, string purpose, IEnumerable<string> seedSql)
+        /// <summary>How many read statements the pipeline has run against <paramref name="table"/>.</summary>
+        public int ReadStatements(string table) => _statements.Count(table);
+
+        public static async Task<RespEngineDbHarness> StartAsync(
+            TestEngine engine, string purpose, IEnumerable<string> seedSql, bool enableWrites = false)
         {
             var harness = new RespEngineDbHarness { Engine = engine };
+            harness._options.EnableWrites = enableWrites;
             harness._database = await TestDatabases.CreateAsync(engine, purpose);
             foreach (var sql in seedSql)
                 await harness._database.ExecuteAsync(sql);
@@ -58,19 +66,23 @@ namespace BifrostQL.Server.Test.Resp
             harness._host = await new HostBuilder().ConfigureWebHost(web =>
             {
                 web.UseTestServer();
-                web.ConfigureServices(services => services.AddBifrostEndpoints(o => o.AddEndpoint(e =>
+                web.ConfigureServices(services => services.AddBifrostEndpoints(o =>
                 {
-                    e.ConnectionString = harness._database.ConnectionString;
-                    e.Provider = engine switch
+                    o.AddQueryObservers(new IQueryObserver[] { harness._statements });
+                    o.AddEndpoint(e =>
                     {
-                        TestEngine.Postgres => "postgres",
-                        TestEngine.MySql => "mysql",
-                        _ => "sqlserver",
-                    };
-                    e.Path = EndpointPath;
-                    e.Metadata = Array.Empty<string>();
-                    e.DisableAuth = true;
-                })));
+                        e.ConnectionString = harness._database.ConnectionString;
+                        e.Provider = engine switch
+                        {
+                            TestEngine.Postgres => "postgres",
+                            TestEngine.MySql => "mysql",
+                            _ => "sqlserver",
+                        };
+                        e.Path = EndpointPath;
+                        e.Metadata = Array.Empty<string>();
+                        e.DisableAuth = true;
+                    });
+                }));
                 web.Configure(_ => { });
             }).StartAsync();
             return harness;
@@ -91,6 +103,21 @@ namespace BifrostQL.Server.Test.Resp
             await using var fixture = await RespFixture.StartAsync(store, handlerServices, options, RespDataHandlers.All());
             await RespWire.AuthenticateAsync(fixture.Client, LoginUser, LoginSecret);
             return await script(fixture.Client);
+        }
+
+        private sealed class StatementCounter : IQueryObserver
+        {
+            private readonly System.Collections.Concurrent.ConcurrentQueue<string> _tables = new();
+
+            public QueryPhase[] Phases { get; } = { QueryPhase.AfterExecute };
+
+            public ValueTask OnQueryPhaseAsync(QueryPhase phase, QueryObserverContext context)
+            {
+                _tables.Enqueue(context.Table.DbName);
+                return ValueTask.CompletedTask;
+            }
+
+            public int Count(string table) => _tables.Count(t => string.Equals(t, table, StringComparison.OrdinalIgnoreCase));
         }
 
         public async ValueTask DisposeAsync()

@@ -184,6 +184,25 @@ public class FromDatabaseExceptionTests
     }
 
     [Theory]
+    [InlineData("8114")] // Error converting data type nvarchar to numeric
+    [InlineData("8115")] // Arithmetic overflow converting to a data type
+    [InlineData("245")] // Conversion failed converting a value to int
+    [InlineData("241")] // Conversion failed converting a date from a string
+    [InlineData("248")] // The conversion of a value overflowed an int column
+    [InlineData("8169")] // Conversion failed converting to uniqueidentifier
+    [InlineData("2628")] // String or binary data would be truncated
+    public void FromDatabaseException_SqlServerConversionFailure_IsAnInvalidValue(string number)
+    {
+        var driver = new FakeDbException("Error converting data type nvarchar to numeric.");
+        driver.Data["HelpLink.EvtID"] = number;
+
+        var error = BifrostExecutionError.FromDatabaseException(driver);
+
+        error.ErrorCode.Should().Be(BifrostExecutionError.InvalidValueCode);
+        error.Message.Should().Be(BifrostExecutionError.InvalidValueMessage);
+    }
+
+    [Theory]
     [InlineData("23502")] // not_null_violation: an integrity failure the classifier does not name
     [InlineData("P0001")] // raise_exception: a trigger's own text, unlisted
     [InlineData("42883")] // undefined_function, which is how an uncast uuid = text fails

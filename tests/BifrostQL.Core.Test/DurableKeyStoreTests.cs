@@ -40,20 +40,25 @@ public class DurableKeyStoreTests
     /// </summary>
     private sealed class LostRaceStore : IDataEncryptionKeyStore
     {
+        private readonly string _keyRef;
         private readonly byte[] _winner;
-        private bool _firstLoadDone;
+        private bool _raceLost;
 
-        public LostRaceStore(byte[] winner) => _winner = winner;
+        public LostRaceStore(string keyRef, byte[] winner) => (_keyRef, _winner) = (keyRef, winner);
 
         public ValueTask<byte[]?> LoadAsync(string keyRef, CancellationToken cancellationToken = default)
         {
-            if (!_firstLoadDone) { _firstLoadDone = true; return ValueTask.FromResult<byte[]?>(null); }
+            if (keyRef != _keyRef) return ValueTask.FromResult<byte[]?>(null);
+            if (!_raceLost) return ValueTask.FromResult<byte[]?>(null);
             return ValueTask.FromResult<byte[]?>((byte[])_winner.Clone());
         }
 
-        // persist-if-absent: the winner is already persisted, so this is a no-op.
+        // persist-if-absent: the winner persisted first, so ours is dropped.
         public ValueTask StoreAsync(string keyRef, byte[] wrappedDek, CancellationToken cancellationToken = default)
-            => ValueTask.CompletedTask;
+        {
+            _raceLost = true;
+            return ValueTask.CompletedTask;
+        }
     }
 
     /// <summary>
@@ -121,7 +126,7 @@ public class DurableKeyStoreTests
         var winnerWrapped = (await winnerStore.LoadAsync(keyRef))!;
 
         // A manager that loses the persist race must still return the persisted winner DEK.
-        var loser = new EnvelopeKeyManager(new ConfigRootKeyProvider(root), new LostRaceStore(winnerWrapped));
+        var loser = new EnvelopeKeyManager(new ConfigRootKeyProvider(root), new LostRaceStore(keyRef, winnerWrapped));
         var loserDek = (await loser.GetDataKeyAsync(keyRef));
 
         loserDek.Should().Equal(winnerDek);
@@ -152,7 +157,7 @@ public class DurableKeyStoreTests
         // Must throw — never return a DEK the store did not persist.
         Func<Task> act = async () => await manager.GetDataKeyAsync("config:pii");
 
-        await act.Should().ThrowAsync<System.Security.Cryptography.CryptographicException>(
+        await act.Should().ThrowAsync<BifrostQL.Core.Resolvers.BifrostExecutionError>(
             "a DEK the store failed to persist would orphan all data encrypted under it on restart");
     }
 

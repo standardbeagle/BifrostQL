@@ -41,6 +41,11 @@ public sealed class MySqlDialect : LimitOffsetDialectBase
         return $"CAST({start} AS DATETIME)";
     }
 
+    /// <inheritdoc />
+    /// <remarks>The driver matches rows by default; <c>UseAffectedRows=true</c> in the connection
+    /// string counts only changed ones.</remarks>
+    public override bool UpdateCountMayOmitUnchangedRows => true;
+
     private static readonly RawSqlValidator RawSqlValidator = new(RawSqlLexicon.MySql);
 
     /// <inheritdoc />
@@ -297,6 +302,12 @@ public sealed class MySqlDialect : LimitOffsetDialectBase
     /// <inheritdoc />
     /// <remarks>A binary string compares bytes, independent of the connection's collation.</remarks>
     protected override string BinaryOrder(string textExpression) => $"CAST({textExpression} AS BINARY)";
+
+    /// <inheritdoc />
+    /// <remarks>MySQL's <c>LENGTH</c> counts the bytes of a text too; <c>CHAR_LENGTH</c> counts
+    /// its characters.</remarks>
+    protected override string MapFunctionName(string name)
+        => name == "LEN" ? "CHAR_LENGTH" : base.MapFunctionName(name);
 
     /// <inheritdoc />
     /// <remarks>

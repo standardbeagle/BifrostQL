@@ -11,7 +11,7 @@
         "*.contacts.created_at { visibility: hidden }",
         "*.contacts.updated_at { visibility: hidden }"
       ],
-      "modules": ["polymorphic", "soft-delete"]
+      "modules": ["soft-delete"]
     }
   ]
 }

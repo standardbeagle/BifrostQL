@@ -320,15 +320,16 @@ public sealed class PlanChatConnectorTests : IAsyncLifetime
         static List<string> Properties(JsonElement rowSchema) =>
             rowSchema.GetProperty("properties").EnumerateObject().Select(p => p.Name).ToList();
 
-        // Insert: identity key and hidden column absent; every writable column present.
+        // Insert: identity key, hidden column and the two the server stamps (tenant_id, the
+        // audit created_at) absent; every writable column present.
         var insert = RowSchema(definitions["plan_insert_posts"]);
-        Properties(insert).Should().BeEquivalentTo("tenant_id", "title", "publish_at", "status", "created_at");
+        Properties(insert).Should().BeEquivalentTo("title", "publish_at", "status");
         insert.GetProperty("additionalProperties").GetBoolean().Should().BeFalse();
         insert.TryGetProperty("required", out _).Should().BeFalse();
 
         // Update: primary key required, plus the settable columns.
         var update = RowSchema(definitions["plan_update_posts"]);
-        Properties(update).Should().BeEquivalentTo("id", "tenant_id", "title", "publish_at", "status", "created_at");
+        Properties(update).Should().BeEquivalentTo("id", "title", "publish_at", "status");
         update.GetProperty("required").EnumerateArray().Select(e => e.GetString()).Should().Equal("id");
 
         // Delete: the primary key ONLY.
@@ -416,15 +417,16 @@ public sealed class PlanChatConnectorTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Confirm_CrossTenantUpdate_IsAZeroRowNoOp_NeverAnotherTenantsRow()
+    public async Task Confirm_ARowThatMovedToAnotherTenant_IsAZeroRowNoOp_AndSaysSo()
     {
-        await Exec("INSERT INTO posts(id, tenant_id, title, status) VALUES (9, 2, 'Not yours', 'draft')");
+        await Exec("INSERT INTO posts(id, tenant_id, title, status) VALUES (9, 1, 'Not yours soon', 'draft')");
 
-        // Tenant 1 proposes an update to tenant 2's row: the tenant transformer's
+        // The row leaves tenant 1 while the proposal waits: the tenant transformer's
         // WHERE scope makes the confirmed write affect zero rows — fail closed.
         var result = await ProposeAsync("plan_update_posts",
             """{"rows":[{"id":9,"status":"scheduled"}]}""");
         var request = result.ConfirmationRequest!;
+        await Exec("UPDATE posts SET tenant_id = 2 WHERE id = 9");
         var resolving = request.ResolveAsync(CancellationToken.None);
         _registry.TryResolve(request.ConfirmationId, IdentityOf(1),
             Conversation, new ChatPlanDecision(true, null)).Should().BeTrue();
@@ -433,6 +435,8 @@ public sealed class PlanChatConnectorTests : IAsyncLifetime
 
         using var payload = JsonDocument.Parse(outcome.Result.TextPayload);
         payload.RootElement.GetProperty("affected").GetInt32().Should().Be(0);
+        payload.RootElement.GetProperty("proposed").GetInt32().Should().Be(1);
+        outcome.AffectedRows.Should().Be(0);
         (await ScalarAsync("SELECT status FROM posts WHERE id = 9")).Should().Be("draft");
     }
 

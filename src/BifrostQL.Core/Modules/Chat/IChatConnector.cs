@@ -218,7 +218,14 @@ namespace BifrostQL.Core.Modules.Chat
     /// result when the approved write was vetoed by the mutation pipeline (in which
     /// case NOTHING was written: the batch is one transaction).
     /// </summary>
-    public sealed record ChatToolConfirmationOutcome(bool Approved, string? Reason, ChatToolResult Result);
+    public sealed record ChatToolConfirmationOutcome(bool Approved, string? Reason, ChatToolResult Result)
+    {
+        /// <summary>
+        /// The number of rows an approved write changed, 0 when the server rejected it; null when
+        /// the proposal was declined or the connector did not say.
+        /// </summary>
+        public int? AffectedRows { get; init; }
+    }
 
     /// <summary>
     /// A tool failure whose message is MODEL-VISIBLE BY DESIGN. Connectors throw this

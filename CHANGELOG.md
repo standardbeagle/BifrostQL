@@ -90,6 +90,9 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **`bifrostql_engine_active_connections` moves.** Nothing updated it. It now counts the admitted connections of
+  pgwire, RESP, LDAP (with LDAPS), gRPC and the binary WebSocket, by `adapter` label; `ldap` and `binary` are new
+  values. Plain HTTP requests are not counted.
 - **`bifrostql_prometheus_last_success_timestamp_seconds` is the time the served series was collected.** It was the
   time of the scrape, so a cached series looked newer than its data. A stale series now reports it too.
 - **OData `$metadata` declares `Precision` and `Scale` on decimal properties.** With no `Scale`, CSDL reads

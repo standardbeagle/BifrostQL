@@ -40,6 +40,10 @@ namespace BifrostQL.Core.Observers
         Mcp,
         S3,
         Other,
+        /// <summary>The LDAP front door, both its cleartext and LDAPS listeners.</summary>
+        Ldap,
+        /// <summary>The binary WebSocket transport.</summary>
+        Binary,
     }
 
     /// <summary>
@@ -78,7 +82,7 @@ namespace BifrostQL.Core.Observers
 
         private const int OutcomeCount = 3;   // EngineRequestOutcome
         private const int OperationCount = 2; // EngineOperation
-        private const int AdapterCount = 9;   // EngineAdapter
+        private const int AdapterCount = 11;  // EngineAdapter
 
         // requests_total[operation, outcome]
         private readonly long[,] _requests = new long[OperationCount, OutcomeCount];

@@ -126,6 +126,8 @@ namespace BifrostQL.Server.Prometheus
             EngineAdapter.Resp => "resp",
             EngineAdapter.Mcp => "mcp",
             EngineAdapter.S3 => "s3",
+            EngineAdapter.Ldap => "ldap",
+            EngineAdapter.Binary => "binary",
             _ => "other",
         };
     }

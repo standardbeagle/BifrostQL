@@ -1,3 +1,5 @@
+using BifrostQL.Core.Observers;
+
 namespace BifrostQL.Server
 {
     /// <summary>
@@ -24,13 +26,28 @@ namespace BifrostQL.Server
     {
         private readonly int _max;
         private int _current;
+        private readonly EngineAdapter _adapter;
+        private EngineMetrics? _metrics;
 
-        protected ProtocolConnectionLimiter(int max)
+        protected ProtocolConnectionLimiter(int max, EngineAdapter adapter = EngineAdapter.Other)
         {
             if (max < 1)
                 throw new ArgumentOutOfRangeException(nameof(max),
                     "A protocol listener's admission cap must be at least 1.");
             _max = max;
+            _adapter = adapter;
+        }
+
+        /// <summary>
+        /// Counts this door's admitted connections in the engine's active-connections gauge. Admission
+        /// is the one step every connection-based door passes, so no door counts its own. Call it
+        /// before the first <see cref="TryAcquire"/>; the first registry given is kept, so an open
+        /// and its close always reach the same one. Null (no metrics surface) is ignored.
+        /// </summary>
+        public void ReportTo(EngineMetrics? metrics)
+        {
+            if (metrics is not null)
+                Interlocked.CompareExchange(ref _metrics, metrics, null);
         }
 
         /// <summary>Current number of admitted connections (for diagnostics/tests).</summary>
@@ -50,19 +67,26 @@ namespace BifrostQL.Server
                 var observed = Volatile.Read(ref _current);
                 if (observed >= _max) return false;
                 if (Interlocked.CompareExchange(ref _current, observed + 1, observed) == observed)
+                {
+                    _metrics?.ConnectionOpened(_adapter);
                     return true;
+                }
                 // Lost the race to another connection; re-observe and retry.
             }
         }
 
         /// <summary>Returns a previously acquired slot. Idempotency is the caller's contract.</summary>
-        public void Release() => Interlocked.Decrement(ref _current);
+        public void Release()
+        {
+            Interlocked.Decrement(ref _current);
+            _metrics?.ConnectionClosed(_adapter);
+        }
     }
 
     /// <summary>Admission counter for the pgwire listener (<c>PgWireOptions.MaxConnections</c>).</summary>
     internal sealed class PgwireConnectionLimiter : ProtocolConnectionLimiter
     {
-        public PgwireConnectionLimiter(int maxConnections) : base(maxConnections) { }
+        public PgwireConnectionLimiter(int maxConnections) : base(maxConnections, EngineAdapter.Pgwire) { }
     }
 
     /// <summary>
@@ -73,13 +97,13 @@ namespace BifrostQL.Server
     /// </summary>
     internal sealed class LdapConnectionLimiter : ProtocolConnectionLimiter
     {
-        public LdapConnectionLimiter(int maxConnections) : base(maxConnections) { }
+        public LdapConnectionLimiter(int maxConnections) : base(maxConnections, EngineAdapter.Ldap) { }
     }
 
     /// <summary>Admission counter for the RESP listener (<c>RespWireOptions.MaxConnections</c>).</summary>
     internal sealed class RespConnectionLimiter : ProtocolConnectionLimiter
     {
-        public RespConnectionLimiter(int maxConnections) : base(maxConnections) { }
+        public RespConnectionLimiter(int maxConnections) : base(maxConnections, EngineAdapter.Resp) { }
     }
 
     /// <summary>
@@ -91,7 +115,7 @@ namespace BifrostQL.Server
     /// </summary>
     internal sealed class GrpcConnectionLimiter : ProtocolConnectionLimiter
     {
-        public GrpcConnectionLimiter(int maxConnections) : base(maxConnections) { }
+        public GrpcConnectionLimiter(int maxConnections) : base(maxConnections, EngineAdapter.Grpc) { }
     }
 
     /// <summary>
@@ -105,6 +129,6 @@ namespace BifrostQL.Server
     /// </summary>
     internal sealed class BinaryTransportConnectionLimiter : ProtocolConnectionLimiter
     {
-        public BinaryTransportConnectionLimiter(int maxConnections) : base(maxConnections) { }
+        public BinaryTransportConnectionLimiter(int maxConnections) : base(maxConnections, EngineAdapter.Binary) { }
     }
 }

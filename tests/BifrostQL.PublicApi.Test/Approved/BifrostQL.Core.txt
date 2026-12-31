@@ -3475,6 +3475,8 @@ namespace BifrostQL.Core.Observers
         Mcp = 6,
         S3 = 7,
         Other = 8,
+        Ldap = 9,
+        Binary = 10,
     }
     public sealed class EngineConnectionReading : System.IEquatable<BifrostQL.Core.Observers.EngineConnectionReading>
     {

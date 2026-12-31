@@ -33,7 +33,7 @@ public sealed class McpProfilePinTests : IAsyncLifetime
     private const string GateRole = "analyst";
     private const string PlainToken = "plain-token";
     private const string AnalystToken = "analyst-token";
-    private const string RefusalText = "Authentication failed: this request did not present a valid identity for the session.";
+    private const string RefusalText = "Authentication failed: this request did not present a valid identity.";
 
     private static readonly string[] HideSecret = { "*.orders.secret { visibility: hidden }" };
 

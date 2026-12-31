@@ -14,7 +14,11 @@ namespace BifrostQL.Server.Pgwire
         private PgSelectStatement? _statement;
         private ExceptionDispatchInfo? _parseFailure;
 
-        public PgSql(string text) => Text = text ?? throw new ArgumentNullException(nameof(text));
+        public PgSql(string text)
+        {
+            Text = text ?? throw new ArgumentNullException(nameof(text));
+            IsEmpty = HoldsNoStatement(text);
+        }
 
         public string Text { get; }
 
@@ -35,6 +39,26 @@ namespace BifrostQL.Server.Pgwire
                     throw;
                 }
             }
+        }
+
+        /// <summary>
+        /// Whether the text holds no statement: nothing but whitespace, <c>;</c> and <c>--</c> line
+        /// comments. PostgreSQL answers such a query with EmptyQueryResponse, and drivers send one to
+        /// check that a connection is alive (pgx's Ping is <c>-- ping</c>). A comment beside a
+        /// statement is the parser's to refuse.
+        /// </summary>
+        public bool IsEmpty { get; }
+
+        private static bool HoldsNoStatement(string text)
+        {
+            for (var i = 0; i < text.Length; i++)
+            {
+                if (char.IsWhiteSpace(text[i]) || text[i] == ';') continue;
+                if (string.CompareOrdinal(text, i, "--", 0, 2) != 0) return false;
+                i = text.IndexOf('\n', i);
+                if (i < 0) return true;
+            }
+            return true;
         }
 
         public static implicit operator PgSql(string text) => new(text);

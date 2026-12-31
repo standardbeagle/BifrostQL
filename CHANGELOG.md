@@ -90,6 +90,12 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **Grafana's "Save & test" works on a pgwire data source.** It sends a query that holds only a comment (`-- ping`),
+  which was refused with `42601`. A query with no statement (nothing, `;` or `--` comments) now gets PostgreSQL's
+  empty answer. A comment beside a statement is still refused.
+- **A `DATE` column arrives over pgwire as a date.** On SQL Server and MySQL it carried a time part
+  (`2026-12-01 00:00:00`), which Grafana's driver refused.
+
 - **The document is checked against what the MCP front door serves.** Declarative tools now work on a host with
   several GraphQL endpoints (the host failed to start), the pinned `McpAuthOptions.Profile`'s model is checked too,
   and a schema reload of an endpoint the tools are not served from is not refused because of them.

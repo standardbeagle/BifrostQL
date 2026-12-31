@@ -32,22 +32,25 @@ namespace BifrostQL.Server.Ldap
         private readonly int _maxPerSource;
         private readonly int _maxPerSourceAndAccount;
         private readonly int _maxPerAccount;
-        private readonly int _maxKnownSources;
+        private readonly int _maxKnownSourcesPerAccount;
 
-        // The last sign-in per source and account. Only a verified password adds an entry, and past
-        // the cap the longest unused one goes, so the map stays bounded and a busy client stays in it.
-        private readonly ConcurrentDictionary<string, DateTimeOffset> _lastSignIn = new(StringComparer.Ordinal);
+        // The last sign-in per account and source. Only a verified password adds an entry, and past the
+        // account's cap its longest unused source goes. So the map is bounded by the accounts that
+        // exist, and sign-ins to one account never push out the sources of another.
+        private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, DateTimeOffset>> _lastSignIns = new(StringComparer.Ordinal);
 
         public LdapBindRateLimiter(
             int maxPerSource, int maxPerSourceAndAccount, int maxPerAccount, TimeSpan window,
-            Func<DateTimeOffset>? clock = null, int maxTrackedKeys = DefaultMaxTrackedKeys)
+            Func<DateTimeOffset>? clock = null, int maxTrackedKeys = DefaultMaxTrackedKeys,
+            int maxKnownSourcesPerAccount = 1000)
             : base(maxPerSource, maxPerAccount, window, clock, maxTrackedKeys)
         {
             if (maxPerSourceAndAccount < 1) throw new ArgumentOutOfRangeException(nameof(maxPerSourceAndAccount));
+            if (maxKnownSourcesPerAccount < 1) throw new ArgumentOutOfRangeException(nameof(maxKnownSourcesPerAccount));
             _maxPerSource = maxPerSource;
             _maxPerSourceAndAccount = maxPerSourceAndAccount;
             _maxPerAccount = maxPerAccount;
-            _maxKnownSources = maxTrackedKeys;
+            _maxKnownSourcesPerAccount = maxKnownSourcesPerAccount;
         }
 
         /// <summary>
@@ -58,7 +61,9 @@ namespace BifrostQL.Server.Ldap
         {
             var accountKey = AccountKey(account);
             var pairKey = $"{source}|{accountKey}";
-            var known = _lastSignIn.TryGetValue(pairKey, out var last) && Now - last < KnownSourceLifetime;
+            var known = _lastSignIns.TryGetValue(accountKey, out var sources)
+                && sources.TryGetValue(source, out var last)
+                && Now - last < KnownSourceLifetime;
             // The known sources are bounded by their own map, so their windows never fall back to the
             // shared overflow window, which other clients can fill.
             var perSource = new Axis("s:", source, _maxPerSource, AlwaysTracked: known);
@@ -69,7 +74,7 @@ namespace BifrostQL.Server.Ldap
             var admitted = known
                 ? HasRoom(perPair) && TryAdmit([perSource], out slots)
                 : TryAdmit([perSource, perPair, perAccount], out slots);
-            attempt = new Attempt(slots, known, perPair, perAccount);
+            attempt = new Attempt(slots, known, source, perPair, perAccount);
             return admitted;
         }
 
@@ -82,7 +87,7 @@ namespace BifrostQL.Server.Ldap
             if (signedIn)
             {
                 Refund(attempt.Slots);
-                Remember(attempt.PerPair.Key);
+                Remember(attempt.PerAccount.Key, attempt.Source);
             }
             else if (attempt.Known)
             {
@@ -94,25 +99,28 @@ namespace BifrostQL.Server.Ldap
         /// <summary>An admitted bind, opaque outside the limiter.</summary>
         internal readonly struct Attempt
         {
-            internal Attempt(Admission slots, bool known, Axis perPair, Axis perAccount)
+            internal Attempt(Admission slots, bool known, string source, Axis perPair, Axis perAccount)
             {
                 Slots = slots;
                 Known = known;
+                Source = source;
                 PerPair = perPair;
                 PerAccount = perAccount;
             }
 
             internal Admission Slots { get; }
             internal bool Known { get; }
+            internal string Source { get; }
             internal Axis PerPair { get; }
             internal Axis PerAccount { get; }
         }
 
-        private void Remember(string pairKey)
+        private void Remember(string accountKey, string source)
         {
-            _lastSignIn[pairKey] = Now;
-            while (_lastSignIn.Count > _maxKnownSources)
-                _lastSignIn.TryRemove(_lastSignIn.MinBy(entry => entry.Value));
+            var sources = _lastSignIns.GetOrAdd(accountKey, _ => new(StringComparer.Ordinal));
+            sources[source] = Now;
+            while (sources.Count > _maxKnownSourcesPerAccount)
+                sources.TryRemove(sources.MinBy(entry => entry.Value));
         }
 
         // The per-account key is the DN's canonical comparison form (RFC 4514: attribute types and

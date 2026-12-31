@@ -314,7 +314,7 @@ namespace BifrostQL.Server.Test.Pgwire
         public async Task Cleartext_UnknownName_CostsTheDeclaredIterations()
         {
             // 1,000,000 iterations take a hundred times the rest of the exchange, so the fastest of
-            // three runs shows them whatever else the machine does. 4096 would be over at once.
+            // three runs shows them whatever else the machine does.
             const int iterations = 1_000_000;
             var store = new FakePgCredentialStore()
                 .Add("alice", "s3cret", TenantPrincipal("user-alice", "tenant-a"), iterations, saltBytes: 16);

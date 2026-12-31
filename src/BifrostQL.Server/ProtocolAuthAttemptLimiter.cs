@@ -28,7 +28,8 @@ namespace BifrostQL.Server
     internal abstract class ProtocolAuthAttemptLimiter
     {
         /// <summary>
-        /// Hard cap on tracked (axis+key) counters. Nothing removes an entry on its own and a fresh
+        /// Hard cap on tracked (axis+key) counters, apart from <see cref="Axis.AlwaysTracked"/> keys, which
+        /// the subtype that uses them bounds. Nothing removes an entry on its own and a fresh
         /// key is created per distinct source or account, so an account-spraying or
         /// address-churning peer would otherwise grow this map without bound on the
         /// unauthenticated path. The cap is enforced on INSERT only: an already-tracked counter

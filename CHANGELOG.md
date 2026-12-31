@@ -74,7 +74,7 @@ apply each breaking or behaviour-change step on the way.
 
 ### Changed
 
-- **pgwire: `PgWireOptions.ScramIterations` and `ScramSaltLength` declare the SCRAM settings of the credential store.**
+- **Breaking: pgwire: `PgWireOptions.ScramIterations` and `ScramSaltLength` declare the SCRAM settings of the credential store.**
   The defaults, 4096 iterations and a 16-byte salt, are those of `PgScramVerifier.Derive`. A login whose verifier has
   other settings is refused with `invalid_password`, and the log names it. If your store derives with its own values, set
   the two options to them before you update.

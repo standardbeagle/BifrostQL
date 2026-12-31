@@ -168,15 +168,19 @@ public class LdapBindRateLimiterTests
     public void KnownSources_AreBounded_AndTheLongestUnusedGoesFirst()
     {
         var clock = new Clock();
-        var limiter = Limiter(clock, perSource: 100, perSourceAndAccount: 100, perAccount: 1, maxTrackedKeys: 2);
+        var limiter = new LdapBindRateLimiter(maxPerSource: 100, maxPerSourceAndAccount: 100, maxPerAccount: 1,
+            window: TimeSpan.FromMinutes(1), clock: clock.Get, maxKnownSourcesPerAccount: 2);
+        SignsIn(limiter, "oldest", "other").Should().BeTrue();
         foreach (var source in new[] { "first", "second", "first", "third" })
         {
             clock.Now += TimeSpan.FromMinutes(2);
             SignsIn(limiter, source, "svc").Should().BeTrue();
         }
         Fails(limiter, "far", "svc").Should().BeTrue();
+        Fails(limiter, "far", "other").Should().BeTrue();
 
-        SignsIn(limiter, "second", "svc").Should().BeFalse("the map holds two, and it was unused the longest");
+        SignsIn(limiter, "oldest", "other").Should().BeTrue("another account's sources are not pushed out");
+        SignsIn(limiter, "second", "svc").Should().BeFalse("the account keeps two, and it was unused the longest");
         SignsIn(limiter, "first", "svc").Should().BeTrue();
         SignsIn(limiter, "third", "svc").Should().BeTrue();
     }

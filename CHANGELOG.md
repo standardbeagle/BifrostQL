@@ -101,6 +101,10 @@ apply each breaking or behaviour-change step on the way.
 - **`current_schema()` over pgwire names a schema that is there.** It answered `public` whatever the database. It now
   names the schema the caller's tables are in (`dbo` on SQL Server), the same one `information_schema` and `\dt` list.
   With tables in several schemas it is `public`, else `dbo`, else the first by name; with no visible table it is NULL.
+- **A value its column cannot hold is the caller's mistake on SQL Server and MySQL too.** Text where a number, date or
+  uniqueidentifier belongs, or a number out of range, answered `DATABASE_ERROR` on SQL Server, and some bad dates did on
+  MySQL. Both now answer `INVALID_VALUE`, as PostgreSQL did: SQLSTATE `22000` over pgwire, where it was `HV000`. The
+  database's own text stays in the server log.
 
 - **The document is checked against what the MCP front door serves.** Declarative tools now work on a host with
   several GraphQL endpoints (the host failed to start), the pinned `McpAuthOptions.Profile`'s model is checked too,

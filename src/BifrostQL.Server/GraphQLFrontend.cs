@@ -246,12 +246,13 @@ namespace BifrostQL.Server
         /// </summary>
         private static IReadOnlyDictionary<string, object?>? WithCode(ExecutionError error)
         {
-            if (string.IsNullOrEmpty(error.Code))
+            var code = BifrostGraphQlError.WireCode(error);
+            if (string.IsNullOrEmpty(code))
                 return error.Extensions;
             var extensions = error.Extensions is null
                 ? new Dictionary<string, object?>()
                 : new Dictionary<string, object?>(error.Extensions);
-            extensions[CodeExtension] = error.Code;
+            extensions[CodeExtension] = code;
             return extensions;
         }
 

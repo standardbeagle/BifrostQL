@@ -1,4 +1,5 @@
 using GraphQL;
+using GraphQL.Execution;
 
 namespace BifrostQL.Core.Resolvers
 {
@@ -33,6 +34,37 @@ namespace BifrostQL.Core.Resolvers
             if ((actionIndex ?? error.ActionIndex) is { } index)
                 graphQlError.AddExtension("actionIndex", index);
             return graphQlError;
+        }
+
+        /// <summary>The code every error raised by Bifrost carries when it names no condition of its own.</summary>
+        private static readonly string DefaultCode = ErrorInfoProvider.GetErrorCode<BifrostExecutionError>();
+
+        /// <summary>
+        /// The code <paramref name="error"/> has on the wire. An error built around an exception
+        /// and given no code (a resolver's unhandled exception is one) carries a code GraphQL.NET
+        /// derived from the exception's type; it becomes <c>BIFROST_EXECUTION_ERROR</c>, because
+        /// the type is the server's business and is logged.
+        /// </summary>
+        public static string? WireCode(ExecutionError error)
+            => error.InnerException is { } cause && error.Code == ErrorInfoProvider.GetErrorCode(cause)
+                ? DefaultCode
+                : error.Code;
+
+        /// <summary>
+        /// The wire's <c>codes</c>: <see cref="WireCode"/>, and <c>BIFROST_EXECUTION_ERROR</c> when
+        /// Bifrost raised the error. No other exception behind the error is named.
+        /// </summary>
+        public static IEnumerable<string> WireCodes(ExecutionError error)
+        {
+            var codes = new List<string>();
+            if (WireCode(error) is { Length: > 0 } code)
+                codes.Add(code);
+            for (var cause = error.InnerException; cause is not null; cause = cause.InnerException)
+            {
+                if (cause is BifrostExecutionError && !codes.Contains(DefaultCode))
+                    codes.Add(DefaultCode);
+            }
+            return codes;
         }
     }
 }

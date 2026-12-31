@@ -90,6 +90,13 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **The gRPC front door's descriptors carry proto3 JSON names.** A client that works from reflection or from the exported
+  descriptor set, `grpcurl` for example, now prints and accepts `nextPageToken`, `affectedRows` and `customerId`; it
+  printed `next_page_token`, `affected_rows` and `customer_id`. The original field names are still accepted in requests.
+  Two columns whose JSON names would be the same (`customer_id` and `customerId`) keep their own names. Field numbers,
+  the field-number manifest, the binary messages and generated clients do not change. A script that reads `grpcurl`'s
+  output by the old names needs the new ones.
+
 - **A stdio MCP server ends when its client does.** When the client closed stdin, the process kept running. The host
   now stops, with exit code 0. If the session failed, the error is logged and the process ends with a non-zero exit
   code. A host that registers `BifrostMcpAdapter` and also serves HTTP stops too, so do not register it on a server

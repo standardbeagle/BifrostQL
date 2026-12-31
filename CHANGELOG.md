@@ -277,6 +277,17 @@ apply each breaking or behaviour-change step on the way.
 - **`LEN` in a computed expression counts characters on MySQL.** It counted bytes, so `LEN` of `José` answered 5 where
   the other engines answer 4. `BYTE_LEN` still counts the bytes of a binary value.
 
+- **`_rawQuery(params:)` takes an object.** Every request that sent one failed with `INVALID_OPERATION`. Each member
+  binds under its name as text, a number, a boolean or null; an object or array inside it binds as its JSON text. A
+  value that is not an object is refused with a message that says so.
+
+- **`_table` answers.** Every request failed: `filter` could not be read, and neither could the result's own fields. A
+  filter whose operator is unknown, or is given the wrong kind of value, is refused with a message.
+
+- **Local sign-in works on PostgreSQL when the user table's id is a number or a `uuid`.** MFA enrollment, the second
+  factor, the session check, a password change and the member lookup compared the id as text, which PostgreSQL refuses,
+  so they answered 500.
+
 - **A misspelled `self-approve` is refused on a table with `hold-events: until-approved`.** Without
   `approval: enabled` on the same table, a value such as `flase` loaded and counted as `true`, so a requester could
   approve or reject their own held change. The model no longer loads, and the error names the table, the value and the

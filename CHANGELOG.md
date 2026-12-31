@@ -135,6 +135,8 @@ apply each breaking or behaviour-change step on the way.
   write scope. The code was `BIFROST_EXECUTION_ERROR`; the message is the same.
 - **A wrong `deny-mode` is reported under its own key.** The load refusal named `[policy-actions]`; it now reads
   `dbo.products [deny-mode]: 'hide' - Unknown deny-mode 'hide'. Valid modes: null, refuse.`
+- **The PostgreSQL sample databases take new rows at once.** The seeds of the organization model and the membership
+  manager inserted fixed ids without moving the id sequences past them, so the first inserts answered `CONFLICT`.
 
 - **A configuration fault no longer answers "Database connection failed."** A name in `operations` that nobody
   registered, two operations under one name, an operation named like a generated field, a provider with no registered

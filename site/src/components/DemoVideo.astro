@@ -1,10 +1,11 @@
 ---
+import fs from 'node:fs';
+import path from 'node:path';
+
 /**
- * A narrated demo recording captured by `site/videos/capture.mjs`.
- *
- * Every clip is produced from the real app driven by Playwright, so the asset
- * names here match the scene ids in that harness: `site/public/videos/<id>.webm`
- * plus `<id>-poster.png`.
+ * A narrated film of the real product (`site/videos`). `scene` names its files
+ * in `site/public/videos`: `<scene>.webm`, `<scene>-poster.png` and, for a film
+ * that has captions, `<scene>.vtt`. The player takes its size from the poster.
  *
  * Playback is deliberately user-initiated. There is no `autoplay` and no `loop`,
  * so a reader who prefers reduced motion simply sees the poster frame until they
@@ -27,6 +28,13 @@ const { scene, title, description } = Astro.props;
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const src = `${base}/videos/${scene}.webm`;
 const poster = `${base}/videos/${scene}-poster.png`;
+
+const videos = path.join(process.cwd(), 'public', 'videos');
+// Width and height sit at fixed offsets in a PNG's header.
+const png = fs.readFileSync(path.join(videos, `${scene}-poster.png`));
+const width = png.readUInt32BE(16);
+const height = png.readUInt32BE(20);
+const captions = fs.existsSync(path.join(videos, `${scene}.vtt`)) ? `${base}/videos/${scene}.vtt` : null;
 ---
 
 <figure class="demo-video">
@@ -36,10 +44,11 @@ const poster = `${base}/videos/${scene}-poster.png`;
     playsinline
     poster={poster}
     aria-label={title}
-    width="1280"
-    height="800"
+    width={width}
+    height={height}
   >
     <source src={src} type="video/webm" />
+    {captions && <track kind="captions" src={captions} srclang="en" label="English" />}
     <p>
       Your browser cannot play WebM video.
       <a href={src}>Download the recording</a> instead.

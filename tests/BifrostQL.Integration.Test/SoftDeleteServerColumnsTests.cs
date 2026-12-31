@@ -36,6 +36,8 @@ public sealed class SoftDeleteServerColumnsTests
         $"{schema}.links {{ soft-delete: deleted_at; soft-delete-by: deleted_by }}",
         $"{schema}.links.created_by {{ populate: created-by }}",
         $"{schema}.links.updated_by {{ populate: updated-by }}",
+        $"{schema}.orders {{ concurrency-token: version }}",
+        $"{schema}.orders.created_by {{ populate: created-by }}",
         $"{schema}.tasks {{ soft-delete: deleted_at; soft-delete-by: deleted_by }}",
         $"{schema}.tasks.removed_on {{ populate: deleted-on }}",
         $"{schema}.tasks.removed_by {{ populate: deleted-by }}",
@@ -47,6 +49,8 @@ public sealed class SoftDeleteServerColumnsTests
         INSERT INTO notes (id, folder_id, body) VALUES (1, 1, 'first'), (2, 2, 'second');
         INSERT INTO notes VALUES (3, 2, 'third', '2026-01-02', 'bob', '2026-01-02', 'bob');
         INSERT INTO links (left_id, right_id) VALUES (1, 2);
+        INSERT INTO orders (id, version) VALUES (1, 5);
+        INSERT INTO lines VALUES (7, 1, 1);
         INSERT INTO tasks (id, body) VALUES (1, 'first'), (2, 'second');
         """;
 
@@ -57,6 +61,8 @@ public sealed class SoftDeleteServerColumnsTests
           deleted_at timestamp NULL, deleted_by text NULL, removed_on timestamp NULL, removed_by text NULL);
         CREATE TABLE links (left_id int, right_id int, deleted_at timestamp NULL, deleted_by text NULL,
           created_by text NULL, updated_by text NULL, PRIMARY KEY (left_id, right_id));
+        CREATE TABLE orders (id int PRIMARY KEY, version int NOT NULL, created_by text NULL);
+        CREATE TABLE lines (id int PRIMARY KEY, order_id int NOT NULL REFERENCES orders(id), qty int NOT NULL);
         CREATE TABLE tasks (id int PRIMARY KEY, body text NOT NULL,
           deleted_at timestamp NULL, deleted_by text NULL, removed_on timestamp NULL, removed_by text NULL);
         """ + "\n" + Seed;
@@ -69,6 +75,8 @@ public sealed class SoftDeleteServerColumnsTests
           deleted_at DATETIME2 NULL, deleted_by NVARCHAR(50) NULL, removed_on DATETIME2 NULL, removed_by NVARCHAR(50) NULL);
         CREATE TABLE dbo.links (left_id INT, right_id INT, deleted_at DATETIME2 NULL, deleted_by NVARCHAR(50) NULL,
           created_by NVARCHAR(50) NULL, updated_by NVARCHAR(50) NULL, PRIMARY KEY (left_id, right_id));
+        CREATE TABLE dbo.orders (id INT PRIMARY KEY, version INT NOT NULL, created_by NVARCHAR(50) NULL);
+        CREATE TABLE dbo.lines (id INT PRIMARY KEY, order_id INT NOT NULL REFERENCES dbo.orders(id), qty INT NOT NULL);
         CREATE TABLE dbo.tasks (id INT PRIMARY KEY, body NVARCHAR(50) NOT NULL,
           deleted_at DATETIME2 NULL, deleted_by NVARCHAR(50) NULL, removed_on DATETIME2 NULL, removed_by NVARCHAR(50) NULL);
         """,
@@ -260,6 +268,30 @@ public sealed class SoftDeleteServerColumnsTests
 
         (await TextAsync(host, "SELECT COUNT(*) FROM folders WHERE id = 1 AND name = 'renamed'")).Should().Be("1");
         (await TextAsync(host, $"SELECT COUNT(*) FROM notes WHERE id = 1 AND body = 'first' AND {Unset}")).Should().Be("1");
+    }
+
+    /// <summary>A row with nothing to set is still judged by the version the caller read.</summary>
+    [Theory]
+    [InlineData("postgres")]
+    [InlineData("sqlserver")]
+    public async Task ARowOfOnlyServerColumns_WithAStaleToken_IsAConflict(string engine)
+    {
+        await using var host = await StartAsync(engine);
+        const string stale = "id: 1, version: 4, created_by: \"somebody\"";
+        const string current = "id: 1, version: 5, created_by: \"somebody\"";
+        const string line = "lines: [{ id: 7, qty: 2 }]";
+
+        foreach (var write in new[]
+                 {
+                     $"orders(update: {{ {stale} }})", $"orders(upsert: {{ {stale} }})", $"orders_batch(actions: [{{ upsert: {{ {stale} }} }}])",
+                     $"orders(save: {{ {stale}, {line} }})", $"orders(sync: {{ {stale}, {line} }})",
+                 })
+            await ErrorAsync(host, write, BifrostExecutionError.ConflictCode);
+        (await TextAsync(host, "SELECT qty FROM lines WHERE id = 7")).Should().Be("1");
+
+        await host.OkAsync($"mutation {{ orders(save: {{ {current}, {line} }}) }}", Ann);
+        (await TextAsync(host, "SELECT qty FROM lines WHERE id = 7")).Should().Be("2");
+        (await TextAsync(host, "SELECT COUNT(*) FROM orders WHERE version = 5 AND created_by IS NULL")).Should().Be("1");
     }
 
     [Theory]

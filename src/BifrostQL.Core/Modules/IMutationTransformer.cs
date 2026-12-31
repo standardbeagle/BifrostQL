@@ -821,11 +821,17 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         }
 
         // Last of all: an upsert or a tree node answers this one as a no-op, so it may not stand
-        // in front of a refusal.
+        // in front of a refusal. A stale concurrency token is one, and no statement will judge it.
         if (errors.Length == 0 && nothingToSet)
         {
-            errors = new[] { Resolvers.MutationArgumentBinder.NoUpdateColumnsMessage };
-            errorCode = Resolvers.MutationArgumentBinder.NoUpdateColumnsCode;
+            var stale = conflictOnNoRows && !await IsStoredVersionAsync(table, currentData, combinedFilter, context);
+            errors = new[]
+            {
+                stale
+                    ? Resolvers.MutationCommandExecutor.ConcurrencyConflictMessage
+                    : Resolvers.MutationArgumentBinder.NoUpdateColumnsMessage,
+            };
+            errorCode = stale ? Resolvers.BifrostExecutionError.ConflictCode : Resolvers.MutationArgumentBinder.NoUpdateColumnsCode;
         }
 
         return new MutationTransformResult
@@ -842,6 +848,23 @@ public sealed class MutationTransformersWrap : IMutationTransformers
             SelfDenyInsertCheck = selfDenyInsertCheck,
             DeclaredRefusal = declaredRefusal,
         };
+    }
+
+    /// <summary>
+    /// Whether the row a token-guarded update names is there under the filter the chain put on the
+    /// write, the token's included: what the update's own row count would have said. The row stays
+    /// locked. True without a whole key or a connection, where there is no such row to ask about.
+    /// </summary>
+    private static async Task<bool> IsStoredVersionAsync(
+        IDbTable table, Dictionary<string, object?> data, TableFilter? filter, MutationTransformContext context)
+    {
+        var keyData = Resolvers.MutationArgumentBinder.SplitKeyAndSet(table, data).keyData;
+        if (context.Connection is null || context.Dialect is null
+            || keyData.Count == 0 || !Resolvers.MutationArgumentBinder.IsCompleteOrAbsentKey(table, keyData.Keys))
+            return true;
+        var (whereSuffix, parameters) = Resolvers.MutationCommandExecutor.RenderAdditionalFilter(filter, context.Dialect);
+        return await Resolvers.MutationCommandExecutor.UpdateTargetExistsAsync(
+            context.Connection, context.Transaction, context.Dialect, table, keyData, whereSuffix, parameters, context.CancellationToken);
     }
 
     private static TableFilter CombineFilters(TableFilter existing, TableFilter additional) =>

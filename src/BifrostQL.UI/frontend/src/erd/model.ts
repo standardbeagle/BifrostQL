@@ -68,11 +68,13 @@ export function mapSchemaToErd(tables: Table[]): ErdGraph {
 
 /** Room an edge label takes at its 11px: the export draws it this wide. */
 export const edgeLabelWidth = (label: string): number => label.length * 6.5 + 12;
+/** Line left showing around a label, both sides together: several dash periods each. */
+const LABELLED_LINE = 100;
 
 const elk = new ELK();
 /** Layered ELK placement, kept pure so large-schema performance is testable. */
 export async function layoutErd(graph: ErdGraph): Promise<ErdGraph> {
-  const layout = await elk.layout({ id: 'erd', layoutOptions: { 'elk.algorithm': 'layered', 'elk.direction': 'RIGHT', 'elk.spacing.nodeNode': '36', 'elk.layered.spacing.nodeNodeBetweenLayers': '80' }, children: graph.nodes.map((n) => ({ id: n.id, width: 220, height: 90 })), edges: graph.edges.map((e) => ({ id: e.id, sources: [e.source], targets: [e.target] })) });
+  const layout = await elk.layout({ id: 'erd', layoutOptions: { 'elk.algorithm': 'layered', 'elk.direction': 'RIGHT', 'elk.spacing.nodeNode': '36', 'elk.layered.spacing.nodeNodeBetweenLayers': '80' }, children: graph.nodes.map((n) => ({ id: n.id, width: 220, height: 90 })), edges: graph.edges.map((e) => ({ id: e.id, sources: [e.source], targets: [e.target], labels: typeof e.label === 'string' ? [{ text: e.label, width: edgeLabelWidth(e.label) + LABELLED_LINE, height: 18 }] : [] })) });
   const positions = new Map((layout.children ?? []).map((child) => [child.id, { x: child.x ?? 0, y: child.y ?? 0 }]));
   return { ...graph, nodes: graph.nodes.map((node) => ({ ...node, position: positions.get(node.id) ?? node.position })) };
 }

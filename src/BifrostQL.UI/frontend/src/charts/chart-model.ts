@@ -250,11 +250,13 @@ function validSource(value: unknown): value is ChartSource {
 
 /** A v1 definition in the v2 shape: the first dimension is the category axis, the second the series. */
 function upgradeV1(v1: ChartDefinitionV1): ChartDefinitionV2 {
-  // `sort`, `limit` and unknown fields ride along, so a save writes them back.
-  const { dimensions, ...rest } = v1;
+  // `sort`, `limit` and unknown fields ride along, so a save writes them back;
+  // the limit a save writes on its own is not one the chart asked for.
+  const { dimensions, limit, ...rest } = v1;
   const [dimension, series] = dimensions;
   return {
     ...rest, version: 2,
+    ...(limit === undefined || limit === MAX_CHART_CATEGORIES ? {} : { limit }),
     ...(dimension ? { dimension: { column: dimension } } : {}),
     ...(series ? { series: { column: series } } : {}),
   } as ChartDefinitionV2;

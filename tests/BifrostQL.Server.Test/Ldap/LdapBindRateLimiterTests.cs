@@ -220,17 +220,17 @@ public class LdapBindRateLimiterTests
         var limiter = new LdapBindRateLimiter(maxPerSource: 100, maxPerSourceAndAccount: 100, maxPerAccount: 100,
             window: TimeSpan.FromMinutes(1), clock: clock.Get, maxTrackedKeys: 4);
 
-        // Each distinct (source, account) adds two counters (s: and a:). Three distinct pairs
-        // create six counters, exceeding the cap of 4.
+        // Each distinct (source, account) adds three counters (s:, p: and a:). Three distinct pairs
+        // would create nine, exceeding the cap of 4.
         for (var i = 0; i < 3; i++)
             Fails(limiter, $"src-{i}", $"acct-{i}");
 
         // Roll every window over, then do one more bind: the prune (over cap) reclaims the
-        // six now-expired counters, so only the fresh pair's counters remain.
+        // expired counters, so only the fresh pair's counters remain.
         clock.Now = clock.Now.AddMinutes(2);
         Fails(limiter, "src-fresh", "acct-fresh");
 
-        limiter.TrackedKeyCount.Should().BeLessThanOrEqualTo(2,
+        limiter.TrackedKeyCount.Should().BeLessThanOrEqualTo(3,
             "an unbounded map is the bug; expired counters must be reclaimed once over the cap");
     }
 

@@ -90,6 +90,13 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A gRPC write its caller caused to be refused no longer answers `INTERNAL`.** A foreign key, a check or exclusion
+  constraint, a refused state transition and a refusal the model declares (`policy-write-when-code`, for example) answer `FAILED_PRECONDITION`,
+  `The write breaks a rule the stored data must meet.` A column that is read-only (an identity column) answers
+  `INVALID_ARGUMENT`, `The request sets a column that is read-only.`, and an incomplete primary key
+  `INVALID_ARGUMENT`, `The request does not carry the whole primary key.` The texts name no table, column, constraint or
+  value. These refusals are logged at Debug, not as unhandled errors.
+
 - **A refused state transition carries a code.** `State transition is not permitted.` had no `extensions.code` of its own
   (`BIFROST_EXECUTION_ERROR`), and the gRPC, RESP and MCP front doors took it for a server fault. It is now
   `VALIDATION_FAILED`; the message is the same. An update that writes only a `transition-actors` column is

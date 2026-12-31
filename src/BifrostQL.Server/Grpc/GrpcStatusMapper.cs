@@ -14,8 +14,9 @@ namespace BifrostQL.Server.Grpc
     ///
     /// <para><b>Sanitization (invariant 3).</b> Only the adapter's own curated
     /// <see cref="GrpcRequestException"/> surfaces its message verbatim. An authorization denial, a
-    /// conflict, an update with no SET column and an operation-id refusal map by their <see cref="BifrostExecutionError.ErrorCode"/> to a named
-    /// status with fixed text. Any other <see cref="BifrostExecutionError"/> or exception maps to a generic INTERNAL status
+    /// conflict, a broken constraint or stored rule, a read-only column, an unusable value or key, an
+    /// update with no SET column and an operation-id refusal map by their
+    /// <see cref="BifrostExecutionError.ErrorCode"/> to a named status with fixed text. Any other <see cref="BifrostExecutionError"/> or exception maps to a generic INTERNAL status
     /// with a fixed message; the real detail is logged server-side only, never forwarded onto the
     /// wire (it can wrap raw driver/schema text). Cancellation/deadline maps to CANCELLED /
     /// DEADLINE_EXCEEDED. Because this funnel catches the full exception family, a malformed request
@@ -41,6 +42,18 @@ namespace BifrostQL.Server.Grpc
 
         /// <summary>Text for a <see cref="BifrostExecutionError.InvalidValueCode"/> fault (INVALID_ARGUMENT).</summary>
         internal const string InvalidValueMessage = "A value in the request is not valid.";
+
+        /// <summary>
+        /// Text for a write that a rule over the stored data refuses (FAILED_PRECONDITION): a foreign
+        /// key, a check or exclusion constraint, a state transition, a refusal the model declares.
+        /// </summary>
+        internal const string StoredRuleMessage = "The write breaks a rule the stored data must meet.";
+
+        /// <summary>Text for a <see cref="BifrostExecutionError.ColumnReadOnlyCode"/> write (INVALID_ARGUMENT).</summary>
+        internal const string ColumnReadOnlyMessage = "The request sets a column that is read-only.";
+
+        /// <summary>Text for a <see cref="MutationArgumentBinder.PartialPrimaryKeyCode"/> write (INVALID_ARGUMENT).</summary>
+        internal const string PartialPrimaryKeyMessage = "The request does not carry the whole primary key.";
 
         /// <summary>
         /// Maps <paramref name="ex"/> to the gRPC status to fault the call with. A caller
@@ -146,6 +159,24 @@ namespace BifrostQL.Server.Grpc
                     // fix, so INVALID_ARGUMENT, never INTERNAL (which a client retries). Fixed text:
                     // an authored INVALID_VALUE message can echo the value (invariant 3).
                     return new Status(StatusCode.InvalidArgument, InvalidValueMessage);
+
+                case BifrostExecutionError broken when broken.IsDeclaredRefusal || broken.ErrorCode is
+                    BifrostExecutionError.ForeignKeyViolationCode or BifrostExecutionError.CheckViolationCode
+                    or BifrostExecutionError.ExclusionViolationCode or BifrostExecutionError.ValidationFailedCode:
+                    // The request is well formed and the stored data refuses it. Sending it again
+                    // changes nothing until the data does, which is FAILED_PRECONDITION's contract,
+                    // not ABORTED's. Fixed text: the exception's can name the table, the constraint or
+                    // the value, and a declared refusal's sentence and code are the model's (invariant 3).
+                    logger.LogDebug(ex, "gRPC {Method} refused: {Code}.", context.Method, broken.ErrorCode);
+                    return new Status(StatusCode.FailedPrecondition, StoredRuleMessage);
+
+                case BifrostExecutionError readOnly when readOnly.ErrorCode == BifrostExecutionError.ColumnReadOnlyCode:
+                    logger.LogDebug(ex, "gRPC {Method} refused: {Code}.", context.Method, readOnly.ErrorCode);
+                    return new Status(StatusCode.InvalidArgument, ColumnReadOnlyMessage);
+
+                case BifrostExecutionError keyless when keyless.ErrorCode == MutationArgumentBinder.PartialPrimaryKeyCode:
+                    logger.LogDebug(ex, "gRPC {Method} refused: {Code}.", context.Method, keyless.ErrorCode);
+                    return new Status(StatusCode.InvalidArgument, PartialPrimaryKeyMessage);
 
                 default:
                     // BifrostExecutionError and everything else: treat as untrusted on the wire.

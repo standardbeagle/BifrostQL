@@ -365,6 +365,7 @@ namespace BifrostQL.Core.Auth
     {
         public VisibleTable(BifrostQL.Core.Model.IDbTable table, System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Model.ColumnDto> columns) { }
         public System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Model.ColumnDto> Columns { get; }
+        public System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Model.ColumnDto> FilterColumns { get; }
         public System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Model.ColumnDto> KeyColumns { get; }
         public BifrostQL.Core.Model.IDbTable Table { get; }
         public BifrostQL.Core.Model.ITypeMapper? TypeMapper { get; init; }

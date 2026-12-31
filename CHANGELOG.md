@@ -72,6 +72,10 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **A table shows rows written elsewhere in the desktop app.** A record saved in a form, or changed by a statement in
+  the SQL editor, was missing from the Data tab for up to five minutes. The table now reads its rows again. A page
+  that embeds the editor can ask for the same after its own writes with `notifyRowsChanged()`.
+
 - **A Sankey chart in a narrow dashboard tile no longer runs backwards.** The chart kept 130 pixels free on each side, so in a tile narrower than that its width went below zero and the flow was drawn mirrored, with the target column on the left. The labels sit inside the bars, so the chart now uses the whole width. The flow diagrams in the Performance pane had the same fault.
 - **The record form asks before it drops what you typed.** Moving to another record, New, Go, Close and Delete, in
   the form or a child form, showed the next thing and lost unsaved values without a word. They now ask first.

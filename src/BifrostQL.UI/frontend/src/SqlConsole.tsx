@@ -6,6 +6,7 @@ import { sql } from '@codemirror/lang-sql';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { closeCompletion } from '@codemirror/autocomplete';
 import { tags } from '@lezer/highlight';
+import { notifyRowsChanged } from '@standardbeagle/edit-db';
 import { BridgeError, bridgeErrorText } from './lib/native-bridge';
 import { execSqlScript, isSqlBridgeAvailable, type SqlResult, type UncommittedTransaction } from './lib/sql-bridge';
 import { usePanelSize } from './hooks/usePanelSize';
@@ -212,6 +213,7 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
     setRunError(null);
     // With no answer from the host, which statements ran is not known: all are offered back.
     let ran = statements;
+    let wrote = true;
     try {
       const batch = await runSqlStatements(statements, (sent) => execSqlScript(sent));
       setRanSource(view.state.doc.toString());
@@ -223,6 +225,7 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
         setReloadStatus(null);
       }
       ran = batch.outcomes.map((outcome) => outcome.statement);
+      wrote = batch.outcomes.some(({ result }) => result !== undefined && (result.columns.length === 0 || result.rowsAffected > 0));
     } catch (err) {
       // A throw here is a bridge-level failure (transport/timeout), not a per-statement
       // SQL error — those come back from runSqlStatements as outcomes.
@@ -235,6 +238,8 @@ export function SqlConsole({ provider }: SqlConsoleProps) {
       for (const statement of ran) recorded = recordSqlStatement(statement.text);
       setHistory(recorded);
       setRunning(false);
+      // The data editor in the next pane still shows the rows it read before.
+      if (wrote) notifyRowsChanged();
     }
   }, [running, activeProvider, history]);
   // Committed in an effect rather than assigned during render: a render can be

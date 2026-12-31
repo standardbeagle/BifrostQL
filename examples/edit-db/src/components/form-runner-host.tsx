@@ -7,12 +7,12 @@
  * HTTP<->binary transport toggle covers the runner too.
  */
 
-import { useMemo } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { FetcherProvider, type GraphQLFetcher } from '../common/fetcher';
 import { SchemaProvider } from '../hooks/useSchema';
 import { ToastProvider } from '../hooks/useToast';
 import { UnsavedEditsProvider } from '../hooks/useUnsavedEdits';
+import { useEditorQueryClient } from '../lib/editor-clients';
 import { FormRunner } from './form-runner';
 import type { FormDefinition } from '../lib/form-definition';
 import type { FieldWidgetHint } from '../lib/form-widget';
@@ -34,10 +34,7 @@ interface FormRunnerHostProps {
 }
 
 export function FormRunnerHost({ fetcher, definition, fieldMetadata, onClose, onUnsavedChange }: FormRunnerHostProps) {
-  const queryClient = useMemo(
-    () => new QueryClient({ defaultOptions: { queries: { staleTime: 5 * 60 * 1000, retry: 1 } } }),
-    [],
-  );
+  const queryClient = useEditorQueryClient();
 
   return (
     <QueryClientProvider client={queryClient}>

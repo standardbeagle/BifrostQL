@@ -101,6 +101,7 @@ public sealed class ConcurrencyMutationTransformerTests
             .TransformAsync(table, MutationType.Update, data, Context(model));
 
         result.Errors.Should().ContainSingle().Which.Should().Contain("must include the concurrency token");
+        result.ErrorCode.Should().Be(BifrostQL.Core.Resolvers.BifrostExecutionError.InvalidValueCode);
     }
 
     [Fact]
@@ -145,6 +146,30 @@ public sealed class ConcurrencyMutationTransformerTests
             .TransformAsync(table, MutationType.Update, data, Context(model));
 
         result.Errors.Should().ContainSingle().Which.Should().Contain("representable range");
+        result.ErrorCode.Should().Be(BifrostQL.Core.Resolvers.BifrostExecutionError.InvalidValueCode);
+    }
+
+    [Theory]
+    [InlineData("int")]
+    [InlineData("decimal")]
+    public async Task Update_TokenThatIsNotANumber_IsRejectedCleanly_NotThrown(string columnType)
+    {
+        // RESP and gRPC carry a decimal, and RESP every value, as text.
+        var model = DbModelTestFixture.Create()
+            .WithTable("Orders", t => t
+                .WithSchema("dbo")
+                .WithPrimaryKey("Id")
+                .WithColumn("Name", "nvarchar")
+                .WithColumn("version", columnType)
+                .WithMetadata(MetadataKeys.Concurrency.Token, "version"))
+            .Build();
+        var data = new Dictionary<string, object?> { ["Id"] = 1, ["Name"] = "x", ["version"] = "abc" };
+
+        var result = await new ConcurrencyMutationTransformer()
+            .TransformAsync(model.GetTableFromDbName("Orders"), MutationType.Update, data, Context(model));
+
+        result.Errors.Should().Equal("The concurrency token 'version' carried a value that is not a number.");
+        result.ErrorCode.Should().Be(BifrostQL.Core.Resolvers.BifrostExecutionError.InvalidValueCode);
     }
 
     [Fact]
@@ -165,6 +190,7 @@ public sealed class ConcurrencyMutationTransformerTests
             .TransformAsync(table, MutationType.Update, data, Context(model));
 
         result.Errors.Should().ContainSingle().Which.Should().Contain("unsupported type");
+        result.ErrorCode.Should().BeNull("the model names a token column that cannot be one; no caller can fix it");
     }
 
     // ---- wire sanitization: the model-derived schema.table must not reach the client ----

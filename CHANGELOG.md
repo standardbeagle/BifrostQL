@@ -92,8 +92,10 @@ apply each breaking or behaviour-change step on the way.
 
 - **The server sets the columns that say who deleted a row and when.** The columns `soft-delete` and `soft-delete-by`
   name, and those marked `populate: deleted-on` or `deleted-by`, are written by a delete or a restore only. An
-  insert or update may still carry them, so a whole row can be sent back: the values are ignored, as for `created-by`. An update that carries nothing else answers `NO_UPDATE_COLUMNS`; an upsert of an
-  existing row or a `save`/`sync` node like that writes nothing.
+  insert or update may still carry them, so a whole row can be sent back: the values are ignored, as for `created-by`.
+  An update that carries nothing else answers `NO_UPDATE_COLUMNS`; an upsert of an existing row or a `save`/`sync`
+  node like that writes nothing.
+
 - **The document is checked against what the MCP front door serves.** Declarative tools now work on a host with
   several GraphQL endpoints (the host failed to start), the pinned `McpAuthOptions.Profile`'s model is checked too,
   and a schema reload of an endpoint the tools are not served from is not refused because of them.

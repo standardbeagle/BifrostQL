@@ -29,7 +29,8 @@ The project targets `net9.0`, `net10.0` and `net11.0`, so `dotnet run` needs `--
 
 Then open the printed URL (for example `http://localhost:5000`):
 
-- `/` — the SPA. Click **Load widgets from /graphql** to query the API.
+- `/` — the SPA, which opens on its sign-in screen. The seeded login is under
+  [Authorization guards as metadata](#authorization-guards-as-metadata).
 - `/playground` — the GraphiQL playground.
 - `/graphql` — the GraphQL endpoint (POST).
 

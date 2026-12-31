@@ -88,6 +88,11 @@ Tag `v0.4.63` · NuGet `0.4.1326`.
 
 ### Fixed
 
+- **`UseBifrostSpa` with no web root folder stops startup.** It started, and every page of the app answered 404.
+  It now throws `InvalidOperationException` naming the folder.
+- **`UseBifrostSpa` warns when the playground sits on `/`.** `/` serves GraphiQL instead of the app; the warning
+  names the setting to change (`BifrostQL:Playground`, for example `/playground`).
+
 - **`data { __typename }` with no column answers its rows.** It failed with `Error trying to resolve field 'data'`.
 
 - **A custom mutation transformer that reads through the write's connection without declaring it sees the batch's

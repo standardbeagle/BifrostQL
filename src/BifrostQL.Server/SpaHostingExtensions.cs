@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Logging;
 
 namespace BifrostQL.Server
 {
@@ -20,6 +21,10 @@ namespace BifrostQL.Server
         /// <param name="app">The application builder.</param>
         /// <param name="configure">Optional configuration for asset directory and excluded prefixes.</param>
         /// <returns>The application builder for chaining.</returns>
+        /// <exception cref="InvalidOperationException">
+        /// No <see cref="BifrostSpaOptions.AssetDirectory"/> is set and the host's web root folder does not exist.
+        /// </exception>
+        /// <exception cref="DirectoryNotFoundException">The configured asset directory does not exist.</exception>
         public static IApplicationBuilder UseBifrostSpa(
             this IApplicationBuilder app,
             Action<BifrostSpaOptions>? configure = null)
@@ -28,6 +33,7 @@ namespace BifrostQL.Server
             configure?.Invoke(options);
 
             var fileOptions = BuildFileOptions(app, options);
+            WarnIfPlaygroundTakesRoot(app);
 
             app.UseDefaultFiles(new DefaultFilesOptions
             {
@@ -84,10 +90,18 @@ namespace BifrostQL.Server
             if (string.IsNullOrWhiteSpace(options.AssetDirectory))
             {
                 var env = app.ApplicationServices.GetRequiredService<IWebHostEnvironment>();
-                if (env.WebRootFileProvider == null)
+                // A host without the folder still has a provider, an empty one: ask it for the
+                // root directory. Static web assets count, with or without a folder on disk.
+                if (env.WebRootFileProvider?.GetDirectoryContents(string.Empty).Exists != true)
+                {
+                    var webRoot = string.IsNullOrEmpty(env.WebRootPath)
+                        ? Path.Combine(env.ContentRootPath, "wwwroot")
+                        : env.WebRootPath;
                     throw new InvalidOperationException(
-                        "No SPA AssetDirectory configured and the host has no web root. " +
-                        "Set BifrostSpaOptions.AssetDirectory.");
+                        "No SPA AssetDirectory configured and the host has no web root: " +
+                        $"the folder '{webRoot}' does not exist. Build the SPA into it or set " +
+                        "BifrostSpaOptions.AssetDirectory.");
+                }
                 fileProvider = env.WebRootFileProvider;
             }
             else
@@ -103,6 +117,28 @@ namespace BifrostQL.Server
             {
                 FileProvider = fileProvider,
             };
+        }
+
+        // The playground is mounted ahead of the SPA and defaults to "/", where it answers instead
+        // of the app's index.html.
+        private static void WarnIfPlaygroundTakesRoot(IApplicationBuilder app)
+        {
+            static bool IsRoot(string path) => path.TrimEnd('/').Length == 0;
+
+            var services = app.ApplicationServices;
+            string setting;
+            if (services.GetService<BifrostSetupOptions>() is { } single && IsRoot(single.PlaygroundPath))
+                setting = "BifrostQL:Playground";
+            else if (services.GetService<BifrostMultiDbOptions>() is { } multi
+                     && multi.Endpoints.Any(e => IsRoot(e.PlaygroundPath)))
+                setting = $"{nameof(BifrostEndpointConfig)}.{nameof(BifrostEndpointConfig.PlaygroundPath)}";
+            else
+                return;
+
+            services.GetService<ILoggerFactory>()
+                ?.CreateLogger("BifrostQL.Server.SpaHosting")
+                .LogWarning("The GraphQL playground is at \"/\", so \"/\" serves the playground instead of " +
+                    "the SPA. Set {Setting} to another path, for example \"/playground\".", setting);
         }
 
         private static void UseSpaIndexFallback(this IApplicationBuilder branch, IFileProvider fileProvider)

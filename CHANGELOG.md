@@ -228,6 +228,14 @@ apply each breaking or behaviour-change step on the way.
 - **`LEN` in a computed expression counts characters on MySQL.** It counted bytes, so `LEN` of `José` answered 5 where
   the other engines answer 4. `BYTE_LEN` still counts the bytes of a binary value.
 
+- **A state-machine column stores the spelling `states` declares.** States are compared ignoring case, and a write
+  stored the caller's spelling: an update to `"PAID"` on a `paid` row succeeded with no grant and left `PAID` in the
+  column, and an insert of `"DRAFT"` stored `DRAFT`, so a case-sensitive filter, CHECK constraint or application code
+  stopped matching the row. Every write that sends the state now stores the declared spelling, and transition events
+  and `audit_log` rows name both states that way. Which writes are allowed, and to whom, is unchanged. A row already
+  stored in another casing stays updatable, and takes the declared spelling the next time a write sends its state.
+  A state column that is a lookup enum still stores the lookup row's value.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

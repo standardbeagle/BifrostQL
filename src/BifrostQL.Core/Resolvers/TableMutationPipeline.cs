@@ -365,7 +365,12 @@ namespace BifrostQL.Core.Resolvers
                 data = transformResult.Data;
 
                 var tableRef = dialect.TableReference(table.TableSchema, table.DbName);
-                var insertInto = MutationCommandExecutor.BuildInsertInto(dialect, table, tableRef, data.Keys);
+                // Only a restored row brings its own number: any other insert that names one is the
+                // database's to answer.
+                var identityInsert = ctx.RestoreHardDeleted
+                    ? MutationCommandExecutor.IdentityInsertFor(dialect, table, tableRef, data.Keys)
+                    : null;
+                var insertInto = MutationCommandExecutor.BuildInsertInto(dialect, table, tableRef, data.Keys, identityInsert);
                 var returning = dialect.ReturningIdentityClauseFor(table.KeyColumns.Select(k => k.ColumnName).ToList());
 
                 var hookContext = HookContext(table, MutationType.Insert, data, ctx, conn, transaction, dialect, mutationState);
@@ -379,7 +384,7 @@ namespace BifrostQL.Core.Resolvers
                     ctx.StoredContent?.RowWritten();
                     return;
                 }
-                var (identity, affected) = await MutationCommandExecutor.ExecuteInsert(conn, transaction, dialect, insertInto, returning, data, ctx.CancellationToken);
+                var (identity, affected) = await MutationCommandExecutor.ExecuteInsert(conn, transaction, dialect, insertInto, returning, data, ctx.CancellationToken, identityInsert);
                 // A trigger dropped the row (or the driver reported none): nothing may reference
                 // the stored content, so roll back rather than commit what cannot be confirmed.
                 if (affected == 0 && ctx.StoredContent is not null)

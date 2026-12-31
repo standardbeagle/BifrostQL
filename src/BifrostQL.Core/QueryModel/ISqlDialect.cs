@@ -234,6 +234,16 @@ public interface ISqlDialect
     string EmptyInsertValues => " DEFAULT VALUES";
 
     /// <summary>
+    /// What an INSERT into <paramref name="tableReference"/> (as <see cref="TableReference"/>
+    /// renders it) needs to store the value it names for a column the database numbers itself.
+    /// The default is nothing: MySQL and SQLite take the value. SQL Server and PostgreSQL's
+    /// <c>GENERATED ALWAYS AS IDENTITY</c> refuse it without this.
+    /// <para>Only the undo of a delete asks, to put a row back under its old number. An ordinary
+    /// insert never does: a client must not gain the choice of a number the database refuses it.</para>
+    /// </summary>
+    IdentityInsertSyntax IdentityInsert(string tableReference) => IdentityInsertSyntax.None;
+
+    /// <summary>
     /// Generates a LIKE pattern expression using database-specific string concatenation.
     /// SQL Server uses '+', PostgreSQL/SQLite use '||', and MySQL uses CONCAT().
     /// </summary>

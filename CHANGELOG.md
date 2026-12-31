@@ -139,6 +139,11 @@ apply each breaking or behaviour-change step on the way.
   manager inserted fixed ids without moving the id sequences past them, so the first inserts answered `CONFLICT`.
 - **A module name in a profile's `modules` that no registered module has is named in a startup warning.** It was
   ignored without a word.
+- **A missing encryption key version is refused instead of replaced.** With the first version's file gone, a new
+  random key was made in its place, so blind-index lookups found nothing; with a middle one gone, new values were
+  written under an old key. Both now answer "The server's encryption keys are unavailable; …" and the log names the
+  key and the version. The first use of a new `key-ref` still makes its key. A key store of your own can implement the
+  new `IDataEncryptionKeyStore.ListAsync`; without it, a gap of up to three versions is noticed.
 
 - **A configuration fault no longer answers "Database connection failed."** A name in `operations` that nobody
   registered, two operations under one name, an operation named like a generated field, a provider with no registered

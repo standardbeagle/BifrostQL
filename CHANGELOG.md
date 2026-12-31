@@ -90,6 +90,11 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A stdio MCP server ends when its client does.** When the client closed stdin, the process kept running. The host
+  now stops, with exit code 0. If the session failed, the error is logged and the process ends with a non-zero exit
+  code. A host that registers `BifrostMcpAdapter` and also serves HTTP stops too, so do not register it on a server
+  that is started without a client on stdin.
+
 - **The document is checked against what the MCP front door serves.** Declarative tools now work on a host with
   several GraphQL endpoints (the host failed to start), the pinned `McpAuthOptions.Profile`'s model is checked too,
   and a schema reload of an endpoint the tools are not served from is not refused because of them.

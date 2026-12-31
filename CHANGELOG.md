@@ -115,6 +115,12 @@ apply each breaking or behaviour-change step on the way.
   PostgreSQL or SQLite is refused the same way. An update that sets the values the row already holds is still
   approved. A client's own write that matches no row is the no-op it was.
 
+- **A `pattern`, `minlength` or `maxlength` the server cannot use is refused at startup.** A pattern with a
+  backreference or a lookaround loaded, and then every write with a value in that column answered `DATABASE_ERROR`; a
+  length like `ten` failed every write of its table and every `_dbSchema` read. The configuration is now invalid, and the
+  log names the table, column and key. A pattern on a table or column with `server-validation: off` still loads, because
+  only clients read it.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

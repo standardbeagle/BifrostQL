@@ -184,6 +184,7 @@ namespace BifrostQL.Core.Model
                     ValidateActorPopulator(model, table, column, errors);
                     ValidateCrypto(table, column, errors);
                     ValidateEnumLabels(columnRef, column.GetMetadataValue, errors, column.NativeEnumValues);
+                    ValidateColumnRules(table, column, columnRef, errors);
                     ValidateDescription(columnRef, () => MetadataDescriptions.Of(column), errors);
                 }
             }
@@ -253,6 +254,32 @@ namespace BifrostQL.Core.Model
             {
                 errors.Add($"  {objectRef} [{MetadataKeys.Enum.Labels}]: {ex.Message}");
             }
+        }
+
+        /// <summary>
+        /// The <c>minlength</c>, <c>maxlength</c> and <c>pattern</c> of a column, read by the
+        /// functions every write reads them with: an unusable one would load and then fail every
+        /// write of the column. A pattern on a column that opts out of server validation is only
+        /// published to clients, whose own engine judges it.
+        /// </summary>
+        private static void ValidateColumnRules(IDbTable table, ColumnDto column, string columnRef, List<string> errors)
+        {
+            foreach (var key in new[] { MetadataKeys.Validation.MinLength, MetadataKeys.Validation.MaxLength })
+            {
+                try
+                {
+                    Modules.Validation.ValidationRules.DeclaredLength(column, key);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    errors.Add($"  {columnRef} [{key}]: {ex.Message}");
+                }
+            }
+
+            if (Modules.Validation.ValidationRules.DeclaredPattern(column) is { } pattern
+                && Modules.Validation.ExtendedServerValidationTransformer.Enforces(table, column)
+                && Modules.Validation.ExtendedServerValidationTransformer.PatternProblem(pattern) is { } problem)
+                errors.Add($"  {columnRef} [{MetadataKeys.Validation.Pattern}]: '{pattern}' - {problem}");
         }
 
         /// <summary>

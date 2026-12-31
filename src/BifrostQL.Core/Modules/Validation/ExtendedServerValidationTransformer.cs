@@ -169,8 +169,7 @@ public sealed class ExtendedServerValidationTransformer : IMutationTransformer, 
         IReadOnlyDictionary<string, object?> data, List<string> errors)
     {
         if (mutationType is not (MutationType.Insert or MutationType.Update)
-            || IsValidationDisabled(table.GetMetadataValue(MetadataKeys.Validation.Server))
-            || IsValidationDisabled(column.GetMetadataValue(MetadataKeys.Validation.Server)))
+            || !Enforces(table, column))
             return;
         var valuePresent = data.TryGetValue(column.ColumnName, out var value)
             || data.TryGetValue(column.GraphQlName, out value);
@@ -288,10 +287,9 @@ public sealed class ExtendedServerValidationTransformer : IMutationTransformer, 
         }
     }
 
-    // One compiled matcher per declared pattern, built on first use. Patterns come from model
-    // metadata, so the set is bounded by the config. A pattern the engine cannot compile maps to
-    // null and reports the invalid-pattern error on every write, without re-parsing it.
-    private static readonly ConcurrentDictionary<string, Regex?> PatternMatchers = new(StringComparer.Ordinal);
+    // One compiled matcher per declared pattern, built on first use, or the reason there is none.
+    // Patterns come from model metadata, so the set is bounded by the config.
+    private static readonly ConcurrentDictionary<string, (Regex? Matcher, string? Problem)> PatternMatchers = new(StringComparer.Ordinal);
 
     /// <summary>
     /// The matcher for a declared pattern. Always anchored as <c>^(?:pattern)$</c>, exactly like
@@ -300,19 +298,33 @@ public sealed class ExtendedServerValidationTransformer : IMutationTransformer, 
     /// <c>^a|b</c> any string containing <c>b</c>). <see cref="RegexOptions.NonBacktracking"/>
     /// with <see cref="Regex.InfiniteMatchTimeout"/> (invariant 1): matching is linear in the
     /// input, so a pathological pattern cannot hang a write, and host load cannot turn a valid
-    /// value into a timeout error. The engine refuses backreferences and lookarounds, so such a
-    /// pattern reports as invalid. Null when the pattern does not compile.
+    /// value into a timeout error. Null when the pattern cannot be used
+    /// (<see cref="PatternProblem"/>).
     /// </summary>
-    internal static Regex? PatternMatcher(string pattern) => PatternMatchers.GetOrAdd(pattern, static p =>
+    internal static Regex? PatternMatcher(string pattern) => Compile(pattern).Matcher;
+
+    /// <summary>
+    /// Why <paramref name="pattern"/> cannot be used, or null when it can: it does not compile, or
+    /// it needs a construct the non-backtracking engine refuses. Model load reports it, so
+    /// a write meets such a pattern only on a model built outside the loader.
+    /// </summary>
+    internal static string? PatternProblem(string pattern) => Compile(pattern).Problem;
+
+    private static (Regex? Matcher, string? Problem) Compile(string pattern) => PatternMatchers.GetOrAdd(pattern, static p =>
     {
         try
         {
-            return new Regex($"^(?:{p})$", RegexOptions.NonBacktracking | RegexOptions.CultureInvariant,
-                Regex.InfiniteMatchTimeout);
+            return (new Regex($"^(?:{p})$", RegexOptions.NonBacktracking | RegexOptions.CultureInvariant,
+                Regex.InfiniteMatchTimeout), (string?)null);
         }
-        catch (ArgumentException)
+        catch (ArgumentException ex)
         {
-            return null;
+            return (null, $"the pattern does not compile: {ex.Message}");
+        }
+        catch (NotSupportedException)
+        {
+            return (null, "the pattern uses a construct the linear-time matcher does not support: a backreference, " +
+                "a lookahead, a lookbehind, an atomic group or a conditional.");
         }
     });
 
@@ -369,6 +381,11 @@ public sealed class ExtendedServerValidationTransformer : IMutationTransformer, 
         => string.IsNullOrWhiteSpace(raw)
             ? Array.Empty<string>()
             : raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    /// <summary>Whether writes of <paramref name="column"/> are validated: neither it nor its table opts out.</summary>
+    internal static bool Enforces(IDbTable table, ColumnDto column)
+        => !IsValidationDisabled(table.GetMetadataValue(MetadataKeys.Validation.Server))
+           && !IsValidationDisabled(column.GetMetadataValue(MetadataKeys.Validation.Server));
 
     // Validation runs by default; this is the opt-out switch. Any explicit
     // "off"-like value on the server-validation key disables enforcement (at the

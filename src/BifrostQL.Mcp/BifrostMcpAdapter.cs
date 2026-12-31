@@ -365,8 +365,8 @@ namespace BifrostQL.Mcp
         }
 
         /// <summary>
-        /// Resolves the HTTP transport's per-session principal by extracting the bearer from the
-        /// session-initiating request's <c>Authorization</c> header (slice C's
+        /// Resolves the principal of one HTTP request by extracting the bearer from its
+        /// <c>Authorization</c> header (slice C's
         /// <see cref="McpCredentialSources.ExtractBearerToken"/> seam) and running the async
         /// credential exchange / validation. Like <see cref="ValidateBearerAsync"/> — the stdio path —
         /// it is <b>awaited end to end</b>: the token-exchange I/O never crosses a

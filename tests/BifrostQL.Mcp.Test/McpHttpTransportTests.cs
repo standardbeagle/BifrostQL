@@ -169,10 +169,10 @@ namespace BifrostQL.Mcp.Test
         {
             var httpContext = new DefaultHttpContext { RequestServices = _host.Services };
             var accessor = new HttpContextAccessor { HttpContext = httpContext };
-            var identity = new BifrostMcpHttpExtensions.McpHttpSessionIdentity(
-                new McpAuthOptions(), accessor, sessionCredential: null);
+            var identity = new BifrostMcpHttpExtensions.McpHttpRequestIdentity(
+                new McpAuthOptions(), accessor);
 
-            var act = () => identity.RevalidateAsync(CancellationToken.None).AsTask();
+            var act = () => identity.EstablishAsync(CancellationToken.None).AsTask();
 
             await act.Should().ThrowAsync<McpIdentityException>();
         }
@@ -364,7 +364,7 @@ namespace BifrostQL.Mcp.Test
         }
 
         [Fact]
-        public async Task Http_HostFactoryTwinCaseKeys_RefusedAtRevalidation()
+        public async Task Http_HostFactoryTwinCaseKeys_IsRefused()
         {
             var services = new ServiceCollection()
                 .AddSingleton<IBifrostAuthContextFactory>(new FixedAuthContextFactory(TwinTenantKeys))
@@ -372,9 +372,9 @@ namespace BifrostQL.Mcp.Test
             var httpContext = new DefaultHttpContext { RequestServices = services };
             httpContext.Request.Headers.Authorization = $"Bearer {ValidToken}";
             var accessor = new HttpContextAccessor { HttpContext = httpContext };
-            var identity = new BifrostMcpHttpExtensions.McpHttpSessionIdentity(Auth, accessor, ValidToken);
+            var identity = new BifrostMcpHttpExtensions.McpHttpRequestIdentity(Auth, accessor);
 
-            var act = () => identity.RevalidateAsync(CancellationToken.None).AsTask();
+            var act = () => identity.EstablishAsync(CancellationToken.None).AsTask();
 
             await act.Should().ThrowAsync<McpIdentityException>();
         }
@@ -382,7 +382,7 @@ namespace BifrostQL.Mcp.Test
         // ---- a host factory returning null is refused with the funnelled refusal ----
 
         [Fact]
-        public async Task Http_HostFactoryReturnsNull_RefusedAtRevalidation()
+        public async Task Http_HostFactoryReturnsNull_IsRefused()
         {
             var services = new ServiceCollection()
                 .AddSingleton<IBifrostAuthContextFactory>(new FixedAuthContextFactory(() => null!))
@@ -390,9 +390,9 @@ namespace BifrostQL.Mcp.Test
             var httpContext = new DefaultHttpContext { RequestServices = services };
             httpContext.Request.Headers.Authorization = $"Bearer {ValidToken}";
             var accessor = new HttpContextAccessor { HttpContext = httpContext };
-            var identity = new BifrostMcpHttpExtensions.McpHttpSessionIdentity(Auth, accessor, ValidToken);
+            var identity = new BifrostMcpHttpExtensions.McpHttpRequestIdentity(Auth, accessor);
 
-            var act = () => identity.RevalidateAsync(CancellationToken.None).AsTask();
+            var act = () => identity.EstablishAsync(CancellationToken.None).AsTask();
 
             await act.Should().ThrowAsync<McpIdentityException>();
         }
@@ -428,10 +428,10 @@ namespace BifrostQL.Mcp.Test
             await using var scope = services.CreateAsyncScope();
             var httpContext = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
             httpContext.Request.Headers.Authorization = $"Bearer {ValidToken}";
-            var identity = new BifrostMcpHttpExtensions.McpHttpSessionIdentity(
-                Auth, new HttpContextAccessor { HttpContext = httpContext }, ValidToken);
+            var identity = new BifrostMcpHttpExtensions.McpHttpRequestIdentity(
+                Auth, new HttpContextAccessor { HttpContext = httpContext });
 
-            var act = () => identity.RevalidateAsync(aborted.Token).AsTask();
+            var act = () => identity.EstablishAsync(aborted.Token).AsTask();
 
             (await act.Should().ThrowAsync<OperationCanceledException>())
                 .Which.CancellationToken.Should().Be(aborted.Token);

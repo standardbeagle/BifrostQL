@@ -95,12 +95,19 @@ apply each breaking or behaviour-change step on the way.
   code. A host that registers `BifrostMcpAdapter` and also serves HTTP stops too, so do not register it on a server
   that is started without a client on stdin.
 
+- **MCP over HTTP is stateless on purpose, and says so.** The MCP SDK made that its default in 2.x, so the transport
+  has had no session and sent no `Mcp-Session-Id` header since that update; the code still described one. Each request
+  is served as the bearer token it carries: a second token from the same client acts as itself, a missing, expired or
+  revoked one is refused. `AddBifrostMcpHttp` now sets the mode itself. A host that chooses sessions
+  (`HttpServerTransportOptions`, after `AddBifrostMcpHttp`) gets the same identity rule; a session no longer refuses a
+  second valid token. The refusal text is now `Authentication failed: this request did not present a valid identity.`
+
 - **The document is checked against what the MCP front door serves.** Declarative tools now work on a host with
   several GraphQL endpoints (the host failed to start), the pinned `McpAuthOptions.Profile`'s model is checked too,
   and a schema reload of an endpoint the tools are not served from is not refused because of them.
 
 - **Declarative tool warnings reach the application's log.** A parameter without a description is logged once through
-  `ILogger`, and MCP on HTTP logs the tool-count warning once at host start rather than for every session.
+  `ILogger`, and MCP on HTTP logs the tool-count warning once at host start rather than for every request.
 
 - **Editing a report and saving it no longer drops parts of it.** The filter, sum totals, footer, page size, column
   labels and lower group levels stay. When a change of table or grouping takes one of them out, the editor says which

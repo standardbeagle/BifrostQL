@@ -130,15 +130,6 @@ export function coerceDetail(
                 coerced[col.name] = coerceForGql(v, col.paramType);
             }
         }
-        if (isJsonColumn(col)) {
-            // The form edits JSON columns as text; parse back to a JSON value so
-            // the JSON scalar isn't fed a double-encoded string. Unparseable text
-            // is left as-is for the server to reject.
-            const v = coerced[col.name];
-            if (typeof v === 'string' && v.trim() !== '') {
-                try { coerced[col.name] = JSON.parse(v); } catch { /* server validates */ }
-            }
-        }
     }
     if (!isInsert && pkFilter) {
         for (const col of idColumns) {

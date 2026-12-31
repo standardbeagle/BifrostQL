@@ -396,6 +396,7 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
             isReadOnly: col.isReadOnly || col.isPrimaryKey || col.isIdentity,
             isNull: !valueLoading && (rawValue === null || rawValue === undefined),
             loading: valueLoading,
+            jsonOnly: isJsonCol,
             rowLabel: (fileNameColumn ? textOrUndefined(panelRow[fileNameColumn]) : undefined)
                 ?? ownRowLabel(panelRow, table)
                 ?? (panel.pk ? describeRecordKey(table, panel.pk) : `Row ${panel.rowIndex + 1}`),
@@ -427,22 +428,16 @@ export function TableView({ table, id, filterTable, filterColumn, selectedRowId,
     const canSaveContent = access.canUpdate && panelPkEq !== null && !contentMutation.isPending;
     const handlePanelSave = useCallback(async (value: string) => {
         if (!panel || !panelPkEq) return;
-        const col = table.columns.find((c: Column) => c.name === panel.columnName);
-        // Native JSON columns take a JSON value, not a JSON string — parse the
-        // edited text back so it isn't stored double-encoded. Non-JSON (longtext,
-        // xml, etc.) and unparseable input pass through as the raw string.
-        let payload: unknown = value;
-        if (col && isJsonColumn(col)) {
-            try { payload = JSON.parse(value); } catch { /* send raw; server validates */ }
-        }
         try {
-            await contentMutation.update({ [panel.columnName]: payload });
+            // A JSON column takes the JSON text as typed: parsing it here turned a
+            // JSON string "123" into a number.
+            await contentMutation.update({ [panel.columnName]: value });
         } catch (e: unknown) {
             toast(`Save failed: ${(e as Error).message}`, 'error');
             // Rethrow so ContentPanel keeps the editor open on failure.
             throw e;
         }
-    }, [panel, panelPkEq, table, contentMutation, toast]);
+    }, [panel, panelPkEq, contentMutation, toast]);
 
     const handlePanelClose = useCallback(() => {
         setPanel(null);

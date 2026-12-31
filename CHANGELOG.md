@@ -96,6 +96,12 @@ apply each breaking or behaviour-change step on the way.
 
 - **A SQL Server certificate that is not trusted is said so**, with the Trust Server Certificate setting to turn
   on, where the desktop app showed a "pre-login handshake" error. The certificate is checked as before.
+- **Broken JSON is said, not saved without a word.** In the content panel, Format now says why it cannot format, and
+  Save asks before it stores text that no longer parses in a text column (`Save as is` stores it). The record form keeps
+  Format and notes the reason under the field.
+- **A JSON column gets the text you typed.** A JSON string such as `"123"` was saved as the number 123, other strings
+  were refused, and integers past 2^53 were rounded.
+
 - **MCP's `bifrost_search` finds rows in a table that has a hidden, masked or encrypted text column.** It used to
   compare every text column, the server refused that read, and the whole table dropped out of the results without a
   word. It now searches the columns the caller may filter by. When two schemas have a table of the same name, each hit

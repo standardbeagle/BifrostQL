@@ -90,6 +90,10 @@ apply each breaking or behaviour-change step on the way.
 - **`pin_to_dashboard` pins only a view of the same conversation.** It accepted any well-formed `viewId` and sent a
   `pin-proposal` event for a view nobody had been shown. The server remembers the views it showed in memory: after a restart,
   or on another node, the model has to show the view again.
+- **A blank model answer no longer ends a chat conversation.** It was stored as an empty message, and every later turn ended in
+  `internal-error`. The turn now ends in `provider-error` with `The model returned an empty answer.` and stores no
+  assistant message; it is `retryable` unless a write was approved during that turn. Blank messages already stored are left out of what
+  the model reads, so affected conversations work again.
 
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 

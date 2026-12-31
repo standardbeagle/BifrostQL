@@ -761,6 +761,7 @@ namespace BifrostQL.Server
             {
                 await WriteEventAsync(context, "message-accepted", new { userMessageId, conversationId }, cancellation);
 
+                var approvedWrite = false;
                 // The completion stream is a cold IAsyncEnumerable — enumerated
                 // exactly once, here.
                 await foreach (var evt in _completions.StreamAsync(history, requestOptions, cancellation)
@@ -800,6 +801,7 @@ namespace BifrostQL.Server
                             break;
 
                         case ChatToolConfirmationDecisionActivity decision:
+                            approvedWrite |= decision.Approved;
                             // Transcript fidelity: the confirm/deny outcome is part of
                             // the conversation — record it as a system-role message row
                             // BEFORE relaying, so a persisted decision is never
@@ -860,6 +862,18 @@ namespace BifrostQL.Server
                                 code = "refusal",
                                 message = "The model declined to answer this request.",
                                 refusalCategory = refusal.RefusalCategory,
+                            }, cancellation);
+                            return;
+
+                        case ChatCompletionResult result when string.IsNullOrWhiteSpace(result.FullText):
+                            // No row: a provider refuses a history with a blank message. The
+                            // turn is worth sending again, unless a write the user approved
+                            // already ran in it.
+                            await WriteEventAsync(context, "error", new
+                            {
+                                code = "provider-error",
+                                message = "The model returned an empty answer.",
+                                retryable = !approvedWrite,
                             }, cancellation);
                             return;
 

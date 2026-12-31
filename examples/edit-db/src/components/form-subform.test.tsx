@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { createElement, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -179,12 +179,12 @@ describe('unsaved values in a child form', () => {
 
   async function openOrder() {
     const rows = [{ tenant_id: 7, order_id: 42, note: 'first' }, { tenant_id: 7, order_id: 43, note: 'second' }];
-    const state = { listFails: false, updates: 0 };
+    const state = { listFails: false, failedReads: 0, updates: 0 };
     const query = vi.fn(async (text: string, variables?: Record<string, unknown>) => {
       if (text.includes('FormBrowse_orders')) return { orders: { total: rows.length, data: [{ ...rows[Number(variables?.offset ?? 0)] }] } };
       if (text.includes('GetSingleRow_orders')) return { value: { data: [{ ...rows[1] }] } };
       if (text.includes('FormSubform_order_lines')) {
-        if (state.listFails) throw new Error('connection lost');
+        if (state.listFails) { state.failedReads++; throw new Error('connection lost'); }
         return { order_lines: { data: [line] } };
       }
       if (text.includes('GetSingleRow_order_lines')) return { value: { data: [line] } };
@@ -306,7 +306,9 @@ describe('unsaved values in a child form', () => {
     await editLine();
     state.listFails = true;
     parentClick('Refresh record');
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    // Control: the list was read again, and failed.
+    await waitFor(() => expect(state.failedReads).toBeGreaterThan(0));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
     expect(qty()).toHaveValue(8);
   });
 });

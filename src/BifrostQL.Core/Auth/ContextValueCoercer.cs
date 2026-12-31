@@ -28,7 +28,8 @@ internal static class ContextValueCoercer
         {
             if (array.Length != 1)
                 throw AccessDenied();
-            value = array.GetValue(0)!;
+            // An array of null is no value; compared as one it would match the rows that hold NULL.
+            value = array.GetValue(0) ?? throw AccessDenied();
         }
 
         try
@@ -46,14 +47,19 @@ internal static class ContextValueCoercer
     /// type by the same conversion the runtime uses?
     /// </summary>
     internal static bool IsCoercible(ITypeMapper typeMapper, object value, ColumnDto column)
+        => TryConvert(typeMapper, value, column, out _);
+
+    /// <summary><see cref="ConvertToClrType"/>, false instead of an exception when the column cannot hold the value.</summary>
+    internal static bool TryConvert(ITypeMapper typeMapper, object value, ColumnDto column, out object? converted)
     {
         try
         {
-            ConvertToClrType(typeMapper, value, column);
+            converted = ConvertToClrType(typeMapper, value, column);
             return true;
         }
         catch (Exception ex) when (IsCoercionFailure(ex))
         {
+            converted = null;
             return false;
         }
     }

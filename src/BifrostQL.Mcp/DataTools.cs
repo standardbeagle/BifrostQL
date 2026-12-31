@@ -187,6 +187,8 @@ namespace BifrostQL.Mcp
         {
             var args = parameters.Arguments;
             var page = GetArgument(args, "page");
+            if (page is { ValueKind: not (JsonValueKind.Object or JsonValueKind.Null) })
+                throw new ToolPromptException("Argument 'page' must be an object, e.g. {\"limit\":25}.");
             var cursorText = page is { } p ? GetString(p, "cursor") : null;
 
             // One identity snapshot per call: it resolves the caller's visible tables AND

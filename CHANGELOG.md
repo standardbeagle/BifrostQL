@@ -72,7 +72,30 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+### Changed
+
+- **A declarative MCP tool document that cannot work now stops the host at startup.** A document that loaded before
+  may stop it. The message names the tool and the mistake. Refused: an include `detailGate` other than `"full"`
+  (`"Full"` was ignored, so the gated rows were returned by default); a `root.byId` parameter whose type is not `id`;
+  an include `sort` or `filter` that does not compile (unknown column or operator, `_between` without two bounds); an
+  include with neither `fields` nor an `aggregate` measure, or with an empty `fields`; two results under one name (two
+  includes with the same `as`, or an `as` that is a root field's name); a `detail` parameter defaulting to anything
+  but `summary` or `full`. Over MCP on HTTP, a duplicate tool name, a built-in tool's name or more tools than the hard
+  cap stop the host too; before, every `initialize` answered HTTP 500.
+
+- **Every MCP tool refuses an argument it does not declare**, built-in and declarative, instead of ignoring it:
+  `Tool 'create_order' does not take the argument 'region'. It takes: customerId. Nothing was run.` Unknown properties
+  inside `page`, `groupByGrain`, `measures` and `orderBy` are refused the same way. So are a `page` that is not an
+  object and a declarative tool's `detail` that is not a string.
+
 ### Fixed
+
+- **The document is checked against what the MCP front door serves.** Declarative tools now work on a host with
+  several GraphQL endpoints (the host failed to start), the pinned `McpAuthOptions.Profile`'s model is checked too,
+  and a schema reload of an endpoint the tools are not served from is not refused because of them.
+
+- **Declarative tool warnings reach the application's log.** A parameter without a description is logged once through
+  `ILogger`, and MCP on HTTP logs the tool-count warning once at host start rather than for every session.
 
 - **A chat write proposal shows what will be written.** The confirmation card of a `chat-connector: plan` table could list
   a tenant or audit value the server then replaced, or a row the caller cannot see, and an approved change of such a row was
@@ -129,6 +152,25 @@ apply each breaking or behaviour-change step on the way.
 - **A system-versioned SQL Server table takes inserts.** Its period columns were required in the insert input, though
   the database lets nobody write them. They are now read-only.
 
+- **A `policy-row-scope` with more than one term is refused when the model loads.** `a = {x} OR b = {y}` loaded and
+  then refused every read of the table. The rule takes one term, `column = {context-key}`.
+- **A caller without the context value a `policy-row-scope` needs gets `ACCESS_DENIED`**, as for a tenant filter or a
+  write scope. The code was `BIFROST_EXECUTION_ERROR`; the message is the same.
+- **A wrong `deny-mode` is reported under its own key.** The load refusal named `[policy-actions]`; it now reads
+  `dbo.products [deny-mode]: 'hide' - Unknown deny-mode 'hide'. Valid modes: null, refuse.`
+- **The PostgreSQL sample databases take new rows at once.** The seeds of the organization model and the membership
+  manager inserted fixed ids without moving the id sequences past them, so the first inserts answered `CONFLICT`.
+- **A module name in a profile's `modules` that no registered module has is named in a startup warning.** It was
+  ignored without a word.
+- **A missing encryption key version is refused instead of replaced.** With the first version's file gone, a new
+  random key was made in its place, so blind-index lookups found nothing; with a middle one gone, new values were
+  written under an old key. Both now answer "The server's encryption keys are unavailable; …" and the log names the
+  key and the version. The first use of a new `key-ref` still makes its key. A key store of your own can implement the
+  new `IDataEncryptionKeyStore.ListAsync`; without it, a gap of up to three versions is noticed.
+- **A wrong root key no longer stops every read.** Tables without encrypted columns are served. Reads and writes of
+  the others answer "The server's encryption keys are unavailable; …", where they showed
+  `AUTHENTICATION_TAG_MISMATCH` and `DATABASE_ERROR`, and the log names the key the root key does not open.
+
 - **A configuration fault no longer answers "Database connection failed."** A name in `operations` that nobody
   registered, two operations under one name, an operation named like a generated field, a provider with no registered
   factory or an unknown name, a metadata rule that does not parse and a profile that widens a base rule all sent the
@@ -155,6 +197,36 @@ apply each breaking or behaviour-change step on the way.
   reject it, or approve it again once the row can be written. An insert that a trigger drops on
   PostgreSQL or SQLite is refused the same way. An update that sets the values the row already holds is still
   approved. A client's own write that matches no row is the no-op it was.
+
+- **A `pattern`, `minlength` or `maxlength` the server cannot use is refused at startup.** A pattern with a
+  backreference or a lookaround loaded, and then every write with a value in that column answered `DATABASE_ERROR`; a
+  length like `ten` failed every write of its table and every `_dbSchema` read. The configuration is now invalid, and the
+  log names the table, column and key. A pattern on a table or column with `server-validation: off` still loads, because
+  only clients read it.
+
+- **A problem in a computed column is logged under its own metadata key.** A bad `computed-expr` was reported as
+  `[computed-plugin]`, or as `[file-folder]` with an empty value, and a syntax error in one key hid the problems of the
+  others.
+
+- **`computed-sql` without the model's `raw-sql: enabled` is reported as the configuration fault it is.** Every request
+  answered "Database connection failed." and the log named neither key nor table. The same goes for a `computed-sql`
+  column with a comment in it, which loaded and failed the queries that selected it.
+
+- **A `computed-expr` with an unknown function is refused at startup.** `REVERSE(name)` loaded, and each query that
+  selected the field failed.
+
+- **An explicit `null` for a `NOT NULL` column answers `<field> is required.`** Without a `required` rule it reached the
+  database and answered `DATABASE_ERROR`. This holds for a column with a default too, because a default fills only a
+  column left out. Keys, identity, computed and `rowversion` columns and `populate` columns are not checked. If a
+  trigger of yours replaces such a `null`, set `server-validation: off` on the column.
+
+- **A filter built on `ContextValueFilterTransformerBase` works with a raw claim.** A claim without a mapping arrives as
+  an array, and every query failed with `DATABASE_ERROR`. An array of one is now its value, and text is converted to
+  the column's type, as the tenant filter does. Several values, or a value the column cannot hold, answer
+  `ACCESS_DENIED`, and so do a missing and a `null` value, which had no code.
+
+- **`LEN` in a computed expression counts characters on MySQL.** It counted bytes, so `LEN` of `José` answered 5 where
+  the other engines answer 4. `BYTE_LEN` still counts the bytes of a binary value.
 
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 

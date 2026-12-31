@@ -250,7 +250,7 @@ describe('ER diagram export follows the theme', () => {
 
   it('draws with the palette it is given', () => {
     const node = { id: 'orders', position: { x: 0, y: 0 }, data: { name: 'orders', label: 'Orders', primaryKeys: ['id'] } } as never;
-    const dark = buildErdExportSvg([node], ['M 0 0 L 1 1'], ERD_EXPORT_PALETTES.dark);
+    const dark = buildErdExportSvg([node], [{ d: 'M 0 0 L 1 1' }], ERD_EXPORT_PALETTES.dark);
     expect(dark).toContain(`fill="${ERD_EXPORT_PALETTES.dark.background}"`);
     expect(dark).toContain(`fill="${ERD_EXPORT_PALETTES.dark.title}">Orders<`);
     expect(dark).not.toContain('#ffffff');

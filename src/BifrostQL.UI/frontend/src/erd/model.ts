@@ -66,6 +66,9 @@ export function mapSchemaToErd(tables: Table[]): ErdGraph {
   return { nodes, edges };
 }
 
+/** Room an edge label takes at its 11px: the export draws it this wide. */
+export const edgeLabelWidth = (label: string): number => label.length * 6.5 + 12;
+
 const elk = new ELK();
 /** Layered ELK placement, kept pure so large-schema performance is testable. */
 export async function layoutErd(graph: ErdGraph): Promise<ErdGraph> {

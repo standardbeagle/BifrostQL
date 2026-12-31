@@ -1,6 +1,7 @@
 using BifrostQL.Server.SchemaReload;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace BifrostQL.Mcp
 {
@@ -37,9 +38,18 @@ namespace BifrostQL.Mcp
             // async I/O by the provider. The validator's StartAsync forces that read, so a missing
             // or malformed document still fails the host start, before any tool is served.
             services.AddSingleton(source);
-            services.AddSingleton(new DeclarativeToolDocumentLoader(source));
+            services.AddSingleton(provider =>
+            {
+                // The document's warnings belong in the application's log, not in Trace.
+                var logger = provider.GetService<ILoggerFactory>()?.CreateLogger<DeclarativeToolDocumentLoader>();
+                return new DeclarativeToolDocumentLoader(source,
+                    logger is null ? null : warning => logger.LogWarning("{Warning}", warning));
+            });
             services.AddSingleton<DeclarativeToolDocumentProvider>();
-            services.AddSingleton<DeclarativeToolDocumentValidator>();
+            services.AddSingleton(provider => new DeclarativeToolDocumentValidator(
+                provider.GetRequiredService<DeclarativeToolDocumentProvider>(),
+                provider.GetRequiredService<BifrostQL.Core.Resolvers.IQueryIntentExecutor>(),
+                provider));
             services.AddSingleton<IHostedService>(provider =>
                 provider.GetRequiredService<DeclarativeToolDocumentValidator>());
             // A schema reload runs the same check before its swap: a model startup would have

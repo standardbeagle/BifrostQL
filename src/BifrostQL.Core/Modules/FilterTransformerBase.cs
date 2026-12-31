@@ -1,3 +1,6 @@
+using System.Collections;
+using System.Text.Json;
+using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
@@ -51,7 +54,10 @@ public abstract class SingleColumnFilterTransformerBase : IFilterTransformer, IM
 }
 
 /// <summary>
-/// Base class for filter transformers that require a value from user context.
+/// Base class for filter transformers that require a value from user context: rows whose column
+/// equals the caller's value. A claim that arrives as an array of one is that one value, and text
+/// is converted to the column's type. A missing or null value, several values, and a value the
+/// column cannot hold are each refused with <see cref="BifrostExecutionError.AccessDeniedCode"/>.
 /// </summary>
 public abstract class ContextValueFilterTransformerBase : SingleColumnFilterTransformerBase
 {
@@ -72,17 +78,32 @@ public abstract class ContextValueFilterTransformerBase : SingleColumnFilterTran
         // Get value from user context - this is required
         if (!context.UserContext.TryGetValue(_contextKey, out var value))
         {
-            throw new BifrostExecutionError(
-                $"{ModuleName} context required but not found. " +
+            throw Refused($"{ModuleName} context required but not found. " +
                 $"Expected '{_contextKey}' in user context for table '{fullTableName}'.");
         }
 
-        if (value == null)
-        {
-            throw new BifrostExecutionError(
-                $"{ModuleName} value cannot be null for table '{fullTableName}'.");
-        }
-
-        return TableFilterFactory.Equals(table, columnName, value);
+        return TableFilterFactory.Equals(table, columnName,
+            SingleValue(value, table.ColumnLookup[columnName], context.Model.TypeMapper, fullTableName));
     }
+
+    /// <summary>
+    /// The one value to compare <paramref name="column"/> with. A value the host put there typed
+    /// (a number, a date, bytes) is compared as it is; text and sequences are what a claim is.
+    /// </summary>
+    private object SingleValue(object? value, ColumnDto column, ITypeMapper typeMapper, string fullTableName)
+    {
+        if (value is byte[] or (not null and not JsonElement and not IEnumerable))
+            return value;
+
+        if (!ContextScalar.TryRead(value, out var text))
+            throw Refused($"{ModuleName} value '{_contextKey}' is not a single value for table '{fullTableName}'.");
+        if (text is null)
+            throw Refused($"{ModuleName} value cannot be null for table '{fullTableName}'.");
+        if (!ContextValueCoercer.TryConvert(typeMapper, text, column, out var converted))
+            throw Refused($"{ModuleName} value '{_contextKey}' is invalid for the target column of table '{fullTableName}'.");
+        return converted!;
+    }
+
+    private static BifrostExecutionError Refused(string message)
+        => new(message) { ErrorCode = BifrostExecutionError.AccessDeniedCode };
 }

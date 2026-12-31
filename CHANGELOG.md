@@ -72,6 +72,12 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+### Fixed
+
+- Desktop UI: browser Back and Forward bring back the grid's table, sort, filters and grouping, and each change makes one history entry. Leaving a table or a record form that way asks first if it holds unsaved edits.
+- Data editor: a grid that opened grouped (`?gb=...`) loads its rows when you choose **No grouping**.
+- Data editor: every date and date-time column, on all four databases, filters with date operators and a date picker, and typed text such as `2026-12` no longer reads as a day in another month.
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

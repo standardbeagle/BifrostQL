@@ -698,15 +698,16 @@ export function useDataTable(table: Table | null, id?: string, filterTable?: str
     // same-named column) until the effect below drops it from the URL, so
     // Back/Forward cannot reapply it to a new schema. A gb set after that is
     // honoured normally.
-    const [groupingTable, setGroupingTable] = useState(table?.name);
+    const [seenGrouping, setSeenGrouping] = useState({ table: table?.name, gb: gbParam });
     const [staleGbParam, setStaleGbParam] = useState<string | null>(null);
-    if (groupingTable !== table?.name) {
-        setGroupingTable(table?.name);
-        setStaleGbParam(gbParam);
-    } else if (staleGbParam !== null && gbParam !== staleGbParam) {
-        setStaleGbParam(null);
+    // Carried over means unchanged by the switch: a gb that arrives with its
+    // table (Back, a link) is that table's own.
+    const carriedOver = seenGrouping.table !== table?.name && gbParam === seenGrouping.gb;
+    if (seenGrouping.table !== table?.name || seenGrouping.gb !== gbParam) {
+        setSeenGrouping({ table: table?.name, gb: gbParam });
+        setStaleGbParam(carriedOver ? gbParam : null);
     }
-    const groupingSuppressed = groupingTable !== table?.name || (gbParam !== null && gbParam === staleGbParam);
+    const groupingSuppressed = carriedOver || (gbParam !== null && gbParam === staleGbParam);
     const groupingColumn = useMemo(
         () => groupingSuppressed ? null : groupingColumnFromUrl(gbParam, table),
         [groupingSuppressed, gbParam, table],

@@ -16,6 +16,7 @@ import { browserLengthBounds, columnTextLength, fieldDisplayMessages, validateFi
 import { tableWriteAccess } from "./lib/table-access";
 import { isComposite } from "./lib/fk";
 import { isDateColumn, isDateTimeColumn, toDateInputValue, preserveUntouchedDateValues } from "./lib/date-input";
+import { useReportUnsavedEdits } from "./hooks/useUnsavedEdits";
 import { dbSuppliesInsertValue, isFieldRequired, offersExplicitNull, restoreBlankNulls } from "./lib/mutation-payload";
 import { matchesLabel } from "./lib/label-match";
 import { unmatchedKeyText } from "./lib/row-label";
@@ -411,6 +412,8 @@ function DataEditDetail({ table, schema, editId, onClose }: { table: string, sch
     // isDirty stays true after an edit is put back, so a form whose values all
     // equal the loaded record closes without asking.
     const isDirty = useStore(form.store, (s: { isDirty: boolean; isDefaultValue: boolean }) => s.isDirty && !s.isDefaultValue);
+    // A host's move (its Back button) drops the form without asking it.
+    useReportUnsavedEdits(isDirty);
     const [confirmDiscard, setConfirmDiscard] = useState(false);
     const requestClose = () => {
         if (isDirty) setConfirmDiscard(true);

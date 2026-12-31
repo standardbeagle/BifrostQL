@@ -4,6 +4,7 @@ using System.Text;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
+using BifrostQL.Core.Utils;
 
 namespace BifrostQL.Server.Feeds
 {
@@ -332,7 +333,7 @@ namespace BifrostQL.Server.Feeds
             string s => s,
             bool b => b ? "true" : "false",
             Guid g => g.ToString("D"),
-            DateTime dt => dt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
+            DateTime dt => UtcInstant.Of(dt).ToString("O", CultureInfo.InvariantCulture),
             DateTimeOffset dto => dto.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
             IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
             _ => throw new FeedException(
@@ -377,7 +378,7 @@ namespace BifrostQL.Server.Feeds
 
             return value switch
             {
-                DateTime dt => (dt.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(dt, DateTimeKind.Utc) : dt).ToUniversalTime(),
+                DateTime dt => UtcInstant.Of(dt),
                 DateTimeOffset dto => dto.UtcDateTime,
                 // A provider that surfaces a datetime column as its TEXT storage class (SQLite hands back
                 // System.String, not DateTime) still has to yield the same UTC instant the DateTime path
@@ -408,7 +409,7 @@ namespace BifrostQL.Server.Feeds
         private static string Stringify(object value) => value switch
         {
             string s => s,
-            DateTime dt => dt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
+            DateTime dt => UtcInstant.Of(dt).ToString("O", CultureInfo.InvariantCulture),
             DateTimeOffset dto => dto.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
             IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
             _ => value.ToString() ?? string.Empty,

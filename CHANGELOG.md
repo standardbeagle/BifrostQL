@@ -90,6 +90,16 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A stored time without a zone is published as UTC, whatever zone the host runs in.** On a host outside UTC, LDAP
+  published a `datetime2` of 09:00 in Chicago as `20260301150000Z`, though a filter on `20260301090000Z` found it. Four
+  places read such a value as the host's local time and now read it as UTC, as every filter does:
+  - LDAP attributes. A `datetimeoffset`, a `date` and a time the driver returns as text (PostgreSQL, SQLite) are now
+    published as `yyyyMMddHHmmssZ` too, and a filter matches the time that was published.
+  - A feed's title, link and body text, and the item id of a table whose primary key holds a time. On a host outside
+    UTC those ids change once, so a reader shows the items of such a table again.
+  - `LastModified` in S3 listings and copy results, and the S3 date conditions.
+  - A PostgreSQL-wire `date` or `timestamp` parameter sent as text with a zone: the zone is ignored, as PostgreSQL does.
+
 - **A stdio MCP server ends when its client does.** When the client closed stdin, the process kept running. The host
   now stops, with exit code 0. If the session failed, the error is logged and the process ends with a non-zero exit
   code. A host that registers `BifrostMcpAdapter` and also serves HTTP stops too, so do not register it on a server

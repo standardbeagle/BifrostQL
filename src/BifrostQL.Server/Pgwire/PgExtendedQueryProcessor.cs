@@ -758,8 +758,10 @@ namespace BifrostQL.Server.Pgwire
                     => double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture),
                 PgTypeMap.OidNumeric => decimal.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture),
                 PgTypeMap.OidUuid => Guid.Parse(text),
+                // The clock reading as written: PostgreSQL ignores a zone on a date or timestamp value.
+                // DateTime.Parse would move a value that carries one into the host's zone.
                 PgTypeMap.OidDate or PgTypeMap.OidTimestamp
-                    => DateTime.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.None),
+                    => DateTimeOffset.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal).DateTime,
                 _ => text, // text/varchar/unspecified: keep the string
             };
         }

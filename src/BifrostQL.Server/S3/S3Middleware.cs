@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Storage;
+using BifrostQL.Core.Utils;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging;
@@ -720,7 +721,7 @@ namespace BifrostQL.Server.S3
             if (!string.IsNullOrEmpty(obj.ETag))
                 response.Headers.ETag = $"\"{obj.ETag}\"";
             response.Headers.LastModified =
-                DateTime.SpecifyKind(obj.LastModified, DateTimeKind.Utc).ToString("R", CultureInfo.InvariantCulture);
+                UtcInstant.Of(obj.LastModified).ToString("R", CultureInfo.InvariantCulture);
         }
 
         /// <summary>

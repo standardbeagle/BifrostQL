@@ -1,0 +1,90 @@
+{
+  "name": "quickstart",
+  "posterAt": 65.0,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5361/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5361/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Try BifrostQL on your database",
+      "sub": "BifrostQL is a .NET library that serves your SQL schema as a GraphQL API."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "We're looking at a shop's four SQL Server tables. Sam builds the shop's screens and needs orders with customers and items, <#0.2#> but there's no API. We'll give them one."
+      },
+      {
+        "id": "n2",
+        "text": "We create an empty web app. BifrostQL is a .NET library that reads your schema and serves a GraphQL API. Then we add two packages, one for SQL Server."
+      },
+      {
+        "id": "n3",
+        "text": "Here's appsettings.json with the connection string. Signing in is on by default. We disable it for this laptop only, <#0.15#> so turn it on before others connect.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n4",
+        "text": "In Program.cs, Register plugs in the SQL Server driver, then two lines add BifrostQL to the app. <#0.25#> Yes, that's the whole eleven-line file."
+      },
+      {
+        "id": "n5",
+        "text": "We run the app on port 5000, then open its /graphiql page."
+      },
+      {
+        "id": "n6",
+        "text": "This is GraphiQL, the query page included with BifrostQL. We run Sam's request across orders, customers, items, and products. <#0.2#> That's all four tables in one request."
+      },
+      {
+        "id": "n7",
+        "text": "Side by side with SQL Server, the answer matches: order 1 for Ada Park, one trail tent and two headlamps.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n8",
+        "text": "Then Sam comes back wanting a gift note on each order. So we add that column to orders in plain SQL."
+      },
+      {
+        "id": "n9",
+        "text": "Add gift_note to the query now, and it's refused. <#0.2#> The running app still has the tables as it loaded them, so we restart it.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n10",
+        "text": "After the restart, the same query answers, and gift_note is there, null so far."
+      },
+      {
+        "id": "n11",
+        "text": "So we run a mutation to write \"Happy birthday\" on Ada's order, and the next query reads it back. <#0.25#> And nobody touched Program.cs.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n12",
+        "at": "card-outro+0.35",
+        "text": "Sam has every order with its customer, items, and gift note."
+      }
+    ]
+  }
+}

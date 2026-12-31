@@ -1,0 +1,119 @@
+WEBVTT
+
+00:00:00.049 --> 00:00:02.625
+We're looking at a shop's four SQL Server tables.
+
+00:00:02.625 --> 00:00:04.676
+Sam builds the shop's screens and needs
+
+00:00:04.676 --> 00:00:06.358
+orders with customers and items,
+
+00:00:06.658 --> 00:00:08.856
+but there's no API. We'll give them one.
+
+00:00:10.224 --> 00:00:12.118
+We create an empty web app.
+
+00:00:12.118 --> 00:00:14.785
+BifrostQL is a .NET library that reads
+
+00:00:14.785 --> 00:00:17.381
+your schema and serves a GraphQL API.
+
+00:00:17.381 --> 00:00:20.538
+Then we add two packages, one for SQL Server.
+
+00:00:21.875 --> 00:00:23.289
+Here's appsettings.json
+
+00:00:23.289 --> 00:00:24.949
+with the connection string.
+
+00:00:24.949 --> 00:00:26.670
+Signing in is on by default.
+
+00:00:26.670 --> 00:00:28.822
+We disable it for this laptop only,
+
+00:00:29.072 --> 00:00:31.039
+so turn it on before others connect.
+
+00:00:32.368 --> 00:00:35.529
+In Program.cs, Register plugs in the SQL Server
+
+00:00:35.529 --> 00:00:38.758
+driver, then two lines add BifrostQL to the app.
+
+00:00:39.108 --> 00:00:41.527
+Yes, that's the whole eleven-line file.
+
+00:00:42.877 --> 00:00:44.921
+We run the app on port 5000,
+
+00:00:44.921 --> 00:00:47.038
+then open its /graphiql page.
+
+00:00:48.616 --> 00:00:49.759
+This is GraphiQL,
+
+00:00:49.759 --> 00:00:52.380
+the query page included with BifrostQL.
+
+00:00:52.380 --> 00:00:54.733
+We run Sam's request across orders,
+
+00:00:54.733 --> 00:00:56.817
+customers, items, and products.
+
+00:00:57.117 --> 00:00:59.235
+That's all four tables in one request.
+
+00:01:00.385 --> 00:01:02.246
+Side by side with SQL Server,
+
+00:01:02.246 --> 00:01:04.878
+the answer matches: order 1 for Ada Park,
+
+00:01:04.878 --> 00:01:06.996
+one trail tent and two headlamps.
+
+00:01:08.323 --> 00:01:09.655
+Then Sam comes back wanting
+
+00:01:09.655 --> 00:01:10.937
+a gift note on each order.
+
+00:01:10.937 --> 00:01:13.157
+So we add that column to orders in plain SQL.
+
+00:01:14.521 --> 00:01:17.567
+Add gift_note to the query now, and it's refused.
+
+00:01:17.867 --> 00:01:19.727
+The running app still has the tables
+
+00:01:19.727 --> 00:01:21.587
+as it loaded them, so we restart it.
+
+00:01:24.488 --> 00:01:27.447
+After the restart, the same query answers,
+
+00:01:27.447 --> 00:01:29.984
+and gift_note is there, null so far.
+
+00:01:30.828 --> 00:01:33.186
+So we run a mutation to write "Happy birthday"
+
+00:01:33.186 --> 00:01:35.697
+on Ada's order, and the next query reads it back.
+
+00:01:36.047 --> 00:01:38.687
+And nobody touched Program.cs.
+
+00:01:40.116 --> 00:01:42.459
+Sam has every order with its customer,
+
+00:01:42.459 --> 00:01:43.754
+items, and gift note.
+

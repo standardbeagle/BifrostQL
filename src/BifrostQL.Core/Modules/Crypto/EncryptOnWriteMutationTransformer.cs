@@ -82,8 +82,16 @@ namespace BifrostQL.Core.Modules.Crypto
                 var column = ResolveColumn(table, key);
                 if (column is null || !IsEncrypted(column))
                     continue;
-                if (value is null)
-                    continue; // A null is stored as NULL — nothing to encrypt.
+
+                var blindIndexColumn = column.GetMetadataValue(MetadataKeys.Crypto.BlindIndex);
+                if (value is null or DBNull)
+                {
+                    // A null has nothing to encrypt, and its blind index is null as well.
+                    // This needs no key, and holds for an approved replay too.
+                    if (!string.IsNullOrWhiteSpace(blindIndexColumn))
+                        result[blindIndexColumn] = null;
+                    continue;
+                }
 
                 if (ApprovalInterceptMutationHook.IsApprovedReplay(context.UserContext))
                     continue; // Approval payload is post-transformer ciphertext with its original blind index.
@@ -118,7 +126,6 @@ namespace BifrostQL.Core.Modules.Crypto
 
                 // Populate the blind-index sibling column (if configured) with the keyed
                 // deterministic hash of the plaintext, so equality search still works.
-                var blindIndexColumn = column.GetMetadataValue(MetadataKeys.Crypto.BlindIndex);
                 if (!string.IsNullOrWhiteSpace(blindIndexColumn))
                 {
                     // Single-definition derivation shared with the query-time equality

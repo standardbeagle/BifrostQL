@@ -72,6 +72,18 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+### Fixed
+
+- **A chat write proposal shows what will be written.** The confirmation card of a `chat-connector: plan` table could list
+  a tenant or audit value the server then replaced, or a row the caller cannot see, and an approved change of such a row was
+  recorded as plain `approved`. Columns the server sets are no longer offered to the model and are refused
+  (`Column 'region' on 'tickets' is read-only. The server sets its value.`). An update or delete that names a row that does
+  not exist or that the caller cannot see is refused before any card, with one text for both; so is a proposal that names a
+  row twice. When an approved write affects fewer rows than the card listed, the tool result says so and the
+  conversation's system row ends in `approved, 0 of 1 rows affected`. A write to a table with `approval: enabled` is
+  reported as waiting for its second approval instead of as failed. `ChatToolConfirmationOutcome` and
+  `ChatToolConfirmationDecisionActivity` carry the counts (`AffectedRows`, `ProposedRows`).
+
 ## 0.4.63 — 2026-12-31 (one SQL statement per table, edit-db on React 19)
 
 Tag `v0.4.63` · NuGet `0.4.1326`.

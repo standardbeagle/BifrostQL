@@ -6,7 +6,10 @@ using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules.Approval;
+using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
+using BifrostQL.Core.Schema;
 using Microsoft.Extensions.Logging;
 
 namespace BifrostQL.Core.Modules.Chat
@@ -34,11 +37,17 @@ namespace BifrostQL.Core.Modules.Chat
     /// <item>The confirmation id is single-use, cryptographically random, and bound
     /// to the requesting identity and conversation
     /// (<see cref="ChatPlanConfirmationRegistry"/>); it expires with the request.</item>
+    /// <item>The card says what the write does: a column the server sets is refused, not
+    /// shown, and so is an update or delete of a row the caller cannot read. A row that changes
+    /// between the proposal and the approval is reported by the affected count.</item>
     /// </list>
     ///
     /// Input surface: <c>visibility: hidden</c> columns are absent everywhere
-    /// (schema, resolution, and error feedback), database-generated columns
-    /// (identity, computed) are not writable, and encrypted columns ARE writable —
+    /// (schema, resolution, and error feedback), the columns the database or the server
+    /// sets (identity, computed, audit stamps, the tenant column: whatever
+    /// <see cref="TableSchemaGenerator.InsertSetColumns"/> and
+    /// <see cref="TableSchemaGenerator.UpdateSetColumns"/> leave out) are not writable, and
+    /// encrypted columns ARE writable —
     /// the encrypt-on-write transformer handles them like any other write path.
     /// Validation is model-visible first: unknown columns, missing primary keys,
     /// empty or over-cap row sets throw <see cref="ChatToolInputException"/> naming
@@ -51,6 +60,12 @@ namespace BifrostQL.Core.Modules.Chat
         /// tools of the other connector slices.
         /// </summary>
         public const string ToolNamePrefix = "plan_";
+
+        // One text for "no such row" and "not your row": the model, and whoever steers it, must not
+        // learn from a proposal that a row outside the caller's scope exists.
+        private const string RowNotFound =
+            "No proposal was made: a row it names does not exist or is not visible to the caller. " +
+            "Look the rows up and use the primary keys they return.";
 
         private readonly IQueryIntentExecutor _reads;
         private readonly IMutationIntentExecutor _writes;
@@ -125,6 +140,9 @@ namespace BifrostQL.Core.Modules.Chat
                 authContext, TenantFilterTransformer.ResolveTenantContextKey(model));
             var conversationKey = ChatPlanConfirmationRegistry.RequireConversationKey(authContext);
 
+            if (operation is MutationType.Update or MutationType.Delete)
+                await RequireVisibleRowsAsync(table, rows, endpoint, authContext, cancellationToken);
+
             var pending = _confirmations.Register(
                 identityKey, conversationKey, _options.PlanConfirmationTimeout, cancellationToken);
             var summary = BuildSummary(table, operation, rows.Count);
@@ -151,6 +169,64 @@ namespace BifrostQL.Core.Modules.Chat
                         toolName, table, operation, rows, endpoint, authContext, pending, ct),
                 },
             };
+        }
+
+        /// <summary>
+        /// Refuses a proposal whose rows the caller cannot read, one read per row through the
+        /// caller's own filters, and one that names a row twice (the batch would keep only the last
+        /// change of it). A row that goes away after this check shows in the affected count.
+        /// </summary>
+        private async Task RequireVisibleRowsAsync(
+            IDbTable table, IReadOnlyList<ProposedRow> rows, string? endpoint,
+            IDictionary<string, object?> authContext, CancellationToken cancellationToken)
+        {
+            var keys = KeyColumns(table);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var row in rows)
+            {
+                var query = new GqlObjectQuery
+                {
+                    DbTable = table,
+                    SchemaName = table.TableSchema,
+                    TableName = table.DbName,
+                    GraphQlName = table.GraphQlName,
+                    Path = table.GraphQlName,
+                    Filter = new TableFilter
+                    {
+                        FilterType = FilterType.And,
+                        And = keys.Select(k => TableFilterFactory.Equals(table, k.ColumnName, row.Data[k.ColumnName])).ToList(),
+                    },
+                    Limit = 1,
+                };
+                foreach (var key in keys)
+                    query.ScalarColumns.Add(new GqlObjectColumn(key.DbName, key.GraphQlName));
+
+                IReadOnlyDictionary<string, object?>? found;
+                try
+                {
+                    var result = await _reads.ExecuteAsync(new QueryIntent
+                    {
+                        Query = query,
+                        UserContext = authContext,
+                        Endpoint = endpoint,
+                    }, cancellationToken).ConfigureAwait(false);
+                    found = result.Rows.FirstOrDefault();
+                }
+                catch (BifrostExecutionError denied) when (denied.ErrorCode == BifrostExecutionError.AccessDeniedCode)
+                {
+                    found = null;
+                }
+                if (found is null)
+                    throw new ChatToolInputException(RowNotFound);
+
+                // The key as the database spells it: the model may write 1 and "1" for one row.
+                var identity = JsonSerializer.Serialize(keys.Select(k => Convert.ToString(
+                    found.GetValueOrDefault(k.GraphQlName) ?? row.Data[k.ColumnName],
+                    System.Globalization.CultureInfo.InvariantCulture)));
+                if (!seen.Add(identity))
+                    throw new ChatToolInputException(
+                        "No proposal was made: it names the same row twice. Name each row once, with all of its changes.");
+            }
         }
 
         // ---- proposal resolution (the ONLY path that writes) -------------------------
@@ -190,7 +266,7 @@ namespace BifrostQL.Core.Modules.Chat
                 // back the whole proposal — no partial batch.
                 var result = await _writes.ExecuteBatchAsync(new MutationBatchIntent
                 {
-                    Table = table.DbName,
+                    Table = MutationIntent.TableNameOf(table),
                     Actions = rows
                         .Select(r => new MutationBatchAction(ToIntentAction(operation), r.Data))
                         .ToList(),
@@ -203,8 +279,37 @@ namespace BifrostQL.Core.Modules.Chat
                     ["approved"] = true,
                     ["affected"] = result.TotalAffected,
                 };
+                if (result.TotalAffected < rows.Count)
+                {
+                    approved["proposed"] = rows.Count;
+                    approved["note"] =
+                        $"{result.TotalAffected} of {rows.Count} proposed rows were affected; the rest changed or " +
+                        "went away after the proposal. Tell the user.";
+                }
                 return new ChatToolConfirmationOutcome(true, decision.Reason,
-                    new ChatToolResult { TextPayload = approved.ToJsonString() });
+                    new ChatToolResult { TextPayload = approved.ToJsonString() })
+                {
+                    AffectedRows = result.TotalAffected,
+                };
+            }
+            catch (BifrostExecutionError queued) when (queued.ErrorCode == ApprovalInterceptMutationHook.PendingApprovalCode)
+            {
+                // The table's own approval gate took the rows: they are stored as pending changes,
+                // so this is neither a write nor a failure.
+                var waiting = new JsonObject
+                {
+                    ["approved"] = true,
+                    ["affected"] = 0,
+                    ["proposed"] = rows.Count,
+                    ["note"] =
+                        "The change is recorded and waits for a second approval by an authorized approver; no row " +
+                        "has changed yet. Do not propose it again. Tell the user.",
+                };
+                return new ChatToolConfirmationOutcome(true, decision.Reason,
+                    new ChatToolResult { TextPayload = waiting.ToJsonString() })
+                {
+                    AffectedRows = 0,
+                };
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -224,7 +329,10 @@ namespace BifrostQL.Core.Modules.Chat
                     TextPayload = $"Tool '{toolName}' failed: {ex.GetType().Name}. " +
                         "The approved write was rejected by the server and NO rows were written.",
                     IsError = true,
-                });
+                })
+                {
+                    AffectedRows = 0,
+                };
             }
         }
 
@@ -260,12 +368,14 @@ namespace BifrostQL.Core.Modules.Chat
 
         // ---- column surfaces ----------------------------------------------------------
 
-        /// <summary>Columns a proposal may write: visible and not database-generated. Encrypted columns stay (encrypt-on-write handles them).</summary>
-        private static IEnumerable<ColumnDto> WritableColumns(IDbTable table) =>
-            ConnectorQuerySchema.VisibleColumns(table).Where(c => !c.IsIdentity && !c.IsComputed);
-
-        private static IEnumerable<ColumnDto> SetColumns(IDbTable table) =>
-            WritableColumns(table).Where(c => !c.IsPrimaryKey);
+        /// <summary>
+        /// Columns a proposal may set: the ones the mutation pipeline stores as sent. Encrypted
+        /// columns stay (encrypt-on-write handles them).
+        /// </summary>
+        private static IEnumerable<ColumnDto> SetColumns(IDbTable table, MutationType operation) =>
+            operation == MutationType.Insert
+                ? TableSchemaGenerator.InsertSetColumns(table)
+                : TableSchemaGenerator.UpdateSetColumns(table);
 
         private static List<ColumnDto> KeyColumns(IDbTable table) => table.KeyColumns.ToList();
 
@@ -296,8 +406,8 @@ namespace BifrostQL.Core.Modules.Chat
         {
             var (columns, required) = operation switch
             {
-                MutationType.Insert => (WritableColumns(table).ToList(), new List<ColumnDto>()),
-                MutationType.Update => (KeyColumns(table).Concat(SetColumns(table)).ToList(), KeyColumns(table)),
+                MutationType.Insert => (SetColumns(table, operation).ToList(), new List<ColumnDto>()),
+                MutationType.Update => (KeyColumns(table).Concat(SetColumns(table, operation)).ToList(), KeyColumns(table)),
                 _ => (KeyColumns(table), KeyColumns(table)),
             };
 
@@ -435,13 +545,19 @@ namespace BifrostQL.Core.Modules.Chat
             }
 
             // A primary key in an update row ADDRESSES the row (identity keys
-            // included); everywhere else a database-generated column is not writable.
+            // included); everywhere else only a column the pipeline stores as sent is
+            // writable: the card must not show a value the server replaces.
             if (operation == MutationType.Update && column.IsPrimaryKey)
                 return;
 
+            if (SetColumns(table, operation).Contains(column))
+                return;
+            var refusal = ReadOnlyColumnWriteRefusal.Message(column.GraphQlName, table.GraphQlName);
             if (column.IsIdentity || column.IsComputed)
-                throw new ChatToolInputException(
-                    $"{BifrostQL.Core.Schema.ReadOnlyColumnWriteRefusal.Message(column.GraphQlName, table.GraphQlName)} The database generates its value.");
+                refusal += " The database generates its value.";
+            else if (TableSchemaGenerator.IsServerStamped(table, column))
+                refusal += " The server sets its value.";
+            throw new ChatToolInputException(refusal);
         }
 
         private static void RequireRowShape(

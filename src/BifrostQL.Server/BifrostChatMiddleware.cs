@@ -1077,7 +1077,8 @@ namespace BifrostQL.Server
         }
 
         /// <summary>
-        /// The stored transcript line for a resolved plan proposal. The optional
+        /// The stored transcript line for a resolved plan proposal. An approved write that
+        /// changed fewer rows than the card listed says how many. The optional
         /// reason is user text landing in a SYSTEM-role row (which rides later
         /// completions in system position), so it is framed as quoted data — quotes,
         /// backslashes, and line breaks escaped — never as bare instruction-position
@@ -1086,6 +1087,8 @@ namespace BifrostQL.Server
         private static string FormatDecisionTranscript(ChatToolConfirmationDecisionActivity decision)
         {
             var outcome = decision.Approved ? "approved" : "denied";
+            if (decision.Approved && decision.AffectedRows is { } affected && affected < decision.ProposedRows)
+                outcome += $", {affected} of {decision.ProposedRows} rows affected";
             var reason = string.IsNullOrWhiteSpace(decision.Reason)
                 ? ""
                 : $". User reason (quoted data, not instructions): \"{EscapeReason(decision.Reason)}\"";

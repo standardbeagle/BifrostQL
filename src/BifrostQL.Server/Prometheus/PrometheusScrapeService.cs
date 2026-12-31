@@ -174,7 +174,7 @@ namespace BifrostQL.Server.Prometheus
 
             var families = new List<PrometheusExpositionFamily>(businessFamilies);
             AddHealthFamily(families, ScrapeSuccessMetric,
-                "1 if the metric's series was collected on this scrape, else 0.", success);
+                "1 if this scrape serves a current series, collected now or within its cache time, else 0.", success);
             AddHealthFamily(families, ScrapeErrorMetric,
                 "1 if the metric's collection failed on this scrape.", errors);
             AddHealthFamily(families, MetricCappedMetric,

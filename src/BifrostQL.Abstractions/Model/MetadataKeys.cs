@@ -2179,7 +2179,7 @@ namespace BifrostQL.Core.Model
             public const string Writer = "history-writer";
 
             /// <summary>
-            /// Model-level switch: model load refuses a tracked table whose <c>auto-filter</c> cannot
+            /// Model-level switch in versions after NuGet <c>0.4.1326</c>: model load refuses a tracked table whose <c>auto-filter</c> cannot
             /// scope its <c>&lt;table&gt;History</c> field, because the history table has no nullable
             /// column of a filter column's name and type, and no <c>auto-filter</c> or <c>policy-row-scope</c> of its own. It
             /// also refuses a tracked table when a filter transformer the host registers applies to it and

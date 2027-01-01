@@ -248,6 +248,9 @@ tracked table's decrypt/mask projection:
 - Read-gated columns (`read-requires` or `policy-read-deny` on the tracked table) are
   masked to `null`, or omitted from the image when their effective `deny-mode` is
   `refuse`. Complete images remain stored on disk for audit and admins.
+
+In versions after NuGet `0.4.1326`, the trail also withholds what the row itself does:
+
 - `visibility: hidden` columns are omitted for every caller, in `entity_id` too when the
   column is part of the key.
 - A column guard your host registers (`IColumnReadGuard`) is asked about the tracked table: a
@@ -271,7 +274,7 @@ cannot filter or sort by a trail column that holds a value withheld from them: t
   and owns its own read authorization).
 - **Row filters in code.** An `IFilterTransformer` your host registers scopes the tables its
   `AppliesTo` accepts. When it accepts a tracked table and not the history table, the trail
-  is not scoped by it: model load logs one warning for the table, and refuses the model with
+  is not scoped by it: in versions after NuGet `0.4.1326`, model load logs one warning for the table, and refuses the model with
   `:root { history-require-scope: enabled }`. Make the filter apply to the history table too,
   on a column that table carries, turn `history` off on the tracked table, or use a custom
   `IHistoryWriter` plugin. Load asks `AppliesTo` with an empty user context and counts an

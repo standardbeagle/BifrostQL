@@ -568,7 +568,7 @@ namespace BifrostQL.Server
                         endpoint,
                         // Awaited, never blocked: the first delivery after a cache reset
                         // triggers the endpoint's full model load here. Resolves from the
-                        // FIRST endpoint — the same one the OutboxDispatcher drains, which
+                        // first endpoint by path — the same one the OutboxDispatcher drains, which
                         // warns when more than one endpoint is registered (CDC is
                         // single-endpoint; secret and outbox stay coupled to that one).
                         activeSecrets: async cancellationToken =>
@@ -606,7 +606,7 @@ namespace BifrostQL.Server
         /// Refuses an endpoint's load when its outbox drains to the host's webhook and its model
         /// has no active <c>webhook-secret</c>: a delivery is never sent unsigned, so none would
         /// ever go. Checked here and not by the model's own validation, because the webhook is the
-        /// host's configuration. Only the first endpoint's outbox is drained, so only it is asked.
+        /// host's configuration. Only the outbox of the first endpoint by path is drained, so only it is asked.
         /// </summary>
         internal static void RequireWebhookSecret(
             IServiceProvider sp, Core.Schema.PathCache<GraphQL.Inputs> endpoints, string endpointPath, BifrostQL.Core.Model.IDbModel model)

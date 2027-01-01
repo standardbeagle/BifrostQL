@@ -1,31 +1,106 @@
 ---
-title: "Saved Visual Queries and Schema Drift in BifrostQL"
-description: "Save a visual query design in the BifrostQL workbench, reopen and run it later, and see a clear warning when a table or column it uses has been dropped."
+title: "Saved Visual Queries and Schema Drift"
+description: "Save a visual query in the BifrostQL desktop app, reopen and run it across sessions, and repair designs when tables or columns are dropped."
 ---
 
-A saved query stores a [visual query builder](/BifrostQL/concepts/visual-query-builder/) design in the [saved-object store](/BifrostQL/concepts/saved-objects/) (`/_saved-objects`) under `type: query` so you can reopen and run it across sessions.
-
-The visual query builder requires the desktop bridge in the BifrostQL desktop app (`bifrostui`), or a local test host started with `bifrostui --enable-http-bridge`. In a plain browser without the bridge, the pane displays `"The visual query builder is only available in the BifrostQL desktop app."`
+If you keep rebuilding the same multi-table joins and filters in the BifrostQL desktop app's visual query builder, save the design so you can reopen and run it in later sessions. When someone later drops a table or column that a saved query relies on, the visual query builder flags the missing pieces and leaves the stored definition untouched until you repair it. If you haven't used the canvas yet, start with [Visual query builder](/BifrostQL/concepts/visual-query-builder/).
 
 ## Save, reopen, and run
 
-1. Open **Query builder** from the top bar and design your query in the canvas, **Joins** panel, and criteria grid.
-2. Click **Save** (or **Save as…** to create a new copy). When saving a new query, enter a name in the prompt. The toolbar displays the query name, adds a `•` dot whenever you have unsaved edits, and shows `Saved "<name>".` once stored.
-3. Find the query in the **Saved queries** rail on the left, sorted alphabetically by name. A saved design survives an app restart.
-4. Click a query in the **Saved queries** rail to reopen it. If the canvas has unsaved changes, BifrostQL asks `Discard unsaved changes and open "<name>"?` before replacing the design. Opening a saved query restores the designer state and clears any prior SQL preview or result grid.
-5. Click **View SQL** to inspect the generated `SELECT` statement, or click **Run** to execute it through the designer bridge into the result grid.
+You need the BifrostQL desktop app (`bifrostui`), or `bifrostui --enable-http-bridge`, which lets you use the builder from a browser on your own machine. Keep `--enable-http-bridge` local because it runs SQL without a sign-in. Outside the desktop app or that bridge, the pane displays `The visual query builder is only available in the BifrostQL desktop app.`
 
-Additional actions in the designer toolbar:
+To follow along with the same row counts, run [shop-two-years.sql](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/pivot/db/shop-two-years.sql) in an empty SQL Server database and [connect to it](/BifrostQL/guides/desktop-app/#connect-to-the-shop-database). That script creates 6 customers, 240 orders, and 480 order items across two years, or you can use your own tables and columns.
 
-- **Rename** prompts for a new name and keeps the object `id` stable so reports, pivots, and dashboards that reference it stay wired. Renaming writes back the last saved definition without saving unsaved canvas edits.
-- **Delete** asks for confirmation (`Delete the saved query "<name>"? This cannot be undone.`). After deletion, the design remains open on the canvas as an unsaved query so you do not lose the work in front of you.
-- **Concurrent edits:** Each save sends the object's current `version` for optimistic concurrency. If the query was updated elsewhere, the store returns `409 Conflict` and the designer displays `"<name>" was changed elsewhere. Reopen it before saving to avoid overwriting that change.` See [The object model](/BifrostQL/concepts/saved-objects/#the-object-model).
+1. Open **Query builder** from the top bar. The **Saved queries** rail on the left belongs to the connected database, so queries saved against another database don't appear here. On a fresh database, the rail shows `No saved queries yet. Design one, then Save.` and **Save**, **Save as…**, **Rename**, and **Delete** stay disabled until you have a design on the canvas.
+2. To query orders alongside customer names, click `+` on `orders` and `customers` to place both tables on the canvas. BifrostQL reads the foreign key and adds the `INNER JOIN` on `orders.customer_id = customers.id` in the **Joins** panel automatically.
+3. Choose the output columns by ticking `id`, `region`, and `status` on the `orders` card and `name` on the `customers` card. Each ticked column appears in the criteria grid, with **Show**, **Sort**, a **Criteria** row, and an **or** row under it for alternatives. If you leave every column unticked, **View SQL** and **Run** stop with `Query must show at least one column.`
+4. To filter down to western orders with the highest order ID first, set **Sort** on the `id` row to `Desc` and enter `west` in **Criteria** on the `region` row. Leave **Row limit** at its `server cap` placeholder unless you want a smaller cap.
+5. Click **Save** to store the design for later sessions. The **Save query as** prompt opens with **Query name** prefilled as `Untitled query`.
+6. Enter `West orders` and confirm. The toolbar shows `West orders` and the status `Saved "West orders".`
+7. Click **View SQL** to inspect the parameterized `SELECT` statement before you run it:
 
-### Stored definition format
+   ```sql
+   SELECT [t0].[id], [t0].[region], [t0].[status], [t1].[name]
+   FROM [dbo].[orders] AS [t0]
+   INNER JOIN [dbo].[customers] AS [t1] ON [t0].[customer_id] = [t1].[id]
+   WHERE [t0].[region] = @p0
+   ORDER BY [t0].[id] DESC
+   OFFSET 0 ROWS FETCH NEXT 1001 ROWS ONLY
+   ```
 
-Saved visual queries share `type: query` with saved charts (`kind: "bifrost.chart"`) and saved pivots (`kind: "bifrost.pivot"`). The **Saved queries** rail filters by `definition.kind` so only visual-query definitions (`kind: "bifrost.visual-query"`) appear in the list. If a stored entry fails to parse, the rail shows an alert stating how many entries could not be read, and opening an unsupported definition displays `"<name>" is not a saved visual query this version can open.`
+   The query asks for `1001` rows, one past the 1,000-row server cap, so the app knows whether more rows matched. When more than 1,000 rows match, the row count reads `1,000 rows (truncated)`.
 
-The `definition` field stores a `SavedQueryDefinition` JSON object containing the designer state (tables, columns with criteria rows, joins, optional filter tree, and row limit):
+8. Click **Run**. On the shop database, the result grid loads `96 rows` along with **Export CSV** and **Export JSON** buttons. **Visualize** turns on only for a query with one source table and no joins, so it stays disabled here.
+
+### Save a copy and switch queries
+
+To make a second query from the same joins, change the `region` criteria from `west` to `east`. A `•` dot appears beside `West orders` in the toolbar to flag unsaved edits, and the result pane warns `The design changed since this ran. Run it again to see its SQL and rows.`
+
+Click **Save as…** to save that variation without overwriting `West orders`. The prompt defaults to `West orders copy`; change it to `East orders` and save. The **Saved queries** rail lists both queries in alphabetical order. Saved designs survive an app restart, so the rail and each query's tables, joins, and criteria come back the next time you connect.
+
+Click `West orders` in the **Saved queries** rail to switch back. Opening a saved query restores its tables, columns, joins, and criteria, and clears any previous SQL preview or result rows.
+
+If you click another saved query while the canvas has unsaved edits, BifrostQL opens a **Discard unsaved changes?** prompt saying `The design on the canvas has unsaved changes. Discard them and open "<name>"?` Pick **Cancel** to stay where you are or **Discard and open** to switch.
+
+## Rename, delete, and handle conflicts
+
+BifrostQL trims leading and trailing spaces from query names and compares them case-insensitively, so `west orders` and `West orders` count as the same name.
+
+- **Overwriting a taken name:** If you name a new query or a copy with a name that is already taken, the app asks `Replace "<name>"?` and warns `A saved query named "<name>" already exists. Replace it with this one? Its current contents will be lost.` Confirming replaces the stored definition. An ordinary **Save** of the open query updates it without asking.
+- **Renaming a query:** **Rename** changes the name while keeping the saved object's `id` the same, so reports, charts, and pivots that point at it by `id` (and dashboards linked through a tile's saved object) keep working. Each rename bumps the object's `version` and writes back the last saved definition under the new name, which leaves unsaved canvas edits unsaved until you click **Save**. If another saved query already has that name, the app returns `Another saved query is already named "<name>". Choose a different name.`
+- **Deleting a query:** **Delete** asks **Delete saved query?** with `Delete the saved query "<name>"? This cannot be undone.` Once you confirm, the toolbar reports `Deleted "<name>". The design is still open, unsaved.` The design stays on the canvas so you don't lose what's in front of you, while any report, chart, pivot, or dashboard tile that still points to it tells you the query is missing.
+- **Concurrent edits:** Every save sends the `version` you opened the query with (a new query sends `0`) for optimistic concurrency, which checks that no newer version was saved while you were editing. If another window or another user of a hosted server updated the query first, the store returns `409 Conflict` and the builder displays `"<name>" was changed elsewhere. Reopen it before saving to avoid overwriting that change.` To keep your own edits before you reopen it, click **Save as…** under a new name first, then reopen the original query and compare the two.
+
+## Schema drift and repair
+
+Whenever you open a saved query, the visual query builder checks every table and column in the restored state against the schema the app last read. That check covers placed tables, grid columns (shown, sorted, or filtered), join columns, and filter criteria.
+
+To try this, you need a shop database made for this exercise, connected before `West orders` is saved, because saved queries belong to the database they were saved against. Drop the `region` column from `dbo.orders`:
+
+```sql
+ALTER TABLE dbo.orders DROP COLUMN region;
+```
+
+Next, reload the schema so BifrostQL sees the change: click **Reload schema** in the SQL pane, or click **Disconnect** and connect again. When you reopen `West orders`, the stored definition stays untouched and an alert banner lists each missing table (`table <schema.name>`) or column (`column <schema.name>.<column>`):
+
+```text
+This saved query no longer matches the database.
+column dbo.orders.region is gone. The saved definition was left untouched — edit the design to repair it, then save.
+```
+
+**Save**, **Save as…**, **View SQL**, and **Run** stay disabled until every missing reference is gone. You can edit the canvas right away, and **Rename** and **Delete** keep working.
+
+To repair a drifted query:
+
+1. For a missing table (such as `table dbo.order_items is gone.`), click `×` on that table's card on the canvas. Removing the card also removes its columns and any joins that reference it.
+2. For a missing column on a table that still exists, remove it everywhere it appears:
+   - In the **Joins** panel, click `×` on any join that uses the missing column.
+   - In the criteria grid, set **Sort** to `—`, clear every **Criteria** and **or** value on that column's row, and uncheck **Show** to drop the column from the design.
+3. Once every missing reference is gone, the banner disappears. As long as at least one table stays on the canvas, **View SQL**, **Run**, **Save**, and **Save as…** turn back on, though you still need at least one checked column before **View SQL** or **Run** will execute.
+4. Click **Run** to check the repaired query before you save it. On `West orders`, removing `region` also drops the `west` filter, so **Run** now returns all 240 orders (`240 rows`), which makes the name `West orders` misleading. Either add another filter and click **Save**, or click **Rename** and then **Save**, since **Rename** leaves canvas edits unsaved.
+
+Any other saved query that used the dropped column, such as `East orders`, opens with the same drift banner until you repair it.
+
+## Storage and ownership
+
+Where saved queries live depends on whether you run the desktop app or a hosted BifrostQL server.
+
+- **Desktop app (`bifrostui`):** The desktop host stores files under `~/.config/bifrost` by default, or in the same directory as the `--vault` file when you pass `--vault`. It writes each database's queries to `<baseDir>/saved-objects/<64-hex-hash>/query/<id>.json`, and it still reads older files left in `<baseDir>/saved-objects/anon/`.
+- **Hosted server:** `/_saved-objects` scopes every read and write to an owner partition (a storage slice tied to one caller's `user_id` and tenant claim), so users see only their own saved objects.
+
+## Stored definition reference
+
+Saved visual queries share `type: query` in `/_saved-objects` with saved charts and saved pivots. The **Saved queries** rail filters entries by `definition.kind` so only visual-query definitions appear.
+
+| `definition.kind` | Stored artifact | Shown in **Saved queries** rail |
+| --- | --- | --- |
+| `bifrost.visual-query` | Visual query builder design | Yes |
+| `bifrost.chart` | Saved chart | No |
+| `bifrost.pivot` | Saved pivot | No |
+
+If stored entries fail to parse, the rail shows an alert saying `1 saved query could not be read and is not listed.` or `N saved queries could not be read and are not listed.` Opening an entry whose definition version this build doesn't support displays `"<name>" is not a saved visual query this version can open.`
+
+The `definition` field stores a JSON object with `kind`, `version`, and `state`. The `version` inside `definition` is the format's version; the saved object's `version` is the one that counts saves. Inside `state`, the builder records placed tables, columns with their criteria rows, joins, an optional filter tree, and any row limit. Here is the stored definition for `West orders`:
 
 ```json
 {
@@ -33,13 +108,31 @@ The `definition` field stores a `SavedQueryDefinition` JSON object containing th
   "version": 1,
   "state": {
     "tables": [
-      { "table": "dbo.Orders", "alias": null },
-      { "table": "dbo.Customers", "alias": null }
+      { "table": "dbo.orders", "alias": null },
+      { "table": "dbo.customers", "alias": null }
     ],
     "columns": [
       {
-        "tableRef": "dbo.Orders",
-        "column": "OrderId",
+        "tableRef": "dbo.orders",
+        "column": "id",
+        "show": true,
+        "sort": "desc",
+        "sortOrder": 1,
+        "alias": null,
+        "criteria": []
+      },
+      {
+        "tableRef": "dbo.orders",
+        "column": "region",
+        "show": true,
+        "sort": "none",
+        "sortOrder": null,
+        "alias": null,
+        "criteria": [{ "operator": "_eq", "value": "west" }]
+      },
+      {
+        "tableRef": "dbo.orders",
+        "column": "status",
         "show": true,
         "sort": "none",
         "sortOrder": null,
@@ -47,19 +140,8 @@ The `definition` field stores a `SavedQueryDefinition` JSON object containing th
         "criteria": []
       },
       {
-        "tableRef": "dbo.Orders",
-        "column": "Total",
-        "show": true,
-        "sort": "desc",
-        "sortOrder": 1,
-        "alias": null,
-        "criteria": [
-          { "operator": "_gt", "value": 100 }
-        ]
-      },
-      {
-        "tableRef": "dbo.Customers",
-        "column": "Name",
+        "tableRef": "dbo.customers",
+        "column": "name",
         "show": true,
         "sort": "none",
         "sortOrder": null,
@@ -69,10 +151,10 @@ The `definition` field stores a `SavedQueryDefinition` JSON object containing th
     ],
     "joins": [
       {
-        "leftTable": "dbo.Orders",
-        "leftColumns": ["CustomerId"],
-        "rightTable": "dbo.Customers",
-        "rightColumns": ["CustomerId"],
+        "leftTable": "dbo.orders",
+        "leftColumns": ["customer_id"],
+        "rightTable": "dbo.customers",
+        "rightColumns": ["id"],
         "type": "inner"
       }
     ],
@@ -82,41 +164,12 @@ The `definition` field stores a `SavedQueryDefinition` JSON object containing th
 }
 ```
 
-When you click **View SQL** or **Run**, the designer projects `state` into a `VisualQuerySpec` and sends it to the server-side builder, which validates every table and column against the loaded `IDbModel` and binds filter values as parameters.
-
-## Schema drift and degraded mode
-
-When you open a saved query, the designer checks every table and column referenced by the restored state (placed tables, selected or sorted columns, join keys, criteria cells, and any nested filter nodes) against live schema introspection. Drift is computed directly from the restored state rather than from a stored copy of table and column names; older definitions that contain a legacy `fingerprint` field have that field ignored on read and omitted on save.
-
-If a referenced table or column has been dropped from the database, the query opens in degraded mode. The stored definition is left as it was, and an alert banner names every missing reference:
-
-```text
-This saved query no longer matches the database.
-column dbo.Orders.Total is gone. The saved definition was left untouched — edit the design to repair it, then save.
-```
-
-While a design is in degraded mode, **Save**, **Save as…**, **View SQL**, and **Run** are disabled. **Rename** and **Delete** remain available.
-
-To repair a drifted query:
-
-1. For a missing table (`table <schema.name>`), click `×` on that table's card on the canvas. Removing the table also removes its columns and any joins that reference it.
-2. For a missing column (`column <schema.name>.<column>`) on a table that still exists:
-   - In the **Joins** panel, click `×` on any join that uses the missing column.
-   - In the criteria grid, set **Sort** to `—`, clear all **Criteria** and **or** values for that column, and uncheck **Show** to remove the column from the design.
-3. Once all missing references are removed, the drift banner disappears and **View SQL**, **Run**, **Save**, and **Save as…** re-enable.
-4. Click **Run** to verify the repaired query, then click **Save** to persist the updated definition.
-
-## Storage and ownership
-
-- **Desktop app (`bifrostui`):** The host configures `FileSavedObjectStore` under `~/.config/bifrost` by default, or in the same directory as the `--vault` file when `--vault` is passed. Because the desktop host runs with `RequireAuth = false`, all local requests use the shared `anon` partition at `<baseDir>/saved-objects/anon/query/<id>.json`.
-- **Hosted server:** `/_saved-objects` scopes every read and write to an owner partition derived from the caller's projected identity (`user_id` and tenant claim), so users see only their own saved objects. See [Owner partitions and tenancy](/BifrostQL/concepts/saved-objects/#owner-partitions-and-tenancy).
-
 ## Related
 
-- [Visual query builder](/BifrostQL/concepts/visual-query-builder/) — designing multi-table `SELECT` queries, FK auto-joins, and criteria grids.
-- [Desktop app](/BifrostQL/guides/desktop-app/) — running `bifrostui` and the `--enable-http-bridge` test flag.
-- [Saved objects](/BifrostQL/concepts/saved-objects/) — the `/_saved-objects` store, storage backends, and optimistic concurrency.
-- [Tabular reports](/BifrostQL/guides/workbench/printable-tables/) — a report takes a saved query as its source.
-- [Pivot UI](/BifrostQL/guides/workbench/pivot-ui/) — single-table saved queries can feed a pivot.
-- [Dashboards](/BifrostQL/guides/workbench/dashboards/) — table tiles can source a saved query.
-- [Data workbench overview](/BifrostQL/guides/workbench/)
+- [Visual query builder](/BifrostQL/concepts/visual-query-builder/): Start here if you want the full canvas controls for tables, automatic joins, and the criteria grid.
+- [Desktop app](/BifrostQL/guides/desktop-app/): Use this guide when you need to run `bifrostui` or configure its local options.
+- [Saved objects](/BifrostQL/concepts/saved-objects/): Read how `/_saved-objects` stores definitions, tracks versions in [the object model](/BifrostQL/concepts/saved-objects/#the-object-model), and isolates users with [owner partitions and tenancy](/BifrostQL/concepts/saved-objects/#owner-partitions-and-tenancy).
+- [Tabular reports](/BifrostQL/guides/workbench/printable-tables/): Reports can point at a saved query as their data source.
+- [Pivot UI](/BifrostQL/guides/workbench/pivot-ui/): Pivots can point at a saved query to summarize rows interactively.
+- [Dashboards](/BifrostQL/guides/workbench/dashboards/): Dashboard tiles can reference a saved query through a tile's saved object.
+- [Data workbench overview](/BifrostQL/guides/workbench/): The overview links the rest of the desktop workbench tools.

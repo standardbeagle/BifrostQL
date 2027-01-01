@@ -60,8 +60,8 @@ The plan's high-value anchor terms are each owned by exactly one page:
 
 | Page | Primary keyword | Secondary (2–3) | Title | Desc |
 |---|---|---|---|---|
-| `concepts/schema-generation.md` | automatic GraphQL schema from a database | database introspection to GraphQL types; generated query and mutation fields; schema caching | yes (17 ch) | yes (55 ch) |
-| `concepts/n-plus-one.md` | GraphQL N+1 query problem solution | batched SQL per table; one database round-trip; DataLoader alternative | yes (37 ch) | yes (162 ch — in band) |
+| `concepts/schema-generation.mdx` | automatic GraphQL schema from a database | database introspection to GraphQL types; generated query and mutation fields; schema caching | yes (17 ch) | yes (55 ch) |
+| `concepts/n-plus-one.mdx` | GraphQL N+1 query problem solution | batched SQL per table; one database round-trip; DataLoader alternative | yes (37 ch) | yes (162 ch — in band) |
 | `concepts/computed-columns-and-validation.md` | SQL computed columns in GraphQL | virtual fields; .NET provider-backed computed fields; server-side validation rules | yes (43 ch) | yes (117 ch) |
 | `concepts/lookup-table-enums.md` | lookup table to GraphQL enum | typed enum columns; filterable enum values; enum metadata | yes (20 ch) | yes (156 ch — in band) |
 | `concepts/pivot.md` | server-side pivot and cross-tab queries | GraphQL cross-tab field; SQL PIVOT across dialects; distinct-value cardinality cap | yes (25 ch) | yes (~190 ch) |
@@ -140,7 +140,7 @@ The plan's high-value anchor terms are each owned by exactly one page:
 | `guides/react-native.md` | React Native client support | mobile GraphQL database client; auth refresh and session failure; known React Native gaps | yes (12 ch) | yes (~120 ch) |
 | `guides/hosted-spa.md` | hosting an SPA and GraphQL API together | single ASP.NET process; local dev proxy; production static hosting | yes (23 ch) | yes (~95 ch) |
 | `guides/desktop-app.md` | desktop database explorer app | native GraphQL playground; Photino desktop shell; local database browsing | yes (26 ch) | yes (63 ch) |
-| `guides/wordpress.md` | GraphQL API for a WordPress database | WordPress MySQL introspection; postmeta flattening; PHP serialized value decoding | yes (26 ch) | yes (~145 ch) |
+| `guides/wordpress.mdx` | GraphQL API for a WordPress database | WordPress MySQL introspection; postmeta flattening; PHP serialized value decoding | yes (26 ch) | yes (~145 ch) |
 
 ## Guides — extensibility and internals
 

@@ -368,6 +368,6 @@ dotnet test --filter "FullyQualifiedName~WordPressSchemaBundleTests"
 - [App Schema Detection Framework](AppSchemaDetection.md) — Framework overview and architecture
 - [Creating Custom Detectors](CreatingCustomDetectors.md) — Guide for building custom detectors
 - [Application Schema Detection](../site/src/content/docs/concepts/app-schema-detection.md) — Concept documentation
-- [WordPress Database Guide](../site/src/content/docs/guides/wordpress.md) — User guide for WordPress databases
+- [WordPress Database Guide](../site/src/content/docs/guides/wordpress.mdx) — User guide for WordPress databases
 - [EAV Module Documentation](EavModule.md) — Entity-Attribute-Value flattening documentation
 - [File Storage Documentation](file-storage-system.md) — File upload/download documentation

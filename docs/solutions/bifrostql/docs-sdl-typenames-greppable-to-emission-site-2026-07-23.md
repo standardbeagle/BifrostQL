@@ -37,7 +37,7 @@ The generator emits neither — it interpolates
 (= `TableFilterordersInput`) at `TableSchemaGenerator.cs:134,147`. A user
 writing typed variables from the doc (`query($g: [ordersColumnEnum!])`) gets a
 schema-validation error, and the page contradicted the already-correct
-`concepts/schema-generation.md`. Attempt 2 PASSED after every name was derived
+`concepts/schema-generation.mdx`. Attempt 2 PASSED after every name was derived
 character-for-character from `DbTable.cs`; reviewer independently re-verified
 against the emission site, including adjacent names the blockers never named
 (`ordersPivot`, `PivotAggregate`, `orders_aggregate`).
@@ -71,7 +71,7 @@ identifier the server computes rather than the author chooses.
 - Grep the generator's interpolation site (`*TypeName` properties in
   `DbTable.cs`, `Surface` constants) and transcribe the literal string; never
   paraphrase. A live introspection / SDL dump is the safest source.
-- Cross-check against `concepts/schema-generation.md`, which already carries the
+- Cross-check against `concepts/schema-generation.mdx`, which already carries the
   real names.
 - Proposed mechanical guard (both attempt-1 blockers and the reviewer's manual
   re-verify would have been eliminated): a docs lint that greps new/changed SDL

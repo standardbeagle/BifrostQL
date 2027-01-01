@@ -1,0 +1,320 @@
+---
+title: "Link Reads: Open One Record Without Sign-In"
+description: "Let someone with no account open one record from an emailed link with link-read views, link-paths, constant-time token checks, and rate limiting."
+---
+
+import DemoVideo from '../../../components/DemoVideo.astro';
+
+You want to email a customer a link to their invoice without making them create an account or sign in. With authentication on, you mark a view or table with a `link-read` rule. An anonymous caller (a *link caller*) who sends a row's secret token can read the rows with that token or download a file from them, and nothing else in the database is open. Giving each invoice a unique token and shaping your view around it is what keeps a link to one invoice. When the request is signed in or needs to write data, use [Authentication](/BifrostQL/guides/authentication/) and [Authorization Policies](/BifrostQL/guides/authorization/) instead.
+
+<DemoVideo
+  scene="invoice-link"
+  title="Open an invoice without an account"
+  description="Opening Ada Park's order 1 from an invoice link on SQL Server without signing in, hitting 401 on other tables, getting an empty list for a wrong token, and revoking the link by rotating its token."
+/>
+
+## Worked example: Ada Park's invoice link
+
+Link reads require a single-database BifrostQL host. This walkthrough runs one over the SQL Server `shop` database (`customers`, `orders`, `order_items`, and `products` from the [Quickstart](/BifrostQL/getting-started/)) with sign-in set up ([Authentication](/BifrostQL/guides/authentication/)). Order 1 belongs to Ada Park: one trail tent and two headlamps totaling 313.00.
+
+### 1. Add a token column and two views
+
+Because link reads don't follow joins, split the invoice into two views that share one token: `invoice_link` for the header and `invoice_link_items` for the line items. Both fit in one GraphQL request.
+
+```sql
+ALTER TABLE orders ADD link_token VARCHAR(64) NOT NULL
+    CONSTRAINT df_orders_link_token DEFAULT CONVERT(VARCHAR(64), CRYPT_GEN_RANDOM(32), 2);
+GO
+CREATE UNIQUE INDEX orders_link_token ON orders (link_token);
+GO
+CREATE VIEW invoice_link AS
+  SELECT o.id AS number, c.name AS customer, o.status,
+         (SELECT SUM(i.quantity * p.price)
+          FROM order_items i JOIN products p ON p.id = i.product_id
+          WHERE i.order_id = o.id) AS total,
+         o.link_token AS token
+  FROM orders o JOIN customers c ON c.id = o.customer_id;
+GO
+CREATE VIEW invoice_link_items AS
+  SELECT i.id, p.name AS product, i.quantity, p.price,
+         i.quantity * p.price AS amount, o.link_token AS token
+  FROM order_items i JOIN orders o ON o.id = i.order_id JOIN products p ON p.id = i.product_id;
+```
+
+Each existing row in `orders` gets its own upper-case hex token, and new orders inserted through GraphQL get one automatically. If only certain rows should open later (such as `WHERE o.status = 'shipped'`), add the same `WHERE` clause to both views because each view is queried on its own; leave it off here because Ada's order 1 is `open`.
+
+**On PostgreSQL:** Enable `pgcrypto` first, because `gen_random_bytes` fails without it (`function gen_random_bytes(integer) does not exist`). Omit `GO`, use `public.` instead of `dbo.` in metadata, and run this `ALTER TABLE` instead (which writes lower-case hex tokens):
+
+```sql
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+ALTER TABLE orders ADD link_token varchar(64) NOT NULL DEFAULT encode(gen_random_bytes(32), 'hex');
+```
+
+### 2. Mark the views and open the page path
+
+`link-read` names each view's token column, and `link-paths` tells the login gate (the middleware that blocks anonymous requests when auth is on) which prefixes serve pages without sign-in. Hide `link_token` on `orders` so staff queries don't return customers' tokens. Add these rules under `BifrostQL:Metadata` in `appsettings.json`:
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      ":root { link-paths: /i/ }",
+      "dbo.invoice_link { link-read: token }",
+      "dbo.invoice_link_items { link-read: token }",
+      "dbo.orders.link_token { visibility: hidden }"
+    ]
+  }
+}
+```
+
+Asking for `link_token` on `orders` now fails with `Cannot query field 'link_token' on type 'orders'.`. If requests fail after you add these rules, check the server log and match the message against [Configuration errors](#configuration-errors).
+
+Static files registered before `UseBifrostQL()` bypass the login gate and miss link headers, so call `UseBifrostSpa()` (which serves `wwwroot`) after `UseBifrostQL()` in `Program.cs`:
+
+```csharp
+var app = builder.Build();
+app.UseBifrostQL();
+app.UseBifrostSpa();
+await app.RunAsync();
+```
+
+### 3. Serve the page and open the link
+
+Read order 1's token with `SELECT link_token FROM orders WHERE id = 1;` and put it in the URL fragment (after `#`), as in `https://app.example.com/i/#<token>`. The browser leaves the fragment off the requested address, keeping the token out of path logs, and the page script sends it only in the `POST /graphql` body.
+
+Save this page at `wwwroot/i/index.html`. Its script is inline, so the page needs no script or stylesheet files from outside `/i/` and only calls `/graphql`. The script sets `credentials: 'omit'` to drop any login cookie so even a signed-in browser asks as a link caller. It also tells an unknown link apart from a refused request (such as a token cut to fewer than 32 characters or a 429); a cut token of 32 characters or more looks like an unknown link:
+
+```html
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Your invoice</title>
+<h1 id="title">Loading…</h1>
+<table id="items"></table>
+<p id="total"></p>
+<script type="module">
+  const token = location.hash.slice(1);
+  const query = `query Invoice($token: String!) {
+    invoice_link(filter: { token: { _eq: $token } }) {
+      data { number customer total }
+    }
+    invoice_link_items(filter: { token: { _eq: $token } }, sort: [id_asc]) {
+      data { product quantity price amount }
+    }
+  }`;
+  const show = (id, text) => { document.getElementById(id).textContent = text; };
+
+  const reply = await fetch('/graphql', {
+    method: 'POST',
+    credentials: 'omit', // ask as a link caller, even in a browser that is signed in
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, variables: { token } }),
+  });
+  const data = reply.ok ? (await reply.json()).data : null;
+  const invoice = data?.invoice_link?.data[0];
+
+  if (invoice) {
+    show('title', `Invoice ${invoice.number} for ${invoice.customer}`);
+    for (const item of data.invoice_link_items.data) {
+      const row = document.getElementById('items').insertRow();
+      for (const cell of [item.product, item.quantity, item.price, item.amount])
+        row.insertCell().textContent = cell;
+    }
+    show('total', `Total ${invoice.total}`);
+  } else if (data?.invoice_link) {
+    show('title', 'This link no longer opens an invoice.');
+  } else {
+    show('title', 'We could not load this invoice. Check the link, or try again in a minute.');
+  }
+</script>
+</html>
+```
+
+Opening the link fetches `/i/` with whatever session cookie the browser holds (none in an anonymous browser), and the script sends `POST /graphql` without cookies. `/graphql` answers HTTP 200, with money columns as JSON strings:
+
+```json
+{
+  "data": {
+    "invoice_link": { "data": [{ "number": 1, "customer": "Ada Park", "total": "313.00" }] },
+    "invoice_link_items": {
+      "data": [
+        { "product": "Trail tent", "quantity": 1, "price": "249.00", "amount": "249.00" },
+        { "product": "Headlamp", "quantity": 2, "price": "32.00", "amount": "64.00" }
+      ]
+    }
+  }
+}
+```
+
+The page displays `Invoice 1 for Ada Park`, the trail tent and headlamp rows, and `Total 313.00`.
+
+### 4. Check refusals, wrong tokens, staff access, and rotation
+
+Run four checks against the running host:
+
+- **Other tables fail with 401.** Posting `{ orders { data { id status } } }` to `/graphql` without sign-in answers HTTP **401** with `{"errors":[{"message":"This request is not permitted without sign-in."}]}`.
+- **A wrong token returns empty lists.** Sending the `Invoice` query from step 3 without sign-in and passing 64 `F` characters as `$token` answers HTTP **200** with `{"data":{"invoice_link":{"data":[]},"invoice_link_items":{"data":[]}}}`.
+- **Signed-in staff can't query the link view.** With a staff sign-in token, querying `{ orders { data { id status } } }` works as usual, while posting `{ invoice_link { data { number } } }` answers HTTP **200** with `null` for `invoice_link` and GraphQL error `ACCESS_DENIED` (`Access denied by authorization policy.`).
+- **Rotating the token revokes the old link.** Update `link_token` for order 1:
+
+  ```sql
+  UPDATE orders SET link_token = CONVERT(VARCHAR(64), CRYPT_GEN_RANDOM(32), 2) WHERE id = 1;
+  ```
+
+  On PostgreSQL, run this instead:
+
+  ```sql
+  UPDATE orders SET link_token = encode(gen_random_bytes(32), 'hex') WHERE id = 1;
+  ```
+
+  The old link immediately returns HTTP **200** with two empty lists, and the page shows `This link no longer opens an invoice.`. The new token opens the invoice again.
+
+## Downloading files by link
+
+Suppose a billing database stores each invoice's `status` in `invoices`, and attached PDFs in an `attachment` column on `invoice_files` linked by `invoice_id`. This example ran on PostgreSQL with `pgcrypto` enabled as in [step 1](#1-add-a-token-column-and-two-views). On SQL Server, the view and metadata rules are the same, using step 1's token column and `dbo.` in the metadata. Add `link_token` to `invoices` and expose the attachment in a `link-read` view:
+
+```sql
+ALTER TABLE invoices ADD link_token varchar(64) NOT NULL DEFAULT encode(gen_random_bytes(32), 'hex');
+CREATE UNIQUE INDEX invoices_link_token ON invoices (link_token);
+CREATE VIEW invoice_link_files AS
+  SELECT f.id, i.link_token AS token, f.attachment
+  FROM invoice_files f JOIN invoices i ON i.id = f.invoice_id
+  WHERE i.status IN ('sent', 'paid');            -- a draft's or a void's token reads nothing
+```
+
+Once your S3 provider is configured, add these rules to `BifrostQL:Metadata`:
+
+```json
+[
+  ":root { link-paths: /i/ }",
+  "public.invoice_link_files { link-read: token }",
+  "public.invoices.link_token { visibility: hidden }",
+  "public.invoice_files.attachment { storage: `provider:s3;bucket:invoice-files` }",
+  "public.invoice_link_files.attachment { storage: `provider:s3;bucket:invoice-files` }"
+]
+```
+
+Both `invoice_files.attachment` and `invoice_link_files.attachment` need the `storage` rule, because files are uploaded to the table and each object reads its own metadata. Backticks wrap the value because it holds a `;`. This line targets Amazon S3; MinIO also needs `endpoint` and `pathstyle`, and other S3-compatible stores differ (see [File Storage](/BifrostQL/guides/file-storage/)). Hiding `public.invoices.link_token` keeps tokens out of staff queries, as in step 2.
+
+First list the invoice's file IDs from the view:
+
+```graphql
+query InvoiceFiles($token: String!) {
+  invoice_link_files(filter: { token: { _eq: $token } }) { data { id } }
+}
+```
+
+Then request a download URL with `disposition: ATTACHMENT`:
+
+```graphql
+query File($token: String!, $id: String!) {
+  _fileDownload(table: "invoice_link_files", column: "attachment", link: $token, id: $id, disposition: ATTACHMENT) {
+    originalName contentType accessUrl
+  }
+}
+```
+
+With `disposition: ATTACHMENT`, `_fileDownload` returns a signed `/_blob?s=...` URL that downloads without sign-in on S3 and local storage. Without it, local storage returns a `local://` address that browsers can't open, and S3 returns a direct 900-second store URL. Pass `id` when a token matches multiple files (it refers to the single key column, or `id` on a view because views have no key), and omit it when the token matches one row. Omitting `id` on a multi-row token, or passing `recordId`, answers HTTP 401; a wrong token or another invoice's `id` returns `null`.
+
+## What a link caller may do
+
+With authentication on, a link caller may send one GraphQL `query` operation that fits the table below. Any rule break or runtime error, including syntax errors and database faults, returns the HTTP 401 in [Link-request responses](#link-request-responses).
+
+| Part of query | Allowed | Refused (HTTP 401) |
+| --- | --- | --- |
+| Root | Up to 4 root fields (`BifrostLinkOptions.MaxRootFields`), each a `link-read` list field or `_fileDownload`. Root `__typename` is allowed and doesn't count toward that cap. | Mutations, subscriptions, more than `MaxRootFields` fields, introspection (`__schema`, `_dbSchema`), aggregates (`<table>Aggregate`), pivots, history, and any other root field. |
+| Arguments | `filter`, `limit`, and `sort` on link reads; `table`, `column`, `link`, `id`, `disposition`, and `expirationMinutes` on `_fileDownload`. | `offset`, `_includeDeleted`, `_onlyDeleted`, `recordId`, and omitting `id` when a token matches multiple files. |
+| Filter | Exactly one `_eq` predicate on the link column with a string of at least 32 characters (checked after variables bind), plus optional ANDed plain predicates on other columns. | Missing filter, values under 32 characters, a second link-column predicate, other link-column operators (`_neq`, `_in`, `_contains`, `_like`), and `or`, relationship filters, `_search`, or `_primaryKey` anywhere. |
+| Selection | `data { ... }` selecting only the object's own columns, plus `total`, `offset`, and `limit`. | Joins, `_primaryKey`, `_agg`, `_can`, and computed fields. |
+
+No tenant filter, auto-filter, or authorization policy runs on a link read because the caller has no tenant, claims, or roles. `soft-delete` and custom query filters still run, though a filter needing caller identity refuses the read. On a view, soft-deleted rows stay hidden only when the view leaves them out or has its own `soft-delete` rule.
+
+On a host with authentication off, every caller is anonymous and non-link tables stay open to everyone. Link objects still require their exact token (breaking the link-object token rule still returns HTTP 401), while the other request limits don't apply: `offset` works, querying `orders` beside `invoice_link` succeeds, `_includeDeleted` and `_onlyDeleted` are ignored rather than refused, and other errors return as usual.
+
+## Signed-in callers on link objects
+
+Signed-in staff can't read `invoice_link`; they get `ACCESS_DENIED` (with `null` for the field) and should query `orders` instead. A signed-in caller can read a `link-read` object only when that object's own `policy-actions` lists `read` with a grant they hold ([Authorization Policies](/BifrostQL/guides/authorization/)). Without that `read` grant (including when its policy rules only deny specific columns), every signed-in caller is refused, including `policy-admin-role`, a signed-in identity with no claims, requests under `:root { policy-default: deny }`, and profiles that omit policy checks. The same refusal covers writes, aggregates, `_fileDownload`, history, and schema listings.
+
+Before opening a link view to staff, know what listing `read` grants: both that role and the admin role can then read every row of the view, every customer's invoice, and the view's `token` column itself. If you want to allow that, add `policy-actions` on the view:
+
+```text
+dbo.invoice_link { link-read: token; policy-actions: read[support] }
+```
+
+## How the token is matched
+
+The database finds rows with `column = @value` using a bound parameter. BifrostQL then hashes stored and presented values with SHA-256 and compares them in constant time with `CryptographicOperations.FixedTimeEquals`, returning no rows and `total` 0 on any byte-level mismatch. This check catches any database whose `=` ignores case or trailing spaces. On SQL Server, whether `=` ignores case depends on the column's collation; it did in the `shop` database, which uses the server's default. SQL Server ignores trailing spaces in any collation. When SQL matches a lower-cased token or one with a trailing space, BifrostQL rejects it, and the same check covers MySQL and SQLite `NOCASE` columns.
+
+Because the database index lookup isn't constant time, defense against guessing relies on random tokens and rate limiting. BifrostQL enforces a 32-character minimum; for real links, generate 32 random bytes (64 hex characters) per record.
+
+## Rate limiting
+
+With auth on, every anonymous `POST` to `/graphql` admitted by the login gate counts against a per-address fixed window of **60 requests per minute** by default (valid links count too, since the check runs before the query). Exceeding the window answers HTTP **429** (see [Link-request responses](#link-request-responses)). At four lookups per request, one address can test at most 240 tokens in each one-minute window. Signed-in requests and link-page `GET` or `HEAD` requests don't count.
+
+Register `BifrostLinkOptions` before `AddBifrostQL` to adjust the limit, window, or root-field cap:
+
+```csharp
+builder.Services.AddSingleton(new BifrostLinkOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), MaxRootFields = 2 });
+```
+
+Callers are tracked by `HttpContext.Connection.RemoteIpAddress`, using full IPv4 addresses or IPv6 `/64` prefixes. A `/48` or `/56` network still controls many `/64` budgets, so random tokens remain the primary defense. Behind a reverse proxy, call `UseForwardedHeaders` before `UseBifrostQL` so clients don't share the proxy's budget. Set `PermitLimit = 0` to turn this limiter off; with auth off, this limiter doesn't run, so use your host's rate limiter.
+
+## Link pages and the login gate
+
+Give link pages a dedicated prefix like `/i/` or `/e/`, because `link-paths` lets anonymous `GET` and `HEAD` requests reach every non-GraphQL route under that prefix, including your own routes, OData, and MCP. `POST /i/` still returns 401. Matching ignores case (`/I/` matches `/i/`), while `/i` without the trailing slash isn't covered and is treated like any other gated page (401 with bearer tokens, or a sign-in redirect with OIDC). `link-paths` never opens the GraphQL endpoint or GraphiQL playground, even under a parent prefix like `/api/` for `/api/graphql`. Anonymous `POST` requests to `/graphql` pass only as candidate link reads, and only when the model has a `link-read` object.
+
+Each prefix must start and end with `/` and name at least one plain segment, so `/` alone fails validation. Separately, paths on or under the GraphQL endpoint (`/graphql/`, `/GraphQL/`, `/graphql/i/`) aren't allowed. Breaking either rule produces a configuration error; see [Configuration errors](#configuration-errors) for the error behavior and disallowed characters and segments.
+
+Under the default `BifrostAuthGateScope.AllRoutes`, `link-paths: /i/` opens `/i/`, while app files outside that prefix (such as Vite's `/assets/app.js`) return 401 and leave a blank page. Put scripts and styles under the link path (such as `/i/app.js`), inline them as in step 3, or switch to `BifrostAuthGateScope.BifrostRoutes`, which gates only BifrostQL's own endpoints. Link reads work on single-database hosts (`AddBifrostQL` / `UseBifrostQL`) only, under either scope. Under `BifrostRoutes`, `link-paths` only adds `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. Every response to a link page and to a link caller's GraphQL request, including 401 and 429, carries those two headers so token pages stay out of caches and `Referer` headers.
+
+## Security notes
+
+- **The token is the only secret.** Anyone with the link reads whatever the view exposes, so treat each link like a password and generate a unique random token per record.
+- **The view is the whole boundary.** Put only the columns and row states a link may see in the view.
+- **Never put `link-read` on a `tenant-filter` or `auto-filter` table.** Mark a view that omits the tenant column instead.
+- **Revoke a link by rotating its token or deleting the row.** Updating the token ends the old link on the next request with no cache to clear, and deleting the row removes it from the view. Soft deletion hides a row only if the view leaves deleted rows out or has its own `soft-delete` rule, because a view doesn't inherit its table's rule.
+- **Keep tokens out of request logs.** ASP.NET Core, proxies, and APM tools log paths, so keep the token in the fragment (`/i/#<token>`); the script still sends it in the `POST /graphql` body, so body logging captures it too. If it must sit in the path (`/i/<token>`), keep `Microsoft.AspNetCore.Hosting.Diagnostics` above `Information` and filter `/i/` out of other logs.
+- **BifrostQL withholds tokens from its logs.** Tokens pass as bound SQL parameters, and link-request GraphQL errors log code, path, and exception type only. With auth off, if any endpoint or profile on the host has a `link-read` object (or an endpoint hasn't loaded its schema yet), BifrostQL logs all anonymous errors the same way while clients still get full messages.
+- **With auth on, link callers can't write.** Every anonymous mutation answers HTTP 401.
+
+## Reference
+
+### Metadata keys
+
+Both keys are also in the [metadata key reference](/BifrostQL/reference/metadata-keys/):
+
+| Key | Where | What it does |
+| --- | --- | --- |
+| `link-read: <column>` | Table or view | A link caller can read rows whose `<column>` equals the presented token exactly. |
+| `link-paths: /i/, /e/` | `:root` | With auth on, the login gate lets anonymous `GET` and `HEAD` requests under these prefixes through. |
+
+### Configuration errors
+
+When a `link-read` or `link-paths` rule is invalid, the host still starts and answers every request on that endpoint with HTTP 200 and `"The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem."`. In the server log, each message follows the object and key (such as `dbo.orders [link-read]: 'link_token' - ...` or `:root [link-paths]: ...`):
+
+| Invalid configuration | Server log message |
+| --- | --- |
+| `link-read` on a `tenant-filter` object | `'link-read' is not allowed on a tenant-filtered object: a link reader has no tenant. Mark a view that exposes only what the link should show.` |
+| `link-read` on an `auto-filter` object | `'link-read' is not allowed on an auto-filtered object: a link reader has no claims.` |
+| `link-read` on a non-string column | `'link-read' names column 'quantity' of type 'int'; a link column must be a string.` |
+| `link-read` on a missing column | `'link-read' names column 'tokn', which the object does not have.` |
+| `link-paths` missing slashes or a segment | `'/i' is not a path prefix: each starts and ends with '/' and names at least one segment, as in '/i/'.` |
+| `link-paths` with forbidden segments or characters | `'/i/../' is not a plain path prefix: it may not hold an empty or dot segment, '\', '%', '?', '#' or a space.` |
+| `link-paths` on or under the GraphQL endpoint | `'/graphql/' is the GraphQL endpoint '/graphql' or a path under it, which a link page never opens; name the pages' own prefix, as in '/i/'.` |
+
+### Link-request responses
+
+| Case | Response |
+| --- | --- |
+| Matching token | HTTP 200 with matching rows |
+| Wrong token (at least 32 characters) | HTTP 200 with an empty list and `total` 0, or `null` from `_fileDownload` |
+| Rule violation or link-caller error (auth on) | HTTP 401 with `This request is not permitted without sign-in.` |
+| Rate limit exceeded (auth on) | HTTP 429 with an empty body and a `Retry-After` header |
+| Signed-in caller without a `policy-actions` `read` grant | HTTP 200 with GraphQL error `ACCESS_DENIED` (`Access denied by authorization policy.`) |
+
+## Related
+
+- [Authentication](/BifrostQL/guides/authentication/): Configure JWT bearer tokens, local auth, OIDC, and login gate scopes.
+- [Authorization Policies](/BifrostQL/guides/authorization/): Grant signed-in roles read access to a `link-read` view with `policy-actions`.
+- [File Storage](/BifrostQL/guides/file-storage/): Configure S3 and local storage providers for `_fileDownload`.
+- [Metadata Key Reference](/BifrostQL/reference/metadata-keys/): Browse every `:root`, table, and column metadata key.

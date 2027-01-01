@@ -44,7 +44,7 @@ export default async function run(d) {
     // Its page and files are fetched while the voice speaks: loading them inside the cut left five silent seconds.
     const fetched = new Map(), get = async (url) => { const a = await d.page.context().request.get(url); if (a.ok()) fetched.set(url, {status: a.status(), headers: a.headers(), body: await a.body()}); return a; };
     const html = await (await d.page.context().request.get(`${site}/wp-admin/edit.php`)).text();
-    const files = [...html.matchAll(/(?:src|href)=['"]([^'"]+\.(?:js|css)[^'"]*|[^'"]*load-(?:scripts|styles)\.php[^'"]*)['"]/g)].map((m) => new URL(m[1].replaceAll('&#038;', '&').replaceAll('&amp;', '&'), `${site}/wp-admin/`).href);
+    const files = [...html.matchAll(/(?:src|href)=['"]([^'"]+\.(?:js|css)[^'"]*|[^'"]*load-(?:scripts|styles)\.php[^'"]*)['"]/g)].map((m) => new URL(m[1].replace(/&(?:#038|amp);/g, '&'), `${site}/wp-admin/`).href);
     await Promise.all([...new Set(files)].filter((u) => u.startsWith(site)).map(get));
     console.log(`  ${fetched.size} files of the posts list are ready`);
     await d.page.route(`${site}/**`, async (route) => {

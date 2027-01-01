@@ -3,7 +3,15 @@ title: "Streaming LLM Chat Endpoints over SQL Tables"
 description: "Host streaming SSE chat endpoints in your BifrostQL app over SQL conversation tables, with provider setup, pinned profiles, plan confirmations, and media."
 ---
 
+import DemoVideo from '../../../components/DemoVideo.astro';
+
 Suppose your app runs on BifrostQL over the shop database (`customers`, `products`, `orders`, `order_items`), and you want a chat screen that answers each user under their own tenant rules. `BifrostQL.Server` adds opt-in HTTP and [server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events) (SSE) endpoints that store threads in two tables you own and stream replies live. If you want to chat with no host code, use the desktop app's [Assistant pane](/BifrostQL/guides/desktop-app/#the-assistant-pane). Read [Chat over Your Tables](/BifrostQL/concepts/chat/) first if you want the metadata model and architecture.
+
+<DemoVideo
+  scene="chat-in-your-app"
+  title="Chat with your data, inside your app"
+  description="Add a chat to your own web app that queries your SQL database through BifrostQL, stores conversations in your tables, and enforces each person's data rules."
+/>
 
 ## Enable the endpoints
 

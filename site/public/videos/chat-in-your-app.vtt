@@ -1,0 +1,119 @@
+WEBVTT
+
+00:00:00.509 --> 00:00:02.908
+This shop's orders page doesn't show totals.
+
+00:00:02.908 --> 00:00:04.544
+Wes looks after west and wants
+
+00:00:04.544 --> 00:00:06.562
+to find open orders over 100 dollars.
+
+00:00:06.862 --> 00:00:09.282
+We'll add a chat to the app with BifrostQL.
+
+00:00:09.860 --> 00:00:11.560
+Wes opens the chat and asks.
+
+00:00:11.560 --> 00:00:13.260
+Claude looks up open orders,
+
+00:00:13.260 --> 00:00:15.507
+then what's in them, then the prices.
+
+00:00:16.046 --> 00:00:17.502
+Only order 1 counts,
+
+00:00:17.802 --> 00:00:19.099
+at 313 dollars.
+
+00:00:19.099 --> 00:00:20.829
+Order 4 is open too,
+
+00:00:20.829 --> 00:00:23.077
+but it's sixty-four fifty.
+
+00:00:24.761 --> 00:00:26.405
+Eve, who looks after east,
+
+00:00:26.405 --> 00:00:28.365
+asks the same question and gets
+
+00:00:28.665 --> 00:00:31.916
+order 5, 378 dollars. It's worth more,
+
+00:00:31.916 --> 00:00:34.312
+and Wes's chat never saw it.
+
+00:00:35.882 --> 00:00:38.210
+Back in the first chat, Wes asks about
+
+00:00:38.210 --> 00:00:40.600
+the other open one. Claude still knows:
+
+00:00:40.900 --> 00:00:43.018
+order 4, one camp stove.
+
+00:00:44.587 --> 00:00:46.817
+You'd build four things for that panel:
+
+00:00:46.817 --> 00:00:49.275
+conversation storage, data access, the back
+
+00:00:49.275 --> 00:00:51.790
+and forth with the model, and who sees what.
+
+00:00:52.090 --> 00:00:54.631
+BifrostQL, a .NET library you host in front
+
+00:00:54.631 --> 00:00:57.586
+of your SQL database, handles those on the server.
+
+00:00:59.137 --> 00:01:00.559
+In appsettings.json,
+
+00:01:00.559 --> 00:01:03.403
+two lines name the existing chat tables.
+
+00:01:03.403 --> 00:01:06.460
+One line per table lets Claude read orders,
+
+00:01:06.460 --> 00:01:09.091
+order_items, products, and customers.
+
+00:01:09.253 --> 00:01:10.822
+Orders and order_items also
+
+00:01:10.822 --> 00:01:12.448
+filter on the region column,
+
+00:01:12.448 --> 00:01:15.237
+and the region comes from each person's sign-in.
+
+00:01:16.715 --> 00:01:19.600
+One call in Program.cs, UseBifrostChat,
+
+00:01:19.600 --> 00:01:21.524
+adds the chat's endpoints.
+
+00:01:21.524 --> 00:01:24.632
+You bring your app's sign-in, an Anthropic
+
+00:01:24.632 --> 00:01:27.517
+API key, and the panel that calls them.
+
+00:01:29.074 --> 00:01:30.839
+SQL Server keeps the questions
+
+00:01:30.839 --> 00:01:32.898
+and answers in the shop's database.
+
+00:01:33.198 --> 00:01:35.540
+What Wes asked and the rows Claude read also
+
+00:01:35.540 --> 00:01:37.881
+go to Anthropic, the company running Claude.
+
+00:01:38.583 --> 00:01:41.002
+Now the app answers what the page didn't show.
+

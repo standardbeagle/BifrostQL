@@ -57,6 +57,8 @@ public sealed class SqliteMissingFileTests : IDisposable
     [InlineData("Data Source={0}")]
     [InlineData("Data Source=file:{0}")]
     [InlineData("Data Source={0};Mode=ReadWrite")]
+    [InlineData("Data Source=file:{0}?mode=ro")]
+    [InlineData("Data Source=file:{0}-without-an-extension")]
     public async Task Serve_refuses_a_missing_file(string format)
     {
         var path = Path.Combine(_dir, "mistyped.db");
@@ -73,6 +75,8 @@ public sealed class SqliteMissingFileTests : IDisposable
     [Theory]
     [InlineData("Data Source=:memory:")]
     [InlineData("Data Source=shared;Mode=Memory;Cache=Shared")]
+    [InlineData("Data Source=file::memory:?cache=shared")]
+    [InlineData("Data Source=file:shop?mode=memory&cache=shared")]
     public async Task An_in_memory_database_is_still_read(string connectionString)
     {
         var (exit, text) = await RunAsync(new TestCommand(), "test", connectionString);

@@ -16,6 +16,7 @@ namespace BifrostQL.Model
         private readonly IDbConnFactory _connFactory;
         private readonly IMetadataLoader _metadataLoader;
         private readonly SignInTables _signInTables;
+        private readonly OutboxTables _outboxTables;
 
         // Convenience constructor: resolves the connection factory from the connection
         // string via the provider registry. The matching dialect package must be
@@ -27,13 +28,18 @@ namespace BifrostQL.Model
         }
 
         public DbModelLoader(IDbConnFactory connFactory, IMetadataLoader metadataLoader)
-            : this(connFactory, metadataLoader, SignInTables.None)
+            : this(connFactory, metadataLoader, SignInTables.None, OutboxTables.Of(metadataLoader))
         {
         }
 
-        /// <summary>A loader whose every model applies <paramref name="signInTables"/>, whatever rules it is built with.</summary>
-        internal DbModelLoader(IDbConnFactory connFactory, IMetadataLoader metadataLoader, SignInTables signInTables)
+        /// <summary>
+        /// A loader whose every model applies <paramref name="signInTables"/> and
+        /// <paramref name="outboxTables"/>, whatever rules it is built with.
+        /// </summary>
+        internal DbModelLoader(
+            IDbConnFactory connFactory, IMetadataLoader metadataLoader, SignInTables signInTables, OutboxTables outboxTables)
         {
+            _outboxTables = outboxTables;
             _signInTables = signInTables;
             _connFactory = connFactory;
             _metadataLoader = metadataLoader;
@@ -138,7 +144,8 @@ namespace BifrostQL.Model
                 metadataLoader,
                 read.ForeignKeys,
                 additionalMetadata,
-                _signInTables);
+                _signInTables,
+                _outboxTables);
             model.TypeMapper = _connFactory.TypeMapper;
             model.Dialect = _connFactory.Dialect;
 
@@ -156,7 +163,8 @@ namespace BifrostQL.Model
             // cascades leave the model): say why at load, on the error sink's logger.
             foreach (var advisory in ModelConfigValidator.PolicyAdvisories(model)
                 .Concat(ModelConfigValidator.HistoryScopeAdvisories(model))
-                .Concat(ModelConfigValidator.RetentionCascadeAdvisories(model)))
+                .Concat(ModelConfigValidator.RetentionCascadeAdvisories(model))
+                .Concat(_outboxTables.Advisories(model, additionalMetadata)))
                 BifrostQL.Core.Resolvers.BifrostErrorSink.Logger?.LogWarning("BifrostQL metadata: {Advisory}", advisory);
             return model;
         }

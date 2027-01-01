@@ -7,6 +7,7 @@ using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules.History;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
 
@@ -131,6 +132,12 @@ namespace BifrostQL.Core.Modules.Approval
         /// spells one as text: MySQL refuses the <c>Z</c> of a UTC time, and SQLite stores the text as it is.
         /// </summary>
         private const string TimeColumnsKey = "bifrost.approval.time-columns";
+
+        /// <summary>
+        /// Requester-context entry: the retention purge queued this delete
+        /// (<see cref="PendingChangeStore.ReadPendingPurgesAsync"/>).
+        /// </summary>
+        internal const string PurgeKey = "bifrost.approval.retention-purge";
 
         /// <summary>
         /// Called by a transformer whose output is not its own input (a raised token, an enum name turned
@@ -335,7 +342,7 @@ namespace BifrostQL.Core.Modules.Approval
 
         // A NaN or infinity is written as the string every other JSON door writes, which the replay reads
         // back (NonFiniteInputDecoder). The default options refuse to write one.
-        private static readonly JsonSerializerOptions PayloadJson = new()
+        internal static readonly JsonSerializerOptions PayloadJson = new()
         {
             NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
         };
@@ -363,6 +370,8 @@ namespace BifrostQL.Core.Modules.Approval
                 if (context.Table.GetMetadataValue(MetadataKeys.Concurrency.Token) is { } token && requested.ContainsKey(token.Trim()))
                     requester[TokenAsReadKey] = true;
             }
+            if (HistoryErasure.IsErasurePurge(context.UserContext))
+                requester[PurgeKey] = true;
             var times = payload.Where(p => p.Value is DateTime).Select(p => p.Key).ToArray();
             if (times.Length > 0)
                 requester[TimeColumnsKey] = times;

@@ -2,6 +2,7 @@ using System.Globalization;
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules.StateAudit;
+using BifrostQL.Core.Resolvers;
 
 namespace BifrostQL.Core.Modules;
 
@@ -73,7 +74,7 @@ public sealed class StateMachineMutationTransformer : IMutationTransformer, IMod
 
         // A record column is BifrostQL's: no client value reaches it on any write, whoever sends it.
         if (DropRecordColumns(table, definition, data) && mutationType == MutationType.Update && !WritesNonKeyColumn(table, data))
-            return Denied(mutationType, data, RecordOnlyWriteMessage);
+            return Denied(mutationType, data, RecordOnlyWriteMessage, BifrostExecutionError.ColumnReadOnlyCode);
 
         if (!TryGetValue(data, definition.StateColumn, out var newStateValue))
         {
@@ -170,10 +171,10 @@ public sealed class StateMachineMutationTransformer : IMutationTransformer, IMod
         // A host that replaced the hook set without the audit writer would commit unrecorded.
         if (audit.InTransaction
             && (context.Services?.GetService(typeof(InTransactionMutationHooks)) as InTransactionMutationHooks)?.Has<StateAuditMutationHook>() != true)
-            return Denied(mutationType, data, StateAuditMutationHook.NotRecordedMessage);
+            return Denied(mutationType, data, StateAuditMutationHook.NotRecordedMessage, code: null);
         string? reason = null;
         if (audit.InTransaction && TransitionReason.Read(audit, context, out reason) is { } refusal)
-            return Denied(mutationType, data, refusal);
+            return Denied(mutationType, data, refusal, BifrostExecutionError.InvalidValueCode);
 
         StoreDeclaredSpelling(table, definition, data, newState, context);
 
@@ -323,13 +324,20 @@ public sealed class StateMachineMutationTransformer : IMutationTransformer, IMod
             ConflictOnNoRows = true,
         };
 
+    /// <summary>
+    /// Refuses the write. The default code is the one of a rule the stored row fails, for every
+    /// transition refusal alike, so the code tells a caller no more than the message does. Null
+    /// only for a fault of the host's.
+    /// </summary>
     private static MutationTransformResult Denied(
-        MutationType mutationType, Dictionary<string, object?> data, string message = InvalidTransitionMessage) =>
+        MutationType mutationType, Dictionary<string, object?> data, string message = InvalidTransitionMessage,
+        string? code = BifrostExecutionError.ValidationFailedCode) =>
         new()
         {
             MutationType = mutationType,
             Data = data,
             Errors = new[] { message },
+            ErrorCode = code,
         };
 
     private static Dictionary<string, object?>? TryResolveEntityKey(IDbTable table, Dictionary<string, object?> data)

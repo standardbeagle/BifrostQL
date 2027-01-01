@@ -117,9 +117,11 @@ internal sealed class ApiTokenHost : IAsyncDisposable
     /// <summary>
     /// Starts the host. <paramref name="extraDdl"/> runs after the shared schema (to replace the
     /// user-context function, say), and <paramref name="rootMetadata"/> replaces the
-    /// <c>:root</c> rule.
+    /// <c>:root</c> rule. Each key of <paramref name="replaceInMetadata"/> is replaced by its value
+    /// in the other rules.
     /// </summary>
-    public static async Task<ApiTokenHost> StartAsync(string? extraDdl = null, string? rootMetadata = null)
+    public static async Task<ApiTokenHost> StartAsync(string? extraDdl = null, string? rootMetadata = null,
+        IReadOnlyDictionary<string, string>? replaceInMetadata = null)
     {
         var database = await TestDatabases.CreateAsync(TestEngine.Postgres, "api_tokens_x93");
         await ExecAsync(database.ConnectionString, Ddl);
@@ -166,7 +168,9 @@ internal sealed class ApiTokenHost : IAsyncDisposable
             ["Connectors:Providers:unset:OAuth:TokenUrl"] = "https://idp.test/token",
         };
         for (var i = 0; i < Metadata.Length; i++)
-            settings[$"BifrostQL:Metadata:{i}"] = i == 0 && rootMetadata is not null ? rootMetadata : Metadata[i];
+            settings[$"BifrostQL:Metadata:{i}"] = i == 0 && rootMetadata is not null
+                ? rootMetadata
+                : (replaceInMetadata ?? new Dictionary<string, string>()).Aggregate(Metadata[i], (rule, r) => rule.Replace(r.Key, r.Value));
         var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var provider = new FakeProvider();
         var logs = new LogSink();

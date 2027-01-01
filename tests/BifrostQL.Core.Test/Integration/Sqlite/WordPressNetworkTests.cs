@@ -110,7 +110,8 @@ public sealed class WordPressNetworkTests : IAsyncLifetime
     [InlineData("wp_2_posts", "wp_2_postmeta")]
     public async Task HiddenMetaParent_KeepsTheConfigurationValid(string parent, string meta)
     {
-        var model = await LoadAsync($"main.{parent} {{ visibility: hidden }}");
+        var model = await LoadAsync(
+            $"main.{parent} {{ visibility: hidden }}", "main.wp_usermeta { visibility: visible }");
 
         var validate = () => ModelConfigValidator.Validate(model);
 

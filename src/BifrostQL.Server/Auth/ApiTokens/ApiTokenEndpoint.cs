@@ -53,7 +53,18 @@ namespace BifrostQL.Server.Auth.ApiTokens
                 return;
             }
 
-            var store = await ApiTokenStore.ResolveAsync(context.RequestServices, settings);
+            ApiTokenStore store;
+            try
+            {
+                store = await ApiTokenStore.ResolveAsync(context.RequestServices, settings);
+            }
+            catch (BifrostExecutionError)
+            {
+                // A fault of the setup; the store logged which table, column or rule.
+                await SessionCaller.WriteErrorAsync(context, StatusCodes.Status500InternalServerError,
+                    Connectors.ConnectorEndpoints.NotSetUp, null);
+                return;
+            }
             var token = ApiTokenSecret.Mint(settings.Prefix);
             var display = ApiTokenSecret.Display(token, settings.Prefix);
             var data = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
@@ -86,9 +97,7 @@ namespace BifrostQL.Server.Auth.ApiTokens
             }
             catch (BifrostExecutionError error)
             {
-                await SessionCaller.WriteErrorAsync(context,
-                    error.ErrorCode == BifrostExecutionError.AccessDeniedCode ? StatusCodes.Status403Forbidden : StatusCodes.Status400BadRequest,
-                    error.Message, error.ErrorCode);
+                await SessionCaller.WriteRefusalAsync(context, error);
                 return;
             }
             if (result.AffectedRows is 0)

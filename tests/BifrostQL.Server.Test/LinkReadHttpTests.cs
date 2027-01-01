@@ -6,9 +6,11 @@ using System.Text;
 using System.Text.Json;
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Schema;
 using BifrostQL.Core.Storage;
 using BifrostQL.Sqlite;
 using FluentAssertions;
+using GraphQL;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
@@ -473,10 +475,44 @@ public sealed class LinkReadHttpTests : IAsyncLifetime
 
         limited.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
         limited.Headers.RetryAfter.Should().NotBeNull();
+        (limited.Headers.CacheControl?.NoStore).Should().BeTrue("every answer to a link caller stays out of caches");
+        limited.Headers.TryGetValues("Referrer-Policy", out var referrer).Should().BeTrue();
+        referrer.Should().Equal("no-referrer");
 
         // A signed-in caller is not a link request and is not counted.
         using var signedIn = await PostAsync("{ invoices { data { number } } }", bearer: BearerToken("acme"), client: app.GetTestClient());
         signedIn.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    // ---- link-paths and the endpoint -----------------------------------------------------------
+
+    [Theory]
+    [InlineData("/graphql/", "/graphql/")]
+    [InlineData("/i/, /GraphQL/", "/GraphQL/")]
+    [InlineData("/graphql/i/", "/graphql/i/")]
+    public async Task LinkPath_UnderTheEndpointItself_IsRefusedAtLoad(string linkPaths, string named)
+    {
+        var load = () => LoadAsync(linkPaths);
+
+        (await load.Should().ThrowAsync<Exception>()).Which.ToString().Should().Contain(
+            $":root [link-paths]: '{named}' is the GraphQL endpoint '/graphql' or a path under it, which a link page never opens; name the pages' own prefix, as in '/i/'.");
+    }
+
+    [Theory]
+    [InlineData("/graphql-pages/")]
+    [InlineData("/graph/")]
+    public async Task LinkPath_BesideTheEndpoint_Loads(string linkPaths)
+    {
+        var load = () => LoadAsync(linkPaths);
+
+        await load.Should().NotThrowAsync();
+    }
+
+    private async Task LoadAsync(string linkPaths)
+    {
+        await using var app = await StartAsync(_dbPath, _bucketDir, _spaDir, new LogCapture(), linkOptions: null,
+            new[] { $":root {{ link-paths: {linkPaths} }}" });
+        await app.Services.GetRequiredService<PathCache<Inputs>>().GetValueAsync("/graphql");
     }
 
     // ---- plumbing ----------------------------------------------------------------------------

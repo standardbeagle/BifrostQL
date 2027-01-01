@@ -7,6 +7,7 @@ import type {
   BatchSaveFn,
   SaveErrorFn,
 } from '../use-bifrost-table.types';
+import { BifrostGraphQLError } from '../../utils/graphql-client';
 import { rowIdentity, type RowKeyColumns } from '../../utils/row-identity';
 import { validateField, type TableRules } from '../../utils/validation';
 
@@ -38,6 +39,34 @@ export interface UseTableEditingOptions<T> {
 
 function toError(value: unknown): Error {
   return value instanceof Error ? value : new Error(String(value));
+}
+
+/** `cells` without `fields`. */
+function withoutCells(
+  cells: ReadonlyMap<string, string> | undefined,
+  fields: string[],
+): ReadonlyMap<string, string> | undefined {
+  if (!cells || !fields.some((field) => cells.has(field))) return cells;
+  return new Map([...cells].filter(([field]) => !fields.includes(field)));
+}
+
+/**
+ * The cells a refused write was about, each with its sentence: the fields the
+ * server named, when it named any that were sent, else every one sent.
+ */
+function refusedCells(
+  error: Error,
+  sent: Record<string, unknown>,
+): Map<string, string> {
+  const named =
+    error instanceof BifrostGraphQLError
+      ? error.fieldErrors.filter((entry) => entry.field in sent)
+      : [];
+  return new Map(
+    named.length > 0
+      ? named.map((entry) => [entry.field, entry.message])
+      : Object.keys(sent).map((field) => [field, error.message]),
+  );
 }
 
 /** A row has unsaved edits only when a value differs from its original. */
@@ -77,6 +106,7 @@ function settleSavedChanges(
       changes: remaining,
       saving: false,
       saveError: null,
+      refusedCells: withoutCells(state.refusedCells, Object.keys(sent)),
     });
   }
   return next;
@@ -155,7 +185,15 @@ export function useTableEditing<T = Record<string, unknown>>({
         const state = prev.get(rk);
         if (!state) return prev;
         const next = new Map(prev);
-        next.set(rk, { ...state, saving: false, saveError: error });
+        next.set(rk, {
+          ...state,
+          saving: false,
+          saveError: error,
+          refusedCells: new Map([
+            ...(state.refusedCells ?? []),
+            ...refusedCells(error, changes),
+          ]),
+        });
         return next;
       });
       onSaveErrorRef.current?.(error, { rowKey: rk, row, changes });
@@ -235,7 +273,7 @@ export function useTableEditing<T = Record<string, unknown>>({
         if (!row) return prev;
 
         const next = new Map(prev);
-        const editState = existing ?? {
+        const editState: RowEditState = existing ?? {
           original: { ...row },
           changes: {},
           errors: new Map(),
@@ -259,6 +297,10 @@ export function useTableEditing<T = Record<string, unknown>>({
             ...editState,
             changes: newChanges,
             errors: new Map(editState.errors),
+            refusedCells:
+              field in newChanges
+                ? editState.refusedCells
+                : withoutCells(editState.refusedCells, [field]),
           });
         }
         return next;
@@ -335,7 +377,13 @@ export function useTableEditing<T = Record<string, unknown>>({
       const next = new Map(prev);
       const errors = new Map(state.errors);
       errors.delete(field);
-      next.set(rk, { ...state, errors });
+      next.set(rk, {
+        ...state,
+        errors,
+        refusedCells: autoSave
+          ? withoutCells(state.refusedCells, [field])
+          : state.refusedCells,
+      });
       return next;
     });
 
@@ -474,7 +522,12 @@ export function useTableEditing<T = Record<string, unknown>>({
         const state = prev.get(rk);
         if (!state) return prev;
         const next = new Map(prev);
-        next.set(rk, { ...state, saving: true, saveError: null });
+        next.set(rk, {
+          ...state,
+          saving: true,
+          saveError: null,
+          refusedCells: undefined,
+        });
         return next;
       });
 

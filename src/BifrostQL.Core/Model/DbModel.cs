@@ -255,6 +255,15 @@ namespace BifrostQL.Core.Model
         public IReadOnlyCollection<IDbTable> Tables { get; init; } = null!;
         public IReadOnlyCollection<IDbTable> HiddenTables { get; init; } = Array.Empty<IDbTable>();
 
+        /// <summary>
+        /// The table this model's <c>outbox-table</c> names, hidden or served. The event writer and the
+        /// dispatcher reach it through <see cref="ModelTableReference.Find(IDbModel, string)"/>.
+        /// </summary>
+        internal IDbTable? Outbox { get; init; }
+
+        /// <summary>Every table of the model that <see cref="Model.EngineTables"/> closes, with its kind.</summary>
+        internal IReadOnlyDictionary<IDbTable, EngineTable> EngineTables { get; init; } = new Dictionary<IDbTable, EngineTable>();
+
         /// <summary>The <c>ON DELETE CASCADE</c> keys that name a table or column the model does not have.</summary>
         internal IList<DbForeignKey> UnfollowedCascades { get; } = new List<DbForeignKey>();
         // Defaults to EMPTY, not null: a model built by object initializer (tests, tools) with
@@ -392,7 +401,10 @@ namespace BifrostQL.Core.Model
 
         /// <summary>
         /// Detects common table name prefixes. A prefix must end with '_' and be shared by at least
-        /// <paramref name="minGroupSize"/> tables to form a valid group.
+        /// <paramref name="minGroupSize"/> tables to form a valid group. A prefix inside another
+        /// group's (<c>wp_2_</c> in <c>wp_</c>) is a group of its own, unless it is the name of one of
+        /// the tables: <c>app_user_role</c> and <c>app_user_log</c> are details of <c>app_users</c>,
+        /// and belong with the other <c>app_</c> tables.
         /// </summary>
         internal static List<PrefixGroup> DetectPrefixGroups(IReadOnlyCollection<IDbTable> tables, int minGroupSize = 3)
         {
@@ -415,8 +427,14 @@ namespace BifrostQL.Core.Model
                 }
             }
 
+            var entityNames = tables.Select(t => Pluralizer.Singularize(t.DbName))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            bool IsDetailPrefix(string prefix)
+                => prefix.IndexOf('_') < prefix.Length - 1
+                   && entityNames.Contains(Pluralizer.Singularize(prefix.TrimEnd('_')));
+
             return prefixBuckets
-                .Where(kvp => kvp.Value.Count >= minGroupSize)
+                .Where(kvp => kvp.Value.Count >= minGroupSize && !IsDetailPrefix(kvp.Key))
                 .OrderByDescending(kvp => kvp.Value.Count)
                 .ThenBy(kvp => kvp.Key.Length)
                 .Select(kvp => new PrefixGroup(
@@ -499,7 +517,7 @@ namespace BifrostQL.Core.Model
             return FromTables(tables, metadataLoader, foreignKeys, additionalMetadata, SignInTables.None);
         }
 
-        internal static DbModel FromTables(List<DbTable> tables, IMetadataLoader metadataLoader, IReadOnlyCollection<DbForeignKey> foreignKeys, IDictionary<string, IDictionary<string, object?>>? additionalMetadata, SignInTables signInTables)
+        internal static DbModel FromTables(List<DbTable> tables, IMetadataLoader metadataLoader, IReadOnlyCollection<DbForeignKey> foreignKeys, IDictionary<string, IDictionary<string, object?>>? additionalMetadata, SignInTables signInTables, EngineTables? engineTables = null)
         {
             foreach (var table in tables)
             {
@@ -593,6 +611,8 @@ namespace BifrostQL.Core.Model
                 t.CompareMetadata(MetadataKeys.Ui.Visibility, MetadataKeys.Ui.Hidden)
                 || BifrostSystemTables.IsAlwaysHidden(t.DbName)
                 || excludedSchemas.Contains(t.TableSchema);
+            var (outbox, allEngineTables) = (engineTables ?? Model.EngineTables.Of(metadataLoader))
+                .Apply(prefixedTables, dbMetadata, additionalMetadata, IsHiddenTable);
 
             var model =
                 new DbModel()
@@ -601,18 +621,21 @@ namespace BifrostQL.Core.Model
                     HiddenTables = prefixedTables.Where(IsHiddenTable).ToList(),
                     Metadata = dbMetadata,
                     DefaultSchema = schemaPrefixOptions.DefaultSchema,
+                    Outbox = outbox,
+                    EngineTables = allEngineTables,
                 };
 
-            // Detect or parse prefix groups for name-based linking
+            // Detect or parse prefix groups for name-based linking, over the hidden tables too: a
+            // name must not reach another group's table because its own group's is hidden.
             List<PrefixGroup> prefixGroups;
             if (dbMetadata.TryGetValue(MetadataKeys.AppSchema.PrefixGroups, out var pgValue) &&
                 pgValue?.ToString() is { Length: > 0 } pgStr)
             {
-                prefixGroups = ParsePrefixGroups(pgStr, model.Tables);
+                prefixGroups = ParsePrefixGroups(pgStr, prefixedTables);
             }
             else
             {
-                prefixGroups = DetectPrefixGroups(model.Tables);
+                prefixGroups = DetectPrefixGroups(prefixedTables);
             }
 
             // Fold the detected application schema's prefix groups and synthetic foreign keys

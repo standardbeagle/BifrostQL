@@ -25,6 +25,20 @@ their fixes are in the full changelog.
 
 ### Changed
 
+- **Breaking: the hook inbox is closed to API callers, and an operator can open it for reading.** In versions after
+  NuGet 0.4.1326 the table `Hooks:Inbox:Table` names follows the rule of the outbox: no endpoint and no profile of the
+  host serves it until the endpoint's base metadata names it, without a wildcard, and sets `visibility: visible`:
+  `public.webhook_inbox { visibility: visible; policy-actions: read[operator] }`. Inserts, updates and deletes through
+  the API are refused with `ACCESS_DENIED` in every case. Another endpoint of the host closes the table too when it
+  has the inbox columns. The hook routes, triggers, functions, other SQL and the retention purge work as before, and
+  a `visibility: hidden` rule on the table may stay.
+- **Breaking: the table `outbox-table` names is closed to API callers, and opens for reading only.** No endpoint and no
+  profile of the host serves it, over GraphQL or any other protocol, until the endpoint's base metadata names it without
+  a wildcard and sets it visible: `dbo.__outbox { visibility: visible; tenant-filter: tenant; policy-actions: read }`.
+  Inserts, updates and deletes through the API are refused, also when `policy-actions` lists them: the event writer and the
+  dispatcher write the table, and your own SQL, triggers and functions queue rows as before. Add the rule where a screen or
+  an adapter reads the outbox through BifrostQL; `OutboxRequeue.RequeueAsync` and `retain`/`ttl` on the table
+  need none. `visibility: hidden` on the outbox no longer stops the model from loading.
 - **Breaking: the table `AddBifrostLocalAuth` signs users in from is served only when a rule names it.** No endpoint
   and no profile serves a table named as `LocalAuthOptions.UserTable` until the endpoint's base metadata names it without
   a wildcard and sets it visible: `dbo.app_users { visibility: visible; policy-actions: read }`, with the actions your

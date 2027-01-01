@@ -86,6 +86,21 @@ public class FromDatabaseExceptionTests
     }
 
     [Theory]
+    [InlineData("HelpLink.EvtID", "7601")] // SQL Server: CONTAINS on a table that is not full-text indexed
+    [InlineData("Server Error Code", 1191)] // MySQL: no FULLTEXT index matching the column list
+    public void FromDatabaseException_SaysAMissingFullTextIndexIsMissing(string key, object number)
+    {
+        var driver = new FakeDbException("table 'secret_table' is not full-text indexed", "HY000");
+        driver.Data[key] = number;
+
+        var error = BifrostExecutionError.FromDatabaseException(driver);
+
+        error.ErrorCode.Should().Be(BifrostExecutionError.DatabaseErrorCode);
+        error.Message.Should().Be(
+            "The database has no full-text index on the columns this search reads. An operator has to create one.");
+    }
+
+    [Theory]
     [InlineData("23505", DatabaseConstraintKind.Unique)]
     [InlineData("23503", DatabaseConstraintKind.ForeignKey)]
     [InlineData("23P01", DatabaseConstraintKind.Exclusion)]

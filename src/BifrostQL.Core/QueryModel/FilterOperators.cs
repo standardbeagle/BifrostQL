@@ -83,6 +83,11 @@ namespace BifrostQL.Core.QueryModel
         ///     semantic later is non-breaking whereas narrowing it is). A single term
         ///     matches if it is a substring of any searchable column.
         ///   • Matching is case-insensitive.
+        ///   • A term made only of words the engine's index leaves out (stopwords) is ignored
+        ///     beside another term; a search of nothing else matches no row. SQL Server does not
+        ///     do this yet: there such a term still empties the result.
+        ///   • Which words are stopwords, the shortest word that is indexed, and whether word
+        ///     forms match each other (PostgreSQL stemming) are the engine's own.
         ///
         /// Example: <c>_search: "quick brown \"lazy dog\""</c> matches rows where SOME
         /// searchable column contains "quick", AND some contains "brown", AND some contains

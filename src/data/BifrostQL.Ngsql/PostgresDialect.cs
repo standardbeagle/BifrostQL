@@ -606,10 +606,12 @@ public sealed class PostgresDialect : StandardConcatDialectBase
     /// the FTS guide documents). The term VALUES are fed through <c>plainto_tsquery</c> /
     /// <c>phraseto_tsquery</c>, which take PLAIN TEXT and normalize it into a tsquery
     /// safely — they are NOT injectable (unlike raw <c>to_tsquery</c>), so a bound term can
-    /// carry any characters without breaking out. Terms are ANDed at the SQL level to honor
-    /// the pinned multi-term AND semantic (rather than <c>websearch_to_tsquery</c>, whose
-    /// operator handling differs); a phrase term uses <c>phraseto_tsquery</c> so its words
-    /// must be adjacent. The optional language is written as a <c>regconfig</c> constant, so
+    /// carry any characters without breaking out. Terms are ANDed with the tsquery operator
+    /// <c>&amp;&amp;</c> to honor the pinned multi-term AND semantic (rather than
+    /// <c>websearch_to_tsquery</c>, whose operator handling differs). A stopword parses to an
+    /// empty tsquery: <c>&amp;&amp;</c> leaves it out, where a <c>@@</c> of its own is false for
+    /// every row. A search of stopwords alone still matches nothing. A phrase term uses
+    /// <c>phraseto_tsquery</c> so its words must be adjacent. The optional language is written as a <c>regconfig</c> constant, so
     /// the planner can match an index on <c>to_tsvector('english', ...)</c>; when
     /// absent the server's default text-search config applies. to_tsvector lower-cases via
     /// the config, so matching is case-insensitive.
@@ -636,16 +638,18 @@ public sealed class PostgresDialect : StandardConcatDialectBase
 
         var tsvector = langRef == null ? $"to_tsvector({doc})" : $"to_tsvector({langRef}, {doc})";
 
-        var predicates = request.Terms.Select(term =>
+        var queries = request.Terms.Select(term =>
         {
             var p = request.Parameters.AddParameter(term.Text).Name;
             var fn = term.IsPhrase ? "phraseto_tsquery" : "plainto_tsquery";
-            var tsquery = langRef == null ? $"{fn}({p})" : $"{fn}({langRef}, {p})";
-            return $"({tsvector}) @@ {tsquery}";
+            return langRef == null ? $"{fn}({p})" : $"{fn}({langRef}, {p})";
         }).ToList();
 
+        var combined = string.Join(" && ", queries);
+        var sql = $"({tsvector}) @@ {(queries.Count == 1 ? combined : $"({combined})")}";
+
         return new ParameterizedSql(
-            string.Join(" AND ", predicates),
+            sql,
             request.Parameters.Parameters.Skip(start).ToList());
     }
 }

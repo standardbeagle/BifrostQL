@@ -19,7 +19,16 @@ export function HashPathProvider({ children }: { children: ReactNode }) {
   const [path, setPath] = useState(initialPath);
 
   useEffect(() => {
-    const onHashChange = () => setPath(hashPath());
+    const onHashChange = () => {
+      // A table keeps its sort, page and filter in the query, and reads it when
+      // it mounts: the next screen's table must not take this one's filter.
+      window.history.replaceState(
+        window.history.state,
+        '',
+        `${window.location.pathname}${window.location.hash}`,
+      );
+      setPath(hashPath());
+    };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);

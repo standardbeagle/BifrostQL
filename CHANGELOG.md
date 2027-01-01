@@ -147,6 +147,12 @@ apply each breaking or behaviour-change step on the way.
 
 - **A SQLite table whose column names differ only in characters GraphQL does not allow loads.** `first-name` and
   `first_name` become `first_name` and `first_name_1`, as on the other engines.
+- **Workflows reach tables by schema and run from your own routes on a host with several endpoints.** A step's
+  `table`, and every `IBifrostWorkflowExecutor` call, now takes `schema.name` as well as a bare name that only one
+  schema defines. A route of your own such as `/orders/{id}/pay`, whose path names no GraphQL endpoint, now uses
+  `Workflows:Endpoint` and runs as that request's caller; without the setting it is refused as before. A GraphQL
+  request on an unknown path is still refused. If the setting names an endpoint that is not registered, such a route
+  is now refused even on a host with one endpoint, as scheduled runs already are.
 - **The engine metrics count every write.** Only a write that changed a row was counted, always as a success, so a
   failing or refused write did not show, and writes had no durations. Each mutation field and each adapter write is
   now one `write` request with an outcome of `success`, `error` or `denied`, and records its transformer and SQL

@@ -1,0 +1,79 @@
+{
+  "name": "chat-in-your-app",
+  "posterAt": 22,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5445/",
+    "upstreamReadyMs": 240000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5445/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Chat with your data, inside your app",
+      "sub": "BifrostQL is a .NET library you host in front of your SQL database to power in-app AI chat."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "This shop's orders page doesn't show totals. Wes looks after west and wants to find open orders over 100 dollars. <#0.2#> We'll add a chat to the app with BifrostQL."
+      },
+      {
+        "id": "n2",
+        "text": "Wes opens the chat and asks. Claude looks up open orders, then what's in them, then the prices."
+      },
+      {
+        "id": "n3",
+        "text": "Only order 1 counts, <#0.2#> at 313 dollars. Order 4 is open too, but it's sixty-four fifty."
+      },
+      {
+        "id": "n4",
+        "text": "Eve, who looks after east, asks the same question and gets <#0.2#> order 5, 378 dollars. It's worth more, and Wes's chat never saw it.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n5",
+        "text": "Back in the first chat, Wes asks about the other open one. Claude still knows: <#0.2#> order 4, one camp stove.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n6",
+        "text": "You'd build four things for that panel: conversation storage, data access, the back and forth with the model, and who sees what. <#0.2#> BifrostQL, a .NET library you host in front of your SQL database, handles those on the server."
+      },
+      {
+        "id": "n7",
+        "text": "In appsettings.json, two lines name the existing chat tables. One line per table lets Claude read orders, order_items, products, and customers. Orders and order_items also filter on the region column, and the region comes from each person's sign-in."
+      },
+      {
+        "id": "n8",
+        "text": "One call in Program.cs, UseBifrostChat, adds the chat's endpoints. You bring your app's sign-in, an Anthropic API key, and the panel that calls them."
+      },
+      {
+        "id": "n9",
+        "text": "SQL Server keeps the questions and answers in the shop's database. <#0.2#> What Wes asked and the rows Claude read also go to Anthropic, the company running Claude.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n10",
+        "at": "card-outro+0.35",
+        "text": "Now the app answers what the page didn't show."
+      }
+    ]
+  }
+}

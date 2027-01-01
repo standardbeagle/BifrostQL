@@ -1,0 +1,71 @@
+{
+  "name": "ask-the-database",
+  "posterAt": 45,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5443/",
+    "upstreamReadyMs": 240000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5443/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Let your AI ask the database",
+      "sub": "BifrostQL is a .NET library that serves your SQL database to AI assistants over MCP.",
+      "cta": {
+        "cmd": "dotnet add package BifrostQL.Mcp"
+      }
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "This outdoor shop keeps four SQL Server tables. Someone asks Claude Code, \"Which orders are still open, and what's in each one?\" <#0.2#> Nothing's connected, so it can't tell."
+      },
+      {
+        "id": "n2",
+        "text": "Paste an export, and when an order ships, the copy's already old. Hand over a database login, <#0.2#> and the assistant can read, change, and delete whatever that login can."
+      },
+      {
+        "id": "n3",
+        "text": "BifrostQL is a .NET library you host in front of your SQL database. It speaks MCP, the protocol AI assistants use to call tools. In Program.cs, one call registers the MCP server, and one gives it the address /mcp. Then .mcp.json tells Claude Code that address."
+      },
+      {
+        "id": "n4",
+        "text": "We ask again. Claude Code first calls bifrost_schema_overview and gets customers, orders, order_items, and products, plus how they connect. <#0.25#> Nobody described the database to it."
+      },
+      {
+        "id": "n5",
+        "text": "Next, Claude Code asks for the orders whose status is open, then for their lines, customers, and products. It names tables and filters, <#0.2#> and never writes SQL."
+      },
+      {
+        "id": "n6",
+        "text": "Three open orders come back: two for Ada Park, one for Ben Ortiz. Beside it, SQL Server answers that question in SQL, <#0.2#> and every order and item matches.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n7",
+        "text": "Ask it to mark order 1 shipped, <#0.2#> and it can't. EnableWrites is off unless you turn it on, so BifrostQL only offers reading tools. SQL Server shows order 1 is still open.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n8",
+        "at": "card-outro+0.35",
+        "text": "Claude Code answers from live orders, and it can only read them."
+      }
+    ]
+  }
+}

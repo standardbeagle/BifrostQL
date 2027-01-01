@@ -17,6 +17,8 @@ const NEEDED_BY = {
   typescript: ['typescript-eslint', 'vite-plugin-dts'],
   '@testing-library/dom': ['@testing-library/react'],
   '@tanstack/react-query': ['@bifrostql/react'],
+  // An app that installs both packages from tarballs (site/videos) has to name both.
+  '@bifrostql/types': ['@bifrostql/react'],
   // Astro's default image service.
   sharp: ['astro'],
 };

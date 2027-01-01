@@ -1,42 +1,34 @@
 ---
-title: "Streaming LLM Chat API over SQL Tables (SSE)"
-description: "Host streaming SSE LLM chat endpoints over your SQL conversation tables in BifrostQL with fail-closed tenancy, plan confirmations, and typed error contracts."
+title: "Streaming LLM Chat Endpoints over SQL Tables"
+description: "Host streaming SSE chat endpoints in your BifrostQL app over SQL conversation tables, with provider setup, pinned profiles, plan confirmations, and media."
 ---
 
 import DemoVideo from '../../../components/DemoVideo.astro';
 
+Suppose your app runs on BifrostQL over the shop database (`customers`, `products`, `orders`, `order_items`), and you want a chat screen that answers each user under their own tenant rules. `BifrostQL.Server` adds opt-in HTTP and [server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events) (SSE) endpoints that store threads in two tables you own and stream replies live. If you want to chat with no host code, use the desktop app's [Assistant pane](/BifrostQL/guides/desktop-app/#the-assistant-pane). Read [Chat over Your Tables](/BifrostQL/concepts/chat/) first if you want the metadata model and architecture.
+
 <DemoVideo
-  scene="chat-connectors"
-  title="Chat over your database: explore, media, and approved writes"
-  description="A real model reads pending orders through the explore connector, product photos stored as blobs render inline through the media route, and a plan-connector write lands only after the proposal card is approved."
+  scene="chat-in-your-app"
+  title="Chat with your data, inside your app"
+  description="Add a chat to your own web app that queries your SQL database through BifrostQL, stores conversations in your tables, and enforces each person's data rules."
 />
 
+## Enable the endpoints
 
-BifrostQL can host an LLM chat surface directly over two tables in your database. You declare a conversations/messages pair with `chat-*` metadata, opt in with `UseBifrostChat`, and BifrostQL exposes four HTTP endpoints: `POST {Path}/conversations` to create conversations, `POST {Path}/conversations/{id}/messages` to append the caller's message and stream the assistant completion as [server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events), `POST {Path}/conversations/{id}/confirmations/{confirmationId}` to resolve parked write proposals, and `GET {Path}/media/{table}/{id}` to serve binary media references.
+You need a BifrostQL host with `BifrostQL.Server`, a dialect package (such as `BifrostQL.SqlServer`), and the shop tables ([`shop.sql`](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/quickstart/db/shop.sql)). You don't need an Anthropic API key to get started: this walkthrough begins with a small echo provider so you can verify your tables, token, and SSE stream first, then swaps in Anthropic to query `orders`.
 
-Every read and write rides the same intent executors as GraphQL requests and protocol adapters, so tenant isolation, policy, soft delete, field encryption, and change history apply to chat traffic, because the endpoints run no SQL of their own. See [Chat over Your Tables](/BifrostQL/concepts/chat/) for the concept and metadata contract, and the [Chat Connectors guide](/BifrostQL/guides/chat-connectors/) for exposing tables to the model as tools.
+To start from a new project, create one and add the server and SQL Server packages:
 
-## Declare the chat pair
-
-```csharp
-builder.Services.AddBifrostEndpoints(options =>
-{
-    options.AddEndpoint(endpoint =>
-    {
-        endpoint.ConnectionString = connectionString;
-        endpoint.Path = "/graphql";
-        endpoint.Metadata = new[]
-        {
-            "dbo.conversations { chat-conversations: enabled; chat-title: title; tenant-filter: tenant_id }",
-            "dbo.messages { chat-messages: enabled; chat-role: role; chat-content: content; " +
-                "chat-conversation-fk: conversation_id; chat-created-at: created_at; " +
-                "tenant-filter: tenant_id }",
-        };
-    });
-});
+```bash
+dotnet new web -n ShopChat && cd ShopChat
+dotnet add package BifrostQL.Server && dotnet add package BifrostQL.SqlServer
 ```
 
-A minimal schema (SQL Server shown; any supported dialect works — the primary keys must be integer identities because the chat surface orders by them):
+The token commands in step 3 need Bash with OpenSSL (on Windows: Git Bash or WSL).
+
+### 1. Add the two chat tables
+
+BifrostQL stores conversations and messages in two regular tables in your database. This example uses SQL Server syntax and adds `tenant_id` so each tenant sees only its own threads (any supported SQL dialect works):
 
 ```sql
 CREATE TABLE conversations (
@@ -55,99 +47,69 @@ CREATE TABLE messages (
 );
 ```
 
-## Enable the endpoints
+Use a single-column integer identity primary key on both tables. BifrostQL enforces an integer primary-key type when the model loads, and identity generation keeps conversation and message order aligned with creation order.
 
-`UseBifrostChat` ships in the `BifrostQL.Server` NuGet package. Register authentication and your BifrostQL endpoints before calling `UseAuthentication`, `UseBifrostChat`, and `UseBifrostEndpoints`:
+In this example, conversations belong to a tenant, so anyone signed in under `west` can open conversation `1`. If you want private threads per person instead, add an owner column and a row policy to both tables; see [Chat over Your Tables](/BifrostQL/concepts/chat/) for how per-user policies and metadata validation work.
+
+### 2. Configure authentication and chat metadata
+
+Chat endpoints refuse anonymous callers, so `DisableAuth` stays `false` and `JwtSettings` must be bound. Add your connection string, local bearer settings, and chat metadata to `appsettings.json`:
+
+```json
+{
+  "ConnectionStrings": { "bifrost": "Server=localhost;Database=shop;User Id=sa;Password=xxx;TrustServerCertificate=True" },
+  "JwtSettings": { "Bearer": { "Issuer": "shop-dev", "Audience": "shop" } },
+  "BifrostQL": {
+    "Path": "/graphql",
+    "DisableAuth": false,
+    "Metadata": [
+      "dbo.conversations { chat-conversations: enabled; chat-title: title; tenant-filter: tenant_id }",
+      "dbo.messages { chat-messages: enabled; chat-role: role; chat-content: content; chat-conversation-fk: conversation_id; chat-created-at: created_at; tenant-filter: tenant_id }",
+      "dbo.orders { tenant-filter: region; chat-connector: explore }"
+    ]
+  }
+}
+```
+
+Each chat metadata key maps one piece of the schema:
+
+- `chat-conversations: enabled` marks the threads table, and `chat-title` names the optional title column.
+- `chat-messages: enabled` marks the messages table, mapping `chat-role` (sender role), `chat-content` (message text), `chat-conversation-fk` (parent thread foreign key), and `chat-created-at` (timestamp column).
+- `chat-connector: explore` adds a **chat connector**, which exposes a database table to the model as a tool it can call during a turn. Here it opens `orders` for read-only queries (`explore_orders` and `aggregate_orders`); see [Chat Connectors](/BifrostQL/guides/chat-connectors/) for media and write plans.
+
+Adding `explore` also brings in the view tools (`show_grid`, `show_chart`, `show_pivot`, `build_dashboard`, and `pin_to_dashboard`), which is where `view` and `pin-proposal` events come from.
+
+`orders` filters on `region` while `conversations` and `messages` filter on `tenant_id`, and BifrostQL compares both columns against the caller's tenant (`"west"` in this example).
+
+Step 3 makes the local signing key in your environment that goes with `Issuer` and `Audience` above for trying things on your own machine. For real sign-in with Microsoft 365, Google, another OIDC provider, or local login, replace `JwtSettings:Bearer` with your provider's configuration in [Authentication](/BifrostQL/guides/authentication/).
+
+### 3. Wire up `Program.cs` and start the host
+
+Register your database dialect, add a temporary echo completion provider before `AddBifrostQL` so the host starts without an API key, bind standard configuration, mount BifrostQL, and opt in to the chat endpoints with `UseBifrostChat`:
 
 ```csharp
+using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules.Chat;
 using BifrostQL.Server;
+using BifrostQL.SqlServer;
+
+DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer, cs => new SqlServerDbConnFactory(cs));
 
 var builder = WebApplication.CreateBuilder(args);
-
-builder.Services.AddAuthentication();
-builder.Services.AddBifrostEndpoints(options =>
-{
-    options.BindJwtSettings(builder.Configuration.GetSection("JwtSettings"));
-    options.AddEndpoint(endpoint =>
-    {
-        endpoint.ConnectionString = builder.Configuration.GetConnectionString("bifrost")!;
-        endpoint.Path = "/graphql";
-        endpoint.Metadata = new[]
-        {
-            "dbo.conversations { chat-conversations: enabled; chat-title: title; tenant-filter: tenant_id }",
-            "dbo.messages { chat-messages: enabled; chat-role: role; chat-content: content; " +
-                "chat-conversation-fk: conversation_id; chat-created-at: created_at; " +
-                "tenant-filter: tenant_id }",
-        };
-    });
-});
+builder.Services.AddSingleton<IChatCompletionService, EchoChatCompletionService>();
+builder.Services.AddBifrostQL(o => o.BindStandardConfig(builder.Configuration));
 
 var app = builder.Build();
-
-app.UseAuthentication();
+app.UseBifrostQL();
 app.UseBifrostChat(chat =>
 {
-    chat.Path = "/_chat";                  // default
-    chat.HistoryLimit = 50;                // default
-    chat.MaxMessageLength = 32768;         // default; chars per message, 400 when exceeded
-    chat.MaxToolIterations = 8;            // default; model turns per completion when connector tools run
-    chat.MaxMediaBytes = 16 * 1024 * 1024; // default; largest value the media route serves, 413 when exceeded
-    chat.SystemPrompt = "You answer questions about the ACME order database.";
-    // chat.GraphQlEndpoint = "/graphql";  // required only with multiple endpoints; a path no
-    //                                     // endpoint is registered under refuses to start
-    // chat.Profile = "assistant";          // optional; see "Pin a profile" below
+    chat.Path = "/_chat";
+    chat.SystemPrompt = "You answer questions about the shop's orders.";
 });
-app.UseBifrostEndpoints();
-
 await app.RunAsync();
 ```
 
-`UseBifrostChat` validates its configuration at startup: it resolves the completion service eagerly, so a deployment with chat endpoints registered and no API key fails at startup instead of on the first request.
-
-### Pin a profile
-
-By default the chat tools see the endpoint's base schema. Set `Profile` to the name of a registered [profile](/BifrostQL/guides/profiles/) and every chat request runs under that profile instead. The profile's metadata overlay then decides which tables and columns the model's tools describe, and every read and write those tools run applies its hidden columns, read-only tables, row filters and policy. This is how you give the assistant a curated, sanitized shape of the database while your GraphQL clients keep theirs.
-
-```csharp
-builder.Services.AddBifrostEndpoints(options =>
-{
-    // ... endpoint as above ...
-    options.AddProfile(new BifrostProfile
-    {
-        Name = "assistant",
-        Modules = Array.Empty<string>(),
-        RequireRole = "analyst",                                // optional
-        Metadata = new[] { "dbo.customers.email { visibility: hidden }" },
-    });
-});
-
-app.UseBifrostChat(chat => chat.Profile = "assistant");
-```
-
-- The server chooses the profile. On `/_chat` the client's `X-BifrostQL-Profile` header and `?profile=` query parameter are ignored, so a caller can't widen the chat back to the base schema or switch to another profile.
-- If the profile sets `RequireRole`, a caller without that role gets `403 forbidden` before the request body is read. Nothing is stored and the model is not called.
-- A name that is not registered stops the host at `UseBifrostChat`.
-- If your `IBifrostAuthContextFactory` already assigns callers a profile, a caller assigned a different one gets `403` rather than being switched to the chat's profile.
-- An overlay may only tighten the base rules (see [Profiles](/BifrostQL/guides/profiles/)), so a pinned profile can hide more but never un-hide a base-hidden column or drop a base tenant filter.
-
-### In the desktop app
-
-`bifrostui` serves these endpoints itself when `ANTHROPIC_API_KEY` is set in its environment and the connected database has the chat pair. It needs no host code. Requests run as a fixed loopback-only desktop identity, under the profile selected in the app (sent as `?profile=`). The app refuses to start with `--expose` while the key is set. `GET /api/health` reports `chat: ready | no-key | no-tables`. See [Desktop app: Chat assistant](/BifrostQL/guides/desktop-app/#chat-assistant).
-
-The app's **Assistant** pane is a client of these endpoints. It renders each `view` event as a live card that reads its own rows through `/graphql` under the selected profile, and saves a `pin-proposal` only when the user clicks **Pin**. See [The Assistant pane](/BifrostQL/guides/desktop-app/#the-assistant-pane).
-
-### Completion service configuration
-
-The built-in provider is the Anthropic API, bound from the `BifrostQL:Chat` configuration section with `ANTHROPIC_API_KEY` as the api-key fallback:
-
-| Setting | Type | Default | Notes |
-|---|---|---|---|
-| `BifrostQL:Chat:ApiKey` | `string` | — | Falls back to the `ANTHROPIC_API_KEY` environment variable. Required. |
-| `BifrostQL:Chat:Model` | `string` | `claude-opus-4-8` | Exact model id. |
-| `BifrostQL:Chat:MaxTokens` | `int` | `64000` | Max output tokens per completion. Must be a positive integer; non-positive or non-integer values throw at startup. |
-| `BifrostQL:Chat:BaseUrl` | `string?` | — | Optional absolute `https` URL for Anthropic-Messages-compatible gateways (the SDK appends `v1/messages`, e.g. `https://openrouter.ai/api`). Relative or non-`https` URLs throw at startup. Keys are sent as `Authorization: Bearer`. |
-
-Substitute your own provider by registering an `IChatCompletionService` before `AddBifrostEndpoints`/`AddBifrostQL`; the built-in registration uses `TryAddSingleton`. Implement `BifrostQL.Core.Modules.Chat.IChatCompletionService` and yield zero or more `ChatCompletionDelta` (and optional tool/media/confirmation) events followed by one terminal `ChatCompletionResult`:
+Add `EchoChatCompletionService.cs` to the project so you can test the wire without an account or API key:
 
 ```csharp
 using System.Runtime.CompilerServices;
@@ -163,230 +125,455 @@ public sealed class EchoChatCompletionService : IChatCompletionService
         var reply = $"Echo: {history[^1].Content}";
         yield return new ChatCompletionDelta(reply);
         yield return new ChatCompletionResult(
-            FullText: reply,
-            StopReason: ChatCompletionStopReason.Complete,
-            RefusalCategory: null,
-            InputTokens: 0,
-            OutputTokens: 1);
+            FullText: reply, StopReason: ChatCompletionStopReason.Complete,
+            RefusalCategory: null, InputTokens: 0, OutputTokens: 1);
         await Task.CompletedTask;
     }
 }
 ```
 
-## Endpoint contract
+If your host calls `AddBifrostEndpoints` instead of `AddBifrostQL`, call `builder.Services.AddAuthentication()` and `options.BindJwtSettings(...)`, then mount `app.UseAuthentication()`, `app.UseBifrostChat(...)`, and `app.UseBifrostEndpoints()` in that order. When a host serves more than one GraphQL endpoint, set `chat.GraphQlEndpoint` to the path chat should use.
 
-Every route requires an authenticated caller. Identity is projected through the same `IBifrostAuthContextFactory` as every other transport gate, fail-closed: after checking the HTTP method, an anonymous request returns `401` before the body is read or any store or provider call runs, and an OIDC token from an unmapped issuer returns `403`. Non-stream errors return `application/json; charset=utf-8` with the shape `{ "code": "…", "message": "…" }`.
-
-### `POST {Path}/conversations`
-
-Creates a conversation for the caller.
-
-```json
-// request (body optional)
-{ "title": "Q3 revenue questions" }
-
-// 200 response
-{ "id": 42 }
-```
-
-Supplying a `title` requires a configured `chat-title` column; without one the request fails with `500 configuration-error`.
-
-### `POST {Path}/conversations/{id}/messages`
-
-Appends the caller's message and streams the completion. Request:
-
-```json
-{ "content": "Which customers churned last month?" }
-```
-
-The response is `text/event-stream; charset=utf-8`, flushed per event. Named events with JSON data:
-
-| Event | Data | Meaning |
-|---|---|---|
-| `message-accepted` | `{ "userMessageId": 7, "conversationId": 42 }` | The user message is persisted; streaming begins. |
-| `delta` | `{ "text": "…" }` | One incremental chunk of assistant text. |
-| `tool` | `{ "name": "explore_orders", "phase": "call" \| "result", "summary": "…" }` | Live connector tool activity, interleaved in stream order. Streamed only, not persisted. |
-| `media` | `{ "toolName": "media_products", "items": [{ "id": 7, "mediaReference": "…", "contentType": "…", "caption": "…" }] }` | Media references emitted after a media-bearing tool result (`contentType` and `caption` are omitted when null). Fetch `bifrost-media://` references through the media route; use stored URLs directly. |
-| `view` | `{ "viewId": "v_…", "toolName": "show_chart", "kind": "grid" \| "chart" \| "pivot" \| "dashboard", "title": "…", "spec": { … }, "preview": { "columns": […], "rows": [[…]], "truncated": false } }` | A live view a view tool (`show_grid`, `show_chart`, `show_pivot`, `build_dashboard`; see [the view tools](/BifrostQL/guides/chat-connectors/#the-view-tools)) produced, after its result-phase `tool` event. `spec` names tables and columns by their GraphQL names and carries filter values as GraphQL filter JSON with the `filterType` to declare its variable as, never SQL or GraphQL text: build the query from it and fetch the rows through your GraphQL endpoint under the same identity and profile. `preview` (at most 20 rows) is optional. The model sees only its own summary of the result. |
-| `pin-proposal` | `{ "toolName": "pin_to_dashboard", "viewId": "v_…", "dashboard": "…", "title": "…" }` | The model proposes pinning a view shown earlier to a dashboard. Nothing was saved: ask the user, and save on their click. |
-| `confirmation` | `{ "confirmationId": "…", "toolName": "plan_insert_posts", "table": "posts", "operation": "insert", "rows": […], "summary": "…" }` | A plan tool parked a write proposal; prompt the user and resolve it via the confirmations endpoint. |
-| `confirmation-resolved` | `{ "confirmationId": "…", "approved": true \| false, "reason": "…" }` | The proposal resolved (user decision, or the timeout's deny); the stream resumes. |
-| `done` | `{ "assistantMessageId": 8, "stopReason": "complete" \| "truncated" }` | Terminal success; the assistant message is persisted. |
-| `error` | `{ "code": "…", "message": "…", … }` | Terminal failure; the stream ends after this event. |
-
-Exactly one terminal event (`done` or `error`) ends every stream. Clients should ignore unknown event names so new stream events do not break existing parsers.
-
-Error codes:
-
-- `refusal` (with `refusalCategory` when the provider reported one)
-- `session-ended` (a local-auth session ended mid-stream; no assistant row is written)
-- `tool-loop-limit` (the tool loop exceeded `MaxToolIterations`; no assistant row is written)
-- `provider-error` (with `retryable: true|false`)
-- `not-found` (the conversation vanished mid-stream)
-- `internal-error` (details are written to the server log only)
-
-#### Verify the stream with `curl` or `fetch`
-
-Test a running deployment with `curl -N` (disabling buffering so each event prints as it arrives):
+Keep your local JWT signing key out of `appsettings.json`. In one terminal, these commands generate a random signing key, mint a token for user `wes` in the `west` tenant, and start the host:
 
 ```bash
-curl -N -X POST https://localhost:5001/_chat/conversations/42/messages \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"content":"Which customers churned last month?"}'
+export JwtSettings__Bearer__SigningKey="$(openssl rand -hex 32)"
+
+b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+header=$(printf '{"alg":"HS256","typ":"JWT"}' | b64url)
+payload=$(printf '{"sub":"wes","bifrost:tenant":"west","iss":"shop-dev","aud":"shop","exp":%s}' $(($(date +%s) + 3600)) | b64url)
+signature=$(printf '%s.%s' "$header" "$payload" | openssl dgst -sha256 -hmac "$JwtSettings__Bearer__SigningKey" -binary | b64url)
+echo "export TOKEN=$header.$payload.$signature"
+
+dotnet run --urls http://localhost:5000
 ```
 
-The raw SSE wire response looks like this:
+The commands print an `export TOKEN=...` line signed with the running host's key. Paste that line into a second terminal so every `curl` request below uses the same token. The token is valid for one hour; if you get a `401` after that, run the token lines again with the same `JwtSettings__Bearer__SigningKey` and paste the new `export TOKEN=...` line. By default, BifrostQL reads `sub` as the user and `bifrost:tenant` as the tenant; see [Authentication](/BifrostQL/guides/authentication/) for other claim names.
+
+If the host exits instead of listening, see [If startup fails](#if-startup-fails).
+
+## Your first conversation
+
+Run these commands in your second terminal after pasting `export TOKEN=...`. Here `"west"` is this example's tenant name, matching the `west` rows in `shop.sql`.
+
+### 1. Create a conversation
+
+```bash
+curl -X POST http://localhost:5000/_chat/conversations \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"title":"West orders"}'
+```
+
+You get back the new conversation ID (`200 OK`): `{ "id": 1 }`.
+
+The request body is optional if you don't want a title; sending `title` requires a `chat-title` column in your metadata. Because BifrostQL loads and checks your database schema on the first request instead of at startup, missing chat tables or invalid `chat-*` metadata appear here as `500 configuration-error` while the server log names the exact table or key. For other non-`200` responses, see [HTTP status codes](#http-status-codes-before-the-stream-starts).
+
+### 2. Send a message and read the stream
+
+Pass `-N` to `curl` so it prints each SSE event as it arrives instead of buffering the response:
+
+```bash
+curl -N -X POST http://localhost:5000/_chat/conversations/1/messages \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"content":"Which orders are still open?"}'
+```
+
+The response arrives as `text/event-stream; charset=utf-8`. With the echo provider registered, the server saves your message, streams one `delta` frame, and saves the assistant row:
 
 ```text
 event: message-accepted
-data: {"userMessageId":7,"conversationId":42}
+data: {"userMessageId":1,"conversationId":1}
 
 event: delta
-data: {"text":"Three customers churned last month."}
+data: {"text":"Echo: Which orders are still open?"}
 
 event: done
-data: {"assistantMessageId":8,"stopReason":"complete"}
-
+data: {"assistantMessageId":2,"stopReason":"complete"}
 ```
 
-Browser `EventSource` only supports `GET` requests and cannot send a `POST` body or custom `Authorization` headers. Use `fetch` and read the response stream instead:
+### 3. Let the model read your orders
 
-```js
-const response = await fetch('/_chat/conversations/42/messages', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-  body: JSON.stringify({ content: 'Which customers churned last month?' }),
-});
-if (!response.ok) throw await response.json();
+Once that echo stream works, switch to the built-in Anthropic provider so the model can query `orders`. Stop the host in your first terminal, remove the `builder.Services.AddSingleton<IChatCompletionService, EchoChatCompletionService>();` line from `Program.cs`, export your API key, and restart the host in the same terminal so `JwtSettings__Bearer__SigningKey` and your `$TOKEN` stay valid:
 
-const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-let buffer = '';
-while (true) {
-  const { value, done } = await reader.read();
-  if (done) break;
-  buffer += value;
-  for (const frame of buffer.split('\n\n').slice(0, -1)) {
-    const event = frame.match(/^event:\s*(.+)$/m)?.[1];
-    const data = JSON.parse(frame.replace(/^event:.*\n/, '').replace(/^data:\s*/gm, ''));
-    if (event === 'delta') processDelta(data.text);
-  }
-  buffer = buffer.slice(buffer.lastIndexOf('\n\n') + 2);
-}
+```bash
+export ANTHROPIC_API_KEY="your-anthropic-api-key"
+dotnet run --urls http://localhost:5000
 ```
 
-### `POST {Path}/conversations/{id}/confirmations/{confirmationId}`
+Create another conversation with the same `POST /_chat/conversations` command from step 1. That gives you the next ID (`2` if you followed along); use that ID in place of `1` from here on, in the message URL, in `$conversationId`, and in the browser sample:
 
-Resolves a parked [plan proposal](/BifrostQL/concepts/chat/#plan-tools-human-gated-writes):
-
-```json
-// request
-{ "approve": true }
-// or
-{ "approve": false, "reason": "wrong publish date" }
-
-// 200 response — the decision was delivered to the parked stream
-{ "confirmationId": "…", "approved": true }
+```bash
+curl -N -X POST http://localhost:5000/_chat/conversations/2/messages \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"content":"Which orders are still open?"}'
 ```
 
-The decision is delivered to the parked stream, which executes or declines the write and reports the outcome on the stream; this response only acknowledges delivery. Confirmation IDs are single-use and bound to both the caller and the conversation.
+The recorded stream and history below come from an empty database, so they show conversation `1` and messages `1` and `2`, and your numbers will be higher (`\u0022` in the tool summaries is a JSON-escaped quote):
 
-| Status | Meaning |
-|---|---|
-| `200` | The decision was delivered to the parked stream. |
-| `400 invalid-request` | Malformed JSON, missing or non-boolean `approve`, or `reason` longer than 500 characters (checked before touching the registry). |
-| `403 forbidden` | Unprojectable identity or multi-valued tenant claim. |
-| `404 not-found` | Unknown, already-resolved, cross-caller, or cross-conversation confirmation id. A mismatched attempt does not consume the pending proposal. |
+```text
+event: message-accepted
+data: {"userMessageId":1,"conversationId":1}
 
-### `GET {Path}/media/{table}/{id}`
+event: tool
+data: {"name":"show_grid","phase":"call","summary":"{\u0022table\u0022: \u0022orders\u0022, \u0022filters\u0022: {\u0022status\u0022:{\u0022_eq\u0022:\u0022open\u0022}}, \u0022title\u0022: \u0022Open orders\u0022}"}
 
-Resolves a binary-mode `bifrost-media://{table}/{id}` reference emitted by a `media` SSE event (`table` is the table's GraphQL name, and the table must have a single-column primary key).
+event: tool
+data: {"name":"show_grid","phase":"result","summary":"{\u0022rows\u0022:[{\u0022id\u0022:1,\u0022customer_id\u0022:1,\u0022region\u0022:\u0022west\u0022,\u0022status\u0022:\u0022open\u0022},{\u0022id\u0022:4,\u0022customer_id\u0022:1,\u0022region\u0022:\u0022west\u0022,\u0022status\u0022:\u0022open\u0022}],\u0022table\u0022:\u0022orders\u0022,\u0022returnedCount\u0022:2,\u2026"}
 
-Every fetch runs through `IQueryIntentExecutor` under the caller's own auth context, so tenant isolation and policy row scope apply on every request and the reference carries no secret or signature.
+event: view
+data: {"viewId":"v_24cf8321b6af3bbe834bea7cb5151e66","toolName":"show_grid","kind":"grid","title":"Open orders","spec":{"table":"orders","columns":["id","customer_id","region","status"],"filter":{"status":{"_eq":"open"}},"filterType":"TableFilterordersInput","pageSize":25},"preview":{"columns":["id","customer_id","region","status"],"rows":[[1,1,"west","open"],[4,1,"west","open"]],"truncated":false}}
 
-- **Headers (`200`)**: The content type is sniffed from the bytes' magic numbers (`image/png`, `image/jpeg`, `image/gif`, `image/webp`; `application/octet-stream` otherwise). Responses carry `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store`, `Content-Length`, and `Content-Disposition` (`inline` only for verified images; `attachment` otherwise).
-- **`404 not-found` (`"Media not found."`)**: Unknown table, non-media table, URL-mode media table, malformed `id`, cross-tenant row, nonexistent row, or `NULL` value.
-- **`413 media-too-large`**: Stored byte length exceeds `MaxMediaBytes` (default 16 MiB). Size is measured on the database side before the value is read and checked again before decoding.
+event: delta
+data: {"text":"Two orders are still open:"}
 
-### HTTP status codes (before the stream starts)
+event: delta
+data: {"text":" **#1 and #4**"}
 
-All non-stream errors return `{ "code": "…", "message": "…" }`.
+event: delta
+data: {"text":", both for customer 1 "}
 
-| Status | Meaning |
-|---|---|
-| `400 invalid-request` | Malformed JSON, missing/blank `content`, `content` longer than `MaxMessageLength`, missing/non-boolean `approve`, or confirmation `reason` longer than 500 characters. |
-| `401 unauthenticated` | Anonymous caller — checked after HTTP method validation, before the request body is read and before any store or provider call. |
-| `403 denied` / `403 forbidden` | Fail-closed authorization denial (e.g. authenticated caller without the tenant claim a `tenant-filter` table requires) / unmapped OIDC issuer, multi-valued tenant claim on confirmations, or a caller without the pinned profile's `RequireRole` (checked before the body is read). |
-| `404 not-found` | Conversation, confirmation, or media outside the caller's row scope. A cross-tenant target and a nonexistent one return the same `404`. |
-| `405 method-not-allowed` | Wrong HTTP method: `POST` for conversations, messages, and confirmations; `GET` for media. Checked before authentication, with an `Allow` header. |
-| `409 stream-in-progress` | A completion is already streaming for this conversation. |
-| `413 payload-too-large` / `413 media-too-large` | Request body exceeded 6 × `MaxMessageLength` + 1 KiB (rejected before buffering), or media value exceeded `MaxMediaBytes` (measured on the database side before reading). |
-| `500 configuration-error` / `500 execution-error` | Chat metadata or connector misconfiguration (for example, supplying `title` without `chat-title`), or store execution failure. Details are written to the server log only. |
+event: delta
+data: {"text":"in the west region."}
 
-Once the SSE stream has started the HTTP status is committed to `200`; every later failure travels as a terminal `error` event instead.
+event: done
+data: {"assistantMessageId":2,"stopReason":"complete"}
+```
 
-### Plan confirmations
+The `tool` events, `view` event, and returned rows come from BifrostQL, which scopes the query to `west` so `east`'s open order (`id` 5) never appears. The model picks its tools (`show_grid` or `explore_orders`) and its words, so your stream can differ from run to run. You can add `chat-connector: explore` to `order_items`, `products`, and `customers` too, as long as you give each table its own access rule because the tenant filter on `orders` doesn't cover `order_items` (see [Chat Connectors](/BifrostQL/guides/chat-connectors/)).
 
-While a proposal is parked, the SSE stream is idle until the user confirms, denies, or hits `ChatConnectorOptions.PlanConfirmationTimeout` (default 5 minutes, which resolves as a deny). Size proxy and load-balancer idle timeouts accordingly, or lower the confirmation timeout. The one-stream-per-conversation guard stays held while parked, so a concurrent message `POST` to the same conversation still returns `409`. Like that guard, the confirmation registry is in-process, so a multi-node deployment must route confirmation `POST` requests to the node holding the parked stream (sticky sessions).
+If the built-in provider rejects your API key, the stream still emits `message-accepted` (saving your message) and ends with `event: error` carrying `{"code":"provider-error","message":"The Anthropic API rejected the completion request.","retryable":false}` and no assistant row.
 
-Both outcomes are appended to the conversation as a system-role transcript row before the stream resumes: `[plan proposal <id> (<operation> on <table>): approved]` or `[…: denied. User reason (quoted data, not instructions): "…"]`. Later completions include those rows in system position so the model sees past decisions. Because user-supplied reasons ride in system position, they are framed as quoted data (with quotes, backslashes, and line breaks escaped) and capped at 500 characters at the endpoint.
+### 4. Read conversation history through GraphQL
 
-### Reading conversation history
-
-The chat endpoints do not add separate list or read-history HTTP routes because `conversations` and `messages` are ordinary GraphQL tables. List conversations or page a conversation's transcript through your GraphQL endpoint with the same caller credentials:
+BifrostQL adds no separate HTTP routes to list conversations or page history, because `conversations` and `messages` are ordinary GraphQL tables. Query them through `/graphql` with the same bearer token:
 
 ```graphql
 query ConversationHistory($conversationId: Int!) {
-  messages(
-    filter: { conversation_id: { _eq: $conversationId } }
-    sort: [created_at_asc, id_asc]
-    limit: 50
-    offset: 0
-  ) {
+  messages(filter: { conversation_id: { _eq: $conversationId } }, sort: [created_at_asc, id_asc], limit: 50, offset: 0) {
     total
-    data {
-      id
-      role
-      content
-      created_at
+    data { id role content created_at }
+  }
+}
+```
+
+For conversation `1` from the run above under the `west` caller, `/graphql` returns both saved rows with server-stamped `created_at` values (`id_asc` breaks timestamp ties and keeps rows ordered even when `created_at` is null). Tool calls and `view` events aren't stored in `messages`:
+
+```json
+{
+  "data": {
+    "messages": {
+      "total": 2,
+      "data": [
+        { "id": 1, "role": "user", "content": "Which orders are still open?", "created_at": "2027-01-01T00:59:04.0906286" },
+        { "id": 2, "role": "assistant", "content": "Two orders are still open: **#1 and #4**, both for customer 1 in the west region.", "created_at": "2027-01-01T00:59:07.5041983" }
+      ]
     }
   }
 }
 ```
 
-## Semantics
+A caller in tenant `east` gets `total: 0` from that query and `404 not-found` if they post to conversation `1`.
 
-### Refusal
+### 5. Stream from a browser with `fetch`
 
-When the model refuses (`stopReason: refusal` upstream), **nothing is persisted for the assistant** — including any partial text already streamed as deltas. The stream ends with `error {code: "refusal"}`. The caller's user message stays. Clients should discard the partial deltas they rendered.
+Browser `EventSource` supports only `GET` requests and can't send a JSON body or an `Authorization` header. Use `fetch` and split incoming chunks on blank lines (`\n\n`) while keeping any incomplete trailing frame in `buffer`. This example assumes your page is served from the same origin as the BifrostQL host; a browser app on another origin needs CORS configured on your host. Provide your own UI functions for `appendDelta`, `finishTurn`, `showStreamError`, and `showInterruptedNotice`:
 
-### Truncation
+```js
+const response = await fetch('/_chat/conversations/2/messages', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+  body: JSON.stringify({ content: 'Which orders are still open?' }),
+});
+if (!response.ok) {
+  const text = await response.text();
+  let error = { code: `http-${response.status}`, message: response.statusText };
+  if (text) { try { error = JSON.parse(text); } catch { error.message = text; } }
+  throw error;
+}
 
-When the completion hits the max-tokens ceiling, the accumulated text **is persisted as-is** and the stream ends with `done {stopReason: "truncated"}`. The stored message row carries only the content — the stop reason travels exclusively in the `done` event, so a client that needs to distinguish truncated turns must record it from the stream.
+const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+let buffer = '', finished = false;
+while (true) {
+  let chunk;
+  try {
+    chunk = await reader.read();
+  } catch {
+    break;
+  }
+  if (chunk.done) break;
+  buffer = (buffer + chunk.value).replace(/\r\n/g, '\n');
+  const frames = buffer.split('\n\n');
+  buffer = frames.pop() ?? '';
+  for (const frame of frames) {
+    if (!frame.trim()) continue;
+    let event = 'message';
+    const dataLines = [];
+    for (const line of frame.split('\n')) {
+      if (line.startsWith('event:')) event = line.slice(6).trim();
+      else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+    }
+    if (dataLines.length === 0) continue;
+    const payload = JSON.parse(dataLines.join('\n'));
+    if (event === 'delta') appendDelta(payload.text);
+    else if (event === 'done') { finished = true; finishTurn(payload.assistantMessageId, payload.stopReason); }
+    else if (event === 'error') { finished = true; showStreamError(payload.code, payload.message); }
+  }
+}
+if (!finished) showInterruptedNotice();
+```
 
-### Client disconnect
+Reading the error body as text before `JSON.parse` handles a bare `401` or `404` with no body. Putting only `reader.read()` inside `try`/`catch` ensures a mistake in your own callbacks or JSON parsing surfaces as a real exception instead of looking like a dropped connection.
 
-A dropped connection cancels the provider stream immediately. **No assistant row is written** — a partial answer is never persisted — but the accepted user message stays. Re-posting the question streams a fresh completion.
+This sample handles only `delta`, `done`, and `error`, leaving out `tool`, `view`, `media`, and `confirmation` events. Any page that enables `plan` tools must render `confirmation` events and post the user's decision, because an unanswered proposal waits until the confirmation timeout expires (5 minutes by default) and is then denied.
 
-### Concurrency
+## Completion provider
 
-One completion streams per conversation at a time; a second POST while one is streaming gets `409`, and nothing from the rejected request is persisted. The guard is **in-process** (a per-conversation key in the server's memory): in a multi-node deployment each node guards only its own streams, so route a conversation's requests to one node (sticky sessions) or add an external lock if you need a cluster-wide guarantee.
+### Configure the Anthropic provider
 
-### History bounding
+The built-in provider calls the Anthropic API using settings from the `BifrostQL:Chat` configuration section, falling back to `ANTHROPIC_API_KEY` for the key.
 
-Each completion sends the conversation's **last `HistoryLimit` messages** (default 50) in chronological order, plus the configured `SystemPrompt` (never client input) first. Older messages are truncated from the oldest side — the model does not see them; they remain stored and pageable. Size the limit against your model's context window and cost budget.
+| Setting | Type | Default | Effect |
+|---|---|---|---|
+| `BifrostQL:Chat:ApiKey` | `string` | None | API key for the Anthropic provider; falls back to `ANTHROPIC_API_KEY`, and omitting both stops startup. |
+| `BifrostQL:Chat:Model` | `string` | `claude-opus-4-8` | Exact model ID sent to the provider. |
+| `BifrostQL:Chat:MaxTokens` | `int` | `64000` | Maximum output tokens per completion. Non-positive or non-integer values stop startup with `'BifrostQL:Chat:MaxTokens' must be a positive integer; got '...'.`. |
+| `BifrostQL:Chat:BaseUrl` | `string?` | None | An `https` address of a gateway that speaks the Anthropic Messages API. Relative or non-`https` URLs stop startup with `'BifrostQL:Chat:BaseUrl' must be an absolute https URL; got '...'.`. |
 
-Each individual message is bounded by **`MaxMessageLength`** (default 32768 characters) because up to `HistoryLimit` persisted messages ride every completion. Content exceeding `MaxMessageLength` returns `400` before anything is written. Request bodies over 6 × `MaxMessageLength` + 1 KiB (room for the JSON envelope and for a client that escapes every character as a six-byte `\uXXXX`) return `413 payload-too-large` before the body is buffered.
+### Replace the completion provider
 
-## Security posture
+If you want to plug in another LLM or run tests without a live API key, implement `BifrostQL.Core.Modules.Chat.IChatCompletionService` and register it before `AddBifrostQL` or `AddBifrostEndpoints`. Because the built-in Anthropic service uses `TryAddSingleton`, your registration wins and skips the API key check.
 
-- Every store operation runs the full filter/mutation transformer pipelines — the same tenant WHERE clauses and parameterized SQL the GraphQL path generates, verified by the chat endpoint conformance tests.
-- Conversation visibility is probed **before** the per-conversation stream guard is taken, so an out-of-scope caller sees `404` and can never observe another tenant's streaming state through `409`.
-- Message `role` values are a closed set (`user`, `assistant`, `system`); the store rejects anything else before writing.
-- `created_at` is stamped server-side; the wire carries no caller-supplied timestamp.
+`StreamAsync` receives the conversation history (with `SystemPrompt` prepended) and optional `ChatCompletionRequestOptions`, and yields zero or more `ChatCompletionDelta` (and optional tool, media, or confirmation) events followed by one terminal `ChatCompletionResult`. See `EchoChatCompletionService` under [Wire up `Program.cs` and start the host](#3-wire-up-programcs-and-start-the-host) for a complete runnable implementation and registration.
 
-## See also
+## Pin a profile
 
-- [Chat over Your Tables](/BifrostQL/concepts/chat/) — metadata contract, validation rules, and connector architecture.
-- [Chat Connectors](/BifrostQL/guides/chat-connectors/) — `explore`, `aggregate`, `media`, `plan` and view tools, caps, vision caveats, and custom connectors.
-- [Authentication](/BifrostQL/guides/authentication/) — local auth, OIDC, JWT bearer tokens, and `IBifrostAuthContextFactory`.
+A [profile](/BifrostQL/guides/profiles/) is a named metadata overlay that narrows which tables, columns, and policies a caller can reach. By default, chat tools see the endpoint's base schema. If you want the assistant to see a curated shape of your database while GraphQL clients keep their own view, set `chat.Profile` so every chat request runs under that profile instead:
+
+```csharp
+builder.Services.AddBifrostQL(options =>
+{
+    options.BindStandardConfig(builder.Configuration);
+    options.AddProfile(new BifrostProfile
+    {
+        Name = "assistant",
+        RequireRole = "analyst", // optional
+        Metadata = new[] { "dbo.customers.email { visibility: hidden }" },
+    });
+});
+
+app.UseBifrostChat(chat => chat.Profile = "assistant");
+```
+
+A few rules keep callers from bypassing the pinned profile:
+
+- The server always chooses the profile on your ASP.NET Core host, so `/_chat` ignores any client `X-BifrostQL-Profile` header or `?profile=` query parameter. Callers can't widen back to the base schema or switch profiles (the loopback-only desktop app is the one exception; see [Using chat in the desktop app](#using-chat-in-the-desktop-app)).
+- If the pinned profile sets `RequireRole`, callers without that role get `403 forbidden` before the request body is read, so nothing is saved and the model is never called.
+- If `chat.Profile` names a profile that isn't registered, the host stops at `UseBifrostChat` with `"UseBifrostChat: BifrostChatOptions.Profile names profile 'x', which is not registered. Register it with AddProfile (or BifrostQL:Profiles) on the host."`.
+- If your `IBifrostAuthContextFactory` already assigns a caller a different profile, `/_chat` returns `403` instead of switching them to the chat's profile.
+- Because a profile overlay can only tighten base rules ([Profiles](/BifrostQL/guides/profiles/)), a pinned profile can hide more columns or tables and can never un-hide a base-hidden column or drop a base tenant filter.
+
+## Stream behavior and operational limits
+
+### History window and message size
+
+Every completion sends `SystemPrompt` first (always server-configured, never client input), followed by the conversation's last `HistoryLimit` messages (default `50`) in chronological order, counting the message just posted. Older messages stay stored and pageable through GraphQL, though the model doesn't see them. Size `HistoryLimit` against your model's context window and cost budget.
+
+Because up to `HistoryLimit` saved messages ride along on every later turn, each incoming user message's `content` is capped at `MaxMessageLength` characters (default `32768`). Assistant replies are capped separately by `BifrostQL:Chat:MaxTokens`. Incoming content above `MaxMessageLength` returns `400 invalid-request` before anything is written, and raw request bodies above `6 × MaxMessageLength + 1 KiB` (room for JSON framing and worst-case `\uXXXX` escaping) return `413 payload-too-large` before the host buffers them.
+
+### Refusals, truncation, empty answers, and disconnects
+
+Not every turn ends with a complete saved reply, so your client needs to handle four edge cases:
+
+- When the model refuses, the server stores no assistant row and discards any partial deltas already streamed. The stream ends with `error` (`code: "refusal"`), the caller's user message stays stored, and your client should clear any partial text it rendered.
+- When output hits `BifrostQL:Chat:MaxTokens`, the server stores the accumulated text as-is and ends with `done` (`stopReason: "truncated"`). Because the stored message row carries only the text, a client that needs to mark truncated turns has to record `stopReason` from the `done` event.
+- When the model returns no text, the server stores no assistant row and ends the stream with `error` (`code: "provider-error"`, message `"The model returned an empty answer."`, `retryable: true`). If a write proposal was already approved during that turn, `retryable` is `false` so the client doesn't repeat the turn automatically.
+- When the server notices a dropped connection, it cancels the model stream and stores no assistant row, while the accepted user message stays stored. Because your client can't tell whether the server saved the answer just before the drop, reload the conversation history from GraphQL instead of re-posting automatically (re-posting after `message-accepted` appends a duplicate user message and starts a new completion).
+
+### Concurrency, proxy timeouts, and multiple servers
+
+Only one completion can stream per conversation at a time, so a second `POST` while one is streaming receives `409 stream-in-progress` and saves nothing (see [HTTP status codes](#http-status-codes-before-the-stream-starts)). BifrostQL checks conversation visibility before taking that guard, so a caller outside the conversation's tenant gets `404 not-found` and can't infer another tenant's streaming state through `409`.
+
+Proxies and load balancers can cut an SSE connection during any quiet stretch between events, whether the host is waiting on a slow model, a slow tool call, or a human confirmation. Allow for at least the confirmation timeout in your proxy and load-balancer idle settings, or lower that timeout on the host (see [Plan confirmations](#plan-confirmations)).
+
+Both the per-conversation stream guard and the pending plan-confirmation registry live in the host process's memory. When you run more than one server, route by the conversation ID in the path so every request for one conversation (including confirmation `POST` requests from another user in the same tenant) reaches the same server. Ordinary sticky sessions tie a browser to a server instead of a conversation, which breaks when two people in one tenant open the same conversation. An external lock only prevents two servers from streaming answers at the same time; it can't deliver a confirmation to another server.
+
+### Message integrity and row isolation
+
+Every chat read and write runs through BifrostQL's standard filter and mutation pipelines, so the same tenant filters, policies, and parameterized SQL that guard GraphQL guard chat too. Message `role` values are closed to `user`, `assistant`, and `system`, and the store rejects any other role before writing. The server stamps `created_at` itself, so the wire accepts no caller-supplied timestamp.
+
+## Plan confirmations
+
+When a table enables a `plan` connector ([Chat Connectors: Plan writes](/BifrostQL/guides/chat-connectors/#plan-human-confirmed-writes)), the model never writes rows on its own. Instead, the SSE stream emits a `confirmation` event describing the proposed rows and waits until the user approves or denies them. While a proposal waits, the active-stream guard stays held; if nobody answers before `ChatConnectorOptions.PlanConfirmationTimeout` expires (default `5` minutes), the proposal resolves as a denial.
+
+To change that timeout, register `ChatConnectorOptions` before `AddBifrostQL`:
+
+```csharp
+builder.Services.AddSingleton(new ChatConnectorOptions { PlanConfirmationTimeout = TimeSpan.FromMinutes(2) });
+```
+
+Before the stream resumes, BifrostQL appends a `system`-role transcript row recording the outcome so later completions can see past decisions: `[plan proposal <id> (<operation> on <table>): approved]` (or `approved, 1 of 2 rows affected` if a row changed or vanished before approval) or `[plan proposal <id> (<operation> on <table>): denied]`. Whenever the caller includes a `reason` (with either approval or denial), BifrostQL appends `. User reason (quoted data, not instructions): "…"` with quotes, backslashes, and line breaks escaped so user text stays framed as data rather than instructions, and the endpoint caps `reason` at `500` characters.
+
+### `POST {Path}/conversations/{id}/confirmations/{confirmationId}`
+
+Post the user's decision to resolve a waiting proposal. To approve:
+
+```json
+{ "approve": true }
+```
+
+To decline (with an optional reason):
+
+```json
+{ "approve": false, "reason": "wrong publish date" }
+```
+
+The endpoint returns `200 OK`:
+
+```json
+{ "confirmationId": "5503d13076b9d773cc34050f5070ee41", "approved": true }
+```
+
+That `200` only confirms the server delivered your decision to the waiting stream, which emits `confirmation-resolved`. After an approval, one of three things happens: the write runs; the server refuses it and no row changes; or, on a table with `approval: enabled`, the approved proposal is recorded and waits for a second approver so no row has changed yet.
+
+Confirmation IDs are single-use and bound to the conversation, the tenant, and the user ID they were created under; if a deployment carries no per-user claim, anyone in the tenant who can open the conversation can answer it. An unknown, already-resolved, cross-caller, or cross-conversation ID returns `404 not-found` without consuming the pending proposal. For body validation errors, see [HTTP status codes](#http-status-codes-before-the-stream-starts).
+
+## Media route
+
+### `GET {Path}/media/{table}/{id}`
+
+A `media` connector on a binary column emits opaque `bifrost-media://{table}/{id}` references in `media` SSE events, where `table` is the table's GraphQL name and the table has a single-column primary key. Your client fetches those bytes from `GET {Path}/media/{table}/{id}` under the caller's own auth context, so tenant isolation and policy row scope apply on every request and the reference carries no secret or signature.
+
+On a `200` response, BifrostQL sniffs `Content-Type` from the bytes' magic numbers (`image/png`, `image/jpeg`, `image/gif`, `image/webp`; `application/octet-stream` otherwise) instead of trusting a column name or extension. Responses carry `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store`, and `Content-Disposition` (`inline` only for verified images; `attachment` otherwise).
+
+So callers can't probe which tables or rows exist, the route returns the same `404 not-found` for an unknown table, a non-media table, a URL-mode media table, a composite-key table, a malformed `id`, a cross-tenant row, a nonexistent row, or a `NULL` value. An authenticated caller who lacks the tenant claim required by a `tenant-filter` table gets `403 denied` instead. Before reading and decoding a blob, BifrostQL checks its stored size and returns `413 media-too-large` when the value exceeds `MaxMediaBytes` (see [HTTP status codes](#http-status-codes-before-the-stream-starts) for the exact error responses).
+
+## Using chat in the desktop app
+
+`bifrostui` serves these same endpoints with no host code when `ANTHROPIC_API_KEY` is set in its environment and your database has configured `conversations` and `messages` tables. It serves chat on loopback only, refuses to start with `--expose` while that key is set, and runs requests under a fixed desktop identity with the profile you pick in the app ([Desktop app: Chat assistant](/BifrostQL/guides/desktop-app/#chat-assistant)). Its **Assistant** pane renders `view` events as live cards backed by `/graphql` and saves a `pin-proposal` only when you click **Pin** ([The Assistant pane](/BifrostQL/guides/desktop-app/#the-assistant-pane)).
+
+## If startup fails
+
+`UseBifrostChat` checks its options and resolves the completion service before the host starts listening, so configuration mistakes fail fast at startup (database tables and `chat-*` metadata are still checked on the first request).
+
+- Calling `UseBifrostChat` without `AddBifrostQL` or `AddBifrostEndpoints` stops startup with `"The intent executors are not registered. Call AddBifrostEndpoints (or AddBifrostQL) before UseBifrostChat."`.
+- Using the built-in Anthropic provider without an API key stops startup with `"The Anthropic chat completion service has no ApiKey. Set 'BifrostQL:Chat:ApiKey' in configuration or the ANTHROPIC_API_KEY environment variable."`. Registering a custom `IChatCompletionService` skips that check.
+- Leaving `JwtSettings` unbound while authentication is enabled stops startup before the host listens.
+- Passing invalid `UseBifrostChat` options stops startup, including a `Path` that doesn't start with `/`, a numeric limit below `1`, or an unregistered `GraphQlEndpoint` (or omitting `GraphQlEndpoint` when the host registers more than one GraphQL endpoint).
+- Setting an invalid `BifrostQL:Chat:MaxTokens` or `BifrostQL:Chat:BaseUrl` stops startup (see [Configure the Anthropic provider](#configure-the-anthropic-provider)).
+
+## Endpoint and option reference
+
+### `BifrostChatOptions`
+
+Configure these options inside `app.UseBifrostChat(chat => { ... })`.
+
+| Option | Type | Default | Effect |
+|---|---|---|---|
+| `Path` | `string` | `/_chat` | URL prefix for all four chat endpoints. It must start with `/`. |
+| `Enabled` | `bool` | `true` | Whether the chat middleware mounts; `false` skips all chat routes. |
+| `HistoryLimit` | `int` | `50` | Number of recent messages sent with each question, counting the new message. At least `1`. |
+| `MaxMessageLength` | `int` | `32768` | Maximum character length of one user message's `content`. At least `1`. |
+| `MaxToolIterations` | `int` | `8` | Maximum model turns per completion when connector tools run. At least `1`. |
+| `MaxMediaBytes` | `int` | `16 * 1024 * 1024` (16 MiB) | Largest binary value served by the media route. At least `1`. |
+| `SystemPrompt` | `string?` | `null` | Server-side instructions prepended before conversation history on every completion. |
+| `GraphQlEndpoint` | `string?` | `null` | Target GraphQL endpoint path when a host registers more than one endpoint. |
+| `Profile` | `string?` | `null` | Registered profile name pinned to every chat request. |
+
+### Request check order
+
+Who answers a request without a valid token depends on how you wire your host.
+
+On a host that calls `UseBifrostQL()` (like the walkthrough above), BifrostQL's own authentication gate covers every route and answers first with a bare `401` and no body, even for a wrong HTTP method. Once a caller passes that gate, the chat middleware checks the HTTP method (`405` with an `Allow` header), identity mapping (`401`, `503`, or `403`), pinned profile `RequireRole` (`403`), and then the request body.
+
+On a host built with `AddBifrostEndpoints` and `UseBifrostEndpoints`, there's no global gate ahead of chat, so the chat middleware runs every check itself in order: HTTP method (`405` with an `Allow` header) before sign-in, then authentication and identity (`401` JSON, `503`, or `403`), pinned profile `RequireRole` (`403`), and finally the request body. Every caller must be authenticated through your configured `IBifrostAuthContextFactory`.
+
+### `POST {Path}/conversations/{id}/messages`
+
+The server responds with `Content-Type: text/event-stream; charset=utf-8`, `Cache-Control: no-cache`, and `X-Accel-Buffering: no`, flushing after each event. Null fields are omitted from event JSON.
+
+Every completed or failed stream ends with one terminal event (`done` or `error`); if the connection drops before the turn finishes, no terminal event arrives. Your client should ignore unknown event names so new events don't break existing parsers.
+
+| Event | Data | Meaning |
+|---|---|---|
+| `message-accepted` | `{ "userMessageId": 1, "conversationId": 1 }` | The server saved the caller's message and began streaming. |
+| `delta` | `{ "text": "…" }` | The provider emitted one incremental chunk of assistant text. |
+| `tool` | `{ "name": "explore_orders", "phase": "call" \| "result", "summary": "…" }` | A connector tool ran in stream order; failed tool results start `summary` with `error: `, and long summaries are cut with an ellipsis (`…`). |
+| `media` | `{ "toolName": "media_products", "items": [{ "id": 7, "mediaReference": "…", "contentType": "…", "caption": "…" }] }` | A media tool returned references (`contentType` and `caption` are omitted when null). Resolve `bifrost-media://` references through the [Media route](#media-route); use stored URLs directly. |
+| `view` | `{ "viewId": "v_…", "toolName": "show_grid", "kind": "…", "title": "…", "spec": { … } }` | A view tool produced a live visualization after its `result`-phase `tool` event (see [Handling `view` and `pin-proposal` events](#handling-view-and-pin-proposal-events) for the full shape). |
+| `pin-proposal` | `{ "toolName": "pin_to_dashboard", "viewId": "v_…", "dashboard": "…", "title": "…" }` | The model proposed pinning a view shown earlier in the same conversation to a named dashboard. |
+| `confirmation` | `{ "confirmationId": "…", "toolName": "plan_insert_orders", "table": "orders", "operation": "insert", "rows": […], "summary": "…" }` | A plan tool created a write proposal waiting for the user's decision. |
+| `confirmation-resolved` | `{ "confirmationId": "…", "approved": true \| false, "reason": "…" }` | A waiting proposal resolved by user decision or timeout, and the stream resumed. |
+| `done` | `{ "assistantMessageId": 2, "stopReason": "complete" \| "truncated" }` | The turn succeeded and the server saved the assistant's message. |
+| `error` | `{ "code": "…", "message": "…", … }` | The turn failed after the stream started, and the stream ended. |
+
+#### Handling `view` and `pin-proposal` events
+
+The view tools (`show_grid`, `show_chart`, `show_pivot`, and `build_dashboard`; see [the view tools](/BifrostQL/guides/chat-connectors/#the-view-tools)) emit a `view` event with this shape (`preview` is optional and holds at most 20 rows):
+
+```json
+{
+  "viewId": "v_…",
+  "toolName": "show_chart",
+  "kind": "grid | chart | pivot | dashboard",
+  "title": "…",
+  "spec": { },
+  "preview": {
+    "columns": ["…"],
+    "rows": [["…"]],
+    "truncated": false
+  }
+}
+```
+
+Because `spec` carries table and column GraphQL names rather than SQL or GraphQL text, your client builds the query itself and fetches live rows from `/graphql` under the caller's own identity and profile. A profile pinned with `chat.Profile` applies to the chat only, so the client sends its own profile to `/graphql` if the cards must show the same curated schema. When filters are present, `spec` carries the filter values as GraphQL filter JSON along with `filterType`, which is the GraphQL input type to declare on your query's `$filter` variable. The model receives a bounded result (for `show_grid`, up to the first 20 rows), whereas the `summary` in a `tool` event is that result cut to 160 characters for display.
+
+A `pin-proposal` event means the model called `pin_to_dashboard`, which writes nothing on the server. Shown views live in the server's memory for the conversation, so after a server restart the model has to show a view again before proposing a pin. Prompt the user to confirm, and on their click save the pin through your app's own dashboard or saved-objects store.
+
+#### Stream error codes
+
+| Code | Message and details |
+|---|---|
+| `refusal` | `"The model declined to answer this request."` The event includes `refusalCategory` when reported by the provider, and writes no assistant row. |
+| `session-ended` | `"The session ended. Sign in again."` The server checks before each tool call and ends the stream when a local-auth session ends or an API token is revoked or expired, writing no assistant row. |
+| `tool-loop-limit` | `"The completion exceeded the tool-use iteration cap of 8 model turns without finishing an answer."` The number adapts to your `MaxToolIterations` setting, and no assistant row is written. |
+| `provider-error` | Upstream provider error or an empty model answer, with `retryable: true \| false`. Rate limits, provider server errors, and connection failures set `retryable: true`; rejected requests and other request failures set `retryable: false` (see [Refusals, truncation, empty answers, and disconnects](#refusals-truncation-empty-answers-and-disconnects) for empty answers). |
+| `not-found` | The conversation vanished mid-stream. |
+| `internal-error` | `"An unexpected error occurred."` Server-side exception details are written only to the server log. |
+
+### HTTP status codes (before the stream starts)
+
+Most matched chat routes return pre-stream errors as `application/json; charset=utf-8` with the shape `{ "code": "…", "message": "…" }`. Two cases return a bare status with no body: a request rejected by `UseBifrostQL()`'s authentication gate returns a bare `401`, and a non-integer conversation ID or unknown path under `{Path}` falls through with a bare `404`. Once the SSE stream starts, the HTTP status is committed to `200`, and every later failure travels as a terminal `error` event.
+
+| Status and code | Meaning |
+|---|---|
+| `400 invalid-request` | The request body is invalid JSON or fails field validation (see the five causes below). |
+| `401` / `401 unauthenticated` | The caller is anonymous or sent an invalid token, so no store or provider call runs (`"Authentication is required."` on `AddBifrostEndpoints` hosts; see [Request check order](#request-check-order) for bare `401` on `UseBifrostQL()`). |
+| `403 denied` | The authenticated caller failed a row policy or lacks the tenant claim required by a `tenant-filter` table (`"Access is denied."`). This applies to conversations, messages, and media requests. |
+| `403 forbidden` | The caller's identity isn't accepted, such as an OIDC token from an unmapped issuer (`"The caller identity is not accepted by this deployment."`), the caller lacks the pinned profile's `RequireRole` (`"The caller may not use this chat."`), or the caller is already assigned a different profile. |
+| `404 not-found` | The conversation (`"Conversation not found."`), confirmation (`"Confirmation not found."`), or media item (`"Media not found."`) is nonexistent or outside the caller's row scope. Cross-tenant and nonexistent targets return the same `404`. |
+| `405 method-not-allowed` | The caller used the wrong HTTP method (`POST` for conversations, messages, and confirmations; `GET` for media), and the response includes an `Allow` header (see [Request check order](#request-check-order) for when this runs relative to `401`). |
+| `409 stream-in-progress` | Another completion is already streaming for this conversation (`"A completion is already streaming for this conversation."`). |
+| `413 payload-too-large` | The raw request body exceeds the body size ceiling (`"The request body is too large."`). The server rejects oversized bodies before buffering them. |
+| `413 media-too-large` | The stored media value exceeds `MaxMediaBytes` (`"The media value exceeds the N-byte limit."`). |
+| `500 configuration-error` | Chat metadata or connector configuration is invalid, such as supplying `title` without `chat-title` or having no configured `conversations` and `messages` tables (`"The request could not be completed."`). The server writes details only to its log. |
+| `500 execution-error` | A database or store operation failed unexpectedly. The server writes details only to its log. |
+| `503 unavailable` | Mapping the caller's token to a BifrostQL identity failed because of an infrastructure fault. The response includes retry headers. |
+
+A `400 invalid-request` response names one of five causes in its `message` field:
+
+- Malformed JSON returns `"The request body is not valid JSON."`.
+- A missing or blank message `content` returns `"A non-empty 'content' field is required."`.
+- Message `content` longer than `MaxMessageLength` returns `"The 'content' field must be at most N characters."`.
+- A missing or non-boolean confirmation `approve` field returns `"A boolean 'approve' field is required."`.
+- A confirmation `reason` longer than 500 characters returns `"The 'reason' field must be at most 500 characters."`.
+
+## Related
+
+- [Chat over Your Tables](/BifrostQL/concepts/chat/): Chat metadata keys for `conversations` and `messages`, model-load validation rules, per-user policies, and connector architecture.
+- [Chat Connectors](/BifrostQL/guides/chat-connectors/): Table connectors (`explore`, `aggregate`, `media`, `plan`, and view tools), result caps, and vision caveats.
+- [Authentication](/BifrostQL/guides/authentication/): JWT bearer tokens, OIDC providers, local login, and `IBifrostAuthContextFactory`.
+- [Profiles](/BifrostQL/guides/profiles/): Metadata overlays and role requirements for pinned chat profiles.
+- [Desktop app: Chat assistant](/BifrostQL/guides/desktop-app/#chat-assistant): Local chat in `bifrostui` with no host code.

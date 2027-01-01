@@ -1,357 +1,136 @@
 ---
-title: "LLM Chat and Tool Connectors over SQL Tables"
-description: "Configure BifrostQL's LLM chat module over your own conversations and messages tables, with explore, binary/URL media, and human-confirmed plan write tools."
+title: "How LLM Chat Works over Your Tables"
+description: "How BifrostQL runs in-app LLM chat over your SQL tables, enforces caller permissions through connectors, and validates your chat configuration."
 ---
 
-The chat module runs LLM chat over your own database tables. You bring a
-conversations table and a messages table (any names, any extra columns), and metadata
-maps them onto the roles the chat surface needs. Because the tables are ordinary
-published tables you own, the rest of BifrostQL composes with them unchanged:
-`tenant-filter` scopes conversations per tenant, `encrypt` protects message content at
-rest, and `history` records a change trail of the chat itself.
+BifrostQL's chat module runs an in-app LLM assistant over two ordinary tables in your SQL database (`conversations` and `messages`). It stores chat history in those tables and exposes selected business tables to the language model as tools under each caller's own identity. If you want an external client such as Claude Desktop or an editor to query your database instead, use the [MCP Server](/BifrostQL/guides/mcp-server/).
 
-The built-in completion provider is the Anthropic API (`AnthropicChatCompletionService`),
-configured under `BifrostQL:Chat` with `ANTHROPIC_API_KEY` as a fallback and an optional
-`BaseUrl` for Anthropic-Messages-compatible gateways. To use another LLM provider,
-register your own `IChatCompletionService` before `AddBifrostEndpoints` or `AddBifrostQL`.
+## From question to stored answer
 
-:::note
-This page covers the **chat pair metadata, fail-fast validation, and connector
-architecture** (the tool-use loop, media tools, and human-gated plan writes). The
-HTTP/SSE endpoint contract is covered in the
-[LLM Chat Endpoints guide](/BifrostQL/guides/llm-chat/).
-:::
+Suppose you have the `shop` database (`customers`, `products`, `orders`, `order_items`) and add `conversations` and `messages` tables to store chat history. Running chat on your ASP.NET Core host takes four pieces: sign-in settings, a provider key for the built-in Anthropic provider, `UseBifrostChat` in your pipeline (see [LLM Chat Endpoints](/BifrostQL/guides/llm-chat/) for the working host setup), and metadata in `appsettings.json`. A host with its own completion service doesn't need that key.
 
-## Metadata
+Here is the metadata for `shop`. Both chat tables carry `tenant_id` and `orders` carries `region`, with `tenant-filter` comparing those columns against the caller's tenant (`"west"`), and `orders` opts into read access with `chat-connector: explore`:
 
-Exactly **one conversations table paired with one messages table** per model:
-
-```text
-dbo.conversations {
-  chat-conversations: enabled;
-  chat-title: Title
-}
-
-dbo.messages {
-  chat-messages: enabled;
-  chat-role: Role;
-  chat-content: Content;
-  chat-conversation-fk: ConversationId;
-  chat-created-at: CreatedAt
-}
-```
-
-| Key | Table | Description |
-|-----|-------|-------------|
-| `chat-conversations` | conversations | Opt-in marker; the only valid value is `enabled` |
-| `chat-title` | conversations | Optional title column |
-| `chat-messages` | messages | Opt-in marker; the only valid value is `enabled` |
-| `chat-role` | messages | Role column (`user`/`assistant`/...); string-typed |
-| `chat-content` | messages | Message body column; string-typed |
-| `chat-conversation-fk` | messages | Column referencing the conversations table's primary key |
-| `chat-created-at` | messages | Message timestamp column; date/time-typed |
-
-A conforming schema (SQL Server syntax; any supported dialect works with an integer
-identity primary key, string role/content columns, a date/time timestamp, and a
-single-column foreign key):
-
-```sql
-CREATE TABLE dbo.conversations (
-    Id    INT IDENTITY PRIMARY KEY,
-    Title NVARCHAR(256) NULL
-);
-
-CREATE TABLE dbo.messages (
-    Id             INT IDENTITY PRIMARY KEY,
-    ConversationId INT NOT NULL REFERENCES dbo.conversations(Id),
-    Role           NVARCHAR(16) NOT NULL,
-    Content        NVARCHAR(MAX) NULL,
-    CreatedAt      DATETIME2 NOT NULL
-);
-```
-
-Enable the chat endpoints in your ASP.NET Core pipeline after `UseAuthentication`, and
-configure the provider key through `BifrostQL:Chat:ApiKey` or the `ANTHROPIC_API_KEY`
-environment variable (`BifrostQL:Chat:Model` defaults to `claude-opus-4-8`;
-`BifrostQL:Chat:MaxTokens` defaults to `64000`; `BifrostQL:Chat:BaseUrl` accepts an
-optional `https` URL for Anthropic-Messages-compatible gateways):
-
-```csharp
-app.UseAuthentication();
-app.UseBifrostChat(chat =>
+```json
 {
-    chat.Path = "/_chat";
-    chat.SystemPrompt = "Answer questions about the order database.";
-});
-app.UseBifrostEndpoints();
+  "BifrostQL": {
+    "Metadata": [
+      "dbo.conversations { chat-conversations: enabled; chat-title: title; tenant-filter: tenant_id }",
+      "dbo.messages { chat-messages: enabled; chat-role: role; chat-content: content; chat-conversation-fk: conversation_id; chat-created-at: created_at; tenant-filter: tenant_id }",
+      "dbo.orders { tenant-filter: region; chat-connector: explore }"
+    ]
+  }
+}
 ```
 
-## Validation
+Here is what happens when a signed-in `west` user asks, "Which orders are still open?"
 
-Model load rejects an invalid configuration:
+1. **Your UI creates a conversation and posts the question.** Your frontend calls `POST /_chat/conversations` to create conversation `1`, then sends the question to `POST /_chat/conversations/1/messages` with the caller's login cookie or bearer token. BifrostQL verifies the caller, checks that conversation `1` belongs to `west`, and inserts a `user` row into `messages` with a server-side timestamp. With only `tenant-filter` configured, everyone signed in for `west` can open conversation `1`; scoping a conversation to one user takes a policy rule of your own ([Authorization](/BifrostQL/guides/authorization/)).
+2. **BifrostQL calls the model with recent history and tools.** BifrostQL loads up to 50 messages by default (`HistoryLimit`), including the message just posted, and prepends your system prompt on top if configured. It sends that history to the LLM provider along with the tools from every opted-in table, including `explore_orders` for `orders`.
+3. **The model queries `orders` as the caller.** The model calls `explore_orders` filtered to `status = "open"`. BifrostQL runs that query under the `west` caller's identity, so open `west` orders `1` and `4` return while open `east` order `5` stays hidden. The model gets up to 8 model turns by default (`MaxToolIterations`). If a tool fails, BifrostQL returns a short error result to the model, while full exceptions stay in the server log.
+4. **The answer streams back and lands in `messages`.** BifrostQL streams answer text and tool events over Server-Sent Events (SSE, a one-way HTTP stream), then stores the final answer text as an `assistant` row in `messages`. Each tool event carries the tool's name, its phase, and a summary of its arguments or result cut at 160 characters. A failed call's summary starts with `error: `. Tool events aren't saved to `messages`; aside from `user` and `assistant` rows, BifrostQL appends `system` rows only for write proposal outcomes.
 
-- Unknown `chat-*` keys and unknown opt-in tokens are rejected; present-but-empty
-  values are errors, not omissions.
-- The messages mapping is all-or-nothing: `chat-role`, `chat-content`,
-  `chat-conversation-fk`, and `chat-created-at` are required together.
-- Exactly one conversations table and one messages table — and never one without
-  the other.
-- Every mapped column must exist on its table; role/content must be string-typed and
-  created-at date/time-typed.
-- Both chat tables need a **single-column, integer-typed primary key**. Composite and
-  non-integer keys (including GUIDs) are rejected. Conversations list newest first by
-  key descending, and message paging breaks `created-at` ties by key ascending; that
-  ordering reflects creation order only for a monotonic integer identity key.
-- `chat-conversation-fk` must reference the conversations primary key through a
-  declared **single-column** foreign key or a [name-based match](/BifrostQL/guides/joins/#automatic-joins)
-  (for example `ConversationId` matching a `conversation(s)` table whose key has the
-  same type). The `join` metadata key does not create this link. A
-  composite foreign key that includes the column is rejected by name.
-- Both chat tables must be **published** (not `visibility: hidden`) and must not be
-  change-history **targets**. They *may* be history-**enabled** — recording the chat's
-  own change trail composes.
+If the model reaches that turn limit without finishing, BifrostQL ends the stream with a typed `tool-loop-limit` error and saves no assistant row. An empty model answer ends the turn with a `provider-error` and saves no assistant row either.
 
-Example model-load validation errors:
+## What stays yours and what BifrostQL handles
 
-```text
-  dbo.conversations [chat-conversations]: 'enabled' - primary-key column 'Id' has type 'uniqueidentifier', but the chat surface lists conversations newest first by ordering on this key descending; that ordering is only creation order for a monotonic integer-typed key (bigint/bigserial/int/int2/int4/int8/integer/mediumint/serial/smallint/smallserial/tinyint). Use an integer identity key for this chat table.
+Every chat request and built-in read or write applies the same [tenant filters](/BifrostQL/guides/modules/), [authorization policies](/BifrostQL/guides/authorization/), and hidden-column rules as a GraphQL request by that person. A custom connector gets the caller's context and has to pass it on itself.
 
-  dbo.messages [chat-messages]: 'enabled' - incomplete 'chat-messages' mapping; missing chat-created-at (all of chat-role/chat-content/chat-conversation-fk/chat-created-at are required together).
-```
+| Part | Who owns it |
+| --- | --- |
+| Chat tables and business data | You own `conversations`, `messages`, and every business table in your database. Your backups, SQL tools, and GraphQL queries read them like any other table. |
+| Frontend UI and authentication | You build the chat interface and configure ASP.NET Core authentication. BifrostQL requires a signed-in caller and uses your existing identity claims. |
+| Chat endpoints and tool loop | BifrostQL serves the HTTP and SSE chat routes, writes message rows, runs the tool loop, and enforces table rules on every built-in tool call. |
+| LLM provider | BifrostQL ships with an Anthropic Messages provider, or you can register your own completion service. See [LLM Chat Endpoints](/BifrostQL/guides/llm-chat/) for setup and provider options. |
 
 ## Chat connectors
 
-Beyond the conversation store, any table can be exposed **to the chat LLM as an
-LLM tool** by declaring connector types on it:
+By default, the model can't reach any of your business tables. You opt individual tables in with `chat-connector` in `BifrostQL:Metadata`, choosing one or more of three types.
+
+### `explore`
+
+- **Can do:** The model queries rows with `explore_<table>`, capped by default at 50 rows (`ExploreRowCap`) and 20,000 characters (`ExplorePayloadCharCap`). It also runs database-side `GROUP BY` summaries with the [aggregate tool](/BifrostQL/guides/chat-connectors/#the-aggregate-tool) (`aggregate_<table>`, capped at 100 groups). Any `explore` table also brings view tools (grid, chart, and pin to dashboard) along with their `view` and `pin-proposal` events; see [Chat Connectors](/BifrostQL/guides/chat-connectors/). Pinning proposes a pin only for a view already shown in the same conversation, and the server forgets those views when it restarts.
+- **Can't do:** The model can't read `visibility: hidden` columns, can't filter or sort on `encrypt` columns (projected values still decrypt or mask per caller), and never receives binary column bytes from `explore`, `aggregate`, or view tools.
+
+:::caution[An `explore` connector on `messages` isn't limited to the active conversation]
+You can add `chat-connector: explore` to `conversations` or `messages` so the model can search past chats. Both `explore_messages` and `aggregate_messages` follow the table's row rules, so the tool sees every message the caller may read across all their visible conversations. Leave `explore` off `messages` if one conversation must stay isolated from others.
+:::
+
+### `media`
+
+- **Can do:** The model looks up rows with a `chat-media-column` and returns stored URLs for string columns or opaque references fetched through a signed-in chat route for binary columns. Turning on `chat-media-vision: enabled` on a binary column lets the model inspect an individual image up to 3,500,000 bytes by default (`MediaVisionByteCap`).
+- **Can't do:** With vision off, image bytes don't reach the model, though your app can still fetch them through the signed-in media route. The model also can't read hidden columns or serve an `encrypt` media column.
+
+### `plan`
+
+- **Can do:** Nothing is written until somebody approves. The model proposes `insert`, `update`, or `delete` batches of up to 20 rows by default (`PlanRowCap`) for operations listed in `chat-plan-operations`, then pauses the stream until the user responds. When the user approves, BifrostQL tries the write in one transaction under the caller's identity, and the table's own rules still decide the outcome. See [Chat Connectors](/BifrostQL/guides/chat-connectors/) for pre-proposal row and column checks, `approval: enabled` tables, and rows that change before approval.
+- **Can't do:** The model can't write on its own, can't call an operation you didn't allow-list (`delete` is never implied), and can't queue a second proposal while one is waiting. A denied proposal, or one left unanswered for 5 minutes by default (`PlanConfirmationTimeout`), writes no business data; the conversation gets a `system` row recording the denial and any reason the user gave, and the model receives that reason so it can revise. Approved proposals add a `system` row recording the outcome too.
+
+If the model needs a tool outside SQL, such as calling an internal service, you can register custom connectors alongside the built-in ones. See [Chat Connectors](/BifrostQL/guides/chat-connectors/) for connector metadata keys, tool schemas, cap tuning, approval behavior, and custom connector registration.
+
+## Your two chat tables
+
+Each BifrostQL database configuration can declare one conversations table paired with one messages table, even if it spans multiple SQL schemas. You can use whatever table and column names you already have, mapped in `BifrostQL:Metadata` inside `appsettings.json` (or any ASP.NET Core configuration source) as shown in the `shop` example above.
+
+| Key | Table | Purpose |
+| --- | --- | --- |
+| `chat-conversations` | `conversations` | The conversations table sets this key to `enabled` to opt in; no other value is valid. |
+| `chat-title` | `conversations` | An optional column holds the conversation title. |
+| `chat-messages` | `messages` | The messages table sets this key to `enabled` to opt in; no other value is valid. |
+| `chat-role` | `messages` | A required string column stores `user`, `assistant`, or `system`. |
+| `chat-content` | `messages` | A required string column stores the message text. |
+| `chat-conversation-fk` | `messages` | A required single-column link points to the conversations primary key. |
+| `chat-created-at` | `messages` | A required date/time column stores each message's timestamp. |
+
+Both tables require a single-column integer primary key; composite keys and non-integer keys such as GUIDs are rejected. Use an auto-incrementing integer key (`IDENTITY` or `SERIAL`), because BifrostQL lists conversations newest first by key descending and breaks message timestamp ties by key ascending. The validator checks only that each key is an integer type.
+
+For a single-tenant app, omit `tenant_id` from both chat tables and remove `tenant-filter: tenant_id` from their metadata. Without `tenant-filter`, every signed-in caller can open any conversation unless you add an authorization policy of your own ([Authorization](/BifrostQL/guides/authorization/)). Remove `tenant-filter: region` from `orders` as well, or a caller without a tenant claim is refused when the model queries `orders`.
+
+You can add extra columns to either table as long as they're nullable or have a database default, because BifrostQL doesn't fill them. A `tenant-filter` column like `tenant_id` below is the exception: BifrostQL fills it from the caller's tenant on insert. The SQL below uses SQL Server syntax; other supported databases have their own syntax for identity keys, string columns, and timestamps.
+
+```sql
+CREATE TABLE dbo.conversations (
+    id        INT IDENTITY PRIMARY KEY,
+    tenant_id NVARCHAR(64) NOT NULL,
+    title     NVARCHAR(256) NULL
+);
+
+CREATE TABLE dbo.messages (
+    id              INT IDENTITY PRIMARY KEY,
+    tenant_id       NVARCHAR(64) NOT NULL,
+    conversation_id INT NOT NULL REFERENCES dbo.conversations(id),
+    role            NVARCHAR(16) NOT NULL,
+    content         NVARCHAR(MAX) NULL,
+    created_at      DATETIME2 NOT NULL
+);
+```
+
+## What stops a bad configuration
+
+A missing key for the built-in Anthropic provider, invalid chat options, or an unregistered profile stops the host at startup. Chat and connector metadata are validated when BifrostQL loads your database schema; `UseBifrostChat` doesn't load the schema at startup. If that metadata is invalid, the host stays up, logs the problem, and refuses requests: GraphQL returns a configuration-invalid message, and chat returns HTTP `500` with code `configuration-error`. Run `bifrost config-validate --config appsettings.json --connection-string "<your connection string>"` before deploying to check both your rules and your live schema with the same validator ([Validating configuration](/BifrostQL/reference/configuration/#validating-configuration)); without `--connection-string`, it only parses the rules.
+
+Schema load refuses your chat-table configuration if any of these fail:
+
+- **Paired tables:** Your configuration must declare one conversations table and one messages table together, never one alone or more than one of either.
+- **All four message keys:** `chat-messages: enabled` must appear with `chat-role`, `chat-content`, `chat-conversation-fk`, and `chat-created-at` together.
+- **Known keys and values:** Every `chat-*` key must be recognized (prefix custom keys with `x-`), every opt-in token must be valid, and no value may be empty.
+- **Existing columns and types:** Every mapped column must exist on its table, with string types for `chat-role` and `chat-content` and a date/time type for `chat-created-at`.
+- **Single-column conversation link:** `chat-conversation-fk` must match the conversations primary key through a single-column foreign key or a [name-based match](/BifrostQL/guides/joins/#automatic-joins); composite foreign keys and `join`-only links are rejected.
+- **Published, non-history tables:** Both tables must stay published (no `visibility: hidden`) and can't be change-history storage targets (history-enabled tables pass validation).
+
+Schema load also validates connector metadata and rejects misconfigured `explore`, `media`, or `plan` tables; see [Chat Connectors](/BifrostQL/guides/chat-connectors/) for the connector validation rules.
+
+Here is the validation error in the server log when `chat-created-at` is left out:
 
 ```text
-dbo.orders { chat-connector: explore,plan; chat-plan-operations: insert,update }
-
-dbo.documents {
-  chat-connector: media;
-  chat-media-column: Image;
-  chat-media-vision: enabled;
-  chat-media-caption: Caption;
-  chat-tool-description: Scanned contract documents
-}
+dbo.messages [chat-messages]: 'enabled' - incomplete 'chat-messages' mapping; missing chat-created-at (all of chat-role/chat-content/chat-conversation-fk/chat-created-at are required together).
 ```
 
-- **`explore`** — the model can read and query the table. Any published table
-  qualifies; no extra columns needed. `visibility: hidden` columns are excluded
-  from the tool entirely, encrypted columns cannot be filter/sort predicates
-  (their values still project, decrypted or masked per the caller's roles), and
-  results are capped at `ExploreRowCap` (default `50` rows) and
-  `ExplorePayloadCharCap` (default `20,000` characters) with explicit truncation notes.
-  The table also gets an `aggregate_<table>` tool: a `GROUP BY` the database runs
-  (count, distinct count, sum, average, min, max, by column or date period, top-N),
-  at most 100 groups with `truncated: true` past that. See
-  [The aggregate tool](/BifrostQL/guides/chat-connectors/#the-aggregate-tool).
-  The messages-table caveat below applies to it too.
-- **`media`** — the model can look up an image/file column (`chat-media-column`)
-  and hand out references to it. The serving mode is derived from the column type
-  — a binary column serves bytes through the auth-gated media route, a string
-  column serves stored URLs — and `chat-media-vision: enabled` (binary mode only)
-  lets the model view images itself. See [Media tools](#media-tools) below.
-- **`plan`** — the model can propose gated writes, limited to the
-  `chat-plan-operations` allow-list. `delete` is never implied; it must be listed
-  explicitly, and the table must have a primary key.
-
-Model load rejects invalid connector configuration as well: unknown tokens, stray
-media/plan keys without their type token, missing or wrongly-typed columns,
-encrypted `chat-media-column` columns, and unpublished or history-target tables are
-all rejected.
-The chat pair tables themselves **may** be connectors — "explore my own
-conversation history" is a legitimate tool, and the row-scope transformers guard
-connector reads exactly as they guard the chat store's. Note the scope that
-implies: an explore tool on the **messages table is tenant-scoped, not
-conversation-scoped** — the model can read messages from any conversation within
-the caller's tenant, by design. If a chat surface must not see sibling
-conversations, do not mark the messages table `explore`.
-
-Custom connectors implement `IChatConnector` and register with
-`AddChatConnector<T>()` (mirroring `AddFilterTransformer`). A connector owns both
-the tool definitions the model sees — prescriptive *when-to-call* descriptions,
-incorporating `chat-tool-description` when present — and the execution behind
-them. Tool names must be unique across all connectors; a collision fails fast
-with an error naming both connectors and the tool.
-
-```csharp
-builder.Services.AddBifrostQL(options => options
-    .AddChatConnector<MyCustomConnector>());
-```
-
-### The tool-use loop
-
-When any connector exposes tools, the completion becomes a **multi-turn tool
-loop** inside the completion service:
-
-1. The request carries every connector tool. When the model stops to call tools,
-   **all** tool calls of the turn execute under the **caller's own auth
-   context**: in parallel, or one at a time in tool-block order when the turn
-   includes a confirmation-gated `plan_*` tool, so at most one write proposal waits
-   for the user — reads and writes ride the intent executors with tenant
-   isolation, policy, and the rest of the transformer pipeline applied, exactly
-   like any other transport. There is no ambient identity.
-2. All results return to the model in one message (the Anthropic `tool_result`
-   contract) and the loop continues until the model finishes its answer.
-3. A connector failure is fed back to the model as an `is_error` tool result —
-   the model sees the error text (for an unexpected exception, only
-   `Tool '<name>' failed: <ExceptionType>.`; the detail goes to the server log) and recovers; the stream itself never crashes on
-   a tool fault.
-4. The loop is capped at `MaxToolIterations` model turns (default **8**,
-   configurable on `BifrostChatOptions`). Exceeding the cap is a **typed
-   error** — the SSE stream ends with `error {code:"tool-loop-limit"}` and **no
-   assistant row is persisted**.
-
-Tool activity streams live as SSE `tool` events (`{name, phase, summary}`,
-`phase` ∈ `call`/`result`) interleaved with the text deltas, so clients can show
-progress. The persistence contract is unchanged by tools: the assistant row is
-the **final answer text only** — the tool transcript is streamed, not stored.
-
-A typical tool-backed SSE stream:
-
-```text
-event: message-accepted
-data: {"userMessageId":7,"conversationId":42}
-
-event: tool
-data: {"name":"explore_orders","phase":"call","summary":"{\"filters\":{\"status\":{\"_eq\":\"pending\"}},\"limit\":10}"}
-
-event: tool
-data: {"name":"explore_orders","phase":"result","summary":"{\"rows\":[{\"id\":101,\"status\":\"pending\",\"total\":48.50}]}"}
-
-event: delta
-data: {"text":"There is 1 pending order (#101 for $48.50)."}
-
-event: done
-data: {"assistantMessageId":8,"stopReason":"complete"}
-```
-
-When a completion reaches `MaxToolIterations` without finishing, the stream ends with
-a terminal `error` event and no assistant row is stored:
-
-```text
-event: error
-data: {"code":"tool-loop-limit","message":"The completion exceeded the tool-use iteration cap of 8 model turns without finishing an answer."}
-```
-
-### Media tools
-
-A `chat-connector: media` table becomes one `media_<table>` lookup tool. It
-shares the explore tool's `filters`/`sort`/`limit`/`offset` input surface (same
-hidden-column and encrypted-predicate rules; the media content column itself is
-never a predicate) but its result shape is **fixed** — no columns projection:
-
-```json
-{"rows": [{"id": 7, "caption": "Contract page 1",
-           "mediaReference": "bifrost-media://documents/7"}]}
-```
-
-The `chat-media-column` cannot be field-encrypted (`encrypt`). Media serving streams
-the raw column value without decrypting it, so model load rejects encrypted media
-columns.
-
-The `mediaReference` depends on the serving mode derived from the media column's
-type:
-
-- **URL mode** (string column) — the stored URL, verbatim. The client uses it
-  directly; the server never fetches it.
-- **Binary mode** (binary column) — the opaque reference
-  `bifrost-media://<table>/<id>`, resolved by `GET {Path}/media/{table}/{id}` on
-  the chat endpoints. The route is **auth-gated and re-authorizing**: every fetch
-  reads the row through the intent executor under the caller's own context, so
-  tenant isolation and policy scope apply on each request and the reference
-  carries no secret — it needs no signature, no expiry, and no token store.
-  Unknown tables, non-media tables, URL-mode tables, cross-tenant rows, and
-  nonexistent rows all answer the same 404. The route caps served values at
-  `BifrostChatOptions.MaxMediaBytes` (default `16,777,216` bytes / 16 MiB), measured
-  on the database side before reading the bytes; an oversized value returns `413`
-  with `code: "media-too-large"`. The response content type is sniffed from the
-  bytes' magic numbers (png/jpeg/gif/webp; `application/octet-stream` otherwise) —
-  the media contract has no content-type column. The bytes themselves never ride
-  the lookup payload or the model conversation.
-
-Alongside the SSE `tool` events, a media-bearing tool result is followed by one
-`media` event the client renders from:
-
-```text
-event: media
-data: {"toolName":"media_documents","items":[
-  {"id":7,"mediaReference":"bifrost-media://documents/7","caption":"Contract page 1"}]}
-```
-
-**Vision** — setting `chat-media-vision: enabled` adds a `view_image_id` input to the
-media tool. This flag is valid only on binary-mode media columns; model load rejects
-it on URL columns. When the model supplies a single row id (it cannot combine
-`view_image_id` with lookup arguments), the connector reads that row's bytes under the
-caller's auth context and attaches them to the tool result as a base64 image block so
-the model sees the image.
-
-Vision guard rails (all returned as model-visible errors):
-
-- The row must be visible to the caller; cross-tenant and nonexistent ids fail
-  identically.
-- The bytes must sniff as `image/png`, `image/jpeg`, `image/gif`, or `image/webp`.
-- Raw image size cannot exceed `ChatConnectorOptions.MediaVisionByteCap` (default
-  `3,500,000` bytes, keeping base64 output under the provider's ~5 MB per-image
-  limit).
-
-With vision off, `view_image_id` does not exist in the tool schema and media bytes
-never leave the server.
-
-### Plan tools: human-gated writes
-
-A `chat-connector: plan` table becomes one tool **per operation in its
-`chat-plan-operations` allow-list** — `plan_insert_<table>`,
-`plan_update_<table>`, `plan_delete_<table>`. A disallowed operation has no tool
-in the schema, and `delete` is never implied.
-
-Every plan write follows five rules in order:
-
-1. **A plan tool call never writes.** It validates the proposed rows (rejecting
-   unknown and hidden columns identically, blocking database-generated columns, and
-   requiring the full primary key for updates and deletes) and sends an SSE
-   `confirmation` event to the client. The stream then pauses between provider turns
-   with no upstream request held open until the user responds. Cap: `20` rows per
-   proposal (`ChatConnectorOptions.PlanRowCap`).
-2. **An approved proposal runs under the original caller's identity in one
-   transaction.** Confirmed rows execute through `IMutationIntentExecutor.ExecuteBatchAsync`
-   with the full mutation transformer chain (tenant stamp, policy, validation, audit,
-   encryption) and in-transaction hooks (change history, CDC outbox). All rows commit
-   in one transaction. A transformer veto on any row rolls the proposal back, and the
-   model receives a sanitized `is_error` result.
-3. **A denied proposal writes nothing.** The model receives a declined (non-error)
-   tool result carrying the user's reason so it can revise the proposal. An unanswered
-   proposal denies itself after `5` minutes
-   (`ChatConnectorOptions.PlanConfirmationTimeout`).
-4. **Each confirmation id is single-use and scoped.** The id is cryptographically
-   random, bound to the requesting identity (tenant and user) and conversation, and
-   expires when the waiting stream ends. An unknown, reused, cross-identity, or
-   cross-conversation id returns the same `404`.
-5. **Both outcomes are recorded in the conversation.** Before the stream resumes, the
-   middleware appends a system-role transcript row
-   (`[plan proposal <id> (<operation> on <table>): approved/denied…]`) so the stored
-   history records what the user authorized.
-
-### Limits and options
-
-Connector limits live on `ChatConnectorOptions` (register a custom singleton before
-`AddBifrostEndpoints` or `AddBifrostQL` to override defaults). Endpoint limits live on
-`BifrostChatOptions` (passed to `UseBifrostChat`).
-
-| Option | Class | Type | Default | When exceeded |
-|--------|-------|------|---------|---------------|
-| `ExploreRowCap` | `ChatConnectorOptions` | `int` | `50` | Truncates the result set and notes the truncation in the payload |
-| `ExplorePayloadCharCap` | `ChatConnectorOptions` | `int` | `20,000` | Drops rows from the end until the payload fits and notes the omission in the payload |
-| `MediaVisionByteCap` | `ChatConnectorOptions` | `int` | `3,500,000` bytes | Returns a model-visible `ChatToolInputException` error; bytes are not attached |
-| `PlanRowCap` | `ChatConnectorOptions` | `int` | `20` | Returns a model-visible error naming the cap; does not trim the proposal |
-| `PlanConfirmationTimeout` | `ChatConnectorOptions` | `TimeSpan` | `5` minutes | Denies the waiting proposal, writes nothing, and sends a declined tool result to the model |
-| `MaxToolIterations` | `BifrostChatOptions` | `int` | `8` | Ends the SSE stream with `error {code:"tool-loop-limit"}` and persists no assistant row |
-| `MaxMediaBytes` | `BifrostChatOptions` | `int` | `16,777,216` bytes (16 MiB) | Returns HTTP `413` (`media-too-large`) before reading the blob into memory |
+Add `chat-created-at: created_at` to the `dbo.messages` metadata entry and run `bifrost config-validate` again to confirm the fix.
 
 ## Related
 
-- [LLM Chat Endpoints guide](/BifrostQL/guides/llm-chat/) — HTTP routes, SSE event shapes, and [plan confirmations](/BifrostQL/guides/llm-chat/#plan-confirmations)
-- [Chat Connectors guide](/BifrostQL/guides/chat-connectors/) — operator reference for connector metadata, tool generation, caps, confirmation protocol, vision caveats, and custom connectors
-- [Chat metadata reference](/BifrostQL/reference/configuration/#chat-metadata) — key table for the conversations/messages pair
-- [Chat connector metadata reference](/BifrostQL/reference/configuration/#chat-connector-metadata) — key table for `explore`, `media`, and `plan` connectors
+- [LLM Chat Endpoints](/BifrostQL/guides/llm-chat/): host setup with `UseBifrostChat`, sign-in and provider configuration, pinned profiles, and the HTTP, SSE, and [plan confirmation](/BifrostQL/guides/llm-chat/#plan-confirmations) contract.
+- [Chat Connectors](/BifrostQL/guides/chat-connectors/): `explore`, `media`, and `plan` configuration, view tools, cap tuning, validation rules, and custom connectors.
+- [Chat metadata reference](/BifrostQL/reference/configuration/#chat-metadata): key reference for the conversations and messages pair.
+- [Chat connector metadata reference](/BifrostQL/reference/configuration/#chat-connector-metadata): key reference for `explore`, `media`, and `plan` connectors.

@@ -1,0 +1,140 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:03.015
+Ada Park paid 313 dollars for order 1,
+
+00:00:03.015 --> 00:00:04.602
+yet it's still open.
+
+00:00:04.902 --> 00:00:06.277
+How does the shop find out?
+
+00:00:06.795 --> 00:00:08.393
+Usually you build an endpoint,
+
+00:00:08.393 --> 00:00:09.299
+check signatures,
+
+00:00:09.299 --> 00:00:10.950
+track which events you've seen,
+
+00:00:10.950 --> 00:00:12.175
+and save any that fail.
+
+00:00:13.472 --> 00:00:16.051
+BifrostQL is a .NET library that serves
+
+00:00:16.051 --> 00:00:18.366
+your SQL database as a GraphQL API.
+
+00:00:18.366 --> 00:00:20.879
+One route in settings is the endpoint,
+
+00:00:20.879 --> 00:00:24.053
+checks the signature, and takes the event's I.D.
+
+00:00:24.253 --> 00:00:26.646
+In Postgres, the shop's own inbox table
+
+00:00:26.646 --> 00:00:28.855
+refuses repeats with its unique key.
+
+00:00:29.174 --> 00:00:31.071
+There's no webhook code in the host.
+
+00:00:32.953 --> 00:00:34.817
+BifrostQL writes the inbox row.
+
+00:00:34.817 --> 00:00:37.161
+In that transaction, the shop's trigger
+
+00:00:37.161 --> 00:00:39.686
+updates the order and records the payment.
+
+00:00:39.686 --> 00:00:40.949
+When recording fails,
+
+00:00:40.949 --> 00:00:43.534
+the shop's SQL saves the error on that row.
+
+00:00:44.885 --> 00:00:47.117
+We don't have the provider here, so a local
+
+00:00:47.117 --> 00:00:49.452
+stand-in script signs the event the same way.
+
+00:00:49.752 --> 00:00:51.800
+BifrostQL answers 200.
+
+00:00:52.293 --> 00:00:55.038
+The event's in webhook_inbox. With this rule,
+
+00:00:55.038 --> 00:00:57.905
+nobody can read the stored events over GraphQL.
+
+00:00:58.155 --> 00:01:00.757
+There's one payment of 313 dollars,
+
+00:01:00.757 --> 00:01:02.467
+and order 1 reads paid.
+
+00:01:03.478 --> 00:01:05.595
+Providers retry when unsure.
+
+00:01:05.595 --> 00:01:07.333
+On the same event I.D.,
+
+00:01:07.333 --> 00:01:09.752
+BifrostQL says it's a duplicate,
+
+00:01:10.052 --> 00:01:11.473
+and there's still one payment.
+
+00:01:12.467 --> 00:01:14.638
+That retry used the right secret.
+
+00:01:14.638 --> 00:01:15.954
+This forgery didn't.
+
+00:01:16.204 --> 00:01:19.331
+BifrostQL answers 401, stores nothing,
+
+00:01:19.331 --> 00:01:21.224
+and order 4 stays open.
+
+00:01:22.248 --> 00:01:24.853
+An event arrives before order 6 exists.
+
+00:01:25.103 --> 00:01:27.578
+That still gets 200. It means received,
+
+00:01:27.578 --> 00:01:29.292
+and retrying wouldn't help.
+
+00:01:29.292 --> 00:01:32.085
+The row stays, saying "There is no order 6."
+
+00:01:33.109 --> 00:01:34.843
+A retry comes back duplicate,
+
+00:01:34.843 --> 00:01:36.457
+and the row stays as it is.
+
+00:01:36.957 --> 00:01:39.691
+Once the order exists, someone or a scheduled
+
+00:01:39.691 --> 00:01:41.938
+job has to rerun the shop's function.
+
+00:01:41.938 --> 00:01:44.125
+We run it by hand. The error clears,
+
+00:01:44.375 --> 00:01:45.749
+and order 6 is paid.
+
+00:01:46.872 --> 00:01:48.800
+That's how the shop finds out.
+
+00:01:48.800 --> 00:01:50.406
+Orders 1 and 6 read paid.
+

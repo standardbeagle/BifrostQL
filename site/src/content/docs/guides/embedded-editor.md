@@ -255,7 +255,7 @@ Use the **Editor** when you want a ready-made admin surface. Reach for [`@bifros
 
 - [Desktop Database Explorer App](/BifrostQL/guides/desktop-app/)
 - [Hosted SPA / API Mode](/BifrostQL/guides/hosted-spa/)
-- [React Hooks & Components](/BifrostQL/guides/react-hooks/)
+- [React Hooks and Tables](/BifrostQL/guides/react-hooks/)
 - [Authentication](/BifrostQL/guides/authentication/)
 - [Metadata Key Reference](/BifrostQL/reference/metadata-keys/)
 - [`_dbSchema` Reference](/BifrostQL/reference/db-schema/)

@@ -1,0 +1,113 @@
+WEBVTT
+
+00:00:00.001 --> 00:00:01.771
+Here's an empty React page
+
+00:00:01.771 --> 00:00:03.880
+beside 5,000 sample SQL orders.
+
+00:00:03.880 --> 00:00:05.718
+Sam needs an orders screen.
+
+00:00:06.220 --> 00:00:09.179
+Usually that's an endpoint and paging SQL.
+
+00:00:09.179 --> 00:00:11.504
+Sam uses one BifrostQL component;
+
+00:00:11.504 --> 00:00:13.829
+search and saving add nine lines.
+
+00:00:14.692 --> 00:00:17.803
+BifrostQL is a .NET library that turns the shop's
+
+00:00:17.803 --> 00:00:20.851
+SQL database into a GraphQL API. The host is up.
+
+00:00:20.851 --> 00:00:23.391
+Sam installs the React package, adds two
+
+00:00:23.391 --> 00:00:26.121
+providers, and points the dev server at it.
+
+00:00:27.867 --> 00:00:30.199
+Sam adds BifrostTable for orders with four
+
+00:00:30.199 --> 00:00:32.365
+columns, including the customer's name.
+
+00:00:32.665 --> 00:00:34.271
+That's 15 lines.
+
+00:00:34.813 --> 00:00:37.941
+It opens with 25 of 5,000 orders,
+
+00:00:38.241 --> 00:00:40.323
+already pulling names from the customers table.
+
+00:00:40.818 --> 00:00:43.270
+Sam clicks Status. The server sorts,
+
+00:00:43.270 --> 00:00:46.062
+and open comes first. Next loads 25 more.
+
+00:00:46.062 --> 00:00:48.650
+The page and sort stay in the address,
+
+00:00:48.650 --> 00:00:50.285
+so reloading keeps them.
+
+00:00:51.820 --> 00:00:54.101
+To find orders, Sam adds searchFields
+
+00:00:54.101 --> 00:00:56.875
+for status and customer name. Sam types "ada"
+
+00:00:57.775 --> 00:01:02.121
+and there are Ada Park's 1,667 orders.
+
+00:01:04.859 --> 00:01:07.321
+Sam adds a mutation that sends the change,
+
+00:01:07.321 --> 00:01:10.018
+and onRowUpdate calls it when a cell is saved.
+
+00:01:10.018 --> 00:01:11.893
+Then Sam double-clicks the cell,
+
+00:01:11.893 --> 00:01:13.652
+types paid, and presses Enter.
+
+00:01:13.952 --> 00:01:16.290
+Order 1 is paid on the page and in SQL.
+
+00:01:17.705 --> 00:01:20.574
+Sam tries a region the shop doesn't ship to, mars.
+
+00:01:20.574 --> 00:01:22.353
+The cell goes back to west, and
+
+00:01:22.653 --> 00:01:25.145
+"We ship to west, east and north only."
+
+00:01:25.145 --> 00:01:27.445
+appears under it. The rule's in SQL,
+
+00:01:27.445 --> 00:01:29.617
+the wording's a BifrostQL setting,
+
+00:01:29.617 --> 00:01:31.598
+and Sam wrote no rule in React.
+
+00:01:32.421 --> 00:01:35.031
+After setup, 15 lines sort and page.
+
+00:01:35.031 --> 00:01:38.003
+With customer number, search, and saving,
+
+00:01:38.003 --> 00:01:40.251
+it's 24, none for that refusal.
+
+00:01:41.919 --> 00:01:44.675
+Sam's got their orders screen, with order 1 paid.
+

@@ -9,16 +9,15 @@ import {
 } from '@bifrostql/app-shell';
 import { BifrostContext } from '@bifrostql/react';
 import { Login } from './auth/login';
+import { forgetReturnPath, rememberReturnPath } from './auth/return-path';
 import { MemberList } from './members/member-list';
 import { MemberForm } from './members/member-form';
-import { HouseholdForm } from './households/household-form';
 import { PlanList } from './membership-plans/plan-list';
 import { PlanForm } from './membership-plans/plan-form';
 import { MemberPlanAssignment } from './membership-plans/member-plan-assignment';
 import { RecordPayment } from './membership-plans/record-payment';
 import { EventList } from './events/event-list';
 import { EventForm } from './events/event-form';
-import { EventRsvps } from './events/event-rsvps';
 import { EventCheckin } from './events/event-checkin';
 import { UnpaidDuesReport } from './reports/unpaid-dues-report';
 import { UpcomingRenewalsReport } from './reports/upcoming-renewals-report';
@@ -57,6 +56,11 @@ const SCREEN_NAV_ITEMS = [
  * links it by entity key, which is no route here.
  */
 function MembershipNav() {
+  // The overlay and every screen ask for a sign-in, so there is nothing to list before it.
+  return useSession().isAuthenticated ? <SignedInNav /> : null;
+}
+
+function SignedInNav() {
   const { entities } = useAppMetadata();
   const entityItems = ENTITY_NAV_ITEMS.flatMap(({ key, path }) => {
     const entity = entities[key];
@@ -107,6 +111,9 @@ function AppHeader() {
       method: 'POST',
       credentials: 'include',
     }).catch(() => undefined);
+    // The gate leads to the sign-in once the session reads as closed. Going there
+    // before that would meet a session still open, which leaves the screen again.
+    forgetReturnPath();
     refresh();
   };
 
@@ -141,7 +148,10 @@ function App() {
   // One callback for every gate: each route's `ProtectedRoute` sends an
   // unauthenticated visitor to the same place, and a fresh inline closure per
   // route re-rendered every gate on each render for no benefit.
-  const redirectToLogin = useCallback(() => navigate('/login'), [navigate]);
+  const redirectToLogin = useCallback(() => {
+    rememberReturnPath();
+    navigate('/login');
+  }, [navigate]);
 
   return (
     <AppShellProvider>
@@ -151,7 +161,7 @@ function App() {
             The login screen. `ProtectedRoute`'s `onUnauthenticated` redirects
             unauthenticated visitors here from every gated route; the screen
             posts to `/auth/login` and, on success, refreshes the session and
-            leaves for `/`. It is intentionally outside `ProtectedRoute` —
+            leaves for the page first asked for. It is intentionally outside `ProtectedRoute` —
             it is the destination for unauthenticated users.
           */}
           <Route path="/login">
@@ -188,17 +198,6 @@ function App() {
           <Route path="/members/:id">
             <ProtectedRoute onUnauthenticated={redirectToLogin}>
               <MemberForm />
-            </ProtectedRoute>
-          </Route>
-          {/*
-            Households reuse the single-route-with-`new`-sentinel pattern from
-            members: `HouseholdForm` reads `:id` and treats `new` as create
-            mode. There is no household list, so there is no nav
-            entry for them.
-          */}
-          <Route path="/households/:id">
-            <ProtectedRoute onUnauthenticated={redirectToLogin}>
-              <HouseholdForm />
             </ProtectedRoute>
           </Route>
           {/*
@@ -244,19 +243,9 @@ function App() {
             </ProtectedRoute>
           </Route>
           {/*
-            Per-event RSVP management. Declared before `/events/:id` so the
-            three-segment RSVP path is matched ahead of the two-segment form
-            route.
-          */}
-          <Route path="/events/:id/rsvps">
-            <ProtectedRoute onUnauthenticated={redirectToLogin}>
-              <EventRsvps />
-            </ProtectedRoute>
-          </Route>
-          {/*
             Per-event attendance check-in. Declared before `/events/:id` so the
             three-segment check-in path is matched ahead of the two-segment
-            form route, the same ordering as the RSVP route above.
+            form route.
           */}
           <Route path="/events/:id/check-in">
             <ProtectedRoute onUnauthenticated={redirectToLogin}>

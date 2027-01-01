@@ -82,6 +82,44 @@ describe('FieldControl dispatch', () => {
     expect(onChange).toHaveBeenCalledWith(true);
   });
 
+  // SQLite keeps a boolean in an INTEGER column and the server answers 0 or 1.
+  it.each([
+    [1, true],
+    [0, false],
+  ])('shows a stored %s as checked: %s', (value, checked) => {
+    render(
+      <FieldControl
+        name="active"
+        field={{ widget: 'checkbox' }}
+        value={value}
+        onChange={vi.fn()}
+      />,
+    );
+
+    const control = screen.getByLabelText<HTMLInputElement>('active');
+    expect(control.checked).toBe(checked);
+  });
+
+  it.each(['select', 'fk-lookup'])(
+    'shows and edits the value of a %s field nobody supplied options for',
+    (widget) => {
+      const onChange = vi.fn();
+      render(
+        <FieldControl
+          name="status"
+          field={{ widget }}
+          value="active"
+          onChange={onChange}
+        />,
+      );
+
+      const control = screen.getByLabelText('status');
+      expect(control).toHaveValue('active');
+      fireEvent.change(control, { target: { value: 'inactive' } });
+      expect(onChange).toHaveBeenCalledWith('inactive');
+    },
+  );
+
   it('renders a select for enum fields with the supplied options', () => {
     // Arrange / Act
     render(

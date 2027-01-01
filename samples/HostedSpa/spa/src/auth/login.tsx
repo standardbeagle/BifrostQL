@@ -3,6 +3,7 @@ import { BifrostContext } from '@bifrostql/react';
 import { useSession } from '@bifrostql/app-shell';
 import { useNavigate } from '@standardbeagle/virtual-router';
 import { Onboarding } from './onboarding';
+import { returnPath } from './return-path';
 
 /**
  * Conventional path of the local-auth login endpoint, a same-origin sibling of
@@ -51,7 +52,8 @@ function resolveAuthUrl(graphqlEndpoint: string, path: string): string {
  * A failed login, or a login whose session never opens, surfaces inline and
  * re-enables the form; the submit button stays disabled until the session has
  * actually resolved, so the form cannot be double-submitted in the gap. Once the
- * shared session is authenticated the screen navigates to `/`.
+ * shared session is authenticated the screen navigates to the page first asked
+ * for, else `/`.
  *
  * The screen also composes the {@link Onboarding} panel so a first-run operator
  * sees the "sign in with the seeded admin credentials" guidance alongside the
@@ -73,7 +75,7 @@ export function Login() {
   // `/login` is a route of its own, so a signed-in session has to leave it.
   useEffect(() => {
     if (isAuthenticated) {
-      navigate('/');
+      navigate(returnPath());
     }
   }, [isAuthenticated, navigate]);
 

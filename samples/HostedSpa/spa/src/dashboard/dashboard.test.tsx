@@ -3,8 +3,11 @@ import { render, screen, waitFor } from '@testing-library/react';
 import { PathProvider } from '@standardbeagle/virtual-router';
 import { AppShellProvider } from '@bifrostql/app-shell';
 import { Dashboard } from './dashboard';
-import { MEMBERS_FINANCE } from '../membership-plans/finance-fields';
-import { answerSchemaQuery } from '../test-support/server-schema';
+import {
+  answerSchemaQuery,
+  READ_ONLY,
+  type ServerAnswer,
+} from '../test-support/server-schema';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
@@ -18,9 +21,11 @@ interface TestIdentity {
   roles: string[];
   permissions: string[];
   claims: Record<string, unknown>;
+  tenantId?: string;
+  server?: ServerAnswer;
 }
 
-function identityWith(permissions: string[]): TestIdentity {
+function identityWith(server: ServerAnswer = {}): TestIdentity {
   return {
     id: 'user-1',
     provider: 'local',
@@ -28,7 +33,9 @@ function identityWith(permissions: string[]): TestIdentity {
     displayName: 'Test Officer',
     orgIds: [],
     roles: [],
-    permissions,
+    permissions: [],
+    tenantId: '1',
+    server,
     claims: {},
   };
 }
@@ -54,8 +61,8 @@ const ACTIVE_MEMBER_COUNT = 250;
 const OPEN_INVOICE_COUNT = 150;
 const INVOICE_CENTS = 5000;
 
-function rowsOf(count: number): Array<{ id: number }> {
-  return Array.from({ length: count }, (_, i) => ({ id: i + 1 }));
+function rowsOf(count: number): Array<{ row: number }> {
+  return Array.from({ length: count }, (_, i) => ({ row: i + 1 }));
 }
 
 function createFetchMock(
@@ -65,7 +72,7 @@ function createFetchMock(
   graphqlRequests = [];
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
-    const schema = answerSchemaQuery(init);
+    const schema = answerSchemaQuery(init, identity?.server);
     if (schema) {
       return schema;
     }
@@ -186,7 +193,7 @@ describe('Dashboard', () => {
 
   it('renders the membership count card from a mocked Bifrost response', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
 
     // Act
     renderDashboard();
@@ -201,7 +208,7 @@ describe('Dashboard', () => {
 
   it('renders the unpaid dues count card from a mocked Bifrost response', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
 
     // Act
     renderDashboard();
@@ -214,7 +221,7 @@ describe('Dashboard', () => {
 
   it('renders the upcoming renewals count card from a mocked Bifrost response', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
 
     // Act
     renderDashboard();
@@ -229,7 +236,7 @@ describe('Dashboard', () => {
 
   it('renders the recent attendance count card from a mocked Bifrost response', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
 
     // Act
     renderDashboard();
@@ -243,9 +250,9 @@ describe('Dashboard', () => {
   });
 
   it('shows the dues total for a finance session and queries amount_cents', async () => {
-    // Arrange: a session WITH main.members.finance.
+    // Arrange: a caller who may read and write the money columns.
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.read', MEMBERS_FINANCE]),
+      identityWith(),
     );
 
     // Act
@@ -260,8 +267,8 @@ describe('Dashboard', () => {
   });
 
   it('hides the dues total and never queries amount_cents for a non-finance session', async () => {
-    // Arrange: a session WITHOUT main.members.finance.
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    // Arrange: a caller the server withholds the money columns from.
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
 
     // Act
     renderDashboard();
@@ -270,7 +277,7 @@ describe('Dashboard', () => {
     );
 
     // Assert: no dollar amount rendered, and no GraphQL query named the
-    // policy-read-denied amount_cents column.
+    // unreadable amount_cents column.
     expect(screen.getByTestId('dashboard-dues-card')).not.toHaveTextContent(
       '$',
     );
@@ -283,7 +290,7 @@ describe('Dashboard', () => {
       // Arrange: a finance session whose dues query fails; the other three
       // metrics answer normally.
       globalThis.fetch = createFetchMock(
-        identityWith(['main.members.read', MEMBERS_FINANCE]),
+        identityWith(),
         { failingTable: 'dues_invoices' },
       );
 
@@ -308,7 +315,7 @@ describe('Dashboard', () => {
 
   it('links each card to its matching report screen', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
 
     // Act
     renderDashboard();

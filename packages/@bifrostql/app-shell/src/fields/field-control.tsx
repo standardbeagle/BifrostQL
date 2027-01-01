@@ -57,18 +57,18 @@ export interface FieldControlProps {
   /** Change handler receiving the next value. */
   onChange: (value: unknown) => void;
   /**
-   * Options for `enum` fields. Required when the resolved kind is `enum`;
-   * ignored otherwise.
+   * Options for `enum` fields; ignored otherwise. Without them the field is a
+   * text input: a select with nothing to choose would hide the stored value.
    */
   enumOptions?: string[];
   /**
-   * Candidate rows for `fk` fields. Required when the resolved kind is `fk`;
-   * ignored otherwise.
+   * Candidate rows for `fk` fields; ignored otherwise. Pass `[]` while they
+   * load. Without them the field is a text input, as for `enumOptions`.
    */
   fkOptions?: Array<{ key: string; label: string }>;
   /**
-   * Qualified table name of the FK target. Required when the resolved kind is
-   * `fk`; ignored otherwise.
+   * Qualified table name of the FK target. Required with `fkOptions`; ignored
+   * otherwise.
    */
   fkTargetEntity?: string;
   /** Overrides the label derived from `name`. */
@@ -159,16 +159,22 @@ function FieldControlView({
     case 'boolean':
       return <BooleanControl {...shared} />;
     case 'enum':
-      return <EnumSelectControl {...shared} options={enumOptions ?? []} />;
+      return enumOptions ? (
+        <EnumSelectControl {...shared} options={enumOptions} />
+      ) : (
+        <ScalarControl {...shared} />
+      );
     case 'json':
       return <JsonTextControl {...shared} />;
     case 'fk':
-      return (
+      return fkOptions ? (
         <FkLookupControl
           {...shared}
-          options={fkOptions ?? []}
+          options={fkOptions}
           targetEntity={fkTargetEntity ?? ''}
         />
+      ) : (
+        <ScalarControl {...shared} />
       );
     case 'scalar':
     default:

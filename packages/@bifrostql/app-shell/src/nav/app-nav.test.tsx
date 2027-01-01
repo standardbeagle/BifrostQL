@@ -11,7 +11,7 @@ import type { AppIdentity } from '../auth/session-context';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
-/** Metadata overlay with three entities, each gated on `<key>.read`. */
+/** Metadata overlay with three entities, as the server serves them to the caller. */
 const sampleMetadata: AppMetadata = {
   entities: {
     'dbo.users': { label: 'Users', icon: 'person', navPlacement: 'admin' },
@@ -41,9 +41,10 @@ function identityWith(permissions: string[]): AppIdentity {
  */
 function createFetchMock(
   identity: AppIdentity | null,
+  grants: string[] = [],
   metadata: AppMetadata = sampleMetadata,
 ) {
-  return vi.fn((input: RequestInfo | URL) => {
+  return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
     if (url.includes('/auth/session')) {
       if (identity === null) {
@@ -67,6 +68,14 @@ function createFetchMock(
         status: 200,
         statusText: 'OK',
         json: () => Promise.resolve(metadata),
+      } as Response);
+    }
+    if (typeof init?.body === 'string' && init.body.includes('_grants')) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: () => Promise.resolve({ data: { _grants: grants } }),
       } as Response);
     }
     return Promise.reject(new Error(`Unexpected fetch: ${url}`));
@@ -100,18 +109,45 @@ describe('AppNav', () => {
     vi.restoreAllMocks();
   });
 
-  it('lists entities the session has permission for and hides the rest', async () => {
-    // Arrange: session can read users + orders, but NOT dbo.unlabeled.
-    globalThis.fetch = createFetchMock(
-      identityWith(['dbo.users.read', 'dbo.orders.read']),
-    );
+  it('lists every served entity for a session with no permissions', async () => {
+    // A local-auth session carries no permissions. The overlay is already
+    // what the server lets this caller read.
+    globalThis.fetch = createFetchMock(identityWith([]));
     const Wrapper = createWrapper();
     let captured: NavItem[] = [];
 
-    // Act
     render(
       <Wrapper>
         <AppNav>
+          {(items) => {
+            captured = items;
+            return <div>count:{items.length}</div>;
+          }}
+        </AppNav>
+      </Wrapper>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText('count:3')).toBeInTheDocument(),
+    );
+    expect(captured.map((i) => i.key)).toEqual([
+      'dbo.unlabeled',
+      'dbo.orders',
+      'dbo.users',
+    ]);
+  });
+
+  it('lists entities the server grants and hides the rest', async () => {
+    globalThis.fetch = createFetchMock(identityWith([]), [
+      'dbo.users.read',
+      'dbo.orders.read',
+    ]);
+    const Wrapper = createWrapper();
+    let captured: NavItem[] = [];
+
+    render(
+      <Wrapper>
+        <AppNav permissionFor={(key) => `${key}.read`}>
           {(items) => {
             captured = items;
             return (
@@ -126,26 +162,27 @@ describe('AppNav', () => {
       </Wrapper>,
     );
 
-    // Assert: permitted entities render; the unpermitted one is hidden.
     await waitFor(() => expect(screen.getByText('Orders')).toBeInTheDocument());
     expect(screen.getByText('Users')).toBeInTheDocument();
     expect(screen.queryByText('dbo.unlabeled')).not.toBeInTheDocument();
     expect(captured.map((i) => i.key)).toEqual(['dbo.orders', 'dbo.users']);
   });
 
-  it('renders no entries when the session has no matching permissions', async () => {
-    // Arrange: authenticated, but holds an unrelated permission only.
-    globalThis.fetch = createFetchMock(identityWith(['something.else']));
+  it('renders no entries when the caller holds none of the grants', async () => {
+    // A session claim is not a grant: only `_grants` counts.
+    globalThis.fetch = createFetchMock(identityWith(['dbo.users.read']), [
+      'something.else',
+    ]);
     const Wrapper = createWrapper();
 
-    // Act
     render(
       <Wrapper>
-        <AppNav>{(items) => <div>count:{items.length}</div>}</AppNav>
+        <AppNav permissionFor={(key) => `${key}.read`}>
+          {(items) => <div>count:{items.length}</div>}
+        </AppNav>
       </Wrapper>,
     );
 
-    // Assert
     await waitFor(() =>
       expect(screen.getByText('count:0')).toBeInTheDocument(),
     );
@@ -153,10 +190,9 @@ describe('AppNav', () => {
 
   it('supports a custom permission resolver', async () => {
     // Arrange: app uses `view:<entity>` instead of `<entity>.read`.
-    globalThis.fetch = createFetchMock(identityWith(['view:dbo.users']));
+    globalThis.fetch = createFetchMock(identityWith([]), ['view:dbo.users']);
     const Wrapper = createWrapper();
 
-    // Act
     render(
       <Wrapper>
         <AppNav permissionFor={(key) => `view:${key}`}>
@@ -171,7 +207,7 @@ describe('AppNav', () => {
 
   it('renders a default <nav> with anchors when no render-prop is given', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['dbo.users.read']));
+    globalThis.fetch = createFetchMock(identityWith([]));
     const Wrapper = createWrapper();
 
     // Act
@@ -187,8 +223,8 @@ describe('AppNav', () => {
   });
 
   it('falls back to the entity key as the label when label is unset', async () => {
-    // Arrange: `dbo.unlabeled` has no `label`; grant permission for it.
-    globalThis.fetch = createFetchMock(identityWith(['dbo.unlabeled.read']));
+    // Arrange: `dbo.unlabeled` has no `label`, and sorts first by its key.
+    globalThis.fetch = createFetchMock(identityWith([]));
     const Wrapper = createWrapper();
 
     // Act

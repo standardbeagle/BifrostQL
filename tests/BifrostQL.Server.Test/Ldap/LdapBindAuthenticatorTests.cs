@@ -35,9 +35,13 @@ namespace BifrostQL.Server.Test.Ldap
             // A stored hash this hasher cannot parse, as a real one throws on a corrupt row.
             public const string MalformedHash = "hash:$not-a-hash";
 
+            // A stored hash on which this hasher throws what the authenticator does not expect.
+            public const string FaultingHash = "hash:$fault";
+
             public bool Verify(ReadOnlySpan<byte> password, string passwordHash)
             {
                 VerifiedHashes.Add(passwordHash);
+                if (passwordHash == FaultingHash) throw new NotSupportedException("the hasher is broken");
                 if (passwordHash == MalformedHash) throw new FormatException("unrecognised hash format");
                 if (passwordHash == DecoyHash) return false;
                 return passwordHash == HashOf(Encoding.UTF8.GetString(password));
@@ -48,6 +52,9 @@ namespace BifrostQL.Server.Test.Ldap
         {
             private readonly Dictionary<string, LdapCredentialRecord> _byDn = new(StringComparer.OrdinalIgnoreCase);
             public bool Throw { get; set; }
+
+            /// <summary>When set, every lookup waits for it.</summary>
+            public TaskCompletionSource? Gate { get; set; }
 
             public FakeStore Add(string dn, string password, ClaimsPrincipal principal, bool enabled = true)
             {
@@ -61,10 +68,11 @@ namespace BifrostQL.Server.Test.Ldap
                 return this;
             }
 
-            public Task<LdapCredentialRecord?> FindAsync(string bindDn, CancellationToken ct)
+            public async Task<LdapCredentialRecord?> FindAsync(string bindDn, CancellationToken ct)
             {
                 if (Throw) throw new InvalidOperationException("store is down");
-                return Task.FromResult(_byDn.TryGetValue(bindDn, out var r) ? r : null);
+                if (Gate is { } gate) await gate.Task;
+                return _byDn.TryGetValue(bindDn, out var r) ? r : null;
             }
         }
 
@@ -302,11 +310,11 @@ namespace BifrostQL.Server.Test.Ldap
         // ---- criterion 3: per-source and per-account rate limits ----
 
         [Fact]
-        public async Task PerAccount_RateLimit_RefusesBeyondCap_BeforeHashing()
+        public async Task PerAccountAcrossSources_RateLimit_RefusesBeyondCap_BeforeHashing()
         {
             var store = new FakeStore().Add("uid=alice", "s3cret", Principal("alice"));
             var auth = Build(store, out var hasher, out var observer,
-                new LdapWireOptions { MaxBindAttemptsPerAccount = 2, MaxBindAttemptsPerSource = 1000 });
+                new LdapWireOptions { MaxBindAttemptsPerAccountAcrossSources = 2, MaxBindAttemptsPerAccount = 1000, MaxBindAttemptsPerSource = 1000 });
 
             // Two wrong attempts are admitted (and hashed); the third against the same account is refused.
             await auth.AuthenticateAsync(SimpleBind("uid=alice", Pw("x")), "10.0.0.1", default);
@@ -318,6 +326,78 @@ namespace BifrostQL.Server.Test.Ldap
             third.ResultCode.Should().Be(LdapResultCode.InvalidCredentials);
             hasher.VerifiedHashes.Should().HaveCount(hashesBefore, "a rate-limited attempt must not reach the hasher");
             observer.Records.Should().Contain(r => r.Outcome == LdapBindOutcome.RateLimited);
+        }
+
+        [Fact]
+        public async Task PerSourceAndAccount_RateLimit_RefusesBeyondCap_BeforeHashing_ForThatSourceOnly()
+        {
+            var store = new FakeStore().Add("uid=alice", "s3cret", Principal("alice"));
+            var auth = Build(store, out var hasher, out _,
+                new LdapWireOptions { MaxBindAttemptsPerAccount = 2, MaxBindAttemptsPerSource = 1000 });
+            await auth.AuthenticateAsync(SimpleBind("uid=alice", Pw("x")), "10.0.0.1", default);
+            await auth.AuthenticateAsync(SimpleBind("uid=alice", Pw("y")), "10.0.0.1", default);
+
+            var third = await auth.AuthenticateAsync(SimpleBind("uid=alice", Pw("s3cret")), "10.0.0.1", default);
+            var elsewhere = await auth.AuthenticateAsync(SimpleBind("uid=alice", Pw("s3cret")), "10.0.0.2", default);
+
+            third.ResultCode.Should().Be(LdapResultCode.InvalidCredentials);
+            hasher.VerifiedHashes.Should().HaveCount(3, "only the refused attempt did not reach the hasher");
+            elsewhere.Succeeded.Should().BeTrue();
+        }
+
+        [Fact]
+        public async Task ParallelBinds_FromAnAddressThatSignedIn_AllSucceed()
+        {
+            var store = new FakeStore().Add("uid=svc", "s3cret", Principal("svc"));
+            var auth = Build(store, out _, out _, new LdapWireOptions { MaxBindAttemptsPerAccount = 2 });
+            await auth.AuthenticateAsync(SimpleBind("uid=svc", Pw("s3cret")), "10.0.0.1", default);
+            store.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            // Every bind waits in the store, so all fifty are in progress at the same moment.
+            var binds = Enumerable.Range(0, 50)
+                .Select(_ => auth.AuthenticateAsync(SimpleBind("uid=svc", Pw("s3cret")), "10.0.0.1", default)).ToList();
+            store.Gate.SetResult();
+
+            (await Task.WhenAll(binds)).Should().OnlyContain(result => result.Succeeded);
+        }
+
+        [Fact]
+        public async Task BindsThatEndInAnException_Count()
+        {
+            var store = new FakeStore().AddStoredHash("uid=svc", RecordingHasher.FaultingHash, Principal("svc"));
+            var auth = Build(store, out _, out var observer, new LdapWireOptions { MaxBindAttemptsPerAccount = 2 });
+            for (var i = 0; i < 2; i++)
+                await auth.Awaiting(a => a.AuthenticateAsync(SimpleBind("uid=svc", Pw("s3cret")), "10.0.0.1", default))
+                    .Should().ThrowAsync<NotSupportedException>();
+
+            await auth.AuthenticateAsync(SimpleBind("uid=svc", Pw("s3cret")), "10.0.0.1", default);
+
+            observer.Records.Should().ContainSingle().Which.Outcome.Should().Be(LdapBindOutcome.RateLimited);
+        }
+
+        [Fact]
+        public async Task SuccessfulBinds_DoNotCount_TowardEitherLimit()
+        {
+            var store = new FakeStore().Add("uid=svc", "s3cret", Principal("svc"));
+            var auth = Build(store, out _, out _,
+                new LdapWireOptions { MaxBindAttemptsPerAccount = 2, MaxBindAttemptsPerSource = 3 });
+
+            for (var bind = 0; bind < 20; bind++)
+                (await auth.AuthenticateAsync(SimpleBind("uid=svc", Pw("s3cret")), "10.0.0.1", default))
+                    .Succeeded.Should().BeTrue($"bind {bind + 1} has the right password");
+        }
+
+        [Fact]
+        public async Task FailuresFromOtherAddresses_DoNotRefuse_AnAddressThatSignedIn()
+        {
+            var store = new FakeStore().Add("uid=svc", "s3cret", Principal("svc"));
+            var auth = Build(store, out _, out _, new LdapWireOptions { MaxBindAttemptsPerAccount = 2 });
+            (await auth.AuthenticateAsync(SimpleBind("uid=svc", Pw("s3cret")), "10.0.0.1", default)).Succeeded.Should().BeTrue();
+
+            for (var i = 0; i < 300; i++)
+                await auth.AuthenticateAsync(SimpleBind("uid=svc", Pw("wrong")), $"10.1.{i / 200}.{i % 200}", default);
+
+            (await auth.AuthenticateAsync(SimpleBind("uid=svc", Pw("s3cret")), "10.0.0.1", default)).Succeeded.Should().BeTrue();
         }
 
         [Fact]

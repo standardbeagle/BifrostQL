@@ -1333,6 +1333,7 @@ namespace BifrostQL.Server.Ldap
         public System.TimeSpan IdleTimeout { get; set; }
         public int? LdapsPort { get; set; }
         public int MaxBindAttemptsPerAccount { get; set; }
+        public int MaxBindAttemptsPerAccountAcrossSources { get; set; }
         public int MaxBindAttemptsPerSource { get; set; }
         public int MaxConnections { get; set; }
         public int MaxFilterComponents { get; set; }
@@ -1537,6 +1538,8 @@ namespace BifrostQL.Server.Pgwire
         public long MaxSessionPortalBytes { get; set; }
         public long MaxSessionStatementBytes { get; set; }
         public int Port { get; set; }
+        public int ScramIterations { get; set; }
+        public int ScramSaltLength { get; set; }
         public System.Security.Cryptography.X509Certificates.X509Certificate2? ServerCertificate { get; set; }
         public System.TimeSpan WriteTimeout { get; set; }
     }

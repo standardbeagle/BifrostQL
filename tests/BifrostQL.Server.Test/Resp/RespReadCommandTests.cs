@@ -182,6 +182,18 @@ namespace BifrostQL.Server.Test.Resp
                 reply[0] = $widget
                 read[0] = dbo.order_items(order_id,line_no,sku) where (order_id _eq 10L and line_no _eq 2L) limit 1 as {tenantId: 1}
                 """),
+            // One read for all fields; each entry is what HGET answers for it, in the order asked.
+            new("HMGet_FieldsInTheOrderAsked", "HMGET accounts:1 ssn secret_note no_such_field holder holder", """
+                reply[0] = *[$***, $nil, $nil, $acme, $acme]
+                read[0] = dbo.accounts(id,holder,ssn,secret_note) where id _eq 1L limit 1 as {tenantId: 1}
+                """),
+            new("HMGet_MissingAndHiddenRow", "HMGET users:999 id name | HMGET users:3 id name", """
+                reply[0] = *[$nil, $nil]
+                reply[1] = *[$nil, $nil]
+                read[0] = dbo.users(id,name,tenant_id) where id _eq 999L limit 1 as {tenantId: 1}
+                read[1] = dbo.users(id,name,tenant_id) where id _eq 3L limit 1 as {tenantId: 1}
+                """),
+            new("HMGet_WrongArgumentCount", "HMGET users:1", "reply[0] = -ERR wrong number of arguments for 'hmget' command"),
             new("HGetAll_WrongArgumentCount", "HGETALL", "reply[0] = -ERR wrong number of arguments for 'hgetall' command"),
             new("HGet_WrongArgumentCount", "HGET users:1", "reply[0] = -ERR wrong number of arguments for 'hget' command"),
             // The field is not the key's missing second segment.
@@ -238,7 +250,7 @@ namespace BifrostQL.Server.Test.Resp
         private static readonly IRespCommandHandler[] Handlers =
         [
             new RespGetCommandHandler(), new RespMGetCommandHandler(), new RespExistsCommandHandler(), new RespTypeCommandHandler(),
-            new RespHGetAllCommandHandler(), new RespHGetCommandHandler(), new RespScanCommandHandler(),
+            new RespHGetAllCommandHandler(), new RespHGetCommandHandler(), new RespHMGetCommandHandler(), new RespScanCommandHandler(),
         ];
 
         public static TheoryData<string> CaseNames => new(Cases.Select(c => c.Name));

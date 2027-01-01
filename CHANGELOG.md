@@ -123,7 +123,7 @@ apply each breaking or behaviour-change step on the way.
   The message names the table, the key and the entry. Refused: too few parts, a name that is not a GraphQL name, an
   empty type or expression, and a `computed-plugin` fourth part other than `depends=`. A `computed-expr` function
   called with the wrong number of arguments is refused too, including `ROUND(price)`, which SQLite, PostgreSQL and
-  MySQL ran: write `ROUND(price, 0)`.
+  MySQL ran: write `ROUND(price, 0)` (PostgreSQL has that form for `numeric` columns only).
 
 - **An S3 request for an object's sub-resource answers `501 NotImplemented`.** `?tagging`, `?acl`, `?retention`,
   `?legal-hold`, `?versionId`, the multipart parameters and any other query parameter that selects an operation the

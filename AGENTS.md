@@ -118,7 +118,7 @@ The new-front-door checklist is in `.claude/rules/protocol-adapter-security.md`.
 Reviewed, and its own checks green: put the label `merge-ready` on the pull request (`gh pr edit <PR> --add-label merge-ready`) and go on with other work. Do not merge by hand, do not wait for it, and do not merge main into it again unless it conflicts.
 
 - The merge queue merges the labelled pull requests onto main's tip, tests them together once (`.github/workflows/merge-batch.yml`) and moves main to the commit that was tested. It splits a batch that fails, and only the pull request that breaks it loses the label and gets a comment naming the failing test: fix that, push, label it again.
-- A change under the paths that start `docs.yml` (`site/**`) publishes the docs site when it lands. It also needs the label `docs-approved`, which stands for the owner's yes: only the coordinating session sets it, never the agent of the pull request. Without it the queue passes the pull request over with a comment, and the rest of the batch goes on.
+- A change under the paths that start `docs.yml` (`site/**`), or of `docs.yml` itself, publishes the docs site when it lands. It also needs the label `docs-approved`, which stands for the owner's yes: only the coordinating session sets it, never the agent of the pull request. Without it the queue passes the pull request over with a comment, and the rest of the batch goes on.
 - Security fixes go first: label it, then `MERGE_BATCH_REPO=standardbeagle/BifrostQL merge-batch.py first <PR>`.
 - A new check goes into `merge-batch.yml` too, or a batch lands without it. The queue takes no pull request from a fork.
 

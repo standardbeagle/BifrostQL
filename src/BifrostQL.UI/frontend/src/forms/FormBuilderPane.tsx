@@ -34,6 +34,7 @@ import { tableLabel } from "@bifrostql/react";
 import { useDialogs } from "../lib/dialogs";
 import { chooseSaveSlot } from "../lib/saved-names";
 import { useSchemaGeneration } from "../lib/schema-reload";
+import { useDesignStatus } from "../lib/design-status";
 
 /** A table option: its shared display label, with the schema added only when two tables would read the same. */
 function tableOptionLabel(t: BuilderTable, all: readonly BuilderTable[]): string {
@@ -103,7 +104,8 @@ export function FormBuilderPane({
   // `error` distinguishes a real failure from a confirmation. A failed save
   // used to be indistinguishable from a successful one, so a form lost to a
   // quota error still read as "Saved".
-  const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null);
+  // A failure stays through edits; a confirmation is about the design it was made on.
+  const [status, setStatus] = useDesignStatus<{ text: string; error?: boolean }>(def, (shown) => shown.error === true);
   // The form currently open in the live runtime overlay, or null when designing.
   const [runningDef, setRunningDef] = useState<FormDefinition | null>(null);
   const [runningMetadata, setRunningMetadata] = useState<Record<string, FieldWidgetHint> | undefined>(undefined);
@@ -112,6 +114,14 @@ export function FormBuilderPane({
   const savedDef = activeId === null ? null : forms.find((f) => f.object.id === activeId)?.definition ?? null;
   const formDirty = def !== null && (savedDef === null || (def !== savedDef && JSON.stringify(def) !== JSON.stringify(savedDef)));
   useReportUnsavedWork("form builder design", formDirty);
+  // Values typed into the running form: the shell asks before leaving the editor.
+  const [entryDirty, setEntryDirty] = useState(false);
+  useReportUnsavedWork("record form entry", entryDirty);
+  // A transport or profile switch leaves no fetcher for a render. A form with
+  // unsaved values stays on the last one until the new one arrives.
+  const [lastFetcher, setLastFetcher] = useState(fetcher);
+  if (fetcher && fetcher !== lastFetcher) setLastFetcher(fetcher);
+  const runnerFetcher = fetcher ?? (entryDirty ? lastFetcher : undefined);
 
   const available = isBuilderBridgeAvailable();
 
@@ -230,7 +240,7 @@ export function FormBuilderPane({
   // While the runner covers the builder, the builder is inert: it stayed in the
   // accessibility tree and the tab order behind the overlay, so a screen
   // reader read both forms and Tab walked into hidden controls (UI-041).
-  const behindRunner = runningDef && fetcher ? { inert: true, "aria-hidden": true } : {};
+  const behindRunner = runningDef && runnerFetcher ? { inert: true, "aria-hidden": true } : {};
   return (
     <div style={styles.root}>
       {dialogs}
@@ -297,13 +307,14 @@ export function FormBuilderPane({
       )}
       </div>
 
-      {runningDef && fetcher && (
+      {runningDef && runnerFetcher && (
         <div style={styles.runnerOverlay}>
           <FormRunnerHost
-            fetcher={fetcher}
+            fetcher={runnerFetcher}
             definition={parseFormDefinition(runningDef) ?? runningDef}
             fieldMetadata={runningMetadata}
             onClose={() => setRunningDef(null)}
+            onUnsavedChange={setEntryDirty}
           />
         </div>
       )}

@@ -140,6 +140,35 @@ public sealed class VisualQueryBuilderTests
         act.Should().Throw<BifrostExecutionError>().WithMessage("*not connected*");
     }
 
+    // The designer's "join through the junction table" offer places the junction after
+    // the target it reaches, so a table's join can point at one listed later.
+    [Fact]
+    public void ManyToManyJunctionListedAfterItsTarget_IsJoinedFirst()
+    {
+        var model = DbModelTestFixture.Create()
+            .WithTable("products", t => t.WithSchema("dbo").WithPrimaryKey("id", "int"))
+            .WithTable("tags", t => t.WithSchema("dbo").WithPrimaryKey("id", "int"))
+            .WithTable("product_tags", t => t.WithSchema("dbo")
+                .WithPrimaryKey("product_id", "int")
+                .WithColumn("tag_id", "int"))
+            .Build();
+        var spec = new VisualQuerySpec(
+            [new VisualTable("dbo.products", null), new VisualTable("dbo.tags", null), new VisualTable("dbo.product_tags", null)],
+            [Col("dbo.products", "id"), Col("dbo.tags", "id")],
+            [
+                new VisualJoin("dbo.products", ["id"], "dbo.product_tags", ["product_id"], VisualJoinType.Inner),
+                new VisualJoin("dbo.product_tags", ["tag_id"], "dbo.tags", ["id"], VisualJoinType.Inner),
+            ],
+            null, null);
+
+        var result = VisualQueryBuilder.Build(spec, model, SqlServerDialect.Instance);
+
+        result.Sql.Should().Contain(
+            "FROM [dbo].[products] AS [t0] " +
+            "INNER JOIN [dbo].[product_tags] AS [t2] ON [t0].[id] = [t2].[product_id] " +
+            "INNER JOIN [dbo].[tags] AS [t1] ON [t2].[tag_id] = [t1].[id]");
+    }
+
     // ---- WHERE / operators --------------------------------------------------
 
     // UI-009 sibling: `_contains` on a Postgres timestamp or uuid rendered

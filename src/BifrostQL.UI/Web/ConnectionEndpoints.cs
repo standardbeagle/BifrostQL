@@ -16,6 +16,10 @@ namespace BifrostQL.UI.Web
             Results.Json(new { error = "Database servers can only be listed from this machine.", databases = Array.Empty<string>() },
                 statusCode: StatusCodes.Status403Forbidden);
 
+        private const string CertificateRefusedError = "Could not connect: " + ConnectionProbe.CertificateRefused
+            + " If you trust this server and its certificate is self-signed or internally issued, tick \"Trust Server Certificate\". "
+            + "That accepts any certificate the server presents, so only do it on a network path you trust.";
+
         public static void MapConnectionEndpoints(this WebApplication app, ConnectionState state)
             => app.MapConnectionEndpoints(state, (cs, provider) => DbConnFactoryResolver.Create(cs, provider));
 
@@ -37,11 +41,14 @@ namespace BifrostQL.UI.Web
                 if (string.IsNullOrWhiteSpace(request.ConnectionString))
                     return Results.BadRequest(new { error = "Connection string is required", databases = Array.Empty<string>() });
 
+                BifrostDbProvider? attempted = null;
                 try
                 {
                     var provider = request.Provider != null
                         ? DbConnFactoryResolver.ParseProviderName(request.Provider)
                         : DbConnFactoryResolver.DetectProvider(request.ConnectionString);
+
+                    attempted = provider;
 
                     if (provider == BifrostDbProvider.Sqlite)
                         return Results.Ok(new { databases = Array.Empty<string>() });
@@ -60,6 +67,8 @@ namespace BifrostQL.UI.Web
                 }
                 catch (Exception ex)
                 {
+                    if (attempted is { } engine && ConnectionProbe.IsCertificateRefused(engine, ex))
+                        return Results.BadRequest(new { error = CertificateRefusedError, databases = Array.Empty<string>() });
                     return Results.BadRequest(new { error = SecretScrubber.Scrub(ex.Message) ?? "", databases = Array.Empty<string>() });
                 }
             });

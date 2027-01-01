@@ -9,6 +9,7 @@ import {
     tableRefPlan,
     tableRefLookupPlan,
     coerceKeyValue,
+    isListCut,
 } from "../lib/table-ref";
 import { unmatchedKeyText } from "../lib/row-label";
 
@@ -24,6 +25,8 @@ export interface TableRef {
     /** True when `search` narrows server-side (String label column, `_contains`);
      *  false means the caller must filter the fetched window client-side. */
     serverSearch: boolean;
+    /** The list stopped at its limit, so the linked table may hold more rows. */
+    truncated: boolean;
 }
 
 function findTable(schema: SchemaContextValue, tableName: string): Table | undefined {
@@ -74,6 +77,7 @@ export function useTableRef(schema: SchemaContextValue, tableName: string, colum
         error: error || schema.error,
         data: data?.values?.data ?? [],
         serverSearch: plan?.serverSearch ?? false,
+        truncated: isListCut(data?.values?.data?.length ?? 0, effectiveTerm ? TABLE_REF_SEARCH_LIMIT : TABLE_REF_LIMIT, schema.maxQueryRows),
     };
 }
 

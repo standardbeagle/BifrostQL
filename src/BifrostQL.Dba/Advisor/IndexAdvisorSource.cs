@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Globalization;
+using BifrostQL.Core.Model;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Dba.Contracts;
 using BifrostQL.Dba.Session;
@@ -55,6 +56,7 @@ public abstract class IndexAdvisorSource : IDbaIndexAdvisorSource
 
         IReadOnlyList<AdvisorTable> tables;
         EngineAdvice engine;
+        string database;
         await using (var conn = await session.OpenAsync(ct))
         {
             tables = await Catalog.TablesAsync(session, conn, request.Scope, ct);
@@ -66,6 +68,7 @@ public abstract class IndexAdvisorSource : IDbaIndexAdvisorSource
                 notes.Add($"Only the first {AdvisorCatalogs.MaxTables} tables were analyzed; choose a schema or a table to narrow the scope.");
             }
             engine = await EngineAdviceAsync(session, conn, tables, request.Level != 2, ct);
+            database = conn.Database;
         }
         notes.AddRange(engine.Notes);
 
@@ -86,9 +89,13 @@ public abstract class IndexAdvisorSource : IDbaIndexAdvisorSource
             statements = workload;
         }
 
+        var ranHere = statements.Where(s => RanIn(s, session.Engine, database, tables)).ToList();
+        if (statements.Count - ranHere.Count is > 0 and var elsewhere)
+            notes.Add($"{elsewhere} statement{(elsewhere == 1 ? "" : "s")} ran in another database on this server and {(elsewhere == 1 ? "was" : "were")} skipped.");
+
         // Level 3 consolidates the engine's own measured suggestions with the workload's.
         var fromStatements = new List<AccessPattern>();
-        var unmatched = await PatternsAsync(session, statements, tables, null, fromStatements, ct);
+        var unmatched = await PatternsAsync(session, ranHere, tables, null, fromStatements, ct);
         var patterns = FoldEngineAdvice(request.Level != 2 ? engine.Patterns : [], fromStatements);
         if (unmatched > 0)
             notes.Add($"{unmatched} statement{(unmatched == 1 ? "" : "s")} touched no table in this scope and {(unmatched == 1 ? "was" : "were")} skipped.");
@@ -133,6 +140,21 @@ public abstract class IndexAdvisorSource : IDbaIndexAdvisorSource
         return DbaSection<DbaIndexSuggestions>.PartialOf(
             new DbaIndexSuggestions(result.Suggestions, drops, result.Notes, result.Summary), partial);
     }
+
+    /// <summary>
+    /// Whether a statement ran in the analyzed database. The server's statement statistics hold every
+    /// database's statements, and a copy of this one has the same table names. On MySQL a schema is a
+    /// database, so the tables in scope name it; a SQLite connection reads one file. A statement the
+    /// engine names no database for counts as this one's.
+    /// </summary>
+    private static bool RanIn(DbaWorkloadStatement s, BifrostDbProvider engine, string database, IReadOnlyList<AdvisorTable> tables) =>
+        string.IsNullOrEmpty(s.Database) || engine switch
+        {
+            BifrostDbProvider.Sqlite => true,
+            BifrostDbProvider.MySql => tables.Any(t => string.Equals(t.Schema, s.Database, StringComparison.OrdinalIgnoreCase)),
+            BifrostDbProvider.PostgreSql => string.Equals(s.Database, database, StringComparison.Ordinal),
+            _ => string.Equals(s.Database, database, StringComparison.OrdinalIgnoreCase),
+        };
 
     private static DbaIndexSuggestions Empty(IReadOnlyList<string> notes) => new([], [], notes, null);
 

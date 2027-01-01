@@ -84,6 +84,13 @@ describe('IndexHealthView', () => {
     expect(css).toMatch(/\.dba-indexes__table \.dba-indexes__actions\s*\{[^}]*position:\s*sticky[^}]*right:\s*0/);
   });
 
+  it('keeps the Maintenance cell a table cell, so it covers a tall row to its full height', () => {
+    // As a flex box the cell was as high as its buttons, and the text scrolled under it showed below them.
+    const css = indexCss.replace(/\/\*[\s\S]*?\*\//g, '');
+    for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g))
+      if (/\.dba-indexes__actions\s*$/.test(selector.trim())) expect(body).not.toMatch(/display:/);
+  });
+
   it('previews the suggested action for a row and applies it through the token dialog', async () => {
     indexHealth.mockResolvedValue(answer());
     ddlPreview.mockResolvedValue(ok({

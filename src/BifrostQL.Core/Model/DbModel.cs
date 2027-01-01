@@ -254,6 +254,9 @@ namespace BifrostQL.Core.Model
 
         public IReadOnlyCollection<IDbTable> Tables { get; init; } = null!;
         public IReadOnlyCollection<IDbTable> HiddenTables { get; init; } = Array.Empty<IDbTable>();
+
+        /// <summary>The <c>ON DELETE CASCADE</c> keys that name a table or column the model does not have.</summary>
+        internal IList<DbForeignKey> UnfollowedCascades { get; } = new List<DbForeignKey>();
         // Defaults to EMPTY, not null: a model built by object initializer (tests, tools) with
         // no metadata behaves as a no-metadata model — GetMetadataValue/CompareMetadata must
         // answer "absent", not NullReferenceException.

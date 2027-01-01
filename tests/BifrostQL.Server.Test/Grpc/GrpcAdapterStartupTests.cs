@@ -99,10 +99,10 @@ namespace BifrostQL.Server.Test.Grpc
             await provider.EnsureBuiltAsync(default);
 
             var full = provider.FullContract.Messages.Single(m => m.Name == "UsersRow");
-            var filtered = (await provider.DescribeAsync(Admin())).Messages.Single(m => m.Name == "UsersRow");
+            var filtered = (await provider.DescribeAsync(Admin())).File.Single().MessageType.Single(m => m.Name == "UsersRow");
 
             foreach (var name in new[] { "id", "name", "aaa" })
-                filtered.Fields.Single(f => f.Name == name).Number
+                filtered.Field.Single(f => f.Name == name).Number
                     .Should().Be(full.Fields.Single(f => f.Name == name).Number,
                         $"field '{name}' must keep its number in both projections");
         }

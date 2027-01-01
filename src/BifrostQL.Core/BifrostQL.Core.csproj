@@ -77,6 +77,8 @@
 		<!-- The bulk-path benchmark runner drives BatchMutationPipeline directly so the
 		     numbers isolate pipeline cost from GraphQL parsing. -->
 		<InternalsVisibleTo Include="BifrostQL.Benchmarks" />
+		<!-- The desktop bridge words a payload of the wrong shape with JsonShapeRefusal. -->
+		<InternalsVisibleTo Include="bifrostui" />
 	</ItemGroup>
 	<ItemGroup>
 		<!-- Core only needs the GraphQL execution engine + parser, not the

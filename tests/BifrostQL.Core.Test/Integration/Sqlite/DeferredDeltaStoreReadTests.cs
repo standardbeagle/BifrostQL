@@ -17,9 +17,9 @@ namespace BifrostQL.Core.Test.Sqlite;
 /// <summary>
 /// <c>change_set_deltas</c> holds full before/after images of every deferrable table's rows,
 /// with no tenant column and outside those tables' policies. When the model has a deferrable
-/// table, every API read of it is refused, whatever filter transformers the host composed;
-/// <c>change_sets</c> stays readable, and a same-named table in a model with no deferrable table
-/// is an ordinary table.
+/// table, every API read of it is refused, whatever filter transformers the host composed, and
+/// <c>change_sets</c> stays readable. A model with no deferrable table serves neither; a same-named
+/// table without the store's columns is an ordinary table there.
 /// </summary>
 public sealed class DeferredDeltaStoreReadTests : IAsyncLifetime
 {
@@ -145,8 +145,22 @@ public sealed class DeferredDeltaStoreReadTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task SameNamedTable_InAModelWithNoDeferrableTable_IsAnOrdinaryTable()
+    public async Task AModelWithNoDeferrableTable_ServesNeitherTable()
     {
+        await Exec("ALTER TABLE change_set_deltas ADD COLUMN app_note TEXT NULL");
+        var model = await LoadAsync(Array.Empty<string>());
+
+        (await QueryAsync(model, "{ widgets { data { id } } }")).Should().NotContain("errors", "control");
+        (await QueryAsync(model, "{ change_set_deltas { data { id before_image } } }"))
+            .Should().Contain("errors").And.NotContain(Image);
+        (await QueryAsync(model, "{ change_sets { data { id state } } }"))
+            .Should().Contain("errors").And.NotContain("held");
+    }
+
+    [Fact]
+    public async Task SameNamedTable_WithoutTheStoresColumns_IsAnOrdinaryTable()
+    {
+        await Exec("ALTER TABLE change_set_deltas DROP COLUMN inverse_op");
         var model = await LoadAsync(Array.Empty<string>());
 
         var deltas = await QueryAsync(model, "{ change_set_deltas { data { id before_image } } }");

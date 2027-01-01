@@ -30,7 +30,7 @@ Available file configuration options:
 - `sizes`: Thumbnail sizes (e.g., "100x100,300x300")
 - `public`: Whether files are publicly accessible (true/false)
 - `path`: Custom storage path
-- `upload`: `hosted` takes and serves the bytes through the host apart from the write, `presigned` by signed addresses of the store (see [File transfers](../site/src/content/docs/guides/file-storage.md#file-transfers))
+- `upload`: `hosted` takes and serves the bytes through the host apart from the write, `presigned` by signed addresses of the store (see [File transfers](../site/src/content/docs/guides/file-storage.mdx#file-transfers))
 
 ### Storage Bucket Configuration
 

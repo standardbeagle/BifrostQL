@@ -1149,7 +1149,7 @@ Tag `v0.4.52` · NuGet `0.4.1028`.
 
 **Upgrade if any table holds files and callers can write to it.** Every build up to NuGet `0.4.1022`
 is affected: a caller who could write a file column could reach another row's stored file. After
-upgrading, follow "what to review" in the [File Storage guide](site/src/content/docs/guides/file-storage.md).
+upgrading, follow "what to review" in the [File Storage guide](site/src/content/docs/guides/file-storage.mdx).
 
 ### Security
 

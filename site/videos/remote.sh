@@ -25,7 +25,7 @@
 # voice and render log. AGNT_ENGINE (a plain engine directory) overrides the
 # pin for engine development only.
 #
-# Env: BIFROST_VIDEO_HOST (build3), RENDER_CORES (3), RENDER_MEM (5G, about 1.5x the measured peak),
+# Env: BIFROST_VIDEO_HOST (build3), RENDER_CORES (3), RENDER_MEM (3G; most runs peak under 1.8 GB),
 #      AGNT_REF (dc230ac3), AGNT_REPO (~/work/core/agnt), AGNT_ENGINE.
 set -euo pipefail
 H=${BIFROST_VIDEO_HOST:-build3}
@@ -48,7 +48,7 @@ else
   export AGNT_ENGINE=$engine # for `voice`, run here
 fi
 CORES=${RENDER_CORES:-3}
-MEM=${RENDER_MEM:-5G}
+MEM=${RENDER_MEM:-3G}
 
 # One sync of this checkout at a time: they share the runner's copy and its
 # manifest, and two at once delete each other's files there.

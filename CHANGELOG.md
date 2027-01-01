@@ -72,6 +72,9 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **A cleared checkbox passes form validation.** `BifrostFormValidator` refused a submission that left a `NOT NULL`
+  boolean unchecked ("is required"), although a browser posts nothing for it and the generated form does not ask for
+  it. Its absence is now accepted; a column you configure as `Required` must still be checked.
 - **The chat no longer tells people it made up an earlier answer.** A conversation keeps an answer's text and not
   the lookups behind it, so on the next question the model could take its own correct figures for a guess and say
   so. It is now told that the lookups are left out. Text written before and after a lookup is also two paragraphs

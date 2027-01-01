@@ -179,7 +179,9 @@ apply each breaking or behaviour-change step on the way.
   constraint, a refused state transition and a refusal the model declares (`policy-write-when-code`, for example) answer `FAILED_PRECONDITION`,
   `The write breaks a rule the stored data must meet.` A column that is read-only (an identity column) answers
   `INVALID_ARGUMENT`, `The request sets a column that is read-only.`, and an incomplete primary key
-  `INVALID_ARGUMENT`, `The request does not carry the whole primary key.` The texts name no table, column, constraint or
+  `INVALID_ARGUMENT`, `The request does not carry the whole primary key.` A value a model rule refuses, a required
+  column without one and text too long for its column answer `INVALID_ARGUMENT`, `A value in the request is not valid.`
+  The texts name no table, column, constraint or
   value. These refusals are logged at Debug, not as unhandled errors.
 
 - **A refused state transition carries a code.** `State transition is not permitted.` had no `extensions.code` of its own

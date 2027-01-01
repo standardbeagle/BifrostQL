@@ -166,6 +166,15 @@ namespace BifrostQL.Server.Grpc
                     // an authored INVALID_VALUE message can echo the value (invariant 3).
                     return new Status(StatusCode.InvalidArgument, InvalidValueMessage);
 
+                case BifrostExecutionError unusable when unusable.IsValueRefusal
+                    || (unusable.ErrorCode == BifrostExecutionError.DatabaseErrorCode && BifrostExecutionError.IsUnstorableValue(unusable)):
+                    // Also the caller's value, though its code does not say so: a model rule refused
+                    // it (validation gives that no code), or the database found a required column
+                    // with none or text too long for its column (DATABASE_ERROR). Fixed text: the
+                    // exception's names the column (invariant 3).
+                    logger.LogDebug(ex, "gRPC {Method} refused a value: {Code}.", context.Method, unusable.ErrorCode);
+                    return new Status(StatusCode.InvalidArgument, InvalidValueMessage);
+
                 case BifrostExecutionError broken when broken.IsDeclaredRefusal || broken.ErrorCode is
                     BifrostExecutionError.ForeignKeyViolationCode or BifrostExecutionError.CheckViolationCode
                     or BifrostExecutionError.ExclusionViolationCode or BifrostExecutionError.ValidationFailedCode:

@@ -26,6 +26,8 @@ namespace BifrostQL.Server.Test.Grpc
             "*.lines { grpc-write: enabled }",
             "*.tickets { grpc-write: enabled; state-column: status; initial-state: open; states: open, shipped; transitions: open->shipped }",
             "*.versioned { grpc-write: enabled; concurrency-token: version }",
+            "*.notes { grpc-write: enabled }",
+            "*.notes.title { maxlength: 5 }",
         };
 
         private static readonly string[] SeedSql =
@@ -42,6 +44,9 @@ namespace BifrostQL.Server.Test.Grpc
             "DROP TABLE IF EXISTS versioned",
             "CREATE TABLE versioned (id INTEGER PRIMARY KEY, name TEXT NOT NULL, version DECIMAL(10,0) NOT NULL)",
             "INSERT INTO versioned(id, name, version) VALUES (1,'a',3)",
+            "DROP TABLE IF EXISTS notes",
+            "CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL)",
+            "INSERT INTO notes(id, title, body) VALUES (1,'tent','b')",
         };
 
         private readonly FakeLogCollector _log = new();
@@ -104,6 +109,19 @@ namespace BifrostQL.Server.Test.Grpc
 
             missing.Should().Be(new Status(StatusCode.InvalidArgument, InvalidValueText));
             unreadable.Should().Be(new Status(StatusCode.InvalidArgument, InvalidValueText));
+        }
+
+        [Fact]
+        public async Task A_value_a_model_rule_or_a_required_column_refuses_is_invalid_argument()
+        {
+            var tooLong = await RefusalOf(() => _client.UpdateAsync("notes",
+                new Dictionary<string, object?> { ["id"] = 1, ["title"] = "far too long" }, User()));
+            var missing = await RefusalOf(() => _client.InsertAsync("notes",
+                new Dictionary<string, object?> { ["title"] = "mug" }, User()));
+
+            tooLong.Should().Be(new Status(StatusCode.InvalidArgument, InvalidValueText));
+            missing.Should().Be(new Status(StatusCode.InvalidArgument, InvalidValueText));
+            (await _harness.ScalarAsync<string>("SELECT title FROM notes WHERE id = 1")).Should().Be("tent");
         }
 
         [Theory]

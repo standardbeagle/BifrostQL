@@ -630,6 +630,15 @@ public interface ISqlDialect
     string SkipLockedClause => "";
 
     /// <summary>
+    /// Table hint for a read that takes the committed rows only and passes over a row another
+    /// transaction is writing, instead of waiting for it. SQL Server emits
+    /// <c>" WITH (READCOMMITTEDLOCK, READPAST)"</c>, which holds with and without
+    /// READ_COMMITTED_SNAPSHOT; the other dialects' plain reads never wait for a writer. Includes
+    /// its leading space.
+    /// </summary>
+    string CommittedRowsTableHint => "";
+
+    /// <summary>
     /// SQL expression for the database server's current UTC time, comparable with a UTC
     /// timestamp column. SQL Server emits <c>SYSUTCDATETIME()</c>, PostgreSQL
     /// <c>CURRENT_TIMESTAMP</c> (for <c>TIMESTAMPTZ</c>), MySQL <c>UTC_TIMESTAMP(6)</c> and SQLite

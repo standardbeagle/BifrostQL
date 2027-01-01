@@ -74,6 +74,9 @@ namespace BifrostQL.Server.Ldap
             _logger = logger ?? NullLogger<LdapConnectionHandler>.Instance;
         }
 
+        /// <summary>The clock this handler's deadlines run on; the LDAPS listener bounds its transport on the same one.</summary>
+        internal TimeProvider TimeProvider => _timeProvider;
+
         /// <summary>The per-source bind rate-limit key; see <see cref="ProtocolSourceKey"/>.</summary>
         internal static string SourceKey(System.Net.EndPoint? remote) => ProtocolSourceKey.Of(remote);
 

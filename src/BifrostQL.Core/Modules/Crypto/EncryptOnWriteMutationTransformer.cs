@@ -44,6 +44,8 @@ namespace BifrostQL.Core.Modules.Crypto
             var errors = new List<string>();
             var valueRefusals = 0;
 
+            var isApprovedReplay = ApprovedReplay.Of(context.MutationState) is not null;
+
             // Blind-index columns are derived server-side from their encrypted source;
             // a client-supplied value would desync the search token from the ciphertext
             // (equality search misses the row) or plant a forged token. The schema
@@ -51,7 +53,7 @@ namespace BifrostQL.Core.Modules.Crypto
             // backstop for programmatic writers (adapters, intents). An approved replay
             // is exempt: its payload IS the post-transformer data — ciphertext plus the
             // original token — being re-applied verbatim.
-            if (!ApprovalInterceptMutationHook.IsApprovedReplay(context.UserContext))
+            if (!isApprovedReplay)
             {
                 var blindIndexTargets = BlindIndexColumns.TargetsOf(table);
                 if (blindIndexTargets.Count > 0)
@@ -70,7 +72,7 @@ namespace BifrostQL.Core.Modules.Crypto
             // Declared validation rules describe the plaintext. Server validation runs after
             // this transformer and sees only the envelope, so an encrypted column's rules run
             // here, before encryption. An approved replay carries ciphertext validated at enqueue.
-            if (!ApprovalInterceptMutationHook.IsApprovedReplay(context.UserContext))
+            if (!isApprovedReplay)
             {
                 var before = errors.Count;
                 foreach (var column in table.Columns)
@@ -96,7 +98,7 @@ namespace BifrostQL.Core.Modules.Crypto
                     continue;
                 }
 
-                if (ApprovalInterceptMutationHook.IsApprovedReplay(context.UserContext))
+                if (isApprovedReplay)
                     continue; // Approval payload is post-transformer ciphertext with its original blind index.
 
                 if (keyManager is null)

@@ -151,6 +151,12 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **What an approved change sets off follows the usual rules.** A workflow started by an approved change now runs its
+  writes like any other write: `encrypt` columns are encrypted, their `blind-index` is filled in and their validation
+  rules are checked. The `audit_log` row of a state transition is written the same way, and when `audit_log` itself
+  needs approval, the row is queued; before, it was refused. A value that such a write stored in an `encrypt` column
+  before this version is stored as it was sent: write it again to have it encrypted.
+
 - **`bifrostql_engine_active_connections` moves.** Nothing updated it. It now counts the admitted connections of
   pgwire, RESP, LDAP (with LDAPS), gRPC and the binary WebSocket, by `adapter` label; `ldap` and `binary` are new
   values. A door with nobody connected reads 0. Plain HTTP requests are not counted.
@@ -215,6 +221,20 @@ apply each breaking or behaviour-change step on the way.
   durations. A batch or a nested save is one request, not one per row. A write that matched no row, or was queued for
   approval, is a success. A replayed operation id is not counted. The public class `EngineMetricsMutationObserver`
   is removed; `AddBifrostPrometheus` is all a host needs.
+- **An LDAP session over TLS ends cleanly.** When a client dropped a StartTLS connection, or the sign-in time ran out on
+  one, the server logged an unhandled `TaskCanceledException`. An LDAPS client that stopped reading kept its connection
+  slot after `WriteTimeout` had ended the session. LDAPS now also sends the TLS close message (close_notify).
+
+- **A stored time without a zone is published as UTC, whatever zone the host runs in.** On a host outside UTC, LDAP
+  published a `datetime2` of 09:00 in Chicago as `20260301150000Z`, though a filter on `20260301090000Z` found it. Four
+  places read such a value as the host's local time and now read it as UTC, as every filter does:
+  - LDAP attributes. A `datetimeoffset`, a `date` and a time the driver returns as text (PostgreSQL, SQLite) are now
+    published as `yyyyMMddHHmmssZ` too, and a filter matches the time that was published.
+  - A feed's title, link and body text, and the item id of a table whose primary key holds a time. On a host outside
+    UTC those ids change once, so a reader shows the items of such a table again.
+  - `LastModified` in S3 listings and copy results, and the S3 date conditions.
+  - A PostgreSQL-wire `date` or `timestamp` parameter sent as text with a zone: the zone is ignored, as PostgreSQL does.
+
 - **Aggregates over a composite foreign key count only the row's own relations.** A declarative MCP include's
   `aggregate` joined on the first key column alone, so it summed and counted other rows' records. GraphQL `_agg`,
   which refused a composite key, now answers, joining on every column, and both now answer on a table whose primary

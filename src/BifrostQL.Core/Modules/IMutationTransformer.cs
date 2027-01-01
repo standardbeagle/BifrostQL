@@ -748,7 +748,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         // chain the host composed: the read twin is decided in LinkRead.TryScope at the read funnel.
         // A chain that carries the policy transformer judges it there, with the same function.
         if (Auth.LinkRead.ColumnFor(table) is not null && !_transformers.Any(t => t is PolicyMutationTransformer)
-            && PolicyMutationTransformer.Refuse(table, context.Model.TypeMapper, currentType, currentData, context.UserContext) is { } linkRefusal)
+            && PolicyMutationTransformer.Refuse(table, context.Model.TypeMapper, currentType, currentData, context.UserContext, context.MutationState) is { } linkRefusal)
             return linkRefusal;
 
         context.RequestedAction = mutationType;

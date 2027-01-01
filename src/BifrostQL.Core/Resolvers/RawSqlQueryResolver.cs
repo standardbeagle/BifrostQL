@@ -33,9 +33,7 @@ namespace BifrostQL.Core.Resolvers
             ValidateAuthorization(context.UserContext);
 
             var sql = context.GetArgument<string>("sql") ?? throw new BifrostExecutionError("SQL query argument is required");
-            var paramsArg = context.HasArgument("params")
-                ? context.GetArgument<Dictionary<string, object?>>("params")
-                : null;
+            var paramsArg = JsonObjectArgument.Read(context, "params", "parameter values");
             // The configured timeout is the limit: a query may ask for less, and 0 or below
             // means the configured one.
             var limit = GetConfiguredTimeout();

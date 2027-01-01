@@ -254,7 +254,8 @@ namespace BifrostQL.Server.Connectors
         /// <summary>
         /// Reads and decrypts <paramref name="column"/> of connection <paramref name="id"/>, as the
         /// system: called only after the endpoint authorized the caller for that row. Null when the
-        /// column is empty or cannot be decrypted.
+        /// column is empty or its value does not decrypt. A data key that is unavailable is refused:
+        /// the value is good, and an operator can bring the key back.
         /// </summary>
         public async Task<string?> ReadSecretAsync(object id, string column, CancellationToken ct)
         {
@@ -283,7 +284,7 @@ namespace BifrostQL.Server.Connectors
                     : await keyManager.GetDataKeyAsync(keyRef, version.Value, ct);
                 return FieldCipher.Decrypt(dek, envelope, CryptoAad.Build(Table.TableSchema, Table.DbName, dto.ColumnName));
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException && !DataKeyUnavailable.Is(ex))
             {
                 return null;
             }

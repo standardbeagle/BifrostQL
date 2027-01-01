@@ -15,6 +15,8 @@ import type { DrillFrame } from "../lib/drill-stack";
 import { Button } from "../components/ui/button";
 import { HoverCard, HoverCardTrigger, HoverCardContent } from "../components/ui/hover-card";
 import { ContentViewer } from "../components/content-viewer";
+import { ImageAddressCell } from "../components/address-image";
+import { imageAddressOf } from "../lib/image-address";
 import { isJsonNullCell, useNullProbe } from "./useNullProbe";
 import { EmptyValue, UnmatchedKey } from "../components/empty-value";
 import { columnFormatter } from "../lib/format-value";
@@ -327,6 +329,11 @@ function buildScalarColumn(
     // cell printed as text with no way into the image/file viewer (T-06). Ordinary
     // strings (Postgres text / SQLite TEXT, see isLargeValueColumn) render as plain
     // cells.
+    const imageCell = (value: unknown, rowIndex: number) => {
+        const address = onExpandContent ? imageAddressOf(value, c) : null;
+        return address ? <ImageAddressCell address={address} onOpen={() => onExpandContent!(rowIndex, c.name)} /> : null;
+    };
+
     const useContentViewer = isLargeValueColumn(c) || isJsonColumn(c) || isBinaryDbType(c.dbType);
 
     if (useContentViewer) {
@@ -339,7 +346,7 @@ function buildScalarColumn(
             // sort it had (H-38). A small binary column still sorts.
             enableSorting: isSortableColumn(c),
             meta: columnMeta(c, operators, { dbType: c.dbType }),
-            cell: ({ row }) => (
+            cell: ({ row }) => imageCell(row.original[c.name], row.index) ?? (
                 <ContentViewer
                     value={row.original[c.name]}
                     dbType={c.dbType}
@@ -364,6 +371,8 @@ function buildScalarColumn(
         // values keep the ordinary inline rendering.
         cell: ({ row }) => {
             const raw = row.original[c.name];
+            const image = imageCell(raw, row.index);
+            if (image) return image;
             if (typeof raw === 'string' && raw.length > 1) {
                 const kind = detectContentKind(raw);
                 if (kind === 'json' || kind === 'xml' || kind === 'php-serialized') {

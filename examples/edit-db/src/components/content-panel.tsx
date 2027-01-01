@@ -4,6 +4,7 @@ import { ConfirmDialog } from './confirm-dialog';
 import { binaryDataUrl, detectContentKind, formatBinaryPreview, isJsonDbType, sniffBinaryContent, type ContentKind } from '@/lib/content-detect';
 import { BinaryViewer } from './binary/BinaryViewer';
 import { base64Source } from './binary/binary-source';
+import { AddressImage } from './address-image';
 import { useSaveFile } from '../hooks/useSaveFile';
 import { contentDownloadName } from '../lib/content-download';
 import { jsonTextProblem, reformatJsonText } from '../lib/json-text';
@@ -84,6 +85,8 @@ export interface ContentPanelTarget {
     rowLabel?: string;
     /** The row's stored file name, when its table keeps one; names the download. */
     fileName?: unknown;
+    /** The value is a picture's address: the panel shows the picture above it. */
+    imageAddress?: string | null;
 }
 
 interface ContentPanelProps {
@@ -445,9 +448,12 @@ export function ContentPanel({
                     {isNull ? 'NULL' : 'Empty (0 bytes)'}
                 </p>
             ) : (
-                <pre className="text-xs font-mono leading-relaxed whitespace-pre-wrap break-all">
-                    {formatted}
-                </pre>
+                <div className="flex flex-col gap-3">
+                    {target?.imageAddress && <AddressImage address={target.imageAddress} />}
+                    <pre className="text-xs font-mono leading-relaxed whitespace-pre-wrap break-all">
+                        {formatted}
+                    </pre>
+                </div>
             )}
         </div>
     );

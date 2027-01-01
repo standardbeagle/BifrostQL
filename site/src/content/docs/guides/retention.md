@@ -188,7 +188,7 @@ Two instances can read overlapping batches of expired keys, but each single-row 
 
 For each `(table, tenant, mode)` a pass reads expired keys in primary-key order, 100 at a time, and each delete commits in its own transaction. Each read starts after the last key the previous read returned, and the pass keeps reading until a read comes back short or it has visited 10,000 rows, so a table that expires more than one batch per hour still catches up. There is no long-running transaction and no partial batch. A crash mid-sweep leaves every already-committed delete in place; the next pass re-reads the shrunken expired set and continues.
 
-The engine deletes only rows of the table declaring `retain` or `ttl`; it does not cascade deletes to child tables in application code. A row the database refuses to delete (a foreign key still points at it without `ON DELETE CASCADE`, or a trigger blocks it) does not stop the pass. The failure is logged with the table and window — never the primary key — and counted in `RetentionPurgeOutcome.RowsFailed`. The key cursor moves past the row so the rest of the table, the other tenants, and the other tables still purge, and the next pass retries that row. To purge parent/child hierarchies, either configure retention on child tables with a shorter window so they expire first, or use database-level `ON DELETE CASCADE` (noting that database cascades do not run through the BifrostQL mutation pipeline, so change-history tombstones and CDC events fire only for the parent table).
+The engine deletes only rows of the table declaring `retain` or `ttl`; it does not cascade deletes to child tables in application code. A row the database refuses to delete (a foreign key still points at it without `ON DELETE CASCADE`, or a trigger blocks it) does not stop the pass. The failure is logged with the table and window — never the primary key — and counted in `RetentionPurgeOutcome.RowsFailed`. The key cursor moves past the row so the rest of the table, the other tenants, and the other tables still purge, and the next pass retries that row. To purge parent/child hierarchies, either configure retention on child tables with a shorter window so they expire first, or use database-level `ON DELETE CASCADE`. The database removes those child rows, so their own policies and soft delete do not apply and no CDC event is written for them; their change history and undo records [are erased with the parent's](#rows-removed-by-a-cascade).
 
 A `(table, tenant)` whose expired-key read or tenant enumeration fails is logged, counted in `SweepsFailed`, and skipped for that pass.
 
@@ -234,6 +234,22 @@ Two properties follow when you audit a deployment:
 
 - **A soft delete is not an erasure.** A `ttl` expiry that the pipeline turns into a soft delete leaves the row present and records history normally. Only a physical removal (a `retain` hard-purge, or `ttl` on a table with no soft-delete) tombstones the trail.
 - **Tenant isolation extends to the trail.** The trail purge is scoped by `entity` and the entity's serialized primary key (`entity_id`), so a tenant-A erasure clears only entity A's trail; another tenant's trail rows are untouched.
+
+### Rows removed by a cascade
+
+Rows that the database removes with a purged row through `ON DELETE CASCADE` are erased like the row itself, in the same transaction: a table with change history gets its trail entries replaced by one `erase` entry per row, and a [`deferrable`](/BifrostQL/guides/deferred-effects/#rows-a-purge-erased) table's undo records lose their values. This holds over any number of levels, for a table that refers to itself, for hidden tables, and when the purged table keeps no history of its own. A custom `IHistoryWriter` gets one `EraseAsync` call per row.
+
+Before the delete, the purge reads and locks the keys of those rows, in batches; after it, it erases them a table at a time. It reads only on the way to a table with change history or undo records. To lock rows, a login needs the `UPDATE` right on PostgreSQL, and `UPDATE` or `DELETE` on MySQL, besides reading: grant it on the purged table and on the child tables it follows. Without it the purge of that row fails and is retried. The locks last until the purge of that one parent commits, so for a parent with very many children set a shorter window on the child table, and its rows then go in transactions of their own.
+
+If such a foreign key names a table or column that the model does not have, for example a table in another MySQL database, model load logs one warning with the purged table, the child table and the key. The purge still runs, and the rows behind that key are not erased from the trail or the undo store.
+
+Out of reach, with no warning:
+
+- **Rows deleted by a trigger.** The database does not say which rows a trigger deletes. Give such a table a `ttl` or `retain` of its own, or a foreign key with `ON DELETE CASCADE`.
+- **Rows hidden by the database's row-level security** from the server's login. The cascade removes them all the same.
+- **Rules of another endpoint or profile.** The purge follows the rules of the endpoint it runs for, so mark a child table `history` or `deferrable` there too.
+- **Foreign keys the database hides from the server's login.** Some engines list only the tables a login has rights on. Let the login see every table that references a purged one.
+- **Copies elsewhere**, such as CDC events already written, logs and backups.
 
 ## Fail-closed behavior
 

@@ -87,6 +87,12 @@ apply each breaking or behaviour-change step on the way.
   and clears the stored values of the deltas written before each one. Run it once after upgrading if retention purges
   a `deferrable` table, and after restoring the undo store from a backup. From .NET it is `DeferredErasedRows.ClearRecordedErasuresAsync`.
 
+- **A retention purge erases the rows that go with its row.** Rows the database removes through `ON DELETE CASCADE`, at
+  any depth, get an `erase` entry in place of their change history and lose their values in the undo store, in the
+  purge's transaction. Model load logs a warning for a cascading foreign key that leads out of the model.
+  `bifrost undo-scrub` finds such rows too; run it once after upgrading. The retention guide lists what is out of reach.
+  `AddBifrostQL` registers the hook; a host that builds its own hook lists adds `CascadeErasureHook` to both.
+
 ### Changed
 
 - **Breaking: pgwire: `PgWireOptions.ScramIterations` and `ScramSaltLength` declare the SCRAM settings of the credential store.**

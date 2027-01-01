@@ -26,6 +26,7 @@ var router = new CommandRouter()
     .Register(new DoctorCommand())
     .Register(new WatchCommand())
     .Register(new ExportCommand())
+    .Register(new UndoScrubCommand())
     .Register(new ServeCommand());
 
 return await router.ExecuteAsync(config, output);

@@ -652,6 +652,10 @@ namespace BifrostQL.Core.Model
                     continue;
                 }
 
+                // The table's own foreign keys to a target stay for the write check.
+                if (table is DbTable writable)
+                    foreach (var link in table.SingleLinks.Values.Where(link => targets.Contains(link.ParentTable)))
+                        writable.WriteOnlyLinks.Add(link);
                 RemoveWhere(table.SingleLinks, link => targets.Contains(link.ParentTable) || targets.Contains(link.ChildTable));
                 RemoveWhere(table.MultiLinks, link => targets.Contains(link.ParentTable) || targets.Contains(link.ChildTable));
 

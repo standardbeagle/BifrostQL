@@ -35,6 +35,7 @@ namespace BifrostQL.SqlServer
         public static readonly BifrostQL.SqlServer.SqlServerDialect Instance;
         public SqlServerDialect() { }
         public override string ChildSetLockTableHint { get; }
+        public override string CommittedRowsTableHint { get; }
         public override string SkipLockedTableHint { get; }
         public override string? StatementRowCountExpression { get; }
         public override string UpdateLockTableHint { get; }

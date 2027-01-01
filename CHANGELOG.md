@@ -307,6 +307,8 @@ apply each breaking or behaviour-change step on the way.
   session's `permissions`, which such a session does not carry, so the menu was empty. It now lists every entity
   `/_app-metadata` serves the caller; with `permissionFor`, the entries whose permission `_grants` reports.
   `NavItem.permission` is now optional.
+- **The checkbox control of `@bifrostql/app-shell` shows a stored `1` as checked.** SQLite keeps a boolean in an
+  `INTEGER` column, so an active row read as unchecked.
 - **The HostedSpa sample's login page signs you in.** The page posted `username` where `/auth/login` reads `login`,
   so every attempt was refused; after a sign-in it would have stayed on the login screen; and every screen asked
   for a permission, `main.members.read`, that no login holds. The field is now labelled Email, a sign-in opens the
@@ -320,9 +322,6 @@ apply each breaking or behaviour-change step on the way.
 - **The HostedSpa sample asks for a sign-in for everything but its widgets.** Its rules name a grant on every other
   action, `policy-actions: read[signed-in],create[signed-in]`, and `Program.cs` gives `signed-in` to every login, whatever
   its role. An action with no bracket admits every caller, also one who has not signed in. `_grants` lists the new name.
-- **`_dbSchema` no longer calls a column writable that only the server fills.** `writable` is now `false` on identity,
-  computed and `populate` columns, where `isReadOnly` is `true`, for every caller. `BifrostTable`, `useBifrostTable`,
-  `FieldControl` and `usePolicy().writable()` follow it, so they no longer offer an editor whose value is not kept.
 - **The app-metadata overlay follows the caller's read rules in all its parts.** In versions after NuGet `0.4.1326`,
   `GET /_app-metadata` keeps saved views, the columns a relationship shows, and sorts and filters that follow a path
   (`teams.name`) to the tables and columns the caller may read, as it does the grid's default columns. `workflows` is

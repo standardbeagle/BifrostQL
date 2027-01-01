@@ -292,6 +292,15 @@ namespace BifrostQL.Core.Resolvers
             return BuildAggregateRows(grouped, tableData.index, tableData.data, _dbModel.TypeMapper);
         }
 
+        // A host's own transformer service cannot tell which transformers it applies, so the
+        // registered ones are asked then, narrowed to the request's profile.
+        private Modules.IFilterTransformers? TransformersOf(IBifrostFieldContext context)
+            => _transformerService.FilterTransformers
+               ?? (context.RequestServices?.GetService(typeof(Modules.IFilterTransformers)) is Modules.IFilterTransformers registered
+                   ? Modules.BifrostProfileRegistry.FilterBy(
+                       registered, Modules.BifrostProfile.FromUserContext(context.UserContext) ?? Modules.BifrostProfile.SystemDefault)
+                   : null);
+
         public async ValueTask<object?> ResolveHistoryTrailAsync(
             IBifrostFieldContext context, IDbTable trackedTable, GqlObjectQuery query)
         {
@@ -322,7 +331,8 @@ namespace BifrostQL.Core.Resolvers
             // is refused the trail too.
             Modules.PolicyFilterTransformer.AssertTrailReadable(trackedTable, context.UserContext);
             // query.Filter and query.Sort are still the client's alone here.
-            var reader = new Modules.History.HistoryTrailReader(trackedTable, context.UserContext);
+            var reader = new Modules.History.HistoryTrailReader(
+                _dbModel, trackedTable, UserContexts.Copy(context.UserContext), TransformersOf(context));
             reader.AssertPredicatesReadable(query);
 
             // The entity discriminator: a shared history table holds many tables'
@@ -371,6 +381,11 @@ namespace BifrostQL.Core.Resolvers
             if (Modules.History.HistoryAutoFilterScope.For(_dbModel, trackedTable)
                     .CallerFilter(_dbModel, trackedTable, context.UserContext) is { } autoFilter)
                 forced = TableFilter.CombineAnd(forced, autoFilter);
+
+            // An update of nothing this caller may see is no entry to them. The bypass role reads it.
+            if (!Modules.AutoFilterTransformer.HasBypassRole(_dbModel, context.UserContext)
+                && reader.ShownEntries(target) is { } shown)
+                forced = TableFilter.CombineAnd(forced, shown);
 
             // Same fail-closed transformer pass as row queries over the TARGET table
             // (its own tenant/soft-delete/policy metadata still applies), into a
@@ -462,6 +477,12 @@ namespace BifrostQL.Core.Resolvers
             IDbConnFactory connFactory, IServiceProvider? services, CancellationToken cancellationToken)
         {
             var dialect = connFactory.Dialect;
+
+            // Checked here as well as in Create, which knows only the database name: the caller
+            // named the column by its GraphQL name.
+            if (request.RowKeys.Contains(request.PivotColumn, StringComparer.OrdinalIgnoreCase))
+                throw new BifrostExecutionError(
+                    $"Pivot column '{request.PivotColumnGraphQlName}' must not appear in group-by columns.");
 
             // Validate shape (column existence, pivot-not-in-rowKeys) before any SQL,
             // so a bad request fails fast with an authored message. The shape errors are
@@ -573,7 +594,8 @@ namespace BifrostQL.Core.Resolvers
             if (duplicate != null)
                 throw new BifrostExecutionError(
                     $"Pivot of '{request.PivotColumnGraphQlName}' produces two output columns named '{duplicate.Key}' " +
-                    "(two pivot values sharing a label — e.g. a NULL and a literal null label). " +
+                    "(labels are compared ignoring case, so 'a' and 'A' share one, and a NULL takes the label " +
+                    $"'{config.NullLabel}', as does that text). " +
                     "Filter or rename one of the colliding values before pivoting.");
             var rowKeyMatchingAlias = config.GroupByColumns.FirstOrDefault(c =>
                 Enumerable.Range(0, labels.Count).Any(i =>

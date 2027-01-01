@@ -143,6 +143,9 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
         }
     }
 
+    // The back-off after a first failure: half of the 1 s base, as a pass outside the loop has no jitter.
+    private static readonly TimeSpan FirstRetry = TimeSpan.FromSeconds(0.5);
+
     private Task<DrainOutcome> DrainAsync(IEventSink sink, int maxAttempts = 5) =>
         OutboxDispatcher.DrainOnceAsync(
             _model, _factory, sink, logger: null, batchSize: 100, maxAttempts, CancellationToken.None);
@@ -156,7 +159,7 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
         var outcome = await DrainAsync(sink);
 
         outcome.Delivered.Should().Be(1);
-        outcome.FailedAttempts.Should().BeNull("a delivered pass has no failure");
+        outcome.NextRetry.Should().BeNull("a delivered pass has no failure");
 
         var (dispatched, attempts, dead) = await ReadRowAsync(outboxId);
         dispatched.Should().BeTrue("a delivered event is stamped dispatched_at");
@@ -178,7 +181,7 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
         var outcome = await DrainAsync(sink);
 
         outcome.Delivered.Should().Be(0);
-        outcome.FailedAttempts.Should().Be(1, "the post-increment attempt count feeds the backoff");
+        outcome.NextRetry.Should().Be(FirstRetry, "the post-increment attempt count feeds the backoff");
 
         var (dispatched, attempts, dead) = await ReadRowAsync(outboxId);
         dispatched.Should().BeFalse("a transient failure must NOT stamp dispatched_at");
@@ -197,7 +200,7 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
         var outcome = await DrainAsync(sink);
 
         outcome.Delivered.Should().Be(0);
-        outcome.FailedAttempts.Should().Be(1, "an escaped exception is a transient failure");
+        outcome.NextRetry.Should().Be(FirstRetry, "an escaped exception is a transient failure");
 
         var (dispatched, attempts, _) = await ReadRowAsync(outboxId);
         dispatched.Should().BeFalse();
@@ -258,7 +261,7 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
         var outcome = await DrainAsync(failKeyOne);
 
         outcome.Delivered.Should().Be(1, "only key \"2\" delivered");
-        outcome.FailedAttempts.Should().Be(1);
+        outcome.NextRetry.Should().Be(FirstRetry);
 
         (await ReadRowAsync(oneInsert)).attempts.Should().Be(1, "key \"1\" head failed once");
         (await ReadRowAsync(oneInsert)).dispatched.Should().BeFalse();
@@ -303,7 +306,7 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
 
         (await ReadRowAsync(healthy)).dispatched.Should().BeTrue("key \"2\" drains past the stuck key's full batch");
         outcome.Delivered.Should().Be(1);
-        outcome.FailedAttempts.Should().Be(1);
+        outcome.NextRetry.Should().Be(FirstRetry);
         failKeyOne.ReceivedSubjects.Should().Equal(new[] { "1", "2" },
             "key \"1\" is tried once at its head and its later rows are never handed over out of order");
         (await ReadRowAsync(stuck[0])).attempts.Should().Be(1);
@@ -332,7 +335,7 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
         var outcome = await DrainAsync(failWidgets);
 
         outcome.Delivered.Should().Be(1, "orders/1 delivered even though widgets/1 shares its subject and is stuck");
-        outcome.FailedAttempts.Should().Be(1, "only widgets/1 failed");
+        outcome.NextRetry.Should().Be(FirstRetry, "only widgets/1 failed");
 
         (await ReadRowAsync(widgetOne)).attempts.Should().Be(1, "the stuck widgets/1 was attempted and backed off");
         (await ReadRowAsync(widgetOne)).dispatched.Should().BeFalse("widgets/1 must stay pending for retry");
@@ -360,7 +363,7 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
 
         var outcome = await DrainAsync(sink, maxAttempts: 5);
 
-        outcome.FailedAttempts.Should().BeNull("a permanent refusal does not back the loop off");
+        outcome.NextRetry.Should().BeNull("a permanent refusal is not retried");
         outcome.DeadLettered.Should().Be(1);
         outcome.Delivered.Should().Be(1);
 
@@ -584,7 +587,7 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
         sink.ReceivedSubjects.Should().BeEmpty("every row in the batch is out of the subscription's tenant");
         outcome.Delivered.Should().Be(0);
         outcome.Consumed.Should().Be(2, "both rows of the batch were stamped without delivery");
-        OutboxDispatcher.NextDelay(outcome, batchSize: 2, () => 0.5)
+        OutboxDispatcher.NextDelay(outcome, batchSize: 2)
             .Should().Be(TimeSpan.Zero, "a full batch of consumed rows means more rows are queued");
     }
 
@@ -678,6 +681,116 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
             cts.Cancel();
             await run;
         }
+    }
+
+    private static readonly TimeSpan Poll = TimeSpan.FromSeconds(5);
+
+    // The loop over the test's outbox on a fake clock. The receiver refuses key "1" while
+    // refusing() is true; a back-off lasts an hour and the idle poll five seconds.
+    private async Task WithLoopAsync(
+        Func<bool> refusing, int maxAttempts, Func<RecordingClock, ScriptedSink, OutboxRequeue, Task> test)
+    {
+        var cache = new BifrostQL.Core.Schema.PathCache<GraphQL.Inputs>();
+        cache.AddLoader("/graphql", () => Task.FromResult(new GraphQL.Inputs(new Dictionary<string, object?>
+        {
+            ["model"] = _model,
+            ["connFactory"] = _factory,
+        })));
+        var sink = new ScriptedSink(env => env["subject"]!.ToString() == "1" && refusing()
+            ? EventDeliveryResult.TransientFailure
+            : EventDeliveryResult.Delivered);
+        var clock = new RecordingClock();
+        var hour = TimeSpan.FromHours(1);
+        var dispatcher = new OutboxDispatcher(cache, sink, jitter: () => 1.0,
+            delivery: new OutboxDeliverySettings(TimeSpan.Zero, maxAttempts, hour, hour))
+        {
+            PollInterval = Poll,
+            Time = clock,
+        };
+        using var cts = new CancellationTokenSource();
+        var run = dispatcher.RunAsync(cts.Token);
+        try
+        {
+            await test(clock, sink, new OutboxRequeue(cache, dispatcher));
+        }
+        finally
+        {
+            cts.Cancel();
+            await run;
+        }
+    }
+
+    // The wait the loop armed after its latest pass. The 10 s only bound a hang.
+    private static async Task<TimeSpan> NextWaitAsync(RecordingClock clock)
+        => await clock.Armed.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+
+    [Fact]
+    public async Task RunAsync_ARowInItsBackoff_DoesNotDelayAHealthyRow_NorLetItsKeyOvertakeIt()
+    {
+        // The whole loop slept the failing row's back-off (up to five minutes), so an event
+        // written meanwhile for another key waited for it.
+        var refuse = true;
+        var stuck = await SeedRowAsync(1);
+        await WithLoopAsync(() => refuse, maxAttempts: 0, async (clock, sink, _) =>
+        {
+            (await NextWaitAsync(clock)).Should().Be(Poll, "the loop keeps looking for other rows while key \"1\" backs off");
+            var later = await SeedRowAsync(1, op: "update");
+            var healthy = await SeedRowAsync(2);
+
+            clock.Advance(Poll);
+            (await NextWaitAsync(clock)).Should().Be(Poll, "a row that is not due brings no pass sooner than the idle poll");
+
+            (await ReadRowAsync(healthy)).dispatched.Should().BeTrue("key \"2\" does not wait for key \"1\"");
+            (await ReadRowAsync(stuck)).attempts.Should().Be(1, "key \"1\" is not tried again before its back-off ends");
+            (await ReadRowAsync(later)).Should().Be((false, 0L, false), "key \"1\"'s later event stays behind its first");
+
+            refuse = false;
+            clock.Advance(TimeSpan.FromHours(1));
+            await NextWaitAsync(clock);
+            sink.ReceivedIds.Should().Equal(stuck.ToString(), healthy.ToString(), stuck.ToString(), later.ToString());
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Requeue_WakesTheLoop_WithoutAWakeChannel(bool anotherRowBacksOff)
+    {
+        // The signal was heeded only by a loop that listened on a PostgreSQL wake channel and
+        // had no failure to back off from; otherwise the row waited for the next pass.
+        if (anotherRowBacksOff)
+            await SeedRowAsync(1);
+        var dead = await SeedRowAsync(2, attempts: 3, dead: 1);
+        await WithLoopAsync(() => true, maxAttempts: 0, async (clock, _, requeue) =>
+        {
+            await NextWaitAsync(clock);
+
+            (await requeue.RequeueAsync()).Should().Be(1);
+            var woken = async () => await NextWaitAsync(clock); // the clock has not moved
+
+            await woken.Should().NotThrowAsync("the re-queue starts a pass");
+            (await ReadRowAsync(dead)).dispatched.Should().BeTrue("a re-queued row goes at once");
+        });
+    }
+
+    [Fact]
+    public async Task Requeue_OfARowThatDiedOnThisHost_StartsItsRetriesAfresh()
+    {
+        var id = await SeedRowAsync(1);
+        var refuse = true;
+        await WithLoopAsync(() => refuse, maxAttempts: 2, async (clock, _, requeue) =>
+        {
+            await NextWaitAsync(clock);
+            clock.Advance(TimeSpan.FromHours(1));
+            await NextWaitAsync(clock);
+            (await ReadRowAsync(id)).Should().Be((false, 2L, true));
+
+            refuse = false;
+            (await requeue.RequeueAsync()).Should().Be(1);
+            var woken = async () => await NextWaitAsync(clock);
+            await woken.Should().NotThrowAsync("the re-queue starts a pass");
+            (await ReadRowAsync(id)).dispatched.Should().BeTrue("no back-off from before the re-queue holds it");
+        });
     }
 
     /// <summary>A fake clock that reports the due time of every timer armed on it, so a test

@@ -256,4 +256,41 @@ describe('usePolicy', () => {
     expect(result.current.readable('email')).toBe(false);
     expect(result.current.writable('email')).toBe(false);
   });
+
+  it('names itself when it is used outside a BifrostProvider', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(() => renderHook(() => usePolicy('users'))).toThrow(
+      'usePolicy must be used within a BifrostProvider',
+    );
+  });
+
+  it('a column the database or server fills is not writable', async () => {
+    globalThis.fetch = createPolicyFetchMock(
+      [],
+      [
+        {
+          ...USERS_TABLE,
+          columns: [
+            {
+              graphQlName: 'total',
+              readable: true,
+              writable: true,
+              isReadOnly: true,
+            },
+            {
+              graphQlName: 'email',
+              readable: true,
+              writable: true,
+              isReadOnly: false,
+            },
+          ],
+        },
+      ],
+    );
+    const { result } = renderHook(() => usePolicy('users'), {
+      wrapper: createWrapper(),
+    });
+    await waitFor(() => expect(result.current.writable('email')).toBe(true));
+    expect(result.current.writable('total')).toBe(false);
+  });
 });

@@ -118,10 +118,10 @@ internal sealed class ApiTokenHost : IAsyncDisposable
     /// Starts the host. <paramref name="extraDdl"/> runs after the shared schema (to replace the
     /// user-context function, say), and <paramref name="rootMetadata"/> replaces the
     /// <c>:root</c> rule. Each key of <paramref name="replaceInMetadata"/> is replaced by its value
-    /// in the other rules.
+    /// in the other rules. <paramref name="configure"/> changes the settings last (null removes a key).
     /// </summary>
     public static async Task<ApiTokenHost> StartAsync(string? extraDdl = null, string? rootMetadata = null,
-        IReadOnlyDictionary<string, string>? replaceInMetadata = null)
+        IReadOnlyDictionary<string, string>? replaceInMetadata = null, Action<Dictionary<string, string?>>? configure = null)
     {
         var database = await TestDatabases.CreateAsync(TestEngine.Postgres, "api_tokens_x93");
         await ExecAsync(database.ConnectionString, Ddl);
@@ -171,6 +171,7 @@ internal sealed class ApiTokenHost : IAsyncDisposable
             settings[$"BifrostQL:Metadata:{i}"] = i == 0 && rootMetadata is not null
                 ? rootMetadata
                 : (replaceInMetadata ?? new Dictionary<string, string>()).Aggregate(Metadata[i], (rule, r) => rule.Replace(r.Key, r.Value));
+        configure?.Invoke(settings);
         var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var provider = new FakeProvider();
         var logs = new LogSink();
@@ -314,10 +315,15 @@ internal sealed class ApiTokenHost : IAsyncDisposable
             "\",\"expires_in\":3600,\"team\":{\"id\":\"T-42\",\"name\":\"Acme Team\"}}";
         public HttpStatusCode TokenStatus { get; set; } = HttpStatusCode.OK;
 
+        /// <summary>Runs before the token endpoint answers: what happens while an exchange is under way.</summary>
+        public Func<Task>? BeforeToken { get; set; }
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
             Requests.Enqueue((request.Method.Method, request.RequestUri!, body, request.Headers.Authorization?.ToString()));
+            if (BeforeToken is not null && request.RequestUri!.AbsolutePath == "/token")
+                await BeforeToken();
             return request.RequestUri!.AbsolutePath switch
             {
                 "/token" => new HttpResponseMessage(TokenStatus) { Content = new StringContent(TokenResponse, Encoding.UTF8, "application/json") },

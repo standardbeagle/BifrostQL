@@ -165,8 +165,12 @@ CREATE TABLE webhook_inbox (
 );
 ```
 
-An admitted call inserts one row as a system write: no user context, no tenant, no policy. Do not publish
-the inbox table through GraphQL. A JSON body is stored as it is; any other body, and JSON that `jsonb` cannot
+An admitted call inserts one row as a system write: no user context, no tenant, no policy.
+In versions after NuGet 0.4.1326, API callers cannot read or change the inbox table. To let operators read
+it, name the table in the endpoint's metadata and set `visibility: visible`, for example
+`public.webhook_inbox { visibility: visible; policy-actions: read[operator] }`; writes through the API stay
+refused. On NuGet 0.4.1326 and earlier, set `public.webhook_inbox { visibility: hidden }`; the rule may stay
+after the upgrade. A JSON body is stored as it is; any other body, and JSON that `jsonb` cannot
 hold (a `\u0000` or a lone surrogate escape), is stored as a JSON string.
 The route answers `200` (`{"received":true}`). The same `delivery_id` again answers `200` too and stores
 nothing, so a provider's retries are idempotent. A call with no delivery id is always a new row.

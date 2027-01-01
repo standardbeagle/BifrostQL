@@ -18,8 +18,8 @@ namespace BifrostQL.Server.Pgwire
     /// <param name="ServerKey">HMAC key for the server signature the client checks.</param>
     public sealed record PgScramVerifier(byte[] Salt, int Iterations, byte[] StoredKey, byte[] ServerKey)
     {
-        /// <summary>The iteration count used by <see cref="Derive(string, int, int)"/> and by
-        /// the decoy verifier for unknown users, so both sides of the timing invariant match.</summary>
+        /// <summary>The iteration count <see cref="Derive(string, int, int)"/> uses when none is given, and the
+        /// default of <see cref="PgWireOptions.ScramIterations"/>.</summary>
         public const int DefaultIterations = 4096;
 
         private const int KeyLength = 32; // SHA-256 output / SaltedPassword length
@@ -58,7 +58,13 @@ namespace BifrostQL.Server.Pgwire
             return CryptographicOperations.FixedTimeEquals(derived.StoredKey, StoredKey);
         }
 
-        private const int SaltLength = 16;
+        /// <summary>The salt length <see cref="Derive(string, int, int)"/> uses when none is given, and the
+        /// default of <see cref="PgWireOptions.ScramSaltLength"/>.</summary>
+        internal const int SaltLength = 16;
+
+        /// <summary>The longest declared salt: far above any real one, and within one HKDF expansion.</summary>
+        internal const int MaxSaltLength = 1024;
+
         // Per-process key for the decoy salt. A real user's verifier has ONE salt, so its
         // server-first message advertises the same s= on every connection; the decoy salt
         // must therefore be a deterministic function of the username (RFC 5802 §5.1,
@@ -68,13 +74,14 @@ namespace BifrostQL.Server.Pgwire
 
         /// <summary>
         /// A structurally identical verifier for an unknown user: a salt derived
-        /// deterministically from the username, the default iteration count, and random keys
-        /// no proof can match. The exchange then fails at the proof step with the same work
+        /// deterministically from the username, the iteration count and salt length the store
+        /// declares (<see cref="PgWireOptions.ScramIterations"/>,
+        /// <see cref="PgWireOptions.ScramSaltLength"/>), and random keys no proof can match. The exchange then fails at the proof step with the same work
         /// and the same wire shape as a wrong password (no user-existence oracle, invariant 2).
         /// </summary>
-        internal static PgScramVerifier Decoy(string username)
-            => new(HMACSHA256.HashData(DecoySaltKey, System.Text.Encoding.UTF8.GetBytes(username))[..SaltLength],
-                DefaultIterations,
+        internal static PgScramVerifier Decoy(string username, int iterations, int saltLength)
+            => new(HKDF.Expand(HashAlgorithmName.SHA256, DecoySaltKey, saltLength, System.Text.Encoding.UTF8.GetBytes(username)),
+                iterations,
                 RandomNumberGenerator.GetBytes(KeyLength), RandomNumberGenerator.GetBytes(KeyLength));
     }
 }

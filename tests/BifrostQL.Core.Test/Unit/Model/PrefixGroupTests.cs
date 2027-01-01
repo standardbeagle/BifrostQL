@@ -141,6 +141,57 @@ public class PrefixGroupTests
         orders.SingleLinks.Should().ContainKey("Users");
     }
 
+    private static IDbModel Linked(params (string Table, string[] IntColumns)[] tables)
+    {
+        var fixture = DbModelTestFixture.Create();
+        foreach (var (table, columns) in tables)
+            fixture.WithTable(table, t =>
+            {
+                t.WithSchema("dbo").WithPrimaryKey("id", "int");
+                foreach (var column in columns)
+                    t.WithColumn(column, "int");
+            });
+        return fixture
+            .WithForeignKey("dummy", "dbo", "force_build_path", new[] { "x" }, "dbo", "force_build_path", new[] { "x" })
+            .Build();
+    }
+
+    private static IEnumerable<string> ParentsOf(IDbModel model, string table) =>
+        model.GetTableFromDbName(table).SingleLinks.Values.Select(l => l.ParentTable.DbName);
+
+    [Fact]
+    public void LinkTablesFromNames_NestedPrefix_PrefersTheLongestThenTheShorter()
+    {
+        var model = Linked(
+            ("shop_customers", []), ("shop_orders", ["customer_id"]), ("shop_regions", []),
+            ("shop_old_customers", []), ("shop_old_orders", ["customer_id", "region_id"]), ("shop_old_items", ["order_id"]));
+
+        ParentsOf(model, "shop_orders").Should().Equal("shop_customers");
+        ParentsOf(model, "shop_old_orders").Should().BeEquivalentTo("shop_old_customers", "shop_regions");
+        ParentsOf(model, "shop_old_items").Should().Equal("shop_old_orders");
+    }
+
+    [Fact]
+    public void LinkTablesFromNames_DetailTablesNamedAfterAnEntity_StayInTheOuterGroup()
+    {
+        // app_user_role, app_user_log, ... are details of app_users, not a second set of app_ tables.
+        var model = Linked(
+            ("app_users", []), ("app_roles", []),
+            ("app_user_roles", ["user_id", "role_id"]), ("app_user_logs", ["user_id", "role_id"]), ("app_user_notes", ["user_id"]));
+
+        ParentsOf(model, "app_user_logs").Should().BeEquivalentTo("app_users", "app_roles");
+        ParentsOf(model, "app_user_roles").Should().BeEquivalentTo("app_users", "app_roles");
+    }
+
+    [Fact]
+    public void LinkTablesFromNames_ColumnNamedAfterItsOwnTableInTheInnerGroup_LinksOutward()
+    {
+        var model = Linked(
+            ("app_items", []), ("app_cart_items", ["item_id"]), ("app_cart_coupons", []), ("app_cart_totals", []));
+
+        ParentsOf(model, "app_cart_items").Should().Equal("app_items");
+    }
+
     [Fact]
     public void ParsePrefixGroups_FromMetadata()
     {

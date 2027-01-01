@@ -292,6 +292,15 @@ namespace BifrostQL.Core.Resolvers
             return BuildAggregateRows(grouped, tableData.index, tableData.data, _dbModel.TypeMapper);
         }
 
+        // A host's own transformer service cannot tell which transformers it applies, so the
+        // registered ones are asked then, narrowed to the request's profile.
+        private Modules.IFilterTransformers? TransformersOf(IBifrostFieldContext context)
+            => _transformerService.FilterTransformers
+               ?? (context.RequestServices?.GetService(typeof(Modules.IFilterTransformers)) is Modules.IFilterTransformers registered
+                   ? Modules.BifrostProfileRegistry.FilterBy(
+                       registered, Modules.BifrostProfile.FromUserContext(context.UserContext) ?? Modules.BifrostProfile.SystemDefault)
+                   : null);
+
         public async ValueTask<object?> ResolveHistoryTrailAsync(
             IBifrostFieldContext context, IDbTable trackedTable, GqlObjectQuery query)
         {
@@ -322,7 +331,8 @@ namespace BifrostQL.Core.Resolvers
             // is refused the trail too.
             Modules.PolicyFilterTransformer.AssertTrailReadable(trackedTable, context.UserContext);
             // query.Filter and query.Sort are still the client's alone here.
-            var reader = new Modules.History.HistoryTrailReader(trackedTable, context.UserContext);
+            var reader = new Modules.History.HistoryTrailReader(
+                _dbModel, trackedTable, UserContexts.Copy(context.UserContext), TransformersOf(context));
             reader.AssertPredicatesReadable(query);
 
             // The entity discriminator: a shared history table holds many tables'
@@ -371,6 +381,11 @@ namespace BifrostQL.Core.Resolvers
             if (Modules.History.HistoryAutoFilterScope.For(_dbModel, trackedTable)
                     .CallerFilter(_dbModel, trackedTable, context.UserContext) is { } autoFilter)
                 forced = TableFilter.CombineAnd(forced, autoFilter);
+
+            // An update of nothing this caller may see is no entry to them. The bypass role reads it.
+            if (!Modules.AutoFilterTransformer.HasBypassRole(_dbModel, context.UserContext)
+                && reader.ShownEntries(target) is { } shown)
+                forced = TableFilter.CombineAnd(forced, shown);
 
             // Same fail-closed transformer pass as row queries over the TARGET table
             // (its own tenant/soft-delete/policy metadata still applies), into a

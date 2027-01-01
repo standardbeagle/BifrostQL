@@ -72,6 +72,7 @@ namespace BifrostQL.SqlServer
         public override BifrostQL.Core.QueryModel.ParameterizedSql SearchPredicate(BifrostQL.Core.QueryModel.FtsPredicateRequest request) { }
         public override bool SupportsDateGrain(string dataType) { }
         public override string? TableFunctionSelect(string schema, string functionName, System.Collections.Generic.IReadOnlyList<string> parameterReferences) { }
+        public override string TextCast(string columnExpression) { }
         public override string TextContainsExactly(string textExpression, string parameterReference) { }
         public override string? UnfilteredCountSql(string? schema, string tableName) { }
         public override string UtcNowPlusSecondsSql(int seconds) { }

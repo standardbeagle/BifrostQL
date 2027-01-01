@@ -64,7 +64,9 @@ builder.Services.AddSingleton<IRespCredentialStore, MyCredentialStore>();
 
 The RESP port is a listener of its own. Your hosting URLs (`UseUrls`, `ASPNETCORE_URLS`, `--urls`) continue to bind alongside it.
 
-`RespWireOptions` (also listed in the [Host Options Reference](/BifrostQL/reference/host-options/#respwireoptions)):
+`RespWireOptions` (also listed in the [Host Options Reference](/BifrostQL/reference/host-options/#respwireoptions)).
+`PasswordHashIterations`, `PasswordHashAlgorithm` and `MaxAuthAttemptsPerAccountAcrossSources` are in versions after NuGet `0.4.1326`, and the
+other two `MaxAuthAttempts…` limits count as described here from there on.
 
 | Option | Default | Meaning |
 |--------|---------|---------|
@@ -172,7 +174,7 @@ to a `RespLogin(PasswordHash, Principal)`:
   shared secret (API key, client secret, password), produced with the username as the
   user argument: `new PasswordHasher<string>().HashPassword(username, secret)`. The
   store never holds the plaintext secret; the `AUTH` password is verified against the
-  hash. Every hash must have the iteration count and algorithm that
+  hash. In versions after NuGet `0.4.1326`, every hash must have the iteration count and algorithm that
   `PasswordHashIterations` and `PasswordHashAlgorithm` declare. The defaults are those of
   `PasswordHasher` since .NET 7. For hashes made by an earlier version, set `10000` and
   `KeyDerivationPrf.HMACSHA256`.
@@ -191,7 +193,7 @@ projects to a non-empty Bifrost user context. The tenant and policy claims on th
 mapped principal scope every subsequent read and write. There is no anonymous access
 unless a deployment explicitly sets `RequireAuthentication = false`.
 
-The connection handler verifies an unknown username against a hash with the declared
+In versions after NuGet `0.4.1326`, the connection handler verifies an unknown username against a hash with the declared
 iteration count and algorithm, so an unknown user and a wrong password perform the same
 hash work. Production stores backed by a database should keep `FindAsync` lookup
 cost uniform for missing and present usernames so lookup latency does not reveal

@@ -243,7 +243,7 @@ Confirm for each tool (`psql`, Grafana, and Metabase):
   self-signed certificate works with `sslmode=require` (not `verify-full`).
 - **`28P01` (`password authentication failed.`):** Either the username or secret
   does not match `IPgCredentialStore`, or a limit on failed sign-ins was reached,
-  which answers with the same error. Defaults per `AuthRateLimitWindow` (`1`
+  which answers with the same error. In versions after NuGet `0.4.1326`, the defaults per `AuthRateLimitWindow` (`1`
   minute) are `MaxAuthAttemptsPerAccount = 10` from one address to one login,
   `MaxAuthAttemptsPerSource = 100` from one address, and
   `MaxAuthAttemptsPerAccountAcrossSources = 100` to one login. Wait for the

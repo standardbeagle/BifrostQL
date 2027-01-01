@@ -47,7 +47,8 @@ address) to accept remote clients such as Grafana or Metabase running on another
 or inside Docker. Your hosting URLs (`UseUrls`, `ASPNETCORE_URLS`, `--urls`) continue to bind alongside it. See [Authentication and identity mapping](#authentication-and-identity-mapping)
 for a complete `MyCredentialStore` and `LoadServerCertificate` implementation.
 
-`PgWireOptions`:
+`PgWireOptions` (`ScramIterations`, `ScramSaltLength`, `DecoySaltSecret` and `MaxAuthAttemptsPerAccountAcrossSources` are in
+versions after NuGet `0.4.1326`, and the other two `MaxAuthAttempts…` limits count as described here from there on):
 
 | Option | Type | Default | Meaning |
 |--------|------|---------|---------|
@@ -128,8 +129,8 @@ principal are what scope every subsequent read.
 
 An unknown username still runs the full exchange against a decoy verifier with the
 same iteration count and a salt derived from the username (stable across
-connections, as RFC 5802 §5.1 requires, and across restarts and instances once
-`DecoySaltSecret` is set), so it fails at the proof step with the same
+connections, as RFC 5802 §5.1 requires, and, in versions after NuGet `0.4.1326`, across restarts
+and instances once `DecoySaltSecret` is set), so it fails at the proof step with the same
 work and the same wire shape as a wrong password — no user-existence oracle by
 timing, by error, or by salt change.
 
@@ -144,6 +145,8 @@ credential lookup or password challenge (`08P01 protocol_violation`) unless the
 development-only `AllowCleartextPasswordWithoutTls` option is set to `true`.
 
 ### Limits on failed sign-ins
+
+This section describes versions after NuGet `0.4.1326`.
 
 Only failed attempts count toward the three limits. A sign-in does not, and neither does an attempt the credential
 store gave no answer for. A client that connects, sees the password request and hangs up counts as failed; `psql`

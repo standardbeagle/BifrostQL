@@ -344,7 +344,7 @@ its tenant scope bounds who it can authenticate.
 
 ## Step 8 — Group membership, size limits, and bind rate limiting
 
-Only failed binds count toward `MaxBindAttemptsPerAccount` (10 per minute by default). If you mistyped
+In versions after NuGet `0.4.1326`, only failed binds count toward `MaxBindAttemptsPerAccount` (10 per minute by default). If you mistyped
 the password of `ada` that often in the earlier steps, these checks answer `Invalid credentials (49)`
 with the right one too: wait a minute and rerun them.
 

@@ -282,7 +282,7 @@ diagnose the cause.
   the `ClaimsIdentity` sets an `authenticationType` (so `IsAuthenticated` is
   `true`) and includes a subject claim (`ClaimTypes.NameIdentifier` or `sub`).
 - **`ERR too many authentication attempts; try again later.`:** A limit on
-  failed sign-ins was reached. Defaults per `AuthRateLimitWindow` (`1` minute)
+  failed sign-ins was reached. In versions after NuGet `0.4.1326`, the defaults per `AuthRateLimitWindow` (`1` minute)
   are `MaxAuthAttemptsPerAccount = 10` from one address to one account,
   `MaxAuthAttemptsPerSource = 100` from one address, and
   `MaxAuthAttemptsPerAccountAcrossSources = 100` to one account. Correct the

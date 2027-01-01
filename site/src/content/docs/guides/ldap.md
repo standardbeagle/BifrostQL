@@ -59,6 +59,8 @@ builder.Services.AddSingleton<ILdapBindObserver, MyBindAuditor>();
 
 ### Authentication limits
 
+The three `MaxBindAttempts…` limits count as described here in versions after NuGet `0.4.1326`; `MaxBindAttemptsPerAccountAcrossSources` is new there.
+
 | Option | Type | Default | Meaning |
 |--------|------|---------|---------|
 | `AllowInsecureSimpleBind` | `bool` | `false` | **Development only.** Admits a credentialed bind on a cleartext connection. Enabling it logs a startup warning; it is never inferred from a missing certificate. |
@@ -236,6 +238,8 @@ Unknown DN, wrong password, disabled account, subject-less principal, unmapped i
 Anonymous binds are off by default. An anonymous bind (empty DN and empty password) is refused with `invalidCredentials` unless `AnonymousBindEnabled` is set. Even when enabled, an admitted anonymous session may read **only** the RootDSE and the subschema subentry; any other base is refused with `insufficientAccessRights`. The subschema an anonymous session reads is a bare skeleton: the entry exists, but it names no objectClass and no attribute type, so the directory's shape cannot be enumerated without binding.
 
 ### Rate limiting and the bind audit
+
+This section describes versions after NuGet `0.4.1326`.
 
 Three limits apply per `BindRateLimitWindow`: per address (`MaxBindAttemptsPerSource`), per address and bind DN (`MaxBindAttemptsPerAccount`), and per bind DN over all addresses (`MaxBindAttemptsPerAccountAcrossSources`). A reached limit refuses the bind **before** any hash work and returns the same `invalidCredentials` wire code as a wrong password.
 

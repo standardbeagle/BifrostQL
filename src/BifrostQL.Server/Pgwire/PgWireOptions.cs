@@ -53,6 +53,7 @@ namespace BifrostQL.Server.Pgwire
         /// verifier has another count is refused with <c>invalid_password</c>, and the log names it.
         /// Set it when the store derives with a count of its own. Must be at least 1. Default 4096,
         /// the default of <see cref="PgScramVerifier.Derive(string, int, int)"/>.
+        /// In versions after NuGet <c>0.4.1326</c>.
         /// <para>An unknown name is answered with this count and with <see cref="ScramSaltLength"/>, by
         /// both authentication methods.</para>
         /// </summary>
@@ -62,6 +63,7 @@ namespace BifrostQL.Server.Pgwire
         /// The salt length, in bytes, of every verifier in the credential store. A login whose salt
         /// has another length is refused with <c>invalid_password</c>, and the log names it. From 1
         /// to 1024. Default 16, the default of <see cref="PgScramVerifier.Derive(string, int, int)"/>.
+        /// In versions after NuGet <c>0.4.1326</c>.
         /// </summary>
         public int ScramSaltLength { get; set; } = PgScramVerifier.SaltLength;
 
@@ -70,6 +72,7 @@ namespace BifrostQL.Server.Pgwire
         /// random value on every instance: a name then gets the same salt from each of them and after a
         /// restart, as a stored login does. Unset, each instance derives it from a random key it makes at
         /// start, and a warning at start says so. Default null.
+        /// In versions after NuGet <c>0.4.1326</c>.
         /// </summary>
         public string? DecoySaltSecret { get; set; }
 
@@ -161,6 +164,7 @@ namespace BifrostQL.Server.Pgwire
         /// are refused with <c>invalid_password</c>. A sign-in does not count, nor does an attempt the
         /// credential store gave no answer for; an attempt still in progress does until it ends, and so
         /// does one the client left before it sent a password. Default 100.
+        /// Counted this way in versions after NuGet <c>0.4.1326</c>.
         /// <para>Both methods verify through PBKDF2, so an unbounded attempt rate is a CPU-exhaustion
         /// vector; the refusal happens BEFORE any credential lookup or hash work and answers with the
         /// SAME wire shape as a wrong password (no throttle-state oracle). Enforced by
@@ -172,6 +176,7 @@ namespace BifrostQL.Server.Pgwire
         /// Failed authentication attempts admitted from one address to one login name within
         /// <see cref="AuthRateLimitWindow"/> before that address's further attempts on that login are
         /// refused. Other addresses keep their own count. A sign-in does not count. Default 10.
+        /// Counted this way in versions after NuGet <c>0.4.1326</c>.
         /// <para>An attempt still in progress counts too, until the address has signed in to the login;
         /// from then on only finished failures do, and <see cref="MaxAuthAttemptsPerSource"/> bounds how
         /// many run at once. So set it above the number of connections a pool opens at the same moment
@@ -184,6 +189,7 @@ namespace BifrostQL.Server.Pgwire
         /// <see cref="AuthRateLimitWindow"/> before attempts on that login are refused. An address that
         /// signed in to the login in the last 24 hours is not refused by this limit. That is remembered in
         /// memory, so after a restart an address has to sign in once more. Default 100.
+        /// In versions after NuGet <c>0.4.1326</c>.
         /// </summary>
         public int MaxAuthAttemptsPerAccountAcrossSources { get; set; } = 100;
 

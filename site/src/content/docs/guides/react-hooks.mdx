@@ -1,0 +1,1388 @@
+---
+title: "React Hooks and Tables (@bifrostql/react)"
+description: "Display, query, mutate, and validate BifrostQL data in React with the BifrostTable component and TanStack Query hooks."
+---
+
+import DemoVideo from '../../../components/DemoVideo.astro';
+
+Suppose your BifrostQL host already serves a SQL database, such as the shop's `orders` and `customers` tables, and your React app needs data tables, queries, and inline edits. `@bifrostql/react` wraps [TanStack Query](https://tanstack.com/query) for caching and invalidation. You can drop in the ready-made `BifrostTable` component or build your own markup on headless hooks (`useBifrostTable`, plus read, write, client, and policy hooks). If you want a complete schema-driven admin UI without writing React screens, use the [Embeddable Data Editor](/BifrostQL/guides/embedded-editor/).
+
+<DemoVideo
+  scene="react-table"
+  title="A working React table from one component"
+  description="Sam displays 5,000 shop orders with BifrostTable, sorts and pages through them, then adds search and inline editing to hit client validation and a SQL Server CHECK refusal."
+/>
+
+## Build a working orders screen
+
+This walkthrough connects a new Vite React app to a running BifrostQL host ([Quickstart](/BifrostQL/getting-started/)). The plain `shop.sql` database has 5 `orders` and 3 `customers` (Ada Park, Ben Ortiz, and Chloe Webb). The film above shows Sam doing the same steps against a host with 5,000 generated `orders` across those three customers, so where row or page counts differ, you'll see the plain shop numbers first and the film's numbers right after. If your host requires sign-in, pass `getToken` on `BifrostProvider` ([Provider configuration](#provider-configuration)).
+
+### 1. Create the app, install, and wrap with the two providers
+
+Create a Vite TypeScript app and install `@bifrostql/react` with its peer dependencies (`react` `^18.0.0 || ^19.0.0`, `react-dom` `^18.0.0 || ^19.0.0`, `@tanstack/react-query` `^5.0.0`):
+
+```bash
+npm create vite@latest orders-app -- --template react-ts
+cd orders-app
+npm install @bifrostql/react @tanstack/react-query react react-dom
+```
+
+This page describes releases after `0.4.1326`; if `npm ls @bifrostql/react` prints `0.4.1326`, look for the "On `0.4.1326`" remarks below.
+
+Wrap your app once in `src/App.tsx` with `QueryClientProvider` and `BifrostProvider`, pointing `endpoint` at `/graphql`. `App` imports `OrdersTable`, which you'll create in step 3 after setting up the Vite proxy:
+
+```tsx
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { BifrostProvider } from '@bifrostql/react';
+import { OrdersTable } from './OrdersTable';
+
+const queryClient = new QueryClient();
+
+export default function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <BifrostProvider config={{ endpoint: '/graphql' }}>
+        <OrdersTable />
+      </BifrostProvider>
+    </QueryClientProvider>
+  );
+}
+```
+
+`BifrostProvider` reuses an enclosing `QueryClientProvider`, takes a `queryClient` prop, or creates its own `QueryClient` if you pass neither.
+
+### 2. Proxy `/graphql` in Vite (or enable CORS)
+
+Your BifrostQL host listens on port 5000 while Vite serves the React app on port 5173. Because those are different origins, the browser blocks cross-origin calls to `http://localhost:5000/graphql` unless the host sends CORS headers. Keep `endpoint: '/graphql'` and proxy `/graphql`, `/_upload`, and `/_blob` (for file transfers) in `vite.config.ts` so every request stays on Vite's origin:
+
+```ts
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+
+export default defineConfig({
+  plugins: [react()],
+  server: {
+    proxy: {
+      '/graphql': 'http://localhost:5000',
+      '/_upload': 'http://localhost:5000',
+      '/_blob': 'http://localhost:5000',
+    },
+  },
+});
+```
+
+Without the proxy, pointing `endpoint` directly at `http://localhost:5000/graphql` on a plain host causes the browser to block the preflight:
+
+```text
+Access to fetch at 'http://localhost:5000/graphql' from origin 'http://localhost:5173' has been blocked by CORS policy: Response to preflight request doesn't pass access control check: No 'Access-Control-Allow-Origin' header is present on the requested resource.
+```
+
+While TanStack Query retries those blocked requests, the table stays on `Loading rows`. In production, serve the app from the same origin or add an explicit CORS allow-list on the host ([Authentication: CORS](/BifrostQL/guides/authentication/#cors)).
+
+### 3. Render the 15-line orders table
+
+Create `src/OrdersTable.tsx` with `BifrostTable`. Here `rowKey` names the column that identifies each row. You can leave `rowKey` out and let the table read the primary key from the server itself at the price of one aborted first request; steps 4 and 5 take that price for shorter code.
+
+```tsx
+import { BifrostTable } from '@bifrostql/react';
+export function OrdersTable() {
+  return (
+    <BifrostTable
+      table="orders"
+      rowKey="id"
+      columns={[
+        { field: 'id', header: 'Order', sortable: true },
+        { field: 'customers.name', header: 'Customer', sortable: true },
+        { field: 'region', header: 'Region', sortable: true },
+        { field: 'status', header: 'Status', sortable: true },
+      ]}
+    />
+  );
+}
+```
+
+Start Vite and open the URL it prints:
+
+```bash
+npm run dev
+```
+
+With `rowKey` set, `BifrostTable` sends three requests on mount:
+
+- It reads the sort enum (`ordersSortEnum`, following `<table>SortEnum`) to see which columns can sort on the server.
+- It reads `_grants` and `_dbSchema` to learn what this caller may do and each column's rules.
+- It fetches the first page of rows:
+
+```graphql
+{
+  orders(limit: 25, offset: 0) {
+    total
+    data { id customers { name } region status }
+  }
+}
+```
+
+On the plain `shop.sql` database, all 5 orders fit on one page (`total: 5`); pass `pagination={{ pageSize: 2 }}` if you want to try paging right away. In the film's 5,000-order database, the server returns 25 rows and `total: 5000`, starting with Order 1 (Ada Park, `west`, `open`), Order 2 (Ben Ortiz, `east`, `shipped`), and Order 3 (Chloe Webb, `west`, `shipped`). Without a sort the database chooses the row order, and each page fetches 25 rows, never all 5,000.
+
+Try the built-in controls:
+
+- Clicking **Customer** sends `sort: [customers__name_asc]` (Ada Park first). Clicking again sends `sort: [customers__name_desc]` (Chloe Webb first), and a third click clears the sort.
+- Clicking **Status** then **Next** on a multi-page table fetches the second page. In the film, that sends `sort: [status_asc], limit: 25, offset: 25` and sets the URL to `?table_size=25&table_sort=status%3Aasc&table_page=1` (`table_page` counts from `0`). Reloading keeps that sorted page, and **Next** is disabled on the last page, even when it's full. On `0.4.1326`, **Next** stays enabled on a full last page and opens an empty page past the end.
+
+This table gives you rows, counts, sorting, paging, URL state, and loading or empty states. Search, inline editing, and filter controls each opt in with extra props.
+
+### 4. Add search, inline editing, and database refusals
+
+Next, replace `OrdersTable` with a 24-line `src/OrdersScreen.tsx` and update `src/App.tsx` to render `OrdersScreen`. Each addition has one job: `searchFields` adds a toolbar search box, `useBifrostMutation` and `onRowUpdate` turn on inline editing, and `customer_id` lets you reassign an order's customer because the joined `customers.name` column is read-only.
+
+```tsx
+import { BifrostTable, buildUpdateMutation, useBifrostMutation } from '@bifrostql/react';
+
+export function OrdersScreen() {
+  const update = useBifrostMutation(buildUpdateMutation('orders'), {
+    invalidateQueries: ['orders'],
+  });
+
+  return (
+    <BifrostTable
+      table="orders"
+      columns={[
+        { field: 'id', header: 'Order', sortable: true },
+        { field: 'customers.name', header: 'Customer', sortable: true },
+        { field: 'customer_id', header: 'Customer no.' },
+        { field: 'region', header: 'Region', sortable: true },
+        { field: 'status', header: 'Status', sortable: true },
+      ]}
+      searchFields={['status', 'customers.name']}
+      onRowUpdate={async (row, changes) => {
+        await update.mutateAsync({ detail: { id: row.id, ...changes } });
+      }}
+    />
+  );
+}
+```
+
+Type `ada` into the toolbar search box to send `{"or":[{"status":{"_contains":"ada"}},{"customers":{"name":{"_contains":"ada"}}}]}` and narrow the table to Ada Park's orders (in the film's 5,000-order database, `total: 1667`). Clearing the box returns the full list.
+
+In the film, editing hits two refusals from rules you add (`lost` and `mars`), plus a third foreign-key refusal in item 4 that every `shop.sql` database already has. The two added refusals come from three separate parts: the `enum-values` rule is checked in the browser, a SQL `CHECK` constraint on `orders` is enforced by the database, and `constraint-messages` only words that database refusal ([Wording a constraint refusal](/BifrostQL/guides/mutations/#wording-a-constraint-refusal)). On the plain `shop.sql` database none of those three exist, so nothing refuses `lost` or `mars` unless you add the `CHECK` constraint in SQL and both metadata settings:
+
+```sql
+ALTER TABLE orders ADD CONSTRAINT CK_orders_region CHECK (region IN ('west', 'east', 'north'));
+```
+
+```text
+dbo.orders.status { enum-values: open,paid,shipped,cancelled }
+dbo.orders { constraint-messages: CK_orders_region[region] = We ship to west, east and north only. }
+```
+
+Double-click a cell (or press `Enter` or `F2`) to open its editor, and press `Enter` to save:
+
+1. Changing Order 1's status from `open` to `paid` sends `mutation Update($detail: Update_orders) { orders(update: $detail) }` with `{"detail":{"id":1,"status":"paid"}}`. The server answers `{"data":{"orders":1}}`, the table refetches the page, and SQL Server holds `1 | 1 | west | paid`.
+2. With the enum rule configured, changing status to `lost` sends no request because `BifrostTable` read the rule from `_dbSchema`. The editor stays open with `status must be one of: open, paid, shipped, cancelled.` below it.
+3. With `CK_orders_region` and `constraint-messages` configured, changing region to `mars` sends the mutation because no client rule forbids it. SQL Server rejects `CK_orders_region` (`CHECK_VIOLATION`), and you see `We ship to west, east and north only.` under the cell while the cell still shows `west`, with no region validation or alert markup written in React. On `0.4.1326`, a refused cell shows nothing under it unless you pass `onSaveError`, such as `onSaveError={(error) => alert(error.message)}`.
+4. To reassign the customer, edit `customer_id`, because `customers.name` is read-only and the primary-key `id` cell opens no editor. On `0.4.1326`, the `id` cell opens an editor unless its column sets `editable: false`. Entering `999` shows the foreign-key refusal (`FOREIGN_KEY_VIOLATION`: `Customer ID must match an existing Customers record.`) under the cell. Entering `2` succeeds, and the refetch updates Customer to `Ben Ortiz`.
+
+### 5. Filter rows with buttons or `FilterBuilder`
+
+`BifrostTable` renders no filter form of its own. You can drive its `filter` prop from your own controls, such as a button setting `{ status: 'open' }` (3 open orders on the plain shop before editing Order 1, or `total: 1251` in the film's 5,000-order database, counted before the edit). You can also place `FilterBuilder` above the table using the same `columns` array.
+
+Mark columns with `filterable: true` to include them in `FilterBuilder`, and set `filterType` so each column sends the right operator (picking another column clears the input):
+
+| `filterType` | Input rendered | Filter sent |
+| --- | --- | --- |
+| Omitted or `'text'` | Text input | `{ _contains: 'east' }` |
+| `'number'` | Number input | `{ _eq: 12 }` |
+| `'date'` | Date input | `{ _between: ['2026-02-01T00:00:00.000', '2026-02-01T23:59:59.999'] }` (whole day) |
+| `'select'` | List of `filterOptions` | `{ _eq: <option value> }` |
+
+Because `FilterBuilder` doesn't inspect your table schema, a number column without `filterType: 'number'` still sends `_contains` and the server refuses it. On `0.4.1326`, `FilterBuilder` ignores `filterType` and sends `_contains` for every column, so filtering `id` fails.
+
+```tsx
+import { useState } from 'react';
+import { BifrostTable, FilterBuilder } from '@bifrostql/react';
+import type { ColumnConfig, TableFilter } from '@bifrostql/react';
+
+const columns: ColumnConfig[] = [
+  { field: 'id', header: 'Order', sortable: true, filterable: true, filterType: 'number' },
+  { field: 'customers.name', header: 'Customer', sortable: true },
+  { field: 'region', header: 'Region', sortable: true, filterable: true },
+  { field: 'status', header: 'Status', sortable: true, filterable: true },
+];
+
+export function Filtered() {
+  const [filter, setFilter] = useState<TableFilter>({});
+  return (
+    <>
+      <button onClick={() => setFilter({ status: 'open' })}>Open orders</button>
+      <FilterBuilder columns={columns} onApply={setFilter} />
+      <BifrostTable table="orders" columns={columns} filter={filter} />
+    </>
+  );
+}
+```
+
+## Query data with hooks
+
+### Table queries with `useBifrostQuery`
+
+Reach for `useBifrostQuery` when you want filtered, sorted, or paged rows from one table without writing GraphQL text by hand. It builds a parameterized query inside BifrostQL's `{ total data { ... } }` envelope, unwraps `data` to the row array, and returns `total` for the unpaged match count.
+
+Write a row type by hand and pass it as the type argument so `data`, `fields`, and `sort[].field` type-check against `keyof` that type. Without it, `data` is `unknown` and field names accept any string:
+
+```tsx
+import { useBifrostQuery } from '@bifrostql/react';
+
+interface Order {
+  id: number;
+  region: string;
+  status: string;
+}
+
+export function OpenOrdersList() {
+  const { data, total, isLoading, error } = useBifrostQuery<Order[]>('orders', {
+    fields: ['id', 'region', 'status'],
+    filter: { status: 'open', id: { _gte: 1 }, region: { _in: ['west', 'east'] } },
+    sort: [{ field: 'id', direction: 'asc' }],
+    pagination: { limit: 2 },
+  });
+
+  if (isLoading) return <div>Loading...</div>;
+  if (error) return <div>{error.message}</div>;
+  return (
+    <>
+      <p>{total ?? 0} orders</p>
+      <ul>
+        {data?.map((o) => (
+          <li key={o.id}>{o.id} {o.status}</li>
+        ))}
+      </ul>
+    </>
+  );
+}
+```
+
+That call sends:
+
+```graphql
+query ($filter: TableFilterordersInput) {
+  orders(filter: $filter, sort: [id_asc], limit: 2) {
+    total
+    data { id region status }
+  }
+}
+```
+
+```json
+{
+  "filter": { "status": { "_eq": "open" }, "id": { "_gte": 1 }, "region": { "_in": ["west", "east"] } }
+}
+```
+
+On the plain 5-order shop database, that query returns 2 rows (`id` 1 and 4) with `total: 3`.
+
+Filter serialization rules and limits:
+
+- Bare values (`{ status: 'open' }`) serialize as `{ _eq: value }`, and bare `null` serializes as `{ _null: true }`.
+- `_between: [low, high]` expands to `{ _gte: low, _lte: high }`, and `_nnull` translates to `{ _null: !value }` because the server exposes only `_null: Boolean`.
+- `CompoundFilter` combines filters with `_and` and `_or` arrays, serialized as `and` and `or` in `$filter`.
+- `FieldFilter` declares all 23 column operators ([Filter operators](#filter-operators)), matching the server's [Filter operators](/BifrostQL/guides/queries/#filter-operators).
+- Table-scoped `_search` isn't supported here: as a column operator it throws `Invalid GraphQL filter operator: _search`, and at the top level it sends `{ _search: { _eq: ... } }`, which the server rejects with `Unrecognized input fields '_search' for type 'TableFiltercustomersInput'.` (`INVALID_VALUE`).
+- Misspelled columns (such as `nmae` on `customers`) return `Cannot query field 'nmae' on type 'customers'. Did you mean 'name'?` (`FIELDS_ON_CORRECT_TYPE`).
+- Sorting two links deep (`orders.customers.name`) throws `Invalid GraphQL sort field: orders.customers.name (the server sorts through one to-one relation at most)`.
+- Invalid selection text (`id } }`) throws `Invalid GraphQL selection field: id } }`.
+
+### Raw queries and polling with `useBifrost`
+
+Reach for `useBifrost<T>(query, variables?, options?)` when you need a custom GraphQL document, joins, aggregates, or a server operation. `useBifrostQuery` and `useBifrostTable` build on it, while `useBifrostInfinite` and `usePolicy` call TanStack Query directly.
+
+Pass `queryKeySuffix` to isolate session-sensitive cache entries. Pass `refetchInterval` to poll instead of using the deprecated `useBifrostSubscription` hook, because no BifrostQL server serves GraphQL subscriptions:
+
+```tsx
+import { useBifrost } from '@bifrostql/react';
+
+export function useOpenOrders() {
+  return useBifrost<{
+    orders: { total: number; data: Array<{ id: number; status: string }> };
+  }>(
+    `query ($status: String) {
+      orders(filter: { status: { _eq: $status } }, limit: 20) {
+        total
+        data { id status }
+      }
+    }`,
+    { status: 'open' },
+    { refetchInterval: 10_000 },
+  );
+}
+```
+
+### Imperative calls with `useBifrostClient`
+
+Reach for `useBifrostClient()` when you need to run a query or mutation inside an event handler or loader instead of on render. It returns `{ query, mutate }` using the provider's transport, headers, bearer token, and session flow, and rejects with the same error classes.
+
+Neither method reads or writes the query cache, and `client.mutate` sends `Idempotency-Key` ([Idempotency keys](#idempotency-keys)). `PagedResult` below is the TypeScript type of BifrostQL's `{ total, data }` page envelope; it comes from `@bifrostql/types`, which `npm` installs alongside `@bifrostql/react`:
+
+```tsx
+import { buildUpdateMutation, useBifrostClient } from '@bifrostql/react';
+import type { PagedResult } from '@bifrostql/types';
+
+export function useMarkOrderPaid() {
+  const client = useBifrostClient();
+
+  return async (orderId: number, signal?: AbortSignal) => {
+    const current = await client.query<{
+      orders: PagedResult<{ id: number; status: string }>;
+    }>(
+      `query ($id: Int) {
+        orders(filter: { id: { _eq: $id } }) {
+          total
+          data { id status }
+        }
+      }`,
+      { id: orderId },
+      { signal },
+    );
+
+    if (current.orders.data[0]?.status !== 'paid') {
+      await client.mutate(
+        buildUpdateMutation('orders'),
+        { detail: { id: orderId, status: 'paid' } },
+        { invalidateQueries: ['orders'] },
+      );
+    }
+  };
+}
+```
+
+### Infinite scroll with `useBifrostInfinite`
+
+Reach for `useBifrostInfinite` for "load more" feeds or infinite scroll where each page appends to the loaded list. `useBifrostInfinite<TData, TPageParam>(query, buildVariables, options)` wraps TanStack Query's `useInfiniteQuery`. You must pass `initialPageParam` and `getNextPageParam`; by default it retries 3 times with a 1,000 ms delay. Offset paging needs a stable `sort` so rows don't shift between pages, and the answer's `total` tells `getNextPageParam` when to stop:
+
+```tsx
+import { useBifrostInfinite } from '@bifrostql/react';
+import type { PagedResult } from '@bifrostql/types';
+
+const PAGE_SIZE = 20;
+
+export function useOrdersFeed() {
+  return useBifrostInfinite<
+    { orders: PagedResult<{ id: number; status: string }> },
+    number
+  >(
+    `query ($limit: Int, $offset: Int) {
+      orders(sort: [id_asc], limit: $limit, offset: $offset) {
+        total
+        data { id status }
+      }
+    }`,
+    (offset) => ({ limit: PAGE_SIZE, offset }),
+    {
+      initialPageParam: 0,
+      getNextPageParam: (lastPage, allPages) => {
+        const loaded = allPages.reduce((sum, page) => sum + page.orders.data.length, 0);
+        const total = lastPage.orders.total;
+        if (total !== undefined) {
+          return loaded < total ? loaded : undefined;
+        }
+        return lastPage.orders.data.length < PAGE_SIZE ? undefined : loaded;
+      },
+    },
+  );
+}
+```
+
+## Write data with hooks
+
+### Insert, update, upsert, and delete with `useBifrostMutation`
+
+Reach for `useBifrostMutation` for single-row writes or custom mutations. `buildInsertMutation`, `buildUpdateMutation`, `buildUpsertMutation`, and `buildDeleteMutation` build parameterized documents with one `$detail` variable (`mutation <Verb>($detail: <Verb>_<table>) { <table>(<verb>: $detail) }`). Pass row fields in `{ detail }`, including every primary-key column for update, upsert, and delete. An insert answers with the new primary key, such as `{ "customers": 4 }`:
+
+```tsx
+import {
+  buildDeleteMutation,
+  buildInsertMutation,
+  buildUpdateMutation,
+  buildUpsertMutation,
+  useBifrostMutation,
+} from '@bifrostql/react';
+
+export function useCustomerMutations() {
+  const opts = { invalidateQueries: ['customers'] };
+  const insert = useBifrostMutation(buildInsertMutation('customers'), opts);
+  const update = useBifrostMutation(buildUpdateMutation('customers'), opts);
+  const upsert = useBifrostMutation(buildUpsertMutation('customers'), opts);
+  const remove = useBifrostMutation(buildDeleteMutation('customers'), opts);
+
+  return {
+    create: () => insert.mutate({ detail: { name: 'Dee Cole', email: 'dee@example.com' } }),
+    rename: () => update.mutate({ detail: { id: 1, name: 'Ada P. Park' } }),
+    save: () => upsert.mutate({ detail: { id: 1, name: 'Ada Park', email: 'ada@example.com' } }),
+    remove: () => remove.mutate({ detail: { id: 4 } }),
+  };
+}
+```
+
+Key limits and invalidation rules:
+
+- A plain table name in `invalidateQueries` (such as `'customers'`) invalidates every cached row-reading query in that provider's `cacheScope` (its cache key namespace, `endpoint` by default), because other queries can select `customers` through a relation (`orders { customers { name } }`).
+- Reads of `_dbSchema` and `_grants` stay cached during table invalidation. A string containing `{` matches as an exact query-key prefix instead.
+- Upsert requires every `NOT NULL` column even when updating an existing row, or GraphQL validation fails with `Variable '$detail.email' is invalid. No value provided for a non-null variable.` (`INVALID_VALUE`).
+- Deleting a referenced parent row (such as customer 1 while orders point to it) fails with `FOREIGN_KEY_VIOLATION`: `This Customers record is still referenced by Orders (Customer ID). Delete or reassign those Orders first.`
+
+### Insert a row with its file
+
+On a [file column](/BifrostQL/guides/file-storage/#create-a-row-with-its-file), `buildInsertWithFilesMutation` inserts the row and its inline file together. `fileContent` reads a `File` or `Blob` into `{ content, filename, contentType }`:
+
+```tsx
+import {
+  buildInsertWithFilesMutation,
+  fileContent,
+  useBifrostMutation,
+} from '@bifrostql/react';
+
+export function useAttachPhoto(productId: number) {
+  const attach = useBifrostMutation(buildInsertWithFilesMutation('product_photos'), {
+    invalidateQueries: ['product_photos'],
+  });
+
+  return async (file: File) => {
+    attach.mutate({
+      detail: {
+        product_id: productId,
+        name: file.name,
+        photo: await fileContent(file),
+      },
+    });
+  };
+}
+```
+
+Pass `fileContent(file, { filename, contentType })` to override the name or MIME type. Check `_dbSchema`'s `file { maxSize accept }` first so oversized picks fail before the browser reads them.
+
+A column configured with [`upload`](/BifrostQL/guides/file-storage/#file-transfers) transfers bytes before the write. Passing `fileContent` to an `upload` column fails with `FILE_UPLOAD_TOKEN_REQUIRED` (`This file is sent before the write: ask for an upload target first.`). Call `uploadFile` to request `_fileUploadTarget` and `PUT` the bytes, then pass `fileContentFromToken(token)`:
+
+```tsx
+import {
+  buildInsertWithFilesMutation,
+  fileContentFromToken,
+  uploadFile,
+  useBifrostClient,
+  useBifrostMutation,
+} from '@bifrostql/react';
+
+export function useUploadManual(productId: number, onShare: (share: number) => void) {
+  const client = useBifrostClient();
+  const attach = useBifrostMutation(buildInsertWithFilesMutation('product_photos'), {
+    invalidateQueries: ['product_photos'],
+  });
+
+  return async (file: File, signal?: AbortSignal) => {
+    const token = await uploadFile(client, 'product_photos', 'manual', file, {
+      signal,
+      onProgress: ({ loaded, total }) => onShare(total > 0 ? loaded / total : 0),
+    });
+    attach.mutate({
+      detail: {
+        product_id: productId,
+        name: file.name,
+        manual: fileContentFromToken(token),
+      },
+    });
+  };
+}
+```
+
+Pass `recordId` to `uploadFile` when replacing an existing row's file. Target refusals reject with `BifrostGraphQLError` before any bytes are sent: `FILE_TOO_LARGE` (`File size (3000 bytes) exceeds maximum allowed (2000 bytes)`) or `CONTENT_TYPE_NOT_ALLOWED` (`MIME type 'text/plain' is not allowed by the column configuration. Allowed types: application/pdf`). A refused `PUT` rejects with `BifrostUploadError` carrying the HTTP `status`.
+
+### Idempotency keys
+
+An idempotency key prevents duplicate writes when a network error hides whether the server finished a save. `useBifrostMutation` and `useBifrostClient().mutate` send `Idempotency-Key`, while `useBifrostDiff` and `useBifrostBatch` send none. The server must [record operation ids](/BifrostQL/guides/mutations/#operation-ids), or retries write twice:
+
+- Every new call sends `Idempotency-Key` with a fresh v4 UUID from `randomUuid()`.
+- After a call ends without a GraphQL answer (a network error or non-2xx HTTP status), `useBifrostMutation` resends that key on its next call even if variables changed, while `useBifrostClient().mutate` repeats it only for the same document text and variables.
+- On a retried key, the server replays the first result if the input matches, runs changed input if the first attempt rolled back, or refuses changed input with `OPERATION_ID_REUSED` (`This operation id was already used for a different write.`) if the first attempt applied.
+- Key memory belongs to that hook instance alone; other instances neither reuse nor clear a pending key.
+- A GraphQL answer (data or errors), `reset()` (which also clears `error`), or unmounting clears the key. Call `reset()` when a form moves to a new intent.
+
+### Patch changed fields with `useBifrostDiff`
+
+Reach for `useBifrostDiff` on edit forms where you want to send only changed columns and catch concurrent edits before overwriting someone else's save. It diffs `original` against `updated`, checks three-way conflicts against a stored server snapshot, and sends an update containing only the key columns and changed fields. Declare the row with a `type` alias rather than an `interface` so strict TypeScript accepts it as `Record<string, unknown>`:
+
+```tsx
+import { useBifrostDiff } from '@bifrostql/react';
+
+type Customer = { id: number; name: string; email: string };
+
+export function useSaveCustomerDiff() {
+  const diffMutation = useBifrostDiff({
+    table: 'customers',
+    idField: 'id',
+    strategy: 'deep',
+    invalidateQueries: ['customers'],
+  });
+
+  return (serverRow: Customer, initialRow: Customer, editedRow: Customer) => {
+    // Pass a second `id` argument when one hook tracks multiple rows.
+    diffMutation.setLastKnown(serverRow, serverRow.id);
+
+    const { diff, conflicts } = diffMutation.preview({
+      id: serverRow.id,
+      original: initialRow,
+      updated: editedRow,
+    });
+
+    if (diff.hasChanges && conflicts.length === 0) {
+      diffMutation.mutate({ id: serverRow.id, original: initialRow, updated: editedRow });
+    }
+  };
+}
+```
+
+Renaming `Ada Park` to `Ada Parker` sends `{"detail":{"name":"Ada Parker","id":1}}`.
+
+Limits and edge cases:
+
+- For a composite key, pass `idField` as an array in key order (`['order_id', 'line_no']`) and `id` as an object naming every key column (`{ order_id: 1, line_no: 2 }`). Passing a scalar throws `Cannot identify a row in "order_notes": it has a composite primary key (order_id, line_no), so pass an object such as { order_id: …, line_no: … } instead of a single value.`
+- Modifying a key column rejects before sending with `useBifrostDiff cannot change key column(s) id: they identify the row being updated.`
+- With no changed fields, `useBifrostDiff` sends nothing and refetches nothing; `mutateAsync` resolves to `null` and `onSuccess` still runs with `null`. On `0.4.1326`, an unchanged diff still refetches `invalidateQueries` even though it sends no mutation.
+- When `setLastKnown` was called and both server and client changed a field differently, `useBifrostDiff` rejects with a plain `Error` (`Conflict detected on fields: name`).
+
+### Batch writes with `useBifrostBatch`
+
+Reach for `useBifrostBatch` when you want to send several inserts, updates, upserts, or deletes in one hook call through [`<table>_batch`](/BifrostQL/guides/mutations/#batch-mutations). Pass an array of `BatchOperation` objects shaped `{ type, table, data?, id?, key? }`: `id` is shorthand for a single `id` column, while `key` covers renamed keys, composite keys, and `upsert`. The hook groups operations per table into documents (each document is one GraphQL request text, run as one transaction), and each document takes the [set-based fast path](/BifrostQL/reference/bulk-batch-performance/#when-the-fast-path-runs) when eligible:
+
+```tsx
+import { useBifrostBatch } from '@bifrostql/react';
+
+export function useShopBatches() {
+  const batch = useBifrostBatch({ invalidateQueries: ['customers', 'order_notes'] });
+
+  const runCustomerBatch = () =>
+    // One table, one document, one transaction; returns affected: 2 if customer 99 does not exist.
+    batch.mutateAsync([
+      { type: 'insert', table: 'customers', data: { name: 'Bob Hill', email: 'bob@example.com' } },
+      { type: 'update', table: 'customers', id: 1, data: { name: 'Ada Park' } },
+      { type: 'delete', table: 'customers', id: 99 },
+    ]);
+
+  const runCompositeBatch = () =>
+    batch.mutateAsync([
+      { type: 'update', table: 'order_notes', key: { order_id: 1, line_no: 1 }, data: { note: 'Call first' } },
+      { type: 'delete', table: 'order_notes', key: { order_id: 1, line_no: 2 } },
+    ]);
+
+  return { runCustomerBatch, runCompositeBatch };
+}
+```
+
+#### Batch transactions and limits
+
+- One table's operations share one transaction unless another table runs between them. Each document is its own sequential transaction; for one transaction across parent and child tables, send a [`save` graph mutation](/BifrostQL/guides/mutations/#explicit-ops-graph-saves-save) with `useBifrostMutation`.
+- `affected` counts rows rather than operations, and no generated keys return (use `useBifrostMutation` for generated keys). `invalidateQueries` runs once any document commits, even if a later one fails.
+
+| Situation | What happens |
+| --- | --- |
+| Operation order | Inserts run first, then upserts, updates, and deletes. Within each verb, tables run in your order, so list parents first for inserts and children first for deletes. A delete followed by an insert or upsert of the same table in one batch keeps your order (such as `[insert x, delete y, insert y]`). |
+| Inserts on `customers` and `orders`, then deletes on `orders` and `customers` | The hook sends three documents: `customers` inserts, `orders` inserts and deletes, and `customers` deletes. |
+| A document fails | No document partially succeeds. Earlier documents stay committed, and `BatchError` holds `results`, `failed` (`{ table, indices, error, index? }`), `notAttempted`, and `code` (such as `COLUMN_READ_ONLY` or `CONFLICT`). `failed.index` comes from `extensions.actionIndex` ([Which action failed](/BifrostQL/guides/mutations/#which-action-failed)). After a dropped connection, the caller can't tell whether the document in flight was committed. |
+| `update` or `delete` matches no row | That operation adds `0` to `affected` without failing. |
+| `onProgress` or `getProgress()` | `completed` and `failed` advance per document (`documents` and `documentsSettled` count documents), so a single-table batch jumps from `0` to `total`. |
+| Exceeding `batch-max-size` (default `100`) | The server refuses the document whole (`Batch size 101 exceeds maximum allowed size of 100.`). The hook never splits documents because splitting adds transactions; raise `batch-max-size` on bulk tables. |
+| Duplicate keys in one document | `batch-duplicate-policy` collapses or refuses duplicate updates or deletes. An `upsert` sharing a key with an `update`, `delete`, or another `upsert` is always refused (use delete-then-insert). |
+| Missing `id`/`key` or empty columns | The hook throws a plain `Error` before sending, such as ``Batch operation 0 (update on "customers") has no row identity: supply `id` for a single-`id` table, or `key` for a composite or renamed primary key.`` |
+
+## Validate before sending
+
+The server publishes each column's effective rules in `_dbSchema` (`required`, `minLength`, `maxLength`, `min`, `max`, `step`, `pattern`, `patternMessage`, `precision`, `scale`, `enumValues`, `inputType`), derived from [validation metadata](/BifrostQL/concepts/computed-columns-and-validation/) and column types. `@bifrostql/react` checks the rules `_dbSchema` publishes in the browser using the server's wording, with the exceptions listed below.
+
+`validateRow(rules, row, mode)` checks a draft object, `validateField(column, value)` checks one value, and `usePolicy(table).rules` supplies the rules from the same `_dbSchema` read:
+
+```tsx
+import { usePolicy, validateRow } from '@bifrostql/react';
+
+export function useCustomerFieldErrors(draft: Record<string, unknown>) {
+  const { rules } = usePolicy('customers');
+  const errors = validateRow(rules, draft, 'insert');
+  // For { name: '', email: 'nope' }:
+  // [{ field: 'name', message: 'name is required.', code: 'BIFROST_EXECUTION_ERROR' },
+  //  { field: 'email', message: 'email must be a valid email address.', code: 'BIFROST_EXECUTION_ERROR' }]
+  return (field: string) => errors.find((e) => e.field === field)?.message;
+}
+```
+
+- On `'insert'` (default), required fields must be present and non-blank. On `'update'`, `required` runs only when the row includes that field, so partial updates can omit untouched fields.
+- Omitted fields aren't checked otherwise, and columns the caller can't see stay on the server.
+- Regex patterns JavaScript can't compile and custom `validation-plugin` rules run only on the server.
+
+Pass `validate` to `useBifrostMutation`, `useBifrostDiff`, or `useBifrostBatch` to check rows automatically ([Hooks and options](#hooks-and-options)). Failing rows aren't sent and reject with `BifrostValidationError`:
+
+```tsx
+import {
+  BifrostGraphQLError,
+  buildInsertMutation,
+  useBifrostBatch,
+  useBifrostDiff,
+  useBifrostMutation,
+} from '@bifrostql/react';
+
+export function useValidatedCustomerWrites(
+  onFieldErrors: (errors: BifrostGraphQLError['fieldErrors']) => void,
+) {
+  const insert = useBifrostMutation(buildInsertMutation('customers'), {
+    validate: { table: 'customers', mode: 'insert' },
+  });
+  const saveDiff = useBifrostDiff({ table: 'customers', idField: 'id', validate: true });
+  const batch = useBifrostBatch({ validate: true });
+
+  async function submitInsert(draft: Record<string, unknown>) {
+    try {
+      await insert.mutateAsync({ detail: draft });
+    } catch (error) {
+      if (error instanceof BifrostGraphQLError && error.fieldErrors.length > 0) {
+        onFieldErrors(error.fieldErrors);
+        return;
+      }
+      throw error;
+    }
+  }
+
+  return { submitInsert, saveDiff, batch };
+}
+```
+
+- Passing `true` or a table name reuses `usePolicy`'s cache per table and `identity` (a string, such as the signed-in user id, scoping cached policy per caller), sending no extra request if policy is already loaded. If that read fails or the caller can't see the table, the write goes to the server unchecked.
+- `BifrostValidationError` extends `BifrostGraphQLError`, so one `catch` handles both client and server refusals. Because nothing is sent, `useBifrostMutation` keeps any pending `Idempotency-Key`.
+- Each entry in `validateRow` or `error.fieldErrors` has `{ field, message, code }`. `field` is the GraphQL name, `message` is the server's sentence (`email must be a valid email address.` or `amount must have at most 5 digits before the decimal point.`), and `code` is `INVALID_VALUE` for type-derived faults (unparseable date, out-of-range integer, too many digits) or `BIFROST_EXECUTION_ERROR` for declared rules.
+- On `BifrostValidationError`, `message` joins refusals with `"; "`, and `code` is `INVALID_VALUE` when every refusal is type-derived, else `BIFROST_EXECUTION_ERROR`.
+- On server `BifrostGraphQLError` replies, `fieldErrors` lists columns from `extensions.columns` when [`constraint-messages`](/BifrostQL/guides/mutations/#wording-a-constraint-refusal) names them (`CONFLICT`, `FOREIGN_KEY_VIOLATION`, `CHECK_VIOLATION`, `EXCLUSION_VIOLATION`), such as `[{ field: 'email', message: 'Another customer already uses this email.', code: 'CONFLICT' }]`. It's empty when no column is named; in a batch, `BatchError.failed.index` names the failing operation.
+
+Two differences from the server's write path:
+
+- `_dbSchema`'s `required` is `true` for a `NOT NULL` column with no default. The client refuses blank values; the server refuses missing values and `null` through its own validation, and would store an empty string.
+- `_dbSchema` doesn't report `server-validation: off`, so the client still checks rules. Omit `validate`, or pass `validateSchema: false`, on those tables.
+
+## Errors, sessions, permissions, and transport
+
+### Handle errors
+
+When the server returns GraphQL errors, hooks reject with `BifrostGraphQLError`. Match `error.code` (from `extensions.code`) instead of message text, and surface or rethrow failures you don't handle:
+
+```tsx
+import {
+  BatchError,
+  BifrostGraphQLError,
+  buildUpdateMutation,
+  useBifrostBatch,
+  useBifrostMutation,
+} from '@bifrostql/react';
+
+export function useErrorHandledWrites(notify: (message: string) => void) {
+  const updateCustomer = useBifrostMutation(buildUpdateMutation('customers'), {
+    onError: (error) => {
+      if (error instanceof BifrostGraphQLError && error.code === 'CONFLICT') {
+        notify('Another customer already uses this email.');
+      } else {
+        notify(error instanceof Error ? error.message : String(error));
+      }
+    },
+  });
+
+  const batch = useBifrostBatch();
+
+  async function saveBatch() {
+    try {
+      await batch.mutateAsync([
+        { type: 'update', table: 'customers', id: 1, data: { name: 'Ada Park' } },
+      ]);
+    } catch (error) {
+      if (error instanceof BatchError && error.code === 'ACCESS_DENIED') {
+        notify('You do not have permission to update customers.');
+        return;
+      }
+      throw error;
+    }
+  }
+
+  return { updateCustomer, saveBatch };
+}
+```
+
+- `code` is the first `extensions.code` present: engine codes such as `ACCESS_DENIED`, `CONFLICT`, and `PENDING_APPROVAL` ([Error codes](/BifrostQL/reference/graphql-api/#error-codes)), custom codes from a [server operation](/BifrostQL/guides/server-operations/), or `BIFROST_EXECUTION_ERROR` on uncoded field errors.
+- `errors` holds every server error entry (`message`, `path`, `locations`, `extensions`), `message` joins them with `"; "`, and `data` holds partial results when present (else `undefined`).
+- The same instance reaches `onError`, hook `error` fields, `useBifrostClient`, and `BatchError.failed.error` (forwarding its code to `BatchError.code`).
+
+Three failures carry no `code`:
+
+- `BifrostAuthError` signals an expired or missing session ([Sessions and token refresh](#sessions-and-token-refresh)).
+- Non-2xx HTTP responses other than `401` (such as `400` or `403`) throw a plain `Error` naming the status (`BifrostQL request failed: HTTP 403 Forbidden`).
+- Client-raised failures (such as a `useBifrostDiff` conflict or malformed batch operation) throw plain `Error` instances, except `validate` refusals which throw `BifrostValidationError`.
+
+### Sessions and token refresh
+
+Session recovery works the same in [React Native](/BifrostQL/guides/react-native/):
+
+- HTTP `401` or a GraphQL error with `extensions.code` set to `UNAUTHENTICATED` or `UNAUTHORIZED` raises `BifrostAuthError` and starts recovery.
+- An expired session is handled as one event. When `refreshToken` is set on `BifrostConfig`, the provider refreshes the token once (using the returned token or a fresh `getToken()` call), and the read is tried once more after the refresh and no more, whatever `retry` says. Other failures are still retried three times by default.
+- On `0.4.1326`, an expired session calls `refreshToken` and `onSessionExpired` once per retry instead of once per expiry.
+- Requests that fail together under one `BifrostProvider` share one `refreshToken` call. If that doesn't help, or `refreshToken` isn't set, they share one `onSessionExpired` call receiving the `BifrostAuthError`.
+- GraphQL errors are never judged by message text. An error with another `extensions.code` (such as `NOT_TIMER_OWNER` with `"You are unauthorized..."`) or no code (including request-setup errors like `Unknown profile 'nope'.` in [Request Profiles errors](/BifrostQL/guides/profiles/#errors) and transports without codes) stays a `BifrostGraphQLError`.
+- Field execution errors default to `BIFROST_EXECUTION_ERROR`, so a server operation requiring re-authentication must set `ErrorCode = "UNAUTHENTICATED"`. A custom [transport](#custom-transport) signals expiry with `status: 401`.
+
+### Read server permissions with `usePolicy`
+
+Reach for `usePolicy` when you want to show or hide buttons, forms, or fields based on what the signed-in caller may do. `usePolicy(tableGraphQlName?, { identity?, enabled? })` fetches `_grants` and, when given a table name, its `allowedActions`, `primaryKeys`, per-column `readable` and `writable` flags, and validation `rules` from `_dbSchema`:
+
+```tsx
+import { usePolicy } from '@bifrostql/react';
+
+export function ProductToolbar({ userId }: { userId: string }) {
+  const policy = usePolicy('products', { identity: userId });
+
+  return (
+    <div>
+      {policy.can('create') && <button>New product</button>}
+      {policy.writable('price') && <button>Edit prices</button>}
+    </div>
+  );
+}
+```
+
+- The query caches per `identity` with `staleTime: Infinity` and refetches only when `identity` changes or you call `refresh()`. Omit `identity` for anonymous callers.
+- While loading, on error, or when the caller can't see the table, `can()`, `readable()`, and `writable()` return `false` and `rules` is `undefined`.
+- `writable(field)` also returns `false` for columns the database or server fills (identity, computed, or stamped).
+- Calling `usePolicy` outside a `BifrostProvider` throws `usePolicy must be used within a BifrostProvider`. On `0.4.1326`, that error names `useBifrost` instead (`useBifrost must be used within a BifrostProvider`).
+
+When a caller's `products` policy marks `price` readable (`writable: false`) and `cost` writable (`readable: false`), writing `price` returns `COLUMN_READ_ONLY` (`Column 'price' on 'products' is read-only.`), deleting returns `ACCESS_DENIED` (`Access denied by authorization policy.`), and selecting `cost` in a raw query returns `null`.
+
+### Custom transport
+
+By default every GraphQL request is an HTTP POST of `{ query, variables }` to `endpoint`. Set `transport` on `BifrostConfig` to send those requests another way, such as over a binary WebSocket. It carries every GraphQL request of the hooks: query and mutation hooks, `useBifrostTable` reads (page, export, child), `usePolicy`, `_dbSchema` rule reads, and `useBifrostClient`. A file's `PUT` from `uploadFile` goes to its own address, and the deprecated `useBifrostSubscription` hook doesn't use the transport.
+
+```tsx
+import type { ReactNode } from 'react';
+import { BifrostProvider } from '@bifrostql/react';
+import type { BifrostTransport } from '@bifrostql/react';
+
+interface SocketClient {
+  request: (
+    payload: {
+      query: string;
+      variables?: Record<string, unknown>;
+      headers: Record<string, string>;
+    },
+    options: { signal?: AbortSignal },
+  ) => Promise<{
+    data?: unknown;
+    errors?: Array<{ message: string; extensions?: Record<string, unknown> }>;
+  }>;
+}
+
+export function SocketBifrostProvider({
+  socket,
+  children,
+}: {
+  socket: SocketClient;
+  children: ReactNode;
+}) {
+  const transport: BifrostTransport = async ({ query, variables, headers, signal }) => {
+    const reply = await socket.request({ query, variables, headers }, { signal });
+    return { data: reply.data, errors: reply.errors };
+  };
+
+  return (
+    <BifrostProvider config={{ endpoint: '/graphql', transport, cacheScope: 'ws:/graphql' }}>
+      {children}
+    </BifrostProvider>
+  );
+}
+```
+
+`headers` already holds `BifrostConfig.headers`, the bearer token, and a write's `Idempotency-Key`. `@bifrostql/react` reads the result like HTTP:
+
+- `status: 401` starts [Sessions and token refresh](#sessions-and-token-refresh).
+- Any other `status` outside 200 to 299 throws a plain `Error` as an unanswered failure, so a write's next call repeats its idempotency key.
+- An `errors` array throws `BifrostGraphQLError` with each entry unchanged and `code` from `extensions.code`.
+- Otherwise `data` is returned.
+
+Omit `status` when your wire has none, and reject when unreachable. `cacheScope` (default `endpoint`) keys cache and invalidation, so give each server its own.
+
+## Table features in depth
+
+### Headless tables, row keys, and `fields`
+
+Reach for `useBifrostTable` when you want `BifrostTable`'s paging, sorting, search, editing, and export state with your own markup. Here's a composite-key table over `order_notes`:
+
+```tsx
+import { useBifrostTable } from '@bifrostql/react';
+
+interface OrderNote {
+  order_id: number;
+  line_no: number;
+  note: string;
+}
+
+export function OrderNotesGrid() {
+  const table = useBifrostTable<OrderNote>({
+    table: 'order_notes',
+    rowKey: ['order_id', 'line_no'],
+    columns: [{ field: 'note', header: 'Note', sortable: true }],
+    pagination: { pageSize: 25 },
+    defaultSort: [{ field: 'line_no', direction: 'asc' }],
+  });
+
+  if (table.loading) return <div>Loading...</div>;
+  if (table.error) return <div>{table.error.message}</div>;
+
+  const { page, pageSize, nextPage } = table.pagination;
+  const isLastPage =
+    table.totalRows !== undefined
+      ? (page + 1) * pageSize >= table.totalRows
+      : table.data.length < pageSize;
+
+  return (
+    <div>
+      <p>Showing {table.data.length} of {table.totalRows ?? 0}</p>
+      <button onClick={() => table.sorting.toggleSort('note')}>Sort by note</button>
+      <button onClick={nextPage} disabled={isLastPage}>Next page</button>
+      <ul>
+        {table.data.map((row) => (
+          <li key={`${row.order_id}-${row.line_no}`}>
+            #{row.order_id}.{row.line_no}: {row.note}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+```
+
+- Omitting `rowKey` reads the table's primary key (all columns of a composite key) from `_dbSchema`. Because that read is asynchronous, the first data request goes out without the key, aborts, and reruns; passing `rowKey` skips that abort.
+- By default, the table selects non-computed columns from `columns` plus `rowKey`. Passing `fields` replaces that default column selection, so columns omitted from `fields` render blank with no error.
+- `rowKey` columns are always selected, whatever `fields` or `visibleColumns` say.
+
+### Columns from a related table
+
+`fields`, `columns[].field`, and `groupBy.field` accept dotted paths (`customers.name` selects `customers { name }`; `_can.update` selects the row's capability flag). Cells, group headers, `renderCell`'s `value`, and exports read nested values. Every segment must be a GraphQL name, and nested columns are read-only.
+
+- A `sortable` nested column one level deep sorts on the server when its first segment is a to-one link (`customers.name` sends `customers__name_asc`).
+- The table checks `<table>SortEnum` (such as `ordersSortEnum`) once via GraphQL introspection and enables sorting only when that member exists. Collections (`order_items.total`), unpublished columns, and deeper paths (`customers.region.name`) stay unsortable.
+- Missing enum members in `defaultSort`, URL state, or stored sort are omitted from the query; call `sorting.canSort(field)` in custom headers.
+- If introspection is off or fails, sort by the foreign key (`customer_id`) instead.
+- `useBifrostQuery` and `buildGraphqlQuery` pass one-level dotted sort fields unchecked and throw on deeper paths.
+
+A `defaultSort` entry can also name a hidden dotted member such as `order_items.exists` (`order_items__exists`, the server's [to-many existence member](/BifrostQL/guides/queries/#sorting-by-whether-a-related-row-exists)) to put orders with line items first inside each customer group:
+
+```tsx
+import { BifrostTable } from '@bifrostql/react';
+
+export function GroupedOrdersByCustomer() {
+  return (
+    <BifrostTable
+      table="orders"
+      rowKey="id"
+      columns={[
+        { field: 'id', header: 'Order', sortable: true },
+        { field: 'customers.name', header: 'Customer', sortable: true },
+      ]}
+      groupBy={{ field: 'customers.name' }}
+      defaultSort={[
+        { field: 'customers.name', direction: 'asc' },
+        { field: 'order_items.exists', direction: 'desc' },
+        { field: 'id', direction: 'asc' },
+      ]}
+    />
+  );
+}
+```
+
+A header click replaces the sort and drops `order_items.exists` unless `multiSort` is enabled.
+
+### Editing follows the server's policy
+
+Both `useBifrostTable` and `BifrostTable` share `usePolicy`'s cached `_dbSchema` permissions per `identity` and shape the UI from them. `useBifrostTable` exposes `policy`, `rowCan(row, action)`, and `isColumnMasked(field)` so your own markup can follow the same rules. If the policy query fails, the table renders read-only and `BifrostTable` shows the error above the rows.
+
+#### When a cell can be edited
+
+A cell opens an editor only when both the server policy and your table props allow it:
+
+- `editable` defaults to `'auto'`, enabling edits when `allowedActions` includes `update` and a write handler is wired (`onRowUpdate` on `BifrostTable`, or `onRowUpdate` or `onBatchSave` on `useBifrostTable`).
+- `editable: true` turns editing on, though `BifrostTable` throws ``BifrostTable: `editable` requires `onRowUpdate` — without it, inline edits are silently discarded.`` without `onRowUpdate`.
+- `editable: false` always disables editing.
+- Once a write handler is wired, every writable column opens an editor by default, and column `editable: true` can't grant what the server withholds.
+- Primary-key columns and columns the database or server fills (identity, computed, or stamped) never open an editor.
+- Unreadable columns (`readable: false`) render `—` so withheld values never look like `null`.
+- Rows selecting `_can { update delete }` follow their own flags; other rows inherit table policy.
+
+#### Refused and invalid cells
+
+Client rules run before a save leaves the browser, and server refusals stay attached to the cell that failed:
+
+- Changed cells run column `validate` first and then `_dbSchema` rules (`validateSchema`, default `true`).
+- An invalid cell stays open without saving and shows the server's sentence (`role="alert"` in `BifrostTable`, or `editing.getCellError(rowKey, field)` in `useBifrostTable`).
+- When the server refuses a save, `BifrostTable` shows the server's sentence under the refused cell (`role="alert"`) while keeping the old value on screen.
+- When the server names fields in the refusal, only those cells show the message.
+- Reopening a refused cell restores the refused value and sentence; sending again, saving, changing back, or pressing `Escape` clears it.
+- In `useBifrostTable`, read a cell's refusal at `editing.dirtyRows.get(key)?.refusedCells?.get(field)`.
+
+#### Row actions
+
+Row actions follow policy per row and also accept visibility and disable callbacks:
+
+- Actions with `permission: 'update'` or `'delete'` render when the caller may perform that action (from the row's `_can`, else the table's `allowedActions`), with or without `onRowUpdate`.
+- On `0.4.1326`, a `rowActions` item with `permission: 'update'` renders only when the table also has `onRowUpdate` (or `onBatchSave` on the hook).
+- A table with neither a primary key nor a `rowKey` shows no `update` action.
+- Actions without `permission` always render.
+- In `useBifrostTable`, `rowCan(row, 'update')` also asks whether the table can save edits.
+- `visible: (row) => boolean` hides an action when it returns `false`.
+- `disabled: (row) => string | false` disables an action inline and in `rowActionsMenu`, keeping it focusable (`aria-disabled="true"`), ignoring clicks, and exposing the returned reason as its `title` and accessible description.
+
+```tsx
+import { BifrostTable, buildUpdateMutation, useBifrostMutation } from '@bifrostql/react';
+
+interface Product {
+  id: number;
+  name: string;
+  price: string;
+  cost: string | null;
+}
+
+export function ProductsTable({
+  userId,
+  onDelete,
+  onView,
+}: {
+  userId: string;
+  onDelete: (row: Product) => void;
+  onView: (row: Product) => void;
+}) {
+  const update = useBifrostMutation(buildUpdateMutation('products'), {
+    invalidateQueries: ['products'],
+  });
+
+  return (
+    <BifrostTable<Product>
+      table="products"
+      rowKey="id"
+      identity={userId}
+      columns={[
+        { field: 'name', header: 'Product' },
+        { field: 'price', header: 'Price' },
+        { field: 'cost', header: 'Cost' },
+      ]}
+      onRowUpdate={async (row, changes) => {
+        await update.mutateAsync({ detail: { id: row.id, ...changes } });
+      }}
+      rowActions={[
+        { label: 'Delete', permission: 'delete', onClick: onDelete },
+        { label: 'View', onClick: onView },
+      ]}
+    />
+  );
+}
+```
+
+### Group, select, menus, and default expansion
+
+`BifrostTable` supports four layout features, styled via `TableTheme`:
+
+| Prop | What it renders | Theme keys |
+| --- | --- | --- |
+| `groupBy` | A group header row whenever `field` changes (`renderGroup(value, rows)` defaults to the value). | `groupRow` |
+| `selectable` | A leading checkbox column with an indeterminate page select-all. Selection survives paging and sorting, clears on filter or search changes, and passes `selectedRows` and `clearSelection` to `renderToolbar`. | `selectCell` |
+| `rowActionsMenu` | One menu button holding each row's `rowActions` (`true` labels it `"Actions"`, `{ label }` renames it). Opening focuses the first item, Arrow/Home/End navigate, and selection, `Escape`, or an outside click closes it and restores focus. | `actionMenu`, `actionMenuItem` |
+| `defaultExpanded` | Every row's `childQuery` rows opened on first load, implying `expandable`. Collapsed rows stay collapsed across refetches. | - |
+
+`BifrostTable` takes `groupBy={{ field, renderGroup? }}`, while `useBifrostTable` takes `groupBy={{ field, aggregates }}`. Grouping doesn't reorder rows, so sort by `field` and include it in `columns` or `fields` so it is selected. Grouping through a to-many path throws `groupBy field "contacts.name" reads through a list (a to-many relation), ...`, while the relation's `total` field (such as `contacts.total`) can be grouped. On `0.4.1326`, grouping through a to-many path draws one group named `—` instead of throwing.
+
+```tsx
+import { BifrostTable } from '@bifrostql/react';
+
+interface Order {
+  id: number;
+  customers?: { name: string };
+  status: string;
+}
+
+export function ManagedOrdersTable({
+  onCancel,
+  onArchive,
+}: {
+  onCancel: (order: Order) => void;
+  onArchive: (orders: Order[]) => Promise<void>;
+}) {
+  return (
+    <BifrostTable<Order>
+      table="orders"
+      rowKey="id"
+      columns={[
+        { field: 'id', header: 'Order', sortable: true },
+        { field: 'customers.name', header: 'Customer', sortable: true },
+        { field: 'status', header: 'Status', sortable: true },
+      ]}
+      defaultSort={[{ field: 'status', direction: 'asc' }]}
+      groupBy={{ field: 'status', renderGroup: (status, rows) => `${status} (${rows.length})` }}
+      selectable
+      rowActionsMenu
+      rowActions={[
+        {
+          label: 'Cancel',
+          permission: 'update',
+          visible: (order) => order.status !== 'cancelled',
+          disabled: (order) => (order.status === 'shipped' ? 'Already shipped' : false),
+          onClick: onCancel,
+        },
+      ]}
+      renderToolbar={({ selectedRows, clearSelection }) => (
+        <button
+          disabled={selectedRows.length === 0}
+          onClick={() => void onArchive(selectedRows).then(clearSelection)}
+        >
+          Archive {selectedRows.length}
+        </button>
+      )}
+    />
+  );
+}
+```
+
+### Accessibility
+
+`BifrostTable` builds in keyboard and screen-reader support:
+
+- The table renders a visually hidden caption, a focusable horizontal scroll region, and a `<nav>` pagination landmark.
+- A polite status region announces `"Loading rows"` and the rows shown after each read.
+- Only sortable columns carry `aria-sort`, expand and select controls measure at least 24 x 24 px, and clickable rows and editable cells activate on `Enter`.
+
+| Prop | Default | Use |
+| --- | --- | --- |
+| `tableLabel` | `<table> data table` | Label for the caption, scroll region, and pagination landmark; give each table on a page its own. |
+| `rowLabel(row)` | First data column, else row key | Row name used in controls (`"Select Ada Park"`, `"Expand Ada Park"`, `"Actions for Ada Park"`). |
+| `labels` | `DEFAULT_TABLE_LABELS` (English) | Overrides for `TableLabels` strings when translating the UI, such as ``{ selectRow: (name) => `Choisir ${name}` }``. |
+
+An icon-only column (`header: ''`) still renders a visually hidden header. Set `headerLabel` (such as `{ field: 'order_items.total', header: '', headerLabel: 'Line count' }`) or it falls back to the field path. When `header` is non-empty, `headerLabel` is unused; `ColumnSelector` reads `headerLabel` too.
+
+A custom `editorComponent` receives `errorId` while invalid; attach it as `aria-describedby` with `aria-invalid`. When building a theme with `createBifrostTheme`, keep body text at 4.5:1 contrast and `inputBorderColor` at 3:1 against the background.
+
+### Columns the page shows and hides
+
+`BifrostTable` draws every column in `columns` unless you pass `visibleColumns` and `onVisibleColumnsChange`:
+
+```tsx
+import { useState } from 'react';
+import { BifrostTable } from '@bifrostql/react';
+import type { ColumnConfig } from '@bifrostql/react';
+
+const orderColumns: ColumnConfig[] = [
+  { field: 'id', header: 'Order', sortable: true },
+  { field: 'customers.name', header: 'Customer' },
+  { field: 'region', header: 'Region' },
+  { field: 'status', header: 'Status' },
+];
+
+export function ConfigurableOrdersTable() {
+  const [shown, setShown] = useState(['id', 'customers.name', 'status']);
+
+  return (
+    <BifrostTable
+      table="orders"
+      rowKey="id"
+      columns={orderColumns}
+      visibleColumns={shown}
+      onVisibleColumnsChange={setShown}
+      renderToolbar={({ visibleColumns, setVisibleColumns }) => (
+        <button
+          onClick={() =>
+            setVisibleColumns(
+              visibleColumns.includes('region')
+                ? visibleColumns.filter((f) => f !== 'region')
+                : [...visibleColumns, 'region'],
+            )
+          }
+        >
+          Toggle region
+        </button>
+      )}
+    />
+  );
+}
+```
+
+- Columns omitted from `visibleColumns` aren't drawn, exported to CSV, or selected in GraphQL, except `rowKey` columns (always selected), `groupBy` fields, and fields needed by `useBifrostTable`'s `clientSideSort`, `clientSideFilter` (or its compound filter), or `aggregates`.
+- Re-enabling a column selects it again and shows loading until rows arrive. Computed columns read only selected fields, so list extra inputs in `fields`.
+- A hidden column's active sort and filter stay active.
+- `visibleColumns` renders in `columns` order, and `setVisibleColumns(fields)` passes that order to `onVisibleColumnsChange` without mutating state until you pass the list back. Combine edits into one `setVisibleColumns` call because two `hideColumn` calls in one event keep only the second.
+- Without `visibleColumns`, every column starts shown, `setVisibleColumns` updates internal state, `onVisibleColumnsChange` fires after render, and hidden columns stay selected.
+- On `useBifrostTable`, `columnManagement` (`visibleColumns`, `toggleColumn`, `showColumn`, `hideColumn`, `showAllColumns`, `setVisibleColumns`, presets) delegates through `onVisibleColumnsChange`.
+
+### Expanded rows and child queries
+
+Reach for `expandable` and `childQuery` when each row needs expandable detail rows from a related child table. `expandable` adds a toggle column, and `childQuery={{ table, fields, childFilterField, parentKeyField? }}` loads child rows matching `childFilterField` to `parentKeyField`. `parentKeyField` defaults to `rowKey`; composite keys list every column on both sides in the same order.
+
+`renderExpandedRow(row, child)` receives `child` as `{ data, loading, error, truncated }`, where `data` is `unknown[] | null` (cast it under strict TypeScript). Without `renderExpandedRow`, `BifrostTable` renders a nested table from `childQuery.fields`. On `useBifrostTable`, read `expansion.getChildData(rowId)`.
+
+```tsx
+import { BifrostTable } from '@bifrostql/react';
+
+interface Customer {
+  id: number;
+  name: string;
+}
+
+interface ChildOrder {
+  id: number;
+  status: string;
+}
+
+export function CustomersWithOrders() {
+  return (
+    <BifrostTable<Customer>
+      table="customers"
+      rowKey="id"
+      columns={[{ field: 'name', header: 'Customer', sortable: true }]}
+      expandable
+      childQuery={{ table: 'orders', fields: ['id', 'status'], childFilterField: 'customer_id' }}
+      renderExpandedRow={(customer, orders) => {
+        const rows = (orders.data as ChildOrder[] | null) ?? [];
+        return (
+          <div>
+            {customer.name}: {rows.map((o) => `#${o.id} (${o.status})`).join(', ')}
+          </div>
+        );
+      }}
+    />
+  );
+}
+```
+
+- Child reads live in the query cache and refresh when parent rows refetch or a mutation invalidates the child table (`invalidateQueries: ['orders']`).
+- Re-expanding a failed row retries its read, and `expansion.clearChildCache(rowId?)` clears cached child rows.
+- Opening many rows at once (`defaultExpanded`, Expand All, or `expansion.fetchChildDataForRows(rows)`) batches the page into one query (`childFilterField: { _in: [keys] }`, or `or` key equalities for composite keys) and always selects `childFilterField` columns.
+- Each child read requests `childQuery.limit + 1` rows (`limit` defaults to `1000`, also capped by `max-query-rows`).
+- If a batched read hits that ceiling or sees a larger `total`, it falls back to per-parent reads. A single parent over `limit` shows its first `limit` rows with `child.truncated` set and a notice in `BifrostTable`.
+
+### Search, including a related table
+
+Reach for `searchFields` when you want a toolbar search box over a table's own columns (or a parent's column through one to-one link). Reach for `searchVia` when users also need to find parent rows by text in a child table, such as finding a customer from their orders' status or region.
+
+`searchFields` matches any listed column with `_contains` on the server. `searchVia` queries matching child rows first, collects their foreign-key values, and filters the parent table with `_in`. Either prop renders a toolbar search input (theme key `searchInput`); on `useBifrostTable`, call `search.setSearch(term)`. The term debounces (`searchDebounceMs`, default `300`), resets to page 0, and syncs as `<prefix>_search` (`table_search` by default, or your custom prefix from `urlSync: { prefix }`) while `urlSync` is on (untouched when `urlSync: false`):
+
+```tsx
+import { BifrostTable } from '@bifrostql/react';
+
+// Find a customer by name, or by any of their orders' status or region.
+export function SearchableCustomersTable() {
+  return (
+    <BifrostTable
+      table="customers"
+      rowKey="id"
+      columns={[
+        { field: 'name', header: 'Customer', sortable: true },
+        { field: 'email', header: 'Email' },
+      ]}
+      searchFields={['name']}
+      searchVia={{ table: 'orders', fields: ['status', 'region'], key: 'customer_id' }}
+    />
+  );
+}
+```
+
+Searching `"ship"` queries `orders` for `customer_id` matching `status` or `region` (`2` and `3`), then filters `customers` with:
+
+```json
+{ "or": [{ "name": { "_contains": "ship" } }, { "id": { "_in": [2, 3] } }] }
+```
+
+That returns Ben Ortiz and Chloe Webb and sets `?table_size=25&table_search=ship`. Both branches run on the server so paging and `totalRows` stay accurate.
+
+`searchVia` takes `{ table, fields, key, parentKey?, limit? }`, with these limits:
+
+- The `_in` branch filters `rowKey`, or `parentKey` when you pass it. For a composite `rowKey`, `searchVia` throws at render unless you set a single parent column in `parentKey`; it never falls back to the first key column.
+- Child keys deduplicate and drop `null`. With no child matches (such as `"zzz"`), `_in` is omitted so `_in: []` is never sent, and with no `searchFields` the search returns 0 rows.
+- The child read selects only `key` and asks for `limit + 1` rows (`limit` defaults to `1000`, capped by `max-query-rows`). When truncated, `search.truncated` is `true`, `BifrostTable` shows `"Too many related matches"` (theme key `searchNotice`), and `renderToolbar` receives `search.truncated`.
+- Each term aborts older reads so stale answers never overwrite newer ones, keeping the previous search visible while the new child read runs.
+- If the child read fails (initially or on refetch), the table searches its own fields only, sets `search.viaError` (`search.error` in `renderToolbar`), and shows a toolbar notice until a later read succeeds.
+- Search always runs on the server, even with `useBifrostTable`'s `clientSideFilter` on, combined with other filters via `and`.
+
+A `searchFields` entry can also search a parent column through one to-one link as `link.column` (as in Step 4). `link` is the link's field name, and parent row rules apply on the server:
+
+- The table reads joins once from `_dbSchema` (`singleJoins`, `multiJoins`) and throws at render on a to-many link (`orders.status`; use `searchVia`), a composite-key link, an unknown link, two links (`orders.customers.name`), or a non-GraphQL name.
+- Search waits for that `_dbSchema` read; if it fails or the caller can't see the table, the nested filter goes out unchecked and the server rejects invalid links.
+- Dotted parent fields and `searchVia`'s `_in` branch combine in the same `or`.
+
+### Export
+
+`useBifrostTable`'s `table.export` writes visible columns in order as CSV (`exportCsv`), tab-separated `.xls` (`exportExcel`), JSON (`exportJson`), or clipboard text (`copyToClipboard`).
+
+- `BifrostTable` takes `exportable` for an Export CSV button (loaded page) and passes `query` and `exportAll()` to `renderToolbar`.
+- The `export` option (`formatters`, `filename`, `pageSize`, `maxRows`) exists on `useBifrostTable` only; you can't set `maxRows`, `pageSize`, or `filename` on `BifrostTable`.
+- `export.formatters` (`{ [field]: (value, field, row) => string }`) formats cells, and `export.filename` sets the download prefix (`filename: 'customers'` writes `customers-export.csv`).
+- Without an argument, exports write the loaded page. Passing `true` (`exportCsv(true)`, `exportExcel(true)`, `exportJson(true)`, `copyToClipboard(true)`, `downloadFile(format, true)`) or calling `export.fetchAll()` fetches matching rows page by page (`export.pageSize`, default `500`) up to `export.maxRows` (default `100000`; the server's `max-query-rows` defaults to `10000`).
+- Export calls resolve to `{ rows, truncated }`, where `rows` is a count (`fetchAll()` returns the row array in `rows`). `truncated` is `true` when more matching rows exist than were fetched, so rows aren't dropped silently.
+
+```tsx
+import { useBifrostTable } from '@bifrostql/react';
+
+export function ExportCustomersButton({ notify }: { notify: (message: string) => void }) {
+  const table = useBifrostTable({
+    table: 'customers',
+    rowKey: 'id',
+    columns: [
+      { field: 'name', header: 'Customer' },
+      { field: 'email', header: 'Email' },
+    ],
+    export: { filename: 'customers', pageSize: 500, maxRows: 100_000 },
+  });
+
+  async function downloadAll() {
+    const { rows, truncated } = await table.export.exportCsv(true);
+    if (truncated) notify(`Exported the first ${rows} rows; narrow the filter for the rest.`);
+  }
+
+  return <button onClick={() => void downloadAll()}>Export all CSV</button>;
+}
+```
+
+- `table.serverQuery` exposes `{ filter, sort, fields }` without paging (including filters and search). Computed columns and `useBifrostTable`'s client-side sort or filter still apply to exported rows.
+- CSV and tab-separated exports prefix cells and headers starting with `=`, `+`, `-`, `@`, a tab, or a carriage return with `'` (`=1+1` becomes `'=1+1`) per OWASP CSV-injection guidance, leaving plain numbers like `-5` unchanged.
+- Use `rowsToCsv(rows, fields, headers, formatters?)`, `triggerDownload(content, filename, mimeType)`, and `neutralizeFormula(text)` for custom exports.
+- File exports need a `document`. Without one, `exportCsv`, `exportExcel`, and `exportJson` reject before fetching with `Cannot write the export file: there is no document to download it with.` (see [React Native Client Support](/BifrostQL/guides/react-native/)).
+
+## Reference
+
+:::note[Package status]
+`@bifrostql/react` is BifrostQL's supported hook and client layer, and `@standardbeagle/edit-db` (the desktop editor) runs on it. `@bifrostql/react` and `@bifrostql/types` ship to npm as a matched version pair with each release. While the major version is `0`, breaking changes may land in any release under `Breaking changes` in the changelog.
+:::
+
+### Provider configuration
+
+`BifrostConfig` options passed to `<BifrostProvider config={...}>`:
+
+| Option | Type | Default | Purpose |
+| --- | --- | --- | --- |
+| `endpoint` | `string` | Required | GraphQL endpoint URL for every request. |
+| `headers` | `Record<string, string>` | `{}` | Static HTTP headers added to every request. |
+| `getToken` | `() => string \| null \| Promise<string \| null>` | None | Token callback for `Authorization: Bearer <token>`. |
+| `transport` | `BifrostTransport` | HTTP POST | Custom request sender replacing HTTP POST ([Custom transport](#custom-transport)). |
+| `cacheScope` | `string` | `endpoint` | Cache and invalidation key namespace. |
+| `refreshToken` | `() => string \| null \| void \| Promise<string \| null \| void>` | None | Callback that refreshes an expired token ([Sessions and token refresh](#sessions-and-token-refresh)). |
+| `onSessionExpired` | `(error: Error) => void` | None | Handler for unrecovered auth errors ([Sessions and token refresh](#sessions-and-token-refresh)). |
+| `defaultQueryOptions` | `{ retry?: number \| false; staleTime?: number; gcTime?: number }` | `{ retry: 3 }` | Query defaults applied only to `BifrostProvider`'s internal `QueryClient`. |
+| `onError` | `(error: Error) => void` | None | Global mutation error handler applied only to `BifrostProvider`'s internal `QueryClient`. |
+
+### Hooks and options
+
+| Hook | Return shape | Options |
+| --- | --- | --- |
+| `useBifrost` | `UseQueryResult<T>` + `invalidate()` | `queryKeySuffix`, `enabled` (`true`), `staleTime`, `gcTime`, `refetchInterval`, `refetchOnWindowFocus`, `retry`, `retryDelay`. |
+| `useBifrostQuery` | `UseQueryResult<T>` + `total` + `invalidate()` | `fields`, `filter`, `sort`, `pagination` (`{ limit?, offset? }`), `keepPreviousData`, `queryKeySuffix`, plus `useBifrost` options. |
+| `useBifrostInfinite` | `UseInfiniteQueryResult` + `invalidate()` | Required: `initialPageParam`, `getNextPageParam`. Optional: `getPreviousPageParam`, `maxPages`, `enabled` (`true`), `retry` (`3`), `retryDelay` (`1000`), `staleTime`, `gcTime`, `refetchOnWindowFocus`. |
+| `useBifrostClient` | `{ query, mutate }` | None (`query` accepts `signal`, and `mutate` accepts `invalidateQueries`). |
+| `useBifrostMutation` | `UseMutationResult` (`reset()` clears key) | `invalidateQueries`, `onSuccess`, `onError`, `validate: { table, mode, variable?, identity? }` (checks `variables[variable ?? 'detail']`; `'update'` for upsert; `table` is name or rules). |
+| `useBifrostDiff` | `UseMutationResult` + `preview()` + `setLastKnown()` | `table`, `idField` (string or array), `strategy` (`'deep'` default or `'shallow'`), `invalidateQueries`, `onSuccess`, `onError`, `validate` (`true` or rules; checks changed fields + key as update), `identity`. |
+| `useBifrostBatch` | `UseMutationResult<BatchResult>` + `getProgress()` | `invalidateQueries`, `onProgress`, `onSuccess`, `onError`, `validate` (`true` or `{ [table]: rules }`; inserts as inserts, updates/upserts as updates; one bad row refuses all with `index` and `table`), `identity`. |
+| `usePolicy` | `{ can, hasColumn, readable, writable, rules, primaryKeys, grants, isLoading, isError, error, refresh }` | `tableGraphQlName?`, `{ identity?, enabled? }`. |
+| `useBifrostTable` | `{ data, totalRows, sorting, filters, pagination, selection, expansion, columnManagement, editing, search, export, serverQuery, policy, rowCan, isColumnMasked, ... }` | See [Table hook and component options](#table-hook-and-component-options). |
+| `useBifrostSubscription` | `{ data, connectionState, isConnected, error }` | Deprecated; no BifrostQL server serves subscriptions, so poll with `refetchInterval`. |
+
+### Table hook and component options
+
+`useBifrostTable` and `BifrostTable` share 25 options, and each adds its own.
+
+#### Shared by `useBifrostTable` and `BifrostTable`
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| `table`, `columns` | Required | GraphQL table name and column definitions (`ColumnConfig[]`). |
+| `fields` | Non-computed `columns` fields | Explicit GraphQL field selection replacing the default list; `rowKey` columns stay selected. |
+| `rowKey` | `_dbSchema` primary key | Row-identifying key column or columns; always selected whatever `fields` or `visibleColumns` say. |
+| `pagination` | `{ pageSize: 25 }` | Page size and `pageSizeOptions` (`pageSizeOptions` limits URL sizes only; no picker renders). |
+| `defaultSort` | `[]` | Initial sort columns. |
+| `defaultFilter` | `{}` | Initial filter state. |
+| `filter` | None | Controlled filter object overriding internal filter state. |
+| `multiSort` | `false` | Multi-column sort clicks. |
+| `urlSync` | `true` | URL query-parameter sync (`boolean` or `{ prefix }`). |
+| `validateSchema` | `true` | `_dbSchema` validation before inline edits save. |
+| `editable` | `'auto'` | Inline edit mode (`'auto'`, `true`, `false`). |
+| `autoSave` | `false` (hook), `true` (`BifrostTable`) | Immediate save per cell commit instead of batching dirty rows. |
+| `identity` | None | User scope for cached `_dbSchema` policy. |
+| `onRowUpdate`, `onSaveError` | None | Row save handler and extra save-failure handler (such as a toast). |
+| `visibleColumns`, `onVisibleColumnsChange` | None | Controlled column visibility list and change callback. |
+| `groupBy` | None | Row grouping (`{ field, aggregates }` on hook; `{ field, renderGroup? }` on `BifrostTable`). |
+| `expandable` | `false` | Row-expansion toggle column. |
+| `childQuery` | None | Child-row query for expanded rows (`childQuery.limit` defaults to `1000`). |
+| `searchFields`, `searchVia` | None | Server search columns on this table and child-table search (`searchVia.limit` defaults to `1000`). |
+| `searchDebounceMs` | `300` | Search input debounce delay in milliseconds. |
+| `tableLabel` | `<table> data table` | Accessible label for the caption, scroll region, and pagination landmark. |
+
+#### `useBifrostTable` only
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| `aggregates` | None | Summary calculations (`count`, `sum`, `avg`, `min`, or `max`). |
+| `breakpoints`, `responsiveColumns` | None | Viewport breakpoints and column visibility per width. |
+| `clientSideFilter`, `clientSideSort` | `false` | Local filtering or sorting over loaded rows. |
+| `columnManagement` | None | Initial visible columns and saved column presets. |
+| `drill`, `serverGrouping`, `virtualScroll` | None | Parent-scoped drill-down, server-side grouping, or row virtualization. |
+| `export` | `{ pageSize: 500, maxRows: 100000 }` | Export `formatters`, `filename` prefix, `pageSize`, and `maxRows`. |
+| `filterDebounceMs` | `300` | Filter update debounce delay in milliseconds. |
+| `keepPreviousRows` | `true` | Previous page rows kept on screen while refetching. |
+| `localStorage`, `onBatchSave` | None | State persistence under a storage prefix, or saving dirty rows in one batch. |
+
+#### `BifrostTable` only
+
+| Prop | Default | Purpose |
+| --- | --- | --- |
+| `selectable`, `exportable`, `defaultExpanded` | `false` | Selection checkboxes, the Export CSV button, or initial row expansion. |
+| `rowActions` | None | Per-row action buttons. |
+| `rowActionsMenu` | `false` | Dropdown menu collapsing `rowActions` (`boolean` or `{ label }`). |
+| `rowLabel` | First column, else row key | Accessible row name used in control labels. |
+| `labels` | `DEFAULT_TABLE_LABELS` | Custom UI strings for translation or rewording. |
+| `emptyMessage`, `loadingMessage`, `searchPlaceholder` | Built-in text | Custom empty, loading, and search placeholder text. |
+| `hoverable`, `striped` | `false` | Row hover and stripe styles. |
+| `onRowClick` | None | Handler for row click or `Enter`. |
+| `theme`, `customTheme`, `themeOverrides` | Default theme | Built-in theme choice or `TableTheme` customization. |
+| `renderCell`, `renderHeader`, `renderRow`, `renderExpandedRow`, `renderToolbar`, `renderFooter`, `renderLoading`, `renderEmpty`, `renderError` | None | Custom renderers replacing individual table regions. |
+
+### Column options
+
+`ColumnConfig` properties (`field` and `header` are required):
+
+| Option | Purpose |
+| --- | --- |
+| `field`, `header` | Required column or dotted path, and visible column heading. |
+| `headerLabel` | Visually hidden heading when `header` is `''` (falls back to `field`; also read by `ColumnSelector`). |
+| `width` | CSS width for the column. |
+| `sortable` | Server sorting toggle for this column. |
+| `customSort` | Client-side comparator function. |
+| `filterable` | Inclusion flag read by `FilterBuilder`; `BifrostTable` ignores it. |
+| `filterType` | Input type and operator used by `FilterBuilder` (defaults to `'text'`). |
+| `filterOptions` | Option list used when `filterType` is `'select'`. |
+| `editable`, `readOnly` | Inline edit overrides (`editable: false` or `readOnly` keeps a column read-only; `editable: true` can't override server policy). |
+| `editorType`, `editorOptions` | Built-in cell editor choice and its options. |
+| `editorComponent` | Custom editor receiving `{ value, onChange, onCommit, onCancel, column, row, errorId }`. |
+| `computed` | Cell computation function `(row) => unknown`. |
+| `validate` | Client validation callback run before `_dbSchema` rules. |
+| `selection` | Custom GraphQL field selection for this column. |
+
+### Filter operators
+
+`FieldFilter` declares 23 column operators and `CompoundFilter` adds `_and` and `_or`:
+
+| Group | Operators |
+| --- | --- |
+| Equality and comparison | `_eq`, `_neq`, `_gt`, `_gte`, `_lt`, `_lte` |
+| Lists and ranges | `_in`, `_nin`, `_between`, `_nbetween` |
+| Substrings and patterns | `_contains`, `_ncontains`, `_starts_with`, `_nstarts_with`, `_ends_with`, `_nends_with`, `_icontains`, `_istarts_with`, `_iends_with`, `_like`, `_nlike` |
+| Null checks | `_null`, `_nnull` |
+| Logical grouping (`CompoundFilter`) | `_and`, `_or` |
+
+## Related
+
+- [GraphQL Filtering, Sorting, and Paging](/BifrostQL/guides/queries/): full filter vocabulary, relation sorting, and paging ceilings.
+- [GraphQL Insert, Update, Upsert, Delete](/BifrostQL/guides/mutations/): operation ids, batch rules, constraint messages, and graph `save`.
+- [Authentication](/BifrostQL/guides/authentication/#cors): JWT bearer tokens and explicit CORS allow-lists.
+- [GraphQL API Contract](/BifrostQL/reference/graphql-api/): response shapes and server error codes.
+- [Bulk Batch Performance](/BifrostQL/reference/bulk-batch-performance/): when batch writes take the set-based fast path.
+- [Server Operations](/BifrostQL/guides/server-operations/): custom mutations and queries, including custom error codes.
+- [React Native Client Support](/BifrostQL/guides/react-native/): shared token refresh and session expiry flows.
+- [Embeddable Data Editor](/BifrostQL/guides/embedded-editor/): schema-driven CRUD UI when you don't want to build screens from hooks.

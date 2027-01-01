@@ -89,6 +89,14 @@ apply each breaking or behaviour-change step on the way.
 
 ### Changed
 
+- **Breaking: the table `AddBifrostLocalAuth` signs users in from is served only when a rule names it.** No endpoint
+  and no profile serves a table named as `LocalAuthOptions.UserTable` until the endpoint's base metadata names it without
+  a wildcard and sets it visible: `dbo.app_users { visibility: visible; policy-actions: read }`, with the actions your
+  app needs. Opened, its `PasswordHashColumn` is never served, and its `RolesColumn` is written only by callers a
+  `write-requires` rule on that column names and by the `policy-admin-role`. A computed column over the hash, `search`
+  on it, or `deferrable` on the table is a load error. Set the rule where an app, an adapter or the API tokens' people
+  lookup (`ApiTokens:People:Table`, or `person_id`'s foreign key) reads the table through BifrostQL. The host logs a warning at start with the rule to set;
+  `visibility: hidden` on the table ends it. Signing in and changing a password are unaffected.
 - **gRPC server reflection and the data calls share one contract.** Reflection describes the methods and fields the
   caller's own calls serve, from the same model, with the field numbers the server decodes, in write requests too.
   Each reflection request is answered from the schema as loaded at that moment. A caller who may not see a table's
@@ -169,6 +177,10 @@ apply each breaking or behaviour-change step on the way.
 - **`bifrostql_engine_active_connections` moves.** Nothing updated it. It now counts the admitted connections of
   pgwire, RESP, LDAP (with LDAPS), gRPC and the binary WebSocket, by `adapter` label; `ldap` and `binary` are new
   values. A door with nobody connected reads 0. Plain HTTP requests are not counted.
+- **`_table` reads tables on PostgreSQL and MySQL.** The table name was quoted for SQL Server on every database, so each
+  call failed there.
+- **A workflow's `query` step reads a table that has a hidden column.** The step returns the columns the endpoint
+  serves; before, any `visibility: hidden` column made it fail.
 - **`bifrostql_prometheus_last_success_timestamp_seconds` is the time the served series was collected.** It was the
   time of the scrape, so a cached series looked newer than its data. A stale series now reports it too.
 - **OData `$metadata` declares `Precision` and `Scale` on decimal properties.** With no `Scale`, CSDL reads

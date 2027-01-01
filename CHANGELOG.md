@@ -145,26 +145,6 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
-- **`MGET` and `EXISTS` on text, date and GUID keys read each table in one statement.** Every key not found cost a
-  statement of its own, and a date key in `yyyy-MM-dd` form cost one even when found. A key is now read alone only when
-  it could be another spelling of a row the batch returned, such as a different case under a case-insensitive collation.
-- **A write the Redis port refuses says why instead of `ERR internal error`.** A value its column cannot hold, a null
-  for a required column or a value a model rule refuses reads `ERR a value in the command is not valid for its column`.
-  A duplicate key, a foreign-key or check failure or a trigger refusal reads `ERR the write conflicts with a constraint
-  or with the stored data`, a deadlock `TRYAGAIN`, a statement timeout and a missing database privilege their own
-  replies. No reply carries the database's message or a table, column or constraint name.
-- **A cleartext Redis client over `MaxConnections` reads `ERR max number of clients reached`.** It got a connection
-  reset, which destroyed the reply. The server now sends the reply, then waits up to 1 second for the client to close,
-  for at most 16 refused clients at once; further ones are closed unanswered. A TLS client is still closed before the
-  handshake and sees a failed handshake.
-- **The Redis port reports version `2.8.0`, so StackExchange.Redis lists keys with `SCAN`.** At `1.0.0`,
-  `IServer.Keys()` sent `KEYS`, which the port does not serve. The version stays below `4.0`, where that client would
-  delete with `UNLINK`.
-- **The Redis port's `SCAN` cursor is an unsigned integer, so `redis-cli --scan` and client libraries reach every
-  key.** `redis-cli --scan` stopped after the first page and reported no error. The server now keeps each position and
-  returns a number that names it. A cursor works only on the connection that was given it, for the same table, pattern
-  and identity, until `ScanCursorTtl`; a connection holds 64 positions and drops the oldest. `ScanCursorSecret` is
-  obsolete and ignored, so a cursor no longer works after a restart or on another instance.
 - **gRPC write requests keep their field numbers when a column is added or dropped.** With a checked-in manifest, the
   fields of `Insert<Table>Request` and `Update<Table>Request` follow the numbers of `<Table>Row`, and a dropped column's
   number stays unused. A table that never lost a column keeps the numbers it had. A table whose manifest already
@@ -218,6 +198,27 @@ apply each breaking or behaviour-change step on the way.
   uniqueidentifier belongs, or a number out of range, answered `DATABASE_ERROR` on SQL Server, and some bad dates did on
   MySQL. Both now answer `INVALID_VALUE`, as PostgreSQL did: SQLSTATE `22000` over pgwire, where it was `HV000`. The
   database's own text stays in the server log.
+- **`MGET` and `EXISTS` on text, date and GUID keys read each table in one statement.** Every key not found cost a
+  statement of its own, and a date key in `yyyy-MM-dd` form cost one even when found. A key is now read alone only when
+  it could be another spelling of a row the batch returned, such as a different case under a case-insensitive collation.
+- **A write the Redis port refuses says why instead of `ERR internal error`.** A value its column cannot hold, a null
+  for a required column or a value a model rule refuses reads `ERR a value in the command is not valid for its column`.
+  A duplicate key, a foreign-key or check failure or a trigger refusal reads `ERR the write conflicts with a constraint
+  or with the stored data`, a deadlock `TRYAGAIN`, a statement timeout and a missing database privilege their own
+  replies. No reply carries the database's message or a table, column or constraint name.
+- **A cleartext Redis client over `MaxConnections` reads `ERR max number of clients reached`.** It got a connection
+  reset, which destroyed the reply. The server now sends the reply, then waits up to 1 second for the client to close,
+  for at most 16 refused clients at once; further ones are closed unanswered. A TLS client is still closed before the
+  handshake and sees a failed handshake.
+- **The Redis port reports version `2.8.0`, so StackExchange.Redis lists keys with `SCAN`.** At `1.0.0`,
+  `IServer.Keys()` sent `KEYS`, which the port does not serve. The version stays below `4.0`, where that client would
+  delete with `UNLINK`.
+- **The Redis port's `SCAN` cursor is an unsigned integer, so `redis-cli --scan` and client libraries reach every
+  key.** `redis-cli --scan` stopped after the first page and reported no error. The server now keeps each position and
+  returns a number that names it. A cursor works only on the connection that was given it, for the same table, pattern
+  and identity, until `ScanCursorTtl`; a connection holds 64 positions and drops the oldest. `ScanCursorSecret` is
+  obsolete and ignored, so a cursor no longer works after a restart or on another instance.
+
 - **An S3 request for an object's sub-resource answers `501 NotImplemented`.** `?tagging`, `?acl`, `?retention`,
   `?legal-hold`, `?versionId`, the multipart parameters and any other query parameter that selects an operation the
   S3 endpoint does not have are refused for every method, and the object stays as it is. Reading `?partNumber=1` still

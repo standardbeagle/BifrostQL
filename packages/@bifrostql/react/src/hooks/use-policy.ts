@@ -12,6 +12,7 @@ import {
   type GrantsQueryData,
   type TableSchemaQueryData,
 } from '../utils/table-schema';
+import { useRetryUnlessExpired } from '../utils/auth-retry';
 import { bifrostCacheScope } from '../utils/invalidation';
 import type { TableRules } from '../utils/validation';
 
@@ -42,7 +43,10 @@ export interface UsePolicyResult {
   hasColumn: (column: string) => boolean;
   /** Whether the named column of the table may be read. */
   readable: (column: string) => boolean;
-  /** Whether the named column of the table may be written. */
+  /**
+   * Whether the named column of the table may be written. `false` for a column
+   * the database or the server fills (identity, computed, stamped).
+   */
   writable: (column: string) => boolean;
   /**
    * The named table's validation rules per column, as `_dbSchema` publishes
@@ -97,18 +101,16 @@ export function usePolicy(
 ): UsePolicyResult {
   const config = useContext(BifrostContext);
   if (!config) {
-    throw new Error('useBifrost must be used within a BifrostProvider');
+    throw new Error('usePolicy must be used within a BifrostProvider');
   }
   const { identity, enabled = true } = options;
   const queryClient = useQueryClient();
+  const queryKey = tableGraphQlName
+    ? tableSchemaQueryKey(bifrostCacheScope(config), tableGraphQlName, identity)
+    : grantsQueryKey(bifrostCacheScope(config), identity);
+  const retry = useRetryUnlessExpired(queryKey);
   const result = useQuery<TableSchemaQueryData | GrantsQueryData>({
-    queryKey: tableGraphQlName
-      ? tableSchemaQueryKey(
-          bifrostCacheScope(config),
-          tableGraphQlName,
-          identity,
-        )
-      : grantsQueryKey(bifrostCacheScope(config), identity),
+    queryKey,
     queryFn: ({ signal }) =>
       tableGraphQlName
         ? fetchTableSchema(
@@ -124,6 +126,7 @@ export function usePolicy(
             undefined,
             signal,
           ),
+    retry,
     staleTime: Infinity,
     enabled,
   });
@@ -137,7 +140,8 @@ export function usePolicy(
     can: (action) => table?.allowedActions.includes(action) ?? false,
     hasColumn: (name) => column(name) !== undefined,
     readable: (name) => column(name)?.readable ?? false,
-    writable: (name) => column(name)?.writable ?? false,
+    writable: (name) =>
+      (column(name)?.writable ?? false) && column(name)?.isReadOnly !== true,
     rules: rulesFromSchema(schema),
     primaryKeys:
       table === undefined || table.primaryKeys === undefined

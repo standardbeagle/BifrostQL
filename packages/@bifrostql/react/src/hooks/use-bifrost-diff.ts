@@ -198,7 +198,8 @@ export function useBifrostDiff(options: UseBifrostDiffOptions) {
       return executeWithConfig(config, gql, { detail });
     },
     onSuccess: (data) => {
-      if (options.invalidateQueries) {
+      // `null`: nothing had changed, so nothing was written.
+      if (data !== null && options.invalidateQueries) {
         invalidateBifrostQueries(
           queryClient,
           bifrostCacheScope(config),

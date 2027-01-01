@@ -107,7 +107,14 @@ namespace BifrostQL.Core.Resolvers
                 FileStorageService.RefuseInlineContent(file.Column);
                 if (file.Content.Length == 0)
                     throw new BifrostExecutionError("File content is required");
-                _storage.CheckLimits(_table, file.Column, _model, file.Content.Length, file.ContentType);
+                try
+                {
+                    _storage.CheckLimits(_table, file.Column, _model, file.Content.Length, file.ContentType);
+                }
+                catch (InvalidOperationException ex) // No bucket is configured: the host's fault, not the caller's.
+                {
+                    throw FileStorageErrors.StorageFailed($"Storing the file of a new {Describe(file.Column)} failed", ex);
+                }
             }
         }
 

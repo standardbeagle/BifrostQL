@@ -9,6 +9,11 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { AdvancedFilter } from '@bifrostql/types';
 import { BifrostContext } from '../../components/bifrost-provider';
+import {
+  retryUnlessExpired,
+  useRetryUnlessExpired,
+} from '../../utils/auth-retry';
+import { canAccessUrl } from '../../utils/dom-env';
 import { executeWithConfig } from '../../utils/graphql-client';
 import { bifrostCacheScope, bifrostQueryKey } from '../../utils/invalidation';
 import { buildFilterInput } from '../../utils/query-builder';
@@ -128,8 +133,7 @@ export function useTableServerGrouping({
   urlSync,
 }: UseTableServerGroupingOptions): ServerGroupingState | null {
   const enabled = config !== undefined && config !== false;
-  const syncEnabled =
-    enabled && urlSync?.enabled === true && typeof window !== 'undefined';
+  const syncEnabled = enabled && urlSync?.enabled === true && canAccessUrl();
   const [selection, setSelection] = useState<GroupingSelection>(() => {
     if (!syncEnabled) return seed(table, config, undefined);
     const fromUrl = readFromUrl(urlSync.prefix, urlSync.codec);
@@ -174,16 +178,21 @@ export function useTableServerGrouping({
     [filter],
   );
   const active = groupBy !== null && !refusal;
+  const queryKey = bifrostQueryKey(
+    scope,
+    `query GridGrouping { ${table}Aggregate }`,
+    { groupBy, sumBy, filter: filterInput },
+    identity ?? '',
+  );
+  const retry = useRetryUnlessExpired(queryKey);
   const answer = useQuery({
-    queryKey: bifrostQueryKey(
-      scope,
-      `query GridGrouping { ${table}Aggregate }`,
-      { groupBy, sumBy, filter: filterInput },
-      identity ?? '',
-    ),
+    queryKey,
+    retry,
     queryFn: async ({ signal }) => {
+      const modelKey = dbSchemaQueryKey(scope, identity);
       const model = await queryClient.fetchQuery<DbSchemaQueryData>({
-        queryKey: dbSchemaQueryKey(scope, identity),
+        queryKey: modelKey,
+        retry: retryUnlessExpired(queryClient, modelKey),
         queryFn: ({ signal: own }) =>
           runSchemaQuery<DbSchemaQueryData>(
             config_,

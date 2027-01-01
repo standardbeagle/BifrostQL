@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using BifrostQL.Core.Resolvers;
@@ -31,6 +32,7 @@ namespace BifrostQL.Server
         {
             var options = app.ApplicationServices.GetService<BifrostMultiDbOptions>();
             if (options == null) throw new InvalidOperationException("BifrostMultiDbOptions not configured. Call AddBifrostEndpoints before UseBifrostEndpoints");
+            Connectors.ConnectorSettings.RefuseOnEndpointsHost(app.ApplicationServices.GetService<IConfiguration>());
 
             // Authentication middleware runs globally only to POPULATE HttpContext.User; it
             // does NOT gate anything by itself. Enforcement is endpoint-scoped below so an
@@ -46,6 +48,7 @@ namespace BifrostQL.Server
             BifrostQL.Server.Hooks.HooksEndpoint.MapIfConfigured(app, options.IsUsingAuth);
             // Direct file transfers carry their permission in the address, so they pass no login gate.
             BifrostQL.Server.Transfers.TransferMiddleware.Map(app);
+            IgnoredRootSections.Warn(app.ApplicationServices);
 
             foreach (var endpoint in options.Endpoints)
             {

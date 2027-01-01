@@ -66,7 +66,8 @@ public sealed class PivotQueryConfig
     /// <param name="aggregateFunction">Aggregate function name (COUNT, SUM, AVG, MIN, MAX).</param>
     /// <param name="groupByColumns">Columns to group by.</param>
     /// <param name="nullLabel">Label for NULL pivot values. Defaults to "_null_".</param>
-    /// <exception cref="ArgumentException">Thrown when validation fails.</exception>
+    /// <exception cref="ArgumentException">Thrown when validation fails. The message carries no
+    /// parameter name: the pivot resolver forwards it to the client.</exception>
     public static PivotQueryConfig Create(
         string pivotColumn,
         string valueColumn,
@@ -75,29 +76,27 @@ public sealed class PivotQueryConfig
         string? nullLabel = null)
     {
         if (string.IsNullOrWhiteSpace(pivotColumn))
-            throw new ArgumentException("Pivot column is required.", nameof(pivotColumn));
+            throw new ArgumentException("Pivot column is required.");
         if (string.IsNullOrWhiteSpace(valueColumn))
-            throw new ArgumentException("Value column is required.", nameof(valueColumn));
+            throw new ArgumentException("Value column is required.");
         if (string.IsNullOrWhiteSpace(aggregateFunction))
-            throw new ArgumentException("Aggregate function is required.", nameof(aggregateFunction));
+            throw new ArgumentException("Aggregate function is required.");
         if (groupByColumns == null || groupByColumns.Count == 0)
-            throw new ArgumentException("At least one group-by column is required.", nameof(groupByColumns));
+            throw new ArgumentException("At least one group-by column is required.");
 
         if (!Enum.TryParse<PivotAggregateFunction>(aggregateFunction, ignoreCase: true, out var parsedFunction))
             throw new ArgumentException(
-                $"Invalid aggregate function '{aggregateFunction}'. Valid values: {string.Join(", ", Enum.GetNames<PivotAggregateFunction>())}.",
-                nameof(aggregateFunction));
+                $"Invalid aggregate function '{aggregateFunction}'. Valid values: {string.Join(", ", Enum.GetNames<PivotAggregateFunction>())}.");
 
         foreach (var col in groupByColumns)
         {
             if (string.IsNullOrWhiteSpace(col))
-                throw new ArgumentException("Group-by column names must not be empty.", nameof(groupByColumns));
+                throw new ArgumentException("Group-by column names must not be empty.");
         }
 
         if (groupByColumns.Contains(pivotColumn, StringComparer.OrdinalIgnoreCase))
             throw new ArgumentException(
-                $"Pivot column '{pivotColumn}' must not appear in group-by columns.",
-                nameof(groupByColumns));
+                $"Pivot column '{pivotColumn}' must not appear in group-by columns.");
 
         return new PivotQueryConfig(
             pivotColumn,

@@ -52,6 +52,9 @@ namespace BifrostQL.Core.Modules.Cdc
         /// <summary>Configuration key naming the NATS server URL the sink connects to.</summary>
         public const string UrlConfigKey = "Cdc:NatsUrl";
 
+        /// <summary>The sink's name in logs and in the host's health check.</summary>
+        internal const string SinkName = "nats";
+
         private readonly INatsPublisher _publisher;
         private readonly ILogger? _logger;
 

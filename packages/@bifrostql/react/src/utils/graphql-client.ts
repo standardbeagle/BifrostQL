@@ -1,4 +1,5 @@
 import type { BifrostConfig } from '../types';
+import { AUTH_GATE, AuthGate } from './auth-gate';
 import {
   validationCode,
   validationMessage,
@@ -379,6 +380,8 @@ export function executeWithConfig<T>(
       refreshToken: config.refreshToken,
       onSessionExpired: config.onSessionExpired,
     },
+    // Set by `BifrostProvider`; without one a request recovers on its own.
+    (config as { [AUTH_GATE]?: AuthGate })[AUTH_GATE],
   );
 }
 
@@ -448,6 +451,7 @@ async function runRequest<T>(
   signal: AbortSignal | undefined,
   getToken: (() => string | null | Promise<string | null>) | undefined,
   auth: BifrostAuthHandlers | undefined,
+  gate: AuthGate = new AuthGate(),
 ): Promise<T> {
   const vars = variables ?? {};
   const send = async (token: string | null) =>
@@ -461,6 +465,7 @@ async function runRequest<T>(
     );
 
   const token = await resolveToken(getToken);
+  const sentAt = gate.sent();
 
   try {
     return await send(token);
@@ -469,24 +474,31 @@ async function runRequest<T>(
       throw error;
     }
 
-    if (!auth?.refreshToken) {
-      auth?.onSessionExpired?.(error);
+    const { refreshToken, onSessionExpired } = auth ?? {};
+    if (!refreshToken) {
+      gate.expire(sentAt, error, onSessionExpired);
       throw error;
     }
 
     let refreshedToken: string | null;
     try {
-      const refreshResult = await auth.refreshToken();
-      refreshedToken = await resolveToken(
-        getToken,
-        typeof refreshResult === 'string' ? refreshResult : null,
+      refreshedToken = await gate.refresh(
+        sentAt,
+        buildHeaders(headers, token).Authorization,
+        async () => {
+          const refreshResult = await refreshToken();
+          return resolveToken(
+            getToken,
+            typeof refreshResult === 'string' ? refreshResult : null,
+          );
+        },
       );
     } catch (refreshError) {
       const failure = new BifrostAuthError(
         'BifrostQL session refresh failed',
         refreshError,
       );
-      auth.onSessionExpired?.(failure);
+      gate.expire(sentAt, failure, onSessionExpired);
       throw failure;
     }
 
@@ -494,7 +506,7 @@ async function runRequest<T>(
       return await send(refreshedToken);
     } catch (retryError) {
       if (retryError instanceof BifrostAuthError) {
-        auth.onSessionExpired?.(retryError);
+        gate.expire(sentAt, retryError, onSessionExpired);
       }
       throw retryError;
     }

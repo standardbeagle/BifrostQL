@@ -390,13 +390,17 @@ namespace BifrostQL.Server
                     profileRegistry,
                     _operations,
                     BifrostServiceCollectionExtensions.SignInTablesOf(services),
-                    provider.GetRequiredService<IFilterTransformers>()));
+                    provider.GetRequiredService<IFilterTransformers>(),
+                    provider.GetServices<BifrostQL.Server.Auth.EndpointMetadata>(),
+                    configuration: provider.GetService<Microsoft.Extensions.Configuration.IConfiguration>(),
+                    checkModel: model => BifrostServiceRegistrar.RequireWebhookSecret(provider, extensionsLoader, endpointPath, model)));
                 return extensionsLoader;
             });
             var userContextFunctions = new UserContextFunctionDeclarations();
             userContextFunctions.Add(endpointPath, configMetadataRules, metadataSources);
             services.AddSingleton(userContextFunctions);
-            services.AddSingleton(new BifrostQL.Server.Auth.EndpointMetadata(endpointPath, configMetadataRules, metadataSources));
+            services.AddSingleton(new BifrostQL.Server.Auth.EndpointMetadata(
+                endpointPath, configMetadataRules, metadataSources, profileRegistry));
             services.AddSingleton(provider =>
             {
                 var linkReads = new LinkReadDeclarations(provider.GetRequiredService<PathCache<Inputs>>(), profileRegistry);

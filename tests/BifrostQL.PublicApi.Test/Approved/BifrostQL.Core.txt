@@ -2484,13 +2484,14 @@ namespace BifrostQL.Core.Modules.Cdc
         public string ServerToken { get; }
         public static BifrostQL.Core.Modules.Cdc.PostmarkSinkSettings? FromConfiguration(Microsoft.Extensions.Configuration.IConfiguration configuration) { }
     }
-    public sealed class WebhookEventSink : BifrostQL.Core.Modules.Cdc.IEventSink
+    public sealed class WebhookEventSink : BifrostQL.Core.Modules.Cdc.IEventSink, BifrostQL.Core.Modules.Cdc.IOutcomeEventSink
     {
         public const string EndpointConfigKey = "Cdc:WebhookUrl";
         public const string IdempotencyHeader = "Idempotency-Key";
         public const string SignatureHeader = "X-Bifrost-Signature";
         public WebhookEventSink(System.Net.Http.HttpClient http, System.Uri endpoint, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<string>>> activeSecrets, Microsoft.Extensions.Logging.ILogger? logger = null) { }
         public System.Threading.Tasks.ValueTask<BifrostQL.Core.Modules.Cdc.EventDeliveryResult> DeliverAsync(System.Text.Json.Nodes.JsonObject envelope, string idempotencyKey, System.Threading.CancellationToken cancellationToken) { }
+        public System.Threading.Tasks.ValueTask<BifrostQL.Core.Modules.Cdc.EventDelivery> DeliverAsync(System.Text.Json.Nodes.JsonObject envelope, string idempotencyKey, BifrostQL.Core.Modules.Cdc.EventDeliveryContext context, System.Threading.CancellationToken cancellationToken) { }
         public static System.Collections.Generic.IReadOnlyList<string> ParseSecrets(string? raw) { }
     }
 }

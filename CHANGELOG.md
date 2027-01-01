@@ -151,6 +151,20 @@ apply each breaking or behaviour-change step on the way.
 
 ### Changed
 
+- **Breaking: the hook inbox is closed to API callers, and an operator can open it for reading.** In versions after
+  NuGet 0.4.1326 the table `Hooks:Inbox:Table` names follows the rule of the outbox: no endpoint and no profile of the
+  host serves it until the endpoint's base metadata names it, without a wildcard, and sets `visibility: visible`:
+  `public.webhook_inbox { visibility: visible; policy-actions: read[operator] }`. Inserts, updates and deletes through
+  the API are refused with `ACCESS_DENIED` in every case. Another endpoint of the host closes the table too when it
+  has the inbox columns. The hook routes, triggers, functions, other SQL and the retention purge work as before, and
+  a `visibility: hidden` rule on the table may stay.
+- **Breaking: the table `outbox-table` names is closed to API callers, and opens for reading only.** No endpoint and no
+  profile of the host serves it, over GraphQL or any other protocol, until the endpoint's base metadata names it without
+  a wildcard and sets it visible: `dbo.__outbox { visibility: visible; tenant-filter: tenant; policy-actions: read }`.
+  Inserts, updates and deletes through the API are refused, also when `policy-actions` lists them: the event writer and the
+  dispatcher write the table, and your own SQL, triggers and functions queue rows as before. Add the rule where a screen or
+  an adapter reads the outbox through BifrostQL; `OutboxRequeue.RequeueAsync` and `retain`/`ttl` on the table
+  need none. `visibility: hidden` on the outbox no longer stops the model from loading.
 - **Breaking: a `blind-index` column belongs to one encrypted column.** Model load refuses two encrypted columns of a
   table that name the same `blind-index` column, and names both: give each its own index column. A
   `Connectors:ConnectionsTable` with a `blind-index` on `access_token`, `refresh_token` or `token_expires_at` is refused
@@ -190,6 +204,10 @@ apply each breaking or behaviour-change step on the way.
   both the endpoint's metadata and the caller's profile, in reflection too. A profile can set `grpc-write: disabled`
   without `allowWidening`; its callers get `UNIMPLEMENTED`. A profile cannot open writes the endpoint's metadata
   does not.
+- **Behavior change: a webhook without a `webhook-secret` is refused when the model loads.** With `outbox-table` and
+  `Cdc:WebhookUrl` set and no secret, the host ran, but no event was ever delivered, because a delivery is never
+  sent unsigned. Such a host now answers every GraphQL request with "The server's BifrostQL configuration is
+  invalid", and its log names the key. Set `:root { webhook-secret: ... }`, or remove `Cdc:WebhookUrl`.
 - **`GrpcSchemaGenerator.Generate` numbers fields over the whole model, as the server does.** With the manifest the
   server uses, a restricted caller's export has the server's field numbers. The `Manifest` it returns names only what
   that caller may see and reserves the other numbers. Export again for clients generated from a restricted caller's
@@ -260,11 +278,40 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **`@bifrostql/react`: an expired session is one event.** A read refused with an expired session was sent four times, and `onSessionExpired` ran each time; reads that failed together each called `refreshToken`. The refused read is now sent once (after its one refresh), and the requests of one `BifrostProvider` that fail together share one `refreshToken` call and one `onSessionExpired`. Other failures are retried as before.
+- **`@bifrostql/react`: `useBifrostTable` runs under React Native with its defaults.** It crashed on the missing `window.location`; URL sync is now off where there is no page address. `exportCsv`, `exportExcel`, `exportJson`, `triggerDownload` and `copyToClipboard` reported success where there is no document or clipboard, and now reject (`triggerDownload` throws). `fetchAll` gives the rows there.
+- **`@bifrostql/react`: `BifrostTable` shows a refused save at the cell.** The server's sentence stands under the cell, closed and reopened, until the cell is saved, sent again or discarded. Without `onSaveError` the edit used to vanish with no word. `editing.dirtyRows` carries it as `refusedCells`.
+- **`@bifrostql/react`: a row action with `permission: 'update'` shows whenever the caller may update.** It was hidden on a table without `onRowUpdate`, although the action runs the page's own code.
+- **`@bifrostql/react`: no editor on a column that no write can change.** A primary-key column, and a column the database or the server fills (identity, computed, stamped), opened an editor in an editable table. `usePolicy(table).writable` answers `false` for a column that is filled for you.
+- **`@bifrostql/react`: `BifrostTable`'s Next button ends on a last page that is full.** It led to an empty page. `Pagination` takes the row count as `total`.
+- **`@bifrostql/react`: `FilterBuilder` follows a column's `filterType`.** Every column was filtered with `_contains`, which the server refuses on a number or a date. `number` and `select` send `_eq`, `date` the whole day, and the value control matches. Set `filterType` on every filterable column that is not text.
+- **`@bifrostql/react`: three smaller corrections.** `groupBy` through a to-many relation throws as documented instead of drawing one empty group; `useBifrostDiff` refetches nothing after a diff with no changes; `usePolicy` outside a provider names itself in the error.
+- **In a WordPress network, a second site's rows link to that site.** `wp_2_postmeta.post_id` led to `wp_posts`, the
+  main site's posts, so a query showed another site's post and gave no error. It now leads to `wp_2_posts`, and the
+  further sites get the links, labels and `_meta` the main site has, with authors from the shared `wp_users`. The
+  same holds for any table prefix inside another: a name is looked up under the longest prefix first, then under the
+  shorter one. Such a schema can gain or lose link fields. A table's own key, such as `wp_terms.term_id`, no longer
+  makes a link from the table to itself.
+
+- **Hiding a WordPress table no longer stops the endpoint.** With `visibility: hidden` on `wp_users` or `wp_posts`,
+  every request was answered "The server's BifrostQL configuration is invalid". The detector now leaves out the
+  `_meta` setup of a table that is hidden. A profile may hide such a table too.
+
+- **EAV `_meta` no longer counts rows that have no key.** Rows with a NULL or empty key were never shown but used up places under the row limit and could set `_metaTruncated`. The query now leaves them out.
+- **`_search` without a full-text index says so.** On SQL Server and MySQL it answered only `A database error occurred while processing the request.` The message now says the database has no full-text index on the searched columns; the code stays `DATABASE_ERROR`.
+- **The `<table>Pivot` label clash explains both causes.** It spoke only of NULL when two values differed only in case. It now says that labels are compared ignoring case and that NULL takes the label `_null_`.
+- **A refused `<table>Pivot` no longer ends its message with a server parameter name.** Naming the pivot column in `rowKeys` ended in `(Parameter 'groupByColumns')`. The message now stops at the sentence and names the column as the schema does.
+- **`<table>Aggregate` says why it refuses a column that is not in `groupBy`.** Selecting one answered `Error trying to resolve field 'status'.` once for every group. The request is now refused once, before any SQL runs, with the message that names the column and what a group row can hold.
 - **PostgreSQL: a `char(n)` value read from a row finds that row again.** A key or filter value on a `character` column is
   compared in the column's type, so the padding PostgreSQL adds to a shorter value no longer matters.
 
 - **The Assistant keeps a question asked the moment the chat opens.** The pane could clear it and stay on the welcome
   screen.
+- **One failing outbox event no longer holds up the others.** After a failed delivery the dispatcher slept that
+  event's back-off, up to five minutes, and every event written meanwhile waited with it. Now only the failed event
+  waits, and later events of the same row wait behind it. The rest go at the next 5-second poll.
+- **`OutboxRequeue.RequeueAsync` sends the re-queued events at once.** Without a PostgreSQL wake channel, or while
+  another event was backing off, they waited for the dispatcher's next pass.
 - **A `ttl` purge queues a row for approval once.** On a table with `approval: enabled`, each pass queued every expired
   row again while the first delete was still pending. A pass now passes over a row whose purge is pending. Approving
   the change deletes the row. After a rejection, the next pass queues the row again. Purges queued before the upgrade
@@ -281,15 +328,32 @@ apply each breaking or behaviour-change step on the way.
   needs approval, the row is queued; before, it was refused. A value that such a write stored in an `encrypt` column
   before this version is stored as it was sent: write it again to have it encrypted.
 
+- **`POST /auth/api-tokens` answers when the token table is not set up.** A missing table, column or metadata rule ended
+  in an unhandled error. The answer is now status 500 with "Not set up on this installation.", no token is stored, and
+  the log names what is missing. An `ApiTokens:Endpoint` or `Connectors:Endpoint` that is not registered is the same
+  kind of fault.
+- **A host built with `AddBifrostEndpoints` warns about root sections it does not read.** `ApiTokens`, `OData` (when
+  enabled) and `Encryption` had no effect there, without a word. One warning at startup now names them. The host starts
+  as before.
 - **`bifrostql_engine_active_connections` moves.** Nothing updated it. It now counts the admitted connections of
   pgwire, RESP, LDAP (with LDAPS), gRPC and the binary WebSocket, by `adapter` label; `ldap` and `binary` are new
   values. A door with nobody connected reads 0. Plain HTTP requests are not counted.
+- **A redirect from a webhook receiver is a failed delivery.** A redirect was counted as delivered and the event was
+  lost. The event now stays in the outbox and is retried.
+- **The webhook honours `Retry-After`.** When the receiver answers 429 or 503 with the header, no event is sent to it
+  until that time has passed, up to the back-off ceiling. The header was not read.
+- **`AddBifrostCdcSinks()` reports the webhook and NATS sinks too.** The health check said Healthy while neither
+  delivered anything. It is Degraded from a failed delivery until the next one succeeds, and its data names the sink.
 - **`_table` reads tables on PostgreSQL and MySQL.** The table name was quoted for SQL Server on every database, so each
   call failed there.
 - **A workflow's `query` step reads a table that has a hidden column.** The step returns the columns the endpoint
   serves; before, any `visibility: hidden` column made it fail.
 - **`bifrostql_prometheus_last_success_timestamp_seconds` is the time the served series was collected.** It was the
   time of the scrape, so a cached series looked newer than its data. A stale series now reports it too.
+- **A link request over the rate limit is answered with the headers of every other link answer.** The 429 now carries
+  `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
+- **`link-paths` refuses the GraphQL endpoint's own path.** A prefix such as `/graphql/`, or one under it, loaded without
+  a word and never opened a page. It now keeps the endpoint from loading, and the log names the prefix.
 - **OData `$metadata` declares `Precision` and `Scale` on decimal properties.** With no `Scale`, CSDL reads
   `Edm.Decimal` as scale 0 although values carry decimals. The column's declared values are written, and
   `Scale="variable"` where the column declares none and on SQLite, which does not keep to a declared scale.
@@ -411,6 +475,14 @@ apply each breaking or behaviour-change step on the way.
   and identity, until `ScanCursorTtl`; a connection holds 64 positions and drops the oldest. `ScanCursorSecret` is
   obsolete and ignored, so a cursor no longer works after a restart or on another instance.
 
+- **A hook finds a table or function that is created after the host started.** A route whose inbox table, function or
+  resume function was missing answered 503 until a restart. Now a later call checks the database again, at most once a
+  second however many calls arrive, and the route answers 503 until the check passes.
+- **A webhook keeps its delivery id when its JSON holds text PostgreSQL's `jsonb` cannot store.** Such a body (an escaped
+  `\u0000`, or half of a surrogate pair) is stored as a JSON string, but it lost its delivery id, so every retry by the
+  provider was stored as a new row. A member name with half of a surrogate pair failed each delivery with a 500; it is
+  now stored like the others.
+
 - **An S3 request for an object's sub-resource answers `501 NotImplemented`.** `?tagging`, `?acl`, `?retention`,
   `?legal-hold`, `?versionId`, the multipart parameters and any other query parameter that selects an operation the
   S3 endpoint does not have are refused for every method, and the object stays as it is. Reading `?partNumber=1` still
@@ -422,6 +494,9 @@ apply each breaking or behaviour-change step on the way.
 - **An S3 upload the column or its bucket refuses answers `400`,** which an SDK does not retry:
   `InvalidArgument` for a missing or unaccepted content type, `EntityTooLarge` for a file above the size limit, and
   `InvalidRequest` for a column that takes its files through upload addresses (`upload`).
+- **A GraphQL request over the server's body limit answers `413`.** It answered `400` "could not be parsed", so an inline file upload that was too big looked malformed. The body now says the request body is too large.
+- **An upload the store refuses says so.** `_fileUpload` answered a generic error when the bucket was missing or the store was down; it now answers `FILE_STORAGE_FAILED`, as `insertWithFiles` does, and writes nothing. `insertWithFiles` on a column with no bucket answers the same code.
+- **Startup warns about file storage that cannot work.** A `file` column with no bucket, or one whose storage names a provider that is not registered, loaded in silence and failed on the first upload. Each is now a warning that names the column and the fix. The endpoint still starts, since the rest of it works.
 - **A stdio MCP server ends when its client does.** When the client closed stdin, the process kept running. The host
   now stops, with exit code 0. If the session failed, the error is logged and the process ends with a non-zero exit
   code. A host that registers `BifrostMcpAdapter` and also serves HTTP stops too, so do not register it on a server
@@ -606,6 +681,26 @@ apply each breaking or behaviour-change step on the way.
 - **A wrong root key no longer stops every read.** Tables without encrypted columns are served. Reads and writes of
   the others answer "The server's encryption keys are unavailable; …", where they showed
   `AUTHENTICATION_TAG_MISMATCH` and `DATABASE_ERROR`, and the log names the key the root key does not open.
+
+- **A provider connection that cannot be stored is refused before the person leaves for the provider.** A token column
+  that is not both `encrypt` and `visibility: hidden`, a missing encryption key or a missing connections table was found
+  only after the person had approved. Connecting now answers "Not set up on this installation." at the start, opens no
+  row, and the log names the column or setting. Pasted keys and a disconnect answer the same sentence with status 500.
+- **Tokens that could not be stored are revoked at the provider.** When the save fails after the approval, the new tokens
+  are revoked (with a `RevokeUrl`), the connection's status becomes `error` instead of staying `connecting`, and the log
+  line gives the reason, which was empty before.
+- **A host built with `AddBifrostEndpoints` refuses `Connectors` settings it does not serve.** Such a host has no connect
+  endpoints, so the settings did nothing and every address answered 404. The host now stops at startup and names the
+  setting. Providers that only the HTTP connector sink reads are still accepted.
+- **An encryption key that cannot be used is reported as the server's fault by every connect endpoint.** With another root
+  key over the old data keys, a disconnect answered 404 "No such connection.", pasted keys and a minted API token answered
+  400, and the way back from the provider failed without an answer. They now say what starting a connection says, "The
+  server's encryption keys are unavailable; an operator must correct them. The server log names the key.", with status 500
+  where the answer is JSON. A disconnect also stops with that answer when the key of the stored token is lost. Before, it
+  cleared the token without revoking it at the provider. A connection you may not see is still 404, like one that
+  does not exist.
+- **A read-only person is told about their sign-in, not about a token.** The connect and API-token endpoints answer "Your
+  sign-in can only read, so it cannot do this."; the code is still `TOKEN_READ_ONLY`.
 
 - **A configuration fault no longer answers "Database connection failed."** A name in `operations` that nobody
   registered, two operations under one name, an operation named like a generated field, a provider with no registered

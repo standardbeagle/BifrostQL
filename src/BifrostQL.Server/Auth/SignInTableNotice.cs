@@ -1,12 +1,14 @@
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace BifrostQL.Server.Auth
 {
-    /// <summary>One endpoint's base metadata as registered: its rules and its metadata sources.</summary>
+    /// <summary>One endpoint's metadata as registered: its base rules, its metadata sources and its profiles.</summary>
     internal sealed record EndpointMetadata(
-        string Path, IReadOnlyCollection<string> Rules, IReadOnlyList<IMetadataSource> Sources);
+        string Path, IReadOnlyCollection<string> Rules, IReadOnlyList<IMetadataSource> Sources,
+        BifrostProfileRegistry Profiles);
 
     /// <summary>
     /// Says at start which endpoints leave the sign-in table out because no metadata rule names it,

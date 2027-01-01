@@ -77,13 +77,13 @@ public sealed class RetentionHiddenTablePurgeTests : IAsyncLifetime
         return (await cmd.ExecuteScalarAsync())?.ToString();
     }
 
-    private static (RetentionPurgeEngine Engine, IMutationIntentExecutor Writer, QueryIntentExecutor Reader) Build()
+    private static (RetentionPurgeEngine Engine, IMutationIntentExecutor Writer, QueryIntentExecutor Reader) Build(params string[] rules)
     {
         var pathCache = new PathCache<Inputs>();
         pathCache.AddLoader(EndpointPath, async () =>
         {
             var factory = new SqliteDbConnFactory(ConnString);
-            var model = await new DbModelLoader(factory, new MetadataLoader(Rules)).LoadAsync();
+            var model = await new DbModelLoader(factory, new MetadataLoader([.. Rules, .. rules])).LoadAsync();
             return new Inputs(new Dictionary<string, object?>
             {
                 ["model"] = model,
@@ -115,6 +115,30 @@ public sealed class RetentionHiddenTablePurgeTests : IAsyncLifetime
 
         var engine = new RetentionPurgeEngine(reader, writer, pathCache, clock: () => Now);
         return (engine, writer, reader);
+    }
+
+    /// <summary>The outbox takes no client write, closed or opened; its retention still runs.</summary>
+    [Theory]
+    [InlineData("main.event_outbox { ttl: 1d after created_at }")]
+    [InlineData("main.event_outbox { ttl: 1d after created_at; visibility: visible }")]
+    public async Task PurgeOnce_SweepsTheOutbox(string rule)
+    {
+        await Exec("DROP TABLE IF EXISTS event_outbox");
+        await Exec("CREATE TABLE event_outbox (id INTEGER PRIMARY KEY, aggregate TEXT NOT NULL, op TEXT NOT NULL, payload TEXT NOT NULL, tenant TEXT, " +
+                   "created_at DATETIME NOT NULL, dispatched_at DATETIME, attempts INTEGER NOT NULL DEFAULT 0, dead INTEGER NOT NULL DEFAULT 0)");
+        await Exec($"INSERT INTO event_outbox(id, aggregate, op, payload, created_at) VALUES (1, 'notes', 'insert', '{{}}', '{Expired}'), (2, 'notes', 'insert', '{{}}', '{Fresh}')");
+        var (engine, writer, reader) = Build(":root { outbox-table: main.event_outbox }", rule);
+
+        await engine.PurgeOnceAsync(
+            await reader.GetModelAsync(EndpointPath), new SqliteDbConnFactory(ConnString), EndpointPath, CancellationToken.None);
+
+        (await ScalarAsync("SELECT group_concat(id) FROM event_outbox")).Should().Be("2");
+        await FluentActions.Awaiting(() => writer.ExecuteAsync(new MutationIntent
+        {
+            Table = "main.event_outbox", Action = MutationIntentAction.Delete, PrimaryKey = [2], Endpoint = EndpointPath,
+            Data = new Dictionary<string, object?>(), UserContext = new Dictionary<string, object?>(),
+        })).Should().ThrowAsync<BifrostExecutionError>("a client's delete is refused");
+        await Exec("DROP TABLE event_outbox");
     }
 
     [Fact]

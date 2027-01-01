@@ -29,6 +29,10 @@ namespace BifrostQL.Core.Storage
         /// <summary>Provider types that have been registered via <see cref="Register"/>.</summary>
         public static IReadOnlyCollection<string> RegisteredTypes => Factories.Keys.ToArray();
 
+        /// <summary>Whether <see cref="StorageProviderFactory"/> hands out a provider of this type.</summary>
+        internal static bool IsAvailable(string providerType)
+            => string.Equals(providerType, "local", StringComparison.OrdinalIgnoreCase) || Factories.ContainsKey(providerType);
+
         /// <summary>Creates a fresh instance of every registered provider.</summary>
         internal static IEnumerable<IStorageProvider> CreateRegistered()
             => Factories.Values.Select(create => create());

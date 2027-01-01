@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
@@ -22,7 +23,8 @@ const SCHEMA = editorQueryKey('grid', 'tableData', DB_SCHEMA_QUERY);
 // Stands for the data editor in the next tab, holding the rows it read earlier.
 let grid: QueryClient;
 function Grid() {
-  grid = useEditorQueryClient();
+  const client = useEditorQueryClient();
+  useEffect(() => { grid = client; }, [client]);
   return null;
 }
 

@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
+using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Workflows;
@@ -71,7 +72,7 @@ public sealed class WorkflowManualRouteTests : IAsyncLifetime
             await connection.DisposeAsync();
     }
 
-    private async Task<HttpClient> StartAsync(int endpoints, string? workflowsEndpoint)
+    private async Task<HttpClient> StartAsync(int endpoints, string? workflowsEndpoint, string[]? policies = null)
     {
         _host = await new HostBuilder()
             .ConfigureAppConfiguration(c => c.AddInMemoryCollection(new Dictionary<string, string?> { ["Workflows:Endpoint"] = workflowsEndpoint }))
@@ -84,14 +85,14 @@ public sealed class WorkflowManualRouteTests : IAsyncLifetime
                     {
                         for (var i = 0; i < endpoints; i++)
                         {
-                            var (path, database) = (Paths[i], _databases[i]);
+                            var (index, path, database) = (i, Paths[i], _databases[i]);
                             o.AddEndpoint(e =>
                             {
                                 e.ConnectionString = database;
                                 e.Provider = "sqlite";
                                 e.Path = path;
                                 e.DisableAuth = true;
-                                e.Metadata = new[] { "main.orders { tenant-filter: tenant_id }" };
+                                e.Metadata = new[] { "main.orders { tenant-filter: tenant_id" + (policies is null ? "" : $"; policy-actions: {policies[index]}") + " }" };
                             });
                         }
                     });
@@ -124,6 +125,19 @@ public sealed class WorkflowManualRouteTests : IAsyncLifetime
                     app.Map("/unrouted", branch => branch.UseMiddleware<BifrostHttpMiddleware>());
                     app.Run(async context =>
                     {
+                        if (context.Request.Path == "/orders/may-pay")
+                        {
+                            try
+                            {
+                                var gate = await context.RequestServices.GetRequiredService<IPolicyGateAccessor>().GetAsync();
+                                await context.Response.WriteAsync(gate.CanAct("main.orders", PolicyAction.Update).Allowed ? "yes" : "no");
+                            }
+                            catch (InvalidOperationException ex)
+                            {
+                                await context.Response.WriteAsync(ex.Message);
+                            }
+                            return;
+                        }
                         var result = await context.RequestServices.GetRequiredService<IWorkflowRunner>().RunAsync(
                             "pay",
                             new Dictionary<string, object?> { ["id"] = int.Parse(context.Request.Query["id"]!) },
@@ -192,6 +206,20 @@ public sealed class WorkflowManualRouteTests : IAsyncLifetime
         record.Exception!.Message.Should().Contain(reason);
         TestContext.Current.TestOutputHelper!.WriteLine($"{record.Message} | {record.Exception.GetType().Name}: {record.Exception.Message}");
         (await StatusAsync(1)).Should().Equal("open", "open");
+    }
+
+    [Theory]
+    [InlineData("/graphql/stock", "yes")]
+    [InlineData("/graphql/sales", "no")]
+    [InlineData(null, "set Workflows:Endpoint")]
+    public async Task The_policy_gate_on_the_route_judges_the_database_the_route_writes(string? endpoint, string answer)
+    {
+        // Only stock lets an order be updated.
+        var client = await StartAsync(endpoints: 2, endpoint, policies: new[] { "read", "read,update" });
+
+        var body = await client.GetStringAsync("/orders/may-pay");
+
+        body.Should().Contain(answer);
     }
 
     [Fact]

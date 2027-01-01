@@ -36,9 +36,11 @@ public sealed class ApprovedChangeFollowUpWriteTests : IAsyncLifetime
         _dbPath = Path.Combine(Path.GetTempPath(), $"approval-follow-up-{Guid.NewGuid():N}.db");
         DbConnFactoryResolver.Register(BifrostDbProvider.Sqlite, cs => new SqliteDbConnFactory(cs));
         await ExecAsync(
-            "CREATE TABLE tickets (id INTEGER PRIMARY KEY, status TEXT NOT NULL);" +
-            "CREATE TABLE ungated (id INTEGER PRIMARY KEY, status TEXT NOT NULL);" +
+            "CREATE TABLE tickets (id INTEGER PRIMARY KEY, status TEXT NOT NULL, updated_by TEXT NULL);" +
+            "CREATE TABLE ungated (id INTEGER PRIMARY KEY, status TEXT NOT NULL, updated_by TEXT NULL);" +
             "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL, body_bidx TEXT NULL);" +
+            "CREATE TABLE totals (id INTEGER PRIMARY KEY, name TEXT NOT NULL, updated_by TEXT NULL, version INTEGER NOT NULL);" +
+            "INSERT INTO totals (id, name, version) VALUES (1, 'first', 1);" +
             "CREATE TABLE audit_log (audit_id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER NULL, " +
             "actor_user_id TEXT NULL, action TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, " +
             "summary TEXT NULL, created_at TEXT NOT NULL);" +
@@ -134,7 +136,45 @@ public sealed class ApprovedChangeFollowUpWriteTests : IAsyncLifetime
         (await ScalarAsync("SELECT COUNT(*) FROM pending_changes WHERE \"table\" = 'main.notes'")).Should().Be(0L);
     }
 
+    /// <summary>
+    /// The queue keeps which columns the server stamped on the change, and whether it holds the version
+    /// its requester read. Both speak of that change's row, not of a row a workflow writes afterwards.
+    /// </summary>
+    [Theory]
+    [InlineData("tickets")]
+    [InlineData("ungated")]
+    public async Task AWorkflowsWriteToAClosedColumn_IsRefused(string table)
+    {
+        await StartAsync(
+            WorkflowOf(table, "on-mutation", """{ "table": "totals", "values": { "id": 1, "updated_by": "someone" } }"""),
+            $"main.{table} {{ policy-actions: read, create, update, delete }}",
+            $"main.{table}.updated_by {{ populate: updated-by }}",
+            "main.totals { policy-actions: read, create, update; policy-write-deny: updated_by }");
+
+        await CloseAsync(table);
+
+        (await ScalarAsync($"SELECT updated_by FROM {table}")).Should().Be("dana", "the server stamps the column here");
+        (await ScalarAsync("SELECT updated_by FROM totals")).Should().Be(DBNull.Value);
+    }
+
+    [Theory]
+    [InlineData("tickets")]
+    [InlineData("ungated")]
+    public async Task AWorkflowsVersionedWrite_IsMade(string table)
+    {
+        await StartAsync(
+            WorkflowOf(table, "on-mutation", """{ "table": "totals", "values": { "id": 1, "name": "second", "version": 1 } }"""),
+            "main.totals { concurrency-token: version }");
+
+        await CloseAsync(table);
+
+        (await ScalarAsync("SELECT name || ':' || version FROM totals")).Should().Be("second:2");
+    }
+
     private static WorkflowDefinition Workflow(string table, string trigger, string body)
+        => WorkflowOf(table, trigger, $$"""{ "table": "notes", "action": "insert", "values": { "body": "{{body}}" } }""");
+
+    private static WorkflowDefinition WorkflowOf(string table, string trigger, string step)
     {
         var condition = trigger == "on-mutation"
             ? $$"""{ "table": "{{table}}", "action": "update" }"""
@@ -148,8 +188,7 @@ public sealed class ApprovedChangeFollowUpWriteTests : IAsyncLifetime
                 new WorkflowStep
                 {
                     Name = "write", Type = "mutation",
-                    Payload = JsonSerializer.Deserialize<JsonElement>(
-                        $$"""{ "table": "notes", "action": "insert", "values": { "body": "{{body}}" } }"""),
+                    Payload = JsonSerializer.Deserialize<JsonElement>(step),
                 },
             },
         };

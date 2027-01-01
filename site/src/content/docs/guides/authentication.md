@@ -602,11 +602,12 @@ To gate only BifrostQL's own GraphQL endpoint and playground, pass the scope exp
 
 ```csharp
 app.UseBifrostQL(BifrostAuthGateScope.BifrostRoutes);
+app.UseAuthorization();
 app.MapGet("/health", () => "ok");                    // reachable anonymously
 app.MapPost("/billing", Bill).RequireAuthorization(); // your route, your authorization
 ```
 
-`BifrostRoutes` widens what an anonymous caller can reach. Every route your host maps must then declare its own authorization. Choose it deliberately.
+`BifrostRoutes` widens what an anonymous caller can reach. Every route your host maps must then declare its own authorization. Choose it deliberately. Register `builder.Services.AddAuthorization();` before `builder.Build()`, and call `app.UseAuthorization();` after `app.UseBifrostQL(...)` and before your routes. Without either line a route with `.RequireAuthorization()` answers 500. With `AddAuthorization()` alone, ASP.NET Core runs authorization before `UseBifrostQL()` reads the token, so a signed-in caller gets 401.
 
 Under either scope, the gate lets two kinds of request through without sign-in when the model asks for them: a `GET` or `HEAD` under a `:root { link-paths: … }` prefix (a link's page), and a GraphQL `POST` that may be a link read of a `link-read` object, which may then read that object by its exact link value and nothing else. A model with neither key opens nothing. See [Link Reads](/BifrostQL/guides/link-reads/).
 

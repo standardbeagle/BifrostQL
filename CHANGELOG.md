@@ -301,6 +301,19 @@ apply each breaking or behaviour-change step on the way.
 - **`LEN` in a computed expression counts characters on MySQL.** It counted bytes, so `LEN` of `José` answered 5 where
   the other engines answer 4. `BYTE_LEN` still counts the bytes of a binary value.
 
+- **A broken state machine names the key that is wrong.** Model load logged a state-machine mistake as
+  `[state-column]: 'status' - Invalid state-machine metadata.` The line now names the key, its value and the reason,
+  such as `[transitions]: 'draft->sendt' - 'sendt' is not in 'states'`. Clients still get the generic
+  configuration-invalid sentence.
+
+- **A state-machine column stores the spelling `states` declares.** States are compared ignoring case, and a write
+  stored the caller's spelling: an update to `"PAID"` on a `paid` row succeeded with no grant and left `PAID` in the
+  column, and an insert of `"DRAFT"` stored `DRAFT`, so a case-sensitive filter, CHECK constraint or application code
+  stopped matching the row. Every write that sends the state now stores the declared spelling, and transition events
+  and `audit_log` rows name both states that way. Which writes are allowed, and to whom, is unchanged. A row already
+  stored in another casing stays updatable, and takes the declared spelling the next time a write sends its state.
+  A state column that is a lookup enum still stores the lookup row's value.
+
 - **`_rawQuery(params:)` takes an object.** Every request that sent one failed with `INVALID_OPERATION`. Each member
   binds under its name as text, a number, a boolean or null; an object or array inside it binds as its JSON text. A
   value that is not an object is refused with a message that says so.

@@ -65,6 +65,8 @@ public sealed class UserContextCopySourceScanTests
         ["BifrostQL.Core/Resolvers/IBifrostContext.cs|_inner.InputExtensions"] = 1,
         ["BifrostQL.Server/GraphQLFrontend.cs|request.Variables"] = 1,
         ["BifrostQL.Server/GraphQLFrontend.cs|error.Extensions"] = 1,
+        // A JSON argument host code handed over as a map (raw SQL parameters, column values, filters).
+        ["BifrostQL.Core/Resolvers/JsonObjectArgument.cs|map"] = 1,
         // Table metadata: the store keeps the source's own comparer.
         ["BifrostQL.Core/Model/MetadataDictionary.cs|plain, plain.Comparer"] = 1,
         ["BifrostQL.Core/Model/MetadataDictionary.cs|source"] = 1,

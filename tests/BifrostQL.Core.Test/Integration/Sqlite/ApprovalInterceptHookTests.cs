@@ -806,6 +806,25 @@ public sealed class ApprovalInterceptHookTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task GraphQlApprove_OfAQueuedNull_EmptiesTheBlindIndexToo()
+    {
+        await Exec("UPDATE orders SET secret = 'stored', secret_bidx = 'stored-index' WHERE id = 10");
+        Func<Task> enqueue = async () => await BuildExecutor().ExecuteAsync(new MutationIntent
+        {
+            Table = "orders", Action = MutationIntentAction.Update, Data = new Dictionary<string, object?> { ["secret"] = null },
+            PrimaryKey = new object?[] { 10 }, UserContext = RequesterContext(), Endpoint = EndpointPath,
+        });
+        await enqueue.Should().ThrowAsync<BifrostExecutionError>();
+        // The replay derives the index column itself, so a payload that names only the source is enough.
+        await Exec("UPDATE pending_changes SET intended_payload = json_remove(intended_payload, '$.secret_bidx')");
+
+        (await ExecuteGraphQlAsync("mutation { approve(pendingChangeId: \"1\") }", ApproverContext("bob", "manager")))
+            .Errors.Should().BeNullOrEmpty();
+
+        (await ReadSecretAsync("seed-order")).Should().Be(((string?)null, (string?)null));
+    }
+
+    [Fact]
     public async Task GraphQlApprove_ReplaysEncryptionAndSoftDeleteTransformers()
     {
         var executor = BuildExecutor();
@@ -989,6 +1008,19 @@ public sealed class ApprovalInterceptHookTests : IAsyncLifetime
     // ---- the store is written only by the approval module, never through a mutation path ----
 
     [Fact]
+    public async Task TheStore_IsTheApprovalQueue_WhenEveryGatedTableIsHidden()
+    {
+        var rules = Rules.Append(
+            "main.orders, main.scoped_orders, main.blogs, main.posts, main.gated_posts { visibility: hidden }").ToArray();
+        var model = await new DbModelLoader(new SqliteDbConnFactory(ConnString), new MetadataLoader(rules)).LoadAsync();
+        var store = model.Tables.Single(t => t.DbName == PendingChangeStore.TableName);
+
+        PendingChangeStore.IsApprovalQueue(model, store).Should().BeTrue();
+        var write = () => TableMutationPipeline.GuardNotHistoryTarget(store, model);
+        write.Should().Throw<BifrostExecutionError>().Which.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
+    }
+
+    [Fact]
     public async Task StoreWrites_ThroughGraphQlOrTheIntentSeam_AreRefused_AndChangeNothing()
     {
         // Before the fix the store was an ordinary published table: any caller could insert a
@@ -1086,6 +1118,46 @@ public sealed class ApprovalInterceptHookTests : IAsyncLifetime
         (await CountAsync("orders", "id = 10 AND name = 'renamed-by-alice' AND updated_by = 'alice'")).Should().Be(1);
         (await CountAsync("pending_changes", "id = 1 AND approver = 'bob'")).Should().Be(1,
             "the approver is recorded on the decision, not on the data row");
+    }
+
+    /// <summary>
+    /// The queue holds the declared spelling of a state, and a change queued in another one (by a
+    /// version that kept the caller's) still stores the declared spelling when it is approved.
+    /// </summary>
+    [Fact]
+    public async Task GraphQlApprove_OfAStateInAnotherCasing_StoresTheDeclaredSpelling()
+    {
+        await Exec("DROP TABLE IF EXISTS gated_invoices");
+        await Exec("CREATE TABLE gated_invoices (id INTEGER PRIMARY KEY, status TEXT NOT NULL)");
+        await Exec("INSERT INTO gated_invoices VALUES (1, 'Draft')");
+        var rules = Rules.Append(
+            "main.gated_invoices { approval: enabled; approver-role: manager; state-column: status; " +
+            "initial-state: Draft; states: Draft,Sent; transitions: Draft->Sent }").ToArray();
+        var model = await new DbModelLoader(new SqliteDbConnFactory(ConnString), new MetadataLoader(rules)).LoadAsync();
+        var executor = BuildExecutor(rules: rules);
+        Func<Task> insert = () => executor.ExecuteAsync(new MutationIntent
+        {
+            Table = "gated_invoices", Action = MutationIntentAction.Insert, Endpoint = EndpointPath,
+            Data = new Dictionary<string, object?> { ["id"] = 2, ["status"] = "DRAFT" }, UserContext = RequesterContext(),
+        });
+        Func<Task> update = () => executor.ExecuteAsync(new MutationIntent
+        {
+            Table = "gated_invoices", Action = MutationIntentAction.Update, Endpoint = EndpointPath,
+            Data = new Dictionary<string, object?> { ["status"] = "SENT" }, PrimaryKey = new object?[] { 1 },
+            UserContext = RequesterContext(),
+        });
+        await insert.Should().ThrowAsync<BifrostExecutionError>();
+        await update.Should().ThrowAsync<BifrostExecutionError>();
+        var queued = (await PendingRowsAsync()).Select(row => Payload(row.Payload)["status"].GetString()).ToList();
+
+        await Exec("UPDATE pending_changes SET intended_payload = " +
+                   "replace(replace(intended_payload, '\"Draft\"', '\"DRAFT\"'), '\"Sent\"', '\"SENT\"')");
+        foreach (var id in new[] { 1, 2 })
+            (await ExecuteGraphQlAsync($"mutation {{ approve(pendingChangeId: \"{id}\") }}",
+                ApproverContext("bob", "manager"), mutations: executor, model: model)).Errors.Should().BeNullOrEmpty();
+
+        (await CountAsync("gated_invoices", "(id = 1 AND status = 'Sent') OR (id = 2 AND status = 'Draft')")).Should().Be(2);
+        queued.Should().Equal("Draft", "Sent");
     }
 
     // ---- tenant scoping: a change is decided only from inside its own tenant ----

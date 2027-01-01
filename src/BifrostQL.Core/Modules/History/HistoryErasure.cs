@@ -58,6 +58,14 @@ namespace BifrostQL.Core.Modules.History
             => userContext.TryGetValue(ContextKey, out var value) && ReferenceEquals(value, Marker);
 
         /// <summary>
+        /// Whether this write is an erasure purge that physically removed its row. A purge the
+        /// pipeline turned into a soft delete arrives as an update, leaves the row in place and
+        /// is recorded like any other write.
+        /// </summary>
+        internal static bool Erases(MutationObserverContext context)
+            => context.MutationType == MutationType.Delete && IsErasurePurge(context.UserContext);
+
+        /// <summary>
         /// The DELETE that purges an entity's existing trail rows during erasure, scoped by
         /// the trail's <c>entity</c> + <c>entity_id</c> columns (the serialized primary key,
         /// which is row-unique). Emitted entirely through <see cref="ISqlDialect"/> — no

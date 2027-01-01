@@ -301,7 +301,7 @@ public sealed class MutationIntentExecutor : IMutationIntentExecutor
     {
         if (intent is null) throw new ArgumentNullException(nameof(intent));
 
-        var inputs = await IntentEndpointResolver.ResolveAsync(_endpoints, intent.Endpoint);
+        var inputs = await IntentEndpointResolver.ResolveAsync(_endpoints, intent.Endpoint, _services);
         // The stamped profile's model, as the GraphQL write path resolves it (IntentEndpointResolver.ResolveModel).
         var model = IntentEndpointResolver.ResolveModel(
             inputs, intent.UserContext, intent.Endpoint, nameof(MutationIntentExecutor)).Model;
@@ -456,7 +456,7 @@ public sealed class MutationIntentExecutor : IMutationIntentExecutor
     {
         if (intent is null) throw new ArgumentNullException(nameof(intent));
 
-        var inputs = await IntentEndpointResolver.ResolveAsync(_endpoints, intent.Endpoint);
+        var inputs = await IntentEndpointResolver.ResolveAsync(_endpoints, intent.Endpoint, _services);
         // The stamped profile's model, as the GraphQL write path resolves it (IntentEndpointResolver.ResolveModel).
         var model = IntentEndpointResolver.ResolveModel(
             inputs, intent.UserContext, intent.Endpoint, nameof(MutationIntentExecutor)).Model;

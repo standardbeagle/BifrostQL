@@ -84,6 +84,14 @@ public sealed class MutationTransformResult
     internal SelfDenyRule? SelfDeny { get; init; }
 
     /// <summary>
+    /// Set by <see cref="AuditMutationTransformer"/> on an update left with nothing to set once the
+    /// server's own columns are dropped. The wrap turns it into the
+    /// <see cref="Resolvers.MutationArgumentBinder.NoUpdateColumnsCode"/> refusal after every other
+    /// check, so that code always means the caller was allowed the write. Only the engine sets it.
+    /// </summary>
+    internal bool NothingToSet { get; init; }
+
+    /// <summary>
     /// Every single-row insert path calls this right after its INSERT and before the
     /// in-transaction hooks: a row outside the caller's write scope throws <c>ACCESS_DENIED</c>,
     /// rolling the write back. No-op when the table has no write scope for this caller.
@@ -685,6 +693,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         // built from its output, shares one name space; keys that are already column
         // names (tenant, soft-delete, audit) pass through untouched.
         var currentData = Resolvers.DbParameterBinder.ToDbColumnKeys(table, data);
+        Approval.ApprovalInterceptMutationHook.NoteSentColumns(table, context, currentData.Keys);
         // A pointer the server made becomes its text here; one the caller sent is judged below.
         var callerPointers = Storage.FilePointerGuard.TakeCallerPointers(table, mutationType, currentData);
         // Binary columns arrive as base64 text (the form reads emit); bind their bytes.
@@ -704,6 +713,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         var conflictOnNoRows = false;
         WriteScopeGuard.InsertedRowCheck? insertedRowCheck = null;
         SelfDenyRule? selfDeny = null;
+        var nothingToSet = false;
 
         // A link object (link-read) is closed to a write its own policy lines do not open, whatever
         // chain the host composed: the read twin is decided in LinkRead.TryScope at the read funnel.
@@ -756,6 +766,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
             stateTransition ??= result.StateTransition;
             conflictOnNoRows |= result.ConflictOnNoRows;
             selfDeny ??= result.SelfDeny;
+            nothingToSet |= result.NothingToSet;
         }
 
         // A workflow transition's write lands only while the row still holds the state the step
@@ -847,6 +858,20 @@ public sealed class MutationTransformersWrap : IMutationTransformers
             errorCode = refusal.Code;
         }
 
+        // Last of all: an upsert or a tree node answers this one as a no-op, so it may not stand
+        // in front of a refusal. A stale concurrency token is one, and no statement will judge it.
+        if (errors.Length == 0 && nothingToSet)
+        {
+            var stale = conflictOnNoRows && !await IsStoredVersionAsync(table, currentData, combinedFilter, context);
+            errors = new[]
+            {
+                stale
+                    ? Resolvers.MutationCommandExecutor.ConcurrencyConflictMessage
+                    : Resolvers.MutationArgumentBinder.NoUpdateColumnsMessage,
+            };
+            errorCode = stale ? Resolvers.BifrostExecutionError.ConflictCode : Resolvers.MutationArgumentBinder.NoUpdateColumnsCode;
+        }
+
         return new MutationTransformResult
         {
             MutationType = currentType,
@@ -861,6 +886,23 @@ public sealed class MutationTransformersWrap : IMutationTransformers
             SelfDenyInsertCheck = selfDenyInsertCheck,
             DeclaredRefusal = declaredRefusal,
         };
+    }
+
+    /// <summary>
+    /// Whether the row a token-guarded update names is there under the filter the chain put on the
+    /// write, the token's included: what the update's own row count would have said. The row stays
+    /// locked. True without a whole key or a connection, where there is no such row to ask about.
+    /// </summary>
+    private static async Task<bool> IsStoredVersionAsync(
+        IDbTable table, Dictionary<string, object?> data, TableFilter? filter, MutationTransformContext context)
+    {
+        var keyData = Resolvers.MutationArgumentBinder.SplitKeyAndSet(table, data).keyData;
+        if (context.Connection is null || context.Dialect is null
+            || keyData.Count == 0 || !Resolvers.MutationArgumentBinder.IsCompleteOrAbsentKey(table, keyData.Keys))
+            return true;
+        var (whereSuffix, parameters) = Resolvers.MutationCommandExecutor.RenderAdditionalFilter(filter, context.Dialect);
+        return await Resolvers.MutationCommandExecutor.UpdateTargetExistsAsync(
+            context.Connection, context.Transaction, context.Dialect, table, keyData, whereSuffix, parameters, context.CancellationToken);
     }
 
     private static TableFilter CombineFilters(TableFilter existing, TableFilter additional) =>

@@ -806,6 +806,25 @@ public sealed class ApprovalInterceptHookTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task GraphQlApprove_OfAQueuedNull_EmptiesTheBlindIndexToo()
+    {
+        await Exec("UPDATE orders SET secret = 'stored', secret_bidx = 'stored-index' WHERE id = 10");
+        Func<Task> enqueue = async () => await BuildExecutor().ExecuteAsync(new MutationIntent
+        {
+            Table = "orders", Action = MutationIntentAction.Update, Data = new Dictionary<string, object?> { ["secret"] = null },
+            PrimaryKey = new object?[] { 10 }, UserContext = RequesterContext(), Endpoint = EndpointPath,
+        });
+        await enqueue.Should().ThrowAsync<BifrostExecutionError>();
+        // The replay derives the index column itself, so a payload that names only the source is enough.
+        await Exec("UPDATE pending_changes SET intended_payload = json_remove(intended_payload, '$.secret_bidx')");
+
+        (await ExecuteGraphQlAsync("mutation { approve(pendingChangeId: \"1\") }", ApproverContext("bob", "manager")))
+            .Errors.Should().BeNullOrEmpty();
+
+        (await ReadSecretAsync("seed-order")).Should().Be(((string?)null, (string?)null));
+    }
+
+    [Fact]
     public async Task GraphQlApprove_ReplaysEncryptionAndSoftDeleteTransformers()
     {
         var executor = BuildExecutor();

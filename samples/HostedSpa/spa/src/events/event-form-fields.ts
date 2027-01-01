@@ -1,13 +1,10 @@
 import type { EntityMetadata, FieldMetadata } from '@bifrostql/app-shell';
 
-/** Permission that grants visibility of admin-only (`visible: false`) fields. */
-export const MEMBERS_ADMIN = 'main.members.admin';
-
 /**
  * A metadata-driven field descriptor for the event form / detail view.
  *
  * Produced by {@link buildEventFormFields}, which combines each field's overlay
- * {@link FieldMetadata} with the current session's permissions to decide
+ * {@link FieldMetadata} with the caller's admin grant to decide
  * whether the field is shown at all and whether it is editable. Mirrors
  * `buildPlanFormFields` so the event form stays consistent with the plan and
  * member form screens.
@@ -33,24 +30,23 @@ export interface EventFormField {
 
 /**
  * Derive the ordered set of event-form fields from entity metadata, gated by
- * the current session's permissions.
+ * the caller's admin grant.
  *
  * Field order prefers the entity's `displayFields`, then any remaining `fields`
  * in declaration order, so the form layout is entirely overlay-driven rather
  * than hardcoded. A field with `visible: false` in the overlay is *admin-only*
- * (`created_at`, `tenant_id`): omitted entirely unless the session holds
- * {@link MEMBERS_ADMIN}; for an admin it is included and flagged `adminOnly`,
+ * (`created_at`, `tenant_id`): omitted entirely unless the caller holds
+ * the admin grant; for an admin it is included and flagged `adminOnly`,
  * always read-only.
  *
  * @param entity - The `main.events` entity metadata from the overlay.
- * @param permissions - The current session's permission strings.
+ * @param isAdmin - Whether the server grants the caller the admin role.
  */
 export function buildEventFormFields(
   entity: EntityMetadata,
-  permissions: string[],
+  isAdmin: boolean,
 ): EventFormField[] {
   const fields: Record<string, FieldMetadata> = entity.fields ?? {};
-  const isAdmin = permissions.includes(MEMBERS_ADMIN);
 
   const ordered = [
     ...(entity.displayFields ?? []),

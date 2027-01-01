@@ -2,12 +2,13 @@ import { useMemo, useState } from 'react';
 import {
   FieldControl,
   useAppMetadata,
-  useSession,
 } from '@bifrostql/app-shell';
 import { useBifrostQuery } from '@bifrostql/react';
-import { canReadFinanceFields } from './finance-fields';
+import { canRecordAmount } from './finance-fields';
 import { useWriteFeedback, WriteFeedbackRegion } from '../common/write-feedback';
-import { useQueryNames, withQueryNames } from '../common/query-names';
+import { useTable, withTables } from '../common/tables';
+import { rowId, rowsFilter } from '../common/rows';
+import type { Row } from '../common/rows';
 
 /** Qualified entity key of the dues_payments entity in the overlay. */
 const DUES_PAYMENTS_ENTITY_KEY = 'main.dues_payments';
@@ -20,12 +21,6 @@ const MEMBERS_ENTITY_KEY = 'main.members';
 
 /** Qualified entity key of the member_memberships entity, advanced on payment. */
 const MEMBER_MEMBERSHIPS_ENTITY_KEY = 'main.member_memberships';
-
-/**
- * Permission required to record a payment. Read-only sessions still see the
- * recorded-payment list but get no recording controls.
- */
-const MEMBERS_WRITE = 'main.members.write';
 
 /**
  * Path of the sidecar record-payment workflow endpoint. Same-origin in hosted
@@ -50,33 +45,8 @@ const PAYMENT_METHODS = ['card', 'cash', 'check'];
  */
 const LIST_ROW_CAP = 500;
 
-/** Shape of a dues_payments row as loaded from GraphQL. */
-interface PaymentRow {
-  id: number | string;
-  invoice_id: number | string;
-  amount_cents: number | null;
-  paid_on: string | null;
-  method: string | null;
-}
-
-/** Shape of a dues_invoices row as loaded from GraphQL. */
-interface InvoiceRow {
-  id: number | string;
-  member_id: number | string;
-  member_membership_id: number | string | null;
-  amount_cents: number | null;
-  status: string | null;
-}
-
-/** Shape of a members row as loaded from GraphQL. */
-interface MemberRow {
-  id: number | string;
-  first_name: string | null;
-  last_name: string | null;
-}
-
 /** Distinct ids, as a stable array for a filter `_in` list. */
-function distinctIds(ids: Array<number | string | null | undefined>) {
+function distinctIds(ids: unknown[]) {
   return [...new Set(ids.filter((id) => id != null).map(String))]
     .sort()
     .map((id) => (/^\d+$/.test(id) ? Number(id) : id));
@@ -112,16 +82,16 @@ async function workflowFailureMessage(response: Response): Promise<string> {
  * it inserts the `dues_payments` row, marks the invoice `paid`, advances the
  * linked `member_memberships` row to `active`, and writes a
  * `payment.recorded` audit entry. Every internal write runs through the same
- * GraphQL mutation pipeline (`tenant-filter`, policy engine), and the
+ * GraphQL mutation pipeline (policy engine included), and the
  * endpoint pre-flights the policy and refuses a non-positive amount before
  * any write. The screen never edits those tables directly, so a paid invoice
  * cannot stay `open` and be paid again. The Record button is disabled while
  * the request is in flight, so a double-click records one payment.
  *
- * `amount_cents` is a finance column (`policy-read-deny` for non-finance
- * roles, `write-requires: dues.manage` on payments), and the workflow needs
- * it, so recording is offered only to sessions holding both
- * `main.members.write` and `main.members.finance`.
+ * Recording is offered when the server lets the caller create a payment and
+ * write its `amount_cents` (`write-requires: dues.manage` in
+ * `appsettings.json`). A caller who may create payments but not write the
+ * amount is told so.
  *
  * Payment-provider integration (charging a card) is out of scope: this
  * screen records a payment that has already been collected. A provider
@@ -131,46 +101,29 @@ async function workflowFailureMessage(response: Response): Promise<string> {
  * `ProtectedRoute`.
  */
 function RecordPaymentScreen() {
-  const resolveName = useQueryNames();
   const { entities, isLoading: metadataLoading, isError, error } =
     useAppMetadata();
-  const { permissions } = useSession();
+  const paymentTable = useTable(DUES_PAYMENTS_ENTITY_KEY);
+  const invoiceTable = useTable(DUES_INVOICES_ENTITY_KEY);
+  const memberTable = useTable(MEMBERS_ENTITY_KEY);
+  const membershipTable = useTable(MEMBER_MEMBERSHIPS_ENTITY_KEY);
 
-  const canWrite = permissions.includes(MEMBERS_WRITE);
-
-  // `amount_cents` on dues_invoices / dues_payments is a finance column the
-  // host carries a `policy-read-deny` on. Non-finance sessions must not query
-  // or render it; only finance_manager / admin (which hold
-  // `main.members.finance`) see the amounts.
-  const canReadFinance = canReadFinanceFields(permissions);
-  const canRecord = canWrite && canReadFinance;
+  const canRecord = canRecordAmount(paymentTable);
+  const showPaymentAmount = paymentTable.readable('amount_cents');
+  const showInvoiceAmount = invoiceTable.readable('amount_cents');
 
   const paymentEntity = entities[DUES_PAYMENTS_ENTITY_KEY];
-  const paymentQueryName = useMemo(
-    () => resolveName(DUES_PAYMENTS_ENTITY_KEY),
-    [resolveName],
-  );
-  const invoiceQueryName = useMemo(
-    () => resolveName(DUES_INVOICES_ENTITY_KEY),
-    [resolveName],
-  );
-  const membersQueryName = useMemo(
-    () => resolveName(MEMBERS_ENTITY_KEY),
-    [resolveName],
-  );
-  const membershipQueryName = useMemo(
-    () => resolveName(MEMBER_MEMBERSHIPS_ENTITY_KEY),
-    [resolveName],
-  );
+  const paymentQueryName = paymentTable.name;
+  const invoiceQueryName = invoiceTable.name;
+  const membersQueryName = memberTable.name;
+  const membershipQueryName = membershipTable.name;
 
-  // Most recent recorded payments. `amount_cents` is requested only for
-  // finance sessions — a non-finance session would have the column
-  // read-denied.
-  const paymentsQuery = useBifrostQuery<PaymentRow[]>(paymentQueryName, {
+  // Most recent recorded payments.
+  const paymentsQuery = useBifrostQuery<Row[]>(paymentQueryName, {
     fields: [
-      'id',
+      ...paymentTable.keys,
       'invoice_id',
-      ...(canReadFinance ? (['amount_cents'] as const) : []),
+      ...(showPaymentAmount ? ['amount_cents'] : []),
       'paid_on',
       'method',
     ],
@@ -184,12 +137,12 @@ function RecordPaymentScreen() {
 
   // Open invoices for the fk-lookup select. Only open invoices can take a
   // payment, mirroring the overlay's `status = open` default grid filter.
-  const invoicesQuery = useBifrostQuery<InvoiceRow[]>(invoiceQueryName, {
+  const invoicesQuery = useBifrostQuery<Row[]>(invoiceQueryName, {
     fields: [
-      'id',
+      ...invoiceTable.keys,
       'member_id',
       'member_membership_id',
-      ...(canReadFinance ? (['amount_cents'] as const) : []),
+      ...(showInvoiceAmount ? ['amount_cents'] : []),
       'status',
     ],
     filter: { status: { _eq: 'open' } },
@@ -207,11 +160,9 @@ function RecordPaymentScreen() {
     () => distinctIds(payments.map((p) => p.invoice_id)),
     [payments],
   );
-  const paymentInvoicesQuery = useBifrostQuery<
-    Array<Pick<InvoiceRow, 'id' | 'member_id'>>
-  >(invoiceQueryName, {
-    fields: ['id', 'member_id'],
-    filter: { id: { _in: paymentInvoiceIds } },
+  const paymentInvoicesQuery = useBifrostQuery<Row[]>(invoiceQueryName, {
+    fields: [...invoiceTable.keys, 'member_id'],
+    filter: rowsFilter(invoiceTable, paymentInvoiceIds),
     pagination: { limit: Math.max(paymentInvoiceIds.length, 1) },
     enabled: paymentInvoiceIds.length > 0,
   });
@@ -230,9 +181,9 @@ function RecordPaymentScreen() {
       ]),
     [invoices, paymentInvoices],
   );
-  const membersQuery = useBifrostQuery<MemberRow[]>(membersQueryName, {
-    fields: ['id', 'first_name', 'last_name'],
-    filter: { id: { _in: memberIds } },
+  const membersQuery = useBifrostQuery<Row[]>(membersQueryName, {
+    fields: [...memberTable.keys, 'first_name', 'last_name'],
+    filter: rowsFilter(memberTable, memberIds),
     pagination: { limit: Math.max(memberIds.length, 1) },
     enabled: memberIds.length > 0,
   });
@@ -241,8 +192,10 @@ function RecordPaymentScreen() {
     [membersQuery.data],
   );
 
-  const memberLabel = (memberId: number | string | null | undefined) => {
-    const member = members.find((m) => String(m.id) === String(memberId));
+  const memberLabel = (memberId: unknown) => {
+    const member = members.find(
+      (m) => rowId(memberTable, m) === String(memberId),
+    );
     if (!member) {
       return String(memberId ?? '');
     }
@@ -251,14 +204,13 @@ function RecordPaymentScreen() {
       .join(' ');
   };
 
-  const invoiceById = (invoiceId: number | string | null | undefined) =>
-    invoices.find((inv) => String(inv.id) === String(invoiceId)) ??
-    paymentInvoices.find((inv) => String(inv.id) === String(invoiceId));
+  const invoiceById = (invoiceId: unknown) =>
+    [...invoices, ...paymentInvoices].find(
+      (inv) => rowId(invoiceTable, inv) === String(invoiceId),
+    );
 
   // Payment rows label their invoice by the billed member's name.
-  const paymentInvoiceLabel = (
-    invoiceId: number | string | null | undefined,
-  ) => {
+  const paymentInvoiceLabel = (invoiceId: unknown) => {
     const invoice = invoiceById(invoiceId);
     if (!invoice) {
       return String(invoiceId ?? '');
@@ -266,15 +218,15 @@ function RecordPaymentScreen() {
     return memberLabel(invoice.member_id);
   };
 
-  // Open invoices in the fk-lookup select are labelled by member — and, for
-  // finance sessions, the invoiced amount. The member-name lookup is inlined
+  // Open invoices in the fk-lookup select are labelled by member — and the
+  // invoiced amount, for a caller who may read it. The member-name lookup is inlined
   // (rather than calling `memberLabel`) so the memo's dependencies are the
   // source lists it actually reads.
   const invoiceOptions = useMemo(
     () =>
       invoices.map((invoice) => {
         const member = members.find(
-          (m) => String(m.id) === String(invoice.member_id),
+          (m) => rowId(memberTable, m) === String(invoice.member_id),
         );
         const name = member
           ? [member.first_name, member.last_name]
@@ -282,21 +234,19 @@ function RecordPaymentScreen() {
               .join(' ')
           : String(invoice.member_id);
         return {
-          key: String(invoice.id),
-          label: canReadFinance
+          key: rowId(invoiceTable, invoice),
+          label: showInvoiceAmount
             ? `${name} — ${invoice.amount_cents ?? 0}`
             : name,
         };
       }),
-    [invoices, members, canReadFinance],
+    [invoices, members, invoiceTable, memberTable, showInvoiceAmount],
   );
 
   // Memberships, so the status shown after a payment is the row the server
   // actually holds — read back after the workflow, never assumed `active`.
-  const membershipsQuery = useBifrostQuery<
-    Array<{ id: number | string; status: string | null }>
-  >(membershipQueryName, {
-    fields: ['id', 'status'],
+  const membershipsQuery = useBifrostQuery<Row[]>(membershipQueryName, {
+    fields: [...membershipTable.keys, 'status'],
     enabled: canRecord,
   });
   const memberships = useMemo(
@@ -316,14 +266,13 @@ function RecordPaymentScreen() {
   // The membership whose status is surfaced after the most recent recorded
   // payment. Only the id is held locally — the status itself is read back off
   // the server, never invented here.
-  const [paidMembershipId, setPaidMembershipId] = useState<
-    number | string | null
-  >(null);
+  const [paidMembershipId, setPaidMembershipId] = useState<unknown>(null);
   const lastStatus =
     paidMembershipId === null
       ? null
-      : (memberships.find((m) => String(m.id) === String(paidMembershipId))
-          ?.status ?? null);
+      : (memberships.find(
+          (m) => rowId(membershipTable, m) === String(paidMembershipId),
+        )?.status ?? null);
 
   const handleRecord = async () => {
     if (!canRecord || !newInvoiceId || recording) {
@@ -331,7 +280,7 @@ function RecordPaymentScreen() {
     }
     // Only an open invoice can take a payment, so look in the open list.
     const invoice = invoices.find(
-      (inv) => String(inv.id) === String(newInvoiceId),
+      (inv) => rowId(invoiceTable, inv) === String(newInvoiceId),
     );
     const amountCents = Number(newAmount);
 
@@ -414,26 +363,26 @@ function RecordPaymentScreen() {
       ) : null}
 
       <ul data-testid="record-payment-list">
-        {payments.map((payment) => (
-          <li
-            key={String(payment.id)}
-            data-testid={`record-payment-${payment.id}`}
-          >
-            <span>{paymentInvoiceLabel(payment.invoice_id)}</span>
-            {' — '}
-            {canReadFinance ? (
-              <>
-                <span data-testid={`record-payment-${payment.id}-amount`}>
-                  {payment.amount_cents}
-                </span>
-                {' — '}
-              </>
-            ) : null}
-            <span>{payment.paid_on}</span>
-            {' — '}
-            <span>{payment.method}</span>
-          </li>
-        ))}
+        {payments.map((payment) => {
+          const id = rowId(paymentTable, payment);
+          return (
+            <li key={id} data-testid={`record-payment-${id}`}>
+              <span>{paymentInvoiceLabel(payment.invoice_id)}</span>
+              {' — '}
+              {showPaymentAmount ? (
+                <>
+                  <span data-testid={`record-payment-${id}-amount`}>
+                    {String(payment.amount_cents ?? '')}
+                  </span>
+                  {' — '}
+                </>
+              ) : null}
+              <span>{String(payment.paid_on ?? '')}</span>
+              {' — '}
+              <span>{String(payment.method ?? '')}</span>
+            </li>
+          );
+        })}
       </ul>
 
       <WriteFeedbackRegion
@@ -443,11 +392,11 @@ function RecordPaymentScreen() {
 
       {lastStatus ? (
         <p data-testid="record-payment-status">
-          Membership status: {lastStatus}
+          Membership status: {String(lastStatus)}
         </p>
       ) : null}
 
-      {canWrite && !canReadFinance ? (
+      {paymentTable.can('create') && !canRecord ? (
         <p data-testid="record-payment-finance-required">
           Recording a payment requires finance access.
         </p>
@@ -507,4 +456,4 @@ function RecordPaymentScreen() {
   );
 }
 
-export const RecordPayment = withQueryNames(RecordPaymentScreen);
+export const RecordPayment = withTables(RecordPaymentScreen);

@@ -189,6 +189,11 @@ apply each breaking or behaviour-change step on the way.
   before, and so does your own SQL. A table named `pending_changes` without all of the queue's columns is not affected
   on an endpoint without `approval`.
 
+- **Breaking: a workflow trigger that could never start is refused when the configuration loads.** An `on-state-transition`
+  trigger needs `table`, `from` and `to`, an `on-mutation` trigger needs `table` and an `action` of `insert`, `update`
+  or `delete`, and a `scheduled` trigger needs `runOnTick: true` or a positive `intervalSeconds`. Without one of
+  these the workflow loaded and never ran, and nothing said so. The error detail names the workflow and the key. A
+  configuration with such a trigger has to be completed or the workflow removed.
 - **Breaking: WordPress and Drupal account data is hidden unless you publish it.** In versions after NuGet
   `0.4.1326`, the columns `user_pass` and `user_activation_key` of `wp_users`, `activation_key` of `wp_signups` and
   `pass` of Drupal's `users_field_data`, and the tables `wp_usermeta` and Drupal's `sessions`, have

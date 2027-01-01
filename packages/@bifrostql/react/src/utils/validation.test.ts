@@ -539,11 +539,11 @@ describe('BifrostValidationError: the server error shape', () => {
     );
     const error = new BifrostValidationError(errors);
     expect(error).toBeInstanceOf(BifrostGraphQLError);
-    expect(error.message).toBe('name is required.; age must be at least 18.');
+    expect(error.message).toBe('name is required. age must be at least 18.');
     expect(error.code).toBe('BIFROST_EXECUTION_ERROR');
     expect(error.errors).toEqual([
       {
-        message: 'name is required.; age must be at least 18.',
+        message: 'name is required. age must be at least 18.',
         extensions: { code: 'BIFROST_EXECUTION_ERROR' },
       },
     ]);

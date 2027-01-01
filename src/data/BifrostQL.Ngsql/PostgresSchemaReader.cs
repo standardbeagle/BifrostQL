@@ -295,9 +295,12 @@ ORDER BY ns.nspname, t.relname, ci.relname, k.ord;
     /// </summary>
     internal const string TableGrantsSql = @"
 SELECT n.nspname AS table_schema, c.relname AS table_name,
-       c.relkind <> 'm' AND has_any_column_privilege(c.oid, 'INSERT') AS can_insert,
-       c.relkind <> 'm' AND has_any_column_privilege(c.oid, 'UPDATE') AS can_update,
-       c.relkind <> 'm' AND has_table_privilege(c.oid, 'DELETE') AS can_delete
+       c.relkind <> 'm' AND has_any_column_privilege(c.oid, 'INSERT')
+           AND (c.relkind <> 'v' OR pg_relation_is_updatable(c.oid, true) & 8 <> 0) AS can_insert,
+       c.relkind <> 'm' AND has_any_column_privilege(c.oid, 'UPDATE')
+           AND (c.relkind <> 'v' OR pg_relation_is_updatable(c.oid, true) & 4 <> 0) AS can_update,
+       c.relkind <> 'm' AND has_table_privilege(c.oid, 'DELETE')
+           AND (c.relkind <> 'v' OR pg_relation_is_updatable(c.oid, true) & 16 <> 0) AS can_delete
 FROM pg_class c
 JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')

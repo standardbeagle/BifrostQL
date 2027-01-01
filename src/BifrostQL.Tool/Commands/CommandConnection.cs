@@ -18,7 +18,7 @@ internal static class CommandConnection
     /// written to <paramref name="output"/> and null is returned.
     /// </summary>
     public static Task<ResolvedConnection?> ResolveAsync(ToolConfig config, OutputFormatter output)
-        => RefusingConfigFileFaultsAsync(output, async () =>
+        => RefusingUnusableSourcesAsync(output, async () =>
         {
             if (!string.IsNullOrWhiteSpace(config.ConnectionString))
                 return await WithConnectionStringAsync(config.ConnectionString, config.ConfigPath, output);
@@ -32,16 +32,22 @@ internal static class CommandConnection
         });
 
     /// <summary>
-    /// Runs <paramref name="resolve"/>, reporting a malformed or wrong-shaped config file as a
-    /// refusal. JsonException: malformed JSON. ConfigFileShapeException: well-formed JSON of the
+    /// Runs <paramref name="resolve"/>, reporting a SQLite database file that does not exist, or
+    /// a malformed or wrong-shaped config file, as a refusal. JsonException: malformed JSON. ConfigFileShapeException: well-formed JSON of the
     /// wrong shape. Neither message quotes the file's content.
     /// </summary>
-    internal static async Task<ResolvedConnection?> RefusingConfigFileFaultsAsync(
+    internal static async Task<ResolvedConnection?> RefusingUnusableSourcesAsync(
         OutputFormatter output, Func<Task<ResolvedConnection?>> resolve)
     {
         try
         {
-            return await resolve();
+            var resolved = await resolve();
+            if (resolved is { } connection && SqliteDatabaseFile.IsMissing(connection.ConnectionString))
+            {
+                WriteRefusal(output, CliErrorText.MissingSqliteFile);
+                return null;
+            }
+            return resolved;
         }
         catch (Exception ex) when (ex is System.Text.Json.JsonException or ConfigFileShapeException)
         {

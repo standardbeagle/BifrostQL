@@ -225,7 +225,9 @@ OPTION (KEEPFIXED PLAN);
     /// <summary>
     /// The connected login's INSERT, UPDATE and DELETE permission on every table and view, as
     /// HAS_PERMS_BY_NAME answers it (role membership, schema and database grants, DENY and
-    /// sysadmin included). A separate statement from <see cref="SchemaSql"/>: HAS_PERMS_BY_NAME
+    /// sysadmin included), less the writes a view cannot take: none through an aggregate,
+    /// DISTINCT or UNION, and no DELETE through a join, unless an INSTEAD OF trigger handles
+    /// that write. A separate statement from <see cref="SchemaSql"/>: HAS_PERMS_BY_NAME
     /// resolves each name and takes a per-object lock, so a failure here costs only the grants,
     /// never the model. Like the schema read it reads no catalog view <c>WITH (NOLOCK)</c>: a
     /// dirty scan misses rows that concurrent DDL moves, and a missed table's grants silently
@@ -233,11 +235,27 @@ OPTION (KEEPFIXED PLAN);
     /// </summary>
     internal const string TableGrantsSql = @"
 SELECT s.name AS table_schema, o.name AS table_name,
-       HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(o.name), 'OBJECT', 'INSERT') AS can_insert,
-       HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(o.name), 'OBJECT', 'UPDATE') AS can_update,
-       HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(o.name), 'OBJECT', 'DELETE') AS can_delete
+       CASE WHEN w.error_number IN (4403, 4426) AND NOT EXISTS (
+                     SELECT 1 FROM sys.triggers r INNER JOIN sys.trigger_events e ON e.object_id = r.object_id
+                      WHERE r.parent_id = o.object_id AND r.is_instead_of_trigger = 1 AND r.is_disabled = 0 AND e.type_desc = N'INSERT')
+            THEN 0 ELSE HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(o.name), 'OBJECT', 'INSERT') END AS can_insert,
+       CASE WHEN w.error_number IN (4403, 4426) AND NOT EXISTS (
+                     SELECT 1 FROM sys.triggers r INNER JOIN sys.trigger_events e ON e.object_id = r.object_id
+                      WHERE r.parent_id = o.object_id AND r.is_instead_of_trigger = 1 AND r.is_disabled = 0 AND e.type_desc = N'UPDATE')
+            THEN 0 ELSE HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(o.name), 'OBJECT', 'UPDATE') END AS can_update,
+       CASE WHEN w.error_number IN (4403, 4405, 4426) AND NOT EXISTS (
+                     SELECT 1 FROM sys.triggers r INNER JOIN sys.trigger_events e ON e.object_id = r.object_id
+                      WHERE r.parent_id = o.object_id AND r.is_instead_of_trigger = 1 AND r.is_disabled = 0 AND e.type_desc = N'DELETE')
+            THEN 0 ELSE HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(o.name), 'OBJECT', 'DELETE') END AS can_delete
   FROM sys.objects o
   INNER JOIN sys.schemas s ON s.schema_id = o.schema_id
+  -- Why a view takes no write: the engine compiles a DELETE from it, running nothing.
+  OUTER APPLY (
+      SELECT TOP (1) d.error_number
+        FROM sys.dm_exec_describe_first_result_set(
+                 CASE WHEN o.type = 'V' THEN N'DELETE FROM ' + QUOTENAME(s.name) + N'.' + QUOTENAME(o.name) ELSE N'' END,
+                 NULL, 0) d
+       WHERE d.error_number IN (4403, 4405, 4426)) w
   WHERE o.type IN ('U', 'V')
 OPTION (KEEPFIXED PLAN);";
 

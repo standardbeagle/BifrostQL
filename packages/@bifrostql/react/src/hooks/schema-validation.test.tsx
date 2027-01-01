@@ -217,7 +217,7 @@ describe('useBifrostMutation: validate', () => {
     expect(error).toBeInstanceOf(BifrostValidationError);
     const refusal = error as BifrostValidationError;
     expect(refusal.message).toBe(
-      'name is required.; email must be a valid email address.; age must be at least 0.',
+      'name is required. email must be a valid email address. age must be at least 0.',
     );
     expect(refusal.code).toBe('BIFROST_EXECUTION_ERROR');
     expect(refusal.fieldErrors.map((e) => e.field)).toEqual([

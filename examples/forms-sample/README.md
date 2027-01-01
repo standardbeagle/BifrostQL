@@ -8,7 +8,11 @@ Demonstrates all features of BifrostQL's schema-driven HTML forms using in-memor
 dotnet run --project examples/forms-sample/forms-sample.csproj
 ```
 
-Open http://localhost:5000 in your browser.
+Needs the .NET 11 SDK and the .NET 10 runtime. Open http://localhost:5000 in your browser.
+
+The forms submit: a create, update or delete is checked (antiforgery token, then
+`BifrostFormValidator`), applied to the in-memory rows, and redirects to the list. Rows reset when
+the sample restarts.
 
 ## Features Demonstrated
 
@@ -39,7 +43,7 @@ The `schema.sql` file provides a SQL Server schema you can use with a live Bifro
 forms-sample/
   Program.cs           - ASP.NET Core host with routes and demo data
   forms-sample.csproj  - Project file
-  appsettings.json     - Configuration (connection string for live database)
+  appsettings.json     - Logging, and an example connection string the sample does not read
   schema.sql           - SQL Server schema for live use
   wwwroot/
     bifrost-forms.css          - Default stylesheet

@@ -1,4 +1,5 @@
 using System.Data.Common;
+using BifrostQL.Core.Model;
 using Microsoft.Data.SqlClient;
 
 namespace BifrostQL.Tool.Commands;
@@ -121,42 +122,52 @@ public sealed class DoctorCommand : ICommand
         {
             try
             {
-                var builder = new SqlConnectionStringBuilder(connectionString);
-                checks.Add(new DoctorCheck("Connection String Format", DoctorStatus.Pass, "Valid SQL Server connection string format"));
-
-                // Check for common issues
-                if (string.IsNullOrWhiteSpace(builder.InitialCatalog))
+                var provider = DbConnFactoryResolver.DetectProvider(connectionString);
+                // Building the connection parses the string with that engine's driver.
+                await using (DbConnFactoryResolver.Create(connectionString, provider).GetConnection())
                 {
-                    checks.Add(new DoctorCheck("Database Name", DoctorStatus.Warning, "No database specified in connection string"));
-                    issues.Add(new DoctorIssue(
-                        DoctorSeverity.Warning,
-                        "No Database Specified",
-                        "The connection string does not specify a database name (InitialCatalog).",
-                        new[] { "Add 'Database=YourDatabaseName' to your connection string" }
-                    ));
                 }
+                checks.Add(new DoctorCheck("Connection String Format", DoctorStatus.Pass, $"Valid {provider} connection string format"));
 
-                if (string.IsNullOrWhiteSpace(builder.DataSource))
+                // The checks below read SQL Server's own keywords.
+                if (provider == BifrostDbProvider.SqlServer)
                 {
-                    checks.Add(new DoctorCheck("Server Name", DoctorStatus.Fail, "No server specified in connection string"));
-                    issues.Add(new DoctorIssue(
-                        DoctorSeverity.Error,
-                        "No Server Specified",
-                        "The connection string does not specify a server name.",
-                        new[] { "Add 'Server=YourServerName' to your connection string" }
-                    ));
-                }
+                    var builder = new SqlConnectionStringBuilder(connectionString);
 
-                // Check authentication
-                if (!builder.IntegratedSecurity && string.IsNullOrWhiteSpace(builder.UserID))
-                {
-                    checks.Add(new DoctorCheck("Authentication", DoctorStatus.Warning, "No authentication method specified"));
-                    issues.Add(new DoctorIssue(
-                        DoctorSeverity.Warning,
-                        "Authentication Not Configured",
-                        "The connection string doesn't specify authentication credentials.",
-                        new[] { "Use 'Integrated Security=True' for Windows auth", "Or provide User ID and Password for SQL auth" }
-                    ));
+                    // Check for common issues
+                    if (string.IsNullOrWhiteSpace(builder.InitialCatalog))
+                    {
+                        checks.Add(new DoctorCheck("Database Name", DoctorStatus.Warning, "No database specified in connection string"));
+                        issues.Add(new DoctorIssue(
+                            DoctorSeverity.Warning,
+                            "No Database Specified",
+                            "The connection string does not specify a database name (InitialCatalog).",
+                            new[] { "Add 'Database=YourDatabaseName' to your connection string" }
+                        ));
+                    }
+
+                    if (string.IsNullOrWhiteSpace(builder.DataSource))
+                    {
+                        checks.Add(new DoctorCheck("Server Name", DoctorStatus.Fail, "No server specified in connection string"));
+                        issues.Add(new DoctorIssue(
+                            DoctorSeverity.Error,
+                            "No Server Specified",
+                            "The connection string does not specify a server name.",
+                            new[] { "Add 'Server=YourServerName' to your connection string" }
+                        ));
+                    }
+
+                    // Check authentication
+                    if (!builder.IntegratedSecurity && string.IsNullOrWhiteSpace(builder.UserID))
+                    {
+                        checks.Add(new DoctorCheck("Authentication", DoctorStatus.Warning, "No authentication method specified"));
+                        issues.Add(new DoctorIssue(
+                            DoctorSeverity.Warning,
+                            "Authentication Not Configured",
+                            "The connection string doesn't specify authentication credentials.",
+                            new[] { "Use 'Integrated Security=True' for Windows auth", "Or provide User ID and Password for SQL auth" }
+                        ));
+                    }
                 }
             }
             // The parser's message names the rejected keyword, which can be part of a
@@ -175,23 +186,33 @@ public sealed class DoctorCommand : ICommand
         }
 
         // Check 3: Test database connection. Skipped for a string that does not parse:
-        // SqlConnection would throw the same keyword-quoting ArgumentException.
-        if (!string.IsNullOrWhiteSpace(connectionString) && connectionStringParses)
+        // the driver would throw the same keyword-quoting ArgumentException.
+        if (!string.IsNullOrWhiteSpace(connectionString) && connectionStringParses && SqliteDatabaseFile.IsMissing(connectionString))
+        {
+            checks.Add(new DoctorCheck("Database Connection", DoctorStatus.Fail, CliErrorText.MissingSqliteFile));
+            issues.Add(new DoctorIssue(
+                DoctorSeverity.Error,
+                "Database Not Found",
+                CliErrorText.MissingSqliteFile,
+                new[] { "Check the Data Source path in the connection string" }
+            ));
+        }
+        else if (!string.IsNullOrWhiteSpace(connectionString) && connectionStringParses)
         {
             checks.Add(new DoctorCheck("Database Connection", DoctorStatus.Info, "Testing connection..."));
             
             try
             {
-                await using var connection = new SqlConnection(connectionString);
+                var factory = DbConnFactoryResolver.Create(connectionString);
+                await using var connection = factory.GetConnection();
                 await connection.OpenAsync();
                 checks.Add(new DoctorCheck("Database Connection", DoctorStatus.Pass, $"Connected to {connection.Database} on {connection.DataSource}"));
                 
                 // Check permissions
                 try
                 {
-                    await using var cmd = connection.CreateCommand();
-                    cmd.CommandText = "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'BASE TABLE'";
-                    var tableCount = await cmd.ExecuteScalarAsync();
+                    var schema = await factory.SchemaReader.ReadSchemaAsync(connection);
+                    var tableCount = schema.Tables.OfType<DbTable>().Count(t => t.TableType == "BASE TABLE");
                     checks.Add(new DoctorCheck("Schema Access", DoctorStatus.Pass, $"Can read schema ({tableCount} tables found)"));
                 }
                 catch (Exception ex)
@@ -201,7 +222,7 @@ public sealed class DoctorCommand : ICommand
                         DoctorSeverity.Warning,
                         "Limited Schema Access",
                         "Connected but cannot fully read database schema.",
-                        new[] { "Ensure the user has permissions to read INFORMATION_SCHEMA", "Some features may not work correctly" }
+                        new[] { "Ensure the user has permissions to read the database catalog", "Some features may not work correctly" }
                     ));
                 }
             }
@@ -250,6 +271,17 @@ public sealed class DoctorCommand : ICommand
                         "Install a certificate on the server that your machine's trust store accepts",
                         SqlServerCertificateTrust.CertificateRemedy,
                     }
+                ));
+            }
+            // Some drivers parse part of the string only on open.
+            catch (ArgumentException)
+            {
+                checks.Add(new DoctorCheck("Database Connection", DoctorStatus.Fail, CliErrorText.MalformedConnectionString));
+                issues.Add(new DoctorIssue(
+                    DoctorSeverity.Error,
+                    "Invalid Connection String",
+                    "The connection string format is invalid.",
+                    new[] { "Check for typos in connection string keywords" }
                 ));
             }
             catch (Exception ex)

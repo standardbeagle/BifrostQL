@@ -57,3 +57,12 @@ Scenario: a store that gives no answer uses up no window
   Do heldSignsIn on home as client
   Do beginWrong on home as client
   Do knownLosesTheStore on home as client
+
+Scenario: login names that differ only in case share one count
+  Do beginWrong on home as client
+  Do beginWrongOtherCase on home as client
+  Do beginWrongOtherCase on home as client
+  Expect refused rate-limited
+  Do beginWrongOtherCase on away as client
+  Do beginRight on away as client
+  Expect refused rate-limited

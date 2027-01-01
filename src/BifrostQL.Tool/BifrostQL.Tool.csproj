@@ -23,6 +23,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="BifrostQL.Tool.Test" />
+    <!-- The commands that read a database are tested on every engine there. -->
+    <InternalsVisibleTo Include="BifrostQL.Integration.Test" />
   </ItemGroup>
 
   <ItemGroup>

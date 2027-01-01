@@ -22,6 +22,6 @@ internal static class DeferredUndoWriteCheck
             return null;
         var result = await transformer.TransformAsync(table, mutationType,
             new Dictionary<string, object?>(data, StringComparer.OrdinalIgnoreCase), context);
-        return result.Errors.Length == 0 ? null : string.Join("; ", result.Errors);
+        return result.Errors.Length == 0 ? null : Resolvers.RefusalText.Join(result.Errors);
     }
 }

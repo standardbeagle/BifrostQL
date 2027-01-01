@@ -20,6 +20,8 @@ public class DbConnFactoryResolverTests
     [InlineData("Server=localhost,1433;Database=mydb;User Id=sa;Password=xxx;TrustServerCertificate=True;")]
     [InlineData("Server=tcp:myserver.database.windows.net,1433;Database=mydb;User Id=admin;Password=xxx;")]
     [InlineData("Data Source=myserver,1433;Initial Catalog=mydb;User Id=sa;Password=xxx;")]
+    [InlineData("Data Source=tcp:host,1433")]
+    [InlineData("Data Source=.")]
     [InlineData("Server=myserver;Database=mydb;Trusted_Connection=True;TrustServerCertificate=True;")]
     public void DetectProvider_SqlServer_ConnectionStrings_ReturnsSqlServer(string connectionString)
     {
@@ -68,6 +70,15 @@ public class DbConnFactoryResolverTests
     [InlineData("Data Source=C:\\data\\test.sqlite3")]
     [InlineData("Filename=mydb.db")]
     [InlineData("Data Source=test.db;Mode=Memory")]
+    // A "file:" URI is SQLite's own spelling of a data source, whatever the name ends in.
+    [InlineData("Data Source=file::memory:?cache=shared")]
+    [InlineData("Data Source=file:shop?mode=memory&cache=shared")]
+    [InlineData("Data Source=file:shop.db?mode=ro")]
+    [InlineData("Data Source=file:data/shop")]
+    // A builder quotes a path that holds a space or an "=".
+    [InlineData("Data Source=\"my shop.db\"")]
+    [InlineData("Data Source='my shop.db'")]
+    [InlineData("Data Source=\"file:shop?mode=ro\"")]
     public void DetectProvider_Sqlite_ConnectionStrings_ReturnsSqlite(string connectionString)
     {
         DbConnFactoryResolver.DetectProvider(connectionString).Should().Be(BifrostDbProvider.Sqlite);

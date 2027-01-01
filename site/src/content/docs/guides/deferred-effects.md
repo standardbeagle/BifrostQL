@@ -13,14 +13,23 @@ the change set.
 ## Prerequisites and store tables
 
 Both store tables, `change_sets` and `change_set_deltas`, must exist in the database and
-remain published in the model (do not mark them `visibility: hidden`) before any table
+must not be marked `visibility: hidden` before any table
 declares `deferrable`. Model loading rejects a missing store table or a missing column.
 
 Direct writes to `change_sets` and `change_set_deltas` are refused with `ACCESS_DENIED` on
 every mutation entry point; only the deferred-effects hook and undo/release engines write
-them. Reads of `change_sets` remain published so callers can look up change set IDs. On a
-multi-tenant deployment, add `tenant-filter: tenant` and `policy-actions: read` to `change_sets`
-if clients query it directly. `change_set_deltas` holds full before and after row images, has no
+them. In versions after NuGet `0.4.1326`, `change_sets` is served for reading only where the
+endpoint's base metadata names the table, without a wildcard, and lists `read`:
+
+```text
+dbo.change_sets { tenant-filter: tenant; policy-actions: read }
+```
+
+Add that rule where clients look up change set IDs, and leave out `tenant-filter` on a
+single-tenant database. It works on earlier versions too. A profile can close the table
+and never opens it. `undo`, the review queue and the release pass need no rule.
+
+`change_set_deltas` holds full before and after row images, has no
 tenant column, and is not covered by the tracked tables' policies, so every API read of it
 (GraphQL, aggregates, joins, and the protocol adapters) is refused with `ACCESS_DENIED`
 ("Access denied by authorization policy."), whatever transformers the host registers. The hook
@@ -200,7 +209,8 @@ undo path reconstructs reverse deltas from the history hook's full-row before-im
 ### Round trip: write, find the change set id, undo
 
 Table mutations return only the affected key or row count, not the generated change set id.
-A client discovers the `changeSetId` either by querying the published `change_sets` table
+A client discovers the `changeSetId` either by querying the `change_sets` table
+(opened by the [rule above](#prerequisites-and-store-tables))
 or, for `hold-events: until-approved` tables, by reading `deferredReviewQueue`.
 
 1. Run a write against a `deferrable` table:

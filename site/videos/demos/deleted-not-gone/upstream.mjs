@@ -13,6 +13,7 @@ const demo = (name, file) => path.join(here, '..', name, 'db', file);
 const METADATA = [
   ':root { user-audit-key: user_id; history-table: dbo.__history }',
   'dbo.products { soft-delete: deleted_at; soft-delete-by: deleted_by; history: enabled; deferrable: enabled; undo-window: 7d; concurrency-token: version }',
+  'dbo.change_sets { policy-actions: read }',
 ];
 
 await runUpstream('deleted-not-gone', path.join(here, 'out', '.work', 'stage'), async (stage) => {

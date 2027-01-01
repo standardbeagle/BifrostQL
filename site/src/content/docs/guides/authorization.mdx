@@ -638,14 +638,16 @@ dbo.orders { transitions: open->packed|packed->shipped[manager] }
 
 A transition without brackets is open to any caller who passes the table's policy. Adding `[manager]` restricts `packed->shipped` to callers holding `manager` (as a role or a permission from your grant resolver) and to the admin role, refusing everyone else with the generic denial. See [Metadata-Defined State Machines](/BifrostQL/guides/state-machines/) for the full transition syntax.
 
-## Worked example: seven application guards as metadata
+## Worked example: application guards as metadata
 
-Seven application guards in the HostedSpa sample (`samples/HostedSpa/appsettings.json`) live in metadata:
+The application guards in the HostedSpa sample (`samples/HostedSpa/appsettings.json`) live in metadata:
 
 | Rule | Metadata line |
 |---|---|
 | Closed application baseline | `policy-default: deny` on `:root` |
-| Operational tables for every signed-in caller | `main.members, main.member_memberships, main.membership_plans, main.dues_invoices, main.dues_payments, main.event_attendance { policy-actions: read[signed-in],create[signed-in],update[signed-in],delete[signed-in] }` |
+| Rows of the login's own club only, admins included | `main.app_users, main.audit_log, main.members, main.member_memberships, main.membership_plans, main.dues_invoices, main.dues_payments, main.events, main.event_attendance { tenant-filter: tenant_id }` |
+| Operational tables for every signed-in caller | `main.members, main.member_memberships, main.membership_plans, main.event_attendance { policy-actions: read[signed-in],create[signed-in],update[signed-in],delete[signed-in] }` |
+| Finance-only deletion of invoices and payments | `main.dues_invoices, main.dues_payments { policy-actions: read[signed-in],create[signed-in],update[signed-in],delete[dues.manage] }` |
 | Officer-only content deletion | `main.events { policy-actions: read[signed-in],create[signed-in],update[signed-in],delete[events.manage] }` |
 | Finance-only payment amounts | `main.dues_payments.amount_cents { write-requires: dues.manage }` |
 | Masked user roles on read | `main.app_users.roles { read-requires: members.manage; deny-mode: null }` |

@@ -124,7 +124,7 @@ internal static class SampleDatabase
                 last_name TEXT NOT NULL,
                 email TEXT,
                 phone TEXT,
-                status TEXT NOT NULL DEFAULT 'active',
+                status TEXT NOT NULL DEFAULT 'pending',
                 joined_on TEXT NOT NULL DEFAULT (datetime('now')),
                 deleted_at TEXT
             );

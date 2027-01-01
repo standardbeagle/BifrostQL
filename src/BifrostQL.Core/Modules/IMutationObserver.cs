@@ -1,4 +1,5 @@
 using System.Data.Common;
+using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
 using Microsoft.Extensions.Logging;
@@ -342,13 +343,18 @@ public sealed class MutationObservers
 
     // Observers must not abort the caller's mutation — the SQL may already be
     // committed by the time we notify. Per-observer failures are logged and
-    // swallowed so one bad observer can't poison the rest.
+    // swallowed so one bad observer can't poison the rest. They act for the
+    // caller, so they get the context without the engine's marks; taking those
+    // out stays inside the try, because it can throw too.
     public async ValueTask NotifyAsync(MutationObserverContext context)
     {
         foreach (var observer in _observers)
         {
             try
             {
+                var userContext = EngineWriteMarks.Without(context.UserContext);
+                if (!ReferenceEquals(userContext, context.UserContext))
+                    context = context with { UserContext = userContext };
                 await observer.OnMutationAsync(context);
             }
             catch (Exception ex)

@@ -19,7 +19,7 @@ Moving both groups onto one BifrostQL host gives everyone an individual login, s
 
 Keep three boundaries in mind before wiring the host:
 
-1. **Sign-in gates `/graphql`**: The `support` role isn't checked anywhere, so every signed-in person can write every table that the API serves unless a policy narrows it. To restrict tables or mutations by role, or to stop support staff from un-canceling a canceled booking, add `policy-actions` or `policy-write-when: status <> 'cancelled'` from [Authorization policies](/BifrostQL/guides/authorization/#worked-example-seven-application-guards-as-metadata) (or enforce transitions in a state machine).
+1. **Sign-in gates `/graphql`**: The `support` role isn't checked anywhere, so every signed-in person can write every table that the API serves unless a policy narrows it. To restrict tables or mutations by role, or to stop support staff from un-canceling a canceled booking, add `policy-actions` or `policy-write-when: status <> 'cancelled'` from [Authorization policies](/BifrostQL/guides/authorization/#worked-example-application-guards-as-metadata) (or enforce transitions in a state machine).
 2. **A server role gates `_rawQuery`**: The resolver checks the `oncall-engineer` role claim on every request. Hiding `/ops` in React tidies navigation and adds no protection.
 3. **Metadata rules cover configured GraphQL writes**: `soft-delete` and `populate` apply to GraphQL writes only on tables with those rules and matching columns, and they don't cover SQL run outside BifrostQL.
 
@@ -465,7 +465,7 @@ export default function AdminPortal({ user }: { user: Session }) {
 ## Related
 
 - [Configuration reference](/BifrostQL/reference/configuration/): all `raw-sql-*`, `soft-delete`, and `populate` metadata keys.
-- [Authorization policies](/BifrostQL/guides/authorization/#worked-example-seven-application-guards-as-metadata): per-table `policy-actions` and `policy-write-when` guards, plus how `HostedSpa` drives UI controls from server grants while keeping enforcement on the server.
+- [Authorization policies](/BifrostQL/guides/authorization/#worked-example-application-guards-as-metadata): per-table `policy-actions` and `policy-write-when` guards, plus how `HostedSpa` drives UI controls from server grants while keeping enforcement on the server.
 - [Mutations](/BifrostQL/guides/mutations/): the GraphQL write path for support edits and on-call data fixes.
 - [Module System](/BifrostQL/guides/modules/): how soft-delete and audit transformers compose in the pipeline.
 - [Example Projects](/BifrostQL/getting-started/examples/): the `HostedSpa` sample for serving a React portal from the same BifrostQL host.

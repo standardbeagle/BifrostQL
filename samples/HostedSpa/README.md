@@ -50,7 +50,9 @@ leave the metadata alone.
 |---|---|
 | Closed baseline | `:root { ... policy-default: deny; }` |
 | Readable without a login | `main.widgets { policy-actions: read }` |
+| Rows of the login's own club only, admins included | `main.app_users, main.members, ... { tenant-filter: tenant_id }` |
 | Operational tables open to every signed-in caller | `main.members, main.member_memberships, ... { policy-actions: read[signed-in],create[signed-in],update[signed-in],delete[signed-in] }` |
+| Finance-only deletion of invoices and payments | `main.dues_invoices, main.dues_payments { policy-actions: read[signed-in],create[signed-in],update[signed-in],delete[dues.manage] }` |
 | Append-only audit trail | `main.audit_log { policy-actions: read[signed-in],create[signed-in] }` |
 | Officer-only content deletion | `main.events { policy-actions: read[signed-in],create[signed-in],update[signed-in],delete[events.manage] }` |
 | Finance-only money writes | `main.dues_payments.amount_cents { write-requires: dues.manage }` |

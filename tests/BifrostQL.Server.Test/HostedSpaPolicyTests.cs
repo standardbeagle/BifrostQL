@@ -30,9 +30,9 @@ namespace BifrostQL.Server.Test;
 ///   _dbSchema                              member vs officer differ as the README shows
 ///
 /// The two doc-truth facts read <c>samples/HostedSpa/README.md</c> and
-/// <c>site/src/content/docs/guides/authorization.mdxxx</c> off disk: the README's discovery
+/// <c>site/src/content/docs/guides/authorization.mdx</c> off disk: the README's discovery
 /// query must execute, and every metadata fragment the authorization guide's
-/// "Worked example: seven application guards as metadata" table quotes must appear verbatim in the
+/// "Worked example: application guards as metadata" table quotes must appear verbatim in the
 /// sample's metadata.
 /// </summary>
 public sealed class HostedSpaPolicyTests
@@ -235,7 +235,7 @@ public sealed class HostedSpaPolicyTests
         var guide = File.ReadAllText(Path.Combine(
             RepoRoot(), "site", "src", "content", "docs", "guides", "authorization.mdx"));
         var section = Regex.Match(guide,
-            "^## Worked example: seven application guards as metadata\\s*$(?<body>.*?)(?=^## )",
+            "^## Worked example: application guards as metadata\\s*$(?<body>.*?)(?=^## )",
             RegexOptions.Multiline | RegexOptions.Singleline);
         section.Success.Should().BeTrue("the authorization guide carries the guards-to-metadata section");
 
@@ -412,6 +412,16 @@ public sealed class HostedSpaPolicyTests
                     ["ConnectionStrings:bifrost"] = $"Data Source={_dbPath}",
                 }));
             return base.CreateHost(builder);
+        }
+
+        /// <summary>Runs <paramref name="sql"/> on the sample's file.</summary>
+        public void Run(string sql)
+        {
+            using var connection = new SqliteConnection($"Data Source={_dbPath};Pooling=False");
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            command.ExecuteNonQuery();
         }
 
         /// <summary>Every row of every table in the sample's file, one <c>|</c>-joined line per row.</summary>

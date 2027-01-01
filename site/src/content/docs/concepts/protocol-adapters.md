@@ -1,159 +1,103 @@
 ---
-title: "Protocol Adapters: One Secure Query Pipeline"
-description: "How BifrostQL protocol adapters (pgwire, RESP, LDAP, gRPC, OData, S3, MCP) share one query pipeline so tenant filters and policy guards always apply."
+title: "Protocol Adapters: One Shared Query Pipeline"
+description: "How BifrostQL front doors and protocol adapters (pgwire, RESP, LDAP, gRPC, OData, S3, MCP) share one pipeline so tenant and policy rules always apply."
 ---
 
-BifrostQL can expose the same database through front doors other than GraphQL-over-HTTP: OData, gRPC, a custom binary framing, an in-process pipe — anything that can be decoded into a read or write request. Each front door is a **protocol adapter**. This page explains the architectural rule that makes adapters safe: *there is exactly one query pipeline, and no adapter is ever allowed to own a second one*.
+Picture one SQL Server shop database ([`shop.sql`](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/quickstart/db/shop.sql)) with `customers`, `products`, `orders`, and `order_items`, where orders belong to `west` or `east`. Four tools query it over four protocols: shop owner Mia's web app speaks GraphQL, an analyst's tool the Postgres protocol, an old service the Redis protocol, and the bookkeeper's Excel OData.
 
-```
-   GraphQL / HTTP ─┐
-   Binary WS       │
-   OData           │
-   S3              │
-   gRPC            ├──►  auth-context factory  ──►  intent executors ──► transformer
-   pgwire          │     (one identity seam,        (one execution        pipeline ──► SQL
-   RESP            │      fail closed)               seam)                (unskippable)
-   LDAP            │
-   MCP            ─┘
-```
+BifrostQL puts all four front doors over one database and one rule set, so you don't rebuild permissions per tool. Jump to [Shipped front doors](#shipped-front-doors) for built-in doors, or [Building your own adapter](#building-your-own-adapter) to build one.
 
-If you want to build an adapter, see the [Protocol Adapter Authoring guide](/BifrostQL/guides/protocol-adapters/). This page covers why the seam is shaped the way it is.
+## One rule across every door
 
-| Adapter | Default port / route | Default bind / posture | Guide |
-|---|---|---|---|
-| OData v4 | `/odata` (`RoutePrefix`) | Host Kestrel HTTP; disabled by default (`Enabled = false`) | [OData v4 endpoint](/BifrostQL/guides/odata/) |
-| S3 | `/s3` (`PathPrefix`) | Host Kestrel HTTP; disabled by default (`Enabled = false`) | [S3 object endpoint](/BifrostQL/guides/s3/) |
-| gRPC | `5090` | Loopback (`127.0.0.1`, `GrpcWireOptions.BindAddress`) | [gRPC endpoint](/BifrostQL/guides/grpc/) |
-| pgwire | `5432` | Loopback (`127.0.0.1`, `PgWireOptions.BindAddress`) | [pgwire](/BifrostQL/guides/pgwire/) |
-| RESP | `6379` | Loopback (`127.0.0.1`, `RespWireOptions.BindAddress`) | [RESP](/BifrostQL/guides/resp/) |
-| LDAP / LDAPS | `389` (`LdapsPort` null = off) | Loopback (`127.0.0.1`, `LdapWireOptions.BindAddress`) | [LDAP directory endpoint](/BifrostQL/guides/ldap/) |
-| MCP | stdio, or `/mcp` on host HTTP | stdio process or host Kestrel HTTP (`McpAuthMode.FailClosed` default) | [MCP server](/BifrostQL/guides/mcp-server/) |
+Access rules live in the `Metadata` list of `appsettings.json`, naming a table and its rules in braces ([metadata keys](/BifrostQL/reference/metadata-keys/)). Here are two rules for the shop:
 
-## Why protocol adapters share one pipeline
-
-Every security promise BifrostQL makes — tenant isolation, soft-delete invisibility, policy row scope, column read guards, audit stamping, optimistic concurrency — is implemented as a transformer that runs *inside* the query and mutation pipeline. A protocol front end that opened its own database connection, or built its own SQL, would sit **beside** that pipeline instead of behind it. Every one of those promises would then need to be re-implemented, re-tested, and kept in sync inside the adapter — and the first time it drifted, the adapter would be a tenant-data leak with a novel wire format.
-
-Five decisions prevent a second data path.
-
-## Five protocol adapter design decisions
-
-### 1. Adapters own the wire and the codec
-
-An adapter's whole job is listening for requests in its own protocol and translating between that wire format and Bifrost's programmatic surface. Execution always crosses the shared seam: reads go through `IQueryIntentExecutor`, writes through `IMutationIntentExecutor`. An adapter never touches `SqlExecutionManager`, a `DbConnection`, or SQL text. The seam is deliberately the *only* execution surface handed to adapters, so "take a shortcut into core" is not an available API call.
-
-The public hosting and intent contract, abridged (both intents also carry a `HiddenTableAccess` member, and `MutationIntent` a `Restore` capability, that only BifrostQL's own assemblies can populate):
-
-```csharp
-public interface IProtocolAdapter
-{
-    Task StartAsync(CancellationToken cancellationToken);
-    Task StopAsync(CancellationToken cancellationToken);
-}
-
-public sealed class QueryIntent
-{
-    public required GqlObjectQuery Query { get; init; }
-    public IDictionary<string, object?> UserContext { get; init; } = new Dictionary<string, object?>();
-    public string? Endpoint { get; init; }
-}
-
-public sealed class MutationIntent
-{
-    public required string Table { get; init; }
-    public required MutationIntentAction Action { get; init; } // Insert, Update, Delete (Restore is internal-only)
-    public required IReadOnlyDictionary<string, object?> Data { get; init; }
-    public IReadOnlyList<object?>? PrimaryKey { get; init; }
-    public IDictionary<string, object?> UserContext { get; init; } = new Dictionary<string, object?>();
-    public IReadOnlyDictionary<string, object?> ModuleArguments { get; init; } = ModuleApiRegistry.EmptyArguments;
-    public string? Endpoint { get; init; }
-}
+```text
+dbo.orders { tenant-filter: region }
+dbo.customers { policy-actions: read; policy-read-deny: email }
 ```
 
-Registering an adapter and executing one read through the seam:
+The first rule isolates `dbo.orders` by tenant (each region's slice of data) on the `region` column. The second blocks callers from reading or filtering on `email` in `dbo.customers`.
 
-```csharp
-// Register the adapter (single-database or multi-database options):
-builder.Services.AddBifrostQL(o => o.AddProtocolAdapter<MyAdapter>());
+A caller's region comes from a claim on the login, not from the user name itself. Your login store puts the region in the tenant claim (`"bifrost:tenant"`, `LocalAuthClaims.Tenant`), and BifrostQL reads that claim without guessing from the user name.
 
-// Inside the adapter's read handler:
-await using var scope = _services.CreateAsyncScope();
-var carrier = new DefaultHttpContext { RequestServices = scope.ServiceProvider, User = principal };
-var userContext = await _authFactory.CreateUserContextAsync(carrier, carrier.RequestServices, ct);
+Because those rules run in the shared pipeline, RESP (the Redis wire protocol) enforces the same isolation as GraphQL. Here's `redis-cli` over TLS fetching orders 1, 2, and 3 for `west` and `east`:
 
-var model = await _queryExecutor.GetModelAsync(endpoint);
-if (!model.TryGetTableFromDbName(tableName, out var table))
-    throw BifrostErrorSink.LookupMiss(
-        "The requested table was not found.",
-        $"Table lookup miss: '{tableName}'.",
-        nameof(MyAdapter));
+```text
+# Signed in with tenant west
+> MGET orders:1 orders:2 orders:3
+1) "{\"id\":1,\"region\":\"west\",\"status\":\"open\",...}"
+2) (nil)
+3) "{\"id\":3,\"region\":\"west\",\"status\":\"shipped\",...}"
 
-var query = new GqlObjectQuery
-{
-    DbTable = table,
-    SchemaName = table.TableSchema,
-    TableName = table.DbName,
-    GraphQlName = table.GraphQlName,
-    Path = table.GraphQlName,
-};
-foreach (var column in columns)
-    query.ScalarColumns.Add(new GqlObjectColumn(column));
-
-var result = await _queryExecutor.ExecuteAsync(
-    new QueryIntent { Query = query, UserContext = userContext, Endpoint = endpoint }, ct);
+# Signed in with tenant east
+> MGET orders:1 orders:2 orders:3
+1) (nil)
+2) "{\"id\":2,\"region\":\"east\",\"status\":\"shipped\",...}"
+3) (nil)
 ```
 
-See the [Protocol Adapter Authoring guide](/BifrostQL/guides/protocol-adapters/) for the full read, write, and hosting walkthrough.
+Each hit returns the order row as JSON, shortened with `...`, while another region's order returns `(nil)`. Filtering `orders` by `region = east` as `west` returns zero rows.
 
-### 2. Transformers apply inside the pipeline, where they cannot be bypassed
+## How the front doors meet
 
-Filter transformers (tenant isolation, soft-delete, policy row scope, column read guards) are applied inside `SqlExecutionManager`; mutation transformers (tenant pinning, soft-delete rewrite, validation, audit, optimistic concurrency) inside `TableMutationPipeline`. The intent executors are thin compositions that delegate to exactly those two components — `QueryIntentExecutor` and `MutationIntentExecutor` deliberately have no code path that could run SQL without them. A request that reaches SQL has, by construction, already been transformed. There is no flag, parameter, or alternative overload that skips the chain.
+A **protocol adapter** is a class that BifrostQL starts and stops with the host (`IProtocolAdapter`): **pgwire**, the Postgres wire protocol, along with RESP, LDAP, gRPC, and MCP. OData, S3, feeds, and Prometheus are HTTP middleware on the host's web server instead.
 
-### 3. Identity is projected through one shared, fail-closed factory
+OData, S3, and the protocol adapters decode requests into **intents** (structured read or write objects carrying data and identity, with no SQL text) for shared executors; Binary WebSocket isn't one of them and hands GraphQL to `IBifrostEngine`. Every door then crosses one **transformer** pipeline, the hooks that rewrite reads and writes before SQL runs:
 
-Every transport gate — the HTTP GraphQL middleware, the binary WebSocket middleware, and every protocol adapter — resolves caller identity through the single `IBifrostAuthContextFactory` service. One projection of principal → user context means the fail-closed semantics can never drift between front doors:
+```text
+GraphQL/HTTP ─► auth-context factory ─► GraphQL middleware ─┐
+Binary WS    ─► auth-context factory ─► IBifrostEngine     ─┤
+                                                            ├─► transformer pipeline ─► SQL
+OData        ─┐                                             │   (security & data
+S3            │                                             │    filters always run)
+gRPC          ├─► auth-context factory ─► intent executors ─┘
+pgwire        │
+RESP          │
+LDAP          │
+MCP          ─┘
+```
 
-- an authenticated principal yields the full claim projection;
-- an unauthenticated request yields an empty context — which downstream tenant transformers then refuse on tenant-filtered tables (`Tenant context required`), exactly as for an unauthenticated GraphQL request;
-- once `AddBifrostOidcClaimMappers` is registered, a token from an OIDC issuer with no claim mapper **throws** rather than yielding a degraded identity. Without that registration no issuer is rejected: every authenticated principal is read through the local-auth claim shape (`NameIdentifier`, then `sub`, then `Name`).
+## Shipped front doors
 
-Adapters must not invent their own claim mapping; identity arrives on the adapter's wire and is projected through the factory. Because `IBifrostAuthContextFactory.CreateUserContextAsync` takes an `HttpContext`, a raw-wire adapter constructs a `DefaultHttpContext` carrying the authenticated `ClaimsPrincipal` and a per-call `AsyncServiceScope` as `RequestServices`, then awaits `CreateUserContextAsync` so any registered `IGrantResolver` runs asynchronously.
+None of these doors expose data out of the box. OData and S3 are HTTP middleware (`UseBifrostOData`, `UseBifrostS3`) with `Enabled = false`. gRPC, pgwire, RESP, LDAP, and MCP exist only if `Program.cs` adds them, and the four TCP doors bind loopback `127.0.0.1`. MCP defaults to `McpAuthMode.FailClosed`, so it answers nobody until you pick an auth mode.
 
-### 4. Shipped raw-wire adapters share one admitted-session lifecycle
+| Front door | Who uses it | Where it listens by default |
+|---|---|---|
+| Binary WebSocket | WebSocket GraphQL clients | Host WebSocket via `IBifrostEngine` |
+| [OData v4](/BifrostQL/guides/odata/) | Excel and BI tools | `/odata` on host HTTP (`RoutePrefix`) |
+| [S3](/BifrostQL/guides/s3/) | S3 object clients | `/s3` on host HTTP (`PathPrefix`) |
+| [gRPC](/BifrostQL/guides/grpc/) | Typed HTTP/2 services | `127.0.0.1:5090` (`GrpcWireOptions.BindAddress`) |
+| [pgwire](/BifrostQL/guides/pgwire/) | `psql` and Postgres BI tools | `127.0.0.1:5432` (`PgWireOptions.BindAddress`) |
+| [RESP](/BifrostQL/guides/resp/) | Legacy services and `redis-cli` | `127.0.0.1:6379` (`RespWireOptions.BindAddress`) |
+| [LDAP / LDAPS](/BifrostQL/guides/ldap/) | Directory clients | `127.0.0.1:389` (`LdapWireOptions.BindAddress`; `LdapsPort` null, off) |
+| [MCP](/BifrostQL/guides/mcp-server/) | AI and MCP tools | `stdio` or HTTP, whichever the host sets up (neither is default) |
 
-A raw-wire front door owes two guarantees on a port an unauthenticated peer can reach: an admission slot counted at **accept** — ahead of any read, TLS handshake or credential lookup — and a **pre-auth deadline** that reclaims it from a peer that never authenticates. A slot taken at accept is only reclaimable by a deadline, because a silent socket costs the peer nothing.
+## What every door shares
 
-`ProtocolSessionHost` owns that lifecycle — acquire, arm, run, release — and `ProtocolPreAuthDeadline` owns the rule itself. Only a *credentialed* action retires the deadline; every free action (an anonymous bind, an unauthenticated ping, StartTLS, version negotiation, a cancel request) leaves an armed deadline exactly where it is, because none of them is rate limited and none proves who sent it. A deadline any of them could move is renewable at will, which is the same as no deadline.
+Security and data rules always run in the shared pipeline; a door can't turn them off. Optional application modules (priority 200+) follow the active **profile**, the setting that selects which optional modules run, and stay off under the system default profile.
 
-All shipped raw-wire adapters (pgwire, RESP, and LDAP) share this implementation. `ProtocolSessionHost`, `ProtocolPreAuthDeadline`, `ProtocolConnectionLimiter`, and `AdapterIdentityProjection` are `internal` to `BifrostQL.Server`, so third-party raw-wire adapters cannot inherit from them and must implement admission-at-accept and a pre-auth deadline in their own connection middleware. The public seams for third-party authors are `IProtocolAdapter`, `IBifrostAuthContextFactory`, `IQueryIntentExecutor`, and `IMutationIntentExecutor`.
+- **Own rows only**: Because the pipeline adds the tenant filter, callers on `dbo.orders` see only their region's rows, and caller values bind as SQL parameters (`WHERE [orders].[region] = @p0`), never inline SQL.
+- **Tenant pinned on inserts**: Inserts on `dbo.orders` stamp the caller's tenant even when a request sends another region, so `west` inserting `region: east` stores `west`.
+- **Other tenants' rows look absent**: Cross-tenant reads, updates, and deletes act as if those rows weren't there. When `west` updates or deletes `east`'s order 2, the write reports zero affected rows, though a single-key update's `value` field still returns the key, here `2`.
+- **Soft-deleted rows stay gone**: On soft-delete tables, deleted rows never appear in reads, and deletes become stamped updates.
+- **Denied columns are refused**: To block filter probes, selecting or filtering `email` in `dbo.customers` fails with `ACCESS_DENIED` (`The query references a field that is not permitted by authorization policy.`). Doors that always return whole rows may omit denied columns; see their guides.
+- **Anonymous callers get an empty context**: The pipeline doesn't reject anonymous callers globally. On `dbo.orders`, the tenant filter refuses them with `ACCESS_DENIED`, while `dbo.customers` has no tenant filter and returns every row, so blocking anonymous callers is each door's job.
+- **Unmapped logins fail closed**: With OIDC claim mappers registered, an unmapped issuer throws instead of degrading identity. Without them, a signed-in caller's user ID comes from `NameIdentifier`, `sub`, or `Name` in order, and callers with none are refused.
+- **Reads share a row limit**: To stop one query from dumping a table, every door caps reads at `max-query-rows`, defaulting to 10,000 rows.
+- **Retried writes don't double-write**: On doors that carry an operation ID, retrying a single-row write with the same operation ID returns the first result without writing again. GraphQL uses `_operationId`, gRPC uses `idempotency-key`, and MCP uses `operation_id`. Batch writes lack operation IDs, and omitting one on an `operation-id: required` table fails with `OPERATION_ID_REQUIRED`.
+- **Invalid metadata stops the endpoint**: With a bad metadata rule, the host still starts, but GraphQL requests on that endpoint get HTTP 200 with `The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem.` The other doors serve no data on that endpoint until the rule is corrected, and the log names the table, key, and problem.
 
-### 5. Non-HTTP hosting goes through Kestrel connection handlers
+## What stays GraphQL-only
 
-Adapters are hosted as `IHostedService` instances (one wrapper per adapter): the host starts them during startup and stops them during graceful shutdown, and a `StartAsync` failure **aborts host startup** — a bind error never produces a host that looks healthy while its front door is dead. Raw TCP protocols bind their port through Kestrel's connection middleware (`Listen(options.BindAddress, port, l => l.UseConnectionHandler<T>())`, where `BindAddress` defaults to loopback) rather than a hand-rolled `Socket` accept loop, so Kestrel owns accept, backpressure, and shutdown draining. `IProtocolAdapter`, `IQueryIntentExecutor`, and `IMutationIntentExecutor` take no `HttpContext` — the intent APIs accept plain data plus a user context dictionary, so the same execution APIs work for protocols with no HTTP request. Only `IBifrostAuthContextFactory` takes an `HttpContext`; raw-wire adapters pass a synthetic `DefaultHttpContext` carrying `User` and `RequestServices`.
+History trail reads need a GraphQL-specific resolver and don't have an intent equivalent, so callers read change history over GraphQL. Restoring a soft-deleted row requires an internal capability reserved for BifrostQL's undo engine, so non-GraphQL callers are refused when they ask for a restore.
 
-## Guarantees every protocol adapter inherits
+## Building your own adapter
 
-For any adapter — including ones written by third parties — the following hold without the adapter doing anything beyond using the seam:
-
-- Tenant-filtered tables only ever return the caller's tenant rows; the tenant predicate is injected by the pipeline, not the adapter's codec.
-- Soft-deleted rows never surface on reads; deletes on soft-delete tables become stamped updates.
-- Inserts pin the caller's tenant even when the wire request claims another; cross-tenant updates and deletes match nothing (the same silent no-op the GraphQL path produces).
-- Policy-denied columns are rejected whether selected *or* used as a filter (no boolean-oracle leak).
-- All caller values bind as SQL parameters — the intent API accepts data structures, not SQL fragments, so there is nothing to concatenate.
-- Missing identity fails closed instead of widening scope.
-
-Because the guarantee is a property of the seam, it can be asserted as a reusable test suite: every adapter derives `ProtocolAdapterConformanceTests` from the in-repo test library at `tests/BifrostQL.AdapterConformance` (not a published NuGet package) and proves, over its *real* wire path, that tenant isolation, parameterization, policy guards, and the mutation transformer chain all hold. A new adapter passes the same conformance tests as every shipped one; run your derived test project with `dotnet test`; see the [conformance kit section of the authoring guide](/BifrostQL/guides/protocol-adapters/#proving-safety-the-conformance-kit).
-
-A new security transformer, a bug fix in tenant scoping, or an added audit rule lands once in the pipeline and applies to every front door simultaneously. Adapters never need a coordinated release to stay safe.
-
-## What intent-based adapters do not get
-
-- **Operation IDs for idempotent writes.** `MutationIntent` has no operation-id field; operation IDs are only accepted on GraphQL mutations (`_operationId`) or via the HTTP `Idempotency-Key` header. A write through an intent-based adapter to a table declaring `operation-id: required` is refused with `OPERATION_ID_REQUIRED` before any transformer runs.
-- **GraphQL-only query resolvers.** `IQueryIntentExecutor` runs `GqlObjectQuery` reads, including `GroupedAggregate` queries, while resolvers that require `IBifrostFieldContext` — such as pivot (`ResolvePivotAsync`) and history trail reads (`ResolveHistoryTrailAsync`) — are GraphQL-only.
-- **GraphQL-only write shapes and internal restore.** `IMutationIntentExecutor` supports single-row `Insert`, `Update`, and `Delete` plus single-table transactional batches (`ExecuteBatchAsync`). The `Restore` action requires the internal `MutationRestoreCapability` reserved for the deferred undo engine and is refused for external callers.
+A custom adapter owns its wire framing, codec, and listener as a hosted `IProtocolAdapter`, whose startup failure aborts the host so a bad port never hides behind a healthy server. It leaves identity and execution to BifrostQL: project credentials through `IBifrostAuthContextFactory`, send reads and pivots to `IQueryIntentExecutor`, and send single-row or single-table transactional batch writes to `IMutationIntentExecutor`. Because .NET won't stop third-party code from opening a database connection, staying on those executors keeps the shared rules intact. BifrostQL's raw-wire session host is internal, so a raw-TCP adapter also owns its connection limit at accept and a pre-auth login deadline against silent sockets. A listener added in code can replace the addresses from `--urls` or `ASPNETCORE_URLS` and silently drop GraphQL, so follow the [Protocol Adapter Authoring guide](/BifrostQL/guides/protocol-adapters/) for contracts, registration, and hosting. Test your wire path with `ProtocolAdapterConformanceTests` in [Proving safety: the conformance kit](/BifrostQL/guides/protocol-adapters/#proving-safety-the-conformance-kit) (used by every shipped door except S3 in `tests/BifrostQL.AdapterConformance`).
 
 ## Related
 
-- [Authoring a Custom Protocol Adapter](/BifrostQL/guides/protocol-adapters/) — full walkthrough of `IProtocolAdapter`, identity projection, read/write intents, and Kestrel hosting.
-- [Proving safety: the conformance kit](/BifrostQL/guides/protocol-adapters/#proving-safety-the-conformance-kit) — how to derive `ProtocolAdapterConformanceTests` and run it against your adapter.
-- [GraphQL API Authentication and OIDC](/BifrostQL/guides/authentication/) — how `AppIdentity` and `IdentityContextMapper` build the user context every adapter shares.
-- [Row and Column Authorization Policies](/BifrostQL/guides/authorization/) — the metadata-driven policy evaluator enforced across every front door.
+- [Authoring a Custom Protocol Adapter](/BifrostQL/guides/protocol-adapters/): The guide covers `IProtocolAdapter`, identity projection, intents, and Kestrel hosting.
+- [Proving safety: the conformance kit](/BifrostQL/guides/protocol-adapters/#proving-safety-the-conformance-kit): It shows how to run `ProtocolAdapterConformanceTests` against your adapter.
+- [GraphQL API Authentication and OIDC](/BifrostQL/guides/authentication/): The guide configures `AppIdentity` and `IdentityContextMapper` for the shared context.
+- [Row and Column Authorization Policies](/BifrostQL/guides/authorization/): It explains the metadata rules enforced across every door.

@@ -31,8 +31,18 @@ namespace BifrostQL.Core.Resolvers
                 return JoinRowIndex.Build(tableData.data, indices);
             });
 
-        private JoinRowIndex GetAggregateIndex(string sqlKey, (IDictionary<string, int> index, IList<object?[]> data) tableData, int keyIndex)
-            => _aggregateIndexes.GetOrAdd(sqlKey, _ => JoinRowIndex.Build(tableData.data, new[] { keyIndex }));
+        /// <summary>The position of each column in a result set, or null when one is missing.</summary>
+        internal static int[]? IndicesOf(IDictionary<string, int> index, IReadOnlyList<string> columns)
+        {
+            var indices = new int[columns.Count];
+            for (var i = 0; i < columns.Count; i++)
+                if (!index.TryGetValue(columns[i], out indices[i]))
+                    return null;
+            return indices;
+        }
+
+        private JoinRowIndex GetAggregateIndex(string sqlKey, (IDictionary<string, int> index, IList<object?[]> data) tableData, int[] keyIndices)
+            => _aggregateIndexes.GetOrAdd(sqlKey, _ => JoinRowIndex.Build(tableData.data, keyIndices));
 
         public ReaderEnum(
             GqlObjectQuery gqlObjectQuery,
@@ -146,19 +156,18 @@ namespace BifrostQL.Core.Resolvers
             {
                 var tableData = _tables[aggregate.SqlKey!];
                 var valueFound = tableData.index.TryGetValue(aggregate.FinalColumnGraphQlName, out int valueIndex);
-                var keyFound = tableData.index.TryGetValue("srcId", out int keyIndex);
-                if (!valueFound || !keyFound)
+                var keyIndices = IndicesOf(tableData.index, aggregate.ResultKeyColumns);
+                if (!valueFound || keyIndices is null)
                     throw new BifrostExecutionError($"Unable to find aggregate column: {name} on table: {level.Alias}:{level.GraphQlName}");
-                // Probe by the column the aggregate actually joined on (emitted as
-                // srcId), NOT the table PK. For a ManyToOne first hop the srcId is the
-                // child FK, so probing by PK matched the wrong rows / null. This key is
+                // Probe by the columns the aggregate actually joined on (emitted as its
+                // result keys), NOT the table PK. For a ManyToOne first hop the key is the
+                // child FK, so probing by PK matched the wrong rows / null. These are
                 // guaranteed present in the base SELECT by AddSqlParameterized.
-                if (!table.index.TryGetValue(aggregate.ParentKeyColumnDbName, out int parentKeyIndex))
-                    throw new BifrostExecutionError(
-                        $"Aggregate correlation column '{aggregate.ParentKeyColumnDbName}' is not present in the base result set for {level.Alias}:{level.GraphQlName}.");
-                var parentKeyValue = table.data[row][parentKeyIndex];
-                var aggregateIndex = GetAggregateIndex(aggregate.SqlKey!, tableData, keyIndex);
-                var group = aggregateIndex.First(new[] { parentKeyValue });
+                var parentKeyIndices = IndicesOf(table.index, aggregate.ParentKeyColumnDbNames)
+                    ?? throw new BifrostExecutionError(
+                        $"Aggregate correlation columns '{string.Join(", ", aggregate.ParentKeyColumnDbNames)}' are not present in the base result set for {level.Alias}:{level.GraphQlName}.");
+                var aggregateIndex = GetAggregateIndex(aggregate.SqlKey!, tableData, keyIndices);
+                var group = aggregateIndex.First(parentKeyIndices.Select(i => table.data[row][i]).ToArray());
                 var value = group is null ? aggregate.NoRowsValue : group[valueIndex];
                 // Route through the single DbConvert choke point so an all-NULL
                 // SUM/MIN/etc (DBNull) becomes null and does not break GraphQL scalar

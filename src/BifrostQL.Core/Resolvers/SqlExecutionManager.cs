@@ -881,17 +881,17 @@ namespace BifrostQL.Core.Resolvers
             {
                 if (aggregate.SqlKey is null || !data.TryGetValue(aggregate.SqlKey, out var aggregateData))
                     continue;
+                var keyIndices = ReaderEnum.IndicesOf(aggregateData.index, aggregate.ResultKeyColumns);
+                var parentKeyIndices = ReaderEnum.IndicesOf(tableData.index, aggregate.ParentKeyColumnDbNames);
                 if (!aggregateData.index.TryGetValue(aggregate.FinalColumnGraphQlName, out var valueIndex)
-                    || !aggregateData.index.TryGetValue("srcId", out var keyIndex)
-                    || !tableData.index.TryGetValue(aggregate.ParentKeyColumnDbName, out var parentKeyIndex))
+                    || keyIndices is null || parentKeyIndices is null)
                     throw new BifrostExecutionError(
                         $"Aggregate '{aggregate.FinalColumnGraphQlName}' could not be correlated to its parent rows.");
 
-                var byParent = JoinRowIndex.Build(aggregateData.data, new[] { keyIndex });
+                var byParent = JoinRowIndex.Build(aggregateData.data, keyIndices);
                 for (var i = 0; i < rows.Count && i < tableData.data.Count; i++)
                 {
-                    var parentKey = tableData.data[i][parentKeyIndex];
-                    var group = byParent.First(new[] { parentKey });
+                    var group = byParent.First(parentKeyIndices.Select(key => tableData.data[i][key]).ToArray());
                     var value = group is null ? aggregate.NoRowsValue : ReaderEnum.DbConvert(group[valueIndex]);
                     ((Dictionary<string, object?>)rows[i])[aggregate.FinalColumnGraphQlName] =
                         aggregate.ResultScalar is { } resultScalar

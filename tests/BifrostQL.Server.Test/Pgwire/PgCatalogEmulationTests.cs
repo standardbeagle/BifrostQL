@@ -253,7 +253,66 @@ namespace BifrostQL.Server.Test.Pgwire
             ok.HasError.Should().BeFalse();
         }
 
+        // ---- current_schema() --------------------------------------------------
+
+        [Theory]
+        [InlineData("SELECT current_schema()", "dbo", "dbo")]
+        [InlineData("select current_schema;", "dbo", "dbo")]
+        [InlineData("SELECT current_schema()", "public", "sales,public,dbo")]
+        [InlineData("SELECT current_schema()", "dbo", "archive,dbo")]
+        [InlineData("SELECT current_schema()", "archive", "sales,archive")]
+        public async Task CurrentSchema_IsASchemaTheVisibleTablesAreIn(string sql, string expected, string schemas)
+        {
+            await using var session = await PgSession.StartAsync(SchemasExecutor(schemas.Split(',')), MemberPrincipal());
+
+            await session.Client.SendQueryAsync(sql);
+            var current = await session.Client.ReadQueryResultAsync().WaitAsync(Timeout);
+            await session.Client.SendQueryAsync(
+                $"SELECT table_name FROM information_schema.tables WHERE table_schema = '{expected}'");
+            var tables = await session.Client.ReadQueryResultAsync().WaitAsync(Timeout);
+
+            current.HasError.Should().BeFalse();
+            current.Fields.Select(f => f.Name).Should().Equal("current_schema");
+            current.Rows.Should().ContainSingle().Which[0].Should().Be(expected);
+            tables.Rows.Should().NotBeEmpty("the schema current_schema() names holds tables");
+        }
+
+        /// <summary>A schema the caller can read nothing in is not named, as the catalog does not list it either.</summary>
+        [Fact]
+        public async Task CurrentSchema_IsNull_WhenTheCallerCanReadNoTable()
+        {
+            var secret = Table("audit_log",
+                policyActions: "read[admin],create",
+                columns: new[] { Col("id", "int", ordinal: 1, isPrimaryKey: true) });
+            await using var session = await PgSession.StartAsync(TablesExecutor(secret), MemberPrincipal());
+
+            await session.Client.SendQueryAsync("SELECT current_schema()");
+            var current = await session.Client.ReadQueryResultAsync().WaitAsync(Timeout);
+
+            current.HasError.Should().BeFalse();
+            current.Rows.Should().ContainSingle().Which[0].Should().BeNull();
+        }
+
         // ---- fixtures --------------------------------------------------------
+
+        /// <summary>One readable table per schema, in the order given.</summary>
+        private static IQueryIntentExecutor SchemasExecutor(params string[] schemas) =>
+            TablesExecutor(schemas.Select(schema =>
+            {
+                var table = Table($"{schema}_items", Col("id", "int", ordinal: 1, isPrimaryKey: true));
+                table.TableSchema.Returns(schema);
+                return table;
+            }).ToArray());
+
+        private static IQueryIntentExecutor TablesExecutor(params IDbTable[] tables)
+        {
+            var model = Substitute.For<IDbModel>();
+            model.Tables.Returns(tables);
+            var executor = Substitute.For<IQueryIntentExecutor>();
+            executor.GetModelAsync(Arg.Any<string?>()).Returns(Task.FromResult(model));
+            executor.GetModelAsync(Arg.Any<string?>(), Arg.Any<IDictionary<string, object?>?>()).Returns(Task.FromResult(model));
+            return executor;
+        }
 
         private sealed class CapturedIntent { public QueryIntent? Intent { get; set; } }
 

@@ -284,6 +284,11 @@ apply each breaking or behaviour-change step on the way.
 
 - **The Assistant keeps a question asked the moment the chat opens.** The pane could clear it and stay on the welcome
   screen.
+- **One failing outbox event no longer holds up the others.** After a failed delivery the dispatcher slept that
+  event's back-off, up to five minutes, and every event written meanwhile waited with it. Now only the failed event
+  waits, and later events of the same row wait behind it. The rest go at the next 5-second poll.
+- **`OutboxRequeue.RequeueAsync` sends the re-queued events at once.** Without a PostgreSQL wake channel, or while
+  another event was backing off, they waited for the dispatcher's next pass.
 - **A `ttl` purge queues a row for approval once.** On a table with `approval: enabled`, each pass queued every expired
   row again while the first delete was still pending. A pass now passes over a row whose purge is pending. Approving
   the change deletes the row. After a rejection, the next pass queues the row again. Purges queued before the upgrade

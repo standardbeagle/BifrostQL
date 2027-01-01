@@ -672,7 +672,25 @@ public sealed class MutationTransformersWrap : IMutationTransformers
 
     public int Count => Transformers.Count;
 
-    public async ValueTask<MutationTransformResult> TransformAsync(
+    public ValueTask<MutationTransformResult> TransformAsync(
+        IDbTable table,
+        MutationType mutationType,
+        Dictionary<string, object?> data,
+        MutationTransformContext context)
+        => Observers.EngineWriteMeasurement.Current is null
+            ? RunChainAsync(table, mutationType, data, context)
+            : TimedChainAsync(table, mutationType, data, context);
+
+    private async ValueTask<MutationTransformResult> TimedChainAsync(
+        IDbTable table, MutationType mutationType, Dictionary<string, object?> data, MutationTransformContext context)
+    {
+        var start = Observers.EngineWriteMeasurement.Timestamp();
+        var result = await RunChainAsync(table, mutationType, data, context);
+        Observers.EngineWriteMeasurement.AddTransformerTime(start);
+        return result;
+    }
+
+    private async ValueTask<MutationTransformResult> RunChainAsync(
         IDbTable table,
         MutationType mutationType,
         Dictionary<string, object?> data,
@@ -693,6 +711,7 @@ public sealed class MutationTransformersWrap : IMutationTransformers
         // built from its output, shares one name space; keys that are already column
         // names (tenant, soft-delete, audit) pass through untouched.
         var currentData = Resolvers.DbParameterBinder.ToDbColumnKeys(table, data);
+        Approval.ApprovalInterceptMutationHook.NoteSentColumns(table, context, currentData.Keys);
         // A pointer the server made becomes its text here; one the caller sent is judged below.
         var callerPointers = Storage.FilePointerGuard.TakeCallerPointers(table, mutationType, currentData);
         // Binary columns arrive as base64 text (the form reads emit); bind their bytes.

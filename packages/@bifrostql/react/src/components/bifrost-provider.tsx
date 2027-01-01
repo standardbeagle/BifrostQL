@@ -1,4 +1,4 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, useContext, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   QueryClient,
@@ -6,6 +6,8 @@ import {
   QueryClientProvider,
 } from '@tanstack/react-query';
 import type { BifrostConfig } from '../types';
+import { AUTH_GATE, AuthGate } from '../utils/auth-gate';
+import { bifrostCacheScope } from '../utils/invalidation';
 
 export const BifrostContext = createContext<BifrostConfig | null>(null);
 
@@ -51,8 +53,17 @@ export function BifrostProvider({
 
   const queryClient = externalClient ?? (parentClient ? null : internalClient);
 
+  // Another scope is another server: its session is not this one's.
+  const scope = bifrostCacheScope(config);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const gate = useMemo(() => new AuthGate(), [scope]);
+  const value = useMemo(
+    () => ({ ...config, [AUTH_GATE]: gate }),
+    [config, gate],
+  );
+
   const contextContent = (
-    <BifrostContext.Provider value={config}>{children}</BifrostContext.Provider>
+    <BifrostContext.Provider value={value}>{children}</BifrostContext.Provider>
   );
 
   if (queryClient) {

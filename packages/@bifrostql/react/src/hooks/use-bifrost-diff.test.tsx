@@ -93,6 +93,38 @@ describe('useBifrostDiff', () => {
     });
   });
 
+  it('refetches after a write, not after a diff that changed nothing', async () => {
+    globalThis.fetch = createFetchMock({ data: { users: 1 } });
+    const invalidate = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+    const onSuccess = vi.fn();
+    const { result } = renderHook(
+      () =>
+        useBifrostDiff({
+          table: 'users',
+          idField: 'id',
+          invalidateQueries: ['users'],
+          onSuccess,
+        }),
+      { wrapper: createWrapper() },
+    );
+    const row = { name: 'John', age: 30 };
+
+    await act(async () => {
+      await result.current.mutateAsync({ id: 1, original: row, updated: row });
+    });
+    expect(invalidate).not.toHaveBeenCalled();
+    expect(onSuccess).toHaveBeenCalledWith(null);
+
+    await act(async () => {
+      await result.current.mutateAsync({
+        id: 1,
+        original: row,
+        updated: { ...row, age: 31 },
+      });
+    });
+    expect(invalidate).toHaveBeenCalled();
+  });
+
   it('does not mutate when there are no changes', async () => {
     globalThis.fetch = createFetchMock({ data: { users: 1 } });
 

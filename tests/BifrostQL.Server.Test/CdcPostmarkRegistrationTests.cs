@@ -116,7 +116,8 @@ public class CdcPostmarkRegistrationTests
     {
         using var sp = Provider(new() { [WebhookEventSink.EndpointConfigKey] = "https://receiver.example/hook" });
 
-        sp.GetRequiredService<IEventSink>().Should().BeOfType<WebhookEventSink>();
+        sp.GetRequiredService<IEventSink>().Should().BeOfType<GuardedEventSink>()
+            .Which.Inner.Should().BeOfType<WebhookEventSink>();
     }
 
     [Fact]

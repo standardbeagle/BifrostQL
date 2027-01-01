@@ -192,7 +192,11 @@ wp_2_posts, wp_2_options             → group: "wp_2"
 wp_3_posts, wp_3_options             → group: "wp_3"
 ```
 
-Each group gets its own configuration, with foreign keys scoped within the group.
+A table belongs to the group with the longest prefix it has, so `wp_2_postmeta.post_id` links to `wp_2_posts`. What that group lacks is looked up in the group of the next shorter prefix: the sites of a network share `wp_users`, so `wp_2_posts.post_author` links there. A hidden table is never replaced by the same-named table of a shorter prefix.
+
+A nested prefix that is the name of a table is no group: `app_user_roles` and `app_user_logs` beside `app_users` stay in the `app_` group.
+
+`WordPressDetector` treats `{prefix}{number}_` with `posts` and `options` and no `users` as a further site of the `{prefix}` network. It gets the same foreign keys, labels and EAV pairs as the main site.
 
 ## Programmatic Usage
 

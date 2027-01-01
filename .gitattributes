@@ -17,6 +17,14 @@
 *.cmd text eol=crlf
 
 ###############################################################################
+# Changelogs: two changes that each add an entry at the same place keep both
+# (scripts/check-changelog-merge.sh). The merge queue goes by this; GitHub may
+# still mark such a pull request as conflicting.
+###############################################################################
+/CHANGELOG.md merge=union
+/site/src/content/docs/reference/changelog.md merge=union
+
+###############################################################################
 # Set default behavior for command prompt diff.
 #
 # This is need for earlier builds of msysgit that does not have it on by

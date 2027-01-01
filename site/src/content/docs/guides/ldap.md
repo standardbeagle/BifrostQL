@@ -1,478 +1,327 @@
 ---
 title: "LDAP Endpoint for SQL Users and Groups"
-description: "Expose users and groups from SQL tables as a read-only LDAPv3 directory. Configure LDAPS or StartTLS, map DNs and attributes, connect ldapsearch and Grafana."
+description: "Serve SQL user and group tables as a read-only LDAPv3 directory over LDAPS or StartTLS, then connect ldapsearch and Grafana."
 ---
 
-BifrostQL can answer LDAPv3 on a TCP port so directory clients—such as `ldapsearch`, Grafana's LDAP authentication, or an application client—can read your users and groups as directory entries. It is a [protocol adapter](/BifrostQL/concepts/protocol-adapters/): the wire is LDAP, and every read still runs through the same transformer pipeline as GraphQL, so tenant isolation, soft-delete, and policy read guards are enforced on the wire.
+Suppose your shop's staff and teams live in SQL Server, and Grafana wants an LDAP directory for sign-in. Keeping a separate directory server in step with SQL is a second job. BifrostQL's LDAP [protocol adapter](/BifrostQL/concepts/protocol-adapters/) answers read-only LDAPv3 searches straight from your mapped tables, using the same GraphQL pipeline that enforces read policies, soft-delete, and tenant (per-customer) filters.
 
-This read-only front door is not a general-purpose directory server such as OpenLDAP or Active Directory. It publishes only the tables you explicitly map, over the operations listed below, and answers everything outside that surface with a standard result code. Write verbs (add, modify, delete, and modifyDN) are not implemented and not planned.
+If you need directory writes, Active Directory features, SASL/Kerberos, or replication, run OpenLDAP or Active Directory instead. If your client speaks SQL, use [PostgreSQL Wire Protocol (pgwire)](/BifrostQL/guides/pgwire/).
 
-> Already have a running endpoint and want to validate `ldapsearch` or a real
-> Grafana login end to end? Jump to the
-> [LDAP Smoke Runbook](/BifrostQL/guides/ldap-smoke/).
+Once wired up, `ldapsearch` binds (LDAP's word for signing in) as Mia over LDAPS and reads her row and team straight from SQL Server:
 
-## Enabling the front door
-
-Register the adapter with `AddBifrostLdap` from the `BifrostQL.Server` package (`using BifrostQL.Server.Ldap;`). Authentication requires two host-supplied services: `ILdapCredentialStore` and `ILdapPasswordHasher`. Neither has a default registration. A listener registered without them still starts, but every bind is refused with `unwillingToPerform` (a credentialed bind over a cleartext connection gets `confidentialityRequired` first), so the front door never authenticates against a fallback credential source.
-
-```csharp
-using BifrostQL.Server.Ldap;
-
-builder.Services.AddBifrostLdap(o =>
-{
-    o.Port = 389;                                   // default 389 (the LDAP port)
-    o.LdapsPort = 636;                              // opt-in second port for implicit TLS; null = disabled
-    o.TlsCertificatePath = "/etc/bifrost/ldap.pfx"; // serves BOTH LDAPS and StartTLS
-    o.TlsCertificatePassword = pfxPassword;
-    o.Endpoint = "/graphql";                        // which BifrostQL endpoint to read; null = the only one
-    o.PagedResultsCookieSecret = cookieSecret;      // REQUIRED for multi-instance; see Paged results
-    // o.AnonymousBindEnabled = true;               // opt-in; even then, discovery only (default off)
-    // o.MemberOfEnabled = true;                    // opt-in reverse membership attribute (default off)
-});
-
-// REQUIRED for bind — the identity source and the hash verifier. No default registration.
-builder.Services.AddSingleton<ILdapCredentialStore, MyDirectoryCredentialStore>();
-builder.Services.AddSingleton<ILdapPasswordHasher, MyArgon2idHasher>();
-
-// OPTIONAL — the structured bind audit log and lockout hook.
-builder.Services.AddSingleton<ILdapBindObserver, MyBindAuditor>();
+```bash
+ldapsearch -x -LLL -H ldaps://127.0.0.1:1636 \
+  -D "uid=mia,ou=people,dc=shop,dc=example" -W \
+  -b "dc=shop,dc=example" "(uid=mia)"
 ```
 
-`LdapWireOptions` controls the listener, authentication, and search bounds (also listed in the [Host Options Reference](/BifrostQL/reference/host-options/#ldapwireoptions)).
+```text
+dn: uid=mia,ou=people,dc=shop,dc=example
+objectClass: inetOrgPerson
+uid: mia
+cn: Mia Torres
+mail: mia@example.com
+memberOf: cn=managers,ou=groups,dc=shop,dc=example
+```
 
-### Listener and TLS options
+Here's how to get there.
 
-| Option | Type | Default | Meaning |
-|--------|------|---------|---------|
-| `Port` | `int` | `389` | TCP port the cleartext listener binds. StartTLS is the route to confidentiality on it. |
-| `BindAddress` | `IPAddress` | `IPAddress.Loopback` | Address **both** listeners bind. An undeclared exposure posture is loopback; widening it (loopback → LAN → public) is an operator decision. |
-| `LdapsPort` | `int?` | `null` | Opt-in implicit-TLS port (conventionally `636`). Setting it **requires** a certificate: an LDAPS port with nothing to present aborts startup rather than becoming a second cleartext port. |
-| `ServerCertificate` | `X509Certificate2?` | `null` | Server certificate presented by both LDAPS and StartTLS. Takes precedence over `TlsCertificatePath`. A certificate with no private key aborts startup. |
-| `TlsCertificatePath` | `string?` | `null` | Path to a PKCS#12 (`.pfx`) file containing the server certificate and private key, used when `ServerCertificate` is null. A path that cannot be loaded aborts startup and is never treated as "no certificate configured". |
-| `TlsCertificatePassword` | `string?` | `null` | Password protecting `TlsCertificatePath`, when the file is encrypted. |
-| `Endpoint` | `string?` | `null` | Registered BifrostQL endpoint whose directory model this front door serves; `null` selects the single registered endpoint. Unset with several endpoints registered, or a path none is registered under, refuses to start. |
-| `MaxConnections` | `int` | `100` | Concurrent connections across **both** listeners, so opening LDAPS does not double the ceiling. Slots are taken at accept, before any TLS handshake. |
-| `IdleTimeout` | `TimeSpan` | `5 min` | How long a credentialed connection may sit idle before it is closed. |
-| `WriteTimeout` | `TimeSpan` | `1 min` | How long one response write or flush may wait on a peer that is not reading before the connection is closed. Before a credentialed bind, writes are also cut at the `AuthenticationTimeout` deadline. Must be positive. |
-| `TlsHandshakeTimeout` | `TimeSpan` | `30 s` | Deadline for a handshake on either surface; the admission slot is already held while it runs. |
-| `MaxMessageLength` | `int` | `1 MiB` (`1048576`) | Cap on one LDAPMessage, applied on the unauthenticated path before the body buffer is allocated. |
+## Before you start
 
-### Authentication limits
+You need four things on your machine:
 
-| Option | Type | Default | Meaning |
-|--------|------|---------|---------|
-| `AllowInsecureSimpleBind` | `bool` | `false` | **Development only.** Admits a credentialed bind on a cleartext connection. Enabling it logs a startup warning; it is never inferred from a missing certificate. |
-| `AnonymousBindEnabled` | `bool` | `false` | Whether an anonymous bind is admitted at all. Off by default; even when on, the session reaches only the RootDSE and the subschema. |
-| `AuthenticationTimeout` | `TimeSpan` | `30 s` | Session deadline fixed at accept. A connection that has not completed a credentialed bind by then is closed, including one stalled writing to a peer that does not read. An anonymous session lives only until this same deadline, and re-binding anonymously never extends it. A failed re-bind on a credentialed session drops it to anonymous and re-arms one window. |
-| `MaxPasswordLength` | `int` | `4096` | A longer presented password is refused **before** the adaptive hasher runs, so an oversized password cannot be used as a hash-DoS. |
-| `MaxBindAttemptsPerSource` | `int` | `100` | Bind attempts admitted per connection source per window. |
-| `MaxBindAttemptsPerAccount` | `int` | `10` | Bind attempts admitted per bind DN per window. |
-| `BindRateLimitWindow` | `TimeSpan` | `1 min` | The fixed window both bind caps are counted over. |
+- **The .NET 10 SDK** builds the host and runs a one-file program.
+- **SQL Server with the shop database** holds the sample tables; [shop.sql](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/quickstart/db/shop.sql) creates the database.
+- **Bash and OpenSSL** generate the local TLS certificate. On Windows, use WSL or Git Bash for the certificate commands (not tested there).
+- **`ldapsearch`** (`ldap-utils` on Debian and Ubuntu) queries the directory.
 
-### Search limits
+Create the host project and add the server and SQL Server packages:
 
-| Option | Type | Default | Meaning |
-|--------|------|---------|---------|
-| `MaxNestingDepth` | `int` | `32` | How deeply a filter may nest. The decoder recurses per level, so this cap prevents stack overflow on deeply nested filters. |
-| `MaxFilterComponents` | `int` | `1024` | Total filter nodes in one SearchRequest. |
-| `MaxSearchAttributes` | `int` | `1024` | Attributes one SearchRequest may name. |
-| `MaxSearchResults` | `int` | `1000` | Hard ceiling on entries from one search. A client's own `sizeLimit` can only narrow it. |
-| `MaxPageSize` | `int` | `500` | Largest page the paged-results control may request; a larger request is narrowed, never honoured. |
-| `SearchBatchSize` | `int` | `200` | Rows consumed per pipeline round trip while filling a page. Each fetch reads one extra row to tell a full batch from the last, and the model's `max-query-rows` ceiling narrows the batch to one below the ceiling (the ceiling is at least 2; a smaller value fails model load). |
-| `MaxSearchDuration` | `TimeSpan` | `30 s` | Wall-clock ceiling on one search; a client's `timeLimit` can only narrow it. |
-| `MaxMembersPerEntry` | `int` | `1000` | Cap on member DNs resolved for one group entry. Exceeding it answers `adminLimitExceeded` rather than returning a silently truncated member list. |
-| `MaxMembershipValuesPerSearch` | `int` | `10000` | Cap on `member` plus `memberOf` values one search request resolves, summed over every entry. Each membership read is limited to what is left before its rows are read. Exceeding it answers `adminLimitExceeded`. |
-| `MemberOfEnabled` | `bool` | `false` | Whether entries publish the reverse `memberOf` attribute. Off by default: it costs an extra bounded query per search. |
-| `PagedResultsCookieSecret` | `string?` | `null` | Secret keying the HMAC over paging cookies. Unset generates a random per-process key—safe, but cookies stop validating across restarts and across instances. |
-| `PagedResultsCookieTtl` | `TimeSpan` | `10 min` | How long a paging cookie stays valid. |
+```bash
+dotnet new web -n ShopDirectory
+cd ShopDirectory
+dotnet add package BifrostQL.Server
+dotnet add package BifrostQL.SqlServer
+```
 
-All limits are validated at registration and again at startup, so a value that would disable a guard aborts the host rather than quietly serving unbounded reads.
+## People and teams in SQL
+
+This walkthrough adds `staff`, `teams`, and `team_members` tables to the shop database and signs in as Mia. First, put `hash.cs` in its own folder beside `ShopDirectory` with no project file, and run `dotnet run hash.cs` there four times to hash four passwords, one each for `mia`, `leo`, `priya`, and `grafana`, getting an `AQAAAA...` hash each time:
+
+```csharp
+#:sdk Microsoft.NET.Sdk.Web
+using Microsoft.AspNetCore.Identity;
+
+Console.Error.Write("Password: ");
+Console.WriteLine(new PasswordHasher<string>().HashPassword("", Console.ReadLine()!));
+```
+
+Run this SQL in your shop database, replacing each `<hash>` with a hash from `hash.cs`. The `team_members` table has only the two foreign keys, so BifrostQL exposes the `staff` relationship on `teams` automatically.
+
+```sql
+CREATE TABLE staff (
+    id            INT IDENTITY PRIMARY KEY,
+    username      NVARCHAR(50)  NOT NULL UNIQUE,
+    full_name     NVARCHAR(100) NOT NULL,
+    email         NVARCHAR(200) NOT NULL,
+    password_hash NVARCHAR(200) NOT NULL,
+    active        BIT           NOT NULL DEFAULT 1
+);
+CREATE TABLE teams (
+    id          INT IDENTITY PRIMARY KEY,
+    name        NVARCHAR(50)  NOT NULL UNIQUE,
+    description NVARCHAR(200) NOT NULL
+);
+CREATE TABLE team_members (
+    team_id  INT NOT NULL REFERENCES teams(id),
+    staff_id INT NOT NULL REFERENCES staff(id),
+    PRIMARY KEY (team_id, staff_id)
+);
+INSERT INTO staff (username, full_name, email, password_hash) VALUES
+    ('mia',     'Mia Torres',              'mia@example.com',     '<hash>'),
+    ('leo',     'Leo Grant',               'leo@example.com',     '<hash>'),
+    ('priya',   'Priya Shah',              'priya@example.com',   '<hash>'),
+    ('grafana', 'Grafana service account', 'grafana@example.com', '<hash>');
+INSERT INTO teams (name, description) VALUES
+    ('managers', 'Store managers'), ('warehouse', 'Warehouse crew'), ('support', 'Customer support');
+INSERT INTO team_members (team_id, staff_id) VALUES (1, 1), (2, 2), (3, 3);
+```
+
+## Create a TLS certificate
+
+BifrostQL refuses credentialed binds over plain TCP, so you need a TLS certificate whose SAN (Subject Alternative Name) includes `127.0.0.1`. Back in `ShopDirectory`, export a password of your choice in `LDAP_PFX_PASSWORD` and run these commands in the same shell you'll use to start the host:
+
+```bash
+openssl req -x509 -newkey rsa:2048 -nodes -days 30 -keyout ca.key -out ca.crt -subj "/CN=Shop test CA"
+openssl req -newkey rsa:2048 -nodes -keyout ldap.key -out ldap.csr -subj "/CN=shop-ldap"
+openssl x509 -req -in ldap.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 30 -out ldap.crt \
+  -extfile <(printf "subjectAltName=IP:127.0.0.1")
+openssl pkcs12 -export -out ldap.pfx -inkey ldap.key -in ldap.crt -certfile ca.crt -passout env:LDAP_PFX_PASSWORD
+```
 
 ## Mapping tables into the directory
 
-Nothing is published without an explicit opt-in. A model opts in by declaring a base DN; a table opts in by declaring the objectClass its rows present as, the DN template that names each entry, and the attribute→column mappings a search returns. Six [metadata keys](/BifrostQL/reference/metadata-keys/#ldap) control the mapping:
+BifrostQL publishes nothing over LDAP until you declare a base DN (Distinguished Name, the root of the directory tree) on `:root` and mapping rules on each table. Put the connection string, ports, certificate path, and mapping rules in `appsettings.json`, with your own server and password in `ConnectionStrings:bifrost`. Ports `1389` and `1636` avoid Linux privileges below 1024; standard LDAP ports are `389` for StartTLS and `636` for LDAPS:
 
 ```json
 {
+  "ConnectionStrings": {
+    "bifrost": "Server=localhost;Database=shop;User Id=sa;Password=xxx;TrustServerCertificate=True"
+  },
+  "LdapPort": 1389,
+  "LdapsPort": 1636,
+  "Certificate": {
+    "Path": "ldap.pfx"
+  },
   "BifrostQL": {
+    "DisableAuth": true,
     "Metadata": [
-      ":root { ldap-base-dn: dc=example,dc=com }",
-      "dbo.users { ldap-object-class: inetOrgPerson; ldap-dn-template: uid={username},ou=people; ldap-attributes: uid=username,cn=full_name,mail=email; ldap-credential: password_hash }",
-      "dbo.groups { ldap-object-class: groupOfNames; ldap-dn-template: cn={name},ou=groups; ldap-attributes: cn=name,description=description; ldap-member: members }"
+      ":root { ldap-base-dn: dc=shop,dc=example }",
+      "dbo.staff { ldap-object-class: inetOrgPerson; ldap-dn-template: uid={username},ou=people; ldap-attributes: uid=username,cn=full_name,mail=email; ldap-credential: password_hash; policy-actions: read; policy-read-deny: password_hash }",
+      "dbo.teams { ldap-object-class: groupOfNames; ldap-dn-template: cn={name},ou=groups; ldap-attributes: cn=name,description=description; ldap-member: staff }"
     ]
   }
 }
 ```
 
-Multi-database hosts pass the same rule strings on `e.Metadata` inside `AddBifrostEndpoints(o => o.AddEndpoint(e => { ... }))`.
+`"DisableAuth": true` opens GraphQL on this machine for local testing while LDAP still requires a sign-in; remove it and configure [Authentication](/BifrostQL/guides/authentication/) before deploying. Each rule names `:root` or a table followed by semicolon-separated keys in braces; see the [Metadata Keys Reference](/BifrostQL/reference/metadata-keys/#ldap).
 
-| Key | Level | Meaning |
-|-----|-------|---------|
-| `ldap-base-dn` | model (`:root`) | The base DN every entry is rooted under. Required once any table opts in; a mapped model with nowhere to root its entries fails startup. Parsed as an RFC 4514 DN, the same parse the listener uses: escape a comma, plus, equals, or backslash in a value with a backslash (`o=Acme\, Inc,dc=example,dc=com`). |
-| `ldap-object-class` | table | Comma-separated objectClasses the rows present as. **Presence of this key is the opt-in**; a present-but-empty value is rejected. |
-| `ldap-dn-template` | table | The DN, relative to the base DN. The leftmost component is the RDN (`attribute={column}`), and every remaining component is a static `attribute=value` path segment. |
-| `ldap-attributes` | table | Comma-separated `attribute=column` mappings the directory returns. The RDN's naming attribute must appear here, or a search could never surface the value the entry is named by. |
-| `ldap-credential` | table | Marks the password-hash column on a mapped table as non-publishable across attributes, DNs, filters, and the subschema. No built-in credential store reads this key; a custom `ILdapCredentialStore` may read `LdapMappingConfig.FromTable(table).CredentialColumn`. See below. |
-| `ldap-member` | table | The relationship whose target rows are the entry's group members, surfaced as `member`. |
+Here `inetOrgPerson` and `groupOfNames` are the standard LDAP names for a person and a group. Each entry's DN joins three parts, so Mia becomes `uid=mia,ou=people,dc=shop,dc=example`:
 
-A table hidden with `visibility: hidden` is excluded from the directory entirely.
+- `uid=mia` is the RDN (Relative Distinguished Name), built from `uid={username}` and her row.
+- `ou=people` is the container from `ldap-dn-template`.
+- `dc=shop,dc=example` is the root from `ldap-base-dn`.
 
-### DN design
+Containers are derived from your templates automatically, and tables marked [`visibility: hidden`](/BifrostQL/reference/metadata-keys/) stay out of the directory.
 
-An entry's DN is its RDN plus the template's static components plus the base DN. `uid={username},ou=people` under `dc=example,dc=com` names a row with `username = 'ada'` as:
+On `dbo.staff`, `ldap-credential` hides `password_hash` on LDAP, while `policy-actions: read; policy-read-deny: password_hash` hides it on GraphQL and other endpoints.
 
-```
-uid=ada,ou=people,dc=example,dc=com
-```
+On `dbo.teams`, `ldap-member` names a one-to-many or many-to-many relationship; if a link table carries extra columns, declare the relationship first, as in `many-to-many: users:user_groups; ldap-member: users`.
 
-The static tail (`ou=people`) is the entry family's **container**, which is what a one-level search addresses. Containers are derived from the templates; they are not separate entries you configure.
+If a metadata rule is invalid, the host still starts, GraphQL answers HTTP 200 with `The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem.`, and the log names the table, key, and reason (such as `[ldap-member]` reporting `does not name a known relationship on the table`).
 
-Design rules the model enforces at load, so a typo fails fast rather than publishing the wrong directory:
+## Sign-in and start
 
-- **Exactly one placeholder, in the RDN.** Only the leftmost component may carry `{column}`; a placeholder anywhere else is rejected, so a DN can never depend on unresolved input.
-- **The naming attribute must be a returned attribute.**
-- **No duplicate attributes** in `ldap-attributes` (matched case-insensitively).
-- **Attribute syntax must match the column.** Well-known LDAP attributes carry a required syntax, and mapping one onto an incompatible column type (such as `description` onto an `INTEGER` column) fails model load:
-  - `DirectoryString`: `uid`, `cn`, `sn`, `givenName`, `displayName`, `mail`, `ou`, `o`, `dc`, `description`, `title`, `telephoneNumber`, `member`, `memberOf`
-  - `Integer`: `uidNumber`, `gidNumber`
-  - `GeneralizedTime`: `createTimestamp`, `modifyTimestamp`
+LDAP sign-in is your host's code, because BifrostQL ships no default `ILdapCredentialStore` or `ILdapPasswordHasher`. Without both, the listener still starts and refuses TLS binds with `unwillingToPerform` (`bind authentication is not enabled on this listener`). Over plain TCP without TLS, `confidentialityRequired`, result code 13, comes first even when no store is registered.
 
-  Attributes outside this registry are unconstrained, which lets you map custom columns. A column classifies as `GeneralizedTime` when it holds an unambiguous point in time (`date`, `datetime`, `datetime2`, `smalldatetime`, `datetimeoffset`, `timestamptz`, `timestamp with time zone`, `timestamp without time zone`). Bare `timestamp` is SQL Server's `rowversion` and classifies as `OctetString` (binary); `time` has no date and classifies as `DirectoryString`.
-- **No two tables may share a DN namespace.** Templates that normalize to the same shape are a rejected collision, not a silent overlap.
-
-### The credential column never leaves
-
-Bind authentication verifies passwords against whatever hash your `ILdapCredentialStore` returns; BifrostQL ships no built-in store that reads `ldap-credential` automatically. Declaring `ldap-credential` tells model load which column stores password hashes so the directory can enforce that the column never leaks, and exposes the resolved name via `LdapMappingConfig.FromTable(table).CredentialColumn` for custom stores that query the mapped table.
-
-A column named by `ldap-credential` is never a searchable or returned attribute, and model load rejects the mapping if:
-
-- the same column also appears as a source in `ldap-attributes` under **any** attribute name; or
-- the same column is the DN template's RDN naming column, which would put the password hash in every entry's DN.
-
-Both are refused at the parse boundary, so no configuration can publish a password hash. A search that *filters* on the credential column matches nothing and fetches nothing extra, and the column never appears in the subschema.
-
-## Authentication and identity mapping
-
-A client authenticates with an LDAP **simple bind**: a bind DN and a password. `ILdapCredentialStore.FindAsync(bindDn, cancellationToken)` resolves the DN to an `LdapCredentialRecord(PasswordHash, Principal, Enabled)`:
-
-- **`PasswordHash`** — the stored credential in a self-describing hash format (such as bcrypt `$2*`, Argon2id `$argon2id$`, or ASP.NET Core `PasswordHasher` PBKDF2). It is a **hash**, never a plaintext password: the bind path only hands it to `ILdapPasswordHasher.Verify`, and there is no code path that compares a plaintext.
-- **`Principal`** — the `ClaimsPrincipal` the account maps to. This is the *candidate* identity only: it is still projected through [`IBifrostAuthContextFactory`](/BifrostQL/guides/protocol-adapters/#identity-the-auth-context-factory), the same fail-closed seam the HTTP GraphQL and pgwire gates use. A subject-less or unmapped-issuer principal is rejected there.
-- **`Enabled`** — whether the account may bind at all.
-
-An unknown DN resolves to `null` and the bind fails. A store must never hand back an ambient or anonymous identity to stand in for a failed lookup. A store that throws is treated as an unknown DN, logged server-side, and never surfaced on the wire. The tenant and policy claims on the mapped principal scope every subsequent read; a principal that projects to an empty user context is rejected rather than degraded to anonymous.
-
-Because both `ILdapCredentialStore` and `ILdapPasswordHasher` have no built-in default, every deployment supplies its own implementations. The example below uses `LocalAuthClaims` so the default `IBifrostAuthContextFactory` projects the user ID, tenant, and role claims directly, and uses ASP.NET Core's `PasswordHasher<string>` (PBKDF2-HMAC-SHA512) for verification and `DecoyHash`:
+Add `StaffSignIn.cs` to verify passwords against `staff` with ASP.NET Core's `PasswordHasher<string>`, passing `"ldap"` as the authentication type so `ClaimsIdentity.IsAuthenticated` is `true`:
 
 ```csharp
 using System.Security.Claims;
 using System.Text;
-using BifrostQL.Server.Auth;
+using System.Text.RegularExpressions;
 using BifrostQL.Server.Ldap;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.SqlClient;
 
-public sealed class DirectoryCredentialStore : ILdapCredentialStore
+public sealed class StaffCredentialStore(IConfiguration config) : ILdapCredentialStore
 {
-    private readonly IUserRepository _users;
+    static readonly Regex Person = new("^uid=([a-z0-9]+),ou=people,dc=shop,dc=example$");
 
-    public DirectoryCredentialStore(IUserRepository users) => _users = users;
-
-    public async Task<LdapCredentialRecord?> FindAsync(string bindDn, CancellationToken cancellationToken)
+    public async Task<LdapCredentialRecord?> FindAsync(string dn, CancellationToken ct)
     {
-        var user = await _users.FindByBindDnAsync(bindDn, cancellationToken);
-        if (user is null)
-            return null;
-
-        // Pass an authenticationType ("ldap") so ClaimsIdentity.IsAuthenticated is true.
-        var identity = new ClaimsIdentity(
-            new[]
-            {
-                new Claim(ClaimTypes.NameIdentifier, user.Id),
-                new Claim(LocalAuthClaims.Tenant, user.TenantId),
-                new Claim(ClaimTypes.Role, user.Role),
-            },
-            authenticationType: "ldap");
-
-        return new LdapCredentialRecord(user.PasswordHash, new ClaimsPrincipal(identity), user.Enabled);
+        await using var db = new SqlConnection(config.GetConnectionString("bifrost"));
+        await db.OpenAsync(ct);
+        await using var find = new SqlCommand(
+            "SELECT password_hash, active FROM staff WHERE username = @name", db);
+        var name = Person.Match(dn).Groups[1].Value;
+        find.Parameters.AddWithValue("@name", name);
+        await using var row = await find.ExecuteReaderAsync(ct);
+        if (!await row.ReadAsync(ct)) return null;
+        var user = new ClaimsIdentity([new(ClaimTypes.NameIdentifier, name)], "ldap");
+        return new(row.GetString(0), new ClaimsPrincipal(user), row.GetBoolean(1));
     }
 }
 
-public sealed class AspNetLdapPasswordHasher : ILdapPasswordHasher
+public sealed class StaffPasswordHasher : ILdapPasswordHasher
 {
-    private readonly PasswordHasher<string> _hasher = new();
+    readonly PasswordHasher<string> _hasher = new();
 
-    public AspNetLdapPasswordHasher()
-    {
-        // Precomputed hash in the same format and cost class for unknown-DN timing parity.
-        DecoyHash = _hasher.HashPassword("decoy", Guid.NewGuid().ToString("N"));
-    }
+    // Checked for an unknown name, so it takes as long as a known one.
+    public string DecoyHash { get; } =
+        new PasswordHasher<string>().HashPassword("", Guid.NewGuid().ToString());
 
-    public string DecoyHash { get; }
-
-    public bool Verify(ReadOnlySpan<byte> password, string passwordHash)
-    {
-        try
-        {
-            var text = Encoding.UTF8.GetString(password);
-            return _hasher.VerifyHashedPassword(string.Empty, passwordHash, text)
-                != PasswordVerificationResult.Failed;
-        }
-        catch (FormatException)
-        {
-            return false;
-        }
-    }
+    public bool Verify(ReadOnlySpan<byte> password, string passwordHash) =>
+        _hasher.VerifyHashedPassword("", passwordHash, Encoding.UTF8.GetString(password))
+            != PasswordVerificationResult.Failed;
 }
 ```
 
-If your user table stores bcrypt (`$2*`) or Argon2id (`$argon2id$`) hashes, implement `ILdapPasswordHasher` against your chosen crypto library instead, and initialize `DecoyHash` to a valid hash generated with the same algorithm and cost parameters. Implementations should treat a malformed stored hash as a non-match (`false`) rather than throwing.
+This sample store accepts only the plain spelling `uid=mia,ou=people,dc=shop,dc=example`, so `UID=mia` or a space after a comma gets result code 49 (`invalidCredentials`).
 
-### One answer for every failure
-
-Unknown DN, wrong password, disabled account, subject-less principal, unmapped issuer, oversized password, and a tripped rate limit all return the same `invalidCredentials` result. The connection stays open so a client can retry. Hash verification runs unconditionally—against the account's hash, or against `ILdapPasswordHasher.DecoyHash` when the DN is unknown—and the existence and enabled checks are AND-ed after it, so an unknown DN and a wrong password perform the same work.
-
-### Anonymous binds
-
-Anonymous binds are off by default. An anonymous bind (empty DN and empty password) is refused with `invalidCredentials` unless `AnonymousBindEnabled` is set. Even when enabled, an admitted anonymous session may read **only** the RootDSE and the subschema subentry; any other base is refused with `insufficientAccessRights`. The subschema an anonymous session reads is a bare skeleton: the entry exists, but it names no objectClass and no attribute type, so the directory's shape cannot be enumerated without binding.
-
-### Rate limiting and the bind audit
-
-Two independent caps apply per `BindRateLimitWindow`: per connection source (`MaxBindAttemptsPerSource`, bounding credential spraying across accounts) and per bind DN (`MaxBindAttemptsPerAccount`, bounding brute-force attempts against one account). A tripped cap refuses the attempt **before** any hash work and returns the same `invalidCredentials` wire code as a wrong password.
-
-The optional `ILdapBindObserver` receives every bind attempt as an `LdapBindAuditRecord`:
+Replace `Program.cs` to register the listener and both services:
 
 ```csharp
-public interface ILdapBindObserver
-{
-    void OnBind(LdapBindAuditRecord record);
-}
-```
-
-`LdapBindAuditRecord(LdapBindOutcome Outcome, string BindDn, string Source, DateTimeOffset TimestampUtc)` carries neither the presented password nor the stored hash, so the audit trail cannot disclose credentials. This one seam serves as both the structured bind audit log and the lockout hook: a lockout policy watches the failure stream and disables the account in its store so the next `FindAsync` returns `Enabled: false`. An observer that throws is logged and ignored, so auditing never breaks a bind.
-
-The `Outcome` classification is finer than the wire code so it can drive server-side policy without creating an enumeration oracle:
-
-| `LdapBindOutcome` | Meaning |
-|-------------------|---------|
-| `Success` | Credentialed simple bind verified and projected to a real identity. |
-| `AnonymousSuccess` | Anonymous bind admitted because `AnonymousBindEnabled` is true. |
-| `InvalidCredentials` | Unknown DN, wrong password, disabled account, subject-less principal, or unmapped issuer. |
-| `RateLimited` | Refused before any hash work because a per-source or per-account rate limit tripped. |
-| `PasswordTooLong` | Refused before any hash work because the presented password exceeded `MaxPasswordLength`. |
-| `AnonymousDisabled` | Anonymous bind refused because `AnonymousBindEnabled` is false. |
-
-## Transport security
-
-**A credentialed bind is refused on a cleartext connection.** The transport gate runs first on the bind path, ahead of the authenticator, rate limiter, credential store, and hasher. The presented password bytes are zeroed immediately without resolving or comparing the credential. The server replies `confidentialityRequired` identically for real and nonexistent DNs, and leaves the connection open so the client can negotiate StartTLS and retry.
-
-An **anonymous** bind is exempt from the gate because it carries no secret to protect.
-
-Two routes to confidentiality share one certificate and one session loop:
-
-- **LDAPS** (implicit TLS) on `LdapsPort`. The handshake completes before the first LDAP byte. A connection slot is taken at accept, before the handshake, so a peer that stalls mid-handshake is bounded by `TlsHandshakeTimeout` rather than holding a slot for the idle window. A failed handshake closes silently because nothing sayable on that wire would be readable.
-- **StartTLS** on the cleartext port. Only the pre-bind, not-yet-confidential state negotiates. Every other state is refused with the session unchanged: no certificate configured answers `unavailable` and the listener stays cleartext; already confidential or already bound answers `operationsError`. Any bytes the peer pipelines behind the StartTLS request cause a fatal protocol error before the success response and before any handshake, preventing cleartext command injection across the TLS upgrade.
-
-After a successful upgrade, the session reads and writes through the confidential stream with a fresh decoder over a fresh buffer, so no bytes or decoder state survive the upgrade. Nothing returns a session to cleartext.
-
-### Exposure posture
-
-Both listeners bind `BindAddress`, which defaults to `IPAddress.Loopback` (`127.0.0.1`). A BifrostQL front door is never published to every network on the host merely by being registered. Because loopback accepts only local connections, remote clients such as Grafana on another host cannot connect until you explicitly widen `BindAddress`. Your hosting URLs (`UseUrls`, `ASPNETCORE_URLS`, `--urls`) continue to bind alongside both listeners.
-
-Bind to a specific private interface address where possible rather than `IPAddress.Any`, pair it with LDAPS or StartTLS (`TlsCertificatePath` / `ServerCertificate`), and restrict the port with host or network firewall rules:
-
-```csharp
-using System.Net;
+using BifrostQL.Core.Model;
+using BifrostQL.Server;
 using BifrostQL.Server.Ldap;
+using BifrostQL.SqlServer;
 
+DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer,
+    cs => new SqlServerDbConnFactory(cs));
+
+var builder = WebApplication.CreateBuilder(args);
+var config = builder.Configuration;
+
+builder.Services.AddBifrostQL(o => o.BindStandardConfig(config));
 builder.Services.AddBifrostLdap(o =>
 {
-    o.BindAddress = IPAddress.Parse("10.0.1.15");   // internal interface only; both Port and LdapsPort bind here
-    o.Port = 389;
-    o.LdapsPort = 636;
-    o.TlsCertificatePath = "/etc/bifrost/ldap.pfx";
-    o.TlsCertificatePassword = pfxPassword;
+    o.Port = config.GetValue<int>("LdapPort");
+    o.LdapsPort = config.GetValue<int>("LdapsPort");
+    o.TlsCertificatePath = config["Certificate:Path"];
+    o.TlsCertificatePassword = config["Certificate:Password"];
+    o.MemberOfEnabled = true; // Grafana reads a person's groups from memberOf
 });
+
+// Who may sign in, and how a password is checked: the host's own code.
+builder.Services.AddSingleton<ILdapCredentialStore, StaffCredentialStore>();
+builder.Services.AddSingleton<ILdapPasswordHasher, StaffPasswordHasher>();
+
+var app = builder.Build();
+app.UseBifrostQL();
+await app.RunAsync();
 ```
 
-## Supported operations
-
-| Operation | Behavior |
-|-----------|----------|
-| **Bind** (simple) | Verified against `ILdapCredentialStore` + `ILdapPasswordHasher`. Refused with `confidentialityRequired` on a cleartext transport, `unwillingToPerform` when no authenticator is registered, `invalidCredentials` for every authentication failure class. A failed bind resets the session to **anonymous** (RFC 4511 §4.2.1): an identity established by an earlier bind does not survive a failed re-bind. |
-| **Search** | Executes as bounded, transformed query intents. Zero or more `SearchResultEntry` messages then exactly one `SearchResultDone`, on every path: success, refusal, or fault. |
-| **Unbind** | Closes the connection. No response, by protocol. |
-| **Abandon** | A silent no-op. The loop answers one request at a time, so by the time an Abandon is decoded the operation it names has completed. Cancellation of an in-flight search comes from the connection token and the search's own deadline, both linked, so dropping the connection stops work against the database. |
-| **Extended: StartTLS** | The transport upgrade described above. |
-| **Extended: anything else** | `unwillingToPerform` with fixed diagnostic text (`extended operation is not supported`); the requested OID is not echoed. |
-| **Add / Modify / Delete / ModifyDN / Compare** | Not implemented. An unrecognized protocolOp is a fatal protocol error: the server sends a Notice of Disconnection and closes rather than guessing a response shape. |
-
-**Scopes.** `baseObject`, `singleLevel`, and `wholeSubtree` are all served. A base that names one entry narrows by the RDN value as a bound **parameter**, never an interpolation.
-
-## Supported filters
-
-| Filter | Support |
-|--------|---------|
-| `(attr=value)` equality | Text attributes ignore case (caseIgnoreMatch) on every database. A text value is pushed down as `_istarts_with`, other syntaxes as `_eq`, then every fetched row is evaluated exactly. A negated text equality is not pushed down. |
-| `(attr=initial*any*final)` substrings | Supported, ignoring case (caseIgnoreSubstringsMatch, pushed down as `_istarts_with` / `_icontains` / `_iends_with`). An escaped literal `*` in a fragment stays a literal. |
-| `(attr>=value)` / `(attr<=value)` | Supported. Text attributes order ignoring case and are evaluated without pushdown, because no SQL ordering is portable to caseIgnore ordering; other syntaxes are pushed down. |
-| `(attr=*)` present | Supported. |
-| `(&…)` / `(\|…)` / `(!…)` | Supported, bounded by `MaxNestingDepth` and `MaxFilterComponents`. |
-| `(attr~=value)` approximate | Accepted, evaluated as equality (not a phonetic match), including `(objectClass~=…)`. |
-| `(attr:rule:=value)` extensibleMatch | **Not supported.** Decoded so the filter tree stays complete, then treated as undefined: it constrains nothing and **matches nothing**. A search using it returns zero entries rather than everything. |
-
-Filter pushdown is a sound **over-approximation**: the pipeline narrows the fetch, and every fetched row is then evaluated exactly before it becomes an entry. A filter can only ever narrow what the bound identity was already permitted to read; there is no code path by which one widens it. Values bind as query parameters and are never concatenated into SQL.
-
-## Attributes, members, and the subschema
-
-A search returns the attributes it asked for, or all mapped attributes when it names none. In both cases, only attributes whose column the bound identity may read are returned. A mapped attribute denied by policy is absent, matching a nonexistent attribute (RFC 4511 §4.5.1.8), whether the request named it explicitly or used `*`. Naming a denied attribute never produces an authorization error, so a caller cannot distinguish a hidden column from a missing one. A filter referencing a denied attribute is the one exception: the column is still requested and the pipeline refuses the search, because evaluating the filter without it would mis-match. `1.1` (the no-attributes OID) returns bare DNs, and `typesOnly` returns attribute types with no values.
-
-### Attribute value rendering
-
-Mapped columns serialize to LDAP attribute values according to their derived syntax:
-
-| Column syntax | Database types | Rendered wire value |
-|---------------|----------------|---------------------|
-| `NULL` | Any nullable column | Attribute omitted (never emitted as an empty string) |
-| `Boolean` | `bit`, `bool`, `boolean` | `TRUE` or `FALSE` |
-| `GeneralizedTime` | `date`, `datetime`, `datetime2`, `smalldatetime`, `datetimeoffset`, `timestamptz`, `timestamp with/without time zone` | UTC `yyyyMMddHHmmssZ` (for example, `20261129143000Z`) when the database driver returns a `DateTime`; a value the driver returns as another type (`DateTimeOffset`, `DateOnly`) renders as its invariant-culture string. Filters accept RFC 4517 GeneralizedTime and ISO-8601 |
-| `OctetString` | `binary`, `varbinary`, `image`, `bytea`, `blob`, `rowversion`, `timestamp` | Base64 string; text filter assertions evaluate as undefined (match nothing) |
-| `Integer` / `DirectoryString` | Integer, decimal, text, and other types | Invariant-culture string representation |
-
-**`member`** is synthesized for an entry whose table declares `ldap-member`. Values are DNs built from the *target* family's own mapping, escaped like any other DN. Both join legs run as transformed intents under the bound identity, so a member the caller cannot see never appears—including when the junction row itself is visible but the target row is not. Membership is **not** expanded transitively, and a cyclic membership terminates. A group with more members than `MaxMembersPerEntry`, or a search whose `member` and `memberOf` values add up to more than `MaxMembershipValuesPerSearch`, answers `adminLimitExceeded` for the whole search rather than returning a truncated member list.
-
-**`memberOf`** is the reverse attribute, and is **off by default** (`MemberOfEnabled`). Two constraints apply to `memberOf`:
-
-- It is resolved only when the client actually asks for it, since it costs an extra bounded query.
-- It is **absent for a direct one-to-many** relationship. That kind carries its back-reference on the member row, which a search does not project; publishing it would require guessing a second single-column key. Omitting the attribute avoids returning a partially populated group list.
-
-A **composite-key** membership relationship is refused: a many-to-many with a composite bridge is a startup failure, and a composite multi-link resolves nothing rather than joining on a partial key.
-
-**The subschema** is generated from the entry families the session can reach, using the same index the search path resolves against. Introspection uses the same authorization projection as the data path. Credential columns are structurally absent, because an attribute type reaches the subschema only by being a published attribute and the parser refuses to publish a credential column.
-
-## Search bounds and paged results
-
-Each effective limit is the **minimum** of the server's ceiling and what the client asked for, so a client can narrow a limit and never raise one. Reaching a limit is reported rather than silently truncating: `sizeLimitExceeded` for the result ceiling, `timeLimitExceeded` for the duration, `adminLimitExceeded` for the membership fan-out.
-
-**Paged results** (RFC 2696, OID `1.2.840.113556.1.4.319`) is the only request control this front door implements. A page larger than `MaxPageSize` is narrowed. The response carries a resume cookie; an **empty** cookie signals the last page, so a client always knows when paging is complete.
-
-The cookie is integrity-protected and **bound to the search shape and the identity** that was issued it. A cookie that is forged, tampered with, expired, replayed by a different identity, or replayed into a different search is refused outright with `unavailableCriticalExtension`. It never falls back to a fresh scan from the beginning.
-
-> **Set `PagedResultsCookieSecret` for any deployment with more than one instance.**
-> Leaving it unset generates a random per-process key. That prevents cookie forgery,
-> but outstanding cookies stop validating on restart and across instances behind a
-> load balancer, so a client paging through a result set gets a refusal partway.
-> The unset case logs a warning at startup.
-
-Results are ordered by all of the table's key columns (including every column of a composite key) so row order stays deterministic across pages.
-
-## Unsupported controls
-
-A control this server does not implement and that the client marked **critical** makes the whole operation unserviceable: it is refused with `unavailableCriticalExtension` and nothing executes, per RFC 4511 §4.1.11. A non-critical unsupported control is ignored and the search runs. Server-side sort (`1.2.840.113556.1.4.473`) and VLV are in the unsupported set.
-
-## Tenant isolation in one namespace
-
-There are **no per-tenant subtrees**. All mapped entries share one DN namespace under the single base DN. Isolation is enforced by the pipeline rather than by tree structure: each search runs as a query intent under the bound identity, and the tenant, policy, and soft-delete transformers AND their predicates onto it.
-
-A reviewer should check these consequences:
-
-- Two identities issuing the **same** request text get disjoint answers.
-- A search for another tenant's entry **by its exact DN** is answered identically to a search for a DN that does not exist. Both return `success` with zero entries and an empty diagnostic, so the wire never confirms that an account exists.
-- A container or entry of a table the caller may not read at all resolves like one that is not configured: `noSuchObject` for a base inside it, and no entries from a subtree search above it. The wire never confirms that the table is mapped.
-- A filter naming another tenant's attribute value matches nothing.
-- A `member` list never names an entry outside the caller's scope, in either direction of the join.
-- A session that carries **no** projected identity is refused rather than run unscoped. Refusing sessions with an empty user context guarantees the LDAP front door never issues an unscoped query, regardless of pipeline policy configuration.
-
-Do not try to model tenancy as DN structure. Map the tables and let the pipeline scope them.
-
-## Result codes
-
-| Condition | Result code |
-|-----------|-------------|
-| Success | `success` (0) |
-| Malformed request control | `protocolError` (2) on the operation; the session survives |
-| Fatal wire violation / unknown protocolOp | `protocolError` (2) as a Notice of Disconnection, then close |
-| Search hit the result ceiling | `sizeLimitExceeded` (4), with the entries found so far. Only an entry past the ceiling triggers it: a result of exactly the ceiling is complete |
-| Search hit the time ceiling | `timeLimitExceeded` (3) |
-| Membership fan-out over `MaxMembersPerEntry` or `MaxMembershipValuesPerSearch`, or a membership read cut by the model row ceiling (`MaxQueryRows`) | `adminLimitExceeded` (11) |
-| Connection over `MaxConnections` | Cleartext port: `busy` (51) as a Notice of Disconnection, then close. LDAPS port: closed before the TLS handshake, with no LDAP response |
-| Unsupported **critical** control, or a bad/forged/expired paging cookie | `unavailableCriticalExtension` (12) |
-| Credentialed bind on a cleartext transport | `confidentialityRequired` (13) |
-| Any bind failure whatsoever | `invalidCredentials` (49) |
-| Search before binding; anonymous session reaching for data; session with no projected identity; a tenant or policy denial raised by the pipeline (an explicitly named attribute is never the trigger; see [Attributes, members, and the subschema](#attributes-members-and-the-subschema)) | `insufficientAccessRights` (50) |
-| A search a [schema reload](/BifrostQL/concepts/schema-generation/) overtook | `busy` (51), diagnostic `The schema was reloaded while this request ran; send the request again.` Nothing ran; send the search again. (`unavailable` means a subsystem is offline, which this is not.) |
-| StartTLS with no certificate configured | `unavailable` (52) |
-| StartTLS out of order | `operationsError` (1) |
-| Unsupported extended operation (fixed text; the request OID is not echoed); bind or search on a listener with no seam to serve it | `unwillingToPerform` (53) |
-| Base names nothing published, is malformed, is outside the base DN, or names a table this identity may not read (a row this identity cannot see under a readable container is `success` with zero entries) | `noSuchObject` (32) |
-| Any internal fault | `operationsError` (1), diagnostic blanked |
-
-**Diagnostics are sanitized.** An internal exception can wrap raw driver or transformer text such as qualified table names or context-key names, so it is logged server-side and the wire receives only a result code. A denial names neither the table nor the column nor the context key it was denied by. The one message class forwarded verbatim is the adapter's own protocol text, built from the caller's request.
-
-## Non-goals
-
-Not provided:
-
-- **No writes.** Add, modify, delete, and modifyDN do not exist on this wire. This is a directory *view* of your tables; change them through GraphQL or the mutation pipeline.
-- **No SASL, no Kerberos/GSSAPI.** Simple bind over a confidential transport is the only authentication mechanism; a SASL bind choice is refused with the same uniform `invalidCredentials`, and every non-StartTLS extended operation with `unwillingToPerform`.
-- **No replication.** There is no replica agreement, no changelog, no `syncrepl`.
-- **No referrals or chaining.** A base outside the configured namespace is `noSuchObject`, never a referral to somewhere else.
-- **Not Active Directory.** No AD schema, no domain controller behaviors, no `sAMAccountName`/`objectSid` semantics, no group policy, no LDAP ping.
-- **No ACIs / no directory-side access control.** Authorization is the BifrostQL policy and tenant model, applied by the pipeline. There is no per-entry ACL to configure here, and nothing in LDAP configures one.
-- **No extensibleMatch, no server-side sort, no VLV, no persistent search.**
-- **No schema modification.** The subschema is generated from your mapping metadata and is read-only.
-
-## Connecting clients
-
-### ldapsearch
-
-Pass `-x` on every command so OpenLDAP `ldapsearch` uses simple bind instead of defaulting to SASL:
+Pass the certificate password through the environment and start the host:
 
 ```bash
-# Discovery: the RootDSE is readable without binding when anonymous bind is enabled.
-ldapsearch -H ldap://localhost:389 -x -s base -b "" "(objectClass=*)"
-
-# A real read, over StartTLS on the cleartext port.
-ldapsearch -H ldap://localhost:389 -x -ZZ \
-  -D "uid=ada,ou=people,dc=example,dc=com" -W \
-  -b "ou=people,dc=example,dc=com" "(uid=ada)" uid cn mail
-
-# The same, over LDAPS.
-ldapsearch -H ldaps://localhost:636 -x \
-  -D "uid=ada,ou=people,dc=example,dc=com" -W \
-  -b "dc=example,dc=com" "(objectClass=inetOrgPerson)"
-
-# Paged, for a large result set.
-ldapsearch -H ldaps://localhost:636 -x -E pr=100/noprompt \
-  -D "uid=ada,ou=people,dc=example,dc=com" -W \
-  -b "ou=people,dc=example,dc=com" "(objectClass=*)"
+Certificate__Password="$LDAP_PFX_PASSWORD" dotnet run
 ```
 
-`-ZZ` requires StartTLS to succeed rather than falling back to cleartext; use it rather than `-Z`. A credentialed bind without `-ZZ` or `ldaps://` is refused with `Confidentiality required (13)`.
+The startup log shows the two LDAP ports with `http://` in front; they speak LDAP all the same. Invalid listener options abort startup right away: `LdapsPort` without a certificate, an unreadable certificate or one without a private key, invalid limits, or an unknown or ambiguous `Endpoint`.
 
-Expected RootDSE output from the discovery command:
+## First search
+
+In a second terminal in `ShopDirectory`, point `ldapsearch` at your test CA:
+
+```bash
+export LDAPTLS_CACERT="$PWD/ca.crt"
+```
+
+Always pass `-x` for simple bind so `ldapsearch` skips SASL, and use `127.0.0.1` or the server's real hostname rather than `localhost`, because OpenLDAP checks `localhost` against the machine's own name and rejects a `localhost` certificate.
+
+Run this `ldapsearch` command and enter Mia's password to see her entry with `memberOf`:
+
+```bash
+ldapsearch -x -LLL -H ldaps://127.0.0.1:1636 \
+  -D "uid=mia,ou=people,dc=shop,dc=example" -W \
+  -b "dc=shop,dc=example" "(uid=mia)"
+```
+
+Without `tenant-filter` on these tables, everybody who signs in can read every mapped row that no other rule hides; see [Tenant isolation in one namespace](#tenant-isolation-in-one-namespace) and the [LDAP Smoke Runbook](/BifrostQL/guides/ldap-smoke/) for multi-tenant setups.
+
+List the teams:
+
+```bash
+ldapsearch -x -LLL -H ldaps://127.0.0.1:1636 \
+  -D "uid=mia,ou=people,dc=shop,dc=example" -W \
+  -b "dc=shop,dc=example" "(objectClass=groupOfNames)"
+```
+
+All three teams come back, each with its `member` DNs; the output below shows the first:
+
+```text
+dn: cn=managers,ou=groups,dc=shop,dc=example
+objectClass: groupOfNames
+cn: managers
+description: Store managers
+member: uid=mia,ou=people,dc=shop,dc=example
+```
+
+To upgrade plain port `1389` with StartTLS, pass `-ZZ` instead of `-Z` so `ldapsearch` won't fall back to cleartext. Naming `cn` returns just the DN and that attribute:
+
+```bash
+ldapsearch -x -LLL -H ldap://127.0.0.1:1389 -ZZ \
+  -D "uid=mia,ou=people,dc=shop,dc=example" -W \
+  -b "dc=shop,dc=example" "(uid=mia)" cn
+```
+
+```text
+dn: uid=mia,ou=people,dc=shop,dc=example
+cn: Mia Torres
+```
+
+To page two rows at a time, pass the paged-results control:
+
+```bash
+ldapsearch -x -LLL -H ldaps://127.0.0.1:1636 -E pr=2/noprompt \
+  -D "uid=mia,ou=people,dc=shop,dc=example" -W \
+  -b "dc=shop,dc=example" "(objectClass=inetOrgPerson)" dn
+```
+
+The server returns two DNs with a resume cookie, then the last two DNs with an empty cookie marking the end.
+
+If a command fails, the result code tells you why:
+
+- **`Invalid credentials (49)`** means the DN wasn't found, the password is wrong, `active` is `0`, or a failed-bind rate limit tripped.
+- **`Confidentiality required (13)`** (`a credentialed bind requires a confidential transport (LDAPS or StartTLS)`) means you bound over `ldap://` without `-ZZ`. For local debugging without TLS, `AllowInsecureSimpleBind = true` permits cleartext binds with a startup warning; keep it off everywhere else.
+- **`No such object (32)`** means the base isn't mapped (like `ou=orders,dc=shop,dc=example`), the DN is malformed, the base falls outside `ldap-base-dn`, or policy hides that table.
+
+<details>
+<summary>Anonymous root discovery (RootDSE)</summary>
+
+RootDSE is the root discovery entry at an empty base DN. It's off on the host above; to try it, add `o.AnonymousBindEnabled = true;` to `AddBifrostLdap` and restart, then read it over `ldap://` without binding:
+
+```bash
+ldapsearch -x -LLL -H ldap://127.0.0.1:1389 -s base -b "" "(objectClass=*)"
+```
 
 ```text
 dn:
 objectClass: top
-namingContexts: dc=example,dc=com
+namingContexts: dc=shop,dc=example
 supportedLDAPVersion: 3
 subschemaSubentry: cn=subschema
 vendorName: BifrostQL
 ```
 
-Expected entry output from the StartTLS user lookup:
+</details>
 
-```text
-dn: uid=ada,ou=people,dc=example,dc=com
-uid: ada
-cn: Ada Lovelace
-mail: ada@example.com
-```
+## Grafana
 
-### Grafana
+Grafana signs a user in by binding as `uid=grafana`, searching for the user, and rebinding as them. Enable LDAP in `grafana.ini` or via `GF_AUTH_LDAP_ENABLED=true` and `GF_AUTH_LDAP_CONFIG_FILE=/etc/grafana/ldap.toml`, copy `ca.crt` to `/etc/grafana/bifrost-ca.crt`, and save `/etc/grafana/ldap.toml`:
 
-Grafana authenticates users by binding as a service account, searching for the user, then rebinding as that user. Point it at the LDAPS port:
-
-```toml
+```ini
 # grafana.ini
 [auth.ldap]
 enabled = true
@@ -482,28 +331,27 @@ config_file = /etc/grafana/ldap.toml
 ```toml
 # /etc/grafana/ldap.toml
 [[servers]]
-host = "bifrost.internal"
-port = 636
+host = "127.0.0.1"
+port = 1636
 use_ssl = true
 start_tls = false
 ssl_skip_verify = false
 root_ca_cert = "/etc/grafana/bifrost-ca.crt"
 
-bind_dn = "uid=grafana,ou=people,dc=example,dc=com"
+bind_dn = "uid=grafana,ou=people,dc=shop,dc=example"
 bind_password = "${GRAFANA_LDAP_BIND_PASSWORD}"
 
 search_filter = "(uid=%s)"
-search_base_dns = ["ou=people,dc=example,dc=com"]
+search_base_dns = ["ou=people,dc=shop,dc=example"]
 
 [servers.attributes]
 username = "uid"
 name = "cn"
 email = "mail"
+member_of = "memberOf"
 
-# Group mappings require the group search below to return entries this
-# service account can see; memberOf is off by default on the BifrostQL side.
 [[servers.group_mappings]]
-group_dn = "cn=admins,ou=groups,dc=example,dc=com"
+group_dn = "cn=managers,ou=groups,dc=shop,dc=example"
 org_role = "Admin"
 
 [[servers.group_mappings]]
@@ -511,18 +359,264 @@ group_dn = "*"
 org_role = "Viewer"
 ```
 
-Two things to get right, both consequences of the sections above:
+Set `GRAFANA_LDAP_BIND_PASSWORD` in Grafana's service environment to the password you chose for `grafana`, then restart Grafana. Mia signs in as `Admin` and Leo as `Viewer`. Moving Leo to `managers` in `team_members` makes him `Admin` on his next sign-in, and setting `active = 0` on Priya refuses her next sign-in with `Invalid username or password`.
 
-- The **service account is a real directory identity**, so what Grafana can find is what that identity's tenant and policy scope permits. A service account scoped to one tenant cannot authenticate users of another.
-- **`member` is returned, not filterable.** It is synthesized for a group table that declares `ldap-member`, after the rows are fetched, so a filter that asserts `(member=...)` matches nothing. Grafana's `memberOf`-style mapping needs `MemberOfEnabled = true` on the BifrostQL side, and does not work for a direct one-to-many membership relationship (see [Attributes, members, and the subschema](#attributes-members-and-the-subschema)).
+This `ldap.toml` needs both `member_of = "memberOf"` and `MemberOfEnabled = true` on BifrostQL for group roles. Because `member` and `memberOf` are computed after rows are fetched, `(member=...)` and `(memberOf=...)` filters match nothing; without `member_of`, Grafana falls through to this file's `*` mapping and signs Mia in as `Viewer`. `memberOf` also requires a many-to-many relationship, covered in [Attributes, members, and the subschema](#attributes-members-and-the-subschema), and `uid=grafana` finds only users its own read rules allow.
 
-Validating a real Grafana login end to end is the [LDAP Smoke Runbook](/BifrostQL/guides/ldap-smoke/).
+`AddBifrostLdap` defaults `BindAddress` to `127.0.0.1`, which works on the same host; inside a container, `127.0.0.1` is the container itself. For a container or another machine, widen `BindAddress` to a private interface (both LDAP ports open there, so pair it with TLS and firewall rules), issue a new certificate naming the address Grafana connects to since the sample certificate only names `127.0.0.1`, and update `host`, `port`, and `root_ca_cert` in `ldap.toml`.
 
-## See also
+On any machine, all failed sign-ins through Grafana come from Grafana's one address and share the `MaxBindAttemptsPerSource` limit of 100 a minute; see [Authentication and identity mapping](#authentication-and-identity-mapping). Raise it only if your users really reach it; `500` in the sample below is only an example.
 
-- [Protocol Adapters (concept)](/BifrostQL/concepts/protocol-adapters/) — why an adapter owns only its wire and codec.
-- [Authoring a Protocol Adapter](/BifrostQL/guides/protocol-adapters/) — the intent APIs and conformance kit this front door is built on.
-- [LDAP Smoke Runbook](/BifrostQL/guides/ldap-smoke/) — validate `ldapsearch` and Grafana end to end.
-- [PostgreSQL Wire Protocol (pgwire)](/BifrostQL/guides/pgwire/) — the sibling read-only SQL front door.
-- [Authentication](/BifrostQL/guides/authentication/) — how principals and claims are mapped.
-- [Multi-Tenant Org Model](/BifrostQL/guides/org-model/) — the tenant model the directory is scoped by.
+<details>
+<summary>Host setup for Grafana on another machine</summary>
+
+```csharp
+using System.Net;
+using BifrostQL.Server.Ldap;
+
+builder.Services.AddBifrostLdap(o =>
+{
+    o.BindAddress = IPAddress.Parse("10.0.1.15"); // internal interface; widens both ports to that network
+    o.Port = 389;
+    o.LdapsPort = 636;
+    o.TlsCertificatePath = "/etc/bifrost/ldap.pfx";
+    o.TlsCertificatePassword = config["Certificate:Password"];
+    o.MemberOfEnabled = true;
+    o.MaxBindAttemptsPerSource = 500; // Grafana sends every user's failed bind from its own IP
+});
+```
+
+</details>
+
+To validate `ldapsearch` and Grafana end to end, follow the [LDAP Smoke Runbook](/BifrostQL/guides/ldap-smoke/).
+
+## Authentication and identity mapping
+
+Who may sign in is your credential store's decision. Tenant, soft-delete, and policy rules guard searches, whereas `ILdapCredentialStore.FindAsync` runs outside the SQL pipeline, so soft-deleted or inactive rows can sign in unless your store checks them.
+
+`FindAsync` receives the raw bind DN string (parse it safely and parameterize your query) and returns `LdapCredentialRecord(PasswordHash, Principal, Enabled)`:
+
+- **`PasswordHash`** holds a self-describing hash verified only through `ILdapPasswordHasher.Verify`, never plaintext.
+- **`Principal`** is a candidate `ClaimsPrincipal` that [`IBifrostAuthContextFactory`](/BifrostQL/guides/protocol-adapters/#identity-the-auth-context-factory) turns into BifrostQL's user context. With the default factory, put the tenant in a claim named `LocalAuthClaims.Tenant` and each role in .NET's `ClaimTypes.Role` claim. That factory rejects principals without a subject or from an unmapped issuer.
+- **`Enabled`** decides whether the account may sign in.
+
+Return `null` for an unknown DN, and never return somebody else's or an empty identity. A bound connection keeps its identity until it closes, disabled rows still appear in searches unless filtered out, and a failed re-bind resets an active session to anonymous (RFC 4511 §4.2.1).
+
+A password that reaches the check and fails returns `invalidCredentials` and leaves the connection open so the caller can't tell which check failed; see [Result codes](#result-codes). Two refusals come earlier and answer differently: a bind without TLS returns `confidentialityRequired`, code 13, and a listener with no store or hasher registered returns `unwillingToPerform`, code 53. Unknown DNs and wrong passwords both run `ILdapPasswordHasher.Verify`, using `DecoyHash` when the DN isn't found, while oversized passwords and rate-limited attempts fail before hashing.
+
+Anonymous binds are off by default. When `AnonymousBindEnabled` is `true`, an anonymous session reads only the RootDSE and a bare subschema (the directory's self-describing list of objectClasses and attributes at `cn=subschema`) with nothing listed; any other base fails with `anonymous access is limited to the RootDSE and the subschema`, and the session expires at `AuthenticationTimeout`.
+
+Only failed sign-ins count against the bind limits; a successful sign-in never does. Three caps apply per `BindRateLimitWindow` (1 minute), and clients behind a proxy or NAT share the source IP count:
+
+- **`MaxBindAttemptsPerSource`** (default `100`) caps failures from one address across all accounts.
+- **`MaxBindAttemptsPerAccount`** (default `10`) caps failures from one address for one bind DN, with case and whitespace variants sharing one window while other addresses keep their own count.
+- **`MaxBindAttemptsPerAccountAcrossSources`** (default `100`) caps failures for one DN across all addresses combined. An address that signed in to that DN in the last 24 hours isn't refused by this cap; each account keeps up to 1,000 recently used addresses in memory, so after a restart an address must sign in once more to regain that exemption.
+
+To hit a limit in a test, send wrong passwords from one address, since correct ones never trip it.
+
+For an audit log or lockout hook, register an `ILdapBindObserver` implementing `void OnBind(LdapBindAuditRecord record)`. It receives `Outcome`, `BindDn`, `Source`, and `TimestampUtc` without passwords or hashes, and observer errors are logged and ignored so auditing never breaks sign-in.
+
+| `LdapBindOutcome` | Meaning |
+|---|---|
+| `Success` | A credentialed bind verified and mapped to a user context. |
+| `AnonymousSuccess` | An anonymous bind succeeded while `AnonymousBindEnabled` is true. |
+| `InvalidCredentials` | The bind failed for an unknown DN, bad password, disabled user, or rejected principal. |
+| `RateLimited` | A bind rate limit tripped before hashing ran. |
+| `PasswordTooLong` | The password exceeded `MaxPasswordLength` before hashing ran. |
+| `AnonymousDisabled` | An anonymous bind failed because `AnonymousBindEnabled` is false. |
+
+<details>
+<summary>Using bcrypt or Argon2id password hashes</summary>
+
+If your table stores bcrypt (`$2*`) or Argon2id (`$argon2id$`) hashes instead of ASP.NET Core's `PasswordHasher`, implement `ILdapPasswordHasher` with a matching `DecoyHash` and return `false` on malformed hashes. Those hashers were not tested here.
+
+</details>
+
+## The credential column
+
+`ldap-credential` keeps a password-hash column off LDAP: BifrostQL never returns it, omits it from the subschema, and lets filters on it match nothing. Model load rejects any rule that also lists that column in `ldap-attributes` or `ldap-dn-template`.
+
+Because `ldap-credential` governs LDAP only, a table without `policy-read-deny: password_hash` still serves that column on GraphQL and other endpoints; with that rule in place, GraphQL refuses the query with `The query references a field that is not permitted by authorization policy.` while LDAP sign-in keeps working. Tables without `ldap-credential` get no LDAP credential guard.
+
+<details>
+<summary>Reading the configured column name in custom stores</summary>
+
+A custom `ILdapCredentialStore` that queries the mapped table can read the column name from `LdapMappingConfig.FromTable(table).CredentialColumn`.
+
+</details>
+
+## Transport security
+
+A credentialed bind on plain TCP is refused before your credential store runs, leaving the connection open for StartTLS. Anonymous binds skip this gate because they carry no password.
+
+- **LDAPS** on `LdapsPort` finishes the TLS handshake before the first LDAP byte while holding a slot under `TlsHandshakeTimeout`.
+- **StartTLS** on `Port` upgrades a plain connection only before binding and before TLS is active; requesting it with TLS active answers `TLS is already established on this connection`, and pipelining plaintext bytes behind StartTLS triggers a fatal protocol error without negotiating TLS.
+
+Both ports default to `127.0.0.1` (`IPAddress.Loopback`), while `UseUrls`, `ASPNETCORE_URLS`, and `--urls` keep listening alongside them.
+
+## Tenant isolation in one namespace
+
+All mapped entries share one namespace under `ldap-base-dn`, with no per-tenant subtrees. Isolation comes from `tenant-filter`, soft-delete, and policy rules in the pipeline:
+
+- **Two tenant identities** running the same search get disjoint entries.
+- **An exact-DN search** for another tenant's entry returns `success` with zero entries, matching a missing DN.
+- **A search base** inside an unreadable table returns `noSuchObject`, and a subtree search above it omits those rows.
+- **Filters and memberships** never match or include a target or link row from another tenant.
+- **A session without an identity** is refused rather than running unscoped.
+
+## Attributes, members, and the subschema
+
+A search returns the attributes you request, or all mapped attributes when you request none, limited to columns your bound identity may read. Policy-denied columns vanish silently whether named explicitly or requested with `*` (RFC 4511 §4.5.1.8), while filtering on one is refused. Requesting OID `1.1` returns only entry names, and `typesOnly` returns attribute names without values.
+
+| Syntax | Database types | Rendered value |
+|---|---|---|
+| `Boolean` | `bit`, `bool`, `boolean` | The value renders as `TRUE` or `FALSE`. |
+| `GeneralizedTime` | `date`, `datetime`, `datetime2`, `smalldatetime`, `datetimeoffset`, `timestamptz`, `timestamp with/without time zone` | Values render as UTC `yyyyMMddHHmmssZ` (`20261129143000Z`), and a date and time without a zone is published as UTC, exactly as stored. Filters accept GeneralizedTime and ISO-8601. |
+| `OctetString` | `binary`, `varbinary`, `image`, `bytea`, `blob`, `rowversion`, `timestamp` | Binary values render as Base64, and text filters match nothing. |
+| `Integer` / `DirectoryString` | Numeric, text, and other types | Values render as invariant-culture strings. |
+
+A `NULL` column is left out of the entry instead of being rendered as an empty string.
+
+When a table declares `ldap-member`, BifrostQL builds `member` DNs from the target table's mapping and enforces your read rules on both the link table and the target table. Membership isn't transitive, cyclic groups terminate, and exceeding `MaxMembersPerEntry` or `MaxMembershipValuesPerSearch` fails with `adminLimitExceeded` instead of truncating. A relationship where either side joins on more than one column (a person or team table with a multi-column key) is refused; a link table like `team_members` that joins one column on each side works even though its primary key holds both foreign keys.
+
+When `MemberOfEnabled` is `true`, `memberOf` runs an extra bounded query only when requested, and it isn't populated for direct one-to-many relationships. The subschema at `cn=subschema` lists only the objectClasses and attributes your bound identity can read.
+
+## Search bounds and paged results
+
+Each search's effective size and time limit is the smaller of the server's ceiling and the client's request, so a client can only narrow a limit. Returning exactly the entry ceiling finishes with `success`, while finding one entry past it returns `sizeLimitExceeded` with the entries collected so far.
+
+**Paged results** (RFC 2696, OID `1.2.840.113556.1.4.319`) is the only request control BifrostQL supports. Requests over `MaxPageSize` narrow to `MaxPageSize`, and an empty cookie marks the last page. Each cookie is signed and bound to the search shape and identity, so forged, tampered, expired, other-identity, or different-search cookies fail.
+
+> **Set `PagedResultsCookieSecret` for multi-instance hosts or restarts.** When unset, BifrostQL generates a random per-process key at start and logs a warning, so existing paging cookies fail after a restart or on another instance.
+
+Any unsupported critical control fails the operation per RFC 4511 §4.1.11, while non-critical ones are ignored.
+
+<details>
+<summary>Supported operations, scopes, and filters</summary>
+
+Scopes `baseObject`, `singleLevel`, and `wholeSubtree` are supported, and single-entry searches pass the RDN value as a SQL parameter. All filter values bind as SQL parameters and are never concatenated into SQL.
+
+- **Operations:** Simple Bind, Search (zero or more `SearchResultEntry` messages then one `SearchResultDone`), Unbind, Abandon, and StartTLS are supported. Unbind closes silently, and Abandon is a silent no-op because each request finishes before the next is read; dropping the connection or hitting the deadline cancels an in-flight query. Any other extended operation fails with `extended operation is not supported`. Add, Modify, Delete, ModifyDN, and Compare send a fatal `protocolError` Notice of Disconnection and close.
+- **Filters:** Equality `(attr=value)`, substrings `(attr=a*b*c)` where an escaped `*` stays literal, and ordering `(attr>=value)` or `(attr<=value)` compare text case-insensitively on every database. Presence `(attr=*)`, boolean `(&)`, `(|)`, and `(!)`, and approximate match `(attr~=value)` evaluated as equality rather than phonetic matching are supported. An `extensibleMatch` filter like `(attr:rule:=value)` matches nothing.
+
+</details>
+
+<details>
+<summary>Non-goals</summary>
+
+- **Writes** aren't supported; change rows through GraphQL or the mutation pipeline instead.
+- **SASL and Kerberos** aren't supported; simple bind over TLS is the only sign-in method, and SASL binds return `invalidCredentials`.
+- **Replication, referrals, and chaining** aren't supported; bases outside `ldap-base-dn` return `noSuchObject`.
+- **Active Directory features** (`sAMAccountName`, `objectSid`, LDAP ping), directory ACIs, schema edits, `extensibleMatch`, and persistent search aren't supported.
+- **Server-side sort** (`1.2.840.113556.1.4.473`) and Virtual List View aren't supported.
+
+</details>
+
+## Reference
+
+### Metadata keys
+
+Also in the [Metadata Keys Reference](/BifrostQL/reference/metadata-keys/#ldap).
+
+| Key | Level | Meaning |
+|---|---|---|
+| `ldap-base-dn` | `:root` | The RFC 4514 base DN, required once any table maps to LDAP. |
+| `ldap-object-class` | table | Comma-separated objectClasses opting the table in; it can't be empty. |
+| `ldap-dn-template` | table | The relative DN: `attribute={column}` RDN plus static container segments. |
+| `ldap-attributes` | table | Comma-separated `attribute=column` pairs, including the RDN attribute. |
+| `ldap-credential` | table | The password-hash column hidden from LDAP attributes, DNs, filters, and subschema. |
+| `ldap-member` | table | The one-to-many or many-to-many relationship published as `member`. |
+
+<details>
+<summary>DN design, syntax rules, and multi-database hosts</summary>
+
+- **RDN placeholder:** Only the leftmost component of `ldap-dn-template` may hold `{column}`, and that naming attribute must appear in `ldap-attributes`.
+- **Uniqueness:** Duplicate names in `ldap-attributes` (matched case-insensitively) and colliding DN shapes across tables fail model load.
+- **Escaping:** Values in `ldap-base-dn` follow RFC 4514 escaping, so backslash-escape `,`, `+`, `=`, and `\` as in `o=Acme\, Inc,dc=example,dc=com`.
+- **Attribute syntax:** Well-known attributes must match their column syntax, so mapping `description` onto an `int` column is rejected. `DirectoryString` covers `uid`, `cn`, `sn`, `givenName`, `displayName`, `mail`, `ou`, `o`, `dc`, `description`, `title`, `telephoneNumber`, `member`, and `memberOf`; `Integer` covers `uidNumber` and `gidNumber`; and `GeneralizedTime` covers `createTimestamp` and `modifyTimestamp` on `date`, `datetime`, `datetime2`, `smalldatetime`, `datetimeoffset`, `timestamptz`, and `timestamp with/without time zone`. Bare SQL Server `timestamp` is `rowversion` and maps as binary `OctetString`, `time` maps as `DirectoryString`, and custom attributes are unconstrained.
+- **Multi-database hosts:** Hosts with several endpoints pass the same rule strings on `e.Metadata` inside `AddBifrostEndpoints`.
+
+</details>
+
+### Host options
+
+`LdapWireOptions` validates every limit at registration and startup so invalid values abort the host ([Host Options Reference](/BifrostQL/reference/host-options/#ldapwireoptions)).
+
+#### Listener and TLS
+
+| Option | Type (default) | Meaning |
+|---|---|---|
+| `Port` | `int` (`389`) | The port for plain LDAP and StartTLS. |
+| `BindAddress` | `IPAddress` (`IPAddress.Loopback`) | The IP address both ports bind. |
+| `LdapsPort` | `int?` (`null`) | The implicit-TLS port (typically `636`); it requires a certificate. |
+| `ServerCertificate` | `X509Certificate2?` (`null`) | The TLS certificate with private key; it overrides `TlsCertificatePath`. |
+| `TlsCertificatePath` | `string?` (`null`) | The `.pfx` file path; an unreadable path aborts startup. |
+| `TlsCertificatePassword` | `string?` (`null`) | The password for `TlsCertificatePath`. |
+| `Endpoint` | `string?` (`null`) | The GraphQL endpoint served; `null` picks the sole endpoint or aborts. |
+| `MaxConnections` | `int` (`100`) | The shared connection cap across both ports, taken before TLS. |
+| `IdleTimeout` | `TimeSpan` (`5 min`) | How long a signed-in connection may sit idle. |
+| `WriteTimeout` | `TimeSpan` (`1 min`) | The positive write/flush deadline; pre-bind writes also obey `AuthenticationTimeout`. |
+| `TlsHandshakeTimeout` | `TimeSpan` (`30 s`) | The TLS handshake deadline while holding a slot. |
+| `MaxMessageLength` | `int` (`1 MiB` / `1048576`) | The byte limit per message, checked before allocation. |
+
+#### Authentication limits
+
+| Option | Type (default) | Meaning |
+|---|---|---|
+| `AllowInsecureSimpleBind` | `bool` (`false`) | A dev-only switch for cleartext binds; it logs a warning and is never inferred. |
+| `AnonymousBindEnabled` | `bool` (`false`) | A switch allowing anonymous binds for RootDSE and a bare subschema. |
+| `AuthenticationTimeout` | `TimeSpan` (`30 s`) | The bind deadline and total lifetime of an anonymous session. |
+| `MaxPasswordLength` | `int` (`4096`) | The max password bytes, checked before hashing. |
+| `MaxBindAttemptsPerSource` | `int` (`100`) | The failed-bind cap per IP per window across accounts. |
+| `MaxBindAttemptsPerAccount` | `int` (`10`) | The failed-bind cap per IP and normalized DN per window. |
+| `MaxBindAttemptsPerAccountAcrossSources` | `int` (`100`) | The failed-bind cap per DN across IPs, exempting IPs signed in within 24 hours. |
+| `BindRateLimitWindow` | `TimeSpan` (`1 min`) | The fixed window for all three bind limits. |
+
+#### Search limits
+
+| Option | Type (default) | Meaning |
+|---|---|---|
+| `MaxNestingDepth` | `int` (`32`) | The max filter nesting depth. |
+| `MaxFilterComponents` | `int` (`1024`) | The max filter nodes per search. |
+| `MaxSearchAttributes` | `int` (`1024`) | The max named attributes per search. |
+| `MaxSearchResults` | `int` (`1000`) | The max entries returned; a client `sizeLimit` can only narrow it. |
+| `MaxPageSize` | `int` (`500`) | The max page size; larger requests narrow to this cap. |
+| `SearchBatchSize` | `int` (`200`) | The rows fetched per batch (reads 1 extra; capped at `max-query-rows` - 1, min 2, where [`max-query-rows`](/BifrostQL/guides/queries/) is the host's own limit on rows per query). |
+| `MaxSearchDuration` | `TimeSpan` (`30 s`) | The max search duration; a client `timeLimit` can only narrow it. |
+| `MaxMembersPerEntry` | `int` (`1000`) | The max `member` DNs per group before `adminLimitExceeded`. |
+| `MaxMembershipValuesPerSearch` | `int` (`10000`) | The combined `member` and `memberOf` cap per search before `adminLimitExceeded`. |
+| `MemberOfEnabled` | `bool` (`false`) | A switch that publishes reverse `memberOf` attributes. |
+| `PagedResultsCookieSecret` | `string?` (`null`) | The HMAC key for paging cookies; unset uses a random per-process key and logs a warning. |
+| `PagedResultsCookieTtl` | `TimeSpan` (`10 min`) | How long a paging cookie stays valid. |
+
+### Result codes
+
+| Condition | Result code |
+|---|---|
+| Search or bind succeeded | `success` (0) |
+| Malformed request control | `protocolError` (2); the session stays open. |
+| Wire framing error or unsupported write/compare op | `protocolError` (2) Notice of Disconnection, then close. |
+| Search found an entry past the result ceiling | `sizeLimitExceeded` (4), with entries found so far. |
+| Search hit the duration ceiling | `timeLimitExceeded` (3) |
+| Membership cap or `max-query-rows` ceiling hit | `adminLimitExceeded` (11) |
+| Connection exceeded `MaxConnections` | Cleartext sends `busy` (51) Notice then closes; LDAPS closes before TLS. |
+| Unsupported critical control, or bad, forged, or expired cookie | `unavailableCriticalExtension` (12) |
+| Credentialed bind over plain TCP | `confidentialityRequired` (13) |
+| Unknown DN, wrong password, disabled user, rejected principal, oversized password, SASL bind, or rate-limited bind | `invalidCredentials` (49) |
+| Unbound or anonymous data search, empty identity, or pipeline denial | `insufficientAccessRights` (50) |
+| Search overtaken by a [schema reload](/BifrostQL/concepts/schema-generation/) | `busy` (51), `The schema was reloaded while this request ran; send the request again.` |
+| StartTLS with no certificate configured | `unavailable` (52) |
+| Out-of-order StartTLS or internal server fault | `operationsError` (1); internal faults blank diagnostics. |
+| Unsupported extended op, or no credential store or hasher registered | `unwillingToPerform` (53) |
+| Unmapped, malformed, out-of-scope, or unreadable table base | `noSuchObject` (32); hidden rows under a readable container return `success` (0) with zero entries. |
+
+**Diagnostics are sanitized.** Internal exceptions log server-side and send only a result code on the wire, never naming tables, columns, or context keys; only the adapter's own protocol messages are forwarded.
+
+## Related
+
+- [LDAP Smoke Runbook](/BifrostQL/guides/ldap-smoke/): Validate `ldapsearch` and Grafana end to end, including multi-tenant claims.
+- [Protocol Adapters](/BifrostQL/concepts/protocol-adapters/): See how non-GraphQL front doors share one pipeline.
+- [Authoring a Protocol Adapter](/BifrostQL/guides/protocol-adapters/): Inspect the query and mutation intent APIs and conformance kit.
+- [Authentication](/BifrostQL/guides/authentication/): Configure principals, claims, and `IBifrostAuthContextFactory`.
+- [Multi-Tenant Org Model](/BifrostQL/guides/org-model/): Configure `tenant-filter` rules that scope directory reads.
+- [PostgreSQL Wire Protocol (pgwire)](/BifrostQL/guides/pgwire/): Serve the same SQL tables to PostgreSQL clients.

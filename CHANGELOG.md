@@ -151,6 +151,13 @@ apply each breaking or behaviour-change step on the way.
 
 ### Changed
 
+- **Breaking: the table `outbox-table` names is closed to API callers, and opens for reading only.** No endpoint and no
+  profile of the host serves it, over GraphQL or any other protocol, until the endpoint's base metadata names it without
+  a wildcard and sets it visible: `dbo.__outbox { visibility: visible; tenant-filter: tenant; policy-actions: read }`.
+  Inserts, updates and deletes through the API are refused, also when `policy-actions` lists them: the event writer and the
+  dispatcher write the table, and your own SQL, triggers and functions queue rows as before. Add the rule where a screen or
+  an adapter reads the outbox through BifrostQL; `OutboxRequeue.RequeueAsync` and `retain`/`ttl` on the table
+  need none. `visibility: hidden` on the outbox no longer stops the model from loading.
 - **Breaking: a `blind-index` column belongs to one encrypted column.** Model load refuses two encrypted columns of a
   table that name the same `blind-index` column, and names both: give each its own index column. A
   `Connectors:ConnectionsTable` with a `blind-index` on `access_token`, `refresh_token` or `token_expires_at` is refused

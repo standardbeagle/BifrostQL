@@ -364,13 +364,13 @@ export function sourcePage(title, file, text, ranges, {mark = [], footer = '', s
 // letterboxed on black, paused on its first frame until the take calls
 // window.clipPlay(). window.clipReady is true once the whole clip can play;
 // window.clipTime() is the playhead in seconds. `chip` is one line of small
-// type over the clip's top-right corner (say what the clip is).
-export function clipPage(src, {chip = ''} = {}) {
+// type in the clip's right corner, at the top or (`chipAt`) the bottom (say what the clip is).
+export function clipPage(src, {chip = '', chipAt = 'top'} = {}) {
   const esc = escapeHtml;
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>clip</title><style>
   html,body{margin:0;height:100%;background:#000;overflow:hidden}
   video{position:fixed;inset:0;width:100%;height:100%;object-fit:contain}
-  .chip{position:fixed;top:10px;right:12px;padding:5px 10px;border-radius:6px;background:rgba(13,17,23,.82);color:#e6edf3;font:600 13px Inter,'Segoe UI',system-ui,sans-serif}
+  .chip{position:fixed;${chipAt}:10px;right:12px;padding:5px 10px;border-radius:6px;background:rgba(13,17,23,.82);color:#e6edf3;font:600 13px Inter,'Segoe UI',system-ui,sans-serif}
 </style></head><body><video id="v" src="${esc(src)}" preload="auto" muted playsinline></video>${chip ? `<div class="chip" data-testid="chip">${esc(chip)}</div>` : ''}
 <script>
   const v = document.getElementById('v');
@@ -484,21 +484,20 @@ export function beforeAfterPage({before, after}) {
 }
 
 // A terminal in large type. The take prints what it really ran and what came
-// back: window.termSet([{t: 'cmd'|'ok'|'out', s, dim, hot}]). `title` is the window's;
-// `prompt` is what the client itself shows before a command. `hot` names the words of
-// an output line to bring out, `dim` quiets a command already run.
+// back: window.termSet([{t: 'cmd'|'ok'|'out', s}]). `title` is the window's; `prompt`
+// is what the client itself shows before a command.
 export function terminalPage(title = 'Terminal', {prompt = '$'} = {}) {
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title}</title><style>
   html,body{margin:0;height:100%;background:#010409;color:#e6edf3;overflow:hidden}
   header{padding:10px 18px;background:#161b22;border-bottom:1px solid #2a313c;color:#8b949e;font:600 15px Inter,'Segoe UI',system-ui,sans-serif}
   main{padding:56px 56px;font:34px/1.6 'JetBrains Mono','DejaVu Sans Mono',ui-monospace,monospace;white-space:pre-wrap;word-break:break-word}
-  .cmd::before{content:'${prompt} ';color:#3fb950}.ok{color:#3fb950}.ok::before{content:'✓ '}.out{color:#8b949e}.out b{color:#e6edf3}.dim::before{color:#8b949e}.dim{color:#8b949e}
+  .cmd::before{content:'${prompt} ';color:#3fb950}.ok{color:#3fb950}.ok::before{content:'✓ '}.out{color:#8b949e}
   .caret{display:inline-block;width:.6em;height:1.1em;background:#e6edf3;vertical-align:text-bottom;animation:b 1s steps(1) infinite}@keyframes b{50%{opacity:0}}
 </style></head><body><header>${title}</header><main id="m"><div class="cmd"><span class="caret"></span></div></main>
 <script>
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   window.termSet = (lines) => {
-    document.getElementById('m').innerHTML = lines.map((l) => '<div class="' + l.t + (l.dim ? ' dim' : '') + '">' + (l.hot || []).reduce((h, w) => h.replace(esc(w), '<b>' + esc(w) + '</b>'), esc(l.s)) + '</div>').join('');
+    document.getElementById('m').innerHTML = lines.map((l) => '<div class="' + l.t + '">' + esc(l.s) + '</div>').join('');
   };
 </script></body></html>`;
 }

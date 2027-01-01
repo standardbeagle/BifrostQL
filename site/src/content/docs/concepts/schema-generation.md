@@ -3,11 +3,7 @@ title: "GraphQL Schema Generation and Reloading"
 description: "How BifrostQL generates GraphQL types, queries, and mutations from SQL Server, PostgreSQL, MySQL, or SQLite, and reloads migrations on demand."
 ---
 
-import DemoVideo from '../../../components/DemoVideo.astro';
-
 Suppose your shop's delivery page needs customer phone numbers, so you add a `phone` column to `customers` in SQL Server. BifrostQL builds your GraphQL queries, filters, and mutations directly from your SQL Server, PostgreSQL, MySQL, or SQLite schema and caches them in memory, so that new column won't show up on its own. Nothing watches the database for migrations: when a migration lands, you ask BifrostQL to reload and pick up the change without restarting the server.
-
-<DemoVideo scene="add-column" title="Add a column to a live API" description="This walkthrough adds a phone column in SQL Server and reloads a live BifrostQL schema with one authenticated request, making the field available for queries, mutations, and filters without a restart." />
 
 To inspect a database without setting up an ASP.NET Core project, use the `bifrost` CLI in [Quickstart](/BifrostQL/getting-started/#cli-tool); `bifrost serve` has no reload endpoint, so you restart it after a migration.
 

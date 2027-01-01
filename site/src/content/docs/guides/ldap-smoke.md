@@ -344,9 +344,9 @@ its tenant scope bounds who it can authenticate.
 
 ## Step 8 — Group membership, size limits, and bind rate limiting
 
-Every LDAPS and StartTLS bind as `ada` in the earlier steps counts toward `MaxBindAttemptsPerAccount`
-(10 per minute by default). If these checks answer `Invalid credentials (49)`,
-wait a minute and rerun them.
+Only failed binds count toward `MaxBindAttemptsPerAccount` (10 per minute by default). If you mistyped
+the password of `ada` that often in the earlier steps, these checks answer `Invalid credentials (49)`
+with the right one too: wait a minute and rerun them.
 
 Verify `member` on the group entry and reverse `memberOf` on the user entry
 (`MemberOfEnabled = true` is required for `memberOf`, and `memberOf` applies to

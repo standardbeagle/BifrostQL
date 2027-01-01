@@ -29,6 +29,7 @@ on:
       - 'tools/statewalk-react-hooks/**'
       - 'testwalk.kdl'
       - '.github/workflows/js-packages.yml'
+  workflow_call: # by merge-batch.yml
 
 # Opt JavaScript-based actions into Node.js 24 ahead of the 2026-09-16
 # Node.js 20 sunset.

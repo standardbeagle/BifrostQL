@@ -52,6 +52,7 @@ leave the metadata alone.
 | Officer-only content deletion | `main.events { policy-actions: read,create,update,delete[events.manage] }` |
 | Finance-only money writes | `main.dues_payments.amount_cents { write-requires: dues.manage }` |
 | Masked reads (roles visible to officers, `null` for everyone else) | `main.app_users.roles { read-requires: members.manage; deny-mode: null }` |
+| Sign-in table served (`password_hash` never is; `roles` written by `admin` only) | `main.app_users { visibility: visible }` |
 | Own-member rows, officers exempt | `main.members { policy-row-scope: user_id = {user_id}; policy-row-scope-exempt: members.manage }` |
 | Constrained status | `main.dues_invoices.status { writable-values: open,paid,void }` |
 | Self-protected role (admins included) | `main.app_users { ...; policy-self-deny: roles }` |
@@ -88,6 +89,7 @@ scope. For the seeded admin and the three roles the integration tests seed besid
 | `events.allowedActions` | `read, create, update` | `read, create, update, delete` | `read, create, update` | `read, create, update, delete` |
 | `dues_payments.amount_cents.writable` | `false` | `false` | `true` | `true` |
 | `app_users.roles.readable` | `false` | `true` | `false` | `true` |
+| `app_users.roles.writable` | `false` | `false` | `false` | `true` |
 | `members` rows | own row only | every row | own row only | every row |
 
 The server remains authoritative when the client sends the mutation: the projection

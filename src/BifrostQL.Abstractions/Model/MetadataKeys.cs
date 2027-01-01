@@ -232,11 +232,22 @@ namespace BifrostQL.Core.Model
             /// </summary>
             public const string Description = "description";
 
-            /// <summary>Visibility marker for tables, columns, and schema artifacts.</summary>
+            /// <summary>
+            /// <c>hidden</c> leaves a table or column out of everything the endpoint serves;
+            /// <c>visible</c> publishes it. Every table is visible unless a rule hides it, except the
+            /// table <c>AddBifrostLocalAuth</c> signs users in from: that one is served only when a rule
+            /// names it, <c>schema.table</c> without a wildcard, and sets <c>visible</c>. Its
+            /// password-hash column is never served, and its role column can be written only by callers
+            /// a <c>write-requires</c> rule on that column names. Versions up to NuGet <c>0.4.1326</c> serve that
+            /// table like any other, so hide it there.
+            /// </summary>
             public const string Visibility = "visibility";
 
             /// <summary>Hide this table or column from the UI.</summary>
             public const string Hidden = "hidden";
+
+            /// <summary>The <see cref="Visibility"/> value that publishes a table or column.</summary>
+            public const string Visible = "visible";
 
             /// <summary>Accepted by model load but has no effect: nothing in BifrostQL reads it. It reaches clients only as a raw pair in admin-only <c>_dbSchema</c> metadata.</summary>
             public const string ReadOnly = "readonly";

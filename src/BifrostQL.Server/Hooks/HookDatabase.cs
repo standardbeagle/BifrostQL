@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Data;
 using System.Data.Common;
 using System.Runtime.CompilerServices;
@@ -30,35 +31,65 @@ namespace BifrostQL.Server.Hooks
         /// <summary>Per function route: why it cannot run (null when it can) and the names to call.</summary>
         public Dictionary<string, (string? Problem, string? FunctionSql, string? ResumeSql)> Functions { get; }
             = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>The routes whose call asked to wait without a resume function to call: a later call looks again.</summary>
+        public ConcurrentDictionary<string, bool> ResumeMissed { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Whether the check left <paramref name="route"/> unable to run (null: any route), so that
+        /// a later call checks again and finds an object created since.
+        /// </summary>
+        public bool NeedsRecheck(HookRoute? route)
+        {
+            if (route is null)
+                return InboxProblem is not null || Functions.Values.Any(f => f.Problem is not null);
+            if (route.Handler == HookHandlerKind.Inbox)
+                return InboxProblem is not null;
+            var (problem, _, resumeSql) = Functions[route.Name];
+            return problem is not null || (resumeSql is null && ResumeMissed.ContainsKey(route.Name));
+        }
     }
 
     /// <summary>
-    /// The hooks' only door to the database: finds the endpoint's connection, checks once per
+    /// The hooks' only door to the database: finds the endpoint's connection, checks per
     /// connection factory that the inbox table and each route's functions exist with the shapes the
     /// hooks call (PostgreSQL catalog: <c>to_regclass</c>, <c>to_regprocedure</c>), and runs the
-    /// inbox insert and the function calls. Every call runs in its own transaction as the system
-    /// (no user context, no tenant filter, no policy: the hooks write only through the inbox table
-    /// and the functions the configuration names), with the transaction-local setting
-    /// <c>bifrost.hook</c> set to the route's name so a trigger can tell where a write came from.
+    /// inbox insert and the function calls. A route that passed the check is not checked again. One
+    /// that did not, or a check that could not run, is checked again by a later call, at most once
+    /// per <see cref="RecheckInterval"/> and one check at a time however many calls arrive (an
+    /// anonymous caller can raise them at will); until a check passes the route is refused.
+    /// <para>Every call runs in its own transaction as the system (no user context, no tenant
+    /// filter, no policy: the hooks write only through the inbox table and the functions the
+    /// configuration names), with the transaction-local setting <c>bifrost.hook</c> set to the
+    /// route's name so a trigger can tell where a write came from.
     /// Every value is bound as a parameter; the only names in SQL text are the ones the catalog
-    /// returned for the configured, validated identifiers.
+    /// returned for the configured, validated identifiers.</para>
     /// </summary>
     internal sealed class HookDatabase
     {
         private readonly HookSettings _settings;
         private readonly PathCache<Inputs> _endpoints;
         private readonly ILogger? _logger;
-        private readonly ConditionalWeakTable<IDbConnFactory, Task<HookSchemaReport>> _reports = new();
+        private readonly TimeProvider _time;
+        private readonly ConditionalWeakTable<IDbConnFactory, SchemaCheck> _checks = new();
 
-        public HookDatabase(HookSettings settings, PathCache<Inputs> endpoints, ILogger? logger)
+        /// <summary>The shortest time from the start of one check to the start of the next.</summary>
+        internal static readonly TimeSpan RecheckInterval = TimeSpan.FromSeconds(1);
+
+        public HookDatabase(HookSettings settings, PathCache<Inputs> endpoints, ILogger? logger, TimeProvider? time = null)
         {
+            _time = time ?? TimeProvider.System;
             _settings = settings;
             _endpoints = endpoints;
             _logger = logger;
         }
 
-        /// <summary>The endpoint's connection factory and its checked schema report.</summary>
-        public async Task<(IDbConnFactory Factory, HookSchemaReport Report)> ResolveAsync(CancellationToken cancellationToken)
+        /// <summary>The endpoint's connection factory and its schema report, for every route.</summary>
+        public Task<(IDbConnFactory Factory, HookSchemaReport Report)> ResolveAsync(CancellationToken cancellationToken)
+            => ResolveAsync(null, cancellationToken);
+
+        /// <summary>The endpoint's connection factory and its schema report, as far as <paramref name="route"/> needs it.</summary>
+        public async Task<(IDbConnFactory Factory, HookSchemaReport Report)> ResolveAsync(HookRoute? route, CancellationToken cancellationToken)
         {
             var path = _settings.Endpoint?.ToLowerInvariant();
             if (path is null)
@@ -88,20 +119,48 @@ namespace BifrostQL.Server.Hooks
                 throw new HookUnavailableException(
                     "Inbound hooks need PostgreSQL (jsonb and LISTEN/NOTIFY); this endpoint's database is not PostgreSQL.");
 
-            var report = _reports.GetValue(factory, CheckAsync);
             try
             {
-                return (factory, await report.WaitAsync(cancellationToken).ConfigureAwait(false));
+                return (factory, await ReportAsync(factory, route).WaitAsync(cancellationToken).ConfigureAwait(false));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                // A check that could not run (the database is down) is not cached: the next call retries it.
-                _reports.Remove(factory);
                 throw new HookUnavailableException("The hooks' database objects could not be checked.", ex);
             }
         }
 
-        private async Task<HookSchemaReport> CheckAsync(IDbConnFactory factory)
+        // One factory's checks: the one started last, when, and the last one that ran to its end.
+        private sealed class SchemaCheck
+        {
+            public Task<HookSchemaReport>? Task;
+            public long StartedAt;
+            public HookSchemaReport? Report;
+        }
+
+        private Task<HookSchemaReport> ReportAsync(IDbConnFactory factory, HookRoute? route)
+        {
+            var check = _checks.GetOrCreateValue(factory);
+            lock (check)
+            {
+                // A route that passed never waits for another route's new check, nor fails with it.
+                if (check.Report is { } report && !report.NeedsRecheck(route))
+                    return Task.FromResult(report);
+                if (check.Task is { } last
+                    && (!last.IsCompleted || _time.GetElapsedTime(check.StartedAt) < RecheckInterval))
+                    return last;
+                check.StartedAt = _time.GetTimestamp();
+                return check.Task = Task.Run(async () =>
+                {
+                    var found = await CheckAsync(factory, check.Report).ConfigureAwait(false);
+                    lock (check)
+                        check.Report = found;
+                    return found;
+                });
+            }
+        }
+
+        // Logs a problem when it is first found, not again at each check that finds it unchanged.
+        private async Task<HookSchemaReport> CheckAsync(IDbConnFactory factory, HookSchemaReport? previous)
         {
             await using var conn = await WriteConnection.OpenAsync(factory, CancellationToken.None).ConfigureAwait(false);
 
@@ -111,8 +170,8 @@ namespace BifrostQL.Server.Hooks
                 (inboxProblem, inboxSql, hasHeaders) = await CheckInboxAsync(conn, table).ConfigureAwait(false);
 
             var report = new HookSchemaReport { InboxProblem = inboxProblem, InboxSql = inboxSql, InboxHasHeaders = hasHeaders };
-            if (inboxProblem is not null)
-                _logger?.LogError("Inbound hooks: the inbox table {Table} cannot be used: {Problem} Inbox routes answer 503 until it is fixed and the schema reloads.",
+            if (inboxProblem is not null && inboxProblem != previous?.InboxProblem)
+                _logger?.LogError("Inbound hooks: the inbox table {Table} cannot be used: {Problem} Inbox routes answer 503 until it is fixed.",
                     _settings.InboxTable, inboxProblem);
 
             foreach (var route in _settings.Routes.Where(r => r.Handler == HookHandlerKind.Function))
@@ -130,8 +189,8 @@ namespace BifrostQL.Server.Hooks
                 else if (resumeSql is not null && resumeReturns is not ("jsonb" or "json"))
                     problem ??= $"the resume function {route.ResumeFunction} returns {resumeReturns}, not jsonb.";
 
-                if (problem is not null)
-                    _logger?.LogError("Inbound hooks: route '{Route}' cannot run: {Problem} It answers 503 until it is fixed and the schema reloads.",
+                if (problem is not null && (previous is null || previous.Functions[route.Name].Problem != problem))
+                    _logger?.LogError("Inbound hooks: route '{Route}' cannot run: {Problem} It answers 503 until it is fixed.",
                         route.Name, problem);
                 report.Functions[route.Name] = (problem, fnSql, resumeSql);
             }

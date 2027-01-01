@@ -54,6 +54,13 @@ namespace BifrostQL.Server
             {
                 request = await _serializer.ReadAsync<GraphQLRequest>(context.Request.Body, context.RequestAborted);
             }
+            catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
+            {
+                // The server stopped reading at its own body limit; an inline upload is the usual one.
+                _logger.LogDebug(ex, "GraphQL request body is over the server's limit.");
+                await WriteErrorAsync(context, StatusCodes.Status413PayloadTooLarge, BodyTooLargeMessage);
+                return;
+            }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogDebug(ex, "GraphQL request body could not be parsed.");
@@ -249,6 +256,9 @@ namespace BifrostQL.Server
                     replacement.AddLocation(location);
             return replacement;
         }
+
+        /// <summary>What every GraphQL mount answers, with 413, for a body over the server's limit.</summary>
+        internal const string BodyTooLargeMessage = "The request body is too large.";
 
         /// <summary>
         /// The one error writer for this mount's funnel: a GraphQL-shaped

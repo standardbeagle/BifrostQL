@@ -233,8 +233,8 @@ namespace BifrostQL.Core.Modules.Cdc
                 {
                     Scope = scope,
                     RetryAfter = result != EventDeliveryResult.TransientFailure ? null
-                        : unknown ? Longer(RetryAfterOf(response), UnknownOutcomeDelay)
-                        : RetryAfterOf(response),
+                        : unknown ? Longer(HttpRetryAfter.Of(response), UnknownOutcomeDelay)
+                        : HttpRetryAfter.Of(response),
                     Reason = errorCode is int code
                         ? $"Postmark returned {(int)response.StatusCode} with error code {code}"
                         : $"Postmark returned {(int)response.StatusCode}",
@@ -366,20 +366,6 @@ namespace BifrostQL.Core.Modules.Cdc
             {
                 return null; // Accepted all the same: only the id is unreadable.
             }
-        }
-
-        // The wait a 429 or 503 asked for: Retry-After as seconds or as a date; null when absent.
-        private static TimeSpan? RetryAfterOf(HttpResponseMessage response)
-        {
-            var header = response.Headers.RetryAfter;
-            if (header?.Delta is { } delta && delta > TimeSpan.Zero)
-                return delta;
-            if (header?.Date is { } date)
-            {
-                var wait = date - DateTimeOffset.UtcNow;
-                return wait > TimeSpan.Zero ? wait : null;
-            }
-            return null;
         }
 
         /// <summary>

@@ -6,6 +6,7 @@ import type {
 } from '@bifrostql/types';
 import type { BifrostConfig } from '../types';
 import { executeWithConfig } from './graphql-client';
+import { retryUnlessExpired } from './auth-retry';
 import { bifrostCacheScope, bifrostQueryKey } from './invalidation';
 import {
   COLUMN_RULE_FIELDS,
@@ -20,8 +21,14 @@ import {
 export interface TableSchemaQueryData {
   _grants: GrantsProjection;
   _dbSchema?: Array<
-    DbSchemaProjection & {
-      columns: Array<DbSchemaProjection['columns'][number] & ColumnRules>;
+    Omit<DbSchemaProjection, 'columns'> & {
+      columns: Array<
+        DbSchemaProjection['columns'][number] &
+          ColumnRules & {
+            /** The database or the server fills it: identity, computed, stamped. */
+            isReadOnly?: boolean;
+          }
+      >;
     }
   >;
 }
@@ -31,7 +38,7 @@ export interface TableSchemaQueryData {
  * validation share it, so a table's policy and rules are fetched once per
  * identity and cached together.
  */
-export const TABLE_SCHEMA_QUERY = `query Policy($table: String!) { _grants _dbSchema(graphQlName: $table) { graphQlName allowedActions primaryKeys columns { readable writable ${COLUMN_RULE_FIELDS} } } }`;
+export const TABLE_SCHEMA_QUERY = `query Policy($table: String!) { _grants _dbSchema(graphQlName: $table) { graphQlName allowedActions primaryKeys columns { readable writable isReadOnly ${COLUMN_RULE_FIELDS} } } }`;
 
 /** The caller's grants alone: `usePolicy()` with no table. */
 export const GRANTS_QUERY = 'query Policy { _grants }';
@@ -128,9 +135,12 @@ export async function fetchTableSchema(
       signal,
     );
   }
+  const modelKey = dbSchemaQueryKey(bifrostCacheScope(config), identity);
+  const grantsKey = grantsQueryKey(bifrostCacheScope(config), identity);
   const [model, grants] = await Promise.all([
     queryClient.fetchQuery<DbSchemaQueryData>({
-      queryKey: dbSchemaQueryKey(bifrostCacheScope(config), identity),
+      queryKey: modelKey,
+      retry: retryUnlessExpired(queryClient, modelKey),
       queryFn: ({ signal: own }) =>
         runSchemaQuery<DbSchemaQueryData>(
           config,
@@ -141,7 +151,8 @@ export async function fetchTableSchema(
       staleTime: Infinity,
     }),
     queryClient.fetchQuery<GrantsQueryData>({
-      queryKey: grantsQueryKey(bifrostCacheScope(config), identity),
+      queryKey: grantsKey,
+      retry: retryUnlessExpired(queryClient, grantsKey),
       queryFn: ({ signal: own }) =>
         runSchemaQuery<GrantsQueryData>(config, GRANTS_QUERY, undefined, own),
       staleTime: Infinity,
@@ -230,6 +241,8 @@ export async function loadTableRules(
             signal,
           ),
         staleTime: Infinity,
+        // As below: the write waits.
+        retry: false,
       });
       return (model._dbSchema ?? []).find(
         (entry) => entry.graphQlName === table,

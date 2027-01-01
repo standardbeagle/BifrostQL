@@ -1,0 +1,89 @@
+// One failing event in the CDC outbox, and what it holds up (OutboxDispatcher). The receiver refuses order 1's event;
+// only that event waits out its back-off. A later event of order 1 stays behind it, events of other orders go at the next
+// poll, and a dead-lettered event that is re-queued goes at once, without a wake channel.
+//
+//   bash tests/statewalk/outbox-backoff.sh     checks this model and its variants, and drives the dispatcher through it
+//
+// An event is given up after its second failure. A poll is 5 seconds and a back-off an hour, so no number of polls in a
+// scenario ends a back-off.
+//
+// Not here: claims between hosts (OutboxClaimTests, OutboxConcurrentDispatcherTests), held events (OutboxHeldOrderingTests),
+// and the length of a back-off (OutboxBackoffTests).
+model "outbox-backoff"
+fixture "empty-outbox"      // the dispatcher runs; the receiver refuses order 1
+actor "shop" role="shop"
+
+machine "Outbox" {
+    state "Draining" initial=#true observe="the dispatcher runs"
+    field "stuck" type="string" initial="none" observe="order 1's first event: none, new, waiting (failed, to be retried), dead or delivered"
+    field "later" type="int" bound=1 observe="later events of order 1 still to be sent"
+    field "healthy" type="int" bound=1 observe="events of other orders still to be sent"
+    field "accepts" type="bool" initial=#false description="the receiver takes order 1's events"
+    field "late" type="bool" initial=#false observe="an event of another order was still waiting after a poll"
+    field "overtaken" type="bool" initial=#false observe="a later event of order 1 was sent while the first was still to be sent"
+    field "early" type="bool" initial=#false observe="order 1's event was tried again before its back-off ended"
+    field "ignored" type="bool" initial=#false observe="a re-queued event was not tried until the next poll"
+    instance "outbox"
+
+    action "changeOrder1" description="order 1 changes for the first time" {
+        roles "shop"
+        requires "stuck == 'none'" bound=#true
+        set "stuck" "'new'"
+        else
+    }
+    action "changeOrder1Again" {
+        roles "shop"
+        requires "stuck != 'none' and later < 1" bound=#true
+        add "later" 1
+        else
+    }
+    action "changeAnotherOrder" {
+        roles "shop"
+        requires "healthy < 1" bound=#true
+        add "healthy" 1
+        else
+    }
+    action "mend" description="the receiver takes order 1 from now on" {
+        roles "shop"
+        requires "not accepts" bound=#true
+        set "accepts" #true
+        else
+    }
+    action "poll" environment=#true description="the poll interval passes" {
+        roles "shop"
+        case "stuck == 'new' and not accepts" { set "stuck" "'waiting'"; set "healthy" 0; }
+        case "stuck == 'new' and accepts" { set "stuck" "'delivered'"; set "later" 0; set "healthy" 0; }
+        case "stuck == 'waiting'" { set "healthy" 0; }
+        else { set "later" 0; set "healthy" 0; }
+    }
+    action "backoffEnds" environment=#true description="the back-off of order 1's event passes" {
+        roles "shop"
+        requires "stuck == 'waiting'" bound=#true
+        case "accepts" { set "stuck" "'delivered'"; set "later" 0; set "healthy" 0; }
+        else { set "stuck" "'dead'"; set "healthy" 0; }
+    }
+    action "requeue" description="the dead event is put back in the queue" {
+        roles "shop"
+        requires "stuck == 'dead'" bound=#true
+        case "accepts" { set "stuck" "'delivered'"; set "later" 0; set "healthy" 0; }
+        else { set "stuck" "'waiting'"; set "healthy" 0; }
+    }
+
+    invariant "other-orders-do-not-wait" "not late"
+    invariant "order-within-a-row" "not overtaken"
+    invariant "a-back-off-is-kept" "not early"
+    invariant "a-requeued-event-goes-at-once" "not ignored"
+}
+
+variant "the-loop-sleeps-the-back-off" expect="other-orders-do-not-wait" description="one failing event stops every pass until it is due" {
+    add "Outbox.poll" { case "stuck == 'waiting' and healthy > 0" { set "late" #true; } }
+}
+variant "only-the-event-waits" expect="order-within-a-row" description="the pass skips the waiting event but not its order" {
+    add "Outbox.poll" { case "stuck == 'waiting' and later > 0" { set "later" 0; set "healthy" 0; set "overtaken" #true; } }
+}
+variant "every-pass-retries" expect="a-back-off-is-kept" description="the next poll tries the waiting event again" {
+    add "Outbox.poll" { case "stuck == 'waiting' and not accepts" { set "stuck" "'dead'"; set "healthy" 0; set "early" #true; } }
+}
+variant "requeue-wakes-nothing" expect="a-requeued-event-goes-at-once" description="a re-queued event waits for the next pass" {
+    add "Outbox.requeue" { case "stuck == 'dead'" { set "stuck" "'new'"; set "ignored" #true; } }
+}

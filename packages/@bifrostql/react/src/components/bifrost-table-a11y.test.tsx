@@ -505,7 +505,7 @@ describe('status region', () => {
 
 describe('pagination', () => {
   it('is a named navigation landmark with the current page marked', async () => {
-    serve();
+    serve(USERS, 6);
     renderTable({ pagination: { pageSize: 3 } });
     await loaded();
 

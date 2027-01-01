@@ -103,6 +103,12 @@ namespace BifrostQL.Server
             {
                 bifrostRequest = await _frontend.ParseAsync(context.Request.Body, context.RequestAborted);
             }
+            catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
+            {
+                await WriteErrorAsync(context, StatusCodes.Status413PayloadTooLarge,
+                    BifrostHttpMiddleware.BodyTooLargeMessage);
+                return;
+            }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 await WriteErrorAsync(context, StatusCodes.Status400BadRequest,

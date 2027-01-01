@@ -25,7 +25,8 @@ namespace BifrostQL.Server
             BifrostProfileRegistry registry,
             IReadOnlyList<BifrostQL.Core.Operations.IBifrostOperation>? operations = null,
             IReadOnlyList<SignInTable>? signInTables = null,
-            IFilterTransformers? filterTransformers = null)
+            IFilterTransformers? filterTransformers = null,
+            Action<IDbModel>? checkModel = null)
         {
             IDictionary<string, IDictionary<string, object?>>? additionalMetadata = null;
             if (metadataSources.Count > 0)
@@ -67,6 +68,8 @@ namespace BifrostQL.Server
                 // rule (without allowWidening) refuses the endpoint's load, and so does a host row
                 // filter that history-require-scope finds missing from a trail.
                 profileCache.ValidateOverlays();
+                // What only the host can tell of its model (a webhook without its secret).
+                checkModel?.Invoke(built.Item1);
                 return built;
             });
             return new Inputs(new Dictionary<string, object?>

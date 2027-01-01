@@ -1904,8 +1904,8 @@ namespace BifrostQL.Core.Model
             /// carries one signature per secret. With no secret set, no webhook delivery is sent.
             /// <para>
             /// Consumed by <c>WebhookEventSink</c>, which reads the value on every delivery, so a
-            /// rotated secret applies without a restart. An unsigned delivery is never sent: the
-            /// sink reports a transient failure and the dispatcher retries, then dead-letters.
+            /// rotated secret applies without a restart. An unsigned delivery is never sent, so a
+            /// host that drains the outbox to a webhook refuses a model without a secret.
             /// </para>
             /// </summary>
             public const string WebhookSecret = "webhook-secret";

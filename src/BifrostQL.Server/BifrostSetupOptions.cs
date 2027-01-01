@@ -390,7 +390,8 @@ namespace BifrostQL.Server
                     profileRegistry,
                     _operations,
                     BifrostServiceCollectionExtensions.SignInTablesOf(services),
-                    provider.GetRequiredService<IFilterTransformers>()));
+                    provider.GetRequiredService<IFilterTransformers>(),
+                    model => BifrostServiceRegistrar.RequireWebhookSecret(provider, extensionsLoader, endpointPath, model)));
                 return extensionsLoader;
             });
             var userContextFunctions = new UserContextFunctionDeclarations();

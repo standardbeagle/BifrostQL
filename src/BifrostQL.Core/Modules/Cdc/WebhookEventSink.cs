@@ -19,6 +19,11 @@ namespace BifrostQL.Core.Modules.Cdc
     /// or a network fault becomes <see cref="EventDeliveryResult.TransientFailure"/> and the
     /// <see cref="OutboxDispatcher"/> decides backoff / dead-letter.
     ///
+    /// <para><b>Fault scope.</b> A failed answer is the event's own, because a receiver may refuse
+    /// one event and take the next. Two are not: a 429 or 503 with a <c>Retry-After</c> asks for
+    /// quiet from every event, and without an active secret none can be sent. The host wraps the
+    /// sink in a <see cref="GuardedEventSink"/>, which holds the other events back for those two.</para>
+    ///
     /// <para><b>Signing.</b> The body is serialized ONCE and the SAME bytes are both signed and
     /// sent, so a receiver's HMAC over the received body matches byte-for-byte. Each signature is
     /// <c>sha256=&lt;hex&gt;</c>, HMAC-SHA256 keyed on a secret from the model-level
@@ -39,7 +44,7 @@ namespace BifrostQL.Core.Modules.Cdc
     /// send fault is logged by exception TYPE only — never a Bifrost-internal message or raw body
     /// (protocol-adapter-security rule 3).</para>
     /// </summary>
-    public sealed class WebhookEventSink : IEventSink
+    public sealed class WebhookEventSink : IOutcomeEventSink
     {
         /// <summary>Multi-valued header carrying one <c>sha256=&lt;hex&gt;</c> signature per active secret.</summary>
         public const string SignatureHeader = "X-Bifrost-Signature";
@@ -50,6 +55,9 @@ namespace BifrostQL.Core.Modules.Cdc
         /// <summary>Configuration key naming the single webhook endpoint the sink POSTs to.</summary>
         public const string EndpointConfigKey = "Cdc:WebhookUrl";
 
+        /// <summary>The sink's name in logs and in the host's health check.</summary>
+        internal const string SinkName = "webhook";
+
         private const string SignatureScheme = "sha256=";
 
         private readonly HttpClient _http;
@@ -57,7 +65,7 @@ namespace BifrostQL.Core.Modules.Cdc
         private readonly Func<CancellationToken, ValueTask<IReadOnlyList<string>>> _activeSecrets;
         private readonly ILogger? _logger;
 
-        /// <param name="http">The HTTP client used to POST. The sink does not own its lifetime.</param>
+        /// <param name="http">The HTTP client used to POST. Its handler must not follow redirects: a redirect is not a delivery. The sink does not own its lifetime.</param>
         /// <param name="endpoint">The absolute URL every delivery is POSTed to.</param>
         /// <param name="activeSecrets">Resolves the CURRENT active signing secrets each delivery, so a
         /// secret rotated in the model's <see cref="MetadataKeys.Cdc.WebhookSecret"/> takes effect on the
@@ -79,6 +87,16 @@ namespace BifrostQL.Core.Modules.Cdc
         /// <inheritdoc />
         public async ValueTask<EventDeliveryResult> DeliverAsync(
             JsonObject envelope, string idempotencyKey, CancellationToken cancellationToken)
+            => (await DeliverCoreAsync(envelope, idempotencyKey, cancellationToken)).Result;
+
+        /// <inheritdoc />
+        /// <remarks>The context is not used and may be null.</remarks>
+        public ValueTask<EventDelivery> DeliverAsync(
+            JsonObject envelope, string idempotencyKey, EventDeliveryContext context, CancellationToken cancellationToken)
+            => DeliverCoreAsync(envelope, idempotencyKey, cancellationToken);
+
+        private async ValueTask<EventDelivery> DeliverCoreAsync(
+            JsonObject envelope, string idempotencyKey, CancellationToken cancellationToken)
         {
             if (envelope is null) throw new ArgumentNullException(nameof(envelope));
             if (string.IsNullOrWhiteSpace(idempotencyKey))
@@ -92,12 +110,17 @@ namespace BifrostQL.Core.Modules.Cdc
             if (signatures.Count == 0)
             {
                 // No active secret: refuse to send an UNSIGNED delivery (fail-closed). An
-                // unsigned webhook the receiver cannot authenticate is worse than a retry; the
-                // dispatcher re-schedules and eventually dead-letters if it stays misconfigured.
+                // unsigned webhook the receiver cannot authenticate is worse than a retry. The
+                // endpoint's load refuses this configuration, so only a model built another
+                // way gets here.
                 _logger?.LogError(
                     "CDC webhook sink has no active '{Key}' secret; refusing to send an unsigned delivery.",
                     MetadataKeys.Cdc.WebhookSecret);
-                return EventDeliveryResult.TransientFailure;
+                return new EventDelivery(EventDeliveryResult.TransientFailure)
+                {
+                    Scope = EventFaultScope.Configuration,
+                    Reason = $"no active '{MetadataKeys.Cdc.WebhookSecret}'",
+                };
             }
 
             using var content = new ByteArrayContent(body);
@@ -110,23 +133,29 @@ namespace BifrostQL.Core.Modules.Cdc
             return await SendAsync(request, cancellationToken);
         }
 
-        // The ONE error-mapping seam: turn any transport outcome into the sink's two-valued
+        // The ONE error-mapping seam: turn any transport outcome into the sink's
         // contract. Success ⇒ Delivered; everything else ⇒ TransientFailure with a sanitized,
         // secret-free, body-free server-side log line.
-        private async ValueTask<EventDeliveryResult> SendAsync(
+        private async ValueTask<EventDelivery> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken)
         {
             try
             {
                 using var response = await _http.SendAsync(request, cancellationToken);
                 if (response.IsSuccessStatusCode)
-                    return EventDeliveryResult.Delivered;
+                    return new EventDelivery(EventDeliveryResult.Delivered);
 
                 // Status code ONLY — never the response body (it may echo our signed payload)
                 // and never the secret/signature.
                 _logger?.LogWarning(
                     "CDC webhook delivery returned {Status}; will retry.", (int)response.StatusCode);
-                return EventDeliveryResult.TransientFailure;
+                var retryAfter = (int)response.StatusCode is 429 or 503 ? HttpRetryAfter.Of(response) : null;
+                return new EventDelivery(EventDeliveryResult.TransientFailure)
+                {
+                    RetryAfter = retryAfter,
+                    Scope = retryAfter is null ? EventFaultScope.Event : EventFaultScope.Endpoint,
+                    Reason = $"the receiver returned {(int)response.StatusCode}",
+                };
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -137,7 +166,7 @@ namespace BifrostQL.Core.Modules.Cdc
                 // Network / timeout / DNS: transient. Log the exception TYPE only — never a
                 // Bifrost-internal message or raw body onto any client-visible surface.
                 _logger?.LogWarning("CDC webhook delivery failed ({Error}); will retry.", ex.GetType().Name);
-                return EventDeliveryResult.TransientFailure;
+                return new EventDelivery(EventDeliveryResult.TransientFailure) { Reason = $"the request failed ({ex.GetType().Name})" };
             }
         }
 

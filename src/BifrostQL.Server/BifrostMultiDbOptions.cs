@@ -392,7 +392,8 @@ namespace BifrostQL.Server
                 extensionsLoader.AddLoader(endpointPath, () => ProfileCacheBootstrapper.BuildInputsAsync(
                     endpointPath, connStr, providerName, endpointMetadataRules, metadataSources, registry,
                     signInTables: BifrostServiceCollectionExtensions.SignInTablesOf(services),
-                    filterTransformers: provider.GetRequiredService<IFilterTransformers>()));
+                    filterTransformers: provider.GetRequiredService<IFilterTransformers>(),
+                    checkModel: model => BifrostServiceRegistrar.RequireWebhookSecret(provider, extensionsLoader, endpointPath, model)));
             }
             return extensionsLoader;
         }

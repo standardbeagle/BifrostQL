@@ -151,6 +151,11 @@ apply each breaking or behaviour-change step on the way.
 
 ### Changed
 
+- **Behavior change: a webhook without a `webhook-secret` is refused when the model loads.** With `outbox-table` and
+  `Cdc:WebhookUrl` set and no secret, the host ran, but no event was ever delivered, because a delivery is never
+  sent unsigned. Such a host now answers every GraphQL request with "The server's BifrostQL configuration is
+  invalid", and its log names the key. Set `:root { webhook-secret: ... }`, or remove `Cdc:WebhookUrl`.
+
 - **Breaking: a `blind-index` column belongs to one encrypted column.** Model load refuses two encrypted columns of a
   table that name the same `blind-index` column, and names both: give each its own index column. A
   `Connectors:ConnectionsTable` with a `blind-index` on `access_token`, `refresh_token` or `token_expires_at` is refused
@@ -259,6 +264,13 @@ apply each breaking or behaviour-change step on the way.
   Reject the changes that the purge already queued.
 
 ### Fixed
+
+- **A redirect from a webhook receiver is a failed delivery.** A redirect was counted as delivered and the event was
+  lost. The event now stays in the outbox and is retried.
+- **The webhook honours `Retry-After`.** When the receiver answers 429 or 503 with the header, no event is sent to it
+  until that time has passed, up to the back-off ceiling. The header was not read.
+- **`AddBifrostCdcSinks()` reports the webhook and NATS sinks too.** The health check said Healthy while neither
+  delivered anything. It is Degraded from a failed delivery until the next one succeeds, and its data names the sink.
 
 - **PostgreSQL: a `char(n)` value read from a row finds that row again.** A key or filter value on a `character` column is
   compared in the column's type, so the padding PostgreSQL adds to a shorter value no longer matters.

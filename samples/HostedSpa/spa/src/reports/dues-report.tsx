@@ -2,16 +2,12 @@ import { useMemo } from 'react';
 import {
   buildColumns,
   useAppMetadata,
-  useSession,
 } from '@bifrostql/app-shell';
 import { BifrostTable } from '@bifrostql/react';
 import type { TableFilter } from '@bifrostql/react';
-import {
-  canReadFinanceFields,
-  isFinanceField,
-} from '../membership-plans/finance-fields';
+import { readableFields } from '../membership-plans/finance-fields';
 import { ExportButton } from '../exports/export-button';
-import { useQueryNames, withQueryNames } from '../common/query-names';
+import { useTable, withTables } from '../common/tables';
 
 /** Props for {@link DuesReport}. */
 export interface DuesReportProps {
@@ -25,8 +21,7 @@ export interface DuesReportProps {
    */
   testId: string;
   /**
-   * Server-side filter applied to the table. Tenant scoping is enforced by the
-   * `tenant-filter` module on the host, so this only narrows the report to its
+   * Server-side filter applied to the table: it narrows the report to its
    * subject rows (open invoices, near-term renewals, expired memberships).
    */
   filter: TableFilter;
@@ -40,41 +35,30 @@ export interface DuesReportProps {
  * {@link buildColumns}, exactly like {@link import('../members/member-list').MemberList}
  * and {@link import('../membership-plans/plan-list').PlanList}; the report only
  * supplies a fixed `defaultFilter` and renders no row actions, so it is
- * strictly read-only. Tenant scoping is applied server-side by the host's
- * `tenant-filter` module, so every report is tenant-scoped without any
- * client-side tenant predicate.
+ * strictly read-only.
  *
  * Must be mounted within an `AppShellProvider`, inside `AppLayout` /
  * `ProtectedRoute`.
  */
 function DuesReportScreen({ entityKey, title, testId, filter }: DuesReportProps) {
-  const resolveName = useQueryNames();
   const { entities, isLoading, isError, error } = useAppMetadata();
-  const { permissions } = useSession();
+  const table = useTable(entityKey);
+  const queryName = table.name;
 
   const entity = entities[entityKey];
-  const queryName = useMemo(
-    () => resolveName(entityKey),
-    [entityKey, resolveName],
-  );
 
-  // Columns are overlay-driven; finance columns (`amount_cents` on
-  // `main.dues_invoices`) are then dropped for non-finance sessions so a
-  // report never names a column the host's `policy-read-deny` rejects. For
-  // non-finance entities `isFinanceField` matches nothing, so this is a no-op.
-  const canReadFinance = canReadFinanceFields(permissions);
+  // Less any column the server will not let the caller read.
   const columns = useMemo(() => {
     if (!entity) {
       return [];
     }
     const built = buildColumns(entity);
-    if (canReadFinance) {
-      return built;
-    }
-    return built.filter(
-      (column) => !isFinanceField(column.field, entityKey),
+    const allowed = readableFields(
+      built.map((column) => column.field),
+      table,
     );
-  }, [entity, entityKey, canReadFinance]);
+    return built.filter((column) => allowed.includes(column.field));
+  }, [entity, table]);
 
   if (isLoading) {
     return <p data-testid={`${testId}-loading`}>Loading {title}…</p>;
@@ -115,4 +99,4 @@ function DuesReportScreen({ entityKey, title, testId, filter }: DuesReportProps)
   );
 }
 
-export const DuesReport = withQueryNames(DuesReportScreen);
+export const DuesReport = withTables(DuesReportScreen);

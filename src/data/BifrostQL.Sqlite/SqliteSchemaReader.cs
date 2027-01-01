@@ -1,5 +1,6 @@
 using System.Data;
 using System.Data.Common;
+using System.Text.RegularExpressions;
 using BifrostQL.Core.Model;
 
 namespace BifrostQL.Sqlite;
@@ -10,7 +11,7 @@ namespace BifrostQL.Sqlite;
 /// are used per-table. Identity columns are detected as INTEGER PRIMARY KEY
 /// (SQLite's rowid alias convention). All schema/catalog values use "main".
 /// </summary>
-public sealed class SqliteSchemaReader : ISchemaReader, ITableGrantReader
+public sealed partial class SqliteSchemaReader : ISchemaReader, ITableGrantReader
 {
     /// <inheritdoc />
     /// <remarks>
@@ -31,8 +32,36 @@ public sealed class SqliteSchemaReader : ISchemaReader, ITableGrantReader
             readOnly = Convert.ToInt64(await cmd.ExecuteScalarAsync()) == 1;
         }
         var held = readOnly ? TableWriteGrants.None : TableWriteGrants.All;
-        return tables.Select(t => new DbTableGrant(t.TableSchema, t.DbName, held)).ToList();
+        var views = await ReadViewTriggersAsync(connection);
+        return tables.Select(t => new DbTableGrant(t.TableSchema, t.DbName,
+            views.TryGetValue(t.DbName, out var triggered) ? held & triggered : held)).ToList();
     }
+
+    // SQLite writes to a view only through an INSTEAD OF trigger, one per kind of write. Every
+    // view is listed, with the writes its triggers handle.
+    private static async Task<Dictionary<string, TableWriteGrants>> ReadViewTriggersAsync(DbConnection connection)
+    {
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            SELECT v.name, t.sql FROM sqlite_master v
+            LEFT JOIN sqlite_master t ON t.type = 'trigger' AND t.tbl_name = v.name
+            WHERE v.type = 'view'
+            """;
+        await using var reader = await cmd.ExecuteReaderAsync();
+        var views = new Dictionary<string, TableWriteGrants>(StringComparer.OrdinalIgnoreCase);
+        while (await reader.ReadAsync())
+        {
+            var view = reader.GetString(0);
+            var writes = views.GetValueOrDefault(view);
+            if (!reader.IsDBNull(1) && InsteadOfTrigger().Match(reader.GetString(1)) is { Success: true } match)
+                writes |= Enum.Parse<TableWriteGrants>(match.Groups[1].Value, ignoreCase: true);
+            views[view] = writes;
+        }
+        return views;
+    }
+
+    [GeneratedRegex(@"\bINSTEAD\s+OF\s+(INSERT|UPDATE|DELETE)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex InsteadOfTrigger();
 
     /// <inheritdoc />
     public async Task<SchemaData> ReadSchemaAsync(DbConnection connection)

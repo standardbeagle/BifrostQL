@@ -100,9 +100,10 @@ if (oidcConfig.Exists())
     });
 }
 
-// App-metadata overlay: a standalone JSON file describing how the Membership
-// Manager entities (members, households, household_members) present in a
-// metadata-driven client. Served at /_app-metadata, independent of the schema.
+// App-metadata overlay: a standalone JSON file describing how the Membership Manager
+// entities (members, plans, dues, events) present in a metadata-driven client. Served
+// at /_app-metadata, independent of the schema: an entity the overlay describes does
+// not have to be a table here.
 var overlayPath = Path.Combine(
     builder.Environment.ContentRootPath, "membership-manager.appmetadata.json");
 builder.Services.AddBifrostAppMetadata(new FileAppMetadataSource(overlayPath));

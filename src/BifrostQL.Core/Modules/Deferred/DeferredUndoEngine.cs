@@ -372,9 +372,7 @@ public sealed class DeferredUndoEngine
         }
     }
 
-    private IDbTable FindTable(string name) => _model.Tables.FirstOrDefault(table =>
-        string.Equals($"{table.TableSchema}.{table.DbName}", name, StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(table.DbName, name, StringComparison.OrdinalIgnoreCase))
+    private IDbTable FindTable(string name) => ModelTableReference.Find(_model, name)
         ?? throw new BifrostExecutionError("The deferred delta target table is unavailable.");
 
     /// <summary>

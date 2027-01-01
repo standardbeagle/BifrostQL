@@ -5,8 +5,12 @@
 //   bash tests/statewalk/ldap-bind-limit.sh            checks this model and its variants, and drives each door through it
 //   bash tests/statewalk/ldap-bind-limit.sh --update   writes the state page again
 //
+// Login names that differ only in case share the account's windows. The other case comes only from an address that is
+// not known: whether a sign-in makes the address known for the other case too is each door's own (the LDAP door: yes,
+// the Redis and pgwire doors: no), and RespAuthRateLimitTests and PgConnectionHandlerTests hold those two to it.
+//
 // Not here, in LdapBindRateLimiterTests: a window that ends while a sign-in is being verified, a full counter
-// map, and how two spellings of one DN share a count.
+// map, and how the other spellings of one DN share a count.
 model "ldap-bind-limit"
 fixture "nobody-has-signed-in"      // the door has just started
 actor "client" role="client"
@@ -68,6 +72,13 @@ machine "Address" {
         roles "client"
         case "known and failures < 2 and slots < 3" { add "inProgress" 1; add "slots" 1; add "freeWrong" 1; }
         case "not known and failures < 2 and slots < 3 and svc.failures < 3" { add "inProgress" 1; add "slots" 1; add "heldWrong" 1; add "failures" 1; add "svc.failures" 1; add "svc.guessed" 1; }
+    }
+    action "beginWrongOtherCase" description="a sign-in with a wrong password arrives under the login name in another case, from an address that is not known" {
+        roles "client"
+        requires "not known" bound=#true
+        // The case holds for a known address too, which leaves the bound alone to rule it out: statewalk asks the
+        // product about any address no case holds for.
+        case "known or failures < 2 and slots < 3 and svc.failures < 3" { add "inProgress" 1; add "slots" 1; add "heldWrong" 1; add "failures" 1; add "svc.failures" 1; add "svc.guessed" 1; }
     }
     action "heldSignsIn" environment=#true description="a right password is verified; the sign-in began before the address was known" {
         requires "heldRight > 0" bound=#true
@@ -141,6 +152,9 @@ variant "known-failures-are-not-counted" expect="only-failures-count" descriptio
 }
 variant "sign-ins-in-progress-are-not-counted" expect="guesses-from-a-new-address" description="a new address is not held to its window with the account" {
     change "Address.beginWrong" "case" from="not known and failures < 2 and slots < 3 and svc.failures < 3" to="not known and slots < 3 and svc.failures < 3"
+}
+variant "each-case-has-its-own-count" expect="guesses-from-a-new-address" description="the login name in another case is not held to the address's window with the account" {
+    change "Address.beginWrongOtherCase" "case" from="known or failures < 2 and slots < 3 and svc.failures < 3" to="known or slots < 3 and svc.failures < 3"
 }
 variant "known-address-without-a-bound" expect="guesses-from-any-address" description="a known address may have any number of sign-ins in progress" {
     change "Address.beginWrong" "case" from="known and failures < 2 and slots < 3" to="known and failures < 2"

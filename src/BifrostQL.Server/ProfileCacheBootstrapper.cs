@@ -93,7 +93,7 @@ namespace BifrostQL.Server
         }
 
         /// <summary>
-        /// The hook inbox, and every <c>outbox-table</c> the host declares besides this endpoint's own base metadata: this
+        /// The hook inbox, and every table an <see cref="EngineTable.Settings"/> key of the host names besides this endpoint's own base metadata: this
         /// endpoint's profiles, and the rules, metadata sources and profiles of the other endpoints. One
         /// that cannot be read fails where it is used; here it is left out, with a warning.
         /// </summary>
@@ -120,13 +120,12 @@ namespace BifrostQL.Server
                 try
                 {
                     var additional = sources.Count == 0 ? null : await new CompositeMetadataSource(sources).LoadTableMetadataAsync();
-                    if (EngineTables.ReferenceIn(new MetadataLoader(rules), additional) is { } reference && !string.IsNullOrWhiteSpace(reference))
-                        references.Add(new EngineTableReference(EngineTable.Outbox, reference));
+                    references.AddRange(EngineTables.ReferencesIn(new MetadataLoader(rules), additional));
                 }
                 catch (Exception ex)
                 {
                     BifrostQL.Core.Resolvers.BifrostErrorSink.Logger?.LogWarning(ex,
-                        "The metadata of {Owner} could not be read while loading {Endpoint}, so an outbox table it names is not known there.",
+                        "The metadata of {Owner} could not be read while loading {Endpoint}, so a table it names for BifrostQL's own rows is not known there.",
                         owner, endpointPath);
                 }
             }

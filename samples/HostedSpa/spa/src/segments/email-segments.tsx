@@ -6,24 +6,29 @@ import {
 import { BifrostTable } from '@bifrostql/react';
 import { getEmailSegmentOptions } from './segment-definitions';
 import type { AppMetadataWithSegments } from './segment-definitions';
-import { useQueryNames, withQueryNames } from '../common/query-names';
+import { useTable, withTables } from '../common/tables';
+// The host serves `/_app-metadata` without the overlay's `emailSegments`, so
+// they are read from the overlay file when the SPA is built.
+import overlay from '../../../membership-manager.appmetadata.json';
 
 /** Stable test id prefix for the screen and its sub-states. */
 const TEST_ID = 'email-segments';
+
+const SEGMENTS = getEmailSegmentOptions(overlay as AppMetadataWithSegments);
 
 /**
  * Email Segments screen.
  *
  * Lists the declarative email-segment definitions from the app-metadata
- * overlay's top-level `emailSegments` map (via {@link getEmailSegmentOptions})
+ * overlay file's top-level `emailSegments` map (via {@link getEmailSegmentOptions})
  * and, for the selected segment, renders the matching audience by running the
  * segment's filter through the existing Bifrost query path — a read-only
  * {@link BifrostTable} over the segment's entity, columns derived from the
  * overlay exactly like the member roster and the dues reports.
  *
  * Because the audience is fetched through the ordinary Bifrost query path, the
- * host's `tenant-filter` module and column policy apply server-side, so the
- * list is tenant-scoped and permission-gated without any client-side predicate.
+ * host's row and column policy apply server-side, without any client-side
+ * predicate.
  *
  * This screen is intentionally definition-and-audience only: there is no
  * sending infrastructure — no SMTP, no queue, no send button — it produces the
@@ -33,22 +38,22 @@ const TEST_ID = 'email-segments';
  * `ProtectedRoute`.
  */
 function EmailSegmentsScreen() {
-  const resolveName = useQueryNames();
-  const { data, entities, isLoading, isError, error } = useAppMetadata();
+  const { entities, isLoading, isError, error } = useAppMetadata();
 
   // `emailSegments` is an additive top-level overlay key not modeled on the
   // shared `AppMetadata` type, so the raw overlay document is read through the
   // segment-aware shape.
-  const segments = useMemo(
-    () => getEmailSegmentOptions(data as AppMetadataWithSegments | undefined),
-    [data],
-  );
+  const segments = SEGMENTS;
 
   const [selectedId, setSelectedId] = useState<string>('');
   const selected = segments.find((segment) => segment.id === selectedId);
 
   // Columns for the selected segment's entity, overlay-driven — the audience
   // table names exactly the entity's overlay columns and nothing else.
+  // Every hook runs on every render, so the table is read for an unselected
+  // screen too.
+  const { name: queryName } = useTable(selected?.entityKey ?? '');
+
   const columns = useMemo(() => {
     if (!selected) {
       return [];
@@ -57,10 +62,6 @@ function EmailSegmentsScreen() {
     return entity ? buildColumns(entity) : [];
   }, [selected, entities]);
 
-  const queryName = useMemo(
-    () => (selected ? resolveName(selected.entityKey) : ''),
-    [selected, resolveName],
-  );
 
   if (isLoading) {
     return <p data-testid={`${TEST_ID}-loading`}>Loading email segments…</p>;
@@ -129,4 +130,4 @@ function EmailSegmentsScreen() {
   );
 }
 
-export const EmailSegments = withQueryNames(EmailSegmentsScreen);
+export const EmailSegments = withTables(EmailSegmentsScreen);

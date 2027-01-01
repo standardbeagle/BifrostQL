@@ -6,7 +6,11 @@ import { AppShellProvider } from '@bifrostql/app-shell';
 import type { ColumnConfig } from '@bifrostql/react';
 import { ExportButton } from './export-button';
 import * as csvExport from './csv-export';
-import { answerSchemaQuery } from '../test-support/server-schema';
+import {
+  answerSchemaQuery,
+  READ_ONLY,
+  type ServerAnswer,
+} from '../test-support/server-schema';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
@@ -20,9 +24,11 @@ interface TestIdentity {
   roles: string[];
   permissions: string[];
   claims: Record<string, unknown>;
+  tenantId?: string;
+  server?: ServerAnswer;
 }
 
-function identityWith(permissions: string[]): TestIdentity {
+function identityWith(server: ServerAnswer = {}): TestIdentity {
   return {
     id: 'user-1',
     provider: 'local',
@@ -30,7 +36,9 @@ function identityWith(permissions: string[]): TestIdentity {
     displayName: 'Test Officer',
     orgIds: [],
     roles: [],
-    permissions,
+    permissions: [],
+    tenantId: '1',
+    server,
     claims: {},
   };
 }
@@ -76,7 +84,7 @@ function createFetchMock(identity: TestIdentity, rowCount = 1) {
   const rows = invoiceRows(rowCount);
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
-    const schema = answerSchemaQuery(init);
+    const schema = answerSchemaQuery(init, identity?.server);
     if (schema) {
       return schema;
     }
@@ -155,7 +163,7 @@ describe('ExportButton', () => {
 
   it('issues no query until the button is clicked', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
 
     // Act
     renderButton(allColumns);
@@ -169,7 +177,7 @@ describe('ExportButton', () => {
 
   it('runs the query through the Bifrost path and triggers a CSV download on click', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
     const user = userEvent.setup();
     renderButton(allColumns);
     await waitFor(() =>
@@ -193,7 +201,7 @@ describe('ExportButton', () => {
   it('excludes a finance column for a non-finance session', async () => {
     // Arrange: a non-finance session passes the gated column list (no
     // amount_cents), exactly as dues-report.tsx does.
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
     const user = userEvent.setup();
     renderButton(nonFinanceColumns);
     await waitFor(() =>
@@ -203,7 +211,7 @@ describe('ExportButton', () => {
     // Act
     await user.click(screen.getByTestId('export-button'));
 
-    // Assert: the issued query never names the policy-read-denied column,
+    // Assert: the issued query never names the unreadable column,
     // and the downloaded CSV has no Amount column.
     await waitFor(() => expect(downloadSpy).toHaveBeenCalledOnce());
     expect(
@@ -216,7 +224,7 @@ describe('ExportButton', () => {
 
   it('exports every matching row, not the server default 100-row window', async () => {
     // Arrange: 250 matching rows — more than a limit-less query returns.
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']), 250);
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY), 250);
     const user = userEvent.setup();
     renderButton(nonFinanceColumns);
     await waitFor(() =>
@@ -241,7 +249,7 @@ describe('ExportButton', () => {
   it('says so when the matching rows exceed the export cap', async () => {
     // Arrange: 10050 matching rows — past the 10000-row export cap.
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.read']),
+      identityWith(READ_ONLY),
       10_050,
     );
     const user = userEvent.setup();

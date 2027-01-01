@@ -30,9 +30,9 @@ export interface EmailSegmentMetadata {
 /**
  * The top-level `emailSegments` overlay shape: an app-metadata document that
  * additionally carries declarative email-segment definitions keyed by a stable
- * identifier. `emailSegments` is an additive overlay key — the C# host's
- * `System.Text.Json` reader ignores unknown members, so it is consumed only by
- * app-builder tooling and this SPA, never by the query host.
+ * identifier. The host's app-metadata model does not carry `emailSegments`, so
+ * `/_app-metadata` does not serve them: this SPA reads them from the overlay
+ * file when it is built.
  */
 export interface AppMetadataWithSegments extends AppMetadata {
   /** Named email-segment definitions keyed by a stable identifier. */

@@ -12,18 +12,17 @@ import {
   buildUpdateMutation,
 } from '@bifrostql/react';
 import { buildEventFormFields } from './event-form-fields';
-import { useQueryNames, withQueryNames } from '../common/query-names';
+import { useWriteFeedback, WriteFeedbackRegion } from '../common/write-feedback';
+import { useIsAdmin, useTable, withTables } from '../common/tables';
+import {
+  changedValues,
+  insertDetail,
+  keyOf,
+  routeFilter,
+} from '../common/rows';
 
 /** Qualified entity key of the events entity in the overlay. */
 const EVENTS_ENTITY_KEY = 'main.events';
-
-/**
- * Permission required to create and edit events. No distinct event-manager
- * permission is wired yet, so officers/admins are identified by the existing
- * `main.members.write` permission; read-only members do not hold it, so for
- * them the form renders in a non-editable detail mode with no Save action.
- */
-const MEMBERS_WRITE = 'main.members.write';
 
 /** Route param value that selects create mode (`/events/new`). */
 const CREATE_PARAM = 'new';
@@ -32,51 +31,61 @@ const CREATE_PARAM = 'new';
  * Metadata-driven event create / edit / detail form.
  *
  * Mode is derived from the `:id` route param: `new` → create, any other value
- * → edit (or read-only detail when the session lacks `main.members.write`). In
- * edit mode the event row is loaded with {@link useBifrostQuery} filtered by
- * id. Fields — and their visibility — come entirely from the `main.events`
+ * → edit (without a Save button when the server does not let the caller write). In
+ * edit mode the event row is loaded with {@link useBifrostQuery} filtered by its
+ * key. Fields — and their visibility — come entirely from the `main.events`
  * overlay via {@link buildEventFormFields}: `created_at` and `tenant_id`
- * (`visible: false`) are admin-only and shown read-only only to sessions
- * holding `main.members.admin`. Each field renders through {@link FieldControl}
+ * (`visible: false`) are admin-only and shown read-only only to callers
+ * the server grants the `admin` role. Each field renders through {@link FieldControl}
  * so text/textarea/datepicker/number widgets are picked from metadata.
  *
  * Saving routes through {@link useBifrostMutation}: an insert mutation in
- * create mode, an update mutation (carrying the row `id`) in edit mode.
+ * create mode, an update mutation (carrying the row's key and the changed fields) in edit mode.
  *
  * Mirrors the `PlanForm` screen. Must be mounted within an `AppShellProvider`,
  * inside `AppLayout` / `ProtectedRoute`.
  */
 function EventFormScreen() {
-  const resolveName = useQueryNames();
   const navigate = useNavigate();
   const params = useParams();
   const { entities, isLoading: metadataLoading, isError, error } =
     useAppMetadata();
-  const { permissions } = useSession();
+  const tenantId = useSession().identity?.tenantId;
+  const isAdmin = useIsAdmin();
+  const events = useTable(EVENTS_ENTITY_KEY);
+  const queryName = events.name;
 
   const rawId = params.id;
   const isCreate = rawId === CREATE_PARAM || rawId === undefined;
   const eventId = isCreate ? undefined : rawId;
 
   const entity = entities[EVENTS_ENTITY_KEY];
-  const queryName = useMemo(
-    () => resolveName(EVENTS_ENTITY_KEY),
-    [resolveName],
-  );
+  const canSave = events.can(isCreate ? 'create' : 'update');
 
-  const canWrite = permissions.includes(MEMBERS_WRITE);
-
+  // The overlay says which fields there are; the server says which of them
+  // this caller may read and write.
   const formFields = useMemo(
-    () => (entity ? buildEventFormFields(entity, permissions) : []),
-    [entity, permissions],
+    () =>
+      (entity ? buildEventFormFields(entity, isAdmin) : [])
+        .filter((field) => events.readable(field.name))
+        .map((field) => ({
+          ...field,
+          readOnly: field.readOnly || !events.writable(field.name),
+        })),
+    [entity, isAdmin, events],
   );
+  const editableNames = formFields
+    .filter((field) => !field.readOnly)
+    .map((field) => field.name);
 
   // Load the existing event in edit mode.
   const eventQuery = useBifrostQuery<Array<Record<string, unknown>>>(
     queryName,
     {
-      fields: ['id', ...formFields.map((f) => f.name)],
-      filter: eventId ? { id: { _eq: eventId } } : undefined,
+      fields: [
+        ...new Set([...events.keys, ...formFields.map((f) => f.name)]),
+      ],
+      filter: routeFilter(events, eventId),
       pagination: { limit: 1 },
       enabled: !isCreate && formFields.length > 0,
     },
@@ -100,27 +109,37 @@ function EventFormScreen() {
     onSuccess: () => navigate('/events'),
   });
 
+  const feedback = useWriteFeedback();
+
   const setField = (name: string, value: unknown) => {
     setValues((prev) => ({ ...prev, [name]: value }));
   };
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!canWrite) {
+    if (!canSave) {
       return;
     }
-    // Only send editable fields; admin-only/read-only fields are display-only.
-    const editable: Record<string, unknown> = {};
-    for (const field of formFields) {
-      if (!field.readOnly) {
-        editable[field.name] = values[field.name];
-      }
+    const detail = isCreate
+      ? insertDetail(
+          events,
+          Object.fromEntries(editableNames.map((name) => [name, values[name]])),
+          tenantId,
+        )
+      : {
+          ...keyOf(events, loadedRow!),
+          ...changedValues(events, editableNames, values, loadedRow!),
+        };
+    // Nothing changed: there is nothing to ask the server to write.
+    if (!isCreate && Object.keys(detail).length === events.keys.length) {
+      navigate('/events');
+      return;
     }
-    if (isCreate) {
-      insert.mutate({ detail: editable });
-    } else {
-      update.mutate({ detail: { id: loadedRow?.id ?? eventId, ...editable } });
-    }
+    // A refused save keeps the entered values and says why.
+    void feedback.run(
+      () => (isCreate ? insert : update).mutateAsync({ detail }),
+      isCreate ? 'Event created.' : 'Event saved.',
+    );
   };
 
   if (metadataLoading) {
@@ -162,12 +181,13 @@ function EventFormScreen() {
   return (
     <section data-testid="event-form-screen">
       <h2>{title}</h2>
+      <WriteFeedbackRegion feedback={feedback} testId="event-form-write" />
       <form data-testid="event-form" onSubmit={handleSubmit}>
         {formFields.map((field) => (
           <div key={field.name} data-testid={`event-field-${field.name}`}>
             <FieldControl
               name={field.name}
-              field={field.field}
+              field={{ ...field.field, readOnly: field.readOnly }}
               label={field.name}
               value={values[field.name]}
               onChange={(value) => setField(field.name, value)}
@@ -184,7 +204,7 @@ function EventFormScreen() {
         ))}
 
         <div className="event-form__actions">
-          {canWrite ? (
+          {canSave ? (
             <button type="submit">{isCreate ? 'Create' : 'Save'}</button>
           ) : null}
           <button type="button" onClick={() => navigate('/events')}>
@@ -196,4 +216,4 @@ function EventFormScreen() {
   );
 }
 
-export const EventForm = withQueryNames(EventFormScreen);
+export const EventForm = withTables(EventFormScreen);

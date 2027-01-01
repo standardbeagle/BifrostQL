@@ -5,7 +5,12 @@ import { PathProvider, Routes, Route } from '@standardbeagle/virtual-router';
 import { AppShellProvider } from '@bifrostql/app-shell';
 import type { AppMetadata } from '@bifrostql/app-shell';
 import { EventCheckin } from './event-checkin';
-import { answerSchemaQuery } from '../test-support/server-schema';
+import {
+  answerSchemaQuery,
+  NO_FINANCE,
+  READ_ONLY,
+  type ServerAnswer,
+} from '../test-support/server-schema';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 const CHECK_IN_ENDPOINT = '/workflows/membership/check-in';
@@ -20,9 +25,11 @@ interface TestIdentity {
   roles: string[];
   permissions: string[];
   claims: Record<string, unknown>;
+  tenantId?: string;
+  server?: ServerAnswer;
 }
 
-function identityWith(permissions: string[]): TestIdentity {
+function identityWith(server: ServerAnswer = {}): TestIdentity {
   return {
     id: 'user-1',
     provider: 'local',
@@ -30,7 +37,9 @@ function identityWith(permissions: string[]): TestIdentity {
     displayName: 'Test Officer',
     orgIds: [],
     roles: [],
-    permissions,
+    permissions: [],
+    tenantId: '1',
+    server,
     claims: {},
   };
 }
@@ -86,15 +95,15 @@ let graphqlRequests: Array<{ query: string; variables: unknown }>;
 let checkInRequests: Array<Record<string, unknown>>;
 
 const attendanceRows = [
-  { id: 31, event_id: 3, member_id: 7, checked_in_at: '2025-03-01 10:02:00' },
+  { attendance_id: 31, event_id: 3, member_id: 7, checked_in_at: '2025-03-01 10:02:00' },
 ];
 
-const eventRow = { id: 3, title: 'Spring Picnic' };
+const eventRow = { event_id: 3, title: 'Spring Picnic' };
 
 const memberRows = [
-  { id: 7, first_name: 'Ada', last_name: 'Lovelace' },
-  { id: 8, first_name: 'Grace', last_name: 'Hopper' },
-  { id: 9, first_name: 'Alan', last_name: 'Turing' },
+  { member_id: 7, first_name: 'Ada', last_name: 'Lovelace' },
+  { member_id: 8, first_name: 'Grace', last_name: 'Hopper' },
+  { member_id: 9, first_name: 'Alan', last_name: 'Turing' },
 ];
 
 
@@ -112,7 +121,7 @@ function createFetchMock(
   checkInRequests = [];
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
-    const schema = answerSchemaQuery(init);
+    const schema = answerSchemaQuery(init, identity?.server);
     if (schema) {
       return schema;
     }
@@ -225,7 +234,7 @@ describe('EventCheckin', () => {
 
   it('lists the checked-in members for the event, resolving member names', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.write']));
+    globalThis.fetch = createFetchMock(identityWith(NO_FINANCE));
 
     // Act
     renderCheckin('/events/3/check-in');
@@ -242,7 +251,7 @@ describe('EventCheckin', () => {
   it('checks a member in via the workflow endpoint — not a raw table edit', async () => {
     // Arrange
     const user = userEvent.setup();
-    globalThis.fetch = createFetchMock(identityWith(['main.members.write']));
+    globalThis.fetch = createFetchMock(identityWith(NO_FINANCE));
     renderCheckin('/events/3/check-in');
     await waitFor(() =>
       expect(screen.getByTestId('event-checkin-add')).toBeInTheDocument(),
@@ -263,7 +272,7 @@ describe('EventCheckin', () => {
 
   it('excludes already-checked-in members from the lookup', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.write']));
+    globalThis.fetch = createFetchMock(identityWith(NO_FINANCE));
     renderCheckin('/events/3/check-in');
     await waitFor(() =>
       expect(screen.getByTestId('event-checkin-add')).toBeInTheDocument(),
@@ -282,7 +291,7 @@ describe('EventCheckin', () => {
     // Arrange: the endpoint responds 409 for a duplicate check-in.
     const user = userEvent.setup();
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.write']),
+      identityWith(NO_FINANCE),
       sampleMetadata,
       409,
     );
@@ -304,7 +313,7 @@ describe('EventCheckin', () => {
 
   it('hides check-in controls for a read-only session', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
 
     // Act
     renderCheckin('/events/3/check-in');
@@ -322,7 +331,7 @@ describe('EventCheckin', () => {
 
   it('shows a missing-entity message when the overlay omits event_attendance', async () => {
     // Arrange: an overlay with no `main.event_attendance` entity.
-    globalThis.fetch = createFetchMock(identityWith(['main.members.write']), {
+    globalThis.fetch = createFetchMock(identityWith(NO_FINANCE), {
       entities: {},
     });
 

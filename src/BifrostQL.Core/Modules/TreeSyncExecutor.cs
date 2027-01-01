@@ -317,7 +317,7 @@ public sealed class TreeSyncExecutor
         if (model == null)
             return;
         foreach (var op in operations)
-            TableMutationPipeline.GuardNotHistoryTarget(op.Table, model);
+            TableMutationPipeline.GuardNotHistoryTarget(op.Table, model, MapMutationType(op.OperationType));
     }
 
     /// <summary>

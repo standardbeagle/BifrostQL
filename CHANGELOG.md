@@ -72,6 +72,28 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **An enum field reads a value stored in another spelling.** Where the column's collation ignores case (or the
+  engine ignores trailing spaces), the foreign key accepts `OPEN` for the lookup value `open`, and the field read
+  nothing; it now reads `OPEN`'s member. An enum member in a relationship filter or in a filtered update's `where`
+  is now translated to the stored value, where it matched nothing or only by luck of the collation.
+- **`_dbSchema.allowedActions` no longer offers writes that cannot happen.** Every view listed `create`, `update`
+  and `delete`. A view now lists only the inserts and deletes its database would accept, and `update` is left out of
+  any view or table without a primary key (unless filtered updates are enabled on it), where it changed nothing.
+- **The forms sample (`examples/forms-sample`) builds and its forms work.** It no longer compiled, its new, edit and
+  detail links answered 404, and a submitted form went nowhere. It now targets .NET 10, serves every route it links to,
+  checks and applies each create, update and delete to its in-memory rows, and sorts and searches its lists. It is
+  part of the solution, and `BifrostQL.Host.Test` drives it.
+- **`bifrost test` and `bifrost doctor` check PostgreSQL, MySQL and SQLite databases** too. They opened every
+  connection string with the SQL Server driver. A SQLite `Data Source` that names no file now fails, here and in
+  `watch`, `serve`, `schema`, `export`, `config-generate`, `config-validate` and `undo-scrub`, where each created an
+  empty database there. `Mode=ReadWriteCreate` and in-memory strings work as before. Every host now takes a SQLite URI
+  (`Data Source=file:...`) and a quoted path (`Data Source="my shop.db"`) for SQLite, where it guessed SQL Server.
+- **`bifrost watch` works, on every engine.** On SQL Server every check failed with `Invalid column name
+  'TABLE_TYPE'`, and it opened a PostgreSQL, MySQL or SQLite connection string with the SQL Server driver. It now
+  reads the schema as the server does, and also notices changes to views and indexes.
+- **A cleared checkbox passes form validation.** `BifrostFormValidator` refused a submission that left a `NOT NULL`
+  boolean unchecked ("is required"), although a browser posts nothing for it and the generated form does not ask for
+  it. Its absence is now accepted; a column you configure as `Required` must still be checked.
 - **`_canCreate`, `_fileUploadTarget`, `_fileUpload` and `_fileDelete` answer for the tables `_dbSchema` lists to the
   caller.** Where one of them would refuse or answer `false` for a table it does not list, the answer is `The requested
   table was not found.` A write the caller may make still succeeds, and a listed table keeps its messages. A bare name
@@ -83,6 +105,8 @@ apply each breaking or behaviour-change step on the way.
   does not count. `MaxAuthAttemptsPerAccount` is per address and account, with a default of 10 at both doors. The new `MaxAuthAttemptsPerAccountAcrossSources` (100) limits one account over all addresses, and
   an address that signed in to the account in the last 24 hours is not refused by it. Raise `MaxAuthAttemptsPerAccount` for
   a connection pool that opens more than 10 connections at once before its first sign-in.
+- **At the Redis and PostgreSQL doors, login names that differ only in case share one count** toward the sign-in limits,
+  in versions after NuGet `0.4.1326`.
 - **Breaking: `RespWireOptions.PasswordHashIterations` (100000) and `PasswordHashAlgorithm` (`HMACSHA512`) declare the
   password hashes of the Redis door's credential store.** The defaults are those of ASP.NET Core's `PasswordHasher` since
   .NET 7. A login whose hash has other settings is refused with `WRONGPASS`, and the server log names it. A store with
@@ -199,6 +223,12 @@ apply each breaking or behaviour-change step on the way.
   roles and tenant, and each of its steps except `audit` follows the policy of the table it writes, as after a write the
   caller made. If you have an `on-mutation` workflow on one of these tables, give its callers the actions its steps need
   in `policy-actions`. A workflow that starts from a re-encrypted row can update another table with `encrypt` columns.
+- **Breaking: an observer of a row BifrostQL wrote itself gets the context of the caller.** An `IMutationObserver` or
+  `IStateTransitionObserver` of your host gets the caller's identity, roles and tenant, and the reason given for a
+  transition, but no longer what BifrostQL notes there about its own write. A write the observer makes through BifrostQL
+  with that context follows the policy of the table it writes, as after a write the caller made. Give the callers the
+  actions it needs in `policy-actions`, or let the observer write with a context your host builds. Hooks inside the
+  transaction (`IBeforeCommitMutationHook`, `IInTransactionMutationHook`) get the same context as before.
 
 - **Breaking: WordPress and Drupal account data is hidden unless you publish it.** In versions after NuGet
   `0.4.1326`, the columns `user_pass` and `user_activation_key` of `wp_users`, `activation_key` of `wp_signups` and
@@ -221,6 +251,15 @@ apply each breaking or behaviour-change step on the way.
   dispatcher write the table, and your own SQL, triggers and functions queue rows as before. Add the rule where a screen or
   an adapter reads the outbox through BifrostQL; `OutboxRequeue.RequeueAsync` and `retain`/`ttl` on the table
   need none. `visibility: hidden` on the outbox no longer stops the model from loading.
+- **Breaking: an endpoint without undo no longer serves the undo store.** Where no table is `deferrable`, `change_sets`
+  and `change_set_deltas` follow the rule of the outbox: they are not served, over GraphQL or any other protocol, until
+  the endpoint's base metadata names the table without a wildcard and sets it visible:
+  `dbo.change_sets { visibility: visible; tenant-filter: tenant; policy-actions: read }`. They are then read only, and a
+  profile cannot open them. Add the rule where a screen or an adapter reads one of them on such an endpoint.
+  `change_set_deltas` has no tenant column and holds whole rows, so name it only where every caller may read all of them. The
+  rule looks at the metadata a request runs under: if only a profile marks a table `deferrable`, requests without that
+  profile need the rule too. An endpoint with a `deferrable` table works as before, and so does a table with one of these names
+  that lacks the store's columns.
 - **Breaking: a `blind-index` column belongs to one encrypted column.** Model load refuses two encrypted columns of a
   table that name the same `blind-index` column, and names both: give each its own index column. A
   `Connectors:ConnectionsTable` with a `blind-index` on `access_token`, `refresh_token` or `token_expires_at` is refused
@@ -334,6 +373,28 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **The HostedSpa sample's screens read and write the sample's own data.** They asked for an `id` column no table
+  has, sent numbers as text, left `tenant_id` out of inserts and offered writes only to permission names no login
+  holds, so the dashboard cards failed and members, plans, events and payments could not be opened or saved. Each
+  screen now takes table keys, column types and permitted writes from `_dbSchema` and `_grants`, Email Segments lists
+  the segments of the overlay file, and a sign-in returns to the page first asked for. The household and RSVP
+  screens, for tables the sample does not create, are removed.
+- **`AppNav` from `@bifrostql/app-shell` lists entities for a cookie (local-auth) session.** It filtered on the
+  session's `permissions`, which such a session does not carry, so the menu was empty. It now lists every entity
+  `/_app-metadata` serves the caller; with `permissionFor`, the entries whose permission `_grants` reports.
+  `NavItem.permission` is now optional.
+- **The checkbox control of `@bifrostql/app-shell` shows a stored `1` as checked.** SQLite keeps a boolean in an
+  `INTEGER` column, so an active row read as unchecked.
+- **`FieldControl` shows the value of a `select` or `fk-lookup` field it has no options for.** It drew a select with
+  nothing to choose, which read as empty. Without `enumOptions` or `fkOptions` the field is now a text input.
+- **Several reasons for one refusal read as sentences.** A write refused for more than one reason answered `name must be at
+  least 2 characters.; email must be a valid email address.` The reasons are now separated by a space after a full stop
+  and by `; ` otherwise, in the server's message and in the ones the React, editor and binary clients put together. A
+  client that splits the message on `; ` has to read `extensions` or the separate errors instead.
+- **A metadata reference finds a table whose own name has a dot.** `dbo.Order.Details` was read as the table `Details` in
+  the schema `dbo.Order`. It now means `[dbo].[Order.Details]`, for example in `outbox-table` and `history-table`. On a
+  `deferrable` table with such a name and `hold-events: until-approved`, a reviewer now finds the change, and it stays
+  held until it is reviewed, also after its undo window ends.
 - **A change to a hidden table that requires approval can be found and decided.** A `ttl` purge of a table with
   `visibility: hidden` and `approval: enabled` queues its deletes, and `approve` and `reject` answered that the table is
   unavailable. They now work for a caller with the table's `approver-role`, and `pending_changes` lists the table's
@@ -373,6 +434,10 @@ apply each breaking or behaviour-change step on the way.
 - **The HostedSpa sample asks for a sign-in for everything but its widgets.** Its rules name a grant on every other
   action, `policy-actions: read[signed-in],create[signed-in]`, and `Program.cs` gives `signed-in` to every login, whatever
   its role. An action with no bracket admits every caller, also one who has not signed in. `_grants` lists the new name.
+- **The HostedSpa sample keeps each login to its own club.** In versions after NuGet `0.4.1326`, its tables declare
+  `tenant-filter: tenant_id`, deleting an invoice or a payment asks for `dues.manage`, and a member added without a
+  status starts as `pending`, the state machine's first state. A database file made by an earlier version of the sample
+  keeps its old default; delete it and the sample makes a new one. The table `tenants` is hidden from the API.
 - **The app-metadata overlay follows the caller's read rules in all its parts.** In versions after NuGet `0.4.1326`,
   `GET /_app-metadata` keeps saved views, the columns a relationship shows, and sorts and filters that follow a path
   (`teams.name`) to the tables and columns the caller may read, as it does the grid's default columns. `workflows` is

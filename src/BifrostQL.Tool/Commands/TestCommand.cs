@@ -1,5 +1,5 @@
 using System.Data.Common;
-using Microsoft.Data.SqlClient;
+using BifrostQL.Core.Model;
 
 namespace BifrostQL.Tool.Commands;
 
@@ -22,16 +22,20 @@ public sealed class TestCommand : ICommand
 
         try
         {
-            await using var connection = new SqlConnection(connectionString);
+            var factory = DbConnFactoryResolver.Create(connectionString);
+            await using var connection = factory.GetConnection();
             await connection.OpenAsync();
 
             var serverVersion = connection.ServerVersion;
             var database = connection.Database;
 
-            var tableCount = await CountAsync(connection,
-                "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'BASE TABLE'");
-            var columnCount = await CountAsync(connection,
-                "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS c INNER JOIN INFORMATION_SCHEMA.TABLES t ON c.TABLE_NAME = t.TABLE_NAME AND c.TABLE_SCHEMA = t.TABLE_SCHEMA WHERE t.TABLE_TYPE = 'BASE TABLE'");
+            var schema = await factory.SchemaReader.ReadSchemaAsync(connection);
+            var baseTables = schema.Tables.OfType<DbTable>()
+                .Where(t => t.TableType == "BASE TABLE")
+                .Select(t => (t.TableSchema, t.DbName))
+                .ToHashSet();
+            var tableCount = baseTables.Count;
+            var columnCount = schema.RawColumns.Count(c => baseTables.Contains((c.TableSchema, c.TableName)));
 
             if (output.IsJsonMode)
             {
@@ -53,7 +57,7 @@ public sealed class TestCommand : ICommand
             output.WriteInfo($"  Columns:        {columnCount}");
             return 0;
         }
-        catch (SqlException ex)
+        catch (DbException ex)
         {
             // A certificate rejection is the one connect failure with a specific remedy, and
             // it is the failure a previously-working invocation hits now that validation is
@@ -73,7 +77,7 @@ public sealed class TestCommand : ICommand
                 output.WriteWarning($"  {remedy}");
             return 1;
         }
-        // SqlConnection's parse error names the rejected keyword, which can be part of a
+        // A provider's parse error names the rejected keyword, which can be part of a
         // password holding an unquoted ';', so it is never printed.
         catch (ArgumentException)
         {
@@ -85,13 +89,5 @@ public sealed class TestCommand : ICommand
             output.WriteError($"Connection failed: {CliErrorText.MalformedConnectionString}");
             return 1;
         }
-    }
-
-    private static async Task<int> CountAsync(SqlConnection connection, string sql)
-    {
-        await using var cmd = connection.CreateCommand();
-        cmd.CommandText = sql;
-        var result = await cmd.ExecuteScalarAsync();
-        return result is int count ? count : Convert.ToInt32(result);
     }
 }

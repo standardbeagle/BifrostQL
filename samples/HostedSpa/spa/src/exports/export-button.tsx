@@ -20,7 +20,7 @@ export interface ExportButtonProps {
   /**
    * The screen's active server-side filter — ad-hoc filter controls layered
    * with the selected saved view on MemberList, or the report's fixed filter.
-   * Forwarded to the Bifrost query so tenant-filter + policy-filter apply
+   * Forwarded to the Bifrost query so the policy filters apply
    * server-side, exactly as they do for the on-screen table.
    */
   filter?: TableFilter;
@@ -54,7 +54,7 @@ interface ExportTruncation {
  * On click it runs `queryName` through {@link useBifrostQuery} with the
  * screen's `columns` as the field list and the screen's `filter`/`sort` — so
  * the export goes through the exact same Bifrost path as the on-screen table,
- * and the host's `tenant-filter` and column policy apply automatically. The
+ * and the host's row and column policy apply automatically. The
  * query asks for up to {@link EXPORT_ROW_CAP} rows and is gated
  * `enabled: false` until the first click, so mounting the button issues no
  * request. When the fetch resolves, the rows are serialized with

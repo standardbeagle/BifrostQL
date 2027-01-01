@@ -34,6 +34,12 @@ using BifrostQL.Core.Workflows;
 using BifrostQL.Server;
 ```
 
+Register authorization services before `builder.Build()`. Without it, a route with `.RequireAuthorization()` answers HTTP 500:
+
+```csharp
+builder.Services.AddAuthorization();
+```
+
 Place these two middleware lines before your routes and `app.Run()`. `UseBifrostQL()` resolves the sign-in that authorization needs, so `app.UseAuthorization()` must come after it. In the opposite order, or if you leave it out and ASP.NET inserts it earlier, a protected route answers HTTP 401 even to a valid bearer token:
 
 ```csharp

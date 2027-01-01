@@ -81,6 +81,10 @@ apply each breaking or behaviour-change step on the way.
   the SQL editor, was missing from the Data tab for up to five minutes. The table now reads its rows again. A page
   that embeds the editor can ask for the same after its own writes with `notifyRowsChanged()`.
 
+- **Lookup-table enum values that differ only in spaces, hyphens, case or punctuation are all published.** With `on hold`
+  and `on-hold` in the table, only one became `ON_HOLD`; rows with the other read as null or failed, and no filter
+  matched them. They are now `ON_HOLD` and `ON_HOLD_2`, in the sort order of the stored values, and the server log names
+  the ones that got a suffix. A client may see a new enum member.
 - **A `many-to-many` entry over a composite foreign key is refused when the model loads.** It used to load and publish a
   field that failed on every query. If you have one, remove the entry and read through the junction table instead.
 

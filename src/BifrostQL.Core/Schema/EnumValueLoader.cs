@@ -110,6 +110,14 @@ public static class EnumValueLoader
             raw.Add(value is DBNull ? null : value.ToString());
         }
 
-        return EnumValueSanitizer.SanitizeAll(raw);
+        var entries = EnumValueSanitizer.SanitizeAll(raw);
+        foreach (var entry in entries.Where(e => e.GraphQlName != EnumValueSanitizer.Sanitize(e.DatabaseValue)))
+        {
+            BifrostErrorSink.Logger?.LogWarning(
+                "Enum lookup table {Table}: value '{Value}' in column {Column} gives the same enum name as another " +
+                "value, so it is published as {EnumName}. Adding or removing such a value can move the names.",
+                EnumTableKey.Of(table).ToString(), entry.DatabaseValue, valueColumn, entry.GraphQlName);
+        }
+        return entries;
     }
 }

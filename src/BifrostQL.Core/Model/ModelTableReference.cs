@@ -48,15 +48,10 @@ namespace BifrostQL.Core.Model
                 return null;
 
             var trimmed = qualified.Trim();
-            var dot = trimmed.LastIndexOf('.');
-            if (dot > 0)
-            {
-                var schema = trimmed[..dot];
-                var name = trimmed[(dot + 1)..];
+            // Compared whole: a table's own name may have a dot.
+            if (trimmed.Contains('.'))
                 return tables.FirstOrDefault(t =>
-                    string.Equals(t.TableSchema, schema, StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(t.DbName, name, StringComparison.OrdinalIgnoreCase));
-            }
+                    string.Equals($"{t.TableSchema}.{t.DbName}", trimmed, StringComparison.OrdinalIgnoreCase));
 
             return tables.FirstOrDefault(t =>
                 string.Equals(t.DbName, trimmed, StringComparison.OrdinalIgnoreCase));

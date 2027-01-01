@@ -343,6 +343,10 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A metadata reference finds a table whose own name has a dot.** `dbo.Order.Details` was read as the table `Details` in
+  the schema `dbo.Order`. It now means `[dbo].[Order.Details]`, for example in `outbox-table` and `history-table`. On a
+  `deferrable` table with such a name and `hold-events: until-approved`, a reviewer now finds the change, and it stays
+  held until it is reviewed, also after its undo window ends.
 - **A change to a hidden table that requires approval can be found and decided.** A `ttl` purge of a table with
   `visibility: hidden` and `approval: enabled` queues its deletes, and `approve` and `reject` answered that the table is
   unavailable. They now work for a caller with the table's `approver-role`, and `pending_changes` lists the table's

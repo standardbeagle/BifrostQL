@@ -20,7 +20,8 @@ namespace BifrostQL.Core.Test.Sqlite;
 /// tenant's row with the same id. Each path refuses a composite link instead. Every
 /// fixture has two tenants sharing an id, so the old single-column join returns the
 /// foreign tenant's row (the RED), and a paired single-column control shows the path
-/// itself still works.
+/// itself still works. A many-to-many collection is refused when the model loads, so its
+/// field is never published.
 /// </summary>
 public sealed class CompositeLinkJoinRefusalTests : IAsyncLifetime
 {
@@ -67,10 +68,11 @@ public sealed class CompositeLinkJoinRefusalTests : IAsyncLifetime
             await using var cmd = new SqliteCommand(sql, _keepAlive);
             await cmd.ExecuteNonQueryAsync();
         }
-        _model = await new DbModelLoader(
-            new SqliteDbConnFactory(ConnString),
-            new MetadataLoader(new[] { "main.students { many-to-many: courses:enrollments }" })).LoadAsync();
+        _model = await LoadAsync();
     }
+
+    private static Task<IDbModel> LoadAsync(params string[] rules) =>
+        new DbModelLoader(new SqliteDbConnFactory(ConnString), new MetadataLoader(rules)).LoadAsync();
 
     public async ValueTask DisposeAsync() => await _keepAlive.DisposeAsync();
 
@@ -136,11 +138,11 @@ public sealed class CompositeLinkJoinRefusalTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ManyToManyCollection_OverCompositeKey_IsRefused()
+    public async Task ManyToManyCollection_OverCompositeKey_IsRefusedAtModelLoad()
     {
-        var result = await RunAsync(
-            "{ students(filter: { tenant_id: { _eq: 1 } }) { data { name courses { data { title } } } } }");
+        var act = () => LoadAsync("main.students { many-to-many: courses:enrollments }");
 
-        Refusal(result).Should().Contain("composite key");
+        (await act.Should().ThrowAsync<ModelConfigValidationException>())
+            .Which.Message.Should().Contain("many-to-many").And.Contain("enrollments").And.Contain("composite foreign key");
     }
 }

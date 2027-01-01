@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
@@ -385,6 +386,12 @@ public sealed class MySqlDialect : LimitOffsetDialectBase
     /// operators (<c>+ - * " ( )</c>) and matches the word/words literally, and the terms
     /// are ANDed at the SQL level rather than relying on natural-language mode's OR-ish
     /// scoring. MySQL full-text matching is case-insensitive by the column collation.
+    ///
+    /// The index holds no stopwords, so a term of nothing else matches no row and would empty
+    /// every search it is part of. Beside a term the index can answer, such a term is optional.
+    /// <see cref="DefaultStopwords"/> is InnoDB's built-in list, in force only while the server
+    /// has stopwords on and names no list of its own, which the predicate asks at run time: on
+    /// any other server every term stays required.
     /// </remarks>
     public override ParameterizedSql SearchPredicate(FtsPredicateRequest request)
     {
@@ -394,15 +401,42 @@ public sealed class MySqlDialect : LimitOffsetDialectBase
         // which a bare name does not guarantee once another table is in scope.
         var columnList = string.Join(", ", request.ColumnNames.Select(c => SearchColumnRef(request, c)));
 
+        // With nothing but stopwords every term stays required: the search finds no row, where
+        // dropping them all would find every row.
+        var stopwordsAreOptional = request.Terms.Any(t => !IsOnlyStopwords(t.Text));
+
         var predicates = request.Terms.Select(term =>
         {
             var phrase = "\"" + term.Text.Replace("\"", "\"\"") + "\"";
             var p = request.Parameters.AddParameter(phrase).Name;
-            return $"MATCH({columnList}) AGAINST({p} IN BOOLEAN MODE)";
+            var match = $"MATCH({columnList}) AGAINST({p} IN BOOLEAN MODE)";
+            return stopwordsAreOptional && IsOnlyStopwords(term.Text)
+                ? $"({match} OR ({DefaultStopwordsInForceSql}))"
+                : match;
         }).ToList();
 
         return new ParameterizedSql(
             string.Join(" AND ", predicates),
             request.Parameters.Parameters.Skip(start).ToList());
+    }
+
+    private const string DefaultStopwordsInForceSql =
+        "@@innodb_ft_enable_stopword = 1 AND COALESCE(@@innodb_ft_server_stopword_table, '') = '' " +
+        "AND COALESCE(@@innodb_ft_user_stopword_table, '') = ''";
+
+    // INFORMATION_SCHEMA.INNODB_FT_DEFAULT_STOPWORD. Reading that table takes the PROCESS
+    // privilege, which an application's login seldom has.
+    private static readonly HashSet<string> DefaultStopwords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "a", "about", "an", "are", "as", "at", "be", "by", "com", "de", "en", "for", "from", "how",
+        "i", "in", "is", "it", "la", "of", "on", "or", "that", "the", "this", "to", "was", "what",
+        "when", "where", "who", "will", "with", "und", "www",
+    };
+
+    // Split as InnoDB's parser does: letters, digits and underscore make a word.
+    private static bool IsOnlyStopwords(string term)
+    {
+        var words = Regex.Split(term, @"\W+").Where(w => w.Length > 0).ToList();
+        return words.Count > 0 && words.All(DefaultStopwords.Contains);
     }
 }

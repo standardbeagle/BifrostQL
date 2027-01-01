@@ -108,4 +108,26 @@ public sealed class RelationshipMetadataValidationTests
         act.Should().Throw<InvalidOperationException>()
             .Which.Message.Should().Contain(MetadataKeys.Relationships.ManyToMany).And.Contain(offender);
     }
+
+    [Fact]
+    public void Validate_ManyToManyOverCompositeForeignKey_Throws()
+    {
+        // The bridge joins on one column per side, so a query on this field could only refuse.
+        // One composite leg is enough.
+        var model = DbModelTestFixture.Create()
+            .WithTable("Users", t => t.WithSchema("dbo").WithPrimaryKey("Tenant").WithPrimaryKey("Id")
+                .WithMetadata(MetadataKeys.Relationships.ManyToMany, "Roles:Assignments"))
+            .WithTable("Roles", t => t.WithSchema("dbo").WithPrimaryKey("Id"))
+            .WithTable("Assignments", t => t.WithSchema("dbo").WithPrimaryKey("Id")
+                .WithColumn("UserTenant", "int").WithColumn("UserId", "int").WithColumn("RoleId", "int"))
+            .WithForeignKey("FK_Assignments_Users",
+                "dbo", "Assignments", new[] { "UserTenant", "UserId" }, "dbo", "Users", new[] { "Tenant", "Id" })
+            .WithForeignKey("FK_Assignments_Roles", "Assignments", "RoleId", "Roles", "Id")
+            .Build();
+
+        var act = () => ModelConfigValidator.Validate(model);
+
+        act.Should().Throw<InvalidOperationException>()
+            .Which.Message.Should().Contain("dbo.Users [many-to-many]: 'Assignments'").And.Contain("composite foreign key");
+    }
 }

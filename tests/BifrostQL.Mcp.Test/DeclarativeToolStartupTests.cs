@@ -437,6 +437,7 @@ public sealed class DeclarativeToolStartupTests : IAsyncLifetime
         },
     };
 
+    // The rule the include needs is refused when the model loads, before any tool is read.
     [Fact]
     public async Task A_many_to_many_include_over_a_composite_key_stops_the_host()
     {
@@ -452,7 +453,7 @@ public sealed class DeclarativeToolStartupTests : IAsyncLifetime
             metadata: ["main.students { many-to-many: courses:enrollments }"]);
 
         (await start.Should().ThrowAsync<InvalidOperationException>()).Which.Message
-            .Should().ContainAll("get_student", "include[0].relation", "composite key");
+            .Should().ContainAll("main.students [many-to-many]", "enrollments", "composite foreign key");
     }
 
     private Task RefusesToStart(string document, params string[] named) => RefusesToStart(document, Auth(), named);

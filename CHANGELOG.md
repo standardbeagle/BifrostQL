@@ -93,6 +93,18 @@ apply each breaking or behaviour-change step on the way.
   the SQL editor, was missing from the Data tab for up to five minutes. The table now reads its rows again. A page
   that embeds the editor can ask for the same after its own writes with `notifyRowsChanged()`.
 
+- **A stopword no longer empties a `_search` on PostgreSQL and MySQL.** `_search: "the fox"` returned no rows, because
+  the index leaves "the" out. Such a word is now ignored beside another term; a search of stopwords alone still finds
+  nothing. On MySQL this covers InnoDB's built-in stopword list, not one you configured yourself.
+- **A `_search` phrase on PostgreSQL stays within one column.** `"fox lazy"` matched a row whose title ends in "fox" and
+  whose body starts with "lazy".
+- **Lookup-table enum values that differ only in spaces, hyphens, case or punctuation are all published.** With `on hold`
+  and `on-hold` in the table, only one became `ON_HOLD`; rows with the other read as null or failed, and no filter
+  matched them. They are now `ON_HOLD` and `ON_HOLD_2`, in the sort order of the stored values, and the server log names
+  the ones that got a suffix. A client may see a new enum member.
+- **A `many-to-many` entry over a composite foreign key is refused when the model loads.** It used to load and publish a
+  field that failed on every query. If you have one, remove the entry and read through the junction table instead.
+
 - **Several SQL results no longer run into each other.** They shared the pane by shrinking: the "Stopped at the
   error" line lay over the error, and a result of three rows showed one. The list of results scrolls instead.
 - **A pivot over too many columns says "more than 100 distinct values".** It gave 101 as the count, which is only

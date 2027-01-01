@@ -72,6 +72,17 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **A MySQL or MariaDB zero date (`0000-00-00`) reads as `null`, and its row can be read.** WordPress stores that value
+  in `post_date_gmt` for every draft, and up to NuGet 0.4.1326 one draft made every read of those columns fail. In
+  versions after NuGet 0.4.1326 a date with a zero month or day reads as `null` too, and no connection string option is
+  needed. **Breaking for generated clients:** a `NOT NULL` date column whose declared default is the zero date is now a
+  nullable field in the GraphQL schema and in the schemas of the other protocols, so generate typed clients again. Other
+  date columns keep their type; a zero date in a `NOT NULL` one of those costs that row, with an error naming the field,
+  and not the page. In a column with the zero default, filters, groups, pivots and `ttl` treat the zero date as no date:
+  `_eq: null` finds it and `_lt` does not. An update that leaves the column out keeps the stored value, and writing `null`
+  to the `NOT NULL` column is refused. Where an `undo` would have to store a value the column refuses, such as a zero
+  date under MySQL's default `sql_mode`, it lists the row as a conflict with `INVALID_VALUE` and goes on with the other rows.
+  Remove `ConvertZeroDateTime=True` from the connection string if you set it, because it reads these dates as `0001-01-01`.
 - **An enum field reads a value stored in another spelling.** Where the column's collation ignores case (or the
   engine ignores trailing spaces), the foreign key accepts `OPEN` for the lookup value `open`, and the field read
   nothing; it now reads `OPEN`'s member. An enum member in a relationship filter or in a filtered update's `where`

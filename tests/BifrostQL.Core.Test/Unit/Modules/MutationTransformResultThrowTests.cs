@@ -31,6 +31,18 @@ public sealed class MutationTransformResultThrowTests
         act.Should().NotThrow();
     }
 
+    [Theory]
+    [InlineData("name is too short. email is not valid.", "name is too short.", "email is not valid.")]
+    [InlineData("a; b", "a", "b")]
+    [InlineData("a; b is wrong. c", "a", "b is wrong.", "c")]
+    [InlineData("only one.", "only one.")]
+    public void ThrowIfDenied_SeveralReasons_ReadAsOneMessage(string message, params string[] reasons)
+    {
+        var act = () => Result(reasons, null).ThrowIfDenied();
+
+        act.Should().Throw<BifrostExecutionError>().WithMessage(message);
+    }
+
     [Fact]
     public void ThrowIfDenied_AccessDenial_CarriesTheErrorCodeOntoTheError()
     {

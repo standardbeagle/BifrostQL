@@ -16,6 +16,7 @@
 import { useCallback, useId, useMemo, useState } from 'react';
 import { DISABLED_DIM, DISABLED_FILL } from '@/components/ui/button';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { validationMessage } from '@bifrostql/react';
 import { useFetcher } from '../common/fetcher';
 import { useEditorCacheScope, useEditorQueryKey } from '../lib/query-keys';
 import { invalidateAfterTableWrite, refreshTableData } from '../lib/invalidate';
@@ -218,13 +219,13 @@ function mapServerError(error: unknown, columnNames: Set<string>): ServerErrorMa
   const out: ServerErrorMap = { fields: {}, form: null };
   const errs = (error as { errors?: { message: string; path?: (string | number)[] }[] })?.errors;
   if (Array.isArray(errs)) {
-    const formParts: string[] = [];
+    const formParts: { message: string }[] = [];
     for (const e of errs) {
       const leaf = e.path?.[e.path.length - 1];
       if (typeof leaf === 'string' && columnNames.has(leaf)) out.fields[leaf] = e.message;
-      else formParts.push(e.message);
+      else formParts.push(e);
     }
-    out.form = formParts.length > 0 ? formParts.join('; ') : null;
+    out.form = formParts.length > 0 ? validationMessage(formParts) : null;
     return out;
   }
   out.form = error instanceof Error ? error.message : String(error);

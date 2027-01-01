@@ -171,6 +171,9 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **PostgreSQL: a `char(n)` value read from a row finds that row again.** A key or filter value on a `character` column is
+  compared in the column's type, so the padding PostgreSQL adds to a shorter value no longer matters.
+
 - **The Assistant keeps a question asked the moment the chat opens.** The pane could clear it and stay on the welcome
   screen.
 - **A `ttl` purge queues a row for approval once.** On a table with `approval: enabled`, each pass queued every expired

@@ -1,14 +1,14 @@
-// The limits on failed binds at the LDAP door (LdapBindRateLimiter), for one account and two addresses.
-// In one window an address has 2 failures with the account and 3 slots over all accounts, and the account
-// has 3 failures from all addresses together. ldap-bind-limit.md is the state page written from this file.
+// The limits on failed sign-ins (ProtocolAuthAttemptLimiter) at the LDAP, Redis and pgwire doors, for one account
+// and two addresses. In one window an address has 2 failures with the account and 3 slots over all accounts, and the
+// account has 3 failures from all addresses together. ldap-bind-limit.md is the state page written from this file.
 //
-//   bash tests/statewalk/ldap-bind-limit.sh            checks this model and its variants, and drives the bind code through it
+//   bash tests/statewalk/ldap-bind-limit.sh            checks this model and its variants, and drives each door through it
 //   bash tests/statewalk/ldap-bind-limit.sh --update   writes the state page again
 //
-// Not here, in LdapBindRateLimiterTests: a window that ends while a bind is being verified, a full counter
+// Not here, in LdapBindRateLimiterTests: a window that ends while a sign-in is being verified, a full counter
 // map, and how two spellings of one DN share a count.
 model "ldap-bind-limit"
-fixture "nobody-has-bound"      // the door has just started
+fixture "nobody-has-signed-in"      // the door has just started
 actor "client" role="client"
 
 machine "Account" {
@@ -29,7 +29,7 @@ machine "Account" {
         set "away.wrong" 0
         else
     }
-    action "dayPasses" environment=#true description="24 hours pass without a bind; nothing is in progress" {
+    action "dayPasses" environment=#true description="24 hours pass without a sign-in; nothing is in progress" {
         requires "home.inProgress == 0 and away.inProgress == 0" bound=#true
         set "failures" 0
         set "guessed" 0
@@ -46,8 +46,8 @@ machine "Account" {
 }
 
 machine "Address" {
-    state "Connected" initial=#true observe="the address may send binds"
-    field "inProgress" type="int" bound=6 observe="the address's binds that have no answer yet"
+    state "Connected" initial=#true observe="the address may sign in"
+    field "inProgress" type="int" bound=6 observe="the address's sign-ins that have no answer yet"
     field "known" type="bool" initial=#false description="the address signed in to the account in the last 24 hours"
     field "failures" type="int" bound=8 description="the address's window with the account"
     field "slots" type="int" bound=8 description="the address's window over all accounts"
@@ -59,17 +59,17 @@ machine "Address" {
     instance "home"
     instance "away"
 
-    action "beginRight" description="a bind with the right password arrives" {
+    action "beginRight" description="a sign-in with the right password arrives" {
         roles "client"
         case "known and failures < 2 and slots < 3" { add "inProgress" 1; add "slots" 1; add "freeRight" 1; }
         case "not known and failures < 2 and slots < 3 and svc.failures < 3" { add "inProgress" 1; add "slots" 1; add "heldRight" 1; add "failures" 1; add "svc.failures" 1; }
     }
-    action "beginWrong" description="a bind with a wrong password arrives" {
+    action "beginWrong" description="a sign-in with a wrong password arrives" {
         roles "client"
         case "known and failures < 2 and slots < 3" { add "inProgress" 1; add "slots" 1; add "freeWrong" 1; }
         case "not known and failures < 2 and slots < 3 and svc.failures < 3" { add "inProgress" 1; add "slots" 1; add "heldWrong" 1; add "failures" 1; add "svc.failures" 1; add "svc.guessed" 1; }
     }
-    action "heldSignsIn" environment=#true description="a right password is verified; the bind began before the address was known" {
+    action "heldSignsIn" environment=#true description="a right password is verified; the sign-in began before the address was known" {
         requires "heldRight > 0" bound=#true
         add "inProgress" -1
         add "heldRight" -1
@@ -79,21 +79,31 @@ machine "Address" {
         set "known" #true
         else
     }
-    action "heldFails" environment=#true description="a wrong password is verified; the bind began before the address was known" {
+    action "heldFails" environment=#true description="a wrong password is verified; the sign-in began before the address was known" {
         requires "heldWrong > 0" bound=#true
         add "inProgress" -1
         add "heldWrong" -1
         add "wrong" 1
         else
     }
-    action "knownSignsIn" environment=#true description="a right password is verified; the bind began when the address was known" {
+    action "heldLosesTheStore" environment=#true description="the credential store gives no answer, so a wrong password is not checked; the sign-in began before the address was known" {
+        requires "heldWrong > 0" bound=#true
+        add "inProgress" -1
+        add "heldWrong" -1
+        add "slots" -1
+        add "failures" -1
+        add "svc.failures" -1
+        add "svc.guessed" -1
+        else
+    }
+    action "knownSignsIn" environment=#true description="a right password is verified; the sign-in began when the address was known" {
         requires "freeRight > 0" bound=#true
         add "inProgress" -1
         add "freeRight" -1
         add "slots" -1
         else
     }
-    action "knownFails" environment=#true description="a wrong password is verified; the bind began when the address was known" {
+    action "knownFails" environment=#true description="a wrong password is verified; the sign-in began when the address was known" {
         requires "freeWrong > 0" bound=#true
         add "inProgress" -1
         add "freeWrong" -1
@@ -102,23 +112,37 @@ machine "Address" {
         add "svc.failures" 1
         else
     }
+    action "knownLosesTheStore" environment=#true description="the credential store gives no answer, so a wrong password is not checked; the sign-in began when the address was known" {
+        requires "freeWrong > 0" bound=#true
+        add "inProgress" -1
+        add "freeWrong" -1
+        add "slots" -1
+        else
+    }
 
     invariant "only-failures-count" "failures == wrong + heldRight + heldWrong"
+    invariant "slots-are-held-or-failed" "slots == wrong + inProgress"
     invariant "guesses-from-a-new-address" "not known => wrong + heldWrong <= 2"
     invariant "guesses-from-any-address" "wrong + heldWrong + freeWrong <= 3"
 }
 invariant "guesses-from-all-new-addresses" "svc.guessed <= 3"
 
+variant "a-lost-store-counts" expect="only-failures-count" description="a sign-in the store gave no answer for keeps its place in the windows with the account" {
+    remove "Address.heldLosesTheStore" "add" "failures"
+}
+variant "a-lost-store-keeps-the-slot" expect="slots-are-held-or-failed" description="a sign-in the store gave no answer for keeps its slot over all accounts" {
+    remove "Address.knownLosesTheStore" "add" "slots"
+}
 variant "sign-ins-count" expect="only-failures-count" description="a sign-in keeps the slot it took" {
     remove "Address.heldSignsIn" "add" "failures"
 }
 variant "known-failures-are-not-counted" expect="only-failures-count" description="a failure from a known address leaves no trace" {
     remove "Address.knownFails" "add" "failures"
 }
-variant "binds-in-progress-are-not-counted" expect="guesses-from-a-new-address" description="a new address is not held to its window with the account" {
+variant "sign-ins-in-progress-are-not-counted" expect="guesses-from-a-new-address" description="a new address is not held to its window with the account" {
     change "Address.beginWrong" "case" from="not known and failures < 2 and slots < 3 and svc.failures < 3" to="not known and slots < 3 and svc.failures < 3"
 }
-variant "known-address-without-a-bound" expect="guesses-from-any-address" description="a known address may have any number of binds in progress" {
+variant "known-address-without-a-bound" expect="guesses-from-any-address" description="a known address may have any number of sign-ins in progress" {
     change "Address.beginWrong" "case" from="known and failures < 2 and slots < 3" to="known and failures < 2"
 }
 variant "no-limit-over-all-addresses" expect="guesses-from-all-new-addresses" description="each address has only its own windows" {

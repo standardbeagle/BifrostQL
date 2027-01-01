@@ -376,6 +376,26 @@ namespace BifrostQL.Server.Test.Ldap
         }
 
         [Fact]
+        public async Task BindsWhileTheStoreIsUnreachable_DoNotCount()
+        {
+            var store = new FakeStore { Throw = true }.Add("uid=svc", "s3cret", Principal("svc"));
+            var auth = Build(store, out _, out var observer,
+                new LdapWireOptions { MaxBindAttemptsPerAccount = 2, MaxBindAttemptsPerSource = 2 });
+            for (var i = 0; i < 5; i++)
+                (await auth.AuthenticateAsync(SimpleBind("uid=svc", Pw("s3cret")), "10.0.0.1", default)).Succeeded.Should().BeFalse();
+
+            observer.Records.Select(r => r.Outcome).Should().HaveCount(5).And.OnlyContain(o => o == LdapBindOutcome.StoreUnavailable);
+            store.Throw = false;
+            store.Gate = new TaskCompletionSource();
+            store.Gate.SetCanceled();
+            for (var i = 0; i < 5; i++)
+                (await auth.AuthenticateAsync(SimpleBind("uid=svc", Pw("s3cret")), "10.0.0.1", default)).Succeeded.Should().BeFalse();
+            store.Gate = null;
+
+            (await auth.AuthenticateAsync(SimpleBind("uid=svc", Pw("s3cret")), "10.0.0.1", default)).Succeeded.Should().BeTrue();
+        }
+
+        [Fact]
         public async Task SuccessfulBinds_DoNotCount_TowardEitherLimit()
         {
             var store = new FakeStore().Add("uid=svc", "s3cret", Principal("svc"));

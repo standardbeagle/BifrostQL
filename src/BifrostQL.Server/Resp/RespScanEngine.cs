@@ -1,11 +1,11 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
-using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Auth;
+using BifrostQL.Core.Resolvers;
 
 namespace BifrostQL.Server.Resp
 {
@@ -24,13 +24,14 @@ namespace BifrostQL.Server.Resp
     /// ascending, in schema order), Filter (<c>WHERE pk &gt; last-cursor-position</c>) and Limit — executed
     /// through <see cref="IQueryIntentExecutor"/> under the caller's identity. Keyset (not OFFSET)
     /// pagination is used deliberately: it is stable under concurrent inserts and matches the Redis SCAN
-    /// contract of eventual full iteration, and its opaque cursor encodes ONLY a primary-key position.
+    /// contract of eventual full iteration, and a cursor names ONLY a primary-key position
+    /// (<see cref="RespScanCursors"/>).
     ///
-    /// <para><b>The cursor cannot widen visibility.</b> The cursor is decoded into a <c>pk &gt; …</c>
+    /// <para><b>The cursor cannot widen visibility.</b> The position it names becomes a <c>pk &gt; …</c>
     /// predicate and nothing else; the tenant/policy/soft-delete transformer pipeline ANDs its own scope
     /// onto that predicate inside the executor (see <see cref="GqlObjectQuery.AddSqlParameterized"/> — the
-    /// node's Filter is augmented with tenant/soft-delete scope before SQL is built), so even a forged
-    /// cursor can at most skip ahead WITHIN the caller's own visible set — never step into rows outside it.
+    /// node's Filter is augmented with tenant/soft-delete scope before SQL is built), so a position can
+    /// at most skip ahead WITHIN the caller's own visible set — never step into rows outside it.
     /// The engine also projects ONLY the primary-key columns, so no other row data is materialized during
     /// enumeration.</para>
     /// </summary>
@@ -159,10 +160,9 @@ namespace BifrostQL.Server.Resp
     }
 
     /// <summary>
-    /// The context a SCAN cursor is issued against and re-validated against on every continuation.
-    /// Every field is folded into the cursor's MAC and NONE of them is transmitted: each is
-    /// re-derived from the LIVE request. A cursor minted for one table, one MATCH pattern, or one
-    /// caller therefore recomputes a different MAC and fails closed.
+    /// What a SCAN cursor was issued for, and what a continuation must match: each field is derived
+    /// from the LIVE request. A cursor issued for one table, one MATCH pattern, or one caller resumes
+    /// nothing else.
     ///
     /// <para>The page size is deliberately NOT bound: Redis treats COUNT as a hint a client may vary
     /// between calls of the same iteration, so binding it would reject legitimate clients.</para>
@@ -171,172 +171,87 @@ namespace BifrostQL.Server.Resp
         string TableKey, string MatchPattern, string IdentityFingerprint);
 
     /// <summary>
-    /// The opaque, integrity-protected SCAN cursor. Structurally the construction the LDAP paged
-    /// results cookie, the OData <c>$skiptoken</c> and the gRPC page token already use.
+    /// One connection's SCAN cursors. A Redis client parses the cursor as an unsigned 64-bit integer,
+    /// too small to carry a primary-key position, so the server keeps the position and hands out a
+    /// number that names it.
     ///
-    /// <para><b>The cursor carries POSITION ONLY</b> — the primary-key values to resume after, and
-    /// the issue time. It never carries scope, tenant, policy or row content. Containment does not
-    /// rest on the cursor: every page is fetched through <c>IQueryIntentExecutor</c>, which ANDs
-    /// tenant, soft-delete and policy predicates onto the query unconditionally, so a cursor
-    /// pointing anywhere still resolves to at most the caller's own visible rows. The MAC is the
-    /// tamper and replay guard, not the authorization boundary — it stops a client paging one table
-    /// and then swapping in another mid-sequence, or replaying another principal's position.</para>
+    /// <para>The number is random and stays below <see cref="long.MaxValue"/> (StackExchange.Redis
+    /// reads it signed). It means something only on the connection that was given it: no other
+    /// connection can use it, and there is nothing in it to read or alter. A continuation is matched
+    /// against the live <see cref="RespScanBinding"/>. The table holds at most
+    /// <see cref="MaxCursors"/> positions, dropping the oldest, and an entry expires after the
+    /// cursor lifetime. Containment of rows never rests on any of this: every page is fetched through
+    /// <c>IQueryIntentExecutor</c>, which ANDs tenant, soft-delete and policy predicates on.</para>
     ///
-    /// <para><b>Forgery, tampering, cross-context replay and expiry are ONE outcome</b>: the same
-    /// refusal, so none of them is distinguishable from the others. The MAC compare runs
-    /// unconditionally and in constant time BEFORE the payload is parsed, so a decode fault cannot
-    /// short-circuit the integrity gate (protocol-adapter-security invariant 2). A cursor that does
-    /// not validate is refused EXPLICITLY — never treated as "start from the top", which would turn
-    /// a tampered cursor into a silent full re-scan.</para>
+    /// <para><b>An unknown, expired or mismatched cursor is ONE outcome</b>, refused explicitly —
+    /// never treated as "start from the top".</para>
+    ///
+    /// <para>Not thread-safe: a connection runs one command at a time.</para>
     /// </summary>
-    internal static class RespScanCursor
+    internal sealed class RespScanCursors
     {
         /// <summary>
-        /// Version tag folded into the MAC. Bumping it makes every previously issued cursor fail
-        /// closed rather than being reinterpreted under a new payload layout.
+        /// Positions one connection holds. An iteration only ever needs its latest one, so this is
+        /// how many iterations a multiplexed connection can have in flight at once.
         /// </summary>
-        private const string Version = "respscan1";
+        public const int MaxCursors = 64;
 
-        private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+        private readonly Dictionary<long, Entry> _entries = new();
+        private readonly Queue<long> _issueOrder = new();
 
-        /// <summary>Mints the cursor that resumes strictly after <paramref name="segments"/>.</summary>
-        public static string Issue(
-            IReadOnlyList<string> segments, DateTimeOffset issuedAt, RespScanBinding binding, byte[] secret)
+        private sealed record Entry(RespScanBinding Binding, IReadOnlyList<string> Segments, DateTimeOffset IssuedAt);
+
+        public int Count => _entries.Count;
+
+        /// <summary>Keeps the position after <paramref name="segments"/> and returns the cursor naming it.</summary>
+        public string Issue(IReadOnlyList<string> segments, RespScanBinding binding, DateTimeOffset now)
         {
             ArgumentNullException.ThrowIfNull(segments);
-            ArgumentNullException.ThrowIfNull(secret);
+            while (_entries.Count >= MaxCursors)
+                _entries.Remove(_issueOrder.Dequeue());
 
-            var payload = issuedAt.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)
-                          + "|" + JsonSerializer.Serialize(segments, JsonOptions);
-            return ProtocolBase64Url.Encode(Encoding.UTF8.GetBytes(payload)) + "." + ProtocolBase64Url.Encode(ComputeMac(payload, binding, secret));
+            long id;
+            do
+            {
+                id = (long)(BinaryPrimitives.ReadUInt64LittleEndian(RandomNumberGenerator.GetBytes(sizeof(ulong))) >> 1);
+            }
+            while (id == 0 || _entries.ContainsKey(id));
+
+            _entries[id] = new Entry(binding, segments, now);
+            _issueOrder.Enqueue(id);
+            return id.ToString(CultureInfo.InvariantCulture);
         }
 
         /// <summary>
-        /// Validates <paramref name="cursor"/> against a binding re-derived from the LIVE request.
-        /// The Redis start sentinel <c>0</c> validates with <paramref name="segments"/> = null (begin
-        /// from the first row). Anything else that does not validate returns false — never a partial
-        /// or defaulted position.
+        /// Looks <paramref name="cursor"/> up against a binding derived from the live request. The
+        /// Redis start sentinel <c>0</c> resumes with <paramref name="segments"/> = null (begin from
+        /// the first row). A cursor stays usable until it expires or is dropped, so a client may send
+        /// a page again.
         /// </summary>
-        public static bool TryValidate(
-            string cursor,
-            RespScanBinding binding,
-            byte[] secret,
-            DateTimeOffset now,
-            TimeSpan ttl,
+        public bool TryResume(
+            string cursor, RespScanBinding binding, DateTimeOffset now, TimeSpan ttl,
             out IReadOnlyList<string>? segments)
         {
-            ArgumentNullException.ThrowIfNull(secret);
             segments = null;
-
             if (cursor == RespProtocol.ScanStartCursor)
                 return true;
-            if (string.IsNullOrEmpty(cursor))
+            if (!long.TryParse(cursor, NumberStyles.None, CultureInfo.InvariantCulture, out var id)
+                || !_entries.TryGetValue(id, out var entry)
+                || entry.Binding != binding)
                 return false;
-
-            byte[] payloadBytes;
-            byte[] presentedMac;
-            try
-            {
-                var dot = cursor.IndexOf('.');
-                if (dot <= 0 || dot == cursor.Length - 1)
-                    return false;
-                payloadBytes = ProtocolBase64Url.Decode(cursor[..dot]);
-                presentedMac = ProtocolBase64Url.Decode(cursor[(dot + 1)..]);
-            }
-            // Decoding untrusted wire text catches the full parse family, not just FormatException:
-            // a truncated or over-length segment must become a clean refusal, never an unhandled
-            // fault on the connection loop (invariant 5).
-            catch (Exception ex) when (ex is FormatException or ArgumentException
-                                          or DecoderFallbackException or IndexOutOfRangeException)
-            {
-                return false;
-            }
-
-            string payload;
-            try
-            {
-                payload = Encoding.UTF8.GetString(payloadBytes);
-            }
-            catch (Exception ex) when (ex is ArgumentException or DecoderFallbackException)
-            {
-                return false;
-            }
-
-            // Unconditional constant-time compare, computed BEFORE the payload is parsed. Gating it
-            // behind a successful parse would let a malformed payload skip the integrity check and
-            // would leak, through timing, which cursors parse (invariant 2).
-            var expectedMac = ComputeMac(payload, binding, secret);
-            var macOk = CryptographicOperations.FixedTimeEquals(presentedMac, expectedMac);
-
-            var parsed = TryParsePayload(payload, out var candidate, out var issuedAtUnix);
-            if (!macOk || !parsed)
-                return false;
-
-            // An authentic but stale cursor fails exactly like a forged one — the same outcome, with
-            // no oracle separating "expired" from "never valid".
-            var age = now - DateTimeOffset.FromUnixTimeSeconds(issuedAtUnix);
+            var age = now - entry.IssuedAt;
             if (age < TimeSpan.Zero || age > ttl)
                 return false;
 
-            segments = candidate;
+            segments = entry.Segments;
             return true;
         }
 
-        /// <summary>
-        /// The stable identity fingerprint bound into a cursor so a different principal cannot replay
-        /// it. Built from the scalar and string-sequence entries of the session's user context — the
-        /// same values the pipeline scopes on — then hashed, so no identity plaintext reaches the
-        /// wire. Opaque entries are excluded: an unstable fingerprint would reject a principal's own
-        /// valid cursors.
-        /// </summary>
-        public static string FingerprintIdentity(IDictionary<string, object?>? userContext)
+        /// <summary>Drops every position (RESET).</summary>
+        public void Clear()
         {
-            return ProtocolIdentityFingerprint.Of(userContext);
+            _entries.Clear();
+            _issueOrder.Clear();
         }
-
-        private static bool TryParsePayload(string payload, out IReadOnlyList<string>? segments, out long issuedAtUnix)
-        {
-            segments = null;
-            issuedAtUnix = 0;
-
-            var pipe = payload.IndexOf('|');
-            if (pipe <= 0)
-                return false;
-            // TryParse rather than Parse: a well-formed but out-of-range component throws
-            // OverflowException from the throwing overloads, which here would escape the handler.
-            if (!long.TryParse(payload[..pipe], NumberStyles.Integer, CultureInfo.InvariantCulture, out issuedAtUnix))
-                return false;
-
-            try
-            {
-                var decoded = JsonSerializer.Deserialize<List<string>>(payload[(pipe + 1)..], JsonOptions);
-                if (decoded is null || decoded.Count == 0)
-                    return false;
-                segments = decoded;
-                return true;
-            }
-            catch (JsonException)
-            {
-                return false;
-            }
-        }
-
-        private static byte[] ComputeMac(string payload, RespScanBinding binding, byte[] secret)
-        {
-            // Length-prefixed fields make the canonical form injective: two distinct bindings cannot
-            // render to the same bytes, so they cannot share a MAC by construction rather than luck.
-            var canonical = new StringBuilder()
-                .Append(Version).Append('\n')
-                .Append(Prefixed(binding.TableKey)).Append('\n')
-                .Append(Prefixed(binding.MatchPattern)).Append('\n')
-                .Append(Prefixed(binding.IdentityFingerprint)).Append('\n')
-                .Append(Prefixed(payload))
-                .ToString();
-
-            return HMACSHA256.HashData(secret, Encoding.UTF8.GetBytes(canonical));
-        }
-
-        private static string Prefixed(string value) =>
-            value.Length.ToString(CultureInfo.InvariantCulture) + ":" + value;
     }
 }

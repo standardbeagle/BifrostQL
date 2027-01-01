@@ -137,6 +137,12 @@ apply each breaking or behaviour-change step on the way.
 
 - **An identity with more than one tenant value is refused.** The same value twice is still one value.
 
+- **`_hardDelete` on a table with `approval: enabled` is refused.** The change was queued as a plain delete, so an
+  approved one only marked the row deleted. The request now answers `ACCESS_DENIED`, "Hard delete on 'dbo.orders' is not
+  available: deletes of this table wait for approval, and an approved delete is a soft delete. Send the delete without
+  '_hardDelete'.", and nothing is queued. This holds for `_batch`, `delta` and mutation intents too. A change that is
+  already queued is still approved as a soft delete.
+
 ### Fixed
 
 - **A SQLite table whose column names differ only in characters GraphQL does not allow loads.** `first-name` and

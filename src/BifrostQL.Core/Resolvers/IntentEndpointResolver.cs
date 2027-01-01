@@ -27,10 +27,12 @@ internal static class IntentEndpointResolver
     /// Resolves the endpoint's cached Inputs. A named endpoint must be registered
     /// (case-insensitive, matching the middleware's lowercase keying); a null
     /// endpoint is only valid when exactly one endpoint exists — with several
-    /// registered, guessing could silently target the wrong database.
+    /// registered, guessing could silently target the wrong database. Workflow definitions in
+    /// <paramref name="services"/> that cannot be loaded refuse the intent like an invalid model.
     /// </summary>
-    public static async Task<Inputs> ResolveAsync(PathCache<Inputs> endpoints, string? endpoint)
+    public static async Task<Inputs> ResolveAsync(PathCache<Inputs> endpoints, string? endpoint, IServiceProvider? services)
     {
+        Workflows.WorkflowDefinitionsCheck.ThrowIfInvalid(services);
         if (endpoint is not null)
         {
             var key = endpoint.ToLowerInvariant();

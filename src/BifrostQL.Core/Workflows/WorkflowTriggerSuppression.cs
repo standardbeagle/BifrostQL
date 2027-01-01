@@ -3,7 +3,8 @@ namespace BifrostQL.Core.Workflows;
 /// <summary>
 /// Unforgeable marker for the workflow-trigger suppression flag
 /// (<see cref="WorkflowTriggerHost.SuppressTriggersKey"/>). The value under that
-/// user-context key suppresses post-commit observers ONLY when it is reference-equal
+/// user-context key suppresses post-commit mutation observers, and the workflows an
+/// <c>on-state-transition</c> trigger names, ONLY when it is reference-equal
 /// to <see cref="Instance"/>; any bool, string, or other scalar a claims provider or
 /// wire payload can emit never trips the gate.
 ///

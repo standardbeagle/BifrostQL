@@ -44,7 +44,7 @@ public sealed class SqliteSchemaReader : ISchemaReader, ITableGrantReader
         var indexes = new List<DbIndex>();
 
         // Get all tables
-        var tablesCmd = connection.CreateCommand();
+        await using var tablesCmd = connection.CreateCommand();
         tablesCmd.CommandText = "SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name";
 
         await using var tablesReader = await tablesCmd.ExecuteReaderAsync();

@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from '@standardbeagle/virtual-router';
 import {
   FieldControl,
-  entityKeyToQueryName,
   useAppMetadata,
   useSession,
 } from '@bifrostql/app-shell';
@@ -13,6 +12,7 @@ import {
   buildUpdateMutation,
 } from '@bifrostql/react';
 import { useWriteFeedback, WriteFeedbackRegion } from '../common/write-feedback';
+import { useQueryNames, withQueryNames } from '../common/query-names';
 
 /** Qualified entity key of the event_rsvps entity in the overlay. */
 const EVENT_RSVPS_ENTITY_KEY = 'main.event_rsvps';
@@ -63,7 +63,8 @@ interface RsvpRow {
  * Mirrors the `HouseholdMembers` relationship-row pattern. Must be mounted
  * within an `AppShellProvider`, inside `AppLayout` / `ProtectedRoute`.
  */
-export function EventRsvps() {
+function EventRsvpsScreen() {
+  const resolveName = useQueryNames();
   const navigate = useNavigate();
   const params = useParams();
   const { entities, isLoading: metadataLoading, isError, error } =
@@ -75,16 +76,16 @@ export function EventRsvps() {
 
   const rsvpEntity = entities[EVENT_RSVPS_ENTITY_KEY];
   const rsvpQueryName = useMemo(
-    () => entityKeyToQueryName(EVENT_RSVPS_ENTITY_KEY),
-    [],
+    () => resolveName(EVENT_RSVPS_ENTITY_KEY),
+    [resolveName],
   );
   const eventsQueryName = useMemo(
-    () => entityKeyToQueryName(EVENTS_ENTITY_KEY),
-    [],
+    () => resolveName(EVENTS_ENTITY_KEY),
+    [resolveName],
   );
   const membersQueryName = useMemo(
-    () => entityKeyToQueryName(MEMBERS_ENTITY_KEY),
-    [],
+    () => resolveName(MEMBERS_ENTITY_KEY),
+    [resolveName],
   );
 
   // Existing RSVPs for this event.
@@ -335,3 +336,5 @@ export function EventRsvps() {
     </section>
   );
 }
+
+export const EventRsvps = withQueryNames(EventRsvpsScreen);

@@ -24,6 +24,9 @@ namespace BifrostQL.Core.Resolvers;
 /// matches no write-scope term. Validation, constraints, triggers, defaults and the other rules a
 /// write runs (self deny, state machine, tenant foreign keys) are not judged: they still refuse,
 /// or fill, at the write.</para>
+///
+/// <para>For a table <c>_dbSchema</c> does not list to the caller the answer is true or, instead of
+/// false, that of a table that does not exist (<see cref="UnlistedTable"/>).</para>
 /// </summary>
 public sealed class CanCreateResolver : IBifrostResolver, IFieldResolver
 {
@@ -43,12 +46,29 @@ public sealed class CanCreateResolver : IBifrostResolver, IFieldResolver
 
         // The write path's client-name rule: an unknown, ambiguous or hidden table is one sanitized
         // miss, and a history target takes no client writes.
-        if (!_model.TryGetTableFromClientName(tableName, out var table)
+        if (!UnlistedTable.TryResolve(_model, tableName, context.UserContext, out var table)
             || Schema.HistorySurface.ResolveTargets(_model).Contains(table))
             throw BifrostErrorSink.LookupMiss(
-                "The requested table was not found.",
+                UnlistedTable.NotFoundMessage,
                 $"_canCreate table miss: '{tableName}'.",
                 nameof(CanCreateResolver));
+
+        try
+        {
+            return await WouldInsertAsync(context, table, values)
+                || (SchemaReadVisibility.IsListed(table, context.UserContext)
+                    ? false
+                    : throw UnlistedTable.NotFound(table, "the insert would be refused", nameof(CanCreateResolver)));
+        }
+        catch (Exception ex) when (UnlistedTable.Hides(ex, table, context.UserContext))
+        {
+            throw UnlistedTable.NotFound(table, ex.Message, nameof(CanCreateResolver));
+        }
+    }
+
+    private async Task<bool> WouldInsertAsync(
+        IBifrostFieldContext context, IDbTable table, Dictionary<string, object?> values)
+    {
         foreach (var field in values.Keys)
         {
             if (!table.GraphQlLookup.ContainsKey(field) && !table.ColumnLookup.ContainsKey(field))

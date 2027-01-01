@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from '@standardbeagle/virtual-router';
 import {
   FieldControl,
-  entityKeyToQueryName,
   useAppMetadata,
   useSession,
 } from '@bifrostql/app-shell';
@@ -15,6 +14,7 @@ import {
 } from '@bifrostql/react';
 import { HouseholdMembers } from './household-members';
 import { useWriteFeedback, WriteFeedbackRegion } from '../common/write-feedback';
+import { useQueryNames, withQueryNames } from '../common/query-names';
 
 /** Qualified entity key of the households entity in the app-metadata overlay. */
 const HOUSEHOLDS_ENTITY_KEY = 'main.households';
@@ -97,7 +97,8 @@ function buildHouseholdFormFields(
  * Must be mounted within an `AppShellProvider`, inside `AppLayout` /
  * `ProtectedRoute`.
  */
-export function HouseholdForm() {
+function HouseholdFormScreen() {
+  const resolveName = useQueryNames();
   const navigate = useNavigate();
   const params = useParams();
   const { entities, isLoading: metadataLoading, isError, error } =
@@ -110,12 +111,12 @@ export function HouseholdForm() {
 
   const entity = entities[HOUSEHOLDS_ENTITY_KEY];
   const queryName = useMemo(
-    () => entityKeyToQueryName(HOUSEHOLDS_ENTITY_KEY),
-    [],
+    () => resolveName(HOUSEHOLDS_ENTITY_KEY),
+    [resolveName],
   );
   const membersQueryName = useMemo(
-    () => entityKeyToQueryName(MEMBERS_ENTITY_KEY),
-    [],
+    () => resolveName(MEMBERS_ENTITY_KEY),
+    [resolveName],
   );
 
   const canWrite = permissions.includes(MEMBERS_WRITE);
@@ -296,3 +297,5 @@ export function HouseholdForm() {
     </section>
   );
 }
+
+export const HouseholdForm = withQueryNames(HouseholdFormScreen);

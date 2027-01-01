@@ -28,10 +28,11 @@ public sealed class SqlExprBuildException : Exception
 /// <list type="bullet">
 ///   <item><c>COALESCE</c> requires at least two arguments — a one-argument coalesce is pointless
 ///     and rejected by some engines.</item>
-///   <item><c>ROUND</c> requires exactly two arguments (value, digits). SQL Server's <c>ROUND</c>
-///     mandates the length argument, so the portable spelling always passes it; the one-argument
-///     form that MySQL/PostgreSQL/SQLite tolerate is deliberately disallowed to keep "build once,
-///     run on all four dialects" honest.</item>
+///   <item><c>ROUND</c> takes a value and an optional digit count (0 when omitted). SQL Server's
+///     <c>ROUND</c> mandates the count, so its dialect writes the 0; the other dialects render the
+///     one-argument call, which is the only ROUND a PostgreSQL <c>double precision</c> value
+///     has (its two-argument form takes a <c>numeric</c> value and an <c>integer</c> count; its
+///     dialect casts to both).</item>
 /// </list>
 /// </remarks>
 public static class SqlExprFunctions
@@ -44,7 +45,7 @@ public static class SqlExprFunctions
             ["LEN"] = (1, 1),
             ["BYTE_LEN"] = (1, 1),
             ["ABS"] = (1, 1),
-            ["ROUND"] = (2, 2),
+            ["ROUND"] = (1, 2),
             ["COALESCE"] = (2, null),
         };
 
@@ -64,22 +65,25 @@ public static class SqlExprFunctions
     /// </summary>
     public static void ValidateCall(string name, int argCount)
     {
-        if (UnknownProblem(name) is { } unknown)
-            throw new SqlExprBuildException(unknown);
+        if ((UnknownProblem(name) ?? ArityProblem(name, argCount)) is { } problem)
+            throw new SqlExprBuildException(problem);
+    }
 
+    /// <summary>The refusal of <paramref name="argCount"/> arguments to the known function <paramref name="name"/>, or null when it takes that many.</summary>
+    internal static string? ArityProblem(string name, int argCount)
+    {
         var arity = _arities[name];
         var tooFew = argCount < arity.Min;
         var tooMany = arity.Max is int max && argCount > max;
-        if (tooFew || tooMany)
-        {
-            var expected = arity.Max is null
-                ? $"at least {arity.Min}"
-                : arity.Min == arity.Max
-                    ? $"exactly {arity.Min}"
-                    : $"{arity.Min} to {arity.Max}";
-            throw new SqlExprBuildException(
-                $"SQL function '{name}' expects {expected} argument(s) but was called with {argCount}.");
-        }
+        if (!tooFew && !tooMany)
+            return null;
+
+        var expected = arity.Max is null
+            ? $"at least {arity.Min}"
+            : arity.Min == arity.Max
+                ? $"exactly {arity.Min}"
+                : $"{arity.Min} to {arity.Max}";
+        return $"SQL function '{name}' expects {expected} argument(s) but was called with {argCount}.";
     }
 }
 
@@ -167,7 +171,7 @@ public sealed class SqlExprBuilder
     /// <summary><c>ABS(x)</c>.</summary>
     public Expr Abs(Expr value) => Fn("ABS", value);
 
-    /// <summary><c>ROUND(value, digits)</c> — the portable two-argument form.</summary>
+    /// <summary><c>ROUND(value, digits)</c>.</summary>
     public Expr Round(Expr value, Expr digits) => Fn("ROUND", value, digits);
 
     /// <summary><c>COALESCE(a, b, ...)</c> — at least two arguments.</summary>

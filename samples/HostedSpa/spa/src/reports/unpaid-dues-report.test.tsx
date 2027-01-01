@@ -5,6 +5,7 @@ import { AppShellProvider } from '@bifrostql/app-shell';
 import type { AppMetadata } from '@bifrostql/app-shell';
 import { UnpaidDuesReport } from './unpaid-dues-report';
 import { MEMBERS_FINANCE } from '../membership-plans/finance-fields';
+import { answerSchemaQuery } from '../test-support/server-schema';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
@@ -74,6 +75,10 @@ function createFetchMock(identity: TestIdentity | null) {
   graphqlRequests = [];
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
+    const schema = answerSchemaQuery(init);
+    if (schema) {
+      return schema;
+    }
 
     if (url.includes('/auth/session')) {
       if (identity === null) {
@@ -116,7 +121,7 @@ function createFetchMock(identity: TestIdentity | null) {
       json: () =>
         Promise.resolve({
           data: {
-            main_dues_invoices: [
+            dues_invoices: [
               {
                 id: 7,
                 member_id: 2,
@@ -180,7 +185,7 @@ describe('UnpaidDuesReport', () => {
     // Assert
     await waitFor(() => {
       const query = graphqlRequests.find((r) =>
-        r.query.includes('main_dues_invoices'),
+        /\bdues_invoices\b/.test(r.query),
       );
       expect(query).toBeDefined();
       expect(query!.query).toContain('$filter');

@@ -1,5 +1,7 @@
+using System.Text.Json;
 using BifrostQL.Core.AppMetadata;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules;
 
 namespace BifrostQL.Core.Workflows;
 
@@ -68,6 +70,8 @@ public static class WorkflowConfigCollector
             throw Invalid($"workflow '{workflow.Name}' has no trigger of a known type.");
         }
 
+        ValidateTrigger(workflow.Name, workflow.Trigger);
+
         if (workflow.Steps is null || workflow.Steps.Count == 0)
             throw Invalid($"workflow '{workflow.Name}' has no steps.");
 
@@ -77,6 +81,47 @@ public static class WorkflowConfigCollector
             ValidateStep(workflow.Name, step);
             if (!names.Add(step.Name))
                 throw Invalid($"workflow '{workflow.Name}' has two steps named '{step.Name}'.");
+        }
+    }
+
+    // The trigger host and the scheduler pass over a trigger that lacks what they match on, so one
+    // that gets past this is a workflow that never starts and says nothing.
+    private static void ValidateTrigger(string workflow, WorkflowTrigger trigger)
+    {
+        var payload = trigger.Payload is { ValueKind: JsonValueKind.Object } value ? value : default;
+        switch (trigger.Type.ToLowerInvariant())
+        {
+            case "on-mutation":
+                Require("table");
+                var action = Require("action");
+                if (!Enum.GetNames<MutationType>().Contains(action, StringComparer.OrdinalIgnoreCase))
+                    throw Invalid($"the trigger of workflow '{workflow}' has the 'action' '{action}'; it must be insert, update or delete.");
+                break;
+            case "on-state-transition":
+                Require("table");
+                Require("from");
+                Require("to");
+                break;
+            case "scheduled":
+                var everyTick = payload.ValueKind == JsonValueKind.Object
+                    && payload.TryGetProperty("runOnTick", out var runOnTick) && runOnTick.ValueKind == JsonValueKind.True;
+                var interval = payload.ValueKind == JsonValueKind.Object
+                    && payload.TryGetProperty("intervalSeconds", out var configured)
+                    && configured.ValueKind == JsonValueKind.Number
+                    && configured.TryGetInt32(out var seconds) && seconds > 0;
+                if (!everyTick && !interval)
+                    throw Invalid($"the trigger of workflow '{workflow}' needs 'runOnTick': true or a positive whole number 'intervalSeconds'.");
+                break;
+        }
+
+        string Require(string key)
+        {
+            if (payload.ValueKind == JsonValueKind.Object
+                && payload.TryGetProperty(key, out var found)
+                && found.ValueKind == JsonValueKind.String
+                && found.GetString() is { } text && !string.IsNullOrWhiteSpace(text))
+                return text;
+            throw Invalid($"the trigger of workflow '{workflow}' has no '{key}'.");
         }
     }
 

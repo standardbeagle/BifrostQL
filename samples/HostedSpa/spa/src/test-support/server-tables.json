@@ -1,0 +1,9 @@
+[
+  { "schema": "main", "dbName": "members", "graphQlName": "members" },
+  { "schema": "main", "dbName": "membership_plans", "graphQlName": "membership_plans" },
+  { "schema": "main", "dbName": "member_memberships", "graphQlName": "member_memberships" },
+  { "schema": "main", "dbName": "dues_invoices", "graphQlName": "dues_invoices" },
+  { "schema": "main", "dbName": "dues_payments", "graphQlName": "dues_payments" },
+  { "schema": "main", "dbName": "events", "graphQlName": "events" },
+  { "schema": "main", "dbName": "event_attendance", "graphQlName": "event_attendance" }
+]

@@ -45,26 +45,34 @@ public static class EnumValueSanitizer
 
     /// <summary>
     /// Sanitizes a collection of database values, filtering out any that cannot be converted.
-    /// Duplicate sanitized names are also removed (first occurrence wins).
+    /// Values that sanitize to one name each keep a member: the first in ordinal order takes the
+    /// name, whatever order the database returned them in, and the others take the first free
+    /// <c>{NAME}_{n}</c> from n = 2. A suffix never takes a name another value sanitizes to.
     /// </summary>
     public static IReadOnlyList<EnumValueEntry> SanitizeAll(IEnumerable<string?> values)
     {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var results = new List<EnumValueEntry>();
+        var named = values
+            .Select(value => (Name: Sanitize(value), Value: value))
+            .Where(v => v.Name != null)
+            .Distinct()
+            .ToList();
 
-        foreach (var value in values)
+        var taken = named.Select(v => v.Name!).ToHashSet(StringComparer.Ordinal);
+        var nameOf = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var sharing in named.GroupBy(v => v.Name!, StringComparer.Ordinal))
         {
-            var sanitized = Sanitize(value);
-            if (sanitized == null)
-                continue;
-
-            if (!seen.Add(sanitized))
-                continue;
-
-            results.Add(new EnumValueEntry(sanitized, value!));
+            var suffix = 2;
+            var sorted = sharing.Select(v => v.Value!).Order(StringComparer.Ordinal).ToList();
+            nameOf[sorted[0]] = sharing.Key;
+            foreach (var value in sorted.Skip(1))
+            {
+                string unique;
+                do unique = $"{sharing.Key}_{suffix++}"; while (!taken.Add(unique));
+                nameOf[value] = unique;
+            }
         }
 
-        return results;
+        return named.Select(v => new EnumValueEntry(nameOf[v.Value!], v.Value!)).ToList();
     }
 }
 

@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- The many-doors film's host: FrontDoorsHost's shape (and its logins) plus
+       the gRPC listener, with writes switched on for Redis. The stage writes
+       appsettings.json per take; the certificate, its password, the token key
+       and the logins' secrets are made per take and reach the host only
+       through its environment. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../FrontDoorsHost/Logins.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../../src/BifrostQL.Server/BifrostQL.Server.csproj" />
+    <ProjectReference Include="../../../../src/data/BifrostQL.SqlServer/BifrostQL.SqlServer.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,96 @@
+{
+  "name": "s3-files",
+  "posterAt": 52.5,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5421/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5421/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Invoices from SQL Server in your S3 tool",
+      "sub": "BifrostQL is a .NET library that stands in front of your SQL database and serves its attached files over S3."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Priya keeps the west region's books and needs invoice PDFs in a folder, so Sam runs an export job. <#0.2#> With BifrostQL in front of SQL Server, an ordinary S3 tool can fetch them."
+      },
+      {
+        "id": "n2",
+        "text": "Here's the orders table. Its invoice column names each order's PDF, stored on disk. Order 4 doesn't have one yet."
+      },
+      {
+        "id": "n3",
+        "text": "In the host's settings file, the invoice column is marked as holding files, and S3 is on."
+      },
+      {
+        "id": "n4",
+        "text": "One rule on orders keeps each login to its own region. Priya's S3 key signs in as west, Leo's as east."
+      },
+      {
+        "id": "n5",
+        "text": "Priya points the real AWS command line at BifrostQL, <#0.2#> and orders is there as a bucket."
+      },
+      {
+        "id": "n6",
+        "text": "With Priya's west key, listing orders shows invoice/1 and invoice/3, named after their column and row."
+      },
+      {
+        "id": "n7",
+        "text": "Leo runs east. The same command with Leo's key returns <#0.2#> only invoice/2. Nobody wrote a bucket policy.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n8",
+        "text": "Back on Priya's key, invoice/1 comes down. The server's PDF on disk and Priya's copy have the same checksum."
+      },
+      {
+        "id": "n9",
+        "text": "Order 4's invoice arrives. Sam has writes turned on, so Priya uploads it. <#0.2#> Now the invoice column in SQL Server names the file.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n10",
+        "text": "Priya uses rclone with the same address and key. One copy fills the folder with invoices 1, 3, and 4, <#0.2#> and no invoice 2.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n11",
+        "text": "A file always belongs to a row that exists, so there's no invoice 6. Multipart uploads, the kind tools use for very large files, aren't supported.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n12",
+        "at": "card-outro+0.35",
+        "text": "Priya has west's invoices in a folder. Nobody runs an export job."
+      }
+    ]
+  }
+}

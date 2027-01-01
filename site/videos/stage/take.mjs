@@ -140,3 +140,10 @@ export async function dblclick(d, target) {
   d.sfx('click');
   await d.page.mouse.dblclick(x, y);
 }
+
+// The left `width` px of a page-wide row or field, as a camera target: a close-up
+// on the whole of it centres, and cuts off the words the row starts with.
+export async function startOf(d, target, width = 760) {
+  const b = await d.box(target);
+  return {...b, width: Math.min(b.width, width)};
+}

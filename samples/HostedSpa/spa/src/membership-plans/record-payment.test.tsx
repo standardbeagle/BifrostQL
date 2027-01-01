@@ -5,6 +5,7 @@ import { AppShellProvider } from '@bifrostql/app-shell';
 import type { AppMetadata } from '@bifrostql/app-shell';
 import { RecordPayment } from './record-payment';
 import { MEMBERS_FINANCE } from './finance-fields';
+import { answerSchemaQuery } from '../test-support/server-schema';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
@@ -199,6 +200,10 @@ function createFetchMock(
 
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
+    const schema = answerSchemaQuery(init);
+    if (schema) {
+      return schema;
+    }
 
     if (url.includes('/auth/session')) {
       return identity === null
@@ -251,20 +256,20 @@ function createFetchMock(
     const limit = limitMatch ? Number(limitMatch[1]) : SERVER_DEFAULT_ROW_WINDOW;
     const window = (rows: Row[]) => ({ total: rows.length, data: rows.slice(0, limit) });
 
-    if (/main_dues_invoices\b/.test(body.query)) {
+    if (/\bdues_invoices\b/.test(body.query)) {
       const rows = applyFilter(body.variables, applyFilter(body.variables, invoices, 'status'), 'id');
-      return jsonResponse({ data: { main_dues_invoices: window(rows) } });
+      return jsonResponse({ data: { dues_invoices: window(rows) } });
     }
-    if (/main_dues_payments\b/.test(body.query)) {
-      return jsonResponse({ data: { main_dues_payments: window(payments) } });
+    if (/\bdues_payments\b/.test(body.query)) {
+      return jsonResponse({ data: { dues_payments: window(payments) } });
     }
-    if (/main_members\b/.test(body.query)) {
+    if (/\bmembers\b/.test(body.query)) {
       return jsonResponse({
-        data: { main_members: window(applyFilter(body.variables, memberRows, 'id')) },
+        data: { members: window(applyFilter(body.variables, memberRows, 'id')) },
       });
     }
-    if (/main_member_memberships\b/.test(body.query)) {
-      return jsonResponse({ data: { main_member_memberships: window(memberships) } });
+    if (/\bmember_memberships\b/.test(body.query)) {
+      return jsonResponse({ data: { member_memberships: window(memberships) } });
     }
     return jsonResponse({ data: {} });
   });

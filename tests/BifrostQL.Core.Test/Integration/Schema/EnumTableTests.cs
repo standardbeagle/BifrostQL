@@ -262,15 +262,35 @@ public class EnumValueSanitizerTests
     }
 
     [Fact]
-    public void SanitizeAll_FiltersDuplicates_FirstOccurrenceWins()
+    public void SanitizeAll_ValuesThatShareAName_EachGetTheirOwn_WhateverTheReadOrder()
     {
-        var values = new[] { "Active", "active", "ACTIVE" };
+        // Ordinal order decides: 'on hold' < 'on-hold' < 'on_hold'.
+        var expected = new[]
+        {
+            new EnumValueEntry("ON_HOLD", "on hold"),
+            new EnumValueEntry("ON_HOLD_2", "on-hold"),
+            new EnumValueEntry("ON_HOLD_3", "on_hold"),
+        };
 
-        var results = EnumValueSanitizer.SanitizeAll(values);
+        EnumValueSanitizer.SanitizeAll(new[] { "on hold", "on-hold", "on_hold" }).Should().Equal(expected);
+        EnumValueSanitizer.SanitizeAll(new[] { "on_hold", "on-hold", "on hold" }).Should().BeEquivalentTo(expected);
+    }
 
-        results.Should().HaveCount(1);
-        results[0].GraphQlName.Should().Be("ACTIVE");
-        results[0].DatabaseValue.Should().Be("Active");
+    [Fact]
+    public void SanitizeAll_ASuffixNeverTakesAnotherValuesOwnName()
+    {
+        // 'on hold 2' is ON_HOLD_2 by its own spelling, so the colliding 'on-hold' skips past it.
+        EnumValueSanitizer.SanitizeAll(new[] { "on-hold", "on hold", "on hold 2" }).Should().Equal(
+            new EnumValueEntry("ON_HOLD_3", "on-hold"),
+            new EnumValueEntry("ON_HOLD", "on hold"),
+            new EnumValueEntry("ON_HOLD_2", "on hold 2"));
+    }
+
+    [Fact]
+    public void SanitizeAll_RepeatedValue_IsOneMember()
+    {
+        EnumValueSanitizer.SanitizeAll(new[] { "Active", "Active" })
+            .Should().Equal(new EnumValueEntry("ACTIVE", "Active"));
     }
 
     [Fact]

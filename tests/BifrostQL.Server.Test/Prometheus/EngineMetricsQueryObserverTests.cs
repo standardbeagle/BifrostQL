@@ -13,10 +13,9 @@ using Xunit;
 namespace BifrostQL.Server.Test.Prometheus
 {
     /// <summary>
-    /// Slice 5 criteria 2-3 for the engine-metrics OBSERVERS: the read observer records
-    /// (read, success) + SQL duration on AfterExecute, the write observer records (write, success),
-    /// BOTH carry only bounded enum labels (never the table/tenant/user in the context), the disabled
-    /// path is a no-op, and — the crux — a scrape-internal query is EXCLUDED so serving a scrape can
+    /// Slice 5 criteria 2-3 for the engine-metrics read OBSERVER: it records
+    /// (read, success) + SQL duration on AfterExecute, carries only bounded enum labels (never the
+    /// table/tenant/user in the context), the disabled path is a no-op, and — the crux — a scrape-internal query is EXCLUDED so serving a scrape can
     /// never measure its own collection queries (no recursive measurement).
     /// </summary>
     public sealed class EngineMetricsQueryObserverTests
@@ -67,29 +66,6 @@ namespace BifrostQL.Server.Test.Prometheus
                 QueryPhase.AfterExecute, Context(new Dictionary<string, object?>(), TimeSpan.FromSeconds(1)));
 
             metrics.Snapshot().Requests.Should().OnlyContain(r => r.Count == 0);
-        }
-
-        [Fact]
-        public async Task Write_observer_records_write_success()
-        {
-            var metrics = new EngineMetrics(enabled: true);
-            var observer = new EngineMetricsMutationObserver(metrics);
-
-            var ctx = new MutationObserverContext
-            {
-                Table = Substitute.For<IDbTable>(),
-                MutationType = MutationType.Insert,
-                Data = new Dictionary<string, object?>(),
-                Result = null,
-                UserContext = new Dictionary<string, object?>(),
-                MutationState = MutationObserverContext.NewMutationState(),
-            };
-
-            await observer.OnMutationAsync(ctx);
-
-            metrics.Snapshot().Requests
-                .Single(r => r.Operation == EngineOperation.Write && r.Outcome == EngineRequestOutcome.Success)
-                .Count.Should().Be(1);
         }
     }
 }

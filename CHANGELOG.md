@@ -90,6 +90,12 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **The engine metrics count every write.** Only a write that changed a row was counted, always as a success, so a
+  failing or refused write did not show, and writes had no durations. Each mutation field and each adapter write is
+  now one `write` request with an outcome of `success`, `error` or `denied`, and records its transformer and SQL
+  durations. A batch or a nested save is one request, not one per row. A write that matched no row, or was queued for
+  approval, is a success. A replayed operation id is not counted. The public class `EngineMetricsMutationObserver`
+  is removed; `AddBifrostPrometheus` is all a host needs.
 - **A stdio MCP server ends when its client does.** When the client closed stdin, the process kept running. The host
   now stops, with exit code 0. If the session failed, the error is logged and the process ends with a non-zero exit
   code. A host that registers `BifrostMcpAdapter` and also serves HTTP stops too, so do not register it on a server

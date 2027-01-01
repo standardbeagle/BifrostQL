@@ -473,6 +473,7 @@ namespace BifrostQL.Core.Resolvers
                 {
                     // Proved alive first: a staging failure runs the whole chain again per row.
                     await using var conn = await WriteConnection.OpenAsync(ctx.ConnFactory, ct);
+                    using var sqlTime = Observers.EngineWriteMeasurement.TimeSql();
                     result = await executor.ExecuteAsync(built.Plan, conn, ct);
                 }
                 catch (BulkBatch.BulkBatchStagingException ex)
@@ -532,6 +533,7 @@ namespace BifrostQL.Core.Resolvers
             var logger = ctx.Services?.GetService<ILoggerFactory>()?.CreateLogger("BifrostQL.BulkBatch");
             try
             {
+                using var sqlTime = Observers.EngineWriteMeasurement.TimeSql();
                 var result = await executor.TryExecuteInTransactionAsync(built.Plan, conn, transaction, ctx.CancellationToken);
                 if (result is not null)
                     LogStagingLoad(logger, table, built, result);

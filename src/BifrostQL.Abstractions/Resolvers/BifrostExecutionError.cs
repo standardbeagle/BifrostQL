@@ -405,10 +405,11 @@ namespace BifrostQL.Core.Resolvers
         /// <summary>
         /// True when the exception chain holds a driver error whose SQLSTATE says a value could not
         /// be read as its column's type (class 22, the data exceptions a bad input raises). Read from
-        /// the SQLSTATE rather than the text, which echoes the value. SQL Server reports no SQLSTATE,
-        /// so its conversion errors stay <c>DATABASE_ERROR</c>. MySQL refuses a label an
-        /// <c>ENUM</c> or <c>SET</c> column lacks with error 1265 under SQLSTATE <c>01000</c>, so
-        /// that one is read from the server error number.
+        /// the code rather than the text, which echoes the value. SQL Server reports no SQLSTATE, so
+        /// its conversion and overflow errors are read from <c>Data["HelpLink.EvtID"]</c>. MySQL
+        /// files three under a general SQLSTATE, read from the server error number: 1265 (a label an
+        /// <c>ENUM</c> or <c>SET</c> column lacks), 1366 (an incorrect value for a column) and 1525
+        /// (an incorrect date in a comparison).
         /// </summary>
         public static bool IsInvalidValue(Exception? ex)
         {
@@ -416,7 +417,9 @@ namespace BifrostQL.Core.Resolvers
             {
                 if (current is DbException { SqlState: "22P02" or "22007" or "22008" or "22003" })
                     return true;
-                if (current is DbException mySql && mySql.Data[MySqlServerErrorCodeKey] is MySqlDataTruncatedErrorCode)
+                if (current is DbException { Data: var data }
+                    && (data[MySqlServerErrorCodeKey] is MySqlDataTruncatedErrorCode or MySqlWrongValueForColumnErrorCode or MySqlWrongValueErrorCode
+                        || data[SqlServerErrorNumberKey] is string number && SqlServerInvalidValueNumbers.Contains(number)))
                     return true;
             }
             return false;
@@ -495,6 +498,18 @@ namespace BifrostQL.Core.Resolvers
         /// <summary>MySQL error 1265 <c>WARN_DATA_TRUNCATED</c>, an error under strict mode: a value
         /// the column cannot hold, such as a label its <c>ENUM</c> does not list.</summary>
         private const int MySqlDataTruncatedErrorCode = 1265;
+        private const int MySqlWrongValueForColumnErrorCode = 1366;
+        private const int MySqlWrongValueErrorCode = 1525;
+
+        /// <summary>
+        /// SQL Server's errors for a value it cannot convert to the type it is compared with or
+        /// stored as: 241, 242 and 295 (dates), 245 and 8114 (numbers), 235 (money), 8169
+        /// (uniqueidentifier), and 220, 232, 244, 248 and 8115 (out of range).
+        /// </summary>
+        private static readonly HashSet<string> SqlServerInvalidValueNumbers = new(StringComparer.Ordinal)
+        {
+            "220", "232", "235", "241", "242", "244", "245", "248", "295", "8114", "8115", "8169",
+        };
 
         /// <summary>
         /// PostgreSQL's <c>query_canceled</c>: raised by <c>statement_timeout</c>, and also by a

@@ -119,6 +119,16 @@ apply each breaking or behaviour-change step on the way.
   empty answer. A comment beside a statement is still refused.
 - **A `DATE` column arrives over pgwire as a date.** On SQL Server and MySQL it carried a time part
   (`2026-12-01 00:00:00`), which Grafana's driver refused.
+- **An `INNER JOIN` over pgwire drops the rows that have no match.** A row whose joined row is missing, or hidden from
+  the caller by the joined table's row filter, came back with NULLs. It is now left out, and `LIMIT`, `OFFSET` and
+  `max-query-rows` count the joined rows.
+- **`current_schema()` over pgwire names a schema that is there.** It answered `public` whatever the database. It now
+  names the schema the caller's tables are in (`dbo` on SQL Server), the same one `information_schema` and `\dt` list.
+  With tables in several schemas it is `public`, else `dbo`, else the first by name; with no visible table it is NULL.
+- **A value its column cannot hold is the caller's mistake on SQL Server and MySQL too.** Text where a number, date or
+  uniqueidentifier belongs, or a number out of range, answered `DATABASE_ERROR` on SQL Server, and some bad dates did on
+  MySQL. Both now answer `INVALID_VALUE`, as PostgreSQL did: SQLSTATE `22000` over pgwire, where it was `HV000`. The
+  database's own text stays in the server log.
 - **An S3 request for an object's sub-resource answers `501 NotImplemented`.** `?tagging`, `?acl`, `?retention`,
   `?legal-hold`, `?versionId`, the multipart parameters and any other query parameter that selects an operation the
   S3 endpoint does not have are refused for every method, and the object stays as it is. Reading `?partNumber=1` still

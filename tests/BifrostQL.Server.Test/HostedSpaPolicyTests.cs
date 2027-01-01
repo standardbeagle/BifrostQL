@@ -414,6 +414,16 @@ public sealed class HostedSpaPolicyTests
             return base.CreateHost(builder);
         }
 
+        /// <summary>Runs <paramref name="sql"/> on the sample's file.</summary>
+        public void Run(string sql)
+        {
+            using var connection = new SqliteConnection($"Data Source={_dbPath};Pooling=False");
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            command.ExecuteNonQuery();
+        }
+
         /// <summary>Every row of every table in the sample's file, one <c>|</c>-joined line per row.</summary>
         public string Dump()
         {

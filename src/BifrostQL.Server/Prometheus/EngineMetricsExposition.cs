@@ -51,7 +51,7 @@ namespace BifrostQL.Server.Prometheus
                     "Currently active adapter connections by adapter.",
                     PrometheusExpositionWriter.GaugeType,
                     snapshot.Connections
-                        .Where(c => c.Active != 0)
+                        .Where(c => c.Reported || c.Active != 0)
                         .Select(c => new PrometheusExpositionSample(
                             new[] { Label("adapter", AdapterLabel(c.Adapter)) },
                             c.Active))
@@ -126,6 +126,8 @@ namespace BifrostQL.Server.Prometheus
             EngineAdapter.Resp => "resp",
             EngineAdapter.Mcp => "mcp",
             EngineAdapter.S3 => "s3",
+            EngineAdapter.Ldap => "ldap",
+            EngineAdapter.Binary => "binary",
             _ => "other",
         };
     }

@@ -14,6 +14,9 @@ public sealed class SqliteTypeMapper : ITypeMapper
     /// <summary>Shared singleton instance.</summary>
     public static readonly SqliteTypeMapper Instance = new();
 
+    /// <summary>False: SQLite stores a decimal as given, whatever scale its column declares.</summary>
+    public bool RoundsToDeclaredScale => false;
+
     private static readonly HashSet<string> KnownTypes = new(StringComparer.OrdinalIgnoreCase)
     {
         "integer", "int", "tinyint", "smallint", "mediumint", "bigint",

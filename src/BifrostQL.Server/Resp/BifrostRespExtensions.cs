@@ -1,3 +1,4 @@
+using BifrostQL.Core.Observers;
 using System.Text;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
@@ -107,6 +108,8 @@ namespace BifrostQL.Server.Resp
             // middleware must wrap the handler (Kestrel runs connection middleware in
             // registration order).
             services.PostConfigure<KestrelServerOptions>(kestrel =>
+            {
+                connectionLimiter.ReportTo(kestrel.ApplicationServices.GetService<EngineMetrics>());
                 kestrel.Listen(options.BindAddress, options.Port, listen =>
                 {
                     // ADMISSION FIRST — ahead of UseHttps. Kestrel composes connection middleware
@@ -137,7 +140,8 @@ namespace BifrostQL.Server.Resp
                     if (options.ServerCertificate is not null)
                         listen.UseHttps(options.ServerCertificate);
                     listen.UseConnectionHandler<RespConnectionHandler>();
-                }));
+                });
+            });
 
             return services;
         }

@@ -327,7 +327,9 @@ export function settingsPage(title, file, json, {mark = [], footer = '', size = 
     .replace(new RegExp(`: ${str}(,?)$`), ': <span class="s">$1</span>$2')
     .replace(new RegExp(`^(\\s*)${str}(,?)$`), '$1<span class="s">$2</span>$3')
     // A long value (a connection string) wraps after a semicolon, not mid-word.
-    .replace(/(?<!&(?:amp|lt|gt));/g, ';<wbr>');
+    .replace(/(?<!&(?:amp|lt|gt));/g, ';<wbr>')
+    // A state machine's move, sent->paid[accounts], stays on one line.
+    .replace(/(\w+-&gt;\w+(?:\[[^\]]*\])?)(\|?)/g, '<span style="white-space:nowrap">$1</span>$2<wbr>');
   let lines = JSON.stringify(json, null, 2).split('\n').map((text) => ({n: null, text}));
   for (const key of collapse) {
     const open = lines.findIndex((l) => l.text && new RegExp(`^\\s*"${key}": [\\[{]$`).test(l.text));
@@ -476,13 +478,14 @@ export function beforeAfterPage({before, after}) {
 }
 
 // A terminal in large type. The take prints what it really ran and what came
-// back: window.termSet([{t: 'cmd'|'ok'|'out', s}]). `title` is the window's.
-export function terminalPage(title = 'Terminal') {
+// back: window.termSet([{t: 'cmd'|'ok'|'out'|'err', s}]). `title` is the
+// window's; a smaller `size` (px) leaves room for long answers.
+export function terminalPage(title = 'Terminal', {size = 34} = {}) {
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title}</title><style>
   html,body{margin:0;height:100%;background:#010409;color:#e6edf3;overflow:hidden}
   header{padding:10px 18px;background:#161b22;border-bottom:1px solid #2a313c;color:#8b949e;font:600 15px Inter,'Segoe UI',system-ui,sans-serif}
-  main{padding:56px 56px;font:34px/1.6 'JetBrains Mono','DejaVu Sans Mono',ui-monospace,monospace;white-space:pre-wrap;word-break:break-word}
-  .cmd::before{content:'$ ';color:#3fb950}.ok{color:#3fb950}.ok::before{content:'✓ '}.out{color:#8b949e}
+  main{padding:${size < 34 ? 30 : 56}px;font:${size}px/1.6 'JetBrains Mono','DejaVu Sans Mono',ui-monospace,monospace;white-space:pre-wrap;word-break:break-word}
+  .cmd::before{content:'$ ';color:#3fb950}.ok{color:#3fb950}.ok::before{content:'✓ '}.out{color:#8b949e}.err{color:#ff7b72}
   .caret{display:inline-block;width:.6em;height:1.1em;background:#e6edf3;vertical-align:text-bottom;animation:b 1s steps(1) infinite}@keyframes b{50%{opacity:0}}
 </style></head><body><header>${title}</header><main id="m"><div class="cmd"><span class="caret"></span></div></main>
 <script>

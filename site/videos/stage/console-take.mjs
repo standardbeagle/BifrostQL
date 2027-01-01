@@ -44,7 +44,10 @@ export async function consoleTake(d, {colors = {}} = {}) {
     await frame.waitForFunction((n) => window.consoleRuns > n, before, {timeout: 20000});
     return frame.evaluate(() => window.consoleLast);
   };
-  const termSet = (lines) => cf().evaluate((l) => window.termSet(l), lines);
+  const termSet = async (lines) => must(await cf().evaluate((l) => {
+    window.termSet(l);
+    return document.getElementById('m').getBoundingClientRect().bottom <= window.innerHeight;
+  }, lines), 'the terminal shows every line');
   // Splits the picture and answers the page on the right, once it is loaded.
   const beside = async (path, frac) => {
     await split(d, at(path), frac);

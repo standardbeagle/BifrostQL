@@ -3,11 +3,15 @@ title: "Binary WebSocket Transport for GraphQL"
 description: "Mount /bifrost-ws, run concurrent GraphQL queries and safe write retries from TypeScript, stream large responses, and handle reconnects."
 ---
 
-Picture a warehouse app that keeps one screen open all day, asks for `customers` and `orders` over and over, and loses Wi-Fi in the back aisle. BifrostQL's binary WebSocket transport sends GraphQL queries and responses as protobuf (Protocol Buffers, a binary format) frames over one persistent socket. One connection carries concurrent requests, reconnects after a drop, and lets an interrupted write retry safely without creating a second order when the table accepts operation ids. For small browser-tab queries or generic GraphQL clients, stay on JSON over HTTP in [Queries](/BifrostQL/guides/queries/).
+Suppose you're building a warehouse app. One screen stays open all day, pulling `customers` and `orders` over and over. Then someone walks into the back aisle, and the Wi-Fi drops right after they hit submit.
+
+That's the problem BifrostQL's binary WebSocket transport solves. It sends GraphQL queries and responses as protobuf (Protocol Buffers, a binary format) frames over one persistent socket. One connection carries concurrent requests, reconnects after a drop, and lets an interrupted write retry safely without creating a second order when the table accepts operation ids.
+
+If you only need small browser-tab queries or a generic GraphQL client, stay on JSON over HTTP in [Queries](/BifrostQL/guides/queries/).
 
 ## Mount and run your first two queries
 
-These steps use the sample `shop` database from [`shop.sql`](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/quickstart/db/shop.sql), which holds `customers`, `products`, `orders` (split across the `west` and `east` regions), and `order_items`, with a bearer-authenticated caller.
+Let's wire up `/bifrost-ws` on the sample `shop` database from [`shop.sql`](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/quickstart/db/shop.sql) and run two queries over one socket as a bearer-authenticated caller. That database holds `customers`, `products`, `orders` (split across the `west` and `east` regions), and `order_items`.
 
 Before you start, you need:
 
@@ -17,7 +21,9 @@ Before you start, you need:
 
 ### 1. Mount the server
 
-`UseBifrostBinary()` serves `/graphql`'s schema at `/bifrost-ws` and reads the signed-in user attached by ASP.NET Core authentication. With `JwtSettings` filled in, `UseBifrostQL()` checks the bearer token. Mounting `UseBifrostBinary()` before authentication makes every caller anonymous, so call `UseWebSockets()`, `UseBifrostQL()`, and then `UseBifrostBinary()` in `Program.cs`:
+First, we'll add the binary WebSocket endpoint to your ASP.NET Core host. `UseBifrostBinary()` serves `/graphql`'s schema at `/bifrost-ws` and reads the signed-in user attached by ASP.NET Core authentication.
+
+Middleware order matters here. With `JwtSettings` filled in, `UseBifrostQL()` checks the bearer token. If you mount `UseBifrostBinary()` before authentication, every caller looks anonymous, so call `UseWebSockets()`, `UseBifrostQL()`, and then `UseBifrostBinary()` in `Program.cs`:
 
 ```csharp
 using BifrostQL.Core.Model;
@@ -37,7 +43,7 @@ app.UseBifrostBinary();
 app.Run();
 ```
 
-Configure `appsettings.json`. The metadata rule `dbo.orders { tenant-filter: region }` names the table, then what holds for it in braces: each caller gets only the orders whose `region` is the `bifrost:tenant` value in their token. See [Metadata keys](/BifrostQL/reference/metadata-keys/) for more rules.
+Next, configure `appsettings.json`. The metadata rule `dbo.orders { tenant-filter: region }` names the table, then what holds for it in braces: each caller gets only the orders whose `region` is the `bifrost:tenant` value in their token. See [Metadata keys](/BifrostQL/reference/metadata-keys/) for more rules.
 
 ```json
 {
@@ -59,7 +65,7 @@ Configure `appsettings.json`. The metadata rule `dbo.orders { tenant-filter: reg
 }
 ```
 
-Generate a signing key and start the host on port 5000. A shared key is for tests and development only; in production, set `JwtSettings:Bearer:Authority` to your identity provider.
+Now generate a signing key and start the host on port 5000. Keep a shared key to tests and development only; in production, set `JwtSettings:Bearer:Authority` to your identity provider:
 
 ```bash
 export SHOP_KEY=$(openssl rand -hex 32)
@@ -69,7 +75,9 @@ JwtSettings__Bearer__SigningKey="$SHOP_KEY" dotnet run --urls http://localhost:5
 
 ### 2. Mint a local token
 
-A second terminal doesn't have `SHOP_KEY` yet. Export the same value that `echo "$SHOP_KEY"` printed in the first terminal (`export SHOP_KEY="<that value>"`); a new random key would make a token the host refuses. This key is for a local try only. Then sign an eight-hour bearer token for `west`:
+Leave the server running and open a second terminal. That shell doesn't have `SHOP_KEY` yet, so export the same value that `echo "$SHOP_KEY"` printed in the first terminal (`export SHOP_KEY="<that value>"`). A new random key would make a token the host refuses.
+
+This key is for a local try only. Define the helper and sign an eight-hour bearer token for `west`:
 
 ```bash
 # token <login>: a token for local use, signed with $SHOP_KEY, valid for eight hours
@@ -87,7 +95,7 @@ export TOKEN=$(token west)
 
 ### 3. Build, pack, and install the client
 
-Neither `@bifrostql/binary-client` nor `@bifrostql/codegen` is published on npm yet; both live in the repository under `packages/bifrost-binary-client` and `packages/bifrost-codegen`. Clone, build, and pack the client into an app folder:
+With the host up and a token ready, let's get the TypeScript client. Neither `@bifrostql/binary-client` nor `@bifrostql/codegen` is published on npm yet; both live in the repository under `packages/bifrost-binary-client` and `packages/bifrost-codegen`. Clone, build, and pack the client into an app folder:
 
 ```bash
 git clone https://github.com/standardbeagle/BifrostQL.git
@@ -98,7 +106,7 @@ mkdir -p ../warehouse-app
 pnpm --filter @bifrostql/binary-client pack --pack-destination ../warehouse-app
 ```
 
-Install the tarball and `ws` in that app:
+Now set up that folder and install the tarball alongside `ws`:
 
 ```bash
 cd ../warehouse-app
@@ -109,7 +117,9 @@ npm install ./bifrostql-binary-client-*.tgz ws
 
 ### 4. Run two queries on one socket
 
-The client puts both queries on the one socket, so several requests share the connection and each answer finds its own request; `Promise.all` only waits for both answers. Pass the `ws` package, so the token travels with the connection. In browsers, leave out `WebSocket` and `headers`, because a browser can't send headers on a WebSocket; it sends same-origin cookies by itself. Production addresses use `wss://`.
+Let's send `customers` and `orders` at the same time and watch them share one socket. The client puts both queries on the same connection so several requests run side by side and each answer finds its own request; `Promise.all` only waits for both answers.
+
+In Node.js, we pass the `ws` package so the token travels with the connection. In browsers, leave out `WebSocket` and `headers`, because a browser can't send headers on a WebSocket; it sends same-origin cookies by itself. Production addresses use `wss://`.
 
 Save `first.ts`:
 
@@ -141,20 +151,26 @@ Run `node first.ts` as `west`:
 {"orders":{"data":[{"id":1,"region":"west","status":"open"},{"id":3,"region":"west","status":"shipped"},{"id":4,"region":"west","status":"open"}]}}
 ```
 
-Switch with `export TOKEN=$(token east)` and run `node first.ts` again:
+That's `west`'s view: all three customers, and only the three `west` orders. Now let's check the same query as `east`. Switch with `export TOKEN=$(token east)` and run `node first.ts` again:
 
 ```json
 {"customers":{"data":[{"id":1,"name":"Ada Park"},{"id":2,"name":"Ben Ortiz"},{"id":3,"name":"Chloe Webb"}]}}
 {"orders":{"data":[{"id":2,"region":"east","status":"shipped"},{"id":5,"region":"east","status":"open"}]}}
 ```
 
-Without a token, `connect()` fails with `Error: WebSocket connection failed` because the server refuses the upgrade with HTTP `401`. Calling `client.close()` permanently closes that instance, stops auto-reconnect, and fails active streams with `"Connection closed: client closed"`, so create a new `BifrostBinaryClient` for a fresh socket.
+Same customers, and now you only see orders `2` and `5` from `east`. Both queries rode one socket, and `/bifrost-ws` enforced the same `tenant-filter` rule as `/graphql`.
 
-GraphQL errors arrive in `result.errors` alongside index-aligned codes in `result.errorCodes` (matching HTTP's `extensions.code`, or `""` when absent). Branch on `result.errorCodes`, never the message text: a field typo like `nope` on `customers` returns `"Cannot query field 'nope' on type 'customers'. Did you mean 'name'?"` with `FIELDS_ON_CORRECT_TYPE`, and writing to a read-only table returns `"Access denied by authorization policy."` with `ACCESS_DENIED`.
+What happens if you drop the token? `connect()` fails with `Error: WebSocket connection failed` because the server refuses the upgrade with HTTP `401`. Also note how `first.ts` ends: calling `client.close()` permanently closes that instance, stops auto-reconnect, and fails active streams with `"Connection closed: client closed"`, so create a new `BifrostBinaryClient` for a fresh socket.
+
+When a query hits a GraphQL error, messages arrive in `result.errors` alongside index-aligned codes in `result.errorCodes` (matching HTTP's `extensions.code`, or `""` when absent). Branch on `result.errorCodes`, never the message text. For instance, a field typo like `nope` on `customers` returns `"Cannot query field 'nope' on type 'customers'. Did you mean 'name'?"` with `FIELDS_ON_CORRECT_TYPE`, and writing to a read-only table returns `"Access denied by authorization policy."` with `ACCESS_DENIED`.
 
 ## Mutations
 
-When Wi-Fi drops after submitting an order, the client rejects the in-flight write because it can't tell whether your database committed it. An operation id (a unique key per write) lets your app resend safely after reconnecting; if the first attempt committed, the server replays that result instead of inserting a duplicate. See [Operation ids](/BifrostQL/guides/mutations/#operation-ids).
+Reads are easy to repeat, so what happens when Wi-Fi drops right after you submit an order? The client rejects the in-flight write because it can't tell whether your database committed it.
+
+To make retries safe, give each write an operation id (a unique key per write). After your app reconnects, it resends with that same key. If the first attempt already committed, the server replays that result instead of inserting a duplicate. See [Operation ids](/BifrostQL/guides/mutations/#operation-ids).
+
+First, create the table where BifrostQL stores completed operation ids:
 
 <details>
 <summary>Table required for operation ids</summary>
@@ -179,7 +195,7 @@ CREATE TABLE operation_ids (
 
 </details>
 
-Update `Metadata` in `appsettings.json` to enable `operation-id`, point the root store at `dbo.operation_ids`, and hide that table, then restart the host:
+Next, wire that table into `appsettings.json`. Update `Metadata` to enable `operation-id`, point the root store at `dbo.operation_ids`, and hide that table, then restart the host:
 
 ```json
 "Metadata": [
@@ -189,9 +205,9 @@ Update `Metadata` in `appsettings.json` to enable `operation-id`, point the root
 ]
 ```
 
-If a metadata rule is invalid, the host still starts, but every GraphQL request to that endpoint returns HTTP 200 with `The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem.` and the server log names the table, key, and reason.
+Keep an eye on the server log after editing rules. If a metadata rule is invalid, the host still starts, and every GraphQL request to that endpoint returns HTTP 200 with `The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem.` The server log names the table, key, and reason.
 
-Switch back with `export TOKEN=$(token west)` and save `retry.ts`:
+Let's try a write loop as `west`. Switch back with `export TOKEN=$(token west)` and save `retry.ts`:
 
 ```ts
 import { setTimeout as wait } from "node:timers/promises";
@@ -228,48 +244,52 @@ console.log(result.errors.length > 0 ? result.errors : JSON.stringify(result.dat
 client.close();
 ```
 
-On a steady line, `node retry.ts` prints:
+On a steady line, `node retry.ts` succeeds on attempt 1 and prints the new order id:
 
 ```json
 {"orders":6}
 ```
 
-You won't see `Try 1` on a good line. We tested the drop with a small relay that cut the line after the order was sent and before the answer returned; attempt 1 rejected, and attempt 2 replayed the committed result without inserting a second row:
+You won't see `Try 1` when the network behaves. To see the drop path in action, we ran a small relay that cut the line after the order went out and before the answer returned. Attempt 1 rejected, and attempt 2 reconnected and replayed the committed result without inserting a second row:
 
 ```text
 Try 1: Mutation for request 1 was interrupted by a reconnect and was not automatically retried to avoid double execution.
 {"orders":7}
 ```
 
-Checking SQL shows only those two new orders (`6 west open`, `7 west open`) and `2` rows in `operation_ids`:
+Checking SQL confirms there are only those two new orders (`6 west open`, `7 west open`) and `2` rows in `operation_ids`:
 
 ```sql
 SELECT id, region, status FROM orders WHERE id > 5;
 SELECT COUNT(*) FROM operation_ids;
 ```
 
-This sample keeps the id in memory, so after a restart of the app a new call is a new order. An app that must survive that stores the id with the order.
+One catch for production: this sample keeps the id in memory, so after a restart of the app a new call is a new order. An app that must survive restarts stores the id with the order.
 
-Refusals match HTTP: `OPERATION_ID_REQUIRED` returns `"This write requires an operation id."`, `OPERATION_ID_REUSED` returns `"This operation id was already used for a different write."`, and `OPERATION_ID_UNSUPPORTED`, `OPERATION_ID_ANONYMOUS`, and `INVALID_VALUE` cover unsupported tables, anonymous callers, and blank or over-long ids.
+Refusals match HTTP: `OPERATION_ID_REQUIRED` returns `"This write requires an operation id."`, and `OPERATION_ID_REUSED` returns `"This operation id was already used for a different write."` For other cases, `OPERATION_ID_UNSUPPORTED`, `OPERATION_ID_ANONYMOUS`, and `INVALID_VALUE` cover unsupported tables, anonymous callers, and blank or over-long ids.
 
 ### Per-request options
 
-The third argument of `query()` and `mutate()` takes an `AbortSignal` or an options object; `stream()` and `streamMutation()` take the object without `signal`.
+That `{ operationId }` object in `retry.ts` is the per-request options argument. On `query()` and `mutate()`, the third argument takes an `AbortSignal` or an options object; `stream()` and `streamMutation()` take the object without `signal`.
 
 | Option | Methods | Behavior |
 |---|---|---|
-| `signal` | `query`, `mutate` | Cancellation signal that rejects with `AbortError`; with no wire cancel frame, the server finishes the work and the slot stays busy until the last frame arrives. |
-| `operationId` | all four | Per-write replay key; omit it to send none, because an empty string fails with `INVALID_VALUE`. |
-| `operationName` | all four | Operation name selected from a multi-operation GraphQL document. |
-| `headers` | all four | Per-request headers: `Idempotency-Key` (any case) maps to `operationId`, `Content-Type` and `Accept` are ignored, and any other header or conflicting `operationId` throws `TypeError` before sending. |
+| `signal` | `query`, `mutate` | Aborting it rejects the call with `AbortError`; with no wire cancel frame, the server finishes the work and the slot stays busy until the last frame arrives. |
+| `operationId` | all four | Per-write replay key that lets retries deduplicate; omit it to send none, because an empty string fails with `INVALID_VALUE`. |
+| `operationName` | all four | Selects which operation to run from a multi-operation GraphQL document. |
+| `headers` | all four | `Idempotency-Key` (any case) maps to `operationId`, `Content-Type` and `Accept` are ignored, and any other header or conflicting `operationId` throws `TypeError` before sending. |
 
-Unsupported headers throw before sending, for example: `The binary transport cannot carry the "X-Trace" request header: only Idempotency-Key has a per-request field. Identity and profile are read from the WebSocket upgrade request.` Because `Authorization`, cookies, `X-BifrostQL-Profile`, and `?profile=` are read once on upgrade, reconnect to change them.
+If you pass an unsupported header, the client throws before sending, for example: `The binary transport cannot carry the "X-Trace" request header: only Idempotency-Key has a per-request field. Identity and profile are read from the WebSocket upgrade request.` Because `Authorization`, cookies, `X-BifrostQL-Profile`, and `?profile=` are read once on upgrade, reconnect whenever you need to change them.
 
-The client can't send GraphQL request `extensions` or a persisted `documentId`, because the binary transport doesn't support either.
+The client also can't send GraphQL request `extensions` or a persisted `documentId`, because the binary transport doesn't support either.
 
 ## Streaming a file
 
-The server finishes database execution and JSON serialization before sending, splitting payloads over `chunkThreshold` (64 KB default) into verified chunks. `query()` and `mutate()` acknowledge chunks immediately and reassemble JSON in memory. `client.stream()` and `client.streamMutation()` return an `AsyncIterableIterator<StreamChunk>` with `requestId`, 0-based `sequence`, `totalChunks`, `bytes`, and `isLast`; they reorder out-of-order chunks and acknowledge each one only as your loop consumes it.
+Now suppose a query returns a large export or a file blob. The server finishes database execution and JSON serialization before sending, then splits payloads over `chunkThreshold` (64 KB default) into verified chunks.
+
+`query()` and `mutate()` acknowledge chunks right away and reassemble JSON in memory. When you want backpressure, use `client.stream()` or `client.streamMutation()`. Both return an `AsyncIterableIterator<StreamChunk>` with `requestId`, 0-based `sequence`, `totalChunks`, `bytes`, and `isLast`. They reorder out-of-order chunks and acknowledge each one only as your loop consumes it.
+
+Let's add a 200 KB file to `shop` and watch it arrive chunk by chunk:
 
 <details>
 <summary>Table and seed row for the file-streaming sample</summary>
@@ -287,7 +307,7 @@ VALUES (CAST(REPLICATE(CAST('A' AS VARCHAR(MAX)), 200000) AS VARBINARY(MAX)));
 
 </details>
 
-Each chunk's `bytes` is a slice of UTF-8 GraphQL JSON (`{"data": ...}`), so you can write JSON exports directly to disk or base64-decode a blob column. `document.ts` itself keeps all chunks in memory, because it decodes the whole answer at once. Save `document.ts`:
+Each chunk's `bytes` is a slice of UTF-8 GraphQL JSON (`{"data": ...}`), so you can write JSON exports directly to disk or base64-decode a blob column. Here, `document.ts` keeps all chunks in memory because it decodes the whole answer at once. Save `document.ts`:
 
 ```ts
 import { writeFile } from "node:fs/promises";
@@ -325,23 +345,23 @@ chunk 5 of 5: 4580 bytes
 document.bin: 200000 bytes
 ```
 
-Blobs stay base64 in JSON, making the JSON larger than the raw file. Concatenating `bytes` gives identical JSON whether chunked or not, and envelope errors throw before yielding any chunk.
+Notice those five chunks add up to more than 200,000 bytes. Blobs stay base64 in JSON, which makes the JSON larger than the raw file. Either way, concatenating `bytes` gives identical JSON whether chunked or not, and envelope errors throw before yielding any chunk.
 
-Once `ackWindow` chunks are unacknowledged (8 by default, about 512 KB), the server pauses for up to `ackTimeout`. If that 60 s default expires, the server abandons only that response with `CHUNK_ACK_TIMEOUT` and keeps the socket open; with a 2 s timeout, the message is `No chunk acknowledgement within 2 seconds; the response was abandoned.` Resending re-runs the query.
+What if your consumer slows down? Once `ackWindow` chunks are unacknowledged (8 by default, about 512 KB), the server pauses for up to `ackTimeout`. If that 60 s default expires, the server abandons only that response with `CHUNK_ACK_TIMEOUT` and keeps the socket open. With a 2 s timeout, the message is `No chunk acknowledgement within 2 seconds; the response was abandoned.` Resending re-runs the query.
 
-Always end a stream early with `break` or `iterator.return()` instead of leaving it suspended, so the client acknowledges held chunks and discards the rest rather than pinning server memory until close. On streams, `requestTimeoutMs` resets per chunk received or acknowledged and pauses while unread chunks wait for your loop, while `idleTimeout` counts every client frame including acknowledgements.
+If you stop reading a stream early, always exit with `break` or `iterator.return()` instead of leaving it suspended. That lets the client acknowledge held chunks and discard the rest rather than pinning server memory until close. On streams, `requestTimeoutMs` resets per chunk received or acknowledged and pauses while unread chunks wait for your loop, while `idleTimeout` counts every client frame including acknowledgements.
 
 ## Sign-in
 
-`/bifrost-ws` inherits authentication from its GraphQL endpoint. With multiple GraphQL endpoints, pass `graphqlPath`; a null or unregistered path throws `InvalidOperationException` at mount time, and an unmatched mount fails closed.
+You didn't have to set up auth separately for `/bifrost-ws` because it inherits authentication from its GraphQL endpoint. With multiple GraphQL endpoints, pass `graphqlPath` so it knows which one to use; a null or unregistered path throws `InvalidOperationException` at mount time, and an unmatched mount fails closed.
 
-`UseBifrostQL()` guards every route by default under `BifrostAuthGateScope.AllRoutes`, so it turns an anonymous upgrade away with HTTP `401` for API clients or an OIDC redirect for browsers before `/bifrost-ws` runs. To allow anonymous callers, either set `DisableAuth` on the GraphQL endpoint, or set `requireAuthentication: false` on `UseBifrostBinary()` and move `UseBifrostQL()` off `AllRoutes` (such as `BifrostAuthGateScope.BifrostRoutes` or `UseBifrostEndpoints()`).
+By default, `UseBifrostQL()` guards every route under `BifrostAuthGateScope.AllRoutes`, so it rejects an anonymous upgrade with HTTP `401` for API clients or an OIDC redirect for browsers before `/bifrost-ws` runs. To allow anonymous callers, either set `DisableAuth` on the GraphQL endpoint, or set `requireAuthentication: false` on `UseBifrostBinary()` and move `UseBifrostQL()` off `AllRoutes` (such as `BifrostAuthGateScope.BifrostRoutes` or `UseBifrostEndpoints()`).
 
-Behind `BifrostRoutes`, `UseBifrostEndpoints()`, or custom auth, `UseBifrostBinary()` accepts the upgrade and closes callers without a valid Bifrost identity with `1008` (`"Authentication required"`) before reading a frame. Revoked or expired local sessions close with `1008` (`"Session ended"`), and sessions awaiting MFA enrollment close with `"Second factor required"`.
+Behind `BifrostRoutes`, `UseBifrostEndpoints()`, or custom auth, `UseBifrostBinary()` accepts the upgrade and checks the identity before reading a frame. Callers without a valid Bifrost identity close with `1008` (`"Authentication required"`). Revoked or expired local sessions close with `1008` (`"Session ended"`), and sessions awaiting MFA enrollment close with `"Second factor required"`.
 
 ### Cross-origin browsers
 
-Browser WebSocket handshakes bypass HTTP CORS, so ASP.NET Core CORS alone won't permit another origin on `/bifrost-ws`. To prevent Cross-Site WebSocket Hijacking (CSWSH, where another site opens a socket with the user's cookies), the server checks `Origin` before upgrading:
+One browser quirk to watch for: WebSocket handshakes bypass HTTP CORS, so ASP.NET Core CORS alone won't permit another origin on `/bifrost-ws`. To prevent Cross-Site WebSocket Hijacking (CSWSH, where another site opens a socket with the user's cookies), the server checks `Origin` before upgrading:
 
 - **No `Origin` header**: Non-browser clients like Node.js pass.
 - **`allowedOrigins` is `null` or empty**: Only same-origin browser requests (matching scheme, host, and port) pass.
@@ -355,13 +375,15 @@ app.UseBifrostBinary(
 
 ## Auto-reconnect
 
-After an abnormal drop, the client opens a new socket with exponential backoff (100 ms start, factor 2, 30 s cap, 25% jitter). After a host restart, reconnects succeed, logging messages such as `Reconnected on attempt 4`, and queries started while down are answered once back.
+Back to that warehouse screen in the back aisle. After an abnormal drop, the client opens a new socket with exponential backoff (100 ms start, factor 2, 30 s cap, 25% jitter). After a host restart, reconnects succeed, logging messages such as `Reconnected on attempt 4`, and queries started while down are answered once back.
 
-Sent chunks stay per connection, so nothing resumes across a reconnect:
+Sent chunks stay per connection, so nothing resumes across a reconnect. Here's what happens to work already in flight:
 
 - **In-flight queries** re-send from the start, dropping partial chunks.
 - **In-flight mutations** reject because they may have committed; retry with the same `operationId` as in `retry.ts`.
 - **In-flight streams** fail if they already yielded chunks; otherwise they re-send like queries or reject like mutations.
+
+You can tune the retry limit and wire up reconnect callbacks when constructing the client:
 
 ```ts
 const client = new BifrostBinaryClient({
@@ -374,13 +396,13 @@ const client = new BifrostBinaryClient({
 });
 ```
 
-If the host is down on the initial `connect()`, it rejects right away; auto-reconnect starts only after the first open. Normal close `1000` or `client.close()` never reconnects. On `1002` (`ProtocolError`), the client rejects in-flight requests without replay while still reconnecting. When `maxReconnectAttempts` runs out, pending requests reject with the last error and `onReconnectFailed` fires.
+A few edge cases are worth knowing. Auto-reconnect starts only after the first open, so if the host is down on the initial `connect()`, it rejects right away. Normal close `1000` or `client.close()` never reconnects. On `1002` (`ProtocolError`), the client rejects in-flight requests without replay while still reconnecting. When `maxReconnectAttempts` runs out, pending requests reject with the last error and `onReconnectFailed` fires.
 
 ## Limits, concurrency, and cancellation
 
-One socket runs up to 16 concurrent requests. `@bifrostql/binary-client` queues extras first-in, first-out (45 concurrent queries all succeed) and resends requests refused with `TOO_MANY_CONCURRENT_REQUESTS`.
+How much work can one socket handle at once? One socket runs up to 16 concurrent requests. `@bifrostql/binary-client` queues extras first-in, first-out (45 concurrent queries all succeed) and resends requests refused with `TOO_MANY_CONCURRENT_REQUESTS`.
 
-Pass an `AbortSignal` to cancel a slow request; aborting rejects with `AbortError`, and exceeding `requestTimeoutMs` rejects with `Request 1 timed out` (naming the request id):
+To cancel a slow request on your own deadline, pass an `AbortSignal`. Aborting rejects with `AbortError`, and exceeding `requestTimeoutMs` rejects with `Request 1 timed out` (naming the request id):
 
 ```ts
 const controller = new AbortController();
@@ -404,14 +426,16 @@ try {
 }
 ```
 
-- **Concurrent sockets**: Each open socket takes one of the mount's `maxConnections` slots (100 default) before upgrade and auth, returning HTTP `503` past the cap. Reuse one client per browser tab, or per signed-in user in a server process, or raise `maxConnections`. The identity is fixed when the socket opens, so never share one client between users.
+Two server caps apply across sockets and payloads:
+
+- **Concurrent sockets**: Each open socket takes one of the mount's `maxConnections` slots (100 default) before upgrade and auth, returning HTTP `503` past the cap. Reuse one client per browser tab, or per signed-in user in a server process, or raise `maxConnections`. Because the identity is fixed when the socket opens, never share one client between users.
 - **Frame and request size**: Frames over 4 MiB close with `1002` and `"Malformed frame"`. The client chunks larger requests, such as a 6 MB write, up to 64 MiB (`67,108,864` bytes) per request and 128 MiB per connection. Requests over 64 MiB fail before sending, for example: `Request is 68157535 bytes, over the server's 67108864-byte reassembly limit; it was not sent.`
 
 ## Codegen
 
-`@bifrostql/codegen` reads a local `.proto` file and writes one TypeScript interface per message plus `index.ts`. The server doesn't publish its `.proto` text, so the CLI has no `--endpoint` flag (passing `--endpoint` or `--header` exits with code 2).
+If you want TypeScript types for your tables, `@bifrostql/codegen` reads a local `.proto` file and writes one interface per message plus `index.ts`. The server doesn't publish its `.proto` text, so the CLI has no `--endpoint` flag; passing `--endpoint` or `--header` exits with code 2.
 
-Generate `.proto` by adding this to `Program.cs` after `builder.Build()`, check the file in, then build and run the CLI from the cloned repository:
+Generate `.proto` from your host by adding this to `Program.cs` after `builder.Build()` and checking the file in:
 
 ```csharp
 using BifrostQL.Core.Resolvers;
@@ -423,6 +447,8 @@ Directory.CreateDirectory("schema");
 await File.WriteAllTextAsync("schema/bifrost.proto", ProtoSchemaGenerator.GenerateProto(model));
 ```
 
+Then build and run the CLI from the cloned repository:
+
 ```bash
 pnpm --filter @bifrostql/codegen run build
 node packages/bifrost-codegen/dist/cli.js --proto-file ./schema/bifrost.proto --out ./generated
@@ -430,12 +456,12 @@ node packages/bifrost-codegen/dist/cli.js --proto-file ./schema/bifrost.proto --
 
 | Flag | Behavior |
 |---|---|
-| `--proto-file <path>` | Local `.proto` file to read. |
-| `--grants <path>` | Saved `_policyGrants` query response for authorization grants; requires `--proto-file` and emits `grants.ts` (`Grant` and `GRANTS`), re-exported from `index.ts`. |
-| `--out <dir>` | Output directory (default `./generated`). |
-| `-h`, `--help` | Usage help. |
+| `--proto-file <path>` | Reads this local `.proto` file. |
+| `--grants <path>` | Reads authorization grants from a saved `_policyGrants` response; requires `--proto-file` and emits `grants.ts` (`Grant` and `GRANTS`), re-exported from `index.ts`. |
+| `--out <dir>` | Writes generated files to this directory (default `./generated`). |
+| `-h`, `--help` | Prints usage help. |
 
-Each table interface appends `Row` to the GraphQL name, so `customers` gives `customersRow` and `Users` gives `UsersRow`. On `shop`, codegen emits one file per table (`customersRow.ts`, `productsRow.ts`, `ordersRow.ts`, `order_itemsRow.ts`), `BifrostMessage.ts`, and `index.ts`. Here is `customersRow.ts`:
+Each table interface appends `Row` to the GraphQL name, so `customers` gives `customersRow` and `Users` gives `UsersRow`. On `shop`, codegen emits one file per table (`customersRow.ts`, `productsRow.ts`, `ordersRow.ts`, `order_itemsRow.ts`), `BifrostMessage.ts`, and `index.ts`. Here's `customersRow.ts`:
 
 ```ts
 // AUTO-GENERATED by @bifrostql/codegen — do not edit
@@ -447,7 +473,7 @@ export interface customersRow {
 }
 ```
 
-Generated fields match JSON rows:
+Generated fields match what comes back in JSON rows:
 
 - `int64` (`bigint`) and `decimal` columns such as `products.price` become `string` to preserve exact precision.
 - `bytes` columns (`binary`, `varbinary`, `image`) become base64 `string` values.
@@ -459,15 +485,15 @@ Generated fields match JSON rows:
 
 | Parameter | Type | Default | Behavior |
 |---|---|---|---|
-| `path` | `string` | `"/bifrost-ws"` | Mount path prefix. |
-| `chunkThreshold` | `int` | `64 * 1024` | Positive byte limit above which payloads chunk. |
-| `ackWindow` | `int` | `8` | Positive unacknowledged-chunk cap before pausing. |
-| `allowedOrigins` | `string[]?` | `null` | Allowed browser origins; `null` allows same-origin only. |
-| `graphqlPath` | `string?` | `null` | Served GraphQL path; required with multiple endpoints. |
+| `path` | `string` | `"/bifrost-ws"` | The endpoint mounts at this path prefix. |
+| `chunkThreshold` | `int` | `64 * 1024` | Payloads over this positive byte limit split into chunks. |
+| `ackWindow` | `int` | `8` | The server pauses after this positive cap of unacknowledged chunks. |
+| `allowedOrigins` | `string[]?` | `null` | Browser origins allowed to connect; `null` allows same-origin only. |
+| `graphqlPath` | `string?` | `null` | The served GraphQL path; required with multiple endpoints. |
 | `requireAuthentication` | `bool?` | `null` | Auth override (`null` inherits, `true` forces sign-in, `false` allows anonymous callers when `UseBifrostQL` is off `AllRoutes`). |
-| `maxConnections` | `int` | `100` | Concurrent socket cap per mount before HTTP `503`. |
-| `firstFrameTimeout` | `TimeSpan?` | `30 s` | Non-negative first-frame limit. |
-| `idleTimeout` | `TimeSpan?` | `10 min` | Non-negative inter-frame limit. |
+| `maxConnections` | `int` | `100` | The most sockets one mount holds at once; the next one gets HTTP `503`. |
+| `firstFrameTimeout` | `TimeSpan?` | `30 s` | Non-negative first-frame wait limit. |
+| `idleTimeout` | `TimeSpan?` | `10 min` | Non-negative inter-frame wait limit. |
 | `ackTimeout` | `TimeSpan?` | `60 s` | Positive full-window wait before `CHUNK_ACK_TIMEOUT`; disabling it leaves `idleTimeout` to bound stalled responses. |
 | `writeTimeout` | `TimeSpan?` | `30 s` | Non-negative per-write limit; expiry aborts the socket and frees its slot. |
 
@@ -478,24 +504,24 @@ When either `firstFrameTimeout` or `idleTimeout` expires, the server sends `1008
 | Option | Type | Default | Behavior |
 |---|---|---|---|
 | `url` | `string` | *(required)* | Endpoint URL (`ws://` or `wss://`). |
-| `headers` | `Record<string, string>` | `undefined` | Upgrade headers (pair with `ws` in Node.js; ignored in browsers). |
-| `requestTimeoutMs` | `number` | `30_000` | Per-request timeout in ms; resets per chunk on streams. |
-| `WebSocket` | `IWebSocketConstructor` | `globalThis.WebSocket` | Custom constructor (pass `ws` in Node.js for headers). |
-| `onOpen` | `() => void` | `undefined` | Socket-open callback. |
-| `onClose` | `(code: number, reason: string) => void` | `undefined` | Normal-close or retry-exhausted callback. |
-| `onError` | `(error: Error) => void` | `undefined` | Connection or protocol error callback. |
-| `onChunkProgress` | `(requestId: number, received: number, total: number) => void` | `undefined` | Per-chunk callback for `query()`/`mutate()` (skipped on single frames). |
-| `maxChunkedResponseBytes` | `number` | `67_108_864` | Max declared `total_bytes` for chunked unary responses. |
-| `autoReconnect` | `boolean` | `true` | Automatic reconnect after abnormal closes. |
-| `maxReconnectAttempts` | `number` | `Infinity` | Reconnect ceiling before rejecting pending requests. |
+| `headers` | `Record<string, string>` | `undefined` | Upgrade headers; pair with `ws` in Node.js (ignored in browsers). |
+| `requestTimeoutMs` | `number` | `30_000` | Per-request timeout in ms; it resets per chunk on streams. |
+| `WebSocket` | `IWebSocketConstructor` | `globalThis.WebSocket` | Custom constructor; pass `ws` in Node.js for headers. |
+| `onOpen` | `() => void` | `undefined` | Fires when the socket opens. |
+| `onClose` | `(code: number, reason: string) => void` | `undefined` | Fires on normal close or when retries run out. |
+| `onError` | `(error: Error) => void` | `undefined` | Fires on a connection or protocol error. |
+| `onChunkProgress` | `(requestId: number, received: number, total: number) => void` | `undefined` | Fires per chunk for `query()`/`mutate()` (skipped on single frames). |
+| `maxChunkedResponseBytes` | `number` | `67_108_864` | Caps declared `total_bytes` for chunked unary responses. |
+| `autoReconnect` | `boolean` | `true` | Reconnects automatically after abnormal closes. |
+| `maxReconnectAttempts` | `number` | `Infinity` | Caps reconnect tries before rejecting pending requests. |
 | `backoff` | `BackoffPolicy` | `new ExponentialBackoff()` | Retry delay policy (100 ms start, factor 2, 30 s cap, 25% jitter). |
-| `onReconnect` | `(attempt: number) => void` | `undefined` | Reconnect callback with succeeding attempt number. |
-| `onReconnectFailed` | `(attempts: number, error: Error) => void` | `undefined` | Callback when `maxReconnectAttempts` runs out. |
+| `onReconnect` | `(attempt: number) => void` | `undefined` | Fires on reconnect with the succeeding attempt number. |
+| `onReconnectFailed` | `(attempts: number, error: Error) => void` | `undefined` | Fires when `maxReconnectAttempts` runs out. |
 
 <details>
 <summary>How the bytes travel</summary>
 
-This section covers the wire contract for custom binary clients.
+If you're writing a custom binary client, here's the wire contract.
 
 **Envelope fields:**
 
@@ -513,7 +539,7 @@ This section covers the wire contract for custom binary clients.
 
 - Every active `request_id` must stay unique until all chunks of its response are acknowledged.
 - Single-frame answers arrive in a `Result` frame; larger payloads split into `Chunk` frames with a CRC32 checksum (a 32-bit checksum catching corruption). Each chunk slices the serialized protobuf message, and stripping its envelope makes chunk 1 slightly shorter than subsequent 65,536-byte chunks.
-- Requests over 4 MiB split into 1 MiB `Chunk` frames. The server grows upload buffers only from arrived bytes (never `total_bytes`), rejects short final chunks, charges 64 bytes per held chunk against the 128 MiB cap until assembled or dropped, keeps reassembled requests counted until execution finishes, takes a concurrency slot on the last chunk, and opens no transfer on a refused first chunk. The server sends upload acks that `@bifrostql/binary-client` ignores.
+- Requests over 4 MiB split into 1 MiB `Chunk` frames. The server grows upload buffers only from arrived bytes (never `total_bytes`), rejects short final chunks, and charges 64 bytes per held chunk against the 128 MiB cap until assembled or dropped. Reassembled requests stay counted until execution finishes; the server takes a concurrency slot on the last chunk, opens no transfer on a refused first chunk, and sends upload acks that `@bifrostql/binary-client` ignores.
 - Sending more than `4 * ackWindow` unconsumed `ChunkAck` frames, or a `ChunkNack` past the last chunk, closes the socket with `1002` (`ProtocolError`).
 - Sending more than 5 `ChunkNack` frames on one chunk sequence sends an `Error` frame and closes the socket with `1008` (`PolicyViolation`, `"Chunk retransmission limit exceeded"`).
 - Read, write, close-handshake, and ack deadlines use `TimeProvider`; upload-reassembly and retransmit-buffer expiry use the system tick count.
@@ -536,9 +562,9 @@ This section covers the wire contract for custom binary clients.
 <details>
 <summary>Server internals for hook and resolver authors</summary>
 
-Each request runs in its own DI scope covering local-auth checks, identity projection, and execution. The scope disposes after serialization before the first frame sends, so chunked responses hold no `DbContext` or database connection.
+Each request runs in its own DI scope covering local-auth checks, identity projection, and execution. That scope disposes after serialization before the first frame sends, so chunked responses hold no `DbContext` or database connection.
 
-Each request gets its own `HttpContext` (seen by `IBifrostAuthContextFactory`, grant resolvers, hooks, and `IHttpContextAccessor`) built from a one-time upgrade snapshot:
+Each request also gets its own `HttpContext` (seen by `IBifrostAuthContextFactory`, grant resolvers, hooks, and `IHttpContextAccessor`) built from a one-time upgrade snapshot:
 
 - **Copied from upgrade**: Method, scheme, protocol, path, path base, query string, headers, connection id, local and remote IPs and ports, client certificate, `ITlsHandshakeFeature`, trace id, `GetEndpoint()`, pre-mount `RouteValues`, and a shallow copy of `Items` whose shared mutable values must be thread-safe or unmodified.
 - **Per-request or unavailable**: `RequestServices` uses the request DI scope, `User` holds the connection principal refreshed on local-auth revalidation, `RequestAborted` is per request, `Response` writes go to `Stream.Null`, `Session` throws because `ISession` isn't thread-safe, and custom upgrade features are omitted.

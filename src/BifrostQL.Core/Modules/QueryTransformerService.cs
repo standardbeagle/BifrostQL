@@ -33,6 +33,14 @@ public interface IQueryTransformerService
     /// An implementation with no profile-toggleable modules returns itself.
     /// </summary>
     IQueryTransformerService ForProfile(BifrostProfile profile) => this;
+
+    /// <summary>
+    /// The transformers this service applies, already narrowed to its profile: a read that
+    /// projects another table's values (the change history) asks their column guards about that
+    /// table. Null for a host's own implementation, which cannot see this member: the caller then
+    /// asks the registered transformers.
+    /// </summary>
+    internal IFilterTransformers? FilterTransformers => null;
 }
 
 public sealed class QueryTransformerService : IQueryTransformerService
@@ -50,6 +58,8 @@ public sealed class QueryTransformerService : IQueryTransformerService
         _filterTransformers = filterTransformers;
         _keyManager = keyManager;
     }
+
+    IFilterTransformers? IQueryTransformerService.FilterTransformers => _filterTransformers;
 
     public IQueryTransformerService ForProfile(BifrostProfile profile)
         => new QueryTransformerService(BifrostProfileRegistry.FilterBy(_filterTransformers, profile), _keyManager);

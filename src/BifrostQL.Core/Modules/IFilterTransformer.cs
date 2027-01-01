@@ -254,6 +254,10 @@ public static class TableFilterFactory
     /// Creates an IS NOT NULL filter: column IS NOT NULL
     /// </summary>
     public static TableFilter IsNotNull(IDbTable table, string columnName)
+        => NotEquals(table, columnName, null);
+
+    /// <summary>A column &lt;&gt; value filter, or IS NOT NULL for a null value.</summary>
+    internal static TableFilter NotEquals(IDbTable table, string columnName, object? value)
     {
         return new TableFilter
         {
@@ -262,8 +266,8 @@ public static class TableFilterFactory
             FilterType = FilterType.Join,
             Next = new TableFilter
             {
-                RelationName = "_neq",
-                Value = null,
+                RelationName = FilterOperators.Neq,
+                Value = value,
                 FilterType = FilterType.Relation,
             }
         };

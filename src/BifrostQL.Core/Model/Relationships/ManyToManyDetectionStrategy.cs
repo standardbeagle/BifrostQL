@@ -83,6 +83,16 @@ namespace BifrostQL.Core.Model.Relationships
                     continue;
                 }
 
+                // A bridge joins on one column per side, and the first column of a composite key
+                // matches rows the key does not (another tenant's, typically). No query can use
+                // the field, so model load refuses the entry. The link is still recorded, marked
+                // IsComposite, so the checks that read it name this cause too.
+                if (isComposite)
+                    problems.Add(new RelationshipMetadataProblem(key, parts[1],
+                        $"the junction table reaches {sourceTable.DbName} or {targetTable.DbName} through a composite " +
+                        "foreign key, which a many-to-many link does not support; remove the entry and query through " +
+                        "the junction table's own relationships"));
+
                 // Payload = junction columns that are neither a primary key nor one
                 // of the two foreign keys to source/target.
                 var hasPayload = junctionTable.Columns
@@ -101,9 +111,6 @@ namespace BifrostQL.Core.Model.Relationships
                     JunctionTargetColumn = junctionTargetCol,
                     TargetColumn = targetCol,
                     HasPayload = hasPayload,
-                    // Recorded, not rejected: a composite bridge stays navigable for the
-                    // consumers that tolerate a first-column join, while a consumer that
-                    // needs the join to be EXACT can refuse it (see ManyToManyLink.IsComposite).
                     IsComposite = isComposite
                 });
             }
@@ -373,9 +380,8 @@ namespace BifrostQL.Core.Model.Relationships
                 return false;
 
             // ChildId / ParentId are the FIRST column of a composite key, so a composite leg
-            // is recorded here as a partial join. Report that up rather than hiding it: the
-            // link is still built (metadata declared it deliberately), but a consumer whose
-            // correctness needs an exact join can refuse it at model load.
+            // is recorded here as a partial join. Report that up rather than hiding it:
+            // ParseMetadata refuses it.
             isComposite = sourceLink.IsComposite || targetLink.IsComposite;
             junctionSourceCol = sourceLink.ChildId;
             sourceCol = sourceLink.ParentId;

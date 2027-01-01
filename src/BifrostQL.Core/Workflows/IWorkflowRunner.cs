@@ -236,7 +236,7 @@ public sealed class WorkflowRunner : IWorkflowRunner
     {
         for (var current = ex; current != null; current = current.InnerException)
         {
-            if (current is ScopeAlreadyFaultedError)
+            if (OperationWriteScope.WasTurnedAway(current))
                 return true;
         }
         return false;

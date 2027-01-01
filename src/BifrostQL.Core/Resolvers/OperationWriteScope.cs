@@ -138,14 +138,24 @@ namespace BifrostQL.Core.Resolvers
             }
         }
 
+        // Marks the refusal in Exception.Data, so its type stays the one every other failure has.
+        private static readonly object TurnedAwayKey = new();
+
         /// <summary>Refuses a statement once an earlier one in the scope has failed.</summary>
         public void ThrowIfFaulted()
         {
-            if (_firstFault is not null)
-                throw new ScopeAlreadyFaultedError(
-                    "A previous statement inside the operation failed; no further statements run in it.", _firstFault)
-                { ErrorCode = (_firstFault as BifrostExecutionError)?.ErrorCode };
+            if (_firstFault is null)
+                return;
+            var refusal = Refusal("A previous statement inside the operation failed; no further statements run in it.");
+            refusal.Data[TurnedAwayKey] = true;
+            throw refusal;
         }
+
+        /// <summary>
+        /// Whether <paramref name="error"/> is <see cref="ThrowIfFaulted"/>'s refusal: the statement never
+        /// ran. A workflow's trace uses it to tell the step that failed from the ones turned away after it.
+        /// </summary>
+        public static bool WasTurnedAway(Exception error) => error.Data.Contains(TurnedAwayKey);
 
         /// <summary>Records a failed statement; only the first failure names the operation's error.</summary>
         public void MarkFaulted(Exception fault) => _firstFault ??= fault;

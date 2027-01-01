@@ -147,7 +147,8 @@ internal sealed class EavMetaRead
     /// <summary>
     /// Binds one chunk of parent keys (at most <see cref="ParentKey.MaxKeysPerQuery"/>) and the
     /// row-scope parameters onto <paramref name="command"/>, and returns the WHERE body
-    /// (<c>fk IN (...)</c>, AND-ed with the row-scope filter) without the <c>WHERE</c> keyword.
+    /// (<c>fk IN (...)</c>, AND-ed with the attribute key being non-empty and with the row-scope
+    /// filter) without the <c>WHERE</c> keyword.
     /// </summary>
     public string BindChunk(DbCommand command, IReadOnlyList<object> chunk)
     {
@@ -170,7 +171,15 @@ internal sealed class EavMetaRead
             command.Parameters.Add(p);
         }
 
-        var keyPredicate = $"{FkCol} IN ({string.Join(",", placeholders)})";
+        // A row with a NULL or empty key is never shown, so it is not read at all: otherwise it
+        // takes a place under the row ceiling and counts for _metaTruncated. LIKE '_%' is "at
+        // least one character" on every engine, and keeps a key of spaces, which `<> ''` drops
+        // where trailing spaces are padding. A key column that is not text can only be NULL.
+        var keyColumn = Dialect.EscapeIdentifier(Config.KeyColumn);
+        var named = DeclaredTypeFacts.IsCharacterType(MetaTable.ColumnLookup[Config.KeyColumn].DataType)
+            ? $"{keyColumn} LIKE '_%'"
+            : $"{keyColumn} IS NOT NULL";
+        var keyPredicate = $"{FkCol} IN ({string.Join(",", placeholders)}) AND {named}";
         return string.IsNullOrEmpty(SecurityWhere)
             ? keyPredicate
             : $"{keyPredicate} AND ({SecurityWhere})";

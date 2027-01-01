@@ -478,6 +478,12 @@ namespace BifrostQL.Core.Resolvers
         {
             var dialect = connFactory.Dialect;
 
+            // Checked here as well as in Create, which knows only the database name: the caller
+            // named the column by its GraphQL name.
+            if (request.RowKeys.Contains(request.PivotColumn, StringComparer.OrdinalIgnoreCase))
+                throw new BifrostExecutionError(
+                    $"Pivot column '{request.PivotColumnGraphQlName}' must not appear in group-by columns.");
+
             // Validate shape (column existence, pivot-not-in-rowKeys) before any SQL,
             // so a bad request fails fast with an authored message. The shape errors are
             // tagged as client-facing HERE — every message the two callees author is
@@ -588,7 +594,8 @@ namespace BifrostQL.Core.Resolvers
             if (duplicate != null)
                 throw new BifrostExecutionError(
                     $"Pivot of '{request.PivotColumnGraphQlName}' produces two output columns named '{duplicate.Key}' " +
-                    "(two pivot values sharing a label — e.g. a NULL and a literal null label). " +
+                    "(labels are compared ignoring case, so 'a' and 'A' share one, and a NULL takes the label " +
+                    $"'{config.NullLabel}', as does that text). " +
                     "Filter or rename one of the colliding values before pivoting.");
             var rowKeyMatchingAlias = config.GroupByColumns.FirstOrDefault(c =>
                 Enumerable.Range(0, labels.Count).Any(i =>

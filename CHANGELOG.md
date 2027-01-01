@@ -204,6 +204,10 @@ apply each breaking or behaviour-change step on the way.
   both the endpoint's metadata and the caller's profile, in reflection too. A profile can set `grpc-write: disabled`
   without `allowWidening`; its callers get `UNIMPLEMENTED`. A profile cannot open writes the endpoint's metadata
   does not.
+- **Behavior change: a webhook without a `webhook-secret` is refused when the model loads.** With `outbox-table` and
+  `Cdc:WebhookUrl` set and no secret, the host ran, but no event was ever delivered, because a delivery is never
+  sent unsigned. Such a host now answers every GraphQL request with "The server's BifrostQL configuration is
+  invalid", and its log names the key. Set `:root { webhook-secret: ... }`, or remove `Cdc:WebhookUrl`.
 - **`GrpcSchemaGenerator.Generate` numbers fields over the whole model, as the server does.** With the manifest the
   server uses, a restricted caller's export has the server's field numbers. The `Manifest` it returns names only what
   that caller may see and reserves the other numbers. Export again for clients generated from a restricted caller's
@@ -293,6 +297,11 @@ apply each breaking or behaviour-change step on the way.
   every request was answered "The server's BifrostQL configuration is invalid". The detector now leaves out the
   `_meta` setup of a table that is hidden. A profile may hide such a table too.
 
+- **EAV `_meta` no longer counts rows that have no key.** Rows with a NULL or empty key were never shown but used up places under the row limit and could set `_metaTruncated`. The query now leaves them out.
+- **`_search` without a full-text index says so.** On SQL Server and MySQL it answered only `A database error occurred while processing the request.` The message now says the database has no full-text index on the searched columns; the code stays `DATABASE_ERROR`.
+- **The `<table>Pivot` label clash explains both causes.** It spoke only of NULL when two values differed only in case. It now says that labels are compared ignoring case and that NULL takes the label `_null_`.
+- **A refused `<table>Pivot` no longer ends its message with a server parameter name.** Naming the pivot column in `rowKeys` ended in `(Parameter 'groupByColumns')`. The message now stops at the sentence and names the column as the schema does.
+- **`<table>Aggregate` says why it refuses a column that is not in `groupBy`.** Selecting one answered `Error trying to resolve field 'status'.` once for every group. The request is now refused once, before any SQL runs, with the message that names the column and what a group row can hold.
 - **PostgreSQL: a `char(n)` value read from a row finds that row again.** A key or filter value on a `character` column is
   compared in the column's type, so the padding PostgreSQL adds to a shorter value no longer matters.
 
@@ -329,6 +338,12 @@ apply each breaking or behaviour-change step on the way.
 - **`bifrostql_engine_active_connections` moves.** Nothing updated it. It now counts the admitted connections of
   pgwire, RESP, LDAP (with LDAPS), gRPC and the binary WebSocket, by `adapter` label; `ldap` and `binary` are new
   values. A door with nobody connected reads 0. Plain HTTP requests are not counted.
+- **A redirect from a webhook receiver is a failed delivery.** A redirect was counted as delivered and the event was
+  lost. The event now stays in the outbox and is retried.
+- **The webhook honours `Retry-After`.** When the receiver answers 429 or 503 with the header, no event is sent to it
+  until that time has passed, up to the back-off ceiling. The header was not read.
+- **`AddBifrostCdcSinks()` reports the webhook and NATS sinks too.** The health check said Healthy while neither
+  delivered anything. It is Degraded from a failed delivery until the next one succeeds, and its data names the sink.
 - **`_table` reads tables on PostgreSQL and MySQL.** The table name was quoted for SQL Server on every database, so each
   call failed there.
 - **A workflow's `query` step reads a table that has a hidden column.** The step returns the columns the endpoint

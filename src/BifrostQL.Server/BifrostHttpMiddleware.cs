@@ -257,15 +257,15 @@ namespace BifrostQL.Server
             return replacement;
         }
 
+        /// <summary>What every GraphQL mount answers, with 413, for a body over the server's limit.</summary>
+        internal const string BodyTooLargeMessage = "The request body is too large.";
+
         /// <summary>
         /// The one error writer for this mount's funnel: a GraphQL-shaped
         /// <c>{"errors":[...]}</c> body under a condition-mapped status, carrying only the
         /// generic message — never exception text
         /// (.claude/rules/protocol-adapter-security.md invariant 3).
         /// </summary>
-        /// <summary>What every GraphQL mount answers, with 413, for a body over the server's limit.</summary>
-        internal const string BodyTooLargeMessage = "The request body is too large.";
-
         private async Task WriteErrorAsync(HttpContext context, int statusCode, string message)
         {
             context.Response.ContentType = "application/json";

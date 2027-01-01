@@ -189,12 +189,10 @@ namespace BifrostQL.Core.Modules.History
             {
                 var erasedKey = ResolveKeyData(context.Table, context.Data, context.Result, MutationType.Delete);
                 var erasureScopeColumn = HistoryConfig.ResolveTenantScopeColumn(context.Table);
-                await ResolveWriter(context.Model, context.Table).EraseAsync(new HistoryRecord(
-                    context.Table, RecordedKey(context.Model!.TypeMapper, context.Table, erasedKey), MutationType.Delete,
-                    AuditMutationTransformer.ResolveActor(context.Model, context.UserContext),
-                    DateTime.UtcNow, Before: null, After: null, Array.Empty<string>(),
-                    erasureScopeColumn,
-                    erasureScopeColumn is null ? null : ResolveErasureScopeValue(context)), context);
+                await ResolveWriter(context.Model, context.Table).EraseAsync(
+                    ErasureOf(context, context.Table, erasedKey, erasureScopeColumn,
+                        erasureScopeColumn is null ? null : ResolveErasureScopeValue(context)),
+                    context);
                 return;
             }
 
@@ -462,6 +460,40 @@ namespace BifrostQL.Core.Modules.History
                 AutoFilterValues = HistoryAutoFilterScope.For(model, table).ValuesOf(scopeRow),
             };
         }
+
+        /// <summary>
+        /// Erases rows of <paramref name="table"/> that went with the row <paramref name="context"/> deleted, each
+        /// given by its key and tenant column as stored. The built-in writer takes them together, a host's own one by one.
+        /// </summary>
+        internal async ValueTask EraseRowsAsync(
+            MutationObserverContext context, IDbTable table, IReadOnlyList<IReadOnlyDictionary<string, object?>> rows)
+        {
+            var scopeColumn = HistoryConfig.ResolveTenantScopeColumn(table);
+            var erasures = rows.Select(row => ErasureOf(
+                context, table, table.KeyColumns.ToDictionary(key => key.ColumnName, key => row[key.ColumnName], StringComparer.OrdinalIgnoreCase),
+                scopeColumn, scopeColumn is null ? null : row[scopeColumn])).ToList();
+            var writer = ResolveWriter(context.Model!, table);
+            if (writer is HistoryTableWriter)
+            {
+                await HistoryTableWriter.EraseRowsAsync(erasures, context);
+                return;
+            }
+            foreach (var erasure in erasures)
+                await writer.EraseAsync(erasure, context with
+                {
+                    Table = table,
+                    Data = erasure.Key.ToDictionary(StringComparer.OrdinalIgnoreCase),
+                    Result = 1,
+                    AffectedRows = 1,
+                    MutationState = MutationObserverContext.NewMutationState(),
+                });
+        }
+
+        private static HistoryRecord ErasureOf(
+            MutationObserverContext context, IDbTable table, Dictionary<string, object?> key, string? scopeColumn, object? scopeValue)
+            => new(table, RecordedKey(context.Model!.TypeMapper, table, key), MutationType.Delete,
+                AuditMutationTransformer.ResolveActor(context.Model, context.UserContext),
+                DateTime.UtcNow, Before: null, After: null, Array.Empty<string>(), scopeColumn, scopeValue);
 
         // The tenant scope value for an erasure tombstone: the purge synthesizes a per-tenant
         // system context carrying the tenant claim under the model's resolved tenant-context

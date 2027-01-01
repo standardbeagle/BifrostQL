@@ -134,6 +134,12 @@ apply each breaking or behaviour-change step on the way.
   and clears the stored values of the deltas written before each one. Run it once after upgrading if retention purges
   a `deferrable` table, and after restoring the undo store from a backup. From .NET it is `DeferredErasedRows.ClearRecordedErasuresAsync`.
 
+- **A retention purge erases the rows that go with its row.** Rows the database removes through `ON DELETE CASCADE`, at
+  any depth, get an `erase` entry in place of their change history and lose their values in the undo store, in the
+  purge's transaction. Model load logs a warning for a cascading foreign key that leads out of the model.
+  `bifrost undo-scrub` finds such rows too; run it once after upgrading. The retention guide lists what is out of reach.
+  `AddBifrostQL` registers the hook; a host that builds its own hook lists adds `CascadeErasureHook` to both.
+
 ### Changed
 
 - **Breaking: a `blind-index` column belongs to one encrypted column.** Model load refuses two encrypted columns of a
@@ -142,6 +148,14 @@ apply each breaking or behaviour-change step on the way.
   when a connector call opens it: remove the index from those columns.
 - **Undo on a `deferrable` table restores encrypted columns.** Stored ciphertext goes back unchanged, a value stored as
   plain text is encrypted, and the blind index is derived from the plaintext. Ciphertext that does not decrypt is refused.
+- **A retention purge that follows a cascade may need a new database right.** It locks the rows that go with its row, so the
+  server's login needs more than reading on the purged table and on each table on the way to one with change history or
+  undo records. PostgreSQL: `GRANT SELECT, UPDATE (id) ON parent, child TO bifrost_app;` (any one column is enough).
+  MySQL: `GRANT SELECT, UPDATE (id) ON shop.child TO 'bifrost_app'@'%';` (`DELETE` in place of `UPDATE` also does). Where
+  only the children keep values, the login also needs `SELECT`, `INSERT` and `DELETE` on the history table, or `SELECT` and
+  `UPDATE` on `change_set_deltas`. Without the rights the row stays and the log has, with the database's error,
+  `Retention Ttl purge could not delete a row of 'public.parent'; skipping it this pass.`; the next pass tries again. A
+  purge that follows no cascade needs nothing new.
 - **Breaking: pgwire: `PgWireOptions.ScramIterations` and `ScramSaltLength` declare the SCRAM settings of the credential store.**
   The defaults, 4096 iterations and a 16-byte salt, are those of `PgScramVerifier.Derive`. A login whose verifier has
   other settings is refused with `invalid_password`, and the log names it. If your store derives with its own values, set
@@ -163,6 +177,14 @@ apply each breaking or behaviour-change step on the way.
   Each reflection request is answered from the schema as loaded at that moment. A caller who may not see a table's
   whole key is shown `List`, `Stream` and `Insert` for it, not the methods that address a row by key. Export the
   descriptor set again for clients generated from one.
+- **gRPC writes follow the caller's profile.** `Insert`, `Update` and `Delete` of a table need `grpc-write: enabled` in
+  both the endpoint's metadata and the caller's profile, in reflection too. A profile can set `grpc-write: disabled`
+  without `allowWidening`; its callers get `UNIMPLEMENTED`. A profile cannot open writes the endpoint's metadata
+  does not.
+- **`GrpcSchemaGenerator.Generate` numbers fields over the whole model, as the server does.** With the manifest the
+  server uses, a restricted caller's export has the server's field numbers. The `Manifest` it returns names only what
+  that caller may see and reserves the other numbers. Export again for clients generated from a restricted caller's
+  artifacts.
 - **RESP, gRPC and the MCP write tools find the table of a write by one rule.** The name stands for a table the caller
   may read or, when there is none, one its policy lets it write with that operation. With neither, the answer is the
   one for an unknown table, whatever else the request holds. `policy-actions: update` without `read` is enough to
@@ -223,6 +245,9 @@ apply each breaking or behaviour-change step on the way.
   Reject the changes that the purge already queued.
 
 ### Fixed
+
+- **PostgreSQL: a `char(n)` value read from a row finds that row again.** A key or filter value on a `character` column is
+  compared in the column's type, so the padding PostgreSQL adds to a shorter value no longer matters.
 
 - **The Assistant keeps a question asked the moment the chat opens.** The pane could clear it and stay on the welcome
   screen.

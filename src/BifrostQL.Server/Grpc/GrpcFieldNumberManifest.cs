@@ -1,4 +1,5 @@
 using BifrostQL.Core.Auth;
+using BifrostQL.Core.Model;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -136,6 +137,38 @@ namespace BifrostQL.Server.Grpc
 
                 numbering.Reserved.Sort();
                 numbering.ReservedNames.Sort(StringComparer.Ordinal);
+            }
+
+            return new GrpcFieldNumberManifest { ManifestVersion = ManifestVersion, Messages = messages };
+        }
+
+        /// <summary>
+        /// This manifest, already reconciled over <paramref name="model"/>, for a caller who sees only
+        /// <paramref name="visible"/> of it. When anything is withheld, only what is visible is named:
+        /// every other number of a visible table is reserved without a name, and the message of any
+        /// other table is left out, a dropped one included. A caller who sees everything gets the
+        /// manifest as it is.
+        /// </summary>
+        internal GrpcFieldNumberManifest WithoutWithheldNames(IDbModel model, IReadOnlyList<VisibleTable> visible)
+        {
+            if (model.HiddenTables.Count == 0 && visible.Count == model.Tables.Count
+                && visible.All(v => v.Columns.Count == v.Table.Columns.Count()))
+                return this;
+
+            var messages = new Dictionary<string, GrpcMessageNumbering>();
+            foreach (var table in visible)
+            {
+                var name = $"{table.Table.GraphQlName}Row";
+                var columns = table.Columns.Select(c => c.GraphQlName).ToHashSet(StringComparer.Ordinal);
+                var numbering = CopyNumbering(Messages[name]);
+                foreach (var withheld in numbering.Fields.Keys.Where(f => !columns.Contains(f)).ToList())
+                {
+                    numbering.Reserved.Add(numbering.Fields[withheld].Number);
+                    numbering.Fields.Remove(withheld);
+                }
+                numbering.Reserved.Sort();
+                numbering.ReservedNames.Clear();
+                messages[name] = numbering;
             }
 
             return new GrpcFieldNumberManifest { ManifestVersion = ManifestVersion, Messages = messages };

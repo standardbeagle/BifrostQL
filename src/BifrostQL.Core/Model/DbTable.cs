@@ -78,6 +78,12 @@ namespace BifrostQL.Core.Model
         /// (<see cref="Modules.TenantForeignKeyMutationTransformer"/>).
         /// </summary>
         internal IList<TableLinkDto> WriteOnlyLinks { get; init; } = new List<TableLinkDto>();
+        /// <summary>
+        /// The foreign keys through which the database removes rows with a deleted row of this table
+        /// (<c>ON DELETE CASCADE</c>), this table being the parent. Also those of hidden tables, which
+        /// <see cref="MultiLinks"/> does not hold.
+        /// </summary>
+        internal IList<TableLinkDto> DeleteCascades { get; init; } = new List<TableLinkDto>();
         private ColumnDto[]? _keyColumns;
         // Materialized once: the column set is fixed after model build (ColumnLookup is
         // only read post-construction), and hot per-request paths (RESP key parsing,
@@ -209,6 +215,7 @@ namespace BifrostQL.Core.Model
                 MultiLinks = MultiLinks,
                 ManyToManyLinks = ManyToManyLinks,
                 WriteOnlyLinks = WriteOnlyLinks,
+                DeleteCascades = DeleteCascades,
                 ColumnPrefixGroups = ColumnPrefixGroups,
                 Indexes = Indexes,
                 LoginGrants = LoginGrants,
@@ -237,6 +244,7 @@ namespace BifrostQL.Core.Model
                 MultiLinks = MultiLinks,
                 ManyToManyLinks = ManyToManyLinks,
                 WriteOnlyLinks = WriteOnlyLinks,
+                DeleteCascades = DeleteCascades,
                 ColumnPrefixGroups = ColumnPrefixGroups,
                 Indexes = Indexes,
                 LoginGrants = LoginGrants,
@@ -264,6 +272,7 @@ namespace BifrostQL.Core.Model
                 MultiLinks = MultiLinks,
                 ManyToManyLinks = ManyToManyLinks,
                 WriteOnlyLinks = WriteOnlyLinks,
+                DeleteCascades = DeleteCascades,
                 ColumnPrefixGroups = prefixGroups,
                 Indexes = Indexes,
                 LoginGrants = LoginGrants,

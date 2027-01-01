@@ -1,0 +1,354 @@
+---
+title: "Database Forms, Subforms, and HTML Form Builders"
+description: "Build single-record forms with child subforms in the BifrostQL workbench, or render no-JavaScript HTML CRUD pages in ASP.NET Core with BifrostFormBuilder."
+---
+
+import DemoVideo from '../../../../components/DemoVideo.astro';
+
+BifrostQL gives you two schema-driven form options: interactive single-record forms with subforms (embedded views of related child rows) in the `bifrostui` workbench when a wide table grid gets cramped, and [server-side HTML builders](#server-side-html-form-and-view-builders) in C# for ASP.NET Core apps that need plain HTML CRUD pages without JavaScript.
+
+If you only want to browse or bulk-edit rows in a grid, start with the [Data workbench overview](/BifrostQL/guides/workbench/), and for printed layouts of the same records, see [Tabular reports](/BifrostQL/guides/workbench/printable-tables/).
+
+<DemoVideo
+  scene="forms-reports"
+  title="Forms and printable reports"
+  description="Build a single-record order form and a grouped printable report from your SQL tables in BifrostQL's desktop app."
+/>
+
+| Approach | Where it runs | Needs JavaScript | Child rows |
+|---|---|---|---|
+| [Workbench forms](#build-and-run-a-form-on-the-shop-database) | The desktop app, or a browser connected to its bridge. Outside the workbench, your own React app runs saved forms with `FormRunner` from `@standardbeagle/edit-db`. | Yes | Subforms show related child rows as grids or stacked cards. |
+| [Server-side HTML builders](#server-side-html-form-and-view-builders) | Your ASP.NET Core server renders HTML on demand from your schema. | No | Subforms aren't built in. |
+
+## Build and run a form on the shop database
+
+Start from a fresh copy of the four-table shop database ([shop.sql](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/quickstart/db/shop.sql)), which seeds 5 orders across `customers`, `products`, `orders`, and `order_items`, and connect `bifrostui` to it by following [Connect to a database you already have](/BifrostQL/guides/desktop-app/#connect-to-a-database-you-already-have). The steps below update order `3` and insert order `6`, so run them against a disposable copy.
+
+Both designing a form and opening a saved form need the desktop bridge built into `bifrostui`, the app's own direct connection to your database, which forms use to read the schema and keep saved forms. If you use a browser instead of the desktop window, start the server with `bifrostui --enable-http-bridge`, and keep that flag on your own machine: the bridge runs SQL without sign-in and refuses to start together with `--expose`. Without the bridge, clicking **Form builder** displays `The form builder is only available in the BifrostQL desktop app.` across the whole pane.
+
+### 1. Pick a table and arrange the fields
+
+1. Click **Form builder** in the workbench header.
+2. Select `Orders` from the **Table** dropdown (`Choose a table…`). The builder fills **Title** with `Orders` and lists every column in schema order with an inferred control. Primary keys start read-only, and `NOT NULL` non-key columns with no database default start required.
+3. Set **Columns** to `2`.
+4. In the column table, change the label of `status` to `Order status`.
+5. Under **Related records**, BifrostQL lists child tables linked to `Orders` by a relationship in the schema, each with a **Grid** or **Stacked** toggle. Leave `Order Items` set to **Grid**.
+
+### 2. Save and open the live form
+
+Click **Save** to store the form definition. The status bar confirms `Saved "Orders"`, and that message clears once you change the form again.
+
+Click **Run form** to open the live single-record view. On `Orders`, `Record 1 of 5` loads with `ID` set to `1` (read-only), `Customer ID` showing `Ada Park`, `Region` set to `west`, and `Order status` set to `open`. Below those fields, the `Order Items` subform lists `Trail tent` (quantity `1`) and `Headlamp` (quantity `2`).
+
+### 3. Navigate, edit, and add a child row
+
+1. Click **Next ›** to move to order `2` for `Ben Ortiz`, with region `east` and status `shipped`.
+2. Enter `3` in **Jump to key…** and click **Go**. The status updates to `Record with key 3` and loads `Chloe Webb` with region `west` and status `shipped`.
+3. Clear `Order status` and click **Save**: the form stops you with `Order status is required.` Enter `packed` and click **Save** to update order `3`. If you try to leave or close with unsaved edits, the runner asks `Discard unsaved changes?` before throwing them away.
+4. Click **New**, pick `Chloe Webb`, enter `north` for `Region` and `open` for `Order status`, and click **Create**. The runner lands on the new record (`Record with key 6`), and the subform displays `No related records.`
+5. Click **Add Order Items**. The inline child form hides `Order ID` because it fills that column from order `6`, showing `ID`, `Product ID`, and `Quantity`. Choose `Headlamp`, set `Quantity` to `3`, and click **Create**.
+6. Click the form's **Delete** button while order `6` still has the `Headlamp` line. The runner refuses with `This Orders record is still referenced by Order Items (Order ID). Delete or reassign those Order Items first.`
+7. Delete that `Headlamp` child row first; the runner asks `Delete this row from Order Items?` followed by `This can't be undone.`
+8. Now that order `6` has no child rows, click **Delete** on the order; the runner asks `Delete this row from Orders?` and removes it once you confirm.
+9. Click **Close** to return to the builder.
+
+To reopen a saved form later, pick it under `Open a saved form…` in the builder, then click **Run form**. Clicking **Delete** in the builder prompts `Delete form?` followed by `Delete the saved form "Orders"? This cannot be undone.` and reports `Deleted` once you confirm.
+
+## How workbench forms behave
+
+### Navigation, unsaved changes, and empty tables
+
+The runner's toolbar gives you **« First**, **‹ Previous**, the position counter (`Record 1 of 5`), **Next ›**, **Last »**, **Refresh**, **Jump to key…** with **Go**, **New**, and **Close**. When you open a form on an empty table, the runner displays `No records. Use “New” to create one.`
+
+To keep you from losing edits by accident, clicking **« First**, **‹ Previous**, **Next ›**, **Last »**, **Go**, **New**, **Close**, or **Delete** with unsaved changes asks `Discard unsaved changes?` with `You have unsaved changes. Closing now will discard them.` and offers **Discard** or **Keep editing**. The same prompt guards child forms, and nothing is asked after a successful **Save** or **Create**.
+
+### Controls, foreign keys, and metadata overrides
+
+The builder's field table has columns for **Show**, **Column**, **Label**, **Control**, **Read-only**, and **Order** (with **↑** and **↓**), and offers seven input controls, listed with their JSON values under [FormDefinition JSON format](#formdefinition-json-format).
+
+Because related rows are easier to pick by name than by numeric ID, foreign-key columns render as a dropdown of related rows even when the saved control is `Number`. That's why `Customer ID` displays `Ada Park` on `Orders` while its JSON stores `number`. Use `Dropdown` for foreign-key or enum columns; if you set an ordinary column to `Dropdown`, the runner shows the plain input that column normally takes with its current value.
+
+When you run a form against a host that serves an [app-metadata overlay](/BifrostQL/concepts/app-metadata-overlay/) at `/_app-metadata`, the runner applies `widget`, `readOnly`, and `visible` hints from the `fields` of the form's `schema.table` entity on top of the saved definition. Because `bifrostui` doesn't serve `/_app-metadata`, those field hints do nothing in the desktop app and the runner uses the saved definition alone.
+
+### Keys, errors, and transport
+
+Creates, updates, and deletes run through the GraphQL mutation API. When the server refuses a write, the form displays the server's message and leaves your entered values in place so you can fix them without retyping.
+
+On a table keyed by order and line number (which the four-table shop doesn't have), separate key values with `::` in **Jump to key…** so `1::2` jumps to `Record with key 1, 2`.
+
+Because the runner sends requests through the workbench editor's shared GraphQL client, switching between **HTTP** and [binary transport](/BifrostQL/guides/binary-transport/) in the header applies to forms too.
+
+### Subforms and related records
+
+**Related records** lists both declared foreign keys and relationships BifrostQL infers from column names, so you can attach child rows even when a schema has no explicit foreign-key constraint. Moving to another parent record refreshes every subform to match the active row.
+
+Inside a subform, **Grid** displays child rows as a table and **Stacked** displays each row as labeled fields (such as `ID` and `Quantity` on an order line). Clicking **Edit** opens the child row in the same inline form prefilled with its current values, and a refused child delete displays `Delete failed: ...` inside the subform. Saving a form keeps its subforms and each one's `grid` or `stacked` mode, so reopening it restores the same layout.
+
+Composite relationships work in a subform as long as both sides expose matching column lists. When a relationship's column lists are incomplete or mismatched, or when a parent key value is null, the subform can't match child rows, so it loads none and displays `Related records unavailable: this relationship is incomplete.`
+
+### Saved forms and migration
+
+Form definitions live in [saved objects](/BifrostQL/concepts/saved-objects/) at `/_saved-objects` with `type: form`, alongside saved queries, charts, and dashboards. Opening and saving a form keeps any stored fields the builder doesn't use. In the desktop app, saved forms belong to the connected database and follow `bifrostui --vault`; on your own host, they belong to the signed-in user.
+
+If an older build saved forms in browser `localStorage` under `bifrostql_saved_forms`, the workbench imports them into saved objects automatically when it connects.
+
+## Server-side HTML form and view builders
+
+When you need server-rendered CRUD pages in an ASP.NET Core app without JavaScript, `BifrostQL.Core` ships three HTML builders and a validator: `BifrostFormBuilder` and `BifrostFormValidator` in `BifrostQL.Core.Forms`, plus `ListViewBuilder` and `DetailViewBuilder` in `BifrostQL.Core.Views`. Each builder returns HTML-encoded markup generated directly from `IDbModel`, BifrostQL's in-memory schema model.
+
+### Wiring the builders in ASP.NET Core
+
+You create the builders yourself from the schema model and map your own routes. Install `BifrostQL.Server` and your database's dialect package (`BifrostQL.SqlServer` below), then add your connection string and `BifrostQL` section to `appsettings.json` as shown in [Connect a database](/BifrostQL/getting-started/connect-a-database/). Replace the `Your own sign-in` comment below with a real `AddAuthentication(...)` call, because both routes require a signed-in user.
+
+After a successful insert, the `POST` route below redirects to `/admin/view/products/{id}`. Mapping that view page is up to you (for example with `DetailViewBuilder`), so if you try this sample without adding that route, you'll hit a `404` on the redirect even though the row is already written to the database.
+
+```csharp
+using BifrostQL.Core.Forms;
+using BifrostQL.Core.Model;
+using BifrostQL.Core.Resolvers;
+using BifrostQL.Server;
+using BifrostQL.SqlServer;
+using Microsoft.AspNetCore.Antiforgery;
+
+var builder = WebApplication.CreateBuilder(args);
+DbConnFactoryResolver.Register(BifrostDbProvider.SqlServer, cs => new SqlServerDbConnFactory(cs));
+builder.Services.AddBifrostQL(o => o.BindStandardConfig(builder.Configuration));
+builder.Services.AddAntiforgery();
+// Your own sign-in: builder.Services.AddAuthentication(...)
+builder.Services.AddAuthorization();
+
+var app = builder.Build();
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseBifrostQL();
+
+string Page(BifrostFormBuilder forms, IDbTable table, IAntiforgery antiforgery, HttpContext http,
+    IReadOnlyDictionary<string, string?>? values = null, IReadOnlyList<ValidationError>? errors = null)
+{
+    var token = antiforgery.GetAndStoreTokens(http);
+    var field = $"<input type=\"hidden\" name=\"{token.FormFieldName}\" value=\"{token.RequestToken}\">";
+    return forms.GenerateForm(table, FormMode.Insert, values, errors).Replace("</form>", field + "</form>");
+}
+
+app.MapGet("/admin/form/products/insert", async (HttpContext http, IQueryIntentExecutor reads, IAntiforgery antiforgery) =>
+{
+    var model = await reads.GetModelAsync();
+    var table = model.GetTableFromDbName("products");
+    var forms = new BifrostFormBuilder(model, basePath: "/admin");
+    return Results.Content(Page(forms, table, antiforgery, http), "text/html");
+}).RequireAuthorization();
+
+app.MapPost("/admin/form/products/insert", async (HttpContext http, IQueryIntentExecutor reads,
+    IMutationIntentExecutor writes, IBifrostAuthContextFactory identity, IAntiforgery antiforgery) =>
+{
+    if (!await antiforgery.IsRequestValidAsync(http))
+        return Results.BadRequest();
+
+    var model = await reads.GetModelAsync();
+    var table = model.GetTableFromDbName("products");
+    var posted = await http.Request.ReadFormAsync();
+    var values = table.Columns
+        .Where(column => posted.ContainsKey(column.ColumnName))
+        .ToDictionary(column => column.ColumnName, column => (string?)posted[column.ColumnName].ToString(),
+            StringComparer.OrdinalIgnoreCase);
+
+    var result = new BifrostFormValidator().Validate(values, table, FormMode.Insert);
+    if (!result.IsValid)
+    {
+        var forms = new BifrostFormBuilder(model, basePath: "/admin");
+        return Results.Content(Page(forms, table, antiforgery, http, values, result.Errors), "text/html",
+            statusCode: StatusCodes.Status400BadRequest);
+    }
+
+    var saved = await writes.ExecuteAsync(new MutationIntent
+    {
+        Table = MutationIntent.TableNameOf(table),
+        Action = MutationIntentAction.Insert,
+        Data = values.ToDictionary(pair => pair.Key, pair => (object?)pair.Value),
+        UserContext = await identity.CreateUserContextAsync(http, http.RequestServices, http.RequestAborted),
+    }, http.RequestAborted);
+    return Results.Redirect($"/admin/view/products/{saved.Value}");
+}).RequireAuthorization();
+app.Run();
+```
+
+`BifrostFormBuilder` writes only the `<form method="POST">` markup; checking who posts it is your route's job, and the `Page` helper injects an `IAntiforgery` token before `</form>` to block cross-site request forgery (CSRF). Calling `reads.GetModelAsync()` reuses the `IDbModel` BifrostQL already serves, and pinning the route to `products` keeps the endpoint scoped to one table instead of taking `{table}` from the URL and exposing every table in the model.
+
+On `POST`, the handler checks the anti-forgery token first, keeps only posted fields that match columns on `products`, and validates them with `BifrostFormValidator` (on insert, a database-generated key is skipped; any other key is checked when posted and left to the database when omitted). Then `writes.ExecuteAsync` saves the row as the signed-in user from `identity.CreateUserContextAsync`. That write runs through the same pipeline as the GraphQL API, applying [authorization policies](/BifrostQL/guides/authorization/) and [schema metadata](/BifrostQL/reference/metadata-keys/) validation. It also enforces tenant isolation (scoping rows to the caller's tenant) and soft delete (marking rows deleted instead of removing them).
+
+We ran these two endpoints against the shop database on SQLite (only the provider registration and sign-in line differed):
+
+| Request | Result |
+|---|---|
+| Unauthenticated `GET` or `POST` | Both routes return `401` with the test sign-in; cookie sign-in redirects to your login page instead. |
+| Signed-in `GET /admin/form/products/insert` | The endpoint returns the rendered HTML form. |
+| `POST` without a valid anti-forgery token | The handler returns `400`. |
+| `POST` with empty fields | The handler returns `400` and re-renders the form with `Name is required`. |
+| `POST` with `name=Camp stove` and `price=49.5` | The handler inserts the fourth shop product and redirects to `/admin/view/products/4`. |
+
+For a complete set of minimal-API `GET` routes demonstrating list, view, insert, update, delete, and validation pages returning `Results.Content(html, "text/html")`, see `examples/forms-sample/Program.cs` in the repository.
+
+### Form actions and composite-key URLs
+
+`BifrostFormBuilder` emits `<form method="POST" action="{basePath}/form/{table}/{mode}[/{key}]">`. For non-delete forms, it adds `enctype="multipart/form-data"` when the table has a binary or file-storage column so browsers send file uploads properly.
+
+`ListViewBuilder` and `DetailViewBuilder` emit row links using `{basePath}/view|edit|delete/{table}/{key}`, where `basePath` defaults to `/bifrost` when omitted. The `{key}` portion carries one path segment per primary-key column in the table's declared key order. On a table such as `order_lines` keyed by order and line number, using the `/admin` base path from above turns key `(1, 2)` into `/admin/edit/order_lines/1/2`.
+
+Both the table name and each key value are percent-encoded so `/`, `?`, or spaces stay inside their segment (`order lines` becomes `order%20lines`). ASP.NET Core already decodes route values before your handler runs (only an encoded slash stays as `%2F`), so never decode a segment a second time. A row missing any key value gets no row links.
+
+## What the two share
+
+Both form approaches work from the same database schema and its metadata. Their definitions and storage are separate: the workbench saves `FormDefinition` JSON as a saved object and talks to GraphQL, while the C# builders generate HTML directly from `IDbModel` and read neither that JSON nor browser storage.
+
+On server-rendered inputs, the `input-type`, `min`, `max`, `step`, `minlength`, `maxlength`, `required`, `pattern`, and `pattern-message` schema metadata keys set the input's type, limits, pattern, and its message. Columns marked `populate` (values the server fills in automatically, such as audit timestamps or user IDs) are left out of server-rendered forms.
+
+## Reference
+
+### FormDefinition JSON format
+
+The workbench builder writes and the runner reads a `FormDefinition` JSON object targeting one table. `columns` is clamped to `1` through `4`, and each subform's `mode` is `grid` or `stacked`.
+
+| Builder control label | JSON `control` value |
+|---|---|
+| `Text` | `text` |
+| `Multi-line` | `textarea` |
+| `Number` | `number` |
+| `Checkbox` | `checkbox` |
+| `Date` | `date` |
+| `Date & time` | `datetime` |
+| `Dropdown` | `select` |
+
+Here is the `FormDefinition` JSON for the shop `dbo.orders` form built above:
+
+```json
+{
+  "table": "dbo.orders",
+  "title": "Orders",
+  "columns": 2,
+  "fields": [
+    {
+      "column": "id",
+      "label": "ID",
+      "control": "number",
+      "readOnly": true,
+      "required": false,
+      "include": true
+    },
+    {
+      "column": "customer_id",
+      "label": "Customer ID",
+      "control": "number",
+      "readOnly": false,
+      "required": true,
+      "include": true
+    },
+    {
+      "column": "region",
+      "label": "Region",
+      "control": "text",
+      "readOnly": false,
+      "required": true,
+      "include": true
+    },
+    {
+      "column": "status",
+      "label": "Order status",
+      "control": "text",
+      "readOnly": false,
+      "required": true,
+      "include": true
+    }
+  ],
+  "subforms": [
+    {
+      "relationship": "dbo.order_items:order_id",
+      "childTable": "dbo.order_items",
+      "parentColumns": ["id"],
+      "childColumns": ["order_id"],
+      "label": "Order Items",
+      "mode": "grid"
+    }
+  ]
+}
+```
+
+### C# builder and validator API
+
+#### `BifrostFormBuilder`
+
+```csharp
+new BifrostFormBuilder(
+    IDbModel dbModel,
+    string basePath = "/bifrost",
+    FormsMetadataConfiguration? metadataConfiguration = null);
+
+string GenerateForm(
+    string tableName,
+    FormMode mode,
+    IReadOnlyDictionary<string, string?>? values = null,
+    IReadOnlyList<ValidationError>? errors = null,
+    IReadOnlyDictionary<string, IReadOnlyList<(string value, string displayText)>>? foreignKeyOptions = null);
+
+// Also accepts an IDbTable instead of tableName.
+```
+
+`GenerateForm` returns HTML where `FormMode.Insert` excludes identity columns, `FormMode.Update` pre-populates values with hidden primary-key inputs, and `FormMode.Delete` renders a read-only `<dl>` summary with hidden keys.
+
+#### `BifrostFormValidator`
+
+```csharp
+ValidationResult Validate(
+    IReadOnlyDictionary<string, string?> formValues,
+    IDbTable table,
+    FormMode mode);
+
+// Overloads also accept FormsMetadataConfiguration? metadataConfig
+// and ITypeMapper? typeMapper.
+```
+
+`Validate` returns a `ValidationResult` with `IsValid` and `Errors` of `ValidationError(FieldName, Message)` that you can pass back into `GenerateForm` to re-render with error messages.
+
+#### `ListViewBuilder`
+
+```csharp
+new ListViewBuilder(
+    IDbModel dbModel,
+    string basePath = "/bifrost",
+    int maxColumns = 7);
+
+string GenerateListView(
+    string tableName,
+    IReadOnlyList<IReadOnlyDictionary<string, object?>> records,
+    PaginationInfo pagination,
+    string? currentSort = null,
+    string? currentDir = null,
+    string? currentSearch = null);
+
+// Also accepts an IDbTable instead of tableName.
+// PaginationInfo(int currentPage, int pageSize, int totalRecords)
+```
+
+`GenerateListView` renders a paged, sortable list of up to `maxColumns` columns using `PaginationInfo` and optional sort, direction, and search parameters.
+
+#### `DetailViewBuilder`
+
+```csharp
+new DetailViewBuilder(
+    IDbModel dbModel,
+    string basePath = "/bifrost");
+
+string GenerateDetailView(
+    string tableName,
+    IReadOnlyDictionary<string, object?> recordData);
+
+// Also accepts an IDbTable instead of tableName.
+```
+
+`GenerateDetailView` renders a single-record detail view with row action links.
+
+## Related
+
+- [Tabular reports](/BifrostQL/guides/workbench/printable-tables/): Build printed layouts and CSV exports over the records your forms maintain.
+- [Saved objects](/BifrostQL/concepts/saved-objects/): Host `/_saved-objects` yourself with per-user isolation for workbench definitions.
+- [ER diagram](/BifrostQL/guides/workbench/erd/): Inspect the schema relationships a subform can bind to.
+- [Data workbench overview](/BifrostQL/guides/workbench/): Explore the data grid, saved queries, charts, and the rest of the workbench panes.

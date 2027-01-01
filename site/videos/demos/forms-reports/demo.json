@@ -1,0 +1,99 @@
+{
+  "name": "forms-reports",
+  "posterAt": 75,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5781/",
+    "upstreamReadyMs": 420000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5781/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Forms and reports from your SQL tables",
+      "sub": "BifrostQL serves your SQL database as an API and includes a desktop app for forms and printable reports."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "This grid of all orders is a lot when Dana's taking a phone order. <#0.15#> Sam, the owner, wants them by region on paper."
+      },
+      {
+        "id": "n2",
+        "text": "BifrostQL serves your SQL database as an API, and this is its desktop app. Dana opens Form builder and picks Orders."
+      },
+      {
+        "id": "n2b",
+        "text": "Nobody typed in those fields; they come straight from the table."
+      },
+      {
+        "id": "n3",
+        "text": "For phone calls, Dana renames Status to \"Order status\", switches to two columns, saves, and runs the form."
+      },
+      {
+        "id": "n4",
+        "text": "That's record 1 of 5, Ada Park. Because a foreign key links the tables, the items sit under the order: <#0.2#> one Trail tent and two Headlamps.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n5",
+        "text": "The phone rings. Chloe Webb wants three Headlamps, so Dana fills in a new order right here: Chloe, region north, and open."
+      },
+      {
+        "id": "n5b",
+        "text": "And right away, it's order 6."
+      },
+      {
+        "id": "n5d",
+        "text": "The Headlamps go on the same page, right under the order. Dana picks the product, types 3 for quantity, and it's done."
+      },
+      {
+        "id": "n5c",
+        "text": "SQL Server has Chloe's order now, item and all.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n6",
+        "text": "Now it's Sam's turn to get that printout. In Reports, Sam names one \"Orders by region\" and picks Orders."
+      },
+      {
+        "id": "n6c",
+        "text": "To keep the page easy to read, Sam ticks I.D., customer, and status, groups the report by Region, and saves it."
+      },
+      {
+        "id": "n6b",
+        "text": "So east has 2, north has 1, which is Chloe's, and west has 3. <#0.2#> That's 6 in all.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n7",
+        "text": "Sam clicks Print."
+      },
+      {
+        "id": "n7b",
+        "text": "Here's the page the printer gets, as a PDF: the date on top, each region with its count, all on one sheet."
+      },
+      {
+        "id": "n9",
+        "at": "card-outro+0.35",
+        "text": "Dana has one order per call. Sam's paper is on the wall."
+      }
+    ]
+  }
+}

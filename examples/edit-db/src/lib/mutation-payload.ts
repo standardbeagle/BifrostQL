@@ -259,6 +259,18 @@ export function restoreBlankNulls(
 }
 
 /**
+ * Whether a field still holds the value its form was seeded with. An update
+ * neither sends nor judges such a field: the row may hold a value the form's
+ * rules refuse (an empty NOT NULL text, a zero date read as NULL), and that
+ * must not stop a save of another field.
+ */
+export function isUntouched(value: unknown, seeded: unknown): boolean {
+    return value === seeded
+        || (typeof value === 'object' && typeof seeded === 'object' && value !== null && seeded !== null
+            && JSON.stringify(value) === JSON.stringify(seeded));
+}
+
+/**
  * The part of an update a form actually changed: each field whose form value
  * differs from the value the form was seeded with, taken from `detail` (the
  * payload after NULL and date restoration). An update is sparse on the server
@@ -273,11 +285,9 @@ export function changedFields(
     formValues: Record<string, unknown>,
     seeded: Record<string, unknown>,
 ): Record<string, unknown> {
-    const same = (a: unknown, b: unknown) =>
-        a === b || (typeof a === 'object' && typeof b === 'object' && a !== null && b !== null && JSON.stringify(a) === JSON.stringify(b));
     const out: Record<string, unknown> = {};
     for (const name of Object.keys(formValues)) {
-        if (!same(formValues[name], seeded[name])) out[name] = detail[name];
+        if (!isUntouched(formValues[name], seeded[name])) out[name] = detail[name];
     }
     return out;
 }

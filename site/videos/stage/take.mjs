@@ -153,6 +153,23 @@ export function consoleIn(d, frame) {
   return {
     ready,
     set: async (c) => { await ready(); await frame().evaluate((x) => window.consoleSet(x), c); },
+    // The film's first picture. `first` belongs in the take's exported setup(),
+    // which the engine cuts from the recording: it asks the first request and
+    // goes close on the answer, and returns it (the take reads it as d.prep).
+    // `open` is the take's first move: out to `target`, or to the whole page,
+    // while the script goes on. So the film starts on a full, moving picture.
+    first: async (c, {width = 840} = {}) => {
+      await ready();
+      await d.stage();
+      await d.hideCursor();
+      await frame().evaluate((x) => window.consoleSet(x), c);
+      const n = await runs();
+      await frame().evaluate(() => document.getElementById('run').click());
+      const answer = await answered(n);
+      await d.frame([{x: 0, y: 0, width, height: width * 9 / 16}], {pad: 0, max: 3, ms: 0});
+      return answer;
+    },
+    open: (target, {ms = 3200, pad = 60, max = 1.5} = {}) => (target ? d.frame([target], {pad, max, ms, wait: false}) : d.frame([onPage(d, {x: 0, y: 0, width: 1920, height: 1080})], {pad: 0, scale: 1, ms, wait: false})),
     run: async () => { const n = await runs(); await frame().evaluate(() => document.getElementById('run').click()); return answered(n); },
     click: async () => { const n = await runs(); await d.click(frame().getByRole('button', {name: /^Run/}), {after: 150}); await d.hideCursor(); return answered(n); },
     checked: () => frame().evaluate(() => window.consoleCheck),

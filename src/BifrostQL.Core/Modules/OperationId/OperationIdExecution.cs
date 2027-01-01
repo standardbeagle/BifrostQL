@@ -197,6 +197,7 @@ namespace BifrostQL.Core.Modules.OperationId
                         {
                             ErrorCode = ReusedCode,
                         };
+                    Observers.EngineWriteMeasurement.Current?.Replayed();
                     return RecordedResult(recorded.ResultJson);
                 }
                 try

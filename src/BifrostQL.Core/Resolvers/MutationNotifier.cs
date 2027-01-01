@@ -125,6 +125,26 @@ namespace BifrostQL.Core.Resolvers
         public static bool AnyBeforeCommitHookAppliesBesideHistory(IServiceProvider? services, IDbTable table)
             => services?.GetService<BeforeCommitMutationHooks>()?.AnyAppliesBesideHistory(table) == true;
 
+        /// <summary>
+        /// The observers of a write that has committed, or null when the host registered none or they
+        /// cannot be built (an observer whose constructor throws). That fault is logged and costs the
+        /// notification: thrown, it would answer an error for a write that is stored, and the client
+        /// would send it again.
+        /// </summary>
+        public static T? ObserversAfterCommit<T>(IServiceProvider services) where T : class
+        {
+            try
+            {
+                return services.GetService<T>();
+            }
+            catch (Exception ex)
+            {
+                BifrostErrorSink.Handled(nameof(MutationNotifier),
+                    $"The write committed, but its {typeof(T).Name} could not be built, so none was notified.", ex);
+                return null;
+            }
+        }
+
         public static async ValueTask NotifyStateTransitionAsync(
             IServiceProvider? services,
             StateTransitionInfo? transition,
@@ -133,7 +153,7 @@ namespace BifrostQL.Core.Resolvers
             if (transition is null || services is null)
                 return;
 
-            var observers = services.GetService<StateTransitionObservers>();
+            var observers = ObserversAfterCommit<StateTransitionObservers>(services);
             if (observers is not null)
                 await observers.NotifyAsync(transition, userContext);
         }
@@ -151,7 +171,7 @@ namespace BifrostQL.Core.Resolvers
             if (services is null || IsWorkflowTriggerSuppressed(userContext))
                 return;
 
-            var observers = services.GetService<MutationObservers>();
+            var observers = ObserversAfterCommit<MutationObservers>(services);
             if (observers is not null)
             {
                 await observers.NotifyAsync(new MutationObserverContext

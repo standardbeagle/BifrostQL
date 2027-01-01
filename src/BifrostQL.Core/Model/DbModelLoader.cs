@@ -15,6 +15,7 @@ namespace BifrostQL.Model
     {
         private readonly IDbConnFactory _connFactory;
         private readonly IMetadataLoader _metadataLoader;
+        private readonly SignInTables _signInTables;
 
         // Convenience constructor: resolves the connection factory from the connection
         // string via the provider registry. The matching dialect package must be
@@ -26,7 +27,14 @@ namespace BifrostQL.Model
         }
 
         public DbModelLoader(IDbConnFactory connFactory, IMetadataLoader metadataLoader)
+            : this(connFactory, metadataLoader, SignInTables.None)
         {
+        }
+
+        /// <summary>A loader whose every model applies <paramref name="signInTables"/>, whatever rules it is built with.</summary>
+        internal DbModelLoader(IDbConnFactory connFactory, IMetadataLoader metadataLoader, SignInTables signInTables)
+        {
+            _signInTables = signInTables;
             _connFactory = connFactory;
             _metadataLoader = metadataLoader;
         }
@@ -129,9 +137,14 @@ namespace BifrostQL.Model
                 tables,
                 metadataLoader,
                 read.ForeignKeys,
-                additionalMetadata);
+                additionalMetadata,
+                _signInTables);
             model.TypeMapper = _connFactory.TypeMapper;
             model.Dialect = _connFactory.Dialect;
+
+            _signInTables.Validate(model);
+            if (_signInTables.SchemaAdvisory(tables, additionalMetadata) is { } schemaAdvisory)
+                BifrostQL.Core.Resolvers.BifrostErrorSink.Logger?.LogWarning("BifrostQL metadata: {Advisory}", schemaAdvisory);
 
             // Fail-fast: validate stringly-typed metadata configs now that the model is
             // fully built (ColumnLookup + applied metadata available). Aggregates every

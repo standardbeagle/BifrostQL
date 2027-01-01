@@ -298,7 +298,7 @@ namespace BifrostQL.Core.Resolvers
             // bind if the projection is derived from them. Qualify with the base table
             // name when a security join is present so the joined table's columns can't
             // widen the result either.
-            var fromClause = $"{table.DbTableRef}{joins}";
+            var fromClause = $"{dialect.TableReference(table.TableSchema, table.DbName)}{joins}";
             var qualifier = string.IsNullOrEmpty(joins)
                 ? ""
                 : $"{dialect.EscapeIdentifier(table.DbName)}.";

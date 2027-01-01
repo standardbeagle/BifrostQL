@@ -69,6 +69,9 @@ namespace BifrostQL.Server.Resp
         /// <summary><c>HGET &lt;table&gt;:&lt;pk…&gt; &lt;field&gt;</c> — one visible column's value.</summary>
         public const string HGet = "HGET";
 
+        /// <summary><c>HMGET &lt;table&gt;:&lt;pk…&gt; &lt;field&gt; [&lt;field&gt; …]</c> — several visible columns' values.</summary>
+        public const string HMGet = "HMGET";
+
         // ---- Cursor-scan command (slice 4: PK enumeration over a table) ----
         /// <summary><c>SCAN &lt;cursor&gt; MATCH &lt;table&gt;:* [COUNT n] [TYPE t]</c> — cursor-paginated PK enumeration.</summary>
         public const string Scan = "SCAN";
@@ -79,6 +82,9 @@ namespace BifrostQL.Server.Resp
 
         /// <summary><c>HSET &lt;table&gt;:&lt;pk…&gt; &lt;field&gt; &lt;value&gt; […]</c> — update named columns of a row.</summary>
         public const string HSet = "HSET";
+
+        /// <summary><c>HMSET &lt;table&gt;:&lt;pk…&gt; &lt;field&gt; &lt;value&gt; …</c> — HSET answering <c>+OK</c>.</summary>
+        public const string HMSet = "HMSET";
 
         /// <summary><c>DEL &lt;key&gt; […]</c> — delete the addressed rows.</summary>
         public const string Del = "DEL";
@@ -201,7 +207,7 @@ namespace BifrostQL.Server.Resp
         public const string ErrPrefix = "ERR ";
 
         /// <summary>
-        /// Refusal for a write command (SET/MSET/HSET/DEL) while the write surface is disabled — the
+        /// Refusal for a write command (SET/MSET/HSET/HMSET/DEL) while the write surface is disabled — the
         /// default posture (<see cref="RespWireOptions.EnableWrites"/> is false). Honest and clean:
         /// the command executes nothing and no mutation intent is ever built.
         /// </summary>

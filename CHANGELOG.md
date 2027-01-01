@@ -321,6 +321,10 @@ apply each breaking or behaviour-change step on the way.
   serves; before, any `visibility: hidden` column made it fail.
 - **`bifrostql_prometheus_last_success_timestamp_seconds` is the time the served series was collected.** It was the
   time of the scrape, so a cached series looked newer than its data. A stale series now reports it too.
+- **A link request over the rate limit is answered with the headers of every other link answer.** The 429 now carries
+  `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
+- **`link-paths` refuses the GraphQL endpoint's own path.** A prefix such as `/graphql/`, or one under it, loaded without
+  a word and never opened a page. It now keeps the endpoint from loading, and the log names the prefix.
 - **OData `$metadata` declares `Precision` and `Scale` on decimal properties.** With no `Scale`, CSDL reads
   `Edm.Decimal` as scale 0 although values carry decimals. The column's declared values are written, and
   `Scale="variable"` where the column declares none and on SQLite, which does not keep to a declared scale.

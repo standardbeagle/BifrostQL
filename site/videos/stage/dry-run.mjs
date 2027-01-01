@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Dry-run a demo's browser segment against its live stage, without the agnt
 // engine: no recording, no narration, no stagecraft. It brings the upstream
-// up, opens the frame page at 1280x720 (what the engine's 1920x1080 at
-// uiZoom 1.5 gives the apps), and runs the segment with a stand-in driver
+// up, opens the frame page at the size the film gives the apps (1280x653: the
+// 1920x1080 picture at uiZoom 1.5, less the caption band), and runs the segment with a stand-in driver
 // whose clicks are real mouse clicks at the target's centre, as the engine's
 // are. A take that passes here fails on camera only for camera reasons
 // (off-camera targets, timing). Minutes faster than a render: use it while
@@ -34,6 +34,10 @@ const segs = segId.split(',').map((id) => {
   return s;
 });
 const seg = segs[0];
+const viewport = {
+  width: Math.round(spec.viewport.width / spec.uiZoom),
+  height: Math.floor((spec.viewport.height - (spec.captionBand || 0)) / spec.uiZoom),
+};
 const out = path.join(dir, 'out', 'dry-run');
 fs.rmSync(out, {recursive: true, force: true});
 fs.mkdirSync(out, {recursive: true});
@@ -54,7 +58,7 @@ try {
     await new Promise((r) => setTimeout(r, 500));
   }
   browser = await chromium.launch({args: ['--disable-gpu']});
-  page = await (await browser.newContext({viewport: {width: 1280, height: 720}})).newPage();
+  page = await (await browser.newContext({viewport})).newPage();
   await page.goto(frameUrl);
   const contentFrame = seg.contentFrame || 'app';
   const cf = () => page.frames().find((f) => f.name() === contentFrame);
@@ -73,7 +77,7 @@ try {
   const noop = async () => {};
   const shots = [];
   const d = {
-    page, cf, env: {}, uiZoom: 1, viewport: {width: 1280, height: 720},
+    page, cf, env: {}, uiZoom: 1, viewport,
     // A mark is a screenshot; a mark named probe-* also saves both frames' aria trees.
     mark: (m) => {
       console.log(`[dry ${stamp()}] mark ${m}`);

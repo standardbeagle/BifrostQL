@@ -592,9 +592,9 @@ Each literal is coerced to the column type at model load; a literal that
 cannot be coerced (`false` on an integer column) fails load naming the key,
 the column and the literal.
 
-## Worked example: seven application guards as metadata
+## Worked example: application guards as metadata
 
-A membership-manager application typically hand-writes seven authorization checks
+A membership-manager application typically hand-writes its authorization checks
 in endpoint code. The HostedSpa sample (`samples/HostedSpa/appsettings.json`)
 expresses each one as a metadata line:
 

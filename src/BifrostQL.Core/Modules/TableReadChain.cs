@@ -227,10 +227,17 @@ public sealed class TableReadChain
         if (_filterTransformers is null || _transformContext is null)
             return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        var all = Table.Columns.Select(c => c.DbName).ToArray();
+        return MaskedColumnsOf(Table, _filterTransformers, _transformContext);
+    }
+
+    /// <summary>The columns of <paramref name="table"/> the registered guards mask for this caller.</summary>
+    internal static IReadOnlySet<string> MaskedColumnsOf(
+        IDbTable table, IFilterTransformers transformers, QueryTransformContext context)
+    {
+        var all = table.Columns.Select(c => c.DbName).ToArray();
         var masked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var guard in _filterTransformers.OfType<IColumnReadGuard>())
-            foreach (var name in guard.MaskedColumns(Table, all, _transformContext))
+        foreach (var guard in transformers.OfType<IColumnReadGuard>())
+            foreach (var name in guard.MaskedColumns(table, all, context))
                 masked.Add(name);
         return masked;
     }
@@ -282,35 +289,43 @@ public sealed class TableReadChain
 
     private IReadOnlyList<ColumnDto> ComputeReadableColumns()
     {
-        var all = Table.Columns.ToList();
         if (_filterTransformers is null || _transformContext is null)
-            return all;
+            return Table.Columns.ToList();
 
-        var guards = _filterTransformers.OfType<IColumnReadGuard>().ToArray();
+        return ReadableColumnsOf(Table, _filterTransformers, _transformContext);
+    }
+
+    /// <summary>The columns of <paramref name="table"/> no registered guard refuses this caller.</summary>
+    internal static IReadOnlyList<ColumnDto> ReadableColumnsOf(
+        IDbTable table, IFilterTransformers transformers, QueryTransformContext context)
+    {
+        var all = table.Columns.ToList();
+        var guards = transformers.OfType<IColumnReadGuard>().ToArray();
         if (guards.Length == 0)
             return all;
 
         // Fast path: ask about the whole table once. A table with no denied column —
         // the common case — costs one guard call instead of one per column.
-        if (AllReadable(guards, all.Select(c => c.DbName).ToArray()))
+        if (AllReadable(table, guards, context, all.Select(c => c.DbName).ToArray()))
             return all;
 
         var readable = new List<ColumnDto>();
         foreach (var column in all)
         {
-            if (AllReadable(guards, new[] { column.DbName }))
+            if (AllReadable(table, guards, context, new[] { column.DbName }))
                 readable.Add(column);
         }
         return readable;
     }
 
-    private bool AllReadable(IReadOnlyList<IColumnReadGuard> guards, string[] columns)
+    private static bool AllReadable(
+        IDbTable table, IReadOnlyList<IColumnReadGuard> guards, QueryTransformContext context, string[] columns)
     {
         foreach (var guard in guards)
         {
             try
             {
-                guard.AssertColumnsReadable(Table, columns, _transformContext!);
+                guard.AssertColumnsReadable(table, columns, context);
             }
             catch (BifrostExecutionError)
             {

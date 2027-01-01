@@ -2,6 +2,7 @@ using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
 using BifrostQL.Model;
 using GraphQL.Types;
+using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -45,6 +46,16 @@ namespace BifrostQL.Core.Schema
         // once while hits and builds for other profiles proceed concurrently.
         private readonly ConcurrentDictionary<string, Entry> _memo =
             new(StringComparer.OrdinalIgnoreCase);
+
+        // The tables whose history advisory this cache has logged: one warning per table, however
+        // many profiles are built.
+        private readonly ConcurrentDictionary<string, bool> _historyAdvised = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// The host's filter transformers, when the cache serves a host: every model it builds is
+        /// checked for a history table that one of them does not scope.
+        /// </summary>
+        internal IFilterTransformers? FilterTransformers { get; init; }
 
         // One memo entry: the profile instance it was built from (its version) and the build.
         private sealed record Entry(BifrostProfile Profile, Lazy<(IDbModel Model, ISchema Schema)> Build);
@@ -156,6 +167,7 @@ namespace BifrostQL.Core.Schema
         /// Builds the model (not the schema) of every registered profile that carries an overlay and
         /// refuses one that widens the base rules (<see cref="ProfileOverlayGuard"/>), so a widening
         /// overlay stops the endpoint's load instead of waiting for the first request to select it.
+        /// Every profile's history tables are checked against the host's filter transformers here too.
         /// An overlay that fails to build for another reason is left to <see cref="GetFor"/>, which
         /// reports it when the profile is selected, as before.
         /// </summary>
@@ -164,9 +176,15 @@ namespace BifrostQL.Core.Schema
             if (_registry is null)
                 return;
             var baseModel = BaseModel;
+            var hasHostFilters = FilterTransformers?.Any(ModelConfigValidator.IsHostOwned) == true;
             foreach (var profile in _registry.All)
             {
-                if (profile.Metadata is not { Count: > 0 } || profile.AllowWidening)
+                if (profile.Metadata is not { Count: > 0 })
+                {
+                    CheckHistoryRowFilters(profile, baseModel);
+                    continue;
+                }
+                if (profile.AllowWidening && !hasHostFilters)
                     continue;
                 IDbModel model;
                 try
@@ -178,8 +196,37 @@ namespace BifrostQL.Core.Schema
                 {
                     continue;
                 }
-                ProfileOverlayGuard.EnsureTightensOnly(profile, baseModel, model);
+                if (!profile.AllowWidening)
+                    ProfileOverlayGuard.EnsureTightensOnly(profile, baseModel, model);
+                CheckHistoryRowFilters(profile, model);
             }
+        }
+
+        /// <summary>
+        /// Reports each tracked table of <paramref name="model"/> whose trail a host row filter active
+        /// under <paramref name="profile"/> does not scope: a refusal with
+        /// <c>history-require-scope</c>, one warning per table without it.
+        /// </summary>
+        private void CheckHistoryRowFilters(BifrostProfile profile, IDbModel model)
+        {
+            if (FilterTransformers is null)
+                return;
+            var advisories = ModelConfigValidator.HistoryRowFilterAdvisories(
+                model, BifrostProfileRegistry.FilterBy(FilterTransformers, profile));
+            if (advisories.Count == 0)
+                return;
+            if (ModelConfigValidator.RequiresHistoryScope(model))
+                throw new ModelConfigValidationException(
+                    $"':root {{ {MetadataKeys.History.RequireScope}: enabled }}' refuses this model:" + Environment.NewLine +
+                    string.Join(Environment.NewLine, advisories.Values.Select(a => "  " + a)));
+            // The one warning names the filters of every profile, not only those of the one built first.
+            var anyProfile = (_registry?.All ?? []).Prepend(profile)
+                .SelectMany(p => BifrostProfileRegistry.FilterBy(FilterTransformers, p)).Distinct().ToList();
+            foreach (var (table, advisory) in ModelConfigValidator.HistoryRowFilterAdvisories(model, anyProfile))
+                if (_historyAdvised.TryAdd(table, true))
+                    Resolvers.BifrostErrorSink.Logger?.LogWarning(
+                        "BifrostQL metadata: {Advisory}",
+                        $"{advisory} ':root {{ {MetadataKeys.History.RequireScope}: enabled }}' makes this a load error.");
         }
 
         /// <summary>
@@ -259,6 +306,7 @@ namespace BifrostQL.Core.Schema
             // Unless the profile opts in, an overlay may make only the changes the guard names.
             if (profile.Metadata is { Count: > 0 } && !profile.AllowWidening)
                 ProfileOverlayGuard.EnsureTightensOnly(profile, BaseModel, model);
+            CheckHistoryRowFilters(profile, model);
 
             // Attach the pre-loaded enum map BEFORE schema emission so enum-aware
             // schema generation and request-time code can read it off the model.

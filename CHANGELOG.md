@@ -72,6 +72,10 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **The chat no longer tells people it made up an earlier answer.** A conversation keeps an answer's text and not
+  the lookups behind it, so on the next question the model could take its own correct figures for a guess and say
+  so. It is now told that the lookups are left out. Text written before and after a lookup is also two paragraphs
+  now, where it used to run together as "now.The".
 - **A server-rendered insert form checks a key the user types.** `BifrostFormValidator` skipped every primary key, so a blank key, or text in a number key, passed validation on a table whose key the database doesn't generate, although `BifrostFormBuilder` marks that field required. A posted key is now checked like any other field; a key that isn't posted is still left to the database.
 - **A table shows rows written elsewhere in the desktop app.** A record saved in a form, or changed by a statement in
   the SQL editor, was missing from the Data tab for up to five minutes. The table now reads its rows again. A page
@@ -129,6 +133,11 @@ apply each breaking or behaviour-change step on the way.
   in. A history table with an `auto-filter` or `policy-row-scope` of its own keeps that one. When the columns are not
   there, model load logs a warning and the trail reads as before; `:root { history-require-scope: enabled }` makes it
   a load error. A profile that stops the trail from following the filter needs `allowWidening`.
+- **Model load checks history tables against the row filters a host registers in code.** When an `IFilterTransformer`
+  of your own applies to a tracked table and not to its history table, load logs one warning for the table, and
+  `history-require-scope` refuses the model. Make the filter apply to the history table too, turn `history` off on the
+  table, or store its changes with a `history-writer` plugin. `AppliesTo` is asked without a caller here; one that
+  throws counts as applying.
 
 - **`bifrost undo-scrub` clears erased rows from the undo store.** It reads the `erase` entries of the history tables
   and clears the stored values of the deltas written before each one. Run it once after upgrading if retention purges
@@ -185,6 +194,8 @@ apply each breaking or behaviour-change step on the way.
   server uses, a restricted caller's export has the server's field numbers. The `Manifest` it returns names only what
   that caller may see and reserves the other numbers. Export again for clients generated from a restricted caller's
   artifacts.
+- **`ISqlDialect.TextCast` gives the whole value on SQL Server and a statement MySQL accepts.** Their dialects cast to
+  `nvarchar(max)` and `CHAR`; the default `varchar` keeps 30 characters on SQL Server and is a syntax error on MySQL.
 - **RESP, gRPC and the MCP write tools find the table of a write by one rule.** The name stands for a table the caller
   may read or, when there is none, one its policy lets it write with that operation. With neither, the answer is the
   one for an unknown table, whatever else the request holds. `policy-actions: update` without `read` is enough to
@@ -193,8 +204,11 @@ apply each breaking or behaviour-change step on the way.
   `PERMISSION_DENIED` and `access_denied`.
 - **A trail entry shows each recorded column as the row itself does.** Blind-index and `visibility: hidden` columns
   are in neither image nor in `changed_columns`, for older entries too; blind-index columns are no longer recorded.
-  `changed_columns` leaves out a column the caller may not read, and the policy applies to the key in `entity_id` and
-  to the scope columns, whose fields are nullable when some caller may not read them. `before`, `after` and
+  `changed_columns` leaves out a column the caller may not read, and the same holds for the key in `entity_id` and
+  for the scope columns, whose fields are nullable when the policy keeps them from some caller. An `IColumnReadGuard`
+  the host registers is asked too: what it refuses is left out and what it masks is null. An update whose changed
+  columns are all withheld from the caller is no entry for them, in `data` or `total`; the `auto-filter-bypass-role`
+  still reads it. `before`, `after` and
   `changed_columns` cannot be used in `filter` or `sort` when the table has a column that is encrypted, hidden or
   withheld from the caller: that answers `ACCESS_DENIED`.
 

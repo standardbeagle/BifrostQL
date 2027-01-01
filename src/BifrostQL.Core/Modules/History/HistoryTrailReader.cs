@@ -7,6 +7,7 @@ using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules.Crypto;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
+using BifrostQL.Core.Utils;
 
 namespace BifrostQL.Core.Modules.History
 {
@@ -30,8 +31,34 @@ namespace BifrostQL.Core.Modules.History
         private readonly PolicyEvaluator _evaluator = new();
         private readonly HashSet<string> _unpublished;
         private readonly HashSet<string> _encrypted;
+        private readonly HashSet<string> _guardRefused = new(StringComparer.OrdinalIgnoreCase);
+        private readonly IReadOnlySet<string> _guardMasked = new HashSet<string>();
 
-        public HistoryTrailReader(IDbTable trackedTable, IDictionary<string, object?> userContext)
+        /// <summary>
+        /// The reader for one caller. <paramref name="transformers"/> are the host's, narrowed to the
+        /// request's profile: their <see cref="IColumnReadGuard"/>s are asked about
+        /// <paramref name="trackedTable"/>, as on a read of its rows.
+        /// </summary>
+        public HistoryTrailReader(
+            IDbModel model, IDbTable trackedTable, IDictionary<string, object?> userContext, IFilterTransformers? transformers)
+            : this(trackedTable, userContext)
+        {
+            if (transformers is null)
+                return;
+            var context = new QueryTransformContext
+            {
+                Model = model,
+                UserContext = userContext,
+                QueryType = QueryType.Standard,
+                Path = trackedTable.GraphQlName,
+                IsNestedQuery = false,
+            };
+            _guardRefused.UnionWith(trackedTable.Columns.Select(c => c.DbName));
+            _guardRefused.ExceptWith(TableReadChain.ReadableColumnsOf(trackedTable, transformers, context).Select(c => c.DbName));
+            _guardMasked = TableReadChain.MaskedColumnsOf(trackedTable, transformers, context);
+        }
+
+        private HistoryTrailReader(IDbTable trackedTable, IDictionary<string, object?> userContext)
         {
             _trackedTable = trackedTable;
             _policy = PolicyConfigCollector.FromTable(trackedTable);
@@ -81,13 +108,61 @@ namespace BifrostQL.Core.Modules.History
         private bool IsShownAsStored(string trailColumn) => Holds(trailColumn) switch
         {
             Content.Image or Content.ColumnNames => _trackedTable.Columns.All(c => IsPlain(c.ColumnName)),
-            Content.Key => _trackedTable.KeyColumns.All(c =>
-                PolicyDisposition(c.ColumnName) == ReadColumnDisposition.Allow && !_encrypted.Contains(c.ColumnName)),
+            Content.Key => _trackedTable.KeyColumns.All(c => IsPlain(c.ColumnName)),
             Content.TrackedValue => IsPlain(trailColumn),
             _ => true,
         };
 
         private bool IsPlain(string column) => Disposition(column) == ReadColumnDisposition.Allow && !_encrypted.Contains(column);
+
+        /// <summary>
+        /// The predicate that leaves out an update whose every changed column is withheld from this
+        /// caller, or null when no column is. In SQL, so that the total and the pages count the
+        /// entries the caller reads.
+        /// </summary>
+        public TableFilter? ShownEntries(IDbTable historyTable)
+        {
+            var withheld = _trackedTable.Columns
+                .Select(c => c.ColumnName)
+                .Where(name => Disposition(name) != ReadColumnDisposition.Allow)
+                .SelectMany(StoredNames)
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+            if (withheld.Count == 0)
+                return null;
+
+            var changedColumns = historyTable.ColumnLookup[MetadataKeys.History.Column.ChangedColumns];
+            var op = historyTable.ColumnLookup[MetadataKeys.History.Column.Op];
+            var isJson = StringNormalizer.NormalizeType(changedColumns.DataType) is "json" or "jsonb";
+            var namesAnother = TableFilter.ReadPredicate(historyTable, changedColumns.ColumnName, (dialect, parameters, column) =>
+            {
+                // The cell is a JSON array of names. With the withheld ones taken out, a quote is
+                // left exactly when another name is.
+                var names = isJson ? dialect.TextCast(column, changedColumns.DataType) : column;
+                var bound = withheld.Select(name => parameters.AddParameter(name)).ToList();
+                var rest = bound.Aggregate(names, (text, name) => $"REPLACE({text}, {name.Name}, '')");
+                return new ParameterizedSql(
+                    $"{column} IS NULL OR {names} NOT LIKE '%\"%' OR {rest} LIKE '%\"%'", bound);
+            });
+            return new TableFilter
+            {
+                FilterType = FilterType.Or,
+                Or = { TableFilterFactory.NotEquals(historyTable, op.ColumnName, UpdateOp), namesAnother },
+            };
+        }
+
+        // How a name stands in the cell: as the writer serializes it, and as a database that
+        // stores JSON in a type of its own writes it back, with only the needed escapes.
+        private static IEnumerable<string> StoredNames(string column) => new[]
+        {
+            JsonSerializer.Serialize(column),
+            JsonSerializer.Serialize(column, MinimalEscapes),
+        };
+
+        private static readonly string UpdateOp = MutationType.Update.ToString().ToLowerInvariant();
+
+        private static readonly JsonSerializerOptions MinimalEscapes =
+            new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
         /// <summary>
         /// Rewrites the selected cells of <paramref name="results"/> in place for this caller. A
@@ -118,7 +193,7 @@ namespace BifrostQL.Core.Modules.History
                     {
                         Content.ColumnNames => ProjectNames(row[ordinal]!),
                         Content.TrackedValue => ProjectValue(column, row[ordinal]!, cryptoRead),
-                        _ => ProjectObject(row[ordinal]!, holds == Content.Key ? PolicyDisposition : Disposition, cryptoRead),
+                        _ => ProjectObject(row[ordinal]!, cryptoRead),
                     };
                 }
             }
@@ -143,12 +218,14 @@ namespace BifrostQL.Core.Modules.History
 
         // A hidden or blind-index column is served to no caller, admins included.
         private ReadColumnDisposition Disposition(string column)
-            => _unpublished.Contains(column) ? ReadColumnDisposition.Refuse : PolicyDisposition(column);
-
-        // entity_id names the entry's row, so a hidden key column stays in it: only the policy
-        // withholds a key value.
-        private ReadColumnDisposition PolicyDisposition(string column)
-            => _evaluator.GetReadDisposition(_policy, column, _identity);
+        {
+            if (_unpublished.Contains(column) || _guardRefused.Contains(column))
+                return ReadColumnDisposition.Refuse;
+            var disposition = _evaluator.GetReadDisposition(_policy, column, _identity);
+            return disposition == ReadColumnDisposition.Allow && _guardMasked.Contains(column)
+                ? ReadColumnDisposition.Mask
+                : disposition;
+        }
 
         private object? ProjectValue(string column, object value, CryptoReadProjector cryptoRead)
             => Disposition(column) != ReadColumnDisposition.Allow ? null
@@ -158,8 +235,7 @@ namespace BifrostQL.Core.Modules.History
         // Mask: the value becomes null. Refuse: the key is dropped. A column the policy allows is
         // then decrypted or masked when it is encrypted. A cell with nothing to withhold is
         // returned byte for byte.
-        private object ProjectObject(
-            object cell, Func<string, ReadColumnDisposition> dispositionOf, CryptoReadProjector cryptoRead)
+        private object ProjectObject(object cell, CryptoReadProjector cryptoRead)
         {
             if (Parse<Dictionary<string, JsonElement>>(cell) is not { } image)
                 return cell;
@@ -168,7 +244,7 @@ namespace BifrostQL.Core.Modules.History
             var changed = false;
             foreach (var (column, value) in image)
             {
-                var disposition = dispositionOf(column);
+                var disposition = Disposition(column);
                 if (disposition == ReadColumnDisposition.Refuse)
                 {
                     changed = true;

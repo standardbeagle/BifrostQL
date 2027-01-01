@@ -186,6 +186,61 @@ public class ChatToolLoopTests
         requests.Should().HaveCount(2);
     }
 
+    [Theory]
+    [InlineData("Let me check.", "Two match.", "Let me check.\n\nTwo match.")]
+    [InlineData("Let me check. ", "Two match.", "Let me check. Two match.")]
+    [InlineData("Let me check.", " Two match.", "Let me check. Two match.")]
+    public async Task Text_after_a_tool_call_does_not_run_into_the_text_before_it(
+        string before, string after, string expected)
+    {
+        var (service, requests) = ServiceOverTurns(
+            Stream(
+                Start(1),
+                TextDeltaEvent(before),
+                ToolUseStart(1, "toolu_1", "explore_documents"),
+                BlockStop(1),
+                FinalDelta("tool_use", 1)),
+            // The answer's first piece decides; the pieces after it follow on without a break.
+            Stream(Start(1), TextDeltaEvent(""), TextDeltaEvent(after), TextDeltaEvent("!"), FinalDelta("end_turn", 1)));
+
+        var events = await DrainAll(service, UserOnlyHistory, ToolOptions(new FakeToolExecutor()));
+
+        events.OfType<ChatCompletionResult>().Single().FullText.Should().Be(expected + "!");
+        string.Concat(events.OfType<ChatCompletionDelta>().Select(delta => delta.Text))
+            .Should().Be(expected + "!", "the stored answer is the one that was streamed");
+        requests[1].Messages[1].Content.TryPickContentBlockParams(out var replayed).Should().BeTrue();
+        replayed![0].TryPickText(out var text).Should().BeTrue();
+        text!.Text.Should().Be(before, "the model gets its own turn back as it wrote it");
+    }
+
+    [Fact]
+    public async Task An_earlier_answer_comes_with_the_note_that_its_lookups_are_not_shown()
+    {
+        var (service, requests) = ServiceOverTurns(Stream(Start(1), TextDeltaEvent("One."), FinalDelta("end_turn", 1)));
+        var history = new ChatCompletionMessage[]
+        {
+            new(ChatMessageRoles.System, "You are terse."),
+            new(ChatMessageRoles.User, "How many documents?"),
+            new(ChatMessageRoles.Assistant, "Two."),
+            new(ChatMessageRoles.User, "And contracts?"),
+        };
+
+        await DrainAll(service, history, ToolOptions(new FakeToolExecutor()));
+
+        requests[0].System!.TryPickString(out var system).Should().BeTrue();
+        system.Should().Be("You are terse.\n\n" + AnthropicChatCompletionService.EarlierAnswersNote);
+    }
+
+    [Fact]
+    public async Task A_first_question_carries_no_note_about_earlier_answers()
+    {
+        var (service, requests) = ServiceOverTurns(Stream(Start(1), TextDeltaEvent("Two."), FinalDelta("end_turn", 1)));
+
+        await DrainAll(service, UserOnlyHistory, ToolOptions(new FakeToolExecutor()));
+
+        requests[0].System.Should().BeNull();
+    }
+
     [Fact]
     public async Task Continuation_request_carries_the_assistant_turn_and_one_tool_result_user_message()
     {

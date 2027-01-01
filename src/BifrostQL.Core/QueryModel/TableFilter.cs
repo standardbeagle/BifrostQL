@@ -122,6 +122,25 @@ namespace BifrostQL.Core.QueryModel
         /// <summary>Set only by <see cref="MutationPredicate"/>.</summary>
         internal Func<ISqlDialect, SqlParameterCollection, ParameterizedSql>? MutationRenderer { get; private init; }
 
+        /// <summary>
+        /// A predicate on one column of <paramref name="table"/> that no operator node expresses. It
+        /// renders with the query's own parameters and the column's qualified reference, in a read
+        /// only. Engine-built only.
+        /// </summary>
+        internal static TableFilter ReadPredicate(
+            IDbTable table, string column, Func<ISqlDialect, SqlParameterCollection, string, ParameterizedSql> render) =>
+            new()
+            {
+                FilterType = FilterType.And,
+                Table = table,
+                ColumnName = column,
+                ServerDerived = true,
+                ReadRenderer = render ?? throw new ArgumentNullException(nameof(render)),
+            };
+
+        /// <summary>Set only by <see cref="ReadPredicate"/>.</summary>
+        internal Func<ISqlDialect, SqlParameterCollection, string, ParameterizedSql>? ReadRenderer { get; private init; }
+
         public static TableFilter CombineAnd(TableFilter first, TableFilter second) =>
             new()
             {
@@ -664,6 +683,13 @@ namespace BifrostQL.Core.QueryModel
                 return new FilterParts("", $"({rendered.Sql})", rendered.Parameters.ToList());
             }
 
+            if (ReadRenderer is not null)
+            {
+                var rendered = ReadRenderer(dialect, parameters,
+                    $"{dialect.EscapeIdentifier((alias ?? TableName)!)}.{dialect.EscapeIdentifier(ColumnName)}");
+                return new FilterParts("", $"({rendered.Sql})", rendered.Parameters.ToList());
+            }
+
             if (Next == null)
             {
                 if (And.Count > 0) return CombineParts(And, "AND", ctx, alias, aliases, asPredicate);
@@ -806,7 +832,7 @@ namespace BifrostQL.Core.QueryModel
         /// </summary>
         private static bool ReadsRelationship(TableFilter filter)
         {
-            if (filter.FilterType == FilterType.Search || filter.MutationRenderer is not null)
+            if (filter.FilterType == FilterType.Search || filter.MutationRenderer is not null || filter.ReadRenderer is not null)
                 return false;
             if (filter.Next == null)
                 return filter.And.Any(ReadsRelationship) || filter.Or.Any(ReadsRelationship);

@@ -60,6 +60,21 @@ namespace BifrostQL.Server.Grpc
             IReadOnlyList<VisibleTable> visible,
             GrpcFieldNumberManifest manifest,
             bool includeWrites = false)
+            => BuildContract(visible, manifest, includeWrites ? GrpcWriteEnabled : _ => false, _ => true);
+
+        /// <summary>
+        /// <see cref="BuildContract(IReadOnlyList{VisibleTable}, GrpcFieldNumberManifest, bool)"/> with
+        /// the write surface decided per table by <paramref name="writable"/>, and the methods that
+        /// address a row by its key (Get, Update, Delete) by <paramref name="addressable"/>.
+        /// <para>Requests are numbered over the table's full column list in manifest order, never
+        /// over the visible subset. So with a manifest that numbers every column, the contract of a
+        /// caller who sees fewer columns is a part of the full contract and is decoded by it.</para>
+        /// </summary>
+        internal static GrpcContract BuildContract(
+            IReadOnlyList<VisibleTable> visible,
+            GrpcFieldNumberManifest manifest,
+            Func<IDbTable, bool> writable,
+            Func<IDbTable, bool> addressable)
         {
             var messages = new List<GrpcMessage>();
             var methods = new List<GrpcMethod>();
@@ -72,12 +87,15 @@ namespace BifrostQL.Server.Grpc
 
                 // Key columns identify a row: ALL of them, in stable manifest order — never
                 // index-zero-reduced to the first column (composite-PK compliance).
-                var keyColumns = v.Columns.Where(c => c.IsPrimaryKey).ToList();
+                var keyColumns = table.Columns.Where(c => c.IsPrimaryKey).ToList();
                 if (keyColumns.Count == 0)
                     throw new GrpcSchemaException(
                         $"gRPC schema generation failed: table '{table.GraphQlName}' " +
                         $"({table.TableSchema}.{table.DbName}) has no primary key, so a Get RPC cannot " +
                         $"identify a row. Define a primary key on the table or hide it from the gRPC surface.");
+                // A row is addressed by its whole key, so a caller who may not see all of it is
+                // shown no method that needs it (Get, Update, Delete).
+                var keyVisible = addressable(table) && keyColumns.All(v.Columns.Contains);
 
                 // Row message: one field per visible column, number from the manifest, sorted
                 // by number so read order cannot change the output.
@@ -99,27 +117,31 @@ namespace BifrostQL.Server.Grpc
                 }
                 messages.Add(new GrpcMessage(rowName, rowFields.OrderBy(f => f.Number).ToList()));
 
-                // Get request: one field per key column, in manifest order, numbered 1..n.
-                var getRequest = $"Get{table.GraphQlName}Request";
-                var keyFields = new List<GrpcField>();
-                var i = 1;
-                foreach (var key in keyColumns
-                             .OrderBy(k => manifest.NumberOf(rowName, k.GraphQlName) ?? int.MaxValue))
+                if (keyVisible)
                 {
-                    var kind = GrpcProtoTypeMapper.Map(key.EffectiveDataType, v.TypeMapper);
-                    if (kind == GrpcScalarKind.Timestamp) usesTimestamp = true;
-                    // Explicit presence: without 'optional', proto3 never writes a key of 0 or "",
-                    // so a generated client could not address that row (the server reads an absent
-                    // key as missing). Presence changes the generated API, not the wire encoding.
-                    keyFields.Add(new GrpcField(key.GraphQlName, i++, kind, null, Optional: true, Repeated: false));
-                }
-                messages.Add(new GrpcMessage(getRequest, keyFields));
+                    // Get request: one field per key column, in manifest order, numbered 1..n.
+                    var getRequest = $"Get{table.GraphQlName}Request";
+                    var keyFields = new List<GrpcField>();
+                    var i = 1;
+                    foreach (var key in keyColumns
+                                 .OrderBy(k => manifest.NumberOf(rowName, k.GraphQlName) ?? int.MaxValue))
+                    {
+                        var kind = GrpcProtoTypeMapper.Map(key.EffectiveDataType, v.TypeMapper);
+                        if (kind == GrpcScalarKind.Timestamp) usesTimestamp = true;
+                        // Explicit presence: without 'optional', proto3 never writes a key of 0 or "",
+                        // so a generated client could not address that row (the server reads an absent
+                        // key as missing). Presence changes the generated API, not the wire encoding.
+                        keyFields.Add(new GrpcField(key.GraphQlName, i++, kind, null, Optional: true, Repeated: false));
+                    }
+                    messages.Add(new GrpcMessage(getRequest, keyFields));
 
-                var getResponse = $"Get{table.GraphQlName}Response";
-                messages.Add(new GrpcMessage(getResponse, new[]
-                {
-                    new GrpcField("row", 1, null, rowName, Optional: false, Repeated: false),
-                }));
+                    var getResponse = $"Get{table.GraphQlName}Response";
+                    messages.Add(new GrpcMessage(getResponse, new[]
+                    {
+                        new GrpcField("row", 1, null, rowName, Optional: false, Repeated: false),
+                    }));
+                    methods.Add(new GrpcMethod($"Get{table.GraphQlName}", getRequest, getResponse, ServerStreaming: false));
+                }
 
                 // List and Stream carry the SAME filter/sort/page request shape — one compiler
                 // (GrpcReadRequestCompiler) consumes both, so the surfaces cannot diverge (criterion 4).
@@ -137,7 +159,6 @@ namespace BifrostQL.Server.Grpc
                 var streamRequest = $"Stream{table.GraphQlName}Request";
                 messages.Add(new GrpcMessage(streamRequest, ReadRequestFields()));
 
-                methods.Add(new GrpcMethod($"Get{table.GraphQlName}", getRequest, getResponse, ServerStreaming: false));
                 methods.Add(new GrpcMethod($"List{table.GraphQlName}", listRequest, listResponse, ServerStreaming: false));
                 methods.Add(new GrpcMethod($"Stream{table.GraphQlName}", streamRequest, rowName, ServerStreaming: true));
 
@@ -145,8 +166,8 @@ namespace BifrostQL.Server.Grpc
                 // AND the table carries the per-table 'grpc-write: enabled' allow-list metadata. A
                 // table failing EITHER gate emits no mutation message or method, so its Insert/Update/
                 // Delete are absent from dispatch AND reflection: unprobeable, no oracle (criterion 3).
-                if (includeWrites && GrpcWriteEnabled(table))
-                    usesTimestamp |= AddMutationSurface(v, keyColumns, manifest, messages, methods);
+                if (writable(table))
+                    usesTimestamp |= AddMutationSurface(v, keyColumns, keyVisible, manifest, messages, methods);
             }
 
             return new GrpcContract(
@@ -175,6 +196,7 @@ namespace BifrostQL.Server.Grpc
         private static bool AddMutationSurface(
             VisibleTable v,
             IReadOnlyList<ColumnDto> keyColumns,
+            bool keyVisible,
             GrpcFieldNumberManifest manifest,
             List<GrpcMessage> messages,
             List<GrpcMethod> methods)
@@ -192,16 +214,25 @@ namespace BifrostQL.Server.Grpc
             }
 
             var orderedKeys = keyColumns.OrderBy(NumberOf).ToList();
-            var nonKeyColumns = v.Columns.Where(c => !c.IsPrimaryKey).OrderBy(NumberOf).ToList();
+            var nonKeyColumns = table.Columns.Where(c => !c.IsPrimaryKey).OrderBy(NumberOf).ToList();
 
             // Insert request: every column, all optional (explicit presence) — client sends what it sets.
             var insertRequest = $"Insert{table.GraphQlName}Request";
             var insertFields = new List<GrpcField>();
             var next = 1;
-            foreach (var column in v.Columns.OrderBy(NumberOf))
-                insertFields.Add(Field(column, next++, optional: true));
+            // A column the caller may not see keeps its number and is left out.
+            foreach (var column in table.Columns.OrderBy(NumberOf))
+            {
+                var number = next++;
+                if (v.Columns.Contains(column))
+                    insertFields.Add(Field(column, number, optional: true));
+            }
             messages.Add(new GrpcMessage(insertRequest, insertFields));
             messages.Add(new GrpcMessage($"Insert{table.GraphQlName}Response", MutationResultFields()));
+            methods.Add(new GrpcMethod(
+                $"Insert{table.GraphQlName}", insertRequest, $"Insert{table.GraphQlName}Response", ServerStreaming: false));
+            if (!keyVisible)
+                return usesTimestamp;
 
             // Update request: required key columns, then optional SET columns.
             var updateRequest = $"Update{table.GraphQlName}Request";
@@ -210,7 +241,11 @@ namespace BifrostQL.Server.Grpc
             foreach (var key in orderedKeys)
                 updateFields.Add(Field(key, next++, optional: true)); // explicit presence, as on Get
             foreach (var column in nonKeyColumns)
-                updateFields.Add(Field(column, next++, optional: true));
+            {
+                var number = next++;
+                if (v.Columns.Contains(column))
+                    updateFields.Add(Field(column, number, optional: true));
+            }
             messages.Add(new GrpcMessage(updateRequest, updateFields));
             messages.Add(new GrpcMessage($"Update{table.GraphQlName}Response", MutationResultFields()));
 
@@ -224,8 +259,6 @@ namespace BifrostQL.Server.Grpc
             messages.Add(new GrpcMessage(deleteRequest, deleteFields));
             messages.Add(new GrpcMessage($"Delete{table.GraphQlName}Response", MutationResultFields()));
 
-            methods.Add(new GrpcMethod(
-                $"Insert{table.GraphQlName}", insertRequest, $"Insert{table.GraphQlName}Response", ServerStreaming: false));
             methods.Add(new GrpcMethod(
                 $"Update{table.GraphQlName}", updateRequest, $"Update{table.GraphQlName}Response", ServerStreaming: false));
             methods.Add(new GrpcMethod(

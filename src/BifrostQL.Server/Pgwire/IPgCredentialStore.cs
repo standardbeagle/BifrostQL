@@ -15,7 +15,9 @@ namespace BifrostQL.Server.Pgwire
     /// shared secret with <see cref="PgScramVerifier.Derive(string, int, int)"/>. The store
     /// never holds the plaintext secret: the SCRAM path verifies the client proof against
     /// the StoredKey directly, and the cleartext path re-derives and compares in constant
-    /// time via <see cref="PgScramVerifier.VerifyPassword"/>.
+    /// time via <see cref="PgScramVerifier.VerifyPassword"/>. Its iteration count and salt length
+    /// are the ones <see cref="PgWireOptions.ScramIterations"/> and
+    /// <see cref="PgWireOptions.ScramSaltLength"/> declare; a login that differs is refused.
     /// </param>
     /// <param name="Principal">The authenticated identity this login maps to on success.</param>
     public sealed record PgLogin(PgScramVerifier Verifier, ClaimsPrincipal Principal);

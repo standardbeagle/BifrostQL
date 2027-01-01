@@ -1,130 +1,118 @@
 ---
-title: "Drag-and-Drop SQL Pivot Table Designer"
-description: "Cross-tabulate SQL tables or single-table saved queries with Rows, Columns, and Values wells, 250 ms debounced server queries, and CSV export."
+title: "Pivot Tables in the Workbench"
+description: "Build server-side cross-tabulations over SQL tables or saved queries in the BifrostQL workbench, with totals, cell formatting, drill-through, and CSV export."
 ---
 
 import DemoVideo from '../../../../components/DemoVideo.astro';
 
+Suppose you need to see where open orders are piling up by region without pulling raw rows into the browser or writing `CASE` queries by hand. The workbench's **Pivot** pane turns a SQL table or saved query into a cross-tabulation (a row-by-column summary grid) with totals, cell formatting, drill-through, and CSV export. Because it calls each table's `<table>Pivot` GraphQL root field, the database aggregates the rows and only the summary matrix comes back.
+
 <DemoVideo
-  scene="workbench-pivot"
-  title="Building a cross tabulation in the pivot wells"
-  description="Category into Rows, status into Columns, a counted measure into Values. The server cross-tabs; only the summary comes back."
+  scene="pivot"
+  title="Drag a pivot table together"
+  description="This walkthrough uses the BifrostQL desktop app to pivot an Orders table in SQL, drill into one cell's rows, save the view, and export a CSV."
 />
 
-The **pivot UI** is a drag-and-drop pivot table designer over the server
-[pivot](/BifrostQL/concepts/pivot/) surface — the table's `<table>Pivot` root
-field. The server computes the cross-tabulation and returns only the aggregated
-matrix. A pivot configuration saves as a
-[saved object](/BifrostQL/concepts/saved-objects/) of `type: query` (with
-definition `kind: "bifrost.pivot"` and `version: 1`).
+## Build a pivot on the shop database
 
-## Field wells
+To get the same numbers as below, create an empty SQL Server database and run [shop-two-years.sql](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/pivot/db/shop-two-years.sql) in it to create the four shop tables with 6 customers, 6 products, 240 orders, and 480 order items. Start the [workbench](/BifrostQL/guides/workbench/) and connect it to that database, or use your own database and swap in your table and column names. The pane displays readable labels like `Orders` and `Customer ID` instead of raw database names like `orders` and `customer_id`.
 
-- **Rows** — one or more row-key columns; all selected keys are sent together in
-  one query.
-- **Columns** — a single pivot column. A column placed in **Columns** cannot
-  also appear in **Rows**; picking it as the pivot column removes it from
-  **Rows**, and a definition that repeats it fails with
-  `A pivot column cannot also be a row field.`
-- **Values** — one value column paired with one aggregate function (`count`,
-  `sum`, `avg`, `min`, or `max`; default `count`).
+1. Open **Pivot** in the top bar. Pick **Orders** in **Table**, and leave **Source** on **Table**.
+2. Fill the three field wells (the drop zones that define the grid). Drag **Region** into **Rows** (or pick it from **Add a column**), drag **Status** into **Columns**, and drag **ID** into **Values** while leaving the aggregate on **Count**.
 
-The field list shows the schema-derived columns for the chosen source; you can
-drag fields into a well or pick them from each well's dropdown. Until **Rows**,
-**Columns**, and **Values** each have a selection, the pane shows `Choose rows,
-a pivot column, and a value to preview a server pivot.` Moving a field between
-wells waits 250 ms before sending a single pivot query.
-
-## Build, save, and export a pivot
-
-Using the Blog Quick Start `posts` table loaded with the **Full dataset** option (the default **Sample data** option gives smaller counts):
-
-1. Open the **Pivot** pane, set **Source** to **Table**, and pick `posts` in
-   **Table**.
-2. Drag `category_id` into **Rows** (or choose it from **Add a column**).
-3. Drag `status` into **Columns**.
-4. Drag `post_id` into **Values** and keep the default aggregate `count`.
-5. Wait 250 ms for the server pivot to return. The result grid displays two
-   header rows — `Row keys` over **Category Id**, and **Status** over the
-   distinct column values. `category_id` is a foreign key, so each row is named
-   by its category, as the data grid names it:
+   Until **Rows**, **Columns**, and **Values** each have a field, the pane shows `Choose rows, a pivot column, and a value to preview a server pivot.`
+3. Read the matrix that comes back. The grid displays two header rows, with `Row keys` over the grouping column **Region** and **Status** over the distinct status values, plus **Total** on the right and at the bottom:
 
 ```text
-Row keys        | Status
-Category Id     | archived | draft | published
-Technology      | 3        | 0     | 16
-Programming     | 4        | 5     | 14
-Web Development | 0        | 6     | 24
+Row keys | Status                     | Total
+Region   | cancelled | open | shipped |
+east     | 6         | 22   | 44      | 72
+north    | 4         | 15   | 29      | 48
+south    | 2         | 7    | 15      | 24
+west     | 9         | 29   | 58      | 96
+Total    | 21        | 73   | 146     | 240
 ```
 
-6. Enter a name in **Pivot name** (for example, `Posts by category and status`)
-   and click **Save pivot**. Reopen a saved pivot from the **Open saved pivot**
-   dropdown; clicking **Save pivot** again updates it in place using its
-   existing `id` and `version`.
-7. Click **Export CSV** to save the displayed matrix, with its totals when
-   they are shown, as `<pivot name>-export.csv` (through the save dialog in
-   the desktop window, as a download in a browser).
+4. Add a second grouping column to see foreign-key labels and subtotals. Pick **Customer ID** from **Add a column** in **Rows**. Because `Customer ID` links to `Customers`, the grid names each customer (`Ada Park`, `Ben Ortiz`, `Eli Moss`) instead of showing raw IDs, and it inserts a subtotal row after each region, such as `east subtotal` with `6`, `22`, `44`, and `72`. Click **Remove** next to **Customer ID** to return to one row per region.
 
-## Totals, formatting and drill-through
+While you try other columns, two server limits work differently: putting a column with more than 100 distinct values in **Columns** causes the server to refuse the request, while hitting the server's row limit cuts the grid and shows a notice instead of failing. See [Limits and server guards](#limits-and-server-guards) for both messages and how to narrow the source.
 
-**Show totals** (on by default) adds a **Total** column (each row's total), a
-**Total** row (each column's total and the grand total) and, with two or more
-row fields, a subtotal row after each value of the first row field. Every
-total is the server's own aggregate over the pivot's filter, asked for in one
-`<table>Aggregate` request after the pivot returns, never a sum of the cells:
-an average's total is the average over all its rows, and on a pivot cut at the
-server's row limit the totals still cover every row. A count's totals count
-the value column's non-empty values, as the pivot's cells do.
+### What the pane sends
 
-**Cell formatting** colours the body cells: **Colour scale** fills each cell
-on a sequential scale from the smallest to the largest value (a diverging
-scale around 0 when the values straddle it), with text in black or white,
-whichever reads 4.5:1 on the fill; **Data bars** draws a bar under each value,
-as long as its share of the largest. Each cell keeps its number, so the colour
-is never the only carrier. The formatting and the totals choice are saved
-with the pivot (`format: "scale" | "bars"`, `totals: false`).
-
-Each body cell is a button: **Enter** or a click opens the grid filtered to the
-rows the cell counts (each row field and the column value).
-
-### Query, response, and saved definition
-
-For that configuration, the UI sends one `postsPivot` GraphQL query:
+After you change a well, the pane waits 250 ms and then sends a `<table>Pivot` GraphQL query. For the `Region` by `Status` pivot above, it sends:
 
 ```graphql
 query Pivot {
-  postsPivot(
-    rowKeys: [category_id],
+  ordersPivot(
+    rowKeys: [region],
     pivotColumn: status,
-    valueColumn: post_id,
+    valueColumn: id,
     aggregate: count
   )
 }
 ```
 
-The server returns the cross-tab matrix as a JSON payload (trimmed to the first
-three rows):
+With **Show totals** checked (the default), the pane sends a second `<table>Aggregate` request after the pivot returns to compute the totals.
 
-```json
-{
-  "data": {
-    "postsPivot": {
-      "pivotColumn": "status",
-      "rowKeys": ["category_id"],
-      "columns": ["archived", "draft", "published"],
-      "rows": [
-        { "category_id": 1, "cells": { "archived": 3, "draft": 0, "published": 16 } },
-        { "category_id": 2, "cells": { "archived": 4, "draft": 5, "published": 14 } },
-        { "category_id": 3, "cells": { "archived": 0, "draft": 6, "published": 24 } }
-      ],
-      "truncated": false
-    }
-  }
-}
+## Field wells and aggregates
+
+| Well | Definition key | Behavior and defaults |
+| --- | --- | --- |
+| **Rows** | `rowKeys` | One or more grouping columns go here; a second column nests under the first and adds subtotal rows. |
+| **Columns** | `pivotColumn` | One pivot column goes here. Picking a column that's already in **Rows** moves it out of **Rows**, and **Add a column** in **Rows** hides the column currently in **Columns**. |
+| **Values** | `valueColumn`, `aggregate` | One value column pairs with **Count** (`count`, default), **Sum** (`sum`), **Average** (`avg`), **Minimum** (`min`), or **Maximum** (`max`). **Sum** and **Average** need a number column; **Count**, **Minimum**, and **Maximum** accept any column. |
+
+Two validation messages cover edge cases in the wells:
+
+- **Sum** and **Average** list only numeric columns in the **Values** picker (such as **ID** and **Customer ID** on `Orders`), and the server refuses non-numeric columns for those two aggregates. If the table has no numeric columns, the picker shows `No numeric column`.
+- A stored definition that repeats a column in both **Rows** and **Columns** fails with `A pivot column cannot also be a row field.`
+
+## Filtering with saved queries
+
+The pivot pane has no inline filter editor. To cross-tabulate a filtered slice of rows, build and save a single-table, join-free query with criteria in [Saved queries](/BifrostQL/guides/workbench/saved-queries/), then set **Source** to **Saved query** and pick it.
+
+The pane passes that query's filter as `$filter` on `<table>Pivot`, for example `query Pivot($filter: TableFilterordersInput)`. On the shop database, saving a query named `West orders` over `Orders` with the filter `Region equals west` and picking it here narrows the matrix to the `west` row: `9` cancelled, `29` open, `58` shipped, and a total of `96`.
+
+If you pick a saved query that references more than one table or includes a join, the pane refuses it with:
+
+```text
+Pivoting a saved query requires one backing table and no joins.
 ```
 
-Saving the pivot stores a `type: query` saved object whose `definition` has this
-shape:
+## Totals, formatting, and drill-through
+
+**Show totals** is checked by default; unchecking it hides the **Total** column, the **Total** row, and any subtotal rows. Because every total comes from the server's `<table>Aggregate` request instead of summing the cells in the browser, an **Average** total equals the true average across all rows, and totals stay complete even when the pivot hits the server's row limit. For **Count**, totals count non-empty values in the value column, matching the cells.
+
+When you choose **Minimum** or **Maximum** on a non-numeric column, the matrix cells still compute, while the totals area reports:
+
+```text
+Totals could not be computed: <label> is not a number, and totals add numbers.
+```
+
+**Cell formatting** defaults to **None**, which shades nothing. The other two styles add shading to body cells while keeping every number visible, so color is never the only signal:
+
+- **Colour scale** fills cells on a sequential scale from the smallest value to the largest, switching to a diverging scale around `0` when values cross zero. Cell text switches between black and white so it stays readable.
+- **Data bars** draws a bar inside each cell sized to its share of the largest magnitude.
+
+Only body cells that hold a value act as drill-through buttons; empty cells stay plain text. Click a populated cell, or focus it and press **Enter**, to open the Data grid filtered to that cell's row and column values. On the shop pivot, clicking `29` (the `west` and `open` cell) opens the Data grid with filter chips for `Region equals west` and `Status equals open`, and switching back to **Pivot** leaves your matrix intact. Drilling into `(null)` filters the grid to "is null", and drilling into `(empty)` filters to rows equal to the empty string.
+
+## Categories and foreign-key labels
+
+Missing and blank values use explicit markers so you can tell them apart:
+
+- `NULL` values display as `(null)`.
+- Empty strings display as `(empty)`.
+- Text that looks like a marker (`NULL`, `(null)`, `(empty)`, `(blank)`, or spaces only) appears in single quotes, such as `'NULL'`.
+
+Charts, Reports, and dashboard slicers label categories the same way.
+
+When a grouping or pivot column is a single-column foreign key to a table that has a label column, the grid and CSV exports show the linked row's label instead of the raw key. Each labeled cell keeps the raw key in its tooltip (such as `#3`), and rows stay in the server's key order. If two linked rows share a label, each appends its key (`Grace (#2)`, `Grace (#3)`). A key with no matching row in the linked table renders as `17 (no matching Product row)`.
+
+## Saving, updating, and exporting
+
+Type a name such as `Orders by region and status` in **Pivot name** and click **Save pivot**; the status line confirms `Saved "Orders by region and status".` On the desktop app, saved pivots are stored per connected database. Clicking **Save pivot** again updates the open pivot in place, keeping its `id` and incrementing its `version`. Saving a new pivot under a name that already exists prompts you to replace it.
+
+Saving stores a [saved object](/BifrostQL/concepts/saved-objects/) with `type: "query"` whose `definition` has the shape below (shown with **Colour scale** selected). The saved object's `version` counts saves, while `"version": 1` in the definition is its format and stays `1`:
 
 ```json
 {
@@ -132,76 +120,51 @@ shape:
   "version": 1,
   "source": {
     "kind": "table",
-    "table": "posts"
+    "table": "orders"
   },
-  "rowKeys": ["category_id"],
+  "rowKeys": ["region"],
   "pivotColumn": "status",
-  "valueColumn": "post_id",
-  "aggregate": "count"
+  "valueColumn": "id",
+  "aggregate": "count",
+  "format": "scale"
 }
 ```
 
-## Sources, results, and errors
+`format` is omitted for **None** and holds `"scale"` for **Colour scale** or `"bars"` for **Data bars**. `totals` is omitted when **Show totals** is checked and holds `false` when totals are off. A pivot saved over a saved query stores the query's backing table alongside `savedQueryRef`.
 
-- **Table and saved-query sources.** A pivot reads from a **Table** source or a
-  **Saved query** source. A saved-query source must reference one backing table
-  with no joins; multi-table or joined saved queries fail with
-  `Pivoting a saved query requires one backing table and no joins.`
-- **Filtering.** The pivot pane has no inline filter editor. To pivot a filtered
-  subset of rows, build and save a single-table, join-free query with criteria
-  in [Saved queries](/BifrostQL/guides/workbench/saved-queries/) and select it as
-  a **Saved query** source; the pane passes that query's filter as the `$filter`
-  variable on `<table>Pivot`.
-- **Result grid and empty vs. `NULL` categories.** The result grid renders
-  dynamic pivot-value columns next to the fixed row-key column group. A `NULL`
-  row key or pivot value reads `(null)` (the column the server names in
-  `nullColumn`), an empty string reads `(empty)`, and a text value that reads
-  like a marker (`NULL`, `(null)`, `(empty)`, `(blank)` or only spaces) is
-  shown quoted, such as `'NULL'`. The Charts and Reports panes name groups the
-  same way. Show rows on a `NULL` group opens the grid filtered to "is null";
-  on an empty one, to rows that equal the empty string.
-- **Foreign keys show their linked row's label.** A row key or pivot column
-  that is a single-column foreign key to a table with a label column of its own
-  shows each linked row's label, read by key from that table after the pivot
-  returns. The key stays on the cell as its tooltip (`#3`), two linked rows that
-  share a label each show their key (`Grace (#2)`, `Grace (#3)`), and **Export
-  CSV** writes the labels. Rows keep the server's order, by key. A key that
-  no row of the linked table has shows as `17 (no matching Product row)`,
-  including for a linked table labelled by its own key, whose other keys show
-  as themselves. When the linked table can't be read, the keys show.
-- **Cardinality guard.** The server caps distinct pivot values at
-  `PivotSurface.DefaultMaxPivotColumns` (100) and rejects a column with more
-  than 100 values in scope with:
+Other toolbar controls handle reopening, deleting, refreshing, and exporting:
 
-  ```text
-  Pivot column '<pivotColumn>' has 101 distinct values in scope, exceeding the limit of 100. Add a filter to narrow the pivot column, or pivot on a lower-cardinality column.
-  ```
+- **Open saved pivot** reloads a saved configuration with its formatting and totals settings. If you have unsaved edits, a confirmation dialog titled `Discard unsaved changes?` asks `The pivot has unsaved changes. Discard them and open "<name>"?` with **Cancel** and **Discard and open** buttons.
+- **Delete pivot** appears once a pivot is saved or opened. Clicking it asks `Delete the saved pivot "<name>"? This cannot be undone.` and then reports `Deleted "<name>".`
+- **Refresh** re-runs the active pivot query to pick up changed data in the database.
+- **Export CSV** uses the shared [export](/BifrostQL/guides/workbench/export/) utility and writes CSV only (no JSON). It exports the displayed matrix, headers, foreign-key labels, and totals (when shown) to `<pivot name>-export.csv` (such as `Orders by region and status-export.csv`), or `pivot-export.csv` when **Pivot name** is blank. For the shop pivot above, the file starts with `Region,cancelled,open,shipped,Total` and ends with a closing `Total` row. The desktop window opens a save dialog, while a browser downloads the file directly.
 
-  When a later pivot request fails with that
-  [cardinality-guard](/BifrostQL/concepts/pivot/#cardinality-cap) error, the UI
-  appends `Add a filter or choose a lower-cardinality column.` and keeps the
-  previous grid visible.
+## Limits and server guards
 
-- **Row limit.** The server returns pivot rows up to its
-  [`max-query-rows`](/BifrostQL/concepts/pivot/) ceiling and sets
-  `truncated: true` when more exist. The pane then shows `Showing the first <n>
-  rows: the server's row limit was reached and more rows exist.` above the grid.
-- **Saving a saved-query source.** A pivot over a saved query stores the saved
-  query's backing table with its `savedQueryRef`; you do not pick a table.
+### 100-column limit
 
-Export uses the shared [export](/BifrostQL/guides/workbench/export/) utility and
-supports CSV only (not JSON), writing the displayed matrix with its formatted
-column headers to `pivot-export.csv`.
+The server refuses a pivot request when **Columns** has more than 100 distinct values, and it stops counting one past that limit. If you drop **ID** into **Columns** on the 240-row `Orders` table, the pane keeps the previous grid on screen and shows the server's alert verbatim:
+
+```text
+Pivot column 'id' has more than 100 distinct values in scope, the most one pivot can have. Add a filter to narrow the pivot column, or pivot on a lower-cardinality column.
+```
+
+Narrow the source with a saved query, or pick a column with fewer distinct values. See the server's [100-column limit](/BifrostQL/concepts/pivot/#cardinality-cap) for the full rule.
+
+### Row limit
+
+Reaching the server's row limit cuts the returned grid and shows a notice; the request still succeeds. The server caps returned pivot rows with [`max-query-rows`](/BifrostQL/reference/metadata-keys/) (default `10,000`), configured in `BifrostQL:Metadata` on the host. One row in that window probes for additional rows, so a cut pivot displays `max-query-rows - 1` rows. For example, setting `:root { max-query-rows: 150 }` in the host's metadata and putting **ID** in **Rows** with **Status** in **Columns** displays 149 rows and shows this notice:
+
+```text
+Showing the first 149 rows: the server's row limit was reached and more rows exist. Narrow the source filter to see the rest. The totals cover every row, shown or not.
+```
+
+The final sentence appears only when **Show totals** is checked.
 
 ## Related
 
-- [Pivot / cross-tab queries](/BifrostQL/concepts/pivot/) — the GraphQL surface
-  this UI drives.
-- [Chart panel](/BifrostQL/guides/workbench/charts/) — one dimension, plotted
-  instead of tabulated.
-- [Dashboards](/BifrostQL/guides/workbench/dashboards/) — assemble chart,
-  count-card, and table tiles from saved objects (saved pivots cannot be pinned
-  as dashboard tiles).
-- [Saved queries](/BifrostQL/guides/workbench/saved-queries/) — single-table,
-  join-free saved queries that act as filtered pivot sources.
-- [Data workbench overview](/BifrostQL/guides/workbench/)
+- [Pivot / cross-tab queries](/BifrostQL/concepts/pivot/): the `<table>Pivot` GraphQL surface this pane drives, including server limits and SQL behavior.
+- [Chart panel](/BifrostQL/guides/workbench/charts/): single-dimension charts when you'd rather plot one dimension visually.
+- [Dashboards](/BifrostQL/guides/workbench/dashboards/): shared screens that pin saved charts, count cards, and tables (saved pivots can't be pinned as dashboard tiles).
+- [Saved queries](/BifrostQL/guides/workbench/saved-queries/): single-table, join-free filtered queries you can use as pivot sources.
+- [Data workbench overview](/BifrostQL/guides/workbench/): how to start the workbench and how Pivot fits alongside the Data grid, SQL editor, Charts, and Reports.

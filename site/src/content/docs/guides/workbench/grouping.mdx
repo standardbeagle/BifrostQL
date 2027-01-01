@@ -1,94 +1,104 @@
 ---
 title: "Server-Side Row Grouping in the BifrostQL Grid"
-description: "Group SQL table rows by column with server-computed counts and sums, URL-persisted gb and gs state, cap+1 truncation, and per-group expansion."
+description: "Group SQL table rows in the BifrostQL workbench with server-computed counts and sums, URL-saved state, group sorting, and per-group row expansion."
 ---
 
 import DemoVideo from '../../../../components/DemoVideo.astro';
 
+When an `orders` table holds 5,000 rows, paging through a flat grid won't tell you how many orders are `open`, `shipped`, or `cancelled`, or what each status adds up to. The [BifrostQL workbench](/BifrostQL/guides/workbench/), the built-in browser data grid, can group rows by one column on the server and return each value's count and an optional numeric sum across every matching row. If you need those same totals in your own code instead of the browser, run [aggregate queries](/BifrostQL/guides/aggregate-queries/) directly.
+
 <DemoVideo
-  scene="workbench-grid"
-  title="Grouping a 500-row table by column"
-  description="Server-computed group counts: 399 published, 65 draft, 36 archived, with inline editing switched off while grouping is active."
+  scene="big-table"
+  title="Filter, group and edit a big table"
+  description="BifrostQL's desktop app filters, sorts, groups, edits, and exports a 5,000-row SQL Server Orders table directly against the database."
 />
 
-The data grid groups rows by one column and fetches each group's count and optional sum from the server. Totals cover every matching row in the table rather than only the current page.
+## Group orders in the toolbar
 
-While grouping is active, inline cell editing, row selection, row edit and delete actions, and bulk mutations are disabled. Clear grouping to return to editing.
+You can follow along on any table in your own database, or load [busy-shop.sql](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/big-table/db/busy-shop.sql) (1,200 `customers` and 5,000 `orders`) and connect as shown in [Connect to the shop database](/BifrostQL/guides/desktop-app/#connect-to-the-shop-database) to match these numbers.
 
-## Grouping rows in the toolbar
+1. Open the **Orders** grid, click **Group by** in the toolbar, and pick **Status** (**No grouping** sits at the top of the menu above the table's columns). The URL changes to `/orders?gb=status`, the header reads `Grouped by Status` and `3 groups`, and each status lists its row count.
+2. Open the second dropdown that appears and pick **Sum Total** to add a numeric total beside each count, or leave it on **Count only** to omit sums. The URL adds `gs=total`, and the grid shows each group's count and sum together:
 
-1. Open the grouping dropdown in the grid toolbar (it reads **No grouping** until you choose a column) and pick a column. Grouping is available on unscoped table grids; relationship drill grids and by-key lookups do not show the control.
-2. Optionally pick a numeric column (`Int`, `Short`, `Byte`, `BigInt`, `Float`, or `Decimal`) in the second dropdown that appears once grouping is on (its options read **Sum** plus the column label) to show a server-computed sum beside each group count. Leave it on **Count only** to omit sums.
-3. Use **Group order** above the group list to sort groups by key (ascending or descending) or by count (high to low or low to high).
-4. Click a group key to expand its member rows, and click it again to collapse. Only one group expands at a time.
-5. Select **No grouping** in the grouping dropdown to clear grouping and return to the flat grid.
+   | Status | Count | Sum Total |
+   | --- | ---: | ---: |
+   | `cancelled` | 500 | `250,380.00` |
+   | `open` | 1,500 | `757,881.00` |
+   | `shipped` | 3,000 | `1,515,429.00` |
 
-## Two-tier fetch
+3. Open **Group order** above the group list to sort by `Status ascending`, `Status descending`, `Count high to low`, or `Count low to high`. Picking **Count high to low** puts the largest groups first (`shipped`, `open`, `cancelled`), and equal counts are ordered by group key. If a column has more groups than the grid displays, see [Group summary and truncation](#group-summary-and-truncation).
+4. Click **cancelled** to inspect rows in that group. The panel is for reading: it reports `500 matching members`, shows the first 50 rows as formatted JSON in the flat grid's current sort (`id_asc` here), and has no next page. To see more than 50, narrow the filter or clear the grouping. Only one group stays open at a time, so clicking **open** collapses `cancelled`.
+5. Open **Group by** and pick **No grouping** to return to the flat 5,000-row grid. Grouping clears and `gb` and `gs` leave the URL, even if you opened a grouped link such as `/orders?gb=status` directly.
 
-### Collapsed view
+### Why is a column missing from Sum?
 
-The collapsed view issues one grouped [aggregate](/BifrostQL/guides/aggregate-queries/) query returning group keys, `_count`, and an optional `_sum` over one numeric column.
+On `orders`, the sum dropdown lists only **Count only** and **Sum Total**. The menu lists every numeric column (whole numbers, decimals, floating point) that isn't a key, an identity, or a foreign key, so `id` and `customer_id` are left out even though they hold numbers.
 
-- The grid shows at most 1,000 groups in key order.
-- When the server's [`max-query-rows`](/BifrostQL/reference/configuration/) ceiling is lower than 1,001, the grid reads `_maxQueryRows` with the schema and shows at most `_maxQueryRows - 1` groups.
-- Every grouping query asks for one extra group (`page + 1`) as a truncation sentinel. For example, with `max-query-rows` set to `500`, the grid requests `limit: 500` and shows up to `499` groups.
-- When that extra group comes back, the header shows `First <N> groups` with a note that only the first `<N>` groups by key are shown and ordered, and that narrowing the filter reveals the rest.
+### Why can't I edit while grouped?
 
-Group headers page locally using the grid's current page size (**Previous groups** / **Next groups**).
+While grouping is active, the grid displays `Inline editing is disabled while grouping is active; expand a group to inspect its server-filtered members.` Inline cell editing, row selection checkboxes, row edit and delete buttons, and bulk edits and deletes stay disabled until you pick **No grouping**. The **Add** button stays, so you can still insert a new row.
 
-For `/posts?gb=status&gs=views` with the default ceiling, the grid sends:
+### Why is Group by missing from the toolbar?
+
+Grouping appears only on a full table view such as `/orders`. Single-record views opened by primary key (such as `/orders/7?gb=status`) and related-rows views drilled into from a parent record (such as `/orders/from/customers/1?gb=status`) hide the grouping controls and ignore `gb` and `gs` in the address.
+
+## What the grid asks the server
+
+The grid never downloads every row just to count them. Keeping groups collapsed sends one aggregate query across all matching rows, and expanding a group sends one filtered query for that group's rows.
+
+### Group summary and truncation
+
+Opening `/orders?gb=status` sends one grouped [aggregate](/BifrostQL/guides/aggregate-queries/) query to the server:
 
 ```graphql
 query GridGrouping {
-  postsAggregate(groupBy: [status], limit: 1001) {
+  ordersAggregate(groupBy: [status], limit: 1001) {
     status
     _count
-    _sum {
-      views
-    }
   }
 }
 ```
 
-Example response:
+The server returns one entry per group across the whole table:
 
 ```json
 {
   "data": {
-    "postsAggregate": [
-      { "status": "archived", "_count": 36, "_sum": { "views": 1420 } },
-      { "status": "draft", "_count": 65, "_sum": { "views": 210 } },
-      { "status": "published", "_count": 399, "_sum": { "views": 18450 } }
+    "ordersAggregate": [
+      { "status": "cancelled", "_count": 500 },
+      { "status": "open", "_count": 1500 },
+      { "status": "shipped", "_count": 3000 }
     ]
   }
 }
 ```
 
-### Sorting groups
+When you pick **Sum Total** (`/orders?gb=status&gs=total`), the query adds `_sum { total }` inside `ordersAggregate`.
 
-**Group order** sorts the returned group window by key or by count. Count ties break by group key ascending, and `NULL` keys sort before non-null keys. Keys typed as `BigInt` or `Decimal` arrive as decimal strings and compare numerically rather than lexicographically, avoiding IEEE-754 rounding past 53 bits; text columns containing digits keep text order.
+Notice `limit: 1001` in the request: the grid keeps at most the first 1,000 groups in key order (or one fewer than [`max-query-rows`](/BifrostQL/reference/configuration/) when the server limit is lower) and asks for one extra group beyond that cap so it can tell whether more groups exist on the server. When the host's `max-query-rows` limit is `300`, the grid asks for `limit: 300` and displays `First 299 groups`.
 
-When the group list is truncated, a count sort ranks only the returned key-order window. Group sort order lives in component state and resets to key ascending when you switch tables.
+If that extra group comes back, the grid cuts off the list in key order and shows a warning; **Count high to low** ranks only the returned groups, so a larger group past the cutoff won't appear. On `orders`, grouping by `customer_id` hits the cutoff and displays `First 1000 groups` along with `More than 1000 groups match. Only the first 1000 by Customer ID are shown and ordered; narrow the filter to see the rest.`
 
-### Expanding a group
+The number of group headers on a page follows **Rows per page**. With **Fit**, the default, the grid shows as many headers as fit in your window and pages through the rest with **Next groups**, so the page count changes when you resize the window.
 
-Clicking a group key fetches that group's member rows with the group key merged into the active filter through the query-builder helpers. Each expansion requests up to 50 rows (`limit: 50`, `offset: 0`) ordered by the active flat-grid sort, and shows the matching total (`N matching members`) above the returned rows, which render as formatted JSON rather than a grid. Member expansion has no next-page control; narrow the filter or clear grouping to inspect rows beyond the first 50.
+### Expanding a group's rows
 
-A `NULL` group key is labeled `(null)` and queried with `{_null: true}` rather than `{_eq: null}`. Empty strings remain `{_eq: ""}`.
-
-Expanding the `published` group on `/posts?gb=status` sends:
+Clicking a group adds its key to the active filter and fetches that group's rows. Expanding `cancelled` on `/orders?gb=status` sends:
 
 ```graphql
-query GridGroupMembers($member: String, $sort: [postsSortEnum!], $limit: Int, $offset: Int) {
-  posts(filter: {status: {_eq: $member}} sort: $sort limit: $limit offset: $offset) {
+query GridGroupMembers($filter: TableFilterordersInput, $sort: [ordersSortEnum!], $limit: Int, $offset: Int) {
+  orders(filter: $filter sort: $sort limit: $limit offset: $offset) {
     total
     offset
     limit
     data {
       id
-      title
+      customer_id
+      region
       status
-      views
+      total
+      ordered_at
+      note
     }
   }
 }
@@ -98,35 +108,47 @@ With variables:
 
 ```json
 {
-  "member": "published",
+  "filter": { "status": { "_eq": "cancelled" } },
   "sort": ["id_asc"],
   "limit": 50,
   "offset": 0
 }
 ```
 
+## Sorting and special group keys
+
+`Decimal` and `BigInt` keys sort by their numeric value rather than as text, while text columns that hold digits sort as text, so 10 comes before 9. Grouping `orders` by `total` (`gb=total`) returns 990 groups in numeric order (`10.50`, `11.50`, and up).
+
+Foreign-key columns such as `customer_id` work too. Each group displays the linked row's label (for example, `Ada Park`) and sorts by that label.
+
+`NULL` keys sort before non-null keys, and last when keys sort high to low. A `NULL` key is labeled `(null)` and expands with `{ _null: true }` instead of `{ _eq: null }`. Empty strings appear as their own group with a blank label and expand with `{ _eq: "" }`. On `orders`, grouping by `note` (`gb=note`) produces `6 groups`, including `(null)` with 4,995 rows (queried with `{"note": {"_null": true}}`) and a blank-label group for empty strings.
+
+## Filters, exports, and table navigation
+
+Active column filters (`cf`) and the header quick search (`filter`) apply before grouping, so groups count and sum only the rows that pass the filters. On `orders`, a column filter of `total >= 500` keeps its chip visible, passes `filter: $filter` on the aggregate request, and updates the `status` groups to 253 (`cancelled`), 757 (`open`), and 1,514 (`shipped`). When the grid can't apply a filter, it shows its error and sends no grouping request.
+
+When you choose **Export** to CSV while grouped, the CSV holds every row that passes the filters (all 5,000 rows on unfiltered `orders`), not the group lines.
+
+Switching to another table clears `gb` and `gs` from the URL and resets **Group order** to key ascending.
+
 ## Grouping in the URL
 
-Grouping state round-trips through URL query parameters alongside the grid's filter parameters. Loading a URL such as `/posts?gb=status&gs=views` restores the same grouping and sum column.
+The URL saves your grouping settings so you can bookmark or share a grouped view. Opening `/orders?gb=status&gs=total` restores the same grouping and sum column.
 
-| Parameter | Value | Behavior |
-| --- | --- | --- |
-| `gb` | Column GraphQL name (e.g. `status`) | Turns grouping on for that column. Unknown column names are ignored. Clearing `gb` also removes `gs`. |
-| `gs` | Numeric column GraphQL name (e.g. `views`) | Adds `_sum` for that column when `gb` is set. Non-numeric or unknown columns are ignored. |
-| `cf` | Serialized column filters | Composes with `gb` before grouping; preserved when `gb` or `gs` changes. |
-| `filter` | Header quick-filter JSON tuple | Composes with `gb` before grouping; preserved when `gb` or `gs` changes. |
+| Parameter | What it holds |
+| --- | --- |
+| `gb` | Grouping column (for example, `/orders?gb=status`) |
+| `gs` | Sum column, paired with `gb` (for example, `/orders?gb=status&gs=total`) |
+| `cf` | Serialized column filters from active chips |
+| `filter` | Search text from the grid header |
 
-Group sort order (`Group order`) is not stored in the URL. Switching tables removes `gb` and `gs` from the URL so a previous table's grouping does not carry into the new table's query.
-
-With an active column filter or header filter and grouping, the filters compose first and then the grouping, so totals match the filtered SQL. The group query uses the same filter builder as the grid; a filter the grid can't apply shows its error and no grouping request is sent. A relationship drill grid ignores the main grid's filters and grouping.
+Unknown or ineligible values (`gb=nope`, `gs=region`, `gs=id`) are ignored, and changing `gb` or `gs` keeps `cf` and `filter` in the URL. **Group order** isn't stored in the URL, so reloading a grouped link starts in key-ascending order. Browser **Back** and **Forward** restore the grid's table, sort, filters, and grouping with one history entry per change.
 
 ## Related
 
-- [Export](/BifrostQL/guides/workbench/export/) — a grouped grid exports every
-  matching row, not the visible page.
-- [Chart panel](/BifrostQL/guides/workbench/charts/) — plot the same grouped
-  aggregate.
-- [Tabular reports](/BifrostQL/guides/workbench/printable-tables/) — the same
-  grouping, printed as bands with subtotals.
-- [Aggregate queries](/BifrostQL/guides/aggregate-queries/)
-- [Data workbench overview](/BifrostQL/guides/workbench/)
+- [Chart panel](/BifrostQL/guides/workbench/charts/): Plot grouped counts and sums as charts.
+- [Tabular reports](/BifrostQL/guides/workbench/printable-tables/): Print grouped bands with subtotals.
+- [Export](/BifrostQL/guides/workbench/export/): See download formats and options across the workbench.
+- [Aggregate queries](/BifrostQL/guides/aggregate-queries/): Run the same grouped queries from your own code.
+- [Configuration](/BifrostQL/reference/configuration/): Adjust `max-query-rows` and other host limits.
+- [Data workbench overview](/BifrostQL/guides/workbench/): Browse, filter, follow relationships, and edit tables.

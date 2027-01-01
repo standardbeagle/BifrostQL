@@ -4,6 +4,7 @@ import { PathProvider } from '@standardbeagle/virtual-router';
 import { AppShellProvider } from '@bifrostql/app-shell';
 import type { AppMetadata } from '@bifrostql/app-shell';
 import { AttendanceByMemberReport } from './attendance-by-member-report';
+import { answerSchemaQuery } from '../test-support/server-schema';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
@@ -66,6 +67,10 @@ function createFetchMock(identity: TestIdentity | null) {
   graphqlRequests = [];
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
+    const schema = answerSchemaQuery(init);
+    if (schema) {
+      return schema;
+    }
 
     if (url.includes('/auth/session')) {
       if (identity === null) {
@@ -108,7 +113,7 @@ function createFetchMock(identity: TestIdentity | null) {
       json: () =>
         Promise.resolve({
           data: {
-            main_event_attendance: [
+            event_attendance: [
               {
                 id: 7,
                 event_id: 1,
@@ -173,7 +178,7 @@ describe('AttendanceByMemberReport', () => {
     // Assert
     await waitFor(() => {
       const query = graphqlRequests.find((r) =>
-        r.query.includes('main_event_attendance'),
+        /\bevent_attendance\b/.test(r.query),
       );
       expect(query).toBeDefined();
       expect(query!.query).toContain('member_id_asc');

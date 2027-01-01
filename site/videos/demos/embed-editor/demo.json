@@ -1,0 +1,96 @@
+{
+  "name": "embed-editor",
+  "posterAt": 88,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5786/",
+    "upstreamReadyMs": 420000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5786/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Put the editor in your own app",
+      "sub": "BifrostQL is a .NET library that serves your SQL database as a GraphQL API, with a React table editor."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Sam runs the shop and asks Priya, its developer, to change a price, <#0.2#> again. The Admin page is empty: every table needed lists, forms, and checks."
+      },
+      {
+        "id": "n2",
+        "text": "BifrostQL already serves the shop's SQL database as a GraphQL API, and it comes with a React table editor. The editor needs React Query, so Priya adds both packages with one npm install."
+      },
+      {
+        "id": "n3",
+        "text": "Priya puts one component on the Admin page, gives it one address, /graphql, and saves."
+      },
+      {
+        "id": "n3b",
+        "text": "Four tables appear right away. <#0.2#> Priya never listed them, because BifrostQL read them from the database.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n4",
+        "text": "Now Sam takes over. In Products, Sam double-clicks the Headlamp's 32.00, enters a new price of 29.50, and confirms the change by clicking Save all."
+      },
+      {
+        "id": "n4b",
+        "text": "SQL Server itself says <#0.15#> 29.50. It's really in the database.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n5",
+        "text": "What if Sam's finger slips? One line in the server's settings says a price can't go below 0."
+      },
+      {
+        "id": "n5b",
+        "text": "To test it, Sam opens the Headlamp's form and types minus 1."
+      },
+      {
+        "id": "n5c",
+        "text": "Right away, the form says, \"Price must be at least 0.\""
+      },
+      {
+        "id": "n5d",
+        "text": "And what happens without the form? Priya sends that same minus 1 straight to the server."
+      },
+      {
+        "id": "n5e",
+        "text": "It's refused again, and the Headlamp still costs <#0.15#> 29.50. The rule sits in the server, so the form isn't the only guard.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n6",
+        "text": "Here's Priya's code beside the live page. <#0.25#> Yes, that's really the whole Admin page: one component, just ten lines of code in the file.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n9",
+        "at": "card-outro+0.35",
+        "text": "The next price change is Sam's, and Priya isn't asked."
+      }
+    ]
+  },
+  "title": "Put the editor in your own app",
+  "description": "Watch Priya embed BifrostQL's table editor into the shop's React app so Sam can update product prices while the server enforces validation and read-only rules."
+}

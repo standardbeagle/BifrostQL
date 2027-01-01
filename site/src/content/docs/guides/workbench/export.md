@@ -1,39 +1,73 @@
 ---
 title: "CSV and JSON Database Export in BifrostQL"
-description: "Export full filtered SQL result sets to RFC 4180 CSV or BigInt-safe JSON with CWE-1236 formula guards, row-cap confirmation, and native save."
+description: "Export tables, SQL results, reports, charts, and pivots to CSV or JSON in BifrostQL, with formula guards, row caps, and custom save hooks."
 ---
 
-The data grid, the table sidebar, the [SQL console](/BifrostQL/guides/workbench/sql-editor/),
-and the visual query builder all export CSV and JSON. The
-[report runner](/BifrostQL/guides/workbench/printable-tables/) exports CSV beside
-its **Print** button. The export surfaces use the shared export utilities from
-`@standardbeagle/edit-db` (`buildCsv`, `buildJson`, and `exportAllRows`), so the
-formatting and safety rules below apply across every surface.
+Suppose finance asks for a spreadsheet of open orders from your SQL database, or you need a JSON dump of a filtered table for a script. The BifrostQL workbench exports data grids, table sidebar downloads, and SQL query results (including the visual query builder) to CSV or JSON, reports and pivots to CSV, and charts to CSV or PNG. If you need a formatted print layout instead of a raw data file, use [tabular reports](/BifrostQL/guides/workbench/printable-tables/).
 
-## How to export
+## Export a filtered table
 
-| Surface | Trigger | Formats | Scope |
-| --- | --- | --- | --- |
-| Data grid | **Export** dropdown in the grid toolbar | CSV, JSON | Full filtered and sorted result set across all pages (long-text columns included; non-PK binary columns excluded) |
-| Table sidebar | Kebab menu on any table row -> **Download CSV** / **Download JSON** | CSV, JSON | Unfiltered table across all pages without opening the grid |
-| SQL console & visual query builder | **Export CSV** / **Export JSON** buttons above the result grid | CSV, JSON | Materialized rows returned by the statement (subject to the bridge's `maxRows` limit, default 1,000) |
-| Report runner | **Export CSV** beside **Print** | CSV | The report's columns, headed by their labels, across all pages up to the 100,000-row cap |
+To follow along with the same counts and cell values, run [busy-shop.sql](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/big-table/db/busy-shop.sql) in an empty SQL Server database and open it in the workbench. That script creates 1,200 customers and 5,000 orders. If you haven't connected a database yet, start with [Launch the workbench](/BifrostQL/guides/workbench/#launch-the-workbench).
 
-The UI export controls do not expose a UTF-8 BOM toggle or an NDJSON toggle:
+1. Select **Orders** in the table sidebar to open the data grid.
+2. Narrow the grid to open orders so the export only pulls matching rows. Open the **Status column actions** menu, choose **Filter**, pick **Contains**, and enter `open`. See [filtering the data grid](/BifrostQL/guides/workbench/filtering/) for ranges, date pickers, quick search, and combining filters.
+3. Click the **Total** column label twice to sort descending. The pager at the bottom shows `1,500 rows` (for example, `Page 1 of 137 · 1,500 rows`; the page count follows your window height because rows per page defaults to Fit).
+4. Open **Export** in the grid toolbar and choose **CSV**. The workbench pages through every matching row across all pages and saves `orders-export.csv`.
 
-- Grid, table-sidebar, and SQL result-grid CSV exports prepend the UTF-8 BOM (`EF BB BF`) automatically so Excel opens the file as UTF-8.
-- UI JSON exports always emit a pretty-printed JSON array (`mode: 'array'`).
-- To omit the BOM or emit newline-delimited JSON (`mode: 'lines'`), call the programmatic helpers from `@standardbeagle/edit-db`.
+Open `orders-export.csv` and you'll see the header row followed by the highest open order:
 
-## Format and safety rules
+```text
+ID,Customer ID,Region,Status,Total,Ordered At,Note
+321,321,east,open,997.50,2026-11-17,
+```
 
-- **Full result set across pages.** A grid export with an active column filter and sort pages through the fetcher in chunks of 500 rows (default `pageSize`) until all matching rows are collected. The exported row count matches the server's `total` for that filter, up to the row cap.
-- **RFC 4180 CSV.** Rows are separated by CRLF (`\r\n`). Any field containing a comma, double quote, carriage return, or newline is wrapped in double quotes with internal quotes doubled (`""`). `NULL` (`null` or `undefined`) is written as a bare empty field, while an empty string (`""`) is written as a quoted empty pair (`""`) so the two stay distinguishable in the output bytes. `BigInt` values serialize as exact decimal strings, `Date` instances serialize as UTC ISO 8601 (`YYYY-MM-DDTHH:mm:ss.sssZ`), and non-`Date` objects are JSON-encoded.
-- **BigInt-safe JSON.** `buildJson` supports two modes: `'array'` (default, a pretty-printed JSON array with 2-space indentation) and `'lines'` (NDJSON, one compact JSON object per line separated by `\n`). `BigInt` values serialize as exact decimal strings rather than JavaScript numbers so 64-bit primary keys round-trip without precision loss past 2^53. `Date` instances serialize as UTC ISO 8601 (`YYYY-MM-DDTHH:mm:ss.sssZ`), `NULL` becomes JSON `null`, and empty strings remain `""`.
+Hiding a column with **Columns** only hides it on screen; hidden columns are still exported.
+
+The CSV header uses the grid's column labels, and `Customer ID` writes the raw foreign key (`321`) even though the grid shows the customer's name. If you need resolved display names instead, export CSV from the [report runner](/BifrostQL/guides/workbench/printable-tables/). The trailing comma marks a `NULL` `Note`.
+
+Choosing **JSON** from the same **Export** menu saves `orders-export.json` as a pretty-printed 2-space array. Unlike CSV, its keys use the database column names (`id`, `customer_id`), and decimals serialize as strings; order 321 includes `"total": "997.50"` and `"ordered_at": "2026-11-17"`.
+
+Every export reads all of its rows before writing the file, so a failed request while paging leaves no partial file and shows an `Export failed: ...` notice with the error message. Fix the underlying error and run the export again.
+
+## Where you can export
+
+CSV quoting and the formula guard work the same across every workbench surface, while what goes into the file depends on the view.
+
+| Surface | Trigger | Formats | Row limit | What gets exported |
+| --- | --- | --- | --- | --- |
+| Data grid | **Export** dropdown in the grid toolbar | CSV, JSON | 100,000 rows | The grid exports every filtered and sorted row across all pages, including long-text and hidden columns. It leaves out binary columns unless they're part of the primary key. |
+| Table sidebar | **Actions for `<Table>`** button, then **Download CSV** or **Download JSON** | CSV, JSON | 100,000 rows | The sidebar exports the whole unfiltered table without opening the grid. A full download shows a notice such as `Orders exported (5,000 rows)`. |
+| [SQL console](/BifrostQL/guides/workbench/sql-editor/) and visual query builder | **Export CSV** or **Export JSON** above the result grid | CSV, JSON | First 1,000 rows | Both share the same result grid and export the rows returned by the statement as `query-result-export.csv` or `query-result-export.json`. |
+| [Report runner](/BifrostQL/guides/workbench/printable-tables/) | **Export CSV** beside **Print** | CSV | 100,000 rows | The one file holds all the report's rows, with the column labels as headers, and is named after the report (for example, `orders.csv`). |
+| [Charts](/BifrostQL/guides/workbench/charts/) | **Export CSV** or **Export PNG** beside the chart | CSV, PNG | — | The CSV holds the plotted points shown in the chart instead of the underlying table rows, named after the chart (for example, `Orders-by-region.csv` and `Orders-by-region.png`). |
+| [Pivots](/BifrostQL/guides/workbench/pivot-ui/) | **Export CSV** | CSV | — | The export writes the pivot table as shown, totals included, named after the pivot (for example, `Orders by region and status-export.csv`). |
+
+The app has no setting to raise the SQL result cap. When a query such as `SELECT * FROM orders ORDER BY id` has more rows, the result header warns `Statement 1 · 1,000 rows: the first 1,000 only, the result has more. Add WHERE or LIMIT/TOP to narrow it`, so narrow the query or export from the data grid instead.
+
+## Row caps and cancellation
+
+Grid exports pull results in batches of 500 rows, and while an export is paging the toolbar button switches to **Cancel (`<fetched>`)**, such as `Cancel (26,000)`. Clicking **Cancel** stops the run, writes no partial file, and shows no error notice. Leaving the table cancels an in-flight export the same way.
+
+When a table goes over the row limit, such as an `order_items` table with `100,500` rows, the grid and the sidebar handle it differently.
+
+- **From the grid toolbar**, the workbench asks before downloading. The dialog is titled `Export the first rows only?` and reads `This export has 100,500 rows, over the 100,000 row limit. Only the first 100,000 rows will be exported.` with **Cancel** and **Export 100,000 rows** buttons. If you confirm, it writes the capped rows and shows the notice `Export truncated at 100,000 rows.`
+- **From the table sidebar**, the download truncates without asking, so don't assume a sidebar download holds an entire large table. The workbench shows that same truncation notice alongside a summary such as `Order Items exported (truncated to 100,000 of 100,500 rows)`.
+
+The `<Editor>` component doesn't expose a `rowCap` prop. If your embedded app needs a different ceiling or page size, call `exportAllRows` in the [programmatic API](#programmatic-api) directly.
+
+## CSV and JSON formatting
+
+CSV output follows RFC 4180 (the standard comma-separated values format): rows end with CRLF (`\r\n`), and any field containing a comma, double quote, carriage return, or newline is wrapped in double quotes with internal quotes doubled (`""`). Non-`Date` objects are JSON-encoded. Every CSV file the desktop app writes starts with a UTF-8 byte-order mark (BOM, `EF BB BF`) so Excel opens accented names cleanly, with no UI toggle to omit it; use `buildCsv` in the [programmatic API](#programmatic-api) when you need CSV without one.
+
+Both formats keep `NULL` and empty strings distinct. In CSV, `NULL` writes as a bare empty field while an empty string writes as a pair of double quotes (`""`), so downstream tools can tell them apart in the raw bytes. In JSON, `NULL` becomes `null` and an empty string stays `""`.
+
+`BigInt` values (JavaScript's arbitrary-precision integers) serialize as exact decimal strings in JSON so 64-bit primary keys survive JavaScript parsing without `Number` precision loss past `2^53`. In CSV, all digits of a `BigInt` or `Decimal` are written to the file, though CSV has no column types, so a spreadsheet may still round a long number when it opens it. Dates depend on the surface: UI exports write the date text returned by the server (on SQL Server in the walkthrough, the data grid writes `2026-01-01` while the SQL result grid includes a time part, `2026-01-01T00:00:00`), whereas JavaScript `Date` objects passed directly to `buildCsv` or `buildJson` format as UTC ISO 8601 (`YYYY-MM-DDTHH:mm:ss.sssZ`).
+
+`buildJson` defaults to `'array'` (the pretty-printed array the UI writes) and accepts `'lines'` for NDJSON (newline-delimited JSON, one compact object per line separated by `\n`). The UI has no toggle for NDJSON, so use the [programmatic API](#programmatic-api) when you need it.
 
 ### Example output
 
-Given these three rows passed to `buildCsv(headers, rows)` and `buildJson(headers, rows)`:
+Pass these three rows to `buildCsv(headers, rows)` and `buildJson(headers, rows)` to see how `BigInt`, quoting, `null`, empty strings, and `Date` objects come out:
 
 ```ts
 const headers = ['id', 'name', 'note', 'amount', 'created'];
@@ -44,7 +78,7 @@ const rows = [
 ];
 ```
 
-CSV output (`null` is bare empty `,,`, empty string is `""`, formula strings get a leading `'`, and numeric literals stay unprefixed):
+`buildCsv` writes:
 
 ```text
 id,name,note,amount,created
@@ -53,7 +87,7 @@ id,name,note,amount,created
 3,'=SUM(A1),'-5+cmd,10,2026-07-16T09:30:00.000Z
 ```
 
-JSON output (default `mode: 'array'`):
+`buildJson` with its default `mode: 'array'` writes:
 
 ```json
 [
@@ -81,41 +115,91 @@ JSON output (default `mode: 'array'`):
 ]
 ```
 
-### Formula-injection guard (CWE-1236)
+## Formula-injection guard
 
-In CSV output, any string cell starting with `=`, `+`, `-`, `@`, tab (`\t`), or carriage return (`\r`) gets a leading apostrophe (`'`) so spreadsheets open it as text instead of running it as a formula.
+Spreadsheets execute cells that start with certain characters as formulas, a bug class tracked as CWE-1236 (spreadsheet formula injection). In CSV output, only a string cell starting with `=`, `+`, `-`, `@`, tab (`\t`), or carriage return (`\r`) gets a leading apostrophe (`'`) so spreadsheets open it as plain text.
 
-Numeric values arrive typed and are left unchanged. Because BifrostQL returns `BigInt` and `Decimal` columns as decimal strings (to avoid IEEE 754 rounding past 15–17 significant digits), a string holding only a complete decimal numeric literal (`-5`, `+12.50`, `-1.5e3`) is exempt too. Any characters after the numeric literal still trigger the prefix.
+Typed JavaScript numbers stay as they are. Because BifrostQL returns `BigInt` and `Decimal` columns as decimal strings (see [Schema generation](/BifrostQL/concepts/schema-generation/)), strings holding only a complete decimal numeric literal (`-12.50`, `+12.50`, `-1.5e3`), `-Infinity`, or `NaN` are left alone. If a string starts with `+` or `-` and has any extra characters past the number (such as `+1+1` or `-5+cmd`), it still gets the prefix. A script that reads the CSV finds that apostrophe in the data; JSON has none.
 
-| Input value | JS type | CSV output | Rule applied |
-| --- | --- | --- | --- |
-| `=SUM(A1)` | `string` | `'=SUM(A1)` | Leading `=` prefixed |
-| `+1+1` | `string` | `'+1+1` | Non-numeric tail prefixed |
-| `-5+cmd` | `string` | `'-5+cmd` | Characters past numeric literal prefixed |
-| `@cmd` | `string` | `'@cmd` | Leading `@` prefixed |
-| `-5` | `number` | `-5` | Numeric value left unchanged |
-| `-12.50` | `string` | `-12.50` | Complete numeric literal exempt |
-| `+12.50` | `string` | `+12.50` | Complete numeric literal exempt |
-| `-1.5e3` | `string` | `-1.5e3` | Complete scientific numeric literal exempt |
+| Input value | JS type | CSV output |
+| --- | --- | --- |
+| `=SUM(A1)` | `string` | `'=SUM(A1)` |
+| `+1+1` | `string` | `'+1+1` |
+| `-5+cmd` | `string` | `'-5+cmd` |
+| `@cmd` | `string` | `'@cmd` |
+| `\tcmd` | `string` | `'\tcmd` |
+| `\rcmd` | `string` | `"'\rcmd"` |
+| `-5` | `number` | `-5` |
+| `-12.50` | `string` | `-12.50` |
+| `+12.50` | `string` | `+12.50` |
+| `-1.5e3` | `string` | `-1.5e3` |
+| `-Infinity` | `string` | `-Infinity` |
+| `NaN` | `string` | `NaN` |
 
-### Row cap and cancellation
+## Where saved files go
 
-The default row cap is `100,000` rows (`DEFAULT_ROW_CAP`) and the default paging batch size is `500` rows.
+In a web browser, exports download the file directly. In the desktop window, exports from every surface open your operating system's save dialog instead.
 
-- **Grid toolbar export:** When the server's `total` exceeds `100,000`, the grid asks for confirmation before paging and warns that only the first `100,000` rows will be exported. Confirming exports the first `100,000` rows and displays a truncation toast (`Export truncated at 100,000 rows.`).
-- **Table sidebar download:** Caps at `DEFAULT_ROW_CAP` (`100,000`) without a confirmation prompt and reports truncation in the completion toast.
-- **Cancellation:** While a grid export is paging, the toolbar button switches to **Cancel (`<fetched>`)**. Clicking **Cancel** aborts the signal passed to `fetchPage`, stops the in-flight request, writes no partial file, and suppresses error toasts. Unmounting the grid aborts any in-flight export the same way.
-- **Customizing the cap:** `<Editor>` does not expose a `rowCap` prop. Call `exportAllRows` directly with a custom `rowCap` (or `pageSize`) when you need a different limit.
+If you embed `<Editor>` in your own React app (see [embeddable data editor](/BifrostQL/guides/embedded-editor/)), pass a `saveFile` prop to handle downloads yourself. Every editor download goes through that prop, including binary downloads from the content viewer, which pass `encoding: 'base64'` with base64-encoded bytes in `content`. Check `encoding` and decode base64 payloads; otherwise your saver writes raw base64 text as the file.
+
+In the example below, `/api/exports` and its `X-Export-Filename` header stand in for an endpoint you write on your own server:
+
+```tsx
+import { Editor } from '@standardbeagle/edit-db';
+
+async function saveFile({
+  filename,
+  content,
+  mime,
+  encoding,
+}: {
+  filename: string;
+  content: string;
+  mime: string;
+  encoding?: string;
+}): Promise<void> {
+  const body =
+    encoding === 'base64'
+      ? Uint8Array.from(atob(content), (ch) => ch.charCodeAt(0))
+      : content;
+
+  const res = await fetch('/api/exports', {
+    method: 'POST',
+    headers: {
+      'Content-Type': mime,
+      'X-Export-Filename': filename,
+    },
+    body,
+  });
+  if (!res.ok) {
+    throw new Error(`Save failed (${res.status})`);
+  }
+}
+
+export function Admin() {
+  return <Editor uri="/graphql" saveFile={saveFile} />;
+}
+```
+
+If your `saveFile` throws or rejects, the editor surfaces the error with an `Export failed: ...` notice.
 
 ## Programmatic API
 
-Embedders can import the export helpers directly from `@standardbeagle/edit-db`:
+The export helpers behind the workbench are exported directly from `@standardbeagle/edit-db`.
 
-- `buildCsv(headers, rows, options?)` — `options.bom` defaults to `false`; pass `{ bom: true }` to prepend `UTF8_BOM`.
-- `buildJson(headers, rows, options?)` — `options.mode` is `'array'` (default) or `'lines'` (NDJSON).
-- `formatCsvCell(value)` — formats one cell with RFC 4180 quoting and CWE-1236 protection.
-- `exportAllRows(options)` — pages `fetchPage(offset, limit, signal)` until `total` or `rowCap` is reached, returning `{ content, rowCount, total, truncated }`.
-- `DEFAULT_ROW_CAP` (`100_000`), `UTF8_BOM`, `downloadTextFile`, `filenameFor`, and `mimeFor`.
+| Export | What it does |
+| --- | --- |
+| `buildCsv(headers, rows, options?)` | RFC 4180 CSV serializer; the workbench turns `options.bom` on for its own files, while in your own code it is off unless you pass `{ bom: true }`, which Excel needs. |
+| `buildJson(headers, rows, options?)` | BigInt-safe JSON serializer; `options.mode` defaults to `'array'`, and `'lines'` switches to NDJSON. |
+| `formatCsvCell(value)` | Single-cell CSV formatter with RFC 4180 quoting and the formula guard. |
+| `exportAllRows(options)` | Paged runner taking `headers`, `format`, `fetchPage(offset, limit, signal)`, and optional `pageSize`, `rowCap`, `signal`, and `onProgress`, returning `{ content, rowCount, total, truncated }`. |
+| `DEFAULT_ROW_CAP` | The `100_000`-row ceiling constant. |
+| `UTF8_BOM` | The UTF-8 byte-order mark string. |
+| `downloadTextFile` | Browser downloader that saves a string as a file. |
+| `filenameFor` | Filename helper that formats `<base>-export.<ext>`. |
+| `mimeFor` | MIME type helper for `'csv'` and `'json'`. |
+
+In the example below, `fetchMyPage` is your own function that loads one slice and returns `{ rows, total }`, with each row as a positional array aligned to `headers`:
 
 ```ts
 import {
@@ -131,7 +215,6 @@ const ndjson = buildJson(['id', 'name'], [[1, 'Ada'], [2, 'Grace']], { mode: 'li
 const result = await exportAllRows({
   headers: ['id', 'name'],
   format: 'json',
-  json: { mode: 'lines' },
   pageSize: 500,
   rowCap: DEFAULT_ROW_CAP,
   fetchPage: async (offset, limit, signal) => {
@@ -141,48 +224,12 @@ const result = await exportAllRows({
 });
 ```
 
-## Delivery
-
-In the browser, exports download a `Blob` through a transient `<a download>` element (`downloadTextFile`). On the desktop shell, the editor's exports (grid toolbar and the table sidebar's Download actions) route through the native `save-file` bridge: the OS save dialog picks the destination, a cancelled dialog writes nothing, and the shell displays `Saved <path>`. SQL console and visual query builder result grids download directly through the browser `Blob` path.
-
-Hosts embedding `<Editor>` can supply their own saver with the `saveFile` prop:
-
-```tsx
-import { Editor } from '@standardbeagle/edit-db';
-
-async function saveFile({
-  filename,
-  content,
-  mime,
-}: {
-  filename: string;
-  content: string;
-  mime: string;
-}): Promise<void> {
-  const res = await fetch('/api/exports', {
-    method: 'POST',
-    headers: {
-      'Content-Type': mime,
-      'X-Export-Filename': filename,
-    },
-    body: content,
-  });
-  if (!res.ok) {
-    throw new Error(`Save failed (${res.status})`);
-  }
-}
-
-export function Admin() {
-  return <Editor uri="/graphql" saveFile={saveFile} />;
-}
-```
-
-Throwing or rejecting inside `saveFile` surfaces the error through the editor's toast notification.
-
 ## Related
 
-- [Grid grouping](/BifrostQL/guides/workbench/grouping/) — grouping composes with export; the filter applies to both.
-- [Tabular reports](/BifrostQL/guides/workbench/printable-tables/) — the report runner prints; it has no CSV export control.
-- [Schema generation](/BifrostQL/concepts/schema-generation/) — why `BigInt` and `Decimal` columns are returned as decimal strings.
-- [Embeddable data editor](/BifrostQL/guides/embedded-editor/) — embedding `@standardbeagle/edit-db` and configuring `<Editor>` props.
-- [Data workbench overview](/BifrostQL/guides/workbench/)
+- [Filtering the data grid](/BifrostQL/guides/workbench/filtering/): Column filters, quick search, and scoped views narrow the grid before you export.
+- [Grid grouping](/BifrostQL/guides/workbench/grouping/): The grid groups rows on the server when you want counts and sums by category instead of raw rows.
+- [Tabular reports](/BifrostQL/guides/workbench/printable-tables/): The report runner formats print layouts with resolved foreign-key labels and exports CSV.
+- [SQL console](/BifrostQL/guides/workbench/sql-editor/): The SQL console runs ad-hoc queries and exports their results.
+- [Schema generation](/BifrostQL/concepts/schema-generation/): This page explains why BifrostQL returns `BigInt` and `Decimal` columns as decimal strings.
+- [Embeddable data editor](/BifrostQL/guides/embedded-editor/): This guide covers embedding `@standardbeagle/edit-db` and configuring `<Editor>` props.
+- [Data workbench overview](/BifrostQL/guides/workbench/): The overview covers launching `bifrostui`, connecting a database, and the rest of the workbench panes.

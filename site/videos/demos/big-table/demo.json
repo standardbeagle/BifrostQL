@@ -1,0 +1,107 @@
+{
+  "name": "big-table",
+  "posterAt": 97.4,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5411/",
+    "upstreamReadyMs": 420000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5411/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Filter, group and edit a big table",
+      "sub": "BifrostQL is an open source .NET library that serves your SQL database as an API and includes a desktop app for large tables."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Here's the Orders table: 5,000 rows, page after page. <#0.2#> Sam wants to call every customer with a big open order."
+      },
+      {
+        "id": "n1b",
+        "text": "This desktop app comes with BifrostQL, an open source .NET library that serves your SQL database as an API."
+      },
+      {
+        "id": "n2",
+        "text": "Nobody's scrolling all those pages, so Sam filters Total for greater or equal to 500."
+      },
+      {
+        "id": "n2b",
+        "text": "That leaves 2,524 orders."
+      },
+      {
+        "id": "n3",
+        "text": "For open orders, Sam adds Status contains open. Each filter is a chip above the grid, so nothing's hidden."
+      },
+      {
+        "id": "n3b",
+        "text": "The count's down to <#0.15#> 757 orders. That's the call list."
+      },
+      {
+        "id": "n4",
+        "text": "Larger orders have more at stake, so two clicks on Total put them first. The database sorts all 757, rather than just this page."
+      },
+      {
+        "id": "n5",
+        "text": "Where should Sam start? Grouping the same 757 by Region and adding up Total puts the region with the most orders first."
+      },
+      {
+        "id": "n5b",
+        "text": "South squeaks into first: <#0.2#> 210 open orders, just two more than east, worth 157,779.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n6",
+        "text": "That settles the region. Sam heads back to the rows and adds one more filter: Region contains south."
+      },
+      {
+        "id": "n6a",
+        "text": "210 orders are left, the largest still first."
+      },
+      {
+        "id": "n6c",
+        "text": "Sam opens the first one with Edit, writes \"Call Friday\" in the note, and saves."
+      },
+      {
+        "id": "n6b",
+        "text": "The note is in the row."
+      },
+      {
+        "id": "n7",
+        "text": "Sam wants the list for those calls, so Export saves it as CSV."
+      },
+      {
+        "id": "n7b",
+        "text": "The file holds <#0.2#> all 210, though the grid shows one page. That's the first order in it, and the note's there.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n7c",
+        "text": "Back on the grid, <#0.15#> the first call goes to Nadia Tanaka.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n8",
+        "at": "card-outro+0.35",
+        "text": "BifrostQL can't make the other 209 calls for Sam."
+      }
+    ]
+  }
+}

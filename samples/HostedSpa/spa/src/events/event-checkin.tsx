@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from '@standardbeagle/virtual-router';
 import {
-  entityKeyToQueryName,
   useAppMetadata,
   useSession,
 } from '@bifrostql/app-shell';
 import { useBifrostQuery } from '@bifrostql/react';
+import { useQueryNames, withQueryNames } from '../common/query-names';
 
 /** Qualified entity key of the event_attendance entity in the overlay. */
 const EVENT_ATTENDANCE_ENTITY_KEY = 'main.event_attendance';
@@ -70,7 +70,8 @@ interface MemberRow {
  * Must be mounted within an `AppShellProvider`, inside `AppLayout` /
  * `ProtectedRoute`.
  */
-export function EventCheckin() {
+function EventCheckinScreen() {
+  const resolveName = useQueryNames();
   const navigate = useNavigate();
   const params = useParams();
   const { entities, isLoading: metadataLoading, isError, error } =
@@ -82,16 +83,16 @@ export function EventCheckin() {
 
   const attendanceEntity = entities[EVENT_ATTENDANCE_ENTITY_KEY];
   const attendanceQueryName = useMemo(
-    () => entityKeyToQueryName(EVENT_ATTENDANCE_ENTITY_KEY),
-    [],
+    () => resolveName(EVENT_ATTENDANCE_ENTITY_KEY),
+    [resolveName],
   );
   const eventsQueryName = useMemo(
-    () => entityKeyToQueryName(EVENTS_ENTITY_KEY),
-    [],
+    () => resolveName(EVENTS_ENTITY_KEY),
+    [resolveName],
   );
   const membersQueryName = useMemo(
-    () => entityKeyToQueryName(MEMBERS_ENTITY_KEY),
-    [],
+    () => resolveName(MEMBERS_ENTITY_KEY),
+    [resolveName],
   );
 
   // Existing attendance rows for this event.
@@ -290,3 +291,5 @@ export function EventCheckin() {
     </section>
   );
 }
+
+export const EventCheckin = withQueryNames(EventCheckinScreen);

@@ -3,6 +3,8 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { PathProvider } from '@standardbeagle/virtual-router';
 import App from './App';
+import { HashPathProvider } from './common/hash-path-provider';
+import { answerSchemaQuery } from './test-support/server-schema';
 
 /** Identity contract mirror — see app-shell `AppIdentity`. */
 interface TestIdentity {
@@ -34,9 +36,33 @@ function identityWith(permissions: string[]): TestIdentity {
  * app-metadata probe, and GraphQL queries with empty fixtures. The session is
  * authenticated or not per the `identity` argument.
  */
-function createFetchMock(identity: TestIdentity | null) {
+function createFetchMock(
+  identity: TestIdentity | null,
+  /** The session a successful `/auth/login` opens. */
+  afterLogin?: TestIdentity,
+  /** Entities of the app-metadata overlay. */
+  entities: Record<string, unknown> = {},
+) {
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
+    const schema = answerSchemaQuery(init);
+    if (schema) {
+      return schema;
+    }
+
+    if (url.includes('/auth/login')) {
+      const body = JSON.parse(init?.body as string) as Record<string, unknown>;
+      const accepted = Boolean(body.login && body.password && afterLogin);
+      if (accepted) {
+        identity = afterLogin!;
+      }
+      return Promise.resolve({
+        ok: accepted,
+        status: accepted ? 204 : 400,
+        statusText: accepted ? 'No Content' : 'Bad Request',
+        json: () => Promise.resolve(null),
+      } as Response);
+    }
 
     if (url.includes('/auth/session')) {
       if (identity === null) {
@@ -72,7 +98,7 @@ function createFetchMock(identity: TestIdentity | null) {
         ok: true,
         status: 200,
         statusText: 'OK',
-        json: () => Promise.resolve({ entities: {} }),
+        json: () => Promise.resolve({ entities }),
       } as Response);
     }
 
@@ -117,7 +143,7 @@ describe('App auth gating', () => {
 
   it('renders the app and exposes logout for an authenticated session', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith([]));
 
     // Act
     render(
@@ -136,9 +162,85 @@ describe('App auth gating', () => {
     expect(screen.queryByTestId('login-screen')).not.toBeInTheDocument();
   });
 
+  // The session of the sample's own login carries no permissions.
+  it.each([
+    ['/', 'dashboard'],
+    ['/members', 'member-list-missing'],
+  ])('opens %s to a signed-in session with no permissions', async (path, testId) => {
+    globalThis.fetch = createFetchMock(identityWith([]));
+
+    render(
+      <PathProvider path={path}>
+        <App />
+      </PathProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId(testId)).toBeInTheDocument(),
+    );
+    expect(screen.queryByText(/403/)).not.toBeInTheDocument();
+  });
+
+  it('reaches the member list from the navigation', async () => {
+    window.location.hash = '';
+    globalThis.fetch = createFetchMock(identityWith([]), undefined, {
+      'main.members': { label: 'Members', fields: {} },
+    });
+    render(
+      <HashPathProvider>
+        <App />
+      </HashPathProvider>,
+    );
+
+    await userEvent.click(
+      await screen.findByRole('link', { name: 'Members' }),
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId('member-list')).toBeInTheDocument(),
+    );
+    expect(window.location.hash).toBe('#/members');
+  });
+
+  it('opens the screen the address names', async () => {
+    window.location.hash = '#/members';
+    globalThis.fetch = createFetchMock(identityWith([]));
+
+    render(
+      <HashPathProvider>
+        <App />
+      </HashPathProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId('member-list-missing')).toBeInTheDocument(),
+    );
+  });
+
+  it('leaves the login screen once the sign-in succeeds', async () => {
+    globalThis.fetch = createFetchMock(null, identityWith([]));
+    render(
+      <PathProvider path="/">
+        <App />
+      </PathProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('login-screen')).toBeInTheDocument(),
+    );
+
+    await userEvent.type(screen.getByLabelText(/email/i), 'admin@example.com');
+    await userEvent.type(screen.getByLabelText(/password/i), 'secret');
+    await userEvent.click(screen.getByRole('button', { name: /sign in/i }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('dashboard')).toBeInTheDocument(),
+    );
+    expect(screen.queryByTestId('login-screen')).not.toBeInTheDocument();
+  });
+
   it('posts to /auth/logout when the logout control is used', async () => {
     // Arrange
-    const fetchMock = createFetchMock(identityWith(['main.members.read']));
+    const fetchMock = createFetchMock(identityWith([]));
     globalThis.fetch = fetchMock;
     render(
       <PathProvider path="/">

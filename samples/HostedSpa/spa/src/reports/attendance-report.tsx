@@ -1,12 +1,12 @@
 import { useMemo } from 'react';
 import {
   buildColumns,
-  entityKeyToQueryName,
   useAppMetadata,
 } from '@bifrostql/app-shell';
 import { BifrostTable } from '@bifrostql/react';
 import type { SortOption } from '@bifrostql/react';
 import { ExportButton } from '../exports/export-button';
+import { useQueryNames, withQueryNames } from '../common/query-names';
 
 /** Props for {@link AttendanceReport}. */
 export interface AttendanceReportProps {
@@ -46,13 +46,14 @@ const EVENT_ATTENDANCE_ENTITY_KEY = 'main.event_attendance';
  * Must be mounted within an `AppShellProvider`, inside `AppLayout` /
  * `ProtectedRoute`.
  */
-export function AttendanceReport({ title, testId, sort }: AttendanceReportProps) {
+function AttendanceReportScreen({ title, testId, sort }: AttendanceReportProps) {
+  const resolveName = useQueryNames();
   const { entities, isLoading, isError, error } = useAppMetadata();
 
   const entity = entities[EVENT_ATTENDANCE_ENTITY_KEY];
   const queryName = useMemo(
-    () => entityKeyToQueryName(EVENT_ATTENDANCE_ENTITY_KEY),
-    [],
+    () => resolveName(EVENT_ATTENDANCE_ENTITY_KEY),
+    [resolveName],
   );
   const columns = useMemo(
     () => (entity ? buildColumns(entity) : []),
@@ -98,3 +99,5 @@ export function AttendanceReport({ title, testId, sort }: AttendanceReportProps)
     </section>
   );
 }
+
+export const AttendanceReport = withQueryNames(AttendanceReportScreen);

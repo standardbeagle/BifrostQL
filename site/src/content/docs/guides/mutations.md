@@ -558,7 +558,7 @@ used through GraphQL text and then through gRPC or MCP (or the reverse) answers
 | Front door | Where the id goes |
 |------|--------|
 | `/graphql` and `UseBifrostGraphQL` mounts | `_operationId` argument or `Idempotency-Key` header |
-| [Binary WebSocket](/BifrostQL/guides/binary-transport/#retrying-a-write-with-an-operation-id) | Frame field `operation_id`; `@bifrostql/binary-client` maps `Idempotency-Key` onto it |
+| [Binary WebSocket](/BifrostQL/guides/binary-transport/#mutations) | Frame field `operation_id`; `@bifrostql/binary-client` maps `Idempotency-Key` onto it |
 | [gRPC](/BifrostQL/guides/grpc/) | `idempotency-key` request metadata on `Insert`/`Update`/`Delete` |
 | [MCP](/BifrostQL/guides/mcp-server/) | `operation_id` argument of `bifrost_insert`/`bifrost_update`/`bifrost_delete` |
 | [RESP](/BifrostQL/guides/resp/) | None: the command grammar has no slot. A `required` table refuses RESP writes |
@@ -1020,7 +1020,7 @@ Common `errors[].extensions.code` values returned by mutations (see the full gen
 
 | `extensions.code` | When it occurs |
 |-------------------|----------------|
-| `NO_UPDATE_COLUMNS` | An update supplied no non-key column |
+| `NO_UPDATE_COLUMNS` | An update supplied nothing the caller may set: only key columns, or only columns the server owns |
 | `PARTIAL_PRIMARY_KEY` | A write supplied only part of a composite primary key |
 | `CONFLICT` | Unique/primary-key violation, stale `concurrency-token`, or concurrent state-machine change |
 | `SAVE_CONFLICT` | The database chose the write as a deadlock victim; nothing of it was saved and it may be retried ([details](#a-save-chosen-as-a-deadlock-victim)) |

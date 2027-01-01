@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from '@standardbeagle/virtual-router';
 import {
   buildColumns,
-  entityKeyToQueryName,
   useAppMetadata,
   useSession,
 } from '@bifrostql/app-shell';
@@ -17,6 +16,7 @@ import { getSavedViewOptions } from './saved-views';
 import { ExportButton } from '../exports/export-button';
 import { gateFinanceFields } from '../membership-plans/finance-fields';
 import { useWriteFeedback, WriteFeedbackRegion } from '../common/write-feedback';
+import { useQueryNames, withQueryNames } from '../common/query-names';
 
 /** Qualified entity key of the members entity in the app-metadata overlay. */
 const MEMBERS_ENTITY_KEY = 'main.members';
@@ -44,15 +44,16 @@ const INACTIVE_STATUS = 'inactive';
  * `main.members.write` — a Deactivate action wired to an update mutation that
  * sets the member's status to `inactive`.
  */
-export function MemberList() {
+function MemberListScreen() {
+  const resolveName = useQueryNames();
   const navigate = useNavigate();
   const { entities, isLoading, isError, error } = useAppMetadata();
   const { permissions } = useSession();
 
   const entity = entities[MEMBERS_ENTITY_KEY];
   const queryName = useMemo(
-    () => entityKeyToQueryName(MEMBERS_ENTITY_KEY),
-    [],
+    () => resolveName(MEMBERS_ENTITY_KEY),
+    [resolveName],
   );
 
   // Columns are overlay-driven, then finance-gated for non-finance sessions so
@@ -243,3 +244,5 @@ export function MemberList() {
     </section>
   );
 }
+
+export const MemberList = withQueryNames(MemberListScreen);

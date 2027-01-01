@@ -1,13 +1,13 @@
 import { useMemo, useState } from 'react';
 import {
   FieldControl,
-  entityKeyToQueryName,
   useAppMetadata,
   useSession,
 } from '@bifrostql/app-shell';
 import { useBifrostQuery } from '@bifrostql/react';
 import { canReadFinanceFields } from './finance-fields';
 import { useWriteFeedback, WriteFeedbackRegion } from '../common/write-feedback';
+import { useQueryNames, withQueryNames } from '../common/query-names';
 
 /** Qualified entity key of the dues_payments entity in the overlay. */
 const DUES_PAYMENTS_ENTITY_KEY = 'main.dues_payments';
@@ -130,7 +130,8 @@ async function workflowFailureMessage(response: Response): Promise<string> {
  * Must be mounted within an `AppShellProvider`, inside `AppLayout` /
  * `ProtectedRoute`.
  */
-export function RecordPayment() {
+function RecordPaymentScreen() {
+  const resolveName = useQueryNames();
   const { entities, isLoading: metadataLoading, isError, error } =
     useAppMetadata();
   const { permissions } = useSession();
@@ -146,20 +147,20 @@ export function RecordPayment() {
 
   const paymentEntity = entities[DUES_PAYMENTS_ENTITY_KEY];
   const paymentQueryName = useMemo(
-    () => entityKeyToQueryName(DUES_PAYMENTS_ENTITY_KEY),
-    [],
+    () => resolveName(DUES_PAYMENTS_ENTITY_KEY),
+    [resolveName],
   );
   const invoiceQueryName = useMemo(
-    () => entityKeyToQueryName(DUES_INVOICES_ENTITY_KEY),
-    [],
+    () => resolveName(DUES_INVOICES_ENTITY_KEY),
+    [resolveName],
   );
   const membersQueryName = useMemo(
-    () => entityKeyToQueryName(MEMBERS_ENTITY_KEY),
-    [],
+    () => resolveName(MEMBERS_ENTITY_KEY),
+    [resolveName],
   );
   const membershipQueryName = useMemo(
-    () => entityKeyToQueryName(MEMBER_MEMBERSHIPS_ENTITY_KEY),
-    [],
+    () => resolveName(MEMBER_MEMBERSHIPS_ENTITY_KEY),
+    [resolveName],
   );
 
   // Most recent recorded payments. `amount_cents` is requested only for
@@ -505,3 +506,5 @@ export function RecordPayment() {
     </section>
   );
 }
+
+export const RecordPayment = withQueryNames(RecordPaymentScreen);

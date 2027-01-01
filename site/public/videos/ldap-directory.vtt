@@ -1,0 +1,113 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:02.507
+Grafana wants an LDAP directory for sign-in.
+
+00:00:02.507 --> 00:00:04.330
+Everybody's already in Sam's SQL
+
+00:00:04.330 --> 00:00:06.439
+Server staff table, and a second list
+
+00:00:06.439 --> 00:00:08.433
+goes stale the day somebody leaves.
+
+00:00:08.733 --> 00:00:11.188
+BifrostQL lets that table be the directory.
+
+00:00:12.476 --> 00:00:14.974
+Here are staff and teams. Mia's in managers,
+
+00:00:14.974 --> 00:00:17.415
+Leo's in warehouse, and Priya's in support.
+
+00:00:18.673 --> 00:00:20.365
+BifrostQL is a .NET library.
+
+00:00:20.365 --> 00:00:22.660
+Its settings file maps staff to people
+
+00:00:22.660 --> 00:00:24.896
+in the directory and teams to groups.
+
+00:00:24.896 --> 00:00:26.708
+password_hash is used to check
+
+00:00:26.708 --> 00:00:28.883
+the sign-in and is never handed out.
+
+00:00:30.174 --> 00:00:32.322
+Staff already has its own password hashes,
+
+00:00:32.322 --> 00:00:33.959
+so Sam writes two short classes.
+
+00:00:33.959 --> 00:00:35.749
+One reads the hash and active flag.
+
+00:00:35.749 --> 00:00:38.050
+The other checks a password against the hash.
+
+00:00:39.499 --> 00:00:41.520
+Mia signs in and runs ldapsearch for Leo.
+
+00:00:41.520 --> 00:00:43.196
+Leo Grant comes back with an email
+
+00:00:43.196 --> 00:00:44.774
+address and the group warehouse,
+
+00:00:45.074 --> 00:00:46.902
+all straight from SQL Server.
+
+00:00:48.737 --> 00:00:50.750
+Ask for mail and the password hash,
+
+00:00:51.050 --> 00:00:52.576
+and only mail comes back.
+
+00:00:52.576 --> 00:00:55.141
+A wrong password gets Invalid credentials.
+
+00:00:56.573 --> 00:00:59.362
+Grafana's LDAP settings point at BifrostQL.
+
+00:00:59.362 --> 00:01:01.502
+People in managers become Admins.
+
+00:01:01.502 --> 00:01:03.253
+Everybody else is a Viewer.
+
+00:01:04.644 --> 00:01:07.725
+Mia's signed in. Grafana shows the role Admin.
+
+00:01:09.905 --> 00:01:12.359
+Leo, then Priya, sign in as Viewers.
+
+00:01:16.012 --> 00:01:18.115
+One update moves Leo to managers.
+
+00:01:18.115 --> 00:01:19.836
+The next time Leo signs in,
+
+00:01:20.136 --> 00:01:23.032
+it's as an Admin. Nobody touched a second list.
+
+00:01:24.772 --> 00:01:27.323
+Priya leaves. Sam sets active to zero.
+
+00:01:27.323 --> 00:01:29.605
+Grafana only asks LDAP at sign-in,
+
+00:01:29.605 --> 00:01:31.417
+so open sessions stay open,
+
+00:01:31.717 --> 00:01:33.835
+but Priya's next sign-in is refused.
+
+00:01:36.016 --> 00:01:37.814
+Grafana gets its directory.
+
+00:01:37.814 --> 00:01:40.212
+Sam keeps one list: the staff table.
+

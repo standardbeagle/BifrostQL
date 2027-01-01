@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from '@standardbeagle/virtual-router';
 import {
   FieldControl,
-  entityKeyToQueryName,
   useAppMetadata,
   useSession,
 } from '@bifrostql/app-shell';
@@ -13,6 +12,7 @@ import {
   buildUpdateMutation,
 } from '@bifrostql/react';
 import { buildEventFormFields } from './event-form-fields';
+import { useQueryNames, withQueryNames } from '../common/query-names';
 
 /** Qualified entity key of the events entity in the overlay. */
 const EVENTS_ENTITY_KEY = 'main.events';
@@ -46,7 +46,8 @@ const CREATE_PARAM = 'new';
  * Mirrors the `PlanForm` screen. Must be mounted within an `AppShellProvider`,
  * inside `AppLayout` / `ProtectedRoute`.
  */
-export function EventForm() {
+function EventFormScreen() {
+  const resolveName = useQueryNames();
   const navigate = useNavigate();
   const params = useParams();
   const { entities, isLoading: metadataLoading, isError, error } =
@@ -59,8 +60,8 @@ export function EventForm() {
 
   const entity = entities[EVENTS_ENTITY_KEY];
   const queryName = useMemo(
-    () => entityKeyToQueryName(EVENTS_ENTITY_KEY),
-    [],
+    () => resolveName(EVENTS_ENTITY_KEY),
+    [resolveName],
   );
 
   const canWrite = permissions.includes(MEMBERS_WRITE);
@@ -194,3 +195,5 @@ export function EventForm() {
     </section>
   );
 }
+
+export const EventForm = withQueryNames(EventFormScreen);

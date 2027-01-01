@@ -1,0 +1,89 @@
+{
+  "name": "grpc-reflection",
+  "posterAt": 56.5,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5381/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5381/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "gRPC straight from your SQL tables",
+      "sub": "BifrostQL stands in front of the SQL database you already have and serves its tables over gRPC."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Priya's packing service needs orders over gRPC. They live in Sam's SQL Server."
+      },
+      {
+        "id": "n2",
+        "text": "Usually somebody writes and maintains a proto file, a service, and queries."
+      },
+      {
+        "id": "n3",
+        "text": "BifrostQL is a .NET library. It reads your database schema and serves the tables over gRPC."
+      },
+      {
+        "id": "n4",
+        "text": "Sam adds a few lines to Program.cs. One settings line on orders keeps each login to its own region. The service and its contract come from the tables."
+      },
+      {
+        "id": "n5",
+        "text": "Sam points grpcurl at port 5090 with a token that says west. <#0.2#> It lists Get, List, and Stream for orders.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n6",
+        "text": "grpcurl describes an order's row with numbered fields, like status 4. <#0.25#> A client is built with those numbers, so they have to stay put. <#0.25#> A manifest file Sam keeps in the repo holds them."
+      },
+      {
+        "id": "n7",
+        "text": "Order 1 comes back for west. Order 2 exists, and it's east's. For west, <#0.2#> the answer is not found."
+      },
+      {
+        "id": "n8",
+        "text": "Priya exports the contract, and protoc builds the Python client. It signs in as west, asks for open orders, <#0.2#> and prints 1 and 4. Order 5 is open too, but it's east's.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n9",
+        "text": "Sam adds a channel column to orders and restarts the host. <#0.2#> Channel gets field 5; the numbers that were there stay as they were."
+      },
+      {
+        "id": "n10",
+        "text": "None of the client's files changed. <#0.2#> It still prints orders 1 and 4. Nobody had to rush a release.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n11",
+        "at": "card-outro+0.35",
+        "text": "Priya's packing service has its orders, and nobody wrote a gRPC service."
+      }
+    ]
+  }
+}

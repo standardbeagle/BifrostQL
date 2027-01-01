@@ -1,0 +1,75 @@
+{
+  "name": "price-history",
+  "posterAt": 45.0,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5541/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5541/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Track API changes in one table",
+      "sub": "BifrostQL reads your SQL database, serves it as a GraphQL API, and can log opted-in table edits to a history table."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "This is the shop's products table. Dana runs the shop, and the trail tent was 249 yesterday. <#0.2#> Now it's 219, and the row only keeps the new price. She can't tell who changed it."
+      },
+      {
+        "id": "n2",
+        "text": "To keep a trail, we add one __history table. BifrostQL reads the shop's SQL database and serves it as a GraphQL API. Two rules set __history and the sign-in key, then track name and price on products."
+      },
+      {
+        "id": "n3",
+        "text": "Dana lowers the tent to 199. Then Sam, who sells for the shop, raises it to 219. Both API updates return 1, the product key."
+      },
+      {
+        "id": "n4",
+        "text": "Dana queries productsHistory for product 1. <#0.2#> Two rows return with timestamps: Dana moved it from 249 to 199, and Sam moved it from 199 to 219.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n5",
+        "text": "Stock edits write no row, since only name and price opted in. Sending 219 again adds nothing. <#0.15#> You'll appreciate that when stock moves all day."
+      },
+      {
+        "id": "n6",
+        "text": "Sam tries to blame Dana, sending 218 with actor set to Dana. <#0.2#> He gets \"Unknown field.\" The server won't take his word for it. That name comes from the sign-in.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n7",
+        "text": "Here's the limit. Someone sets the tent to 1 in SQL Server. <#0.25#> A change made directly in SQL leaves no row, so productsHistory still has two.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n8",
+        "text": "Dana fixes it through the API, so a third row logs Dana from 1 to 249. <#0.2#> No earlier row ended at 1, so the gap shows, though the trail can't say who made it."
+      },
+      {
+        "id": "n9",
+        "at": "card-outro+0.35",
+        "text": "Now Dana can see who changed the price through the API."
+      }
+    ]
+  }
+}

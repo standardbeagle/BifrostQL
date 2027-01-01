@@ -1,0 +1,101 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:01.842
+Sam's label printer put 249
+
+00:00:01.842 --> 00:00:03.480
+dollars on a trail tent.
+
+00:00:03.480 --> 00:00:06.141
+That's the old price in the Redis copy,
+
+00:00:06.141 --> 00:00:07.574
+while SQL Server says
+
+00:00:07.874 --> 00:00:11.037
+259. The copy job hasn't caught up.
+
+00:00:12.346 --> 00:00:15.026
+BifrostQL stands in front of the SQL database
+
+00:00:15.026 --> 00:00:17.587
+you already have, and here it speaks Redis.
+
+00:00:18.883 --> 00:00:21.203
+Sam turns on the Redis port in the settings.
+
+00:00:21.203 --> 00:00:23.576
+The printer's client stays as it is; it needs
+
+00:00:23.576 --> 00:00:25.052
+the new address and a login.
+
+00:00:26.691 --> 00:00:30.343
+In redis-cli, we connect as west. A key is table,
+
+00:00:30.343 --> 00:00:33.249
+colon, key, so product 1 is products:1.
+
+00:00:33.249 --> 00:00:36.901
+GET returns the whole row, and the price in it is
+
+00:00:37.201 --> 00:00:39.249
+259 dollars.
+
+00:00:39.752 --> 00:00:41.703
+In SQL Server the tent goes
+
+00:00:41.703 --> 00:00:43.437
+on sale for 239 dollars.
+
+00:00:43.437 --> 00:00:45.027
+The same command shows
+
+00:00:45.327 --> 00:00:48.594
+239, and that's what the next label reads.
+
+00:00:50.404 --> 00:00:52.777
+The same printers also print packing slips,
+
+00:00:52.777 --> 00:00:55.260
+and west's slips must not show east's orders.
+
+00:00:55.260 --> 00:00:57.689
+One settings line on orders names the region
+
+00:00:57.689 --> 00:01:00.172
+column, and each login belongs to one region.
+
+00:01:01.157 --> 00:01:04.981
+As west, MGET for orders 1, 2, and 3 answers
+
+00:01:05.231 --> 00:01:06.942
+1, nil, 3.
+
+00:01:07.450 --> 00:01:09.788
+As east, the same command returns
+
+00:01:10.088 --> 00:01:13.218
+nil, 2, nil. A hidden order answers nil,
+
+00:01:13.218 --> 00:01:15.956
+the same as one that doesn't exist.
+
+00:01:17.835 --> 00:01:20.301
+A printer only reads, and writes are off
+
+00:01:20.301 --> 00:01:22.890
+until you turn them on, so SET is refused.
+
+00:01:23.190 --> 00:01:26.132
+For expiry or publish and subscribe, keep Redis.
+
+00:01:28.438 --> 00:01:30.434
+For Sam's labels and packing slips,
+
+00:01:30.434 --> 00:01:32.715
+nobody has to run that copy job anymore.
+
+00:01:33.916 --> 00:01:35.813
+The label says what the table says.
+

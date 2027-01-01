@@ -1,3 +1,4 @@
+using BifrostQL.Core.Model;
 using BifrostQL.Core.Storage;
 using GraphQL;
 using GraphQL.Resolvers;
@@ -42,13 +43,30 @@ namespace BifrostQL.Core.Resolvers
             // resolves exactly, a bare name resolves only when unique across
             // schemas; ambiguity and unknown are the same sanitized miss. Positive
             // resolve: the throwing lookup's message embeds the caller-supplied
-            // table name, which must never reach the wire (finding M31). A column miss
-            // below does name the column: the caller sent it, and it is of a table the caller sees.
-            if (!model.TryGetTableFromClientName(tableName, out var table))
+            // table name, which must never reach the wire (finding M31).
+            if (!UnlistedTable.TryResolve(model, tableName, context.UserContext, out var table))
                 throw BifrostErrorSink.LookupMiss(
-                    "The requested table was not found.",
+                    UnlistedTable.NotFoundMessage,
                     $"File delete table miss: '{tableName}'.",
                     nameof(FileDeleteResolver));
+
+            try
+            {
+                return await ClearAsync(context, bifrost, table, columnName, recordId, concurrencyToken);
+            }
+            catch (Exception ex) when (UnlistedTable.Hides(ex, table, context.UserContext))
+            {
+                throw UnlistedTable.NotFound(table, ex.Message, nameof(FileDeleteResolver));
+            }
+        }
+
+        private async Task<bool> ClearAsync(
+            IBifrostFieldContext context, BifrostContextAdapter bifrost, IDbTable table, string columnName,
+            string recordId, string? concurrencyToken)
+        {
+            var model = bifrost.Model;
+            // A column miss names the column: the caller sent it, and a table they are not shown
+            // answers as a missing one instead (UnlistedTable).
             if (!table.ColumnLookup.TryGetValue(columnName, out var column))
                 throw new BifrostExecutionError($"Column '{columnName}' was not found on the requested table");
 

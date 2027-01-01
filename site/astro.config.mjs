@@ -180,6 +180,7 @@ export default defineConfig({
 						{ label: 'Forms & Subforms', slug: 'guides/workbench/forms' },
 						{ label: 'Tabular Reports', slug: 'guides/workbench/printable-tables' },
 						{ label: 'SQL Editor', slug: 'guides/workbench/sql-editor' },
+						{ label: 'Performance Pane', slug: 'guides/workbench/performance' },
 						{ label: 'ER Diagram', slug: 'guides/workbench/erd' },
 						{ label: 'Export Everywhere', slug: 'guides/workbench/export' },
 						{ label: 'Chart Panel', slug: 'guides/workbench/charts' },

@@ -1,0 +1,84 @@
+{
+  "name": "closed-records",
+  "posterAt": 61.0,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5451/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5451/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Closed means closed",
+      "sub": "BifrostQL is a .NET library that serves your SQL schema as a GraphQL API with write rules in config."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "This report shows one west order, closed by Priya in accounts. Sam in sales changes order 1's region to east, <#0.15#> and it goes through. Run the report again, and it says east. Now the report Priya sent out doesn't match. You've probably chased that mismatch."
+      },
+      {
+        "id": "n2",
+        "text": "BifrostQL is a .NET library that serves your SQL schema as a GraphQL API. So closed orders stay closed, a rule in its appsettings.json stops any write to them. Adding a line doesn't write to the order, so a second rule stops new lines."
+      },
+      {
+        "id": "n3",
+        "text": "To try the rules, we put order 1 back to west and open. Priya closes it. The rule checks the status in the table before the write: it's open, so closing goes through, <#0.2#> and now it's closed."
+      },
+      {
+        "id": "n4",
+        "text": "Sam in sales tries changing order 1's region to east again. <#0.2#> BifrostQL refuses: \"This record can no longer be changed this way.\"",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n5",
+        "text": "Sam tries deleting it, and that's refused. Then Ana, an admin, tries setting it back to open, <#0.2#> and Ana's refused too, because the rule checks the order, whoever's asking."
+      },
+      {
+        "id": "n6",
+        "text": "Sam tries adding a line to order 1. <#0.2#> BifrostQL stops that too: \"A referenced row can no longer be used.\" In order_items, there are still two lines for order 1.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n7",
+        "text": "Keep in mind, though, that those two lines can still be edited or deleted. They'll need a rule of their own.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n8",
+        "text": "Run the report again, <#0.15#> and it still says west, 1, as Priya sent it.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n9",
+        "at": "card-outro+0.35",
+        "text": "Once an order's closed, that report stays right."
+      }
+    ]
+  }
+}

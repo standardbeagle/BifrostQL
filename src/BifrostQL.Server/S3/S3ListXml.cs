@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using BifrostQL.Core.Utils;
 
 namespace BifrostQL.Server.S3
 {
@@ -123,7 +124,7 @@ namespace BifrostQL.Server.S3
             => etag.StartsWith('"') ? etag : $"\"{etag}\"";
 
         private static string Timestamp(DateTime value)
-            => value.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
+            => UtcInstant.Of(value).ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
 
         private static string Escape(string value) => value
             .Replace("&", "&amp;")

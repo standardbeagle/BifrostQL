@@ -94,10 +94,47 @@ namespace BifrostQL.Server.Ldap
             }
             catch
             {
-                await ssl.DisposeAsync();
+                await DisposeQuietlyAsync(ssl).ConfigureAwait(false);
                 throw;
             }
             return ssl;
         }
+
+        /// <summary>
+        /// Ends a TLS session: sends close_notify, so the peer sees an orderly close and not a
+        /// truncation, and frees the session. Never throws for a transport that is already gone or
+        /// cut by its deadline: that is how a session ends, not a server fault. The transport under
+        /// <paramref name="ssl"/> has to bound its own writes (<see cref="ProtocolWriteDeadlineStream"/>),
+        /// or a peer that does not read holds this call.
+        /// </summary>
+        public static async Task CloseAsync(SslStream ssl)
+        {
+            try
+            {
+                await ssl.ShutdownAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex) when (IsTransportGone(ex))
+            {
+                // Nothing can be said on this connection any more; dispose still frees the session.
+            }
+            await DisposeQuietlyAsync(ssl).ConfigureAwait(false);
+        }
+
+        // An SslStream that leaves its transport open flushes it on dispose, so dispose throws when
+        // the token that ended the session has already cancelled the transport's writes. The TLS
+        // state is freed all the same.
+        private static async Task DisposeQuietlyAsync(SslStream ssl)
+        {
+            try
+            {
+                await ssl.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex) when (IsTransportGone(ex))
+            {
+            }
+        }
+
+        private static bool IsTransportGone(Exception ex)
+            => ex is IOException or ObjectDisposedException or InvalidOperationException or OperationCanceledException;
     }
 }

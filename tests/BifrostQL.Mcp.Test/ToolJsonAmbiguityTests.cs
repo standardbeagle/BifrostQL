@@ -42,14 +42,14 @@ namespace BifrostQL.Mcp.Test
         };
 
         [Fact]
-        public void ResolveTable_RawOverloads_ThrowOnACrossSchemaDuplicateName()
+        public void ResolveTable_ThrowsOnACrossSchemaDuplicateName()
         {
             var model = ModelWithDuplicateName();
             var userContext = new Dictionary<string, object?>();
             var visible = SchemaReadVisibility.Project(model, userContext);
 
-            var viaContext = () => ToolJson.ResolveTable(model, userContext, "items");
-            var viaVisible = () => ToolJson.ResolveTable(model, visible, "items");
+            var viaContext = () => ToolJson.ResolveTable(model, userContext, "items", PolicyAction.Update);
+            var viaVisible = () => ToolJson.ResolveVisibleTable(model, visible, "items");
 
             viaContext.Should().Throw<ToolPromptException>().WithMessage("*ambiguous*");
             viaVisible.Should().Throw<ToolPromptException>().WithMessage("*ambiguous*");
@@ -78,8 +78,7 @@ namespace BifrostQL.Mcp.Test
             var userContext = new Dictionary<string, object?>();
             var visible = SchemaReadVisibility.Project(model, userContext);
 
-            ToolJson.ResolveTable(model, userContext, "items").Should().BeSameAs(readable);
-            ToolJson.ResolveTable(model, visible, "items").Should().BeSameAs(readable);
+            ToolJson.ResolveTable(model, userContext, "items", PolicyAction.Update).Should().BeSameAs(readable);
             ToolJson.ResolveVisibleTable(model, visible, "items").Table.Should().BeSameAs(readable);
         }
 
@@ -96,10 +95,37 @@ namespace BifrostQL.Mcp.Test
             };
             var userContext = new Dictionary<string, object?>();
 
-            var act = () => ToolJson.ResolveTable(model, userContext, "items");
+            var act = () => ToolJson.ResolveTable(model, userContext, "items", PolicyAction.Update);
 
             act.Should().Throw<ToolPromptException>()
                 .WithMessage("*Unknown table*").And.Message.Should().NotContain("ambiguous");
+        }
+
+        [Theory]
+        [InlineData("items", PolicyAction.Create, true)]
+        [InlineData("sales.items", PolicyAction.Create, true)]
+        [InlineData("items", PolicyAction.Delete, false)]
+        [InlineData("sales.items", PolicyAction.Delete, false)]
+        public void AWriteOnlyTable_ResolvesForTheActionItsPolicyGrants(string name, PolicyAction action, bool resolves)
+        {
+            var table = Table("sales", "items", policyActions: "create");
+            var model = new DbModel { Tables = [table], Metadata = new Dictionary<string, object?>() };
+
+            var act = () => ToolJson.ResolveTable(model, new Dictionary<string, object?>(), name, action);
+
+            if (resolves) act().Should().BeSameAs(table);
+            else act.Should().Throw<ToolPromptException>().WithMessage("*Unknown table*");
+        }
+
+        [Fact]
+        public void ADottedTableName_ResolvesWhenTheQualifiedReadingIsClosedToTheCaller()
+        {
+            var closed = Table("hr", "items", policyActions: "create");
+            var dotted = Table("dbo", "hr.items");
+            var model = new DbModel { Tables = [closed, dotted], Metadata = new Dictionary<string, object?>() };
+
+            ToolJson.ResolveTable(model, new Dictionary<string, object?>(), "hr.items", PolicyAction.Update)
+                .Should().BeSameAs(dotted);
         }
 
         [Fact]
@@ -109,7 +135,7 @@ namespace BifrostQL.Mcp.Test
             var model = new DbModel { Tables = [only], Metadata = new Dictionary<string, object?>() };
             var visible = SchemaReadVisibility.Project(model, new Dictionary<string, object?>());
 
-            ToolJson.ResolveTable(model, new Dictionary<string, object?>(), "orders").Should().BeSameAs(only);
+            ToolJson.ResolveTable(model, new Dictionary<string, object?>(), "orders", PolicyAction.Update).Should().BeSameAs(only);
             ToolJson.ResolveVisibleTable(model, visible, "orders").Table.Should().BeSameAs(only);
         }
 
@@ -125,8 +151,8 @@ namespace BifrostQL.Mcp.Test
             var userContext = new Dictionary<string, object?>();
             var visible = SchemaReadVisibility.Project(model, userContext);
 
-            ToolJson.ResolveTable(model, userContext, "sales.items").Should().BeSameAs(sales);
-            ToolJson.ResolveTable(model, visible, "dbo.items").Should().BeSameAs(dbo);
+            ToolJson.ResolveTable(model, userContext, "sales.items", PolicyAction.Update).Should().BeSameAs(sales);
+            ToolJson.ResolveTable(model, userContext, "dbo.items", PolicyAction.Update).Should().BeSameAs(dbo);
             ToolJson.ResolveVisibleTable(model, visible, "sales.items").Table.Should().BeSameAs(sales);
 
             foreach (var listed in visible.Select(v => SchemaReadVisibility.ClientName(visible, v.Table)))

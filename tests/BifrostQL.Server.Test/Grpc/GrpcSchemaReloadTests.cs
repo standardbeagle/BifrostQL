@@ -131,6 +131,10 @@ namespace BifrostQL.Server.Test.Grpc
             var delete = () => client.DeleteAsync("documents", new Dictionary<string, object?> { ["id"] = 1L }, User());
             (await delete.Should().ThrowAsync<RpcException>()).Which.Status.StatusCode.Should().Be(StatusCode.Unimplemented);
 
+            // Without a credential the answer is the one for any method name.
+            var anonymous = () => client.DeleteAsync("documents", new Dictionary<string, object?> { ["id"] = 1L }, new Metadata());
+            (await anonymous.Should().ThrowAsync<RpcException>()).Which.Status.StatusCode.Should().Be(StatusCode.Unauthenticated);
+
             var rows = await client.ListAsync("documents", User(), orderBy: "id asc");
             rows.Select(r => r["title"]).Should().Equal("renamed", "second");
         }

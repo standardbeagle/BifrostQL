@@ -114,18 +114,9 @@ namespace BifrostQL.Server.Ldap
             if (_ownsInner)
             {
                 if (_inner is System.Net.Security.SslStream ssl)
-                {
-                    try
-                    {
-                        await ssl.ShutdownAsync().ConfigureAwait(false);
-                    }
-                    catch (Exception ex) when (ex is IOException or ObjectDisposedException
-                                                  or InvalidOperationException or OperationCanceledException)
-                    {
-                        // The transport is gone or cut by its deadline; dispose still frees the session.
-                    }
-                }
-                await _inner.DisposeAsync().ConfigureAwait(false);
+                    await LdapTlsProvider.CloseAsync(ssl).ConfigureAwait(false);
+                else
+                    await _inner.DisposeAsync().ConfigureAwait(false);
             }
             await base.DisposeAsync().ConfigureAwait(false);
         }

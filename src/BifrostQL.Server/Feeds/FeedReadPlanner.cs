@@ -4,6 +4,7 @@ using System.Text;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
+using BifrostQL.Core.Utils;
 
 namespace BifrostQL.Server.Feeds
 {
@@ -214,7 +215,9 @@ namespace BifrostQL.Server.Feeds
                 Link = options.Link,
                 Description = options.Description,
                 Author = options.Author,
-                FeedId = options.Link,
+                // Name-based like the item ids, so it depends on neither the route's spelling, the
+                // format nor the request's host. An item name starts with the table name, never "\u001E".
+                FeedId = "urn:uuid:" + Uuid5(FeedNamespace, $"\u001Efeed\u001F{options.Link}\u001F{table.GraphQlName}").ToString("D"),
                 Updated = items.Count > 0 ? items.Max(item => item.Timestamp) : null,
                 Items = items,
             };
@@ -332,7 +335,7 @@ namespace BifrostQL.Server.Feeds
             string s => s,
             bool b => b ? "true" : "false",
             Guid g => g.ToString("D"),
-            DateTime dt => dt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
+            DateTime dt => UtcInstant.Of(dt).ToString("O", CultureInfo.InvariantCulture),
             DateTimeOffset dto => dto.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
             IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
             _ => throw new FeedException(
@@ -377,7 +380,7 @@ namespace BifrostQL.Server.Feeds
 
             return value switch
             {
-                DateTime dt => (dt.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(dt, DateTimeKind.Utc) : dt).ToUniversalTime(),
+                DateTime dt => UtcInstant.Of(dt),
                 DateTimeOffset dto => dto.UtcDateTime,
                 // A provider that surfaces a datetime column as its TEXT storage class (SQLite hands back
                 // System.String, not DateTime) still has to yield the same UTC instant the DateTime path
@@ -408,7 +411,7 @@ namespace BifrostQL.Server.Feeds
         private static string Stringify(object value) => value switch
         {
             string s => s,
-            DateTime dt => dt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
+            DateTime dt => UtcInstant.Of(dt).ToString("O", CultureInfo.InvariantCulture),
             DateTimeOffset dto => dto.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
             IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
             _ => value.ToString() ?? string.Empty,

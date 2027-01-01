@@ -18,15 +18,15 @@ namespace BifrostQL.Server.Feeds
     /// The conditional-GET facts for a rendered feed: a validator <see cref="ETag"/> and a
     /// <see cref="LastModified"/> instant derived ONLY from the authorized, transformer-filtered result
     /// set (<see cref="FeedDocument"/>) plus the request representation (format + caller identity
-    /// partition), and whether the request's <c>If-None-Match</c>/<c>If-Modified-Since</c> preconditions
-    /// mean a 304 may be served.
+    /// partition), and whether the request's <c>If-None-Match</c> precondition means a 304 may be
+    /// served.
     ///
     /// <para>Two security properties are structural here, not conventional
     /// (.claude/rules/protocol-adapter-security.md invariant 11 corollary i):</para>
     /// <list type="bullet">
     /// <item>The validator NEVER incorporates token/secret material — only the format, an identity
     /// PARTITION fingerprint (which is derived from the projected claims, never the raw feed token), and
-    /// the document content. So two different tokens that map to the SAME principal and see the SAME
+    /// the rendered document. So two different tokens that map to the SAME principal and see the SAME
     /// filtered rows produce the SAME ETag, while two DIFFERENT principals never collide even on
     /// byte-identical content (the identity partition is folded in).</item>
     /// <item>An empty authorized result set uses a fixed deterministic <see cref="EmptyFeedLastModified"/>
@@ -63,9 +63,11 @@ namespace BifrostQL.Server.Feeds
         /// <summary>
         /// Computes the validators for <paramref name="document"/> in <paramref name="format"/> for the
         /// caller identified by <paramref name="identityPartition"/>, and evaluates the request's
-        /// conditional headers. <c>If-None-Match</c> takes precedence over <c>If-Modified-Since</c> (RFC
-        /// 9110 §13.1.3): when an <c>If-None-Match</c> is present it alone decides, and the date header
-        /// is consulted only in its absence.
+        /// conditional headers. Only <c>If-None-Match</c> can produce a 304.
+        /// <paramref name="ifModifiedSince"/> is not consulted: <see cref="LastModified"/> is the newest
+        /// item timestamp, which an edit to a title, body or link does not have to move, so a date cannot
+        /// show that the caller's copy is current (RFC 9110 §13.1.3 already makes
+        /// <c>If-None-Match</c> win when both are sent).
         /// </summary>
         public static FeedConditionalRequest Evaluate(
             FeedDocument document,
@@ -79,12 +81,7 @@ namespace BifrostQL.Server.Feeds
 
             var lastModified = TruncateToSeconds((document.Updated ?? EmptyFeedLastModified).ToUniversalTime());
             var etag = ComputeETag(document, format, identityPartition);
-
-            bool notModified;
-            if (!string.IsNullOrWhiteSpace(ifNoneMatch))
-                notModified = IfNoneMatchSatisfied(ifNoneMatch, etag);
-            else
-                notModified = IfModifiedSinceSatisfied(ifModifiedSince, lastModified);
+            var notModified = !string.IsNullOrWhiteSpace(ifNoneMatch) && IfNoneMatchSatisfied(ifNoneMatch, etag);
 
             return new FeedConditionalRequest(etag, lastModified, notModified);
         }
@@ -103,25 +100,15 @@ namespace BifrostQL.Server.Feeds
             return ProtocolIdentityFingerprint.Of(userContext);
         }
 
+        // Hashes the bytes that would be served, so nothing a writer emits can change without moving
+        // the strong validator. The identity partition is folded in so two DIFFERENT principals never
+        // share an ETag even on byte-identical content; it carries no token material, so two tokens for
+        // the SAME principal DO share one. The partition is a fixed-shape digest and the document starts
+        // with "<", so the two cannot run into each other.
         private static string ComputeETag(FeedDocument document, FeedFormat format, string identityPartition)
         {
-            var canonical = new StringBuilder();
-            // Representation dimensions: the wire format and the caller partition. Folding the partition
-            // in means two DIFFERENT principals never share an ETag even on byte-identical content, while
-            // it carries no token material so two tokens for the SAME principal DO share one.
-            canonical.Append(format == FeedFormat.Atom ? "atom" : "rss").Append('');
-            canonical.Append(identityPartition).Append('');
-            canonical.Append(document.Items.Count.ToString(CultureInfo.InvariantCulture)).Append('');
-            canonical.Append((document.Updated ?? EmptyFeedLastModified).ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
-
-            foreach (var item in document.Items)
-            {
-                canonical.Append('');
-                canonical.Append(item.Guid).Append('');
-                canonical.Append(item.Timestamp.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
-            }
-
-            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical.ToString())));
+            var body = format == FeedFormat.Atom ? AtomFeedWriter.Write(document) : RssFeedWriter.Write(document);
+            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identityPartition + "\u001F" + body)));
             return "\"" + hash + "\"";
         }
 
@@ -141,21 +128,6 @@ namespace BifrostQL.Server.Feeds
                     return true;
             }
             return false;
-        }
-
-        private static bool IfModifiedSinceSatisfied(string? ifModifiedSince, DateTime lastModified)
-        {
-            if (string.IsNullOrWhiteSpace(ifModifiedSince))
-                return false;
-
-            // A malformed date is ignored (treated as absent), never a fault on the wire.
-            if (!DateTimeOffset.TryParse(
-                    ifModifiedSince, CultureInfo.InvariantCulture,
-                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var since))
-                return false;
-
-            // Not modified since the given instant → the cached copy is still fresh.
-            return lastModified <= since.UtcDateTime;
         }
 
         private static DateTime TruncateToSeconds(DateTime value)

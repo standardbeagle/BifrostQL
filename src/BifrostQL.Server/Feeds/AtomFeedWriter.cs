@@ -43,7 +43,15 @@ namespace BifrostQL.Server.Feeds
                 writer.WriteStartElement("author", AtomNamespace);
                 writer.WriteElementString("name", AtomNamespace, document.Author);
                 writer.WriteEndElement(); // author
-                WriteLink(writer, "self", document.Link);
+                if (document.SelfLink is null)
+                {
+                    WriteLink(writer, "self", document.Link);
+                }
+                else
+                {
+                    WriteLink(writer, "self", document.SelfLink);
+                    WriteLink(writer, "alternate", document.Link);
+                }
 
                 foreach (var item in document.Items)
                 {

@@ -131,6 +131,40 @@ namespace BifrostQL.Mcp.Test
 
         protected override bool AdapterSupportsTableExistenceProbe => true;
 
+        protected override async Task<string> ProbeTableWriteAsync(string table, System.Security.Claims.ClaimsPrincipal principal)
+        {
+            var transcript = new System.Text.StringBuilder();
+            await WithClientAsync(principal, enableWrites: true, client => AppendCallsAsync(client, transcript, new (string, Dictionary<string, object?>)[]
+            {
+                ("bifrost_insert", new() { ["table"] = table, ["values"] = new Dictionary<string, object?> { ["nosuch"] = 1 } }),
+                ("bifrost_insert", new() { ["table"] = table }),
+                ("bifrost_update", new() { ["table"] = table, ["id"] = 999, ["set"] = new Dictionary<string, object?> { ["secret"] = "x" } }),
+                ("bifrost_update", new() { ["table"] = table, ["id"] = new[] { 1, 2 }, ["set"] = new Dictionary<string, object?> { ["nosuch"] = 1 } }),
+                ("bifrost_delete", new() { ["table"] = table, ["id"] = 999 }),
+                ("bifrost_delete", new() { ["table"] = "main." + table, ["id"] = 999 }),
+                ("bifrost_delete", new() { ["table"] = table }),
+            }));
+            return transcript.ToString();
+        }
+
+        private static async Task AppendCallsAsync(
+            McpClient client, System.Text.StringBuilder transcript, IEnumerable<(string Tool, Dictionary<string, object?> Args)> calls)
+        {
+            foreach (var (tool, args) in calls)
+            {
+                transcript.Append(tool).Append(" => ");
+                try
+                {
+                    transcript.Append(JsonSerializer.Serialize(await client.CallToolAsync(tool, args)));
+                }
+                catch (McpException ex)
+                {
+                    transcript.Append("rpc-error ").Append(ex.Message);
+                }
+                transcript.Append('\n');
+            }
+        }
+
         protected override async Task<string> ProbeTableReadAsync(string table, System.Security.Claims.ClaimsPrincipal principal)
         {
             var calls = new (string Tool, Dictionary<string, object?> Args)[]
@@ -144,20 +178,7 @@ namespace BifrostQL.Mcp.Test
             var transcript = new System.Text.StringBuilder();
             await WithClientAsync(principal, enableWrites: false, async client =>
             {
-                foreach (var (tool, args) in calls)
-                {
-                    transcript.Append(tool).Append(" => ");
-                    try
-                    {
-                        var result = await client.CallToolAsync(tool, args);
-                        transcript.Append(JsonSerializer.Serialize(result));
-                    }
-                    catch (McpException ex)
-                    {
-                        transcript.Append("rpc-error ").Append(ex.Message);
-                    }
-                    transcript.Append('\n');
-                }
+                await AppendCallsAsync(client, transcript, calls);
                 transcript.Append("resource => ");
                 try
                 {

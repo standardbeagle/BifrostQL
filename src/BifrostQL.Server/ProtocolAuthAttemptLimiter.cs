@@ -25,7 +25,7 @@ namespace BifrostQL.Server
     /// <see cref="TryBegin"/> and <see cref="Complete"/> instead of <c>TryAdmit</c>. Only failures then
     /// count, and in a third window too: per source and account. An attempt takes its slots when it is
     /// admitted, so parallel guesses cannot all pass before the first one fails, and
-    /// <see cref="Complete"/> gives them back when it signs in.</para>
+    /// <see cref="Complete"/> gives them back unless it failed.</para>
     ///
     /// <para><b>Known sources.</b> A source that signed in to an account within
     /// <see cref="KnownSourceLifetime"/> is not held to the account's window over all sources, so other
@@ -67,7 +67,7 @@ namespace BifrostQL.Server
         private readonly Func<DateTimeOffset> _clock;
         private readonly int _maxTrackedKeys;
         private readonly ConcurrentDictionary<string, Window> _windows = new(StringComparer.Ordinal);
-        // The shared windows for keys the full map cannot track, keyed by axis ("s:"/"a:").
+        // The shared windows for keys the full map cannot track, keyed by axis ("s:"/"p:"/"a:").
         private readonly ConcurrentDictionary<string, Window> _overflow = new(StringComparer.Ordinal);
         // The last sign-in per account and source. Only a verified credential adds an entry, and past the
         // account's cap its longest unused source goes. So the map is bounded by the accounts that
@@ -134,7 +134,7 @@ namespace BifrostQL.Server
         /// window it is held to is at its cap. Every admitted <paramref name="attempt"/> goes to
         /// <see cref="Complete"/> once its outcome is known.
         /// </summary>
-        protected bool TryBegin(string source, string account, out Attempt attempt)
+        public bool TryBegin(string source, string account, out Attempt attempt)
         {
             var (known, perSource, perPair, perAccount) = AxesOf(source, account);
 
@@ -146,22 +146,36 @@ namespace BifrostQL.Server
             return admitted;
         }
 
-        /// <summary>
-        /// Records the outcome of an attempt <see cref="TryBegin"/> admitted: a sign-in gives its slots
-        /// back and makes the source known for the account, anything else stays counted.
-        /// </summary>
-        public void Complete(in Attempt attempt, bool signedIn)
+        /// <summary>Records how an attempt <see cref="TryBegin"/> admitted ended.</summary>
+        public void Complete(in Attempt attempt, Outcome outcome)
         {
-            if (signedIn)
+            switch (outcome)
             {
-                Refund(attempt.Slots);
-                Remember(attempt.PerAccount.Key, attempt.Source);
+                case Outcome.SignedIn:
+                    Refund(attempt.Slots);
+                    Remember(attempt.PerAccount.Key, attempt.Source);
+                    break;
+                case Outcome.NotChecked:
+                    Refund(attempt.Slots);
+                    break;
+                case Outcome.Failed when attempt.Known:
+                    Count(attempt.PerPair);
+                    Count(attempt.PerAccount);
+                    break;
             }
-            else if (attempt.Known)
-            {
-                Count(attempt.PerPair);
-                Count(attempt.PerAccount);
-            }
+        }
+
+        /// <summary>How an attempt ended.</summary>
+        internal enum Outcome
+        {
+            /// <summary>It did not sign in. It stays counted.</summary>
+            Failed,
+
+            /// <summary>It signed in. Its slots are given back, and the source is known for the account.</summary>
+            SignedIn,
+
+            /// <summary>The credential store gave no answer, so nothing was checked. Its slots are given back.</summary>
+            NotChecked,
         }
 
         /// <summary>What the limiter holds for one source and account now, for the state model's driver.</summary>

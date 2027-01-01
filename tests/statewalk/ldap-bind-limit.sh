@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Checks models/ldap-bind-limit.kdl and its variants, holds the state page to the model, and drives the LDAP bind code
-# through every scenario. --update writes the state page instead of comparing it.
+# Checks models/ldap-bind-limit.kdl and its variants, holds the state page to the model, and drives the sign-in
+# code of each door through every scenario. --update writes the state page instead of comparing it.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 model=tests/statewalk/models/ldap-bind-limit
@@ -31,5 +31,8 @@ else
 fi
 
 statewalk gen "$model.kdl" --out "$out/gen"
-statewalk run "$model.kdl" "$out/gen" "$model.feature" --binders "$model.binders.kdl" --binder product --refusals --jobs 4
-statewalk run "$model.kdl" --variants --binders "$model.binders.kdl" --binder product
+for door in ldap resp pgwire; do
+    echo "== $door"
+    statewalk run "$model.kdl" "$out/gen" "$model.feature" --binders "$model.binders.kdl" --binder "$door" --refusals --jobs 4
+    statewalk run "$model.kdl" --variants --binders "$model.binders.kdl" --binder "$door"
+done

@@ -31,9 +31,9 @@ public class LdapBindRateLimiterTests
 
     private static bool Bind(LdapBindRateLimiter limiter, string source, string account, bool signsIn)
     {
-        if (!limiter.TryBind(source, account, out var attempt))
+        if (!limiter.TryBegin(source, account, out var attempt))
             return false;
-        limiter.Complete(attempt, signsIn);
+        limiter.Complete(attempt, signsIn ? LdapBindRateLimiter.Outcome.SignedIn : LdapBindRateLimiter.Outcome.Failed);
         return true;
     }
 
@@ -117,11 +117,11 @@ public class LdapBindRateLimiterTests
         SignsIn(limiter, "home", "svc").Should().BeTrue();
 
         var running = new List<LdapBindRateLimiter.Attempt>();
-        while (running.Count < 50 && limiter.TryBind("home", "svc", out var attempt))
+        while (running.Count < 50 && limiter.TryBegin("home", "svc", out var attempt))
             running.Add(attempt);
 
         running.Should().HaveCount(5, "each bind in progress takes a slot in the per-source window");
-        running.ForEach(attempt => limiter.Complete(attempt, signedIn: true));
+        running.ForEach(attempt => limiter.Complete(attempt, LdapBindRateLimiter.Outcome.SignedIn));
         SignsIn(limiter, "home", "svc").Should().BeTrue();
     }
 
@@ -130,7 +130,7 @@ public class LdapBindRateLimiterTests
     {
         var limiter = Limiter(new Clock(), perSource: 50, perSourceAndAccount: 2, perAccount: 50);
 
-        Enumerable.Range(0, 10).Count(_ => limiter.TryBind("far", "svc", out var _)).Should().Be(2);
+        Enumerable.Range(0, 10).Count(_ => limiter.TryBegin("far", "svc", out var _)).Should().Be(2);
     }
 
     [Fact]
@@ -138,15 +138,33 @@ public class LdapBindRateLimiterTests
     {
         var limiter = Limiter(new Clock(), perSource: 5, perSourceAndAccount: 2, perAccount: 100);
         SignsIn(limiter, "home", "svc").Should().BeTrue();
-        limiter.TryBind("home", "svc", out var first).Should().BeTrue();
-        limiter.TryBind("home", "svc", out var second).Should().BeTrue();
-        limiter.TryBind("home", "svc", out var third).Should().BeTrue();
+        limiter.TryBegin("home", "svc", out var first).Should().BeTrue();
+        limiter.TryBegin("home", "svc", out var second).Should().BeTrue();
+        limiter.TryBegin("home", "svc", out var third).Should().BeTrue();
 
-        limiter.Complete(first, signedIn: false);
-        limiter.Complete(second, signedIn: false);
-        limiter.Complete(third, signedIn: true);
+        limiter.Complete(first, LdapBindRateLimiter.Outcome.Failed);
+        limiter.Complete(second, LdapBindRateLimiter.Outcome.Failed);
+        limiter.Complete(third, LdapBindRateLimiter.Outcome.SignedIn);
 
         SignsIn(limiter, "home", "svc").Should().BeFalse("two failures reach the cap, and the sign-in took none back");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnAttemptThatWasNotChecked_CountsInNoWindow_AndMakesNoSourceKnown(bool signedInBefore)
+    {
+        var limiter = Limiter(new Clock(), perSource: 1, perSourceAndAccount: 1, perAccount: 1);
+        if (signedInBefore)
+            SignsIn(limiter, "home", "svc").Should().BeTrue();
+
+        for (var i = 0; i < 5; i++)
+        {
+            limiter.TryBegin("home", "svc", out var attempt).Should().BeTrue();
+            limiter.Complete(attempt, LdapBindRateLimiter.Outcome.NotChecked);
+        }
+
+        limiter.Counts("home", "svc").Should().Be((signedInBefore, 0, 0, 0));
     }
 
     [Fact]

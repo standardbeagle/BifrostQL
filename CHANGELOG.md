@@ -151,6 +151,11 @@ apply each breaking or behaviour-change step on the way.
   needs approval, the row is queued; before, it was refused. A value that such a write stored in an `encrypt` column
   before this version is stored as it was sent: write it again to have it encrypted.
 
+- **gRPC write requests keep their field numbers when a column is added or dropped.** With a checked-in manifest, the
+  fields of `Insert<Table>Request` and `Update<Table>Request` follow the numbers of `<Table>Row`, and a dropped column's
+  number stays unused. A table that never lost a column keeps the numbers it had. A table whose manifest already
+  lists reserved numbers gets new ones once: generate the clients that write to it again. Changing a primary key
+  still renumbers the key fields.
 - **A host that calls `UseBifrostQL()` answers a refused gRPC call in gRPC.** A call with no credential, or with one the host
   does not accept, got an HTTP 401, a 403, or a redirect to the browser login from `UseBifrostQL()`'s login gate. It now
   gets the gRPC status `UNAUTHENTICATED` with `The request could not be authenticated.`, as on a host without

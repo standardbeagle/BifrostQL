@@ -5,8 +5,14 @@ import { PathProvider, Routes, Route } from '@standardbeagle/virtual-router';
 import { AppShellProvider } from '@bifrostql/app-shell';
 import type { AppMetadata } from '@bifrostql/app-shell';
 import { EventForm } from './event-form';
-import { buildEventFormFields, MEMBERS_ADMIN } from './event-form-fields';
-import { answerSchemaQuery } from '../test-support/server-schema';
+import { buildEventFormFields } from './event-form-fields';
+import {
+  answerSchemaQuery,
+  NOT_ADMIN,
+  NO_FINANCE,
+  READ_ONLY,
+  type ServerAnswer,
+} from '../test-support/server-schema';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
@@ -20,9 +26,11 @@ interface TestIdentity {
   roles: string[];
   permissions: string[];
   claims: Record<string, unknown>;
+  tenantId?: string;
+  server?: ServerAnswer;
 }
 
-function identityWith(permissions: string[]): TestIdentity {
+function identityWith(server: ServerAnswer = {}): TestIdentity {
   return {
     id: 'user-1',
     provider: 'local',
@@ -30,7 +38,9 @@ function identityWith(permissions: string[]): TestIdentity {
     displayName: 'Test Officer',
     orgIds: [],
     roles: [],
-    permissions,
+    permissions: [],
+    tenantId: '1',
+    server,
     claims: {},
   };
 }
@@ -87,7 +97,7 @@ function createFetchMock(
   graphqlRequests = [];
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
-    const schema = answerSchemaQuery(init);
+    const schema = answerSchemaQuery(init, identity?.server);
     if (schema) {
       return schema;
     }
@@ -148,7 +158,7 @@ function createFetchMock(
 }
 
 const picnicRow = {
-  id: 3,
+  event_id: 3,
   title: 'Spring Picnic',
   description: 'Annual club picnic',
   location: 'Riverside Park',
@@ -183,7 +193,7 @@ describe('buildEventFormFields', () => {
 
   it('orders fields by displayFields then declaration order', () => {
     // Act
-    const fields = buildEventFormFields(entity, [MEMBERS_ADMIN]);
+    const fields = buildEventFormFields(entity, true);
 
     // Assert: title leads (displayFields), rest follow.
     expect(fields[0].name).toBe('title');
@@ -192,7 +202,7 @@ describe('buildEventFormFields', () => {
 
   it('omits admin-only (visible:false) fields for a non-admin session', () => {
     // Act
-    const fields = buildEventFormFields(entity, ['main.members.write']);
+    const fields = buildEventFormFields(entity, false);
 
     // Assert: created_at / tenant_id are gated out.
     const names = fields.map((f) => f.name);
@@ -203,7 +213,7 @@ describe('buildEventFormFields', () => {
 
   it('includes admin-only fields, flagged adminOnly + readOnly, for an admin', () => {
     // Act
-    const fields = buildEventFormFields(entity, [MEMBERS_ADMIN]);
+    const fields = buildEventFormFields(entity, true);
     const created = fields.find((f) => f.name === 'created_at');
 
     // Assert
@@ -227,7 +237,7 @@ describe('EventForm', () => {
 
   it('renders a metadata-driven create form on /events/new', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.write']));
+    globalThis.fetch = createFetchMock(identityWith(NO_FINANCE));
 
     // Act
     renderForm('/events/new');
@@ -244,7 +254,7 @@ describe('EventForm', () => {
   it('hides admin-only fields for a non-admin editing an event', async () => {
     // Arrange
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.write']),
+      identityWith(NOT_ADMIN),
       sampleMetadata,
       picnicRow,
     );
@@ -263,7 +273,7 @@ describe('EventForm', () => {
   it('issues an insert mutation on Create', async () => {
     // Arrange
     const user = userEvent.setup();
-    globalThis.fetch = createFetchMock(identityWith(['main.members.write']));
+    globalThis.fetch = createFetchMock(identityWith(NO_FINANCE));
     renderForm('/events/new');
     await waitFor(() =>
       expect(screen.getByTestId('event-form')).toBeInTheDocument(),
@@ -282,6 +292,7 @@ describe('EventForm', () => {
       const detail = (mutation!.variables as { detail: Record<string, unknown> })
         .detail;
       expect(detail.title).toBe('Summer Gala');
+      expect(detail.tenant_id).toBe(1);
     });
   });
 
@@ -289,7 +300,7 @@ describe('EventForm', () => {
     // Arrange
     const user = userEvent.setup();
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.write']),
+      identityWith(NO_FINANCE),
       sampleMetadata,
       picnicRow,
     );
@@ -312,7 +323,7 @@ describe('EventForm', () => {
       expect(mutation).toBeDefined();
       const detail = (mutation!.variables as { detail: Record<string, unknown> })
         .detail;
-      expect(detail.id).toBe(3);
+      expect(detail.event_id).toBe(3);
       expect(detail.location).toBe('Community Hall');
     });
   });
@@ -320,7 +331,7 @@ describe('EventForm', () => {
   it('does not offer Save to a read-only member', async () => {
     // Arrange
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.read']),
+      identityWith(READ_ONLY),
       sampleMetadata,
       picnicRow,
     );

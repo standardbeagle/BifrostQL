@@ -22,19 +22,18 @@ namespace BifrostQL.Core.Model
         /// the existence check exists to catch. A bare reference matches by name alone
         /// (there is no schema to honor).
         ///
-        /// Only served tables match, except for the model's own <c>outbox-table</c> reference and the
+        /// Only served tables match, except for the tables the model's own settings name (<see cref="EngineTable.Settings"/>) and the
         /// undo store: <see cref="EngineTables"/> hides them, and this is how their engines find them.
         /// </summary>
         public static IDbTable? Find(IDbModel model, string qualified)
         {
             if (model is null)
                 throw new ArgumentNullException(nameof(model));
-            if (model is DbModel { Outbox: { } outbox }
-                && string.Equals(qualified?.Trim(), model.GetMetadataValue(MetadataKeys.Cdc.OutboxTable)?.Trim(), StringComparison.OrdinalIgnoreCase))
-                return outbox;
+            if (model is DbModel { OwnEngineTables: var own } && qualified is not null && own.TryGetValue(qualified.Trim(), out var named))
+                return named;
             return Find(model.Tables, qualified!)
                 ?? (model is DbModel { EngineTables: { Count: > 0 } engineTables }
-                    ? Find(engineTables.Where(t => EngineTable.UndoStore.Any(r => r.Kind == t.Value)).Select(t => t.Key), qualified!)
+                    ? Find(engineTables.Where(t => EngineTable.UndoStore.Any(r => r.Kind == t.Value.Kind)).Select(t => t.Key), qualified!)
                     : null);
         }
 

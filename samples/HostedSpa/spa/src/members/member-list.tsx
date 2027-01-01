@@ -3,7 +3,6 @@ import { useNavigate } from '@standardbeagle/virtual-router';
 import {
   buildColumns,
   useAppMetadata,
-  useSession,
 } from '@bifrostql/app-shell';
 import {
   BifrostTable,
@@ -14,18 +13,13 @@ import type { RowAction } from '@bifrostql/react';
 import { buildFilterControls, buildTableFilter } from './member-list-filters';
 import { getSavedViewOptions } from './saved-views';
 import { ExportButton } from '../exports/export-button';
-import { gateFinanceFields } from '../membership-plans/finance-fields';
+import { readableFields } from '../membership-plans/finance-fields';
 import { useWriteFeedback, WriteFeedbackRegion } from '../common/write-feedback';
-import { useQueryNames, withQueryNames } from '../common/query-names';
+import { useTable, withTables } from '../common/tables';
+import { keyOf, rowPath } from '../common/rows';
 
 /** Qualified entity key of the members entity in the app-metadata overlay. */
 const MEMBERS_ENTITY_KEY = 'main.members';
-
-/**
- * Permission required to deactivate a member. Officers and admins hold this;
- * read-only members do not, so the Deactivate row action is hidden for them.
- */
-const MEMBERS_WRITE = 'main.members.write';
 
 /** Status value a deactivated member is set to. */
 const INACTIVE_STATUS = 'inactive';
@@ -40,38 +34,31 @@ const INACTIVE_STATUS = 'inactive';
  * `@bifrostql/react` {@link BifrostTable}. A saved-view picker — also driven by
  * the overlay's `grid.savedViews`, never hardcoded — lets an officer apply a
  * named view's filters to the table. Each row offers a View action that routes
- * to the member detail screen, and — for officers/admins holding
- * `main.members.write` — a Deactivate action wired to an update mutation that
- * sets the member's status to `inactive`.
+ * to the member detail screen, and — when the server allows the caller to
+ * update a member's status — a Deactivate action wired to an update mutation
+ * that sets it to `inactive`.
  */
 function MemberListScreen() {
-  const resolveName = useQueryNames();
   const navigate = useNavigate();
   const { entities, isLoading, isError, error } = useAppMetadata();
-  const { permissions } = useSession();
+  const members = useTable(MEMBERS_ENTITY_KEY);
+  const queryName = members.name;
 
   const entity = entities[MEMBERS_ENTITY_KEY];
-  const queryName = useMemo(
-    () => resolveName(MEMBERS_ENTITY_KEY),
-    [resolveName],
-  );
 
-  // Columns are overlay-driven, then finance-gated for non-finance sessions so
-  // the screen — and any CSV export of it — never names a policy-read-denied
-  // column. `main.members` declares no finance columns today, so the gate is a
-  // no-op here; it is applied for parity with the finance screens.
+  // Columns are overlay-driven, less any the server will not let the caller
+  // read — on screen and in the CSV export.
   const columns = useMemo(() => {
     if (!entity) {
       return [];
     }
     const built = buildColumns(entity);
-    const allowed = gateFinanceFields(
+    const allowed = readableFields(
       built.map((column) => column.field),
-      MEMBERS_ENTITY_KEY,
-      permissions,
+      members,
     );
     return built.filter((column) => allowed.includes(column.field));
-  }, [entity, permissions]);
+  }, [entity, members]);
   const filterControls = useMemo(
     () => (entity ? buildFilterControls(entity) : []),
     [entity],
@@ -92,7 +79,7 @@ function MemberListScreen() {
     return savedView ? { ...fromControls, ...savedView.filter } : fromControls;
   }, [filterControls, filterValues, savedViewOptions, savedViewId]);
 
-  const canWrite = permissions.includes(MEMBERS_WRITE);
+  const canDeactivate = members.can('update') && members.writable('status');
 
   const deactivate = useBifrostMutation(buildUpdateMutation(queryName), {
     invalidateQueries: [queryName],
@@ -104,10 +91,10 @@ function MemberListScreen() {
     const actions: RowAction[] = [
       {
         label: 'View',
-        onClick: (row) => navigate(`/members/${String(row.id)}`),
+        onClick: (row) => navigate(`/members/${rowPath(members, row)}`),
       },
     ];
-    if (canWrite) {
+    if (canDeactivate) {
       actions.push({
         label: 'Deactivate',
         onClick: (row) => {
@@ -117,7 +104,7 @@ function MemberListScreen() {
           void feedback.run(
             () =>
               deactivate.mutateAsync({
-                detail: { id: row.id, status: INACTIVE_STATUS },
+                detail: { ...keyOf(members, row), status: INACTIVE_STATUS },
               }),
             'Member deactivated.',
           );
@@ -125,7 +112,7 @@ function MemberListScreen() {
       });
     }
     return actions;
-  }, [navigate, canWrite, deactivate, feedback]);
+  }, [navigate, members, canDeactivate, deactivate, feedback]);
 
   if (isLoading) {
     return <p data-testid="member-list-loading">Loading members…</p>;
@@ -239,10 +226,10 @@ function MemberListScreen() {
         // on a saved-view change, leaving the filter inputs as dead UI while
         // ExportButton (which takes `filter` as a live prop) honoured them.
         filter={tableFilter}
-        onRowClick={(row) => navigate(`/members/${String(row.id)}`)}
+        onRowClick={(row) => navigate(`/members/${rowPath(members, row)}`)}
       />
     </section>
   );
 }
 
-export const MemberList = withQueryNames(MemberListScreen);
+export const MemberList = withTables(MemberListScreen);

@@ -3,7 +3,6 @@ import { useNavigate } from '@standardbeagle/virtual-router';
 import {
   buildColumns,
   useAppMetadata,
-  useSession,
 } from '@bifrostql/app-shell';
 import {
   BifrostTable,
@@ -11,19 +10,13 @@ import {
   buildUpdateMutation,
 } from '@bifrostql/react';
 import type { RowAction } from '@bifrostql/react';
-import { canReadFinanceFields, isFinanceField } from './finance-fields';
+import { readableFields } from './finance-fields';
 import { useWriteFeedback, WriteFeedbackRegion } from '../common/write-feedback';
-import { useQueryNames, withQueryNames } from '../common/query-names';
+import { useTable, withTables } from '../common/tables';
+import { keyOf, rowPath } from '../common/rows';
 
 /** Qualified entity key of the membership_plans entity in the overlay. */
 const PLANS_ENTITY_KEY = 'main.membership_plans';
-
-/**
- * Permission required to create, edit, and deactivate plans. Officers and
- * admins hold this; read-only members do not, so the Deactivate row action is
- * hidden for them.
- */
-const MEMBERS_WRITE = 'main.members.write';
 
 /**
  * Metadata-driven membership-plan roster screen.
@@ -32,8 +25,8 @@ const MEMBERS_WRITE = 'main.members.write';
  * app-metadata overlay via {@link buildColumns} — they appear only because the
  * overlay declares those fields, never from hardcoded names. Data is rendered
  * with the `@bifrostql/react` {@link BifrostTable}. Each row offers a View
- * action routing to the plan detail screen, and — for officers/admins holding
- * `main.members.write` — a Deactivate action wired to an update mutation that
+ * action routing to the plan detail screen, and — when the server allows the
+ * caller to update `is_active` — a Deactivate action wired to an update mutation that
  * sets `is_active` to `false` (a plan is deactivated, never deleted, so
  * existing memberships keep their plan reference).
  *
@@ -41,34 +34,29 @@ const MEMBERS_WRITE = 'main.members.write';
  * `AppShellProvider`, inside `AppLayout` / `ProtectedRoute`.
  */
 function PlanListScreen() {
-  const resolveName = useQueryNames();
   const navigate = useNavigate();
   const { entities, isLoading, isError, error } = useAppMetadata();
-  const { permissions } = useSession();
 
   const entity = entities[PLANS_ENTITY_KEY];
-  const queryName = useMemo(
-    () => resolveName(PLANS_ENTITY_KEY),
-    [resolveName],
-  );
+  const plans = useTable(PLANS_ENTITY_KEY);
+  const queryName = plans.name;
 
-  // Columns are overlay-driven; `price_cents` is then dropped for non-finance
-  // sessions so they never name a column the host's `policy-read-deny` rejects.
-  const canReadFinance = canReadFinanceFields(permissions);
+  // Columns are overlay-driven, less any the server will not let the caller
+  // read.
   const columns = useMemo(() => {
     if (!entity) {
       return [];
     }
     const built = buildColumns(entity);
-    if (canReadFinance) {
-      return built;
-    }
-    return built.filter(
-      (column) => !isFinanceField(column.field, PLANS_ENTITY_KEY),
+    const allowed = readableFields(
+      built.map((column) => column.field),
+      plans,
     );
-  }, [entity, canReadFinance]);
+    return built.filter((column) => allowed.includes(column.field));
+  }, [entity, plans]);
 
-  const canWrite = permissions.includes(MEMBERS_WRITE);
+  const canCreate = plans.can('create');
+  const canDeactivate = plans.can('update') && plans.writable('is_active');
 
   const deactivate = useBifrostMutation(buildUpdateMutation(queryName), {
     invalidateQueries: [queryName],
@@ -80,10 +68,10 @@ function PlanListScreen() {
     const actions: RowAction[] = [
       {
         label: 'View',
-        onClick: (row) => navigate(`/plans/${String(row.id)}`),
+        onClick: (row) => navigate(`/plans/${rowPath(plans, row)}`),
       },
     ];
-    if (canWrite) {
+    if (canDeactivate) {
       actions.push({
         label: 'Deactivate',
         onClick: (row) => {
@@ -93,7 +81,10 @@ function PlanListScreen() {
           void feedback.run(
             () =>
               deactivate.mutateAsync({
-                detail: { id: row.id, is_active: false },
+                detail: {
+                  ...keyOf(plans, row),
+                  is_active: plans.value('is_active', false),
+                },
               }),
             'Plan deactivated.',
           );
@@ -101,7 +92,7 @@ function PlanListScreen() {
       });
     }
     return actions;
-  }, [navigate, canWrite, deactivate, feedback]);
+  }, [navigate, plans, canDeactivate, deactivate, feedback]);
 
   if (isLoading) {
     return <p data-testid="plan-list-loading">Loading plans…</p>;
@@ -129,7 +120,7 @@ function PlanListScreen() {
 
       <WriteFeedbackRegion feedback={feedback} testId="plan-list-write" />
 
-      {canWrite ? (
+      {canCreate ? (
         <div className="plan-list__actions">
           <button type="button" onClick={() => navigate('/plans/new')}>
             New plan
@@ -141,10 +132,10 @@ function PlanListScreen() {
         table={queryName}
         columns={columns}
         rowActions={rowActions}
-        onRowClick={(row) => navigate(`/plans/${String(row.id)}`)}
+        onRowClick={(row) => navigate(`/plans/${rowPath(plans, row)}`)}
       />
     </section>
   );
 }
 
-export const PlanList = withQueryNames(PlanListScreen);
+export const PlanList = withTables(PlanListScreen);

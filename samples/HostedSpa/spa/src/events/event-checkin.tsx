@@ -2,10 +2,11 @@ import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from '@standardbeagle/virtual-router';
 import {
   useAppMetadata,
-  useSession,
 } from '@bifrostql/app-shell';
 import { useBifrostQuery } from '@bifrostql/react';
-import { useQueryNames, withQueryNames } from '../common/query-names';
+import { useTable, withTables } from '../common/tables';
+import { routeFilter, rowId } from '../common/rows';
+import type { Row } from '../common/rows';
 
 /** Qualified entity key of the event_attendance entity in the overlay. */
 const EVENT_ATTENDANCE_ENTITY_KEY = 'main.event_attendance';
@@ -17,14 +18,6 @@ const EVENTS_ENTITY_KEY = 'main.events';
 const MEMBERS_ENTITY_KEY = 'main.members';
 
 /**
- * Permission required to check members in. No distinct event-manager
- * permission is wired yet, so officers/admins are identified by the existing
- * `main.members.write` permission; read-only sessions still see the
- * already-checked-in list but get no check-in controls.
- */
-const MEMBERS_WRITE = 'main.members.write';
-
-/**
  * Path of the sidecar check-in workflow endpoint. Same-origin in hosted mode,
  * matching how `AppShellProvider` infers its GraphQL endpoint from the document
  * origin. The endpoint inserts `event_attendance` through
@@ -32,21 +25,6 @@ const MEMBERS_WRITE = 'main.members.write';
  * check-in flow is a workflow mutation, never a raw `event_attendance` edit.
  */
 const CHECK_IN_ENDPOINT = '/workflows/membership/check-in';
-
-/** Shape of an event_attendance row as loaded from GraphQL. */
-interface AttendanceRow {
-  id: number | string;
-  event_id: number | string;
-  member_id: number | string;
-  checked_in_at: string | null;
-}
-
-/** Shape of a members row as loaded from GraphQL. */
-interface MemberRow {
-  id: number | string;
-  first_name: string | null;
-  last_name: string | null;
-}
 
 /**
  * Tablet/mobile-friendly event check-in screen.
@@ -71,36 +49,35 @@ interface MemberRow {
  * `ProtectedRoute`.
  */
 function EventCheckinScreen() {
-  const resolveName = useQueryNames();
   const navigate = useNavigate();
   const params = useParams();
   const { entities, isLoading: metadataLoading, isError, error } =
     useAppMetadata();
-  const { permissions } = useSession();
 
   const eventId = params.id;
-  const canWrite = permissions.includes(MEMBERS_WRITE);
 
   const attendanceEntity = entities[EVENT_ATTENDANCE_ENTITY_KEY];
-  const attendanceQueryName = useMemo(
-    () => resolveName(EVENT_ATTENDANCE_ENTITY_KEY),
-    [resolveName],
-  );
-  const eventsQueryName = useMemo(
-    () => resolveName(EVENTS_ENTITY_KEY),
-    [resolveName],
-  );
-  const membersQueryName = useMemo(
-    () => resolveName(MEMBERS_ENTITY_KEY),
-    [resolveName],
-  );
+  const attendanceTable = useTable(EVENT_ATTENDANCE_ENTITY_KEY);
+  const canCheckIn = attendanceTable.can('create');
+  const attendanceQueryName = attendanceTable.name;
+  const events = useTable(EVENTS_ENTITY_KEY);
+  const eventsQueryName = events.name;
+  const memberTable = useTable(MEMBERS_ENTITY_KEY);
+  const membersQueryName = memberTable.name;
 
   // Existing attendance rows for this event.
-  const attendanceQuery = useBifrostQuery<AttendanceRow[]>(
+  const attendanceQuery = useBifrostQuery<Row[]>(
     attendanceQueryName,
     {
-      fields: ['id', 'event_id', 'member_id', 'checked_in_at'],
-      filter: eventId ? { event_id: { _eq: eventId } } : undefined,
+      fields: [
+        ...attendanceTable.keys,
+        'event_id',
+        'member_id',
+        'checked_in_at',
+      ],
+      filter: eventId
+        ? { event_id: { _eq: attendanceTable.value('event_id', eventId) } }
+        : undefined,
       enabled: !!eventId,
     },
   );
@@ -113,8 +90,8 @@ function EventCheckinScreen() {
   const eventQuery = useBifrostQuery<Array<Record<string, unknown>>>(
     eventsQueryName,
     {
-      fields: ['id', 'title'],
-      filter: eventId ? { id: { _eq: eventId } } : undefined,
+      fields: [...events.keys, 'title'],
+      filter: routeFilter(events, eventId),
       pagination: { limit: 1 },
       enabled: !!eventId,
     },
@@ -122,8 +99,8 @@ function EventCheckinScreen() {
   const eventRow = eventQuery.data?.[0];
 
   // The full member roster — the source for the fast check-in lookup.
-  const membersQuery = useBifrostQuery<MemberRow[]>(membersQueryName, {
-    fields: ['id', 'first_name', 'last_name'],
+  const membersQuery = useBifrostQuery<Row[]>(membersQueryName, {
+    fields: [...memberTable.keys, 'first_name', 'last_name'],
     enabled: !!eventId,
   });
   const members = useMemo(
@@ -131,8 +108,10 @@ function EventCheckinScreen() {
     [membersQuery.data],
   );
 
-  const memberLabel = (memberId: number | string | null | undefined) => {
-    const member = members.find((m) => String(m.id) === String(memberId));
+  const memberLabel = (memberId: unknown) => {
+    const member = members.find(
+      (m) => rowId(memberTable, m) === String(memberId),
+    );
     if (!member) {
       return String(memberId ?? '');
     }
@@ -153,7 +132,7 @@ function EventCheckinScreen() {
   const candidates = useMemo(() => {
     const needle = lookup.trim().toLowerCase();
     return members
-      .filter((m) => !checkedInIds.has(String(m.id)))
+      .filter((m) => !checkedInIds.has(rowId(memberTable, m)))
       .filter((m) => {
         if (!needle) {
           return true;
@@ -164,17 +143,18 @@ function EventCheckinScreen() {
           .toLowerCase();
         return name.includes(needle);
       });
-  }, [members, checkedInIds, lookup]);
+  }, [members, memberTable, checkedInIds, lookup]);
 
   // Inline feedback for the most recent check-in attempt.
   const [message, setMessage] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
 
-  const handleCheckIn = async (member: MemberRow) => {
-    if (!canWrite || !eventId) {
+  const handleCheckIn = async (member: Row) => {
+    if (!canCheckIn || !eventId) {
       return;
     }
-    setPendingId(String(member.id));
+    const memberId = rowId(memberTable, member);
+    setPendingId(memberId);
     setMessage(null);
     try {
       const response = await fetch(CHECK_IN_ENDPOINT, {
@@ -182,22 +162,22 @@ function EventCheckinScreen() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           eventId: Number(eventId),
-          memberId: Number(member.id),
+          memberId: Number(memberId),
         }),
       });
       if (response.status === 409) {
-        setMessage(`${memberLabel(member.id)} is already checked in.`);
+        setMessage(`${memberLabel(memberId)} is already checked in.`);
         return;
       }
       if (!response.ok) {
-        setMessage(`Check-in failed for ${memberLabel(member.id)}.`);
+        setMessage(`Check-in failed for ${memberLabel(memberId)}.`);
         return;
       }
       setLookup('');
-      setMessage(`${memberLabel(member.id)} checked in.`);
+      setMessage(`${memberLabel(memberId)} checked in.`);
       await attendanceQuery.refetch();
     } catch {
-      setMessage(`Check-in failed for ${memberLabel(member.id)}.`);
+      setMessage(`Check-in failed for ${memberLabel(memberId)}.`);
     } finally {
       setPendingId(null);
     }
@@ -232,13 +212,16 @@ function EventCheckinScreen() {
       <h2>{title}</h2>
 
       <ul data-testid="event-checkin-list" className="event-checkin__attendance">
-        {attendance.map((row) => (
-          <li key={String(row.id)} data-testid={`event-checkin-${row.id}`}>
-            <span>{memberLabel(row.member_id)}</span>
-            {' — '}
-            <span>{row.checked_in_at}</span>
-          </li>
-        ))}
+        {attendance.map((row) => {
+          const id = rowId(attendanceTable, row);
+          return (
+            <li key={id} data-testid={`event-checkin-${id}`}>
+              <span>{memberLabel(row.member_id)}</span>
+              {' — '}
+              <span>{String(row.checked_in_at ?? '')}</span>
+            </li>
+          );
+        })}
       </ul>
 
       {message ? (
@@ -247,7 +230,7 @@ function EventCheckinScreen() {
         </p>
       ) : null}
 
-      {canWrite ? (
+      {canCheckIn ? (
         <div data-testid="event-checkin-add" className="event-checkin__lookup">
           <label htmlFor="event-checkin-search">Find a member</label>
           <input
@@ -259,21 +242,24 @@ function EventCheckinScreen() {
             onChange={(e) => setLookup(e.target.value)}
           />
           <ul className="event-checkin__candidates">
-            {candidates.map((member) => (
-              <li key={String(member.id)}>
-                <button
-                  type="button"
-                  className="event-checkin__candidate"
-                  data-testid={`event-checkin-button-${member.id}`}
-                  disabled={pendingId === String(member.id)}
-                  onClick={() => handleCheckIn(member)}
-                >
-                  {[member.first_name, member.last_name]
-                    .filter((v) => v != null)
-                    .join(' ')}
-                </button>
-              </li>
-            ))}
+            {candidates.map((member) => {
+              const id = rowId(memberTable, member);
+              return (
+                <li key={id}>
+                  <button
+                    type="button"
+                    className="event-checkin__candidate"
+                    data-testid={`event-checkin-button-${id}`}
+                    disabled={pendingId === id}
+                    onClick={() => handleCheckIn(member)}
+                  >
+                    {[member.first_name, member.last_name]
+                      .filter((v) => v != null)
+                      .join(' ')}
+                  </button>
+                </li>
+              );
+            })}
             {candidates.length === 0 ? (
               <li data-testid="event-checkin-no-candidates">
                 No matching members to check in.
@@ -292,4 +278,4 @@ function EventCheckinScreen() {
   );
 }
 
-export const EventCheckin = withQueryNames(EventCheckinScreen);
+export const EventCheckin = withTables(EventCheckinScreen);

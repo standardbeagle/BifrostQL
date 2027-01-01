@@ -127,7 +127,7 @@ export function DateControl({
   );
 }
 
-/** Checkbox for boolean fields. */
+/** Checkbox for boolean fields, stored as a boolean or as 0/1. */
 export function BooleanControl({
   name,
   label,
@@ -146,7 +146,7 @@ export function BooleanControl({
         name={name}
         type="checkbox"
         className="bifrost-field__checkbox"
-        checked={value === true}
+        checked={value === true || value === 1}
         disabled={readOnly}
         aria-describedby={helpText ? `${name}-help` : undefined}
         onChange={handleChange}

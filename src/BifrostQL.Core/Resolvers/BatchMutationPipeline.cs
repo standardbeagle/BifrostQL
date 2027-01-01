@@ -75,7 +75,8 @@ namespace BifrostQL.Core.Resolvers
         public static async Task<int> ExecuteBatchAsync(
             IDbTable table, IReadOnlyList<BatchAction> actions, MutationPipelineContext ctx)
         {
-            TableMutationPipeline.GuardNotHistoryTarget(table, ctx.Model);
+            TableMutationPipeline.GuardNotHistoryTarget(
+                table, ctx.Model, actions.All(a => a.Action == MutationAction.Insert) ? MutationType.Insert : MutationType.Update);
 
             if (actions.Count == 0)
                 return 0;

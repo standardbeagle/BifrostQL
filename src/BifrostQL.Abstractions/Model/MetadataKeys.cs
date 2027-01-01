@@ -1879,7 +1879,9 @@ namespace BifrostQL.Core.Model
             /// sets <see cref="EmitEvents"/>. The named table must exist and carry the
             /// columns <c>id</c>, <c>aggregate</c>, <c>op</c>, <c>payload</c>, <c>tenant</c>,
             /// <c>created_at</c>, <c>dispatched_at</c>, <c>attempts</c> and <c>dead</c>, or
-            /// model load is refused.
+            /// model load is refused. The table is not served to API callers until a base
+            /// rule names it without a wildcard and sets <c>visibility: visible</c>, and then
+            /// only for reading.
             /// <para>The column list is <see cref="OutboxColumns"/>.</para>
             /// </summary>
             public const string OutboxTable = "outbox-table";

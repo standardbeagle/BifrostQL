@@ -324,7 +324,8 @@ namespace BifrostQL.Server
             {
                 var path = endpoint.Path.ToLowerInvariant();
                 userContextFunctions.Add(path, endpoint.Metadata, endpoint.MetadataSources);
-                services.AddSingleton(new BifrostQL.Server.Auth.EndpointMetadata(path, endpoint.Metadata, endpoint.MetadataSources));
+                services.AddSingleton(new BifrostQL.Server.Auth.EndpointMetadata(
+                    path, endpoint.Metadata, endpoint.MetadataSources, _profileRegistry));
             }
             services.AddSingleton(userContextFunctions);
             services.AddSingleton(provider =>
@@ -393,6 +394,7 @@ namespace BifrostQL.Server
                     endpointPath, connStr, providerName, endpointMetadataRules, metadataSources, registry,
                     signInTables: BifrostServiceCollectionExtensions.SignInTablesOf(services),
                     filterTransformers: provider.GetRequiredService<IFilterTransformers>(),
+                    hostEndpoints: provider.GetServices<BifrostQL.Server.Auth.EndpointMetadata>(),
                     checkModel: model => BifrostServiceRegistrar.RequireWebhookSecret(provider, extensionsLoader, endpointPath, model)));
             }
             return extensionsLoader;

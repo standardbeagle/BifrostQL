@@ -158,12 +158,11 @@ public sealed class HttpConnectorSinkSettingsTests
     [Fact]
     public void RetryAfter_LengthensTheBackoff_UpToItsCeiling()
     {
-        var plain = OutboxDispatcher.NextDelay(new DrainOutcome(0, 1), 100, () => 0.0);
-        plain.Should().BeLessThan(TimeSpan.FromSeconds(2));
-        OutboxDispatcher.NextDelay(new DrainOutcome(0, 1, RetryAfter: TimeSpan.FromSeconds(42)), 100, () => 0.0)
-            .Should().Be(TimeSpan.FromSeconds(42));
-        OutboxDispatcher.NextDelay(new DrainOutcome(0, 1, RetryAfter: TimeSpan.FromHours(3)), 100, () => 0.0)
-            .Should().Be(TimeSpan.FromMinutes(5), "a Retry-After never parks the dispatcher past its back-off ceiling");
+        var retries = new OutboxRetrySchedule(OutboxDeliverySettings.Default, () => 0.0, TimeProvider.System);
+        retries.WaitAfter(1, null).Should().BeLessThan(TimeSpan.FromSeconds(2));
+        retries.WaitAfter(1, TimeSpan.FromSeconds(42)).Should().Be(TimeSpan.FromSeconds(42));
+        retries.WaitAfter(1, TimeSpan.FromHours(3))
+            .Should().Be(TimeSpan.FromMinutes(5), "a Retry-After never parks a row past the back-off ceiling");
     }
 
     [Fact]

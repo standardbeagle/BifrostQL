@@ -68,7 +68,7 @@ namespace BifrostQL.Core.Modules.Cdc
 
         /// <summary>
         /// For a transient failure: the wait the downstream asked for (an HTTP <c>Retry-After</c>).
-        /// The dispatcher waits at least this long, up to its back-off ceiling, before the next pass.
+        /// The dispatcher waits at least this long, up to its back-off ceiling, before it tries the event again.
         /// </summary>
         public TimeSpan? RetryAfter { get; init; }
 

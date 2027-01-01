@@ -464,7 +464,9 @@ export interface ColumnManagementState {
  * first reads every row the table's current query matches ({@link fetchAll}:
  * page by page, up to `export.maxRows`) and writes those. Each
  * action resolves to what it wrote; `truncated` means the query matched more
- * rows than `maxRows` and only the first `maxRows` were written.
+ * rows than `maxRows` and only the first `maxRows` were written. Rejects
+ * where the rows cannot be written: a file with no `document` (React Native,
+ * a server; use {@link fetchAll} there), a copy with no clipboard.
  */
 export interface ExportState {
   exportCsv: (allPages?: boolean) => Promise<ExportResult>;
@@ -506,6 +508,11 @@ export interface RowEditState {
    * silently discarded.
    */
   saveError: Error | null;
+  /**
+   * Why the server refused each cell it was last sent, by field. A cell
+   * leaves it when it is sent again, saved or changed back.
+   */
+  refusedCells?: ReadonlyMap<string, string>;
 }
 
 export interface EditingState {

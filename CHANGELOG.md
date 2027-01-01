@@ -145,6 +145,22 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A host that calls `UseBifrostQL()` answers a refused gRPC call in gRPC.** A call with no credential, or with one the host
+  does not accept, got an HTTP 401, a 403, or a redirect to the browser login from `UseBifrostQL()`'s login gate. It now
+  gets the gRPC status `UNAUTHENTICATED` with `The request could not be authenticated.`, as on a host without
+  `UseBifrostQL()`. The gate still refuses the same calls, and every other route keeps its answer.
+
+- **The gRPC front door no longer logs at startup that authentication and writes are unavailable.** Both work. The two
+  `ldap-member` errors for a composite-key relationship no longer say "in this slice".
+
+- **The gRPC front door's descriptors carry proto3 JSON names.** A client that works from reflection or from the exported
+  descriptor set, `grpcurl` for example, now prints and accepts `nextPageToken`, `affectedRows` and `customerId`; it
+  printed `next_page_token`, `affected_rows` and `customer_id`. The original field names are still accepted in requests.
+  Two columns whose JSON names would be the same (`customer_id` and `customerId`) keep their own names. Field numbers,
+  the field-number manifest and the binary messages do not change. A client generated from the exported descriptor set
+  keeps its classes and members; only the descriptor embedded in it (and Java's doc comments) carries the JSON names. A
+  script that reads `grpcurl`'s output by the old names needs the new ones.
+
 - **A SQLite table whose column names differ only in characters GraphQL does not allow loads.** `first-name` and
   `first_name` become `first_name` and `first_name_1`, as on the other engines.
 - **The engine metrics count every write.** Only a write that changed a row was counted, always as a success, so a

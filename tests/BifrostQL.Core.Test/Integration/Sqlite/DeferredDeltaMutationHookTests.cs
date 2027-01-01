@@ -1273,6 +1273,7 @@ public sealed class DeferredDeltaMutationHookTests : IAsyncLifetime
         "main.soft_widgets { deferrable: enabled; undo-window: 1h; soft-delete: deleted_at; concurrency-token: version; history: enabled }",
         "main.tenant_widgets { deferrable: enabled; undo-window: 1h; tenant-filter: tenant_id; concurrency-token: version; history: enabled }",
         ":root { history-table: main.__history }",
+        "main.change_sets { policy-actions: read }",
     }.Concat(extra).ToArray())).LoadAsync();
 
     private async Task<ExecutionResult> ExecuteMutationAsync(string mutation, IDbModel? model = null, bool registerHistory = true, bool addFailingHook = false, bool registerConcurrency = false, IReadOnlyList<IBifrostOperation>? operations = null)

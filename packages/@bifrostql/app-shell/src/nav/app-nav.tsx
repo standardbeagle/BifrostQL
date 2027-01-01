@@ -1,14 +1,14 @@
 import { useMemo } from 'react';
 import type { ReactNode } from 'react';
 import { useAppMetadata } from '../metadata/use-app-metadata';
-import { useSession } from '../auth/use-session';
+import { usePolicy } from '../auth/use-policy';
 import type { EntityMetadata } from '../metadata/app-metadata-types';
 
 /**
  * A single resolved navigation entry derived from an app-metadata entity.
  *
  * One {@link NavItem} is produced per entity in the app-metadata overlay that
- * the current session is permitted to see. The `key` is the qualified table
+ * the caller is to be shown. The `key` is the qualified table
  * name (e.g. `dbo.users`); `label` falls back to the key when the entity has no
  * explicit `label`.
  */
@@ -21,37 +21,35 @@ export interface NavItem {
   icon?: string;
   /** Navigation placement hint copied from the entity metadata, if any. */
   navPlacement?: string;
-  /** The permission string this entry was gated on (for diagnostics/testing). */
-  permission: string;
+  /**
+   * The permission this entry was gated on, when
+   * {@link AppNavProps.permissionFor} named one.
+   */
+  permission?: string;
 }
 
 /**
- * Resolve the permission string required to see an entity's nav entry.
- *
- * The default convention is `<entityKey>.read` (e.g. `dbo.users.read`). Apps
- * with a different permission taxonomy can override this via
- * {@link AppNavProps.permissionFor}.
+ * Name the permission required to see an entity's nav entry. It is checked
+ * against the server's `_grants` answer for the signed-in caller (roles and
+ * permissions alike), the same list {@link import('../routing/protected-route').ProtectedRoute}
+ * checks.
  */
 export type PermissionResolver = (
   entityKey: string,
   entity: EntityMetadata,
 ) => string;
 
-/** Default {@link PermissionResolver}: `<entityKey>.read`. */
-const defaultPermissionFor: PermissionResolver = (entityKey) =>
-  `${entityKey}.read`;
-
 /** Props for {@link AppNav}. */
 export interface AppNavProps {
   /**
-   * Render-prop for the navigation list. Receives the permission-filtered,
-   * sorted {@link NavItem}s. When omitted, {@link AppNav} renders a default
+   * Render-prop for the navigation list. Receives the sorted {@link NavItem}s. When omitted, {@link AppNav} renders a default
    * `<nav>` with one `<a>` per item linking to `#/<entityKey>`.
    */
   children?: (items: NavItem[]) => ReactNode;
   /**
-   * Override the permission required per entity. Defaults to
-   * `<entityKey>.read`.
+   * Require a permission per entity. When omitted, every entity the server
+   * serves is listed: `/_app-metadata` already leaves out what the caller may
+   * not read.
    */
   permissionFor?: PermissionResolver;
   /** Rendered while the app-metadata overlay is still loading. */
@@ -59,39 +57,36 @@ export interface AppNavProps {
 }
 
 /**
- * Build the permission-filtered, sorted list of {@link NavItem}s from the
- * app-metadata overlay and the current session permissions.
- *
- * Entities the session lacks permission for are omitted. Items are sorted by
- * `label` for a stable render order.
+ * Build the sorted list of {@link NavItem}s from the app-metadata overlay,
+ * keeping only granted entries when `permissionFor` is given. Items are sorted
+ * by `label` for a stable render order.
  */
 function buildNavItems(
   entities: Record<string, EntityMetadata>,
-  permissions: string[],
-  permissionFor: PermissionResolver,
+  grants: string[],
+  permissionFor: PermissionResolver | undefined,
 ): NavItem[] {
-  const granted = new Set(permissions);
+  const granted = new Set(grants);
 
   return Object.entries(entities)
-    .map(([key, entity]): NavItem => {
-      const permission = permissionFor(key, entity);
-      return {
-        key,
-        label: entity.label ?? key,
-        icon: entity.icon,
-        navPlacement: entity.navPlacement,
-        permission,
-      };
-    })
-    .filter((item) => granted.has(item.permission))
+    .map(([key, entity]): NavItem => ({
+      key,
+      label: entity.label ?? key,
+      icon: entity.icon,
+      navPlacement: entity.navPlacement,
+      permission: permissionFor?.(key, entity),
+    }))
+    .filter(
+      (item) => item.permission === undefined || granted.has(item.permission),
+    )
     .sort((a, b) => a.label.localeCompare(b.label));
 }
 
 /**
  * Permission-aware navigation driven by the app-metadata overlay.
  *
- * Lists one entry per app-metadata entity, hiding entries the current
- * {@link useSession} identity lacks permission for. Must be mounted within an
+ * Lists one entry per entity the server serves in `/_app-metadata`, and with
+ * `permissionFor` only those whose permission the server grants the caller. Must be mounted within an
  * {@link import('../app-shell-provider').AppShellProvider} (or an equivalent
  * `BifrostProvider` + `SessionProvider` pair).
  *
@@ -115,18 +110,19 @@ function buildNavItems(
  */
 export function AppNav({
   children,
-  permissionFor = defaultPermissionFor,
+  permissionFor,
   loadingFallback = null,
 }: AppNavProps) {
   const { entities, isLoading } = useAppMetadata();
-  const { permissions } = useSession();
+  const policy = usePolicy();
+  const { grants } = policy;
 
   const items = useMemo(
-    () => buildNavItems(entities, permissions, permissionFor),
-    [entities, permissions, permissionFor],
+    () => buildNavItems(entities, grants, permissionFor),
+    [entities, grants, permissionFor],
   );
 
-  if (isLoading) {
+  if (isLoading || (permissionFor && policy.isLoading)) {
     return <>{loadingFallback}</>;
   }
 

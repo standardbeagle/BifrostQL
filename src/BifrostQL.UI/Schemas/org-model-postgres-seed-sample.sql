@@ -33,7 +33,9 @@
 -- the other application tables, so audit entries are queryable through Bifrost
 -- and filtered to the caller's organizations. Recommend also write-denying it
 -- to clients so only server-side workflow endpoints can append rows:
---     *.audit_log { policy-actions: read }   -- read-only through generated CRUD
+--     public.audit_log { policy-actions: read }   -- read-only through generated CRUD
+-- Name the table without a wildcard: where the host has a state machine, only
+-- such a rule opens the audit table to callers.
 
 CREATE TABLE tenants (
     tenant_id    BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

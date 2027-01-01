@@ -159,7 +159,7 @@ namespace BifrostQL.Core.Model
             /// <summary>
             /// Table-level virtual folder columns for CMS/DAM-style file listings.
             /// Format: <c>field:JSON:local:folder=assets/{Id},depends=Id</c>; <c>;</c> separates
-            /// entries. An entry of another shape fails model load.
+            /// entries. In versions after NuGet <c>0.4.1326</c>, an entry of another shape fails model load.
             /// </summary>
             public const string Folder = "file-folder";
         }
@@ -235,12 +235,14 @@ namespace BifrostQL.Core.Model
 
             /// <summary>
             /// <c>hidden</c> leaves a table or column out of everything the endpoint serves;
-            /// <c>visible</c> publishes it. Every table is visible unless a rule hides it, except the
-            /// table <c>AddBifrostLocalAuth</c> signs users in from: that one is served only when a rule
-            /// names it, <c>schema.table</c> without a wildcard, and sets <c>visible</c>. Its
+            /// <c>visible</c> publishes it. Every table is visible unless a rule hides it, except, in
+            /// versions after NuGet <c>0.4.1326</c>, the table <c>AddBifrostLocalAuth</c> signs users in
+            /// from and the tables BifrostQL writes itself, such as its audit, outbox and undo tables:
+            /// those are served only when a rule names them, <c>schema.table</c> without a wildcard. The
+            /// sign-in table opens with <c>visible</c>. Its
             /// password-hash column is never served, and its role column can be written only by callers
-            /// a <c>write-requires</c> rule on that column names. Versions up to NuGet <c>0.4.1326</c> serve that
-            /// table like any other, so hide it there.
+            /// a <c>write-requires</c> rule on that column names. Versions up to NuGet <c>0.4.1326</c> serve the
+            /// sign-in table like any other, so hide it there.
             /// </summary>
             public const string Visibility = "visibility";
 
@@ -364,15 +366,17 @@ namespace BifrostQL.Core.Model
             /// <summary>
             /// Table-level SQL computed columns. Format:
             /// <c>name:GraphQlType:{column} + {other}; other:String:{first} || ' ' || {last}</c>.
-            /// A <c>;</c> inside a <c>'...'</c> text literal is part of the literal. An entry of
-            /// another shape, or a literal that never closes, fails model load.
+            /// In versions after NuGet <c>0.4.1326</c>, a <c>;</c> inside a <c>'...'</c> text literal is part
+            /// of the literal, and an entry of another shape, or a literal that never closes, fails
+            /// model load.
             /// </summary>
             public const string Sql = "computed-sql";
 
             /// <summary>
             /// Table-level provider computed columns. Format:
             /// <c>name:GraphQlType:provider:depends=id,email</c>; the <c>depends</c> part is optional,
-            /// and <c>;</c> separates entries. An entry of another shape fails model load.
+            /// and <c>;</c> separates entries. In versions after NuGet <c>0.4.1326</c>, an entry of another
+            /// shape fails model load.
             /// </summary>
             public const string Provider = "computed-plugin";
 
@@ -384,9 +388,10 @@ namespace BifrostQL.Core.Model
             /// literals (<c>'...'</c>), numeric literals, allow-listed function calls
             /// (<c>UPPER(x)</c>, <c>COALESCE(a, b)</c>, …), and <c>||</c> concatenation.
             /// Lowered to parameterized, dialect-specific SQL — no verbatim-SQL path, no
-            /// lexical blocklist. <c>;</c> separates entries, except inside a string literal, where a
-            /// quote is written <c>''</c>. An entry of another shape, a literal that never closes, or a
-            /// function called with the wrong number of arguments fails model load.
+            /// lexical blocklist. <c>;</c> separates entries, and a quote inside a string literal is
+            /// written <c>''</c>. In versions after NuGet <c>0.4.1326</c>, a <c>;</c> inside a string literal
+            /// is part of it, and an entry of another shape, a literal that never closes, or a function
+            /// called with the wrong number of arguments fails model load.
             /// </summary>
             public const string Expression = "computed-expr";
         }
@@ -542,8 +547,9 @@ namespace BifrostQL.Core.Model
             /// (<c>project_id:report_project_ids | insert-only created_by:person_id</c>) admits an
             /// insert and nothing else: reads, updates and deletes use the other alternatives. It
             /// needs a <see cref="Policy.WriteScope"/> on the table, which judges the parent the new row
-            /// names; model load refuses it without one. A table's <c>&lt;table&gt;History</c> field follows
-            /// the same scope when its history table carries the filter's columns.
+            /// names; model load refuses it without one. In versions after NuGet <c>0.4.1326</c>, a
+            /// table's <c>&lt;table&gt;History</c> field follows the same scope when its history table
+            /// carries the filter's columns.
             /// <para>Parsed by <c>AutoFilterTransformer.ParseAlternatives</c> (model load, reads,
             /// writes and claim-key collection).</para>
             /// </summary>
@@ -605,8 +611,8 @@ namespace BifrostQL.Core.Model
             /// Model-level comma-separated path prefixes (<c>/i/, /e/</c>) the login gate lets
             /// through without sign-in for a <c>GET</c> or <c>HEAD</c>, so a hosted single-page app
             /// can serve its shell to someone who opened a link. Each prefix starts and ends with
-            /// <c>/</c>; <c>/</c> alone, and a prefix that is the GraphQL endpoint's path or lies under
-            /// it, are refused. A prefix above the endpoint or the playground is accepted and never
+            /// <c>/</c>; <c>/</c> alone is refused, and in versions after NuGet <c>0.4.1326</c> so is a prefix
+            /// that is the GraphQL endpoint's path or lies under it. A prefix above the endpoint or the playground is accepted and never
             /// opens either of them. Responses under a prefix carry <c>Cache-Control: no-store</c> and
             /// <c>Referrer-Policy: no-referrer</c>.
             /// <para>Parsed by <c>LinkRead.ParsePaths</c> (model load and the login gate); the endpoint's
@@ -1071,6 +1077,9 @@ namespace BifrostQL.Core.Model
             /// name; <c>audit_log</c> when absent. On a table or on <c>:root</c>. It may be a table
             /// with <c>visibility: hidden</c>. Model load refuses the key where the audit row is
             /// written after commit, which always writes to <c>audit_log</c>.
+            /// In versions after NuGet <c>0.4.1326</c>, the table is not served to API callers until a base
+            /// rule names it without a wildcard and lists <c>read</c> or <c>create</c> in <c>policy-actions</c>; updates and deletes stay
+            /// refused. The same holds for <c>audit_log</c> where a table has a <c>state-column</c>.
             /// </summary>
             public const string AuditTable = "state-audit-table";
 
@@ -1889,8 +1898,8 @@ namespace BifrostQL.Core.Model
             /// sets <see cref="EmitEvents"/>. The named table must exist and carry the
             /// columns <c>id</c>, <c>aggregate</c>, <c>op</c>, <c>payload</c>, <c>tenant</c>,
             /// <c>created_at</c>, <c>dispatched_at</c>, <c>attempts</c> and <c>dead</c>, or
-            /// model load is refused. The table is not served to API callers until a base
-            /// rule names it without a wildcard and sets <c>visibility: visible</c>, and then
+            /// model load is refused. In versions after NuGet <c>0.4.1326</c>, the table is not served to
+            /// API callers until a base rule names it without a wildcard and sets <c>visibility: visible</c>, and then
             /// only for reading.
             /// <para>The column list is <see cref="OutboxColumns"/>.</para>
             /// </summary>
@@ -1902,8 +1911,9 @@ namespace BifrostQL.Core.Model
             /// database sends it: add a trigger on the outbox that runs
             /// <c>pg_notify('&lt;channel&gt;', '')</c> after insert. A lowercase plain identifier;
             /// model load refuses another value, and the key on a database without notifications.
-            /// A notification starts a pass at once, even while a failed event waits for its
-            /// retry. Only that event keeps its back-off.
+            /// A notification ends an idle wait. In versions after NuGet <c>0.4.1326</c> it starts a pass
+            /// at once even while a failed event waits for its retry, and only that event keeps its
+            /// back-off.
             /// <para>Parsed by <c>OutboxWakeChannel.Parse</c> (model load and the dispatcher).</para>
             /// </summary>
             public const string OutboxWakeChannel = "outbox-wake-channel";
@@ -2164,6 +2174,8 @@ namespace BifrostQL.Core.Model
             /// history-enabled table with neither level set is rejected at model load. A plugin
             /// <c>history-writer</c> needs no history table, and a table-level
             /// <c>history-table</c> on such a table fails model load because nothing writes to it.
+            /// In versions after NuGet <c>0.4.1326</c>, another endpoint of the host does not serve the table
+            /// until its base metadata names it without a wildcard and sets <c>visibility: visible</c>, and then only for reading.
             /// <para>
             /// The column list is <see cref="HistoryColumns"/>. Per-table or shared is a routing
             /// choice; the shape is the same.

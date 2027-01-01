@@ -12,7 +12,7 @@ If you only want rows hidden and recoverable, use [soft delete](/BifrostQL/guide
 <DemoVideo
   scene="delete-history-too"
   title="Delete it, and its history too"
-  description="Soft-deleting Dev Rao and Ada in the shop database, purging expired rows with retain: 30d, replacing Dev's history trail with an erase marker, and clearing Ada's blocking orders."
+  description="Deleting a product draft that never launched in the shop database, purging it and its price history with retain: 30d, and a product that stays because order lines still point at it."
 />
 
 ## Purge expired rows on the shop database
@@ -23,22 +23,20 @@ This walkthrough uses the SQL Server `shop` database from the [Quickstart](/Bifr
 
 ### 1. Prepare the tables and logging
 
-Add soft-delete columns to `customers`, create `sessions` with one 40-day-old row for Ada and one current row for Ben, and create `dbo.__history` to store built-in change history:
+Add soft-delete columns to `products`, create `sessions` with one 40-day-old row and one current row, and create `dbo.__history` to store built-in change history:
 
 ```sql
-ALTER TABLE customers ADD deleted_at DATETIME2 NULL, deleted_by NVARCHAR(100) NULL;
+ALTER TABLE products ADD deleted_at DATETIME2 NULL, deleted_by NVARCHAR(100) NULL;
 
 CREATE TABLE sessions (
     id INT IDENTITY PRIMARY KEY,
-    customer_id INT NOT NULL,
-    last_seen DATETIME2 NOT NULL,
-    email NVARCHAR(200) NULL
+    last_seen DATETIME2 NOT NULL
 );
 
-INSERT INTO sessions (customer_id, last_seen, email)
+INSERT INTO sessions (last_seen)
 VALUES
-    (1, DATEADD(day, -40, SYSUTCDATETIME()), 'ada@example.com'),
-    (2, SYSUTCDATETIME(), 'ben@example.com');
+    (DATEADD(day, -40, SYSUTCDATETIME())),
+    (SYSUTCDATETIME());
 
 CREATE TABLE dbo.__history (
     id BIGINT IDENTITY(1,1) PRIMARY KEY,
@@ -55,14 +53,14 @@ CREATE TABLE dbo.__history (
 CREATE INDEX IX___history_entity ON dbo.__history (entity, entity_id, id DESC);
 ```
 
-In `appsettings.json`, turn on [soft delete](/BifrostQL/guides/modules/#soft-delete) and change history on `dbo.customers` without retention rules yet, and set `RetentionPurgeEngine` logging to `Information` so pass summaries print to the console:
+In `appsettings.json`, turn on [soft delete](/BifrostQL/guides/modules/#soft-delete) and change history on `dbo.products` without retention rules yet, and set `RetentionPurgeEngine` logging to `Information` so pass summaries print to the console:
 
 ```json
 {
   "BifrostQL": {
     "Metadata": [
       ":root { history-table: dbo.__history; user-audit-key: user_id }",
-      "dbo.customers { soft-delete: deleted_at; soft-delete-by: deleted_by; soft-delete-hard-role: purge_admin; history: enabled }"
+      "dbo.products { soft-delete: deleted_at; soft-delete-by: deleted_by; soft-delete-hard-role: purge_admin; history: enabled }"
     ]
   },
   "Logging": {
@@ -73,51 +71,51 @@ In `appsettings.json`, turn on [soft delete](/BifrostQL/guides/modules/#soft-del
 }
 ```
 
-Here `history-table` names the built-in change-history table, `history: enabled` tracks `dbo.customers`, and `user-audit-key: user_id` names the sign-in claim written to `deleted_by` and `dbo.__history.actor`. On deletes, `soft-delete` stamps `deleted_at` instead of removing the row, while `soft-delete-hard-role` names the role allowed to hard-delete rows later.
+Here `history-table` names the built-in change-history table, `history: enabled` tracks `dbo.products`, and `user-audit-key: user_id` names the sign-in claim written to `deleted_by` and `dbo.__history.actor`. On deletes, `soft-delete` stamps `deleted_at` instead of removing the row, while `soft-delete-hard-role` names the role allowed to hard-delete rows later.
 
-### 2. Soft-delete two customers
+### 2. Soft-delete two products
 
 Start the host. Because no table declares `retain` or `ttl` yet, the background purge loop stays idle.
 
-Sign in as **Dana**, who works in the shop, with a JWT bearer token carrying a `user_id` claim so BifrostQL records who deleted the rows (see [Authentication](/BifrostQL/guides/authentication/) for issuing tokens; no special role is checked for soft deletes here). Insert Dev Rao (`id: 4`, since the Quickstart seeds customers 1 to 3), update his email, and soft-delete both Dev and Ada (`id: 1`):
+Sign in as **Dana** (role `manager`), who works in the shop, with a JWT bearer token carrying a `user_id` claim so BifrostQL records who deleted the rows (see [Authentication](/BifrostQL/guides/authentication/) for issuing tokens; no special role is checked for soft deletes here). Insert the Winter tent, a draft the shop decided not to sell (`id: 4`, since the Quickstart seeds products 1 to 3), update its price, and soft-delete both the Winter tent and the Camp stove (`id: 2`):
 
 ```graphql
-mutation { customers(insert: { name: "Dev Rao", email: "dev.old@example.com" }) }
+mutation { products(insert: { name: "Winter tent", price: 310 }) }
 ```
 
 ```graphql
-mutation { customers(update: { id: 4, email: "dev@example.com" }) }
+mutation { products(update: { id: 4, price: 289 }) }
 ```
 
 ```graphql
 mutation {
-  a: customers(delete: { id: 4 })
-  b: customers(delete: { id: 1 })
+  a: products(delete: { id: 4 })
+  b: products(delete: { id: 2 })
 }
 ```
 
-Inserts and updates return the row's primary key (`4` for both mutations above), while deletes return the count of affected rows (`{"data":{"a":1,"b":1}}`). Querying `customers` through the API now returns two rows, while SQL still holds all four and `dbo.__history` keeps both of Dev's email addresses.
+Inserts and updates return the row's primary key (`4` for both mutations above), while deletes return the count of affected rows (`{"data":{"a":1,"b":1}}`). Querying `products` through the API now returns two rows, while SQL still holds all four and `dbo.__history` keeps both planned prices, 310.00 and 289.00.
 
 ### 3. Age the timestamps and add retention rules
 
 Stop the host before editing `appsettings.json`. There is no pause switch for the purge loop: a running host picks up new rules on its next pass after a metadata reload, and starting the host runs its first live pass immediately. Stopping it first lets you age the timestamps and dry-run before anything deletes.
 
-On a test copy of the database only, move `deleted_at` back 31 days in SQL for customers 1 and 4 so both are past 30 days:
+On a test copy of the database only, move `deleted_at` back 31 days in SQL for products 2 and 4 so both are past 30 days:
 
 ```sql
-UPDATE customers
+UPDATE products
 SET deleted_at = DATEADD(day, -31, deleted_at)
-WHERE id IN (1, 4) AND deleted_at IS NOT NULL;
+WHERE id IN (2, 4) AND deleted_at IS NOT NULL;
 ```
 
-Add `retain` to `dbo.customers` and `ttl` to `dbo.sessions` in `"BifrostQL": { "Metadata": [ ... ] }`:
+Add `retain` to `dbo.products` and `ttl` to `dbo.sessions` in `"BifrostQL": { "Metadata": [ ... ] }`:
 
 ```json
 {
   "BifrostQL": {
     "Metadata": [
       ":root { history-table: dbo.__history; user-audit-key: user_id }",
-      "dbo.customers { soft-delete: deleted_at; soft-delete-by: deleted_by; soft-delete-hard-role: purge_admin; history: enabled; retain: 30d }",
+      "dbo.products { soft-delete: deleted_at; soft-delete-by: deleted_by; soft-delete-hard-role: purge_admin; history: enabled; retain: 30d }",
       "dbo.sessions { ttl: 30d after last_seen; history: enabled }"
     ]
   }
@@ -160,11 +158,11 @@ Console.WriteLine(
     $"skipped={report.TablesSkipped}, sweepsFailed={report.SweepsFailed}");
 ```
 
-With customers 1 and 4 aged by 31 days and Ada's session 1 aged by 40 days, the program prints:
+With products 2 and 4 aged by 31 days and session 1 aged by 40 days, the program prints:
 
 ```text
-WOULD purge customers pk=[1] (Retain, tenant=)
-WOULD purge customers pk=[4] (Retain, tenant=)
+WOULD purge products pk=[2] (Retain, tenant=)
+WOULD purge products pk=[4] (Retain, tenant=)
 WOULD purge sessions pk=[1] (Ttl, tenant=)
 Summary: tables=2, candidates=3, skipped=0, sweepsFailed=0
 ```
@@ -175,11 +173,11 @@ In tests or standalone tools without an ASP.NET Core host (where DI has no `Path
 
 ### 5. Run the live pass and check the erase marker
 
-Start the host. Dev (`id: 4`) and Ada's expired session (`id: 1`) purge cleanly, while Ada's customer row (`id: 1`) fails because her orders still reference her:
+Start the host. The Winter tent (`id: 4`) and the expired session (`id: 1`) purge cleanly, while the Camp stove (`id: 2`) fails because three order lines still reference it:
 
 ```text
 warn: BifrostQL.Core.Modules.Retention.RetentionPurgeEngine[0]
-      Retention Retain purge could not delete a row of 'dbo.customers'; skipping it this pass.
+      Retention Retain purge could not delete a row of 'dbo.products'; skipping it this pass.
 ```
 
 Below the warning, SQL Server reports a foreign-key violation (`Error Number:547`), and the pass summary logs (the template uses fixed plural wording even for counts of `1`):
@@ -188,13 +186,13 @@ Below the warning, SQL Server reports a foreign-key violation (`Error Number:547
 Retention purge pass finished: 2 tables swept, 2 rows purged, 0 tables skipped, 1 rows failed, 0 sweeps failed.
 ```
 
-Ben's current session (`id: 2`) remains in `sessions`, and Ada stays in `customers` even though the dry-run listed her, because a dry-run doesn't test foreign keys. If you see `0 rows purged`, verify that `deleted_at` is older than 30 days and that no caller-dependent rule is blocking the sweep (see [Tenant isolation and callerless rules](#tenant-isolation-and-callerless-rules)).
+The current session (`id: 2`) remains in `sessions`, and the Camp stove stays in `products` even though the dry-run listed it, because a dry-run doesn't test foreign keys. If you see `0 rows purged`, verify that `deleted_at` is older than 30 days and that no caller-dependent rule is blocking the sweep (see [Tenant isolation and callerless rules](#tenant-isolation-and-callerless-rules)).
 
-Query Dev's full history by his serialized primary key to verify his earlier entries are gone:
+Query the Winter tent's full history by its serialized primary key to verify its earlier entries are gone:
 
 ```graphql
 {
-  customersHistory(filter: { entity_id: { _eq: "{\"id\":4}" } }) {
+  productsHistory(filter: { entity_id: { _eq: "{\"id\":4}" } }) {
     data {
       entity
       entity_id
@@ -209,7 +207,7 @@ Query Dev's full history by his serialized primary key to verify his earlier ent
 }
 ```
 
-Only one row returns. Dev's earlier `insert` and `update` rows (with both email addresses) are gone, replaced by one erase marker (abridged below to the fixed fields inside `data.customersHistory.data[0]`; your run also includes `entity` and `changed_at`):
+Only one row returns. The earlier `insert` and `update` rows (with both prices) are gone, replaced by one erase marker (abridged below to the fixed fields inside `data.productsHistory.data[0]`; your run also includes `entity` as `dbo.products` and `changed_at`):
 
 ```json
 {
@@ -222,21 +220,21 @@ Only one row returns. Dev's earlier `insert` and `update` rows (with both email 
 }
 ```
 
-### 6. Clear Ada's blocking orders and run again
+### 6. Decide about the product that is still referenced
 
-BifrostQL never cascades deletes in application code. Because `orders` and `order_items` have no soft-delete or delete-role rule in this walkthrough, **Petra** (who holds `purge_admin`), or any caller allowed to delete from those tables, can delete Ada's three order items and two orders:
+BifrostQL never cascades deletes in application code. Usually you leave the Camp stove in place: it was sold, so its order lines are business records. It stays hidden from the API, and each pass logs the warning again and counts it under `rows failed`.
+
+If the order lines can go too (on this test copy, for example), any caller allowed to delete from `order_items` can remove them:
 
 ```graphql
 mutation {
-  l1: order_items(delete: { id: 1 })
-  l2: order_items(delete: { id: 2 })
+  l3: order_items(delete: { id: 3 })
   l5: order_items(delete: { id: 5 })
-  o1: orders(delete: { id: 1 })
-  o4: orders(delete: { id: 4 })
+  l7: order_items(delete: { id: 7 })
 }
 ```
 
-Every alias returns `1`. Restart the host (or wait for the next pass), and the sweep purges Ada (`1 rows purged, 0 rows failed`). Only customers 2 and 3 remain in `customers`, Ben's session 2 remains in `sessions`, and `dbo.__history` now holds three erase markers: `customers` id `4` (Dev), `customers` id `1` (Ada), and `sessions` id `1` (Ada's expired session, distinguished from Ada's customer row by `entity`).
+Every alias returns `1`. Restart the host (or wait for the next pass), and the sweep purges the Camp stove (`1 rows purged, 0 rows failed`). Only products 1 and 3 remain in `products`, session 2 remains in `sessions`, and `dbo.__history` now holds three erase markers: `products` id `4`, `products` id `2`, and `sessions` id `1`.
 
 ## Other `ttl` patterns
 
@@ -262,7 +260,7 @@ Each row purge commits in its own transaction.
 
 **Not reached:**
 
-- Other tables without their own retention rule stay untouched unless a database `ON DELETE CASCADE` removes them, even when they hold the same person's data (without a `ttl` rule on `sessions`, Ada's email would stay there after her customer row purged).
+- Other tables without their own retention rule stay untouched unless a database `ON DELETE CASCADE` removes them, even when they hold the same information (for example, a `price_notes` table with a note about the Winter tent's prices).
 - Foreign-key children without `ON DELETE CASCADE` block the parent purge only when the database refuses the delete; `ON DELETE SET NULL` and `ON DELETE SET DEFAULT` let the parent go and keep the child row. When the database cascades a delete itself, the child table's own policies, soft delete, and change data capture (CDC) delete events don't run.
 - A custom history plugin's external store stays untouched unless its `EraseAsync` clears it; if an append-only plugin refuses, the transaction rolls back and the row stays.
 - Other feature stores keep their copies: CDC outbox and delivered events, pending approval changes, stored operation results, and uploaded files aren't cleared.
@@ -282,17 +280,17 @@ An ordinary delete on a table that [records change history](/BifrostQL/guides/ch
 
 ### Immediate hard delete keeps history
 
-Passing `_hardDelete: true` runs as an ordinary delete, so it keeps prior history and writes no erase marker. Because `dbo.customers` sets `soft-delete-hard-role: purge_admin`, **Petra** (who holds `purge_admin`) can insert a fresh customer (`id: 5`) and hard-delete it:
+Passing `_hardDelete: true` runs as an ordinary delete, so it keeps prior history and writes no erase marker. Because `dbo.products` sets `soft-delete-hard-role: purge_admin`, **Petra** (who holds `purge_admin`) can insert a fresh product (`id: 5`) and hard-delete it:
 
 ```graphql
-mutation { customers(insert: { name: "New Customer", email: "new@example.com" }) }
+mutation { products(insert: { name: "Test lamp", price: 10 }) }
 ```
 
 ```graphql
-mutation { customers(delete: { id: 5 }, _hardDelete: true) }
+mutation { products(delete: { id: 5 }, _hardDelete: true) }
 ```
 
-The insert returns `5` and the hard delete returns `1`. Row 5 is gone from `customers`, while `dbo.__history` keeps the `insert` row and appends a `delete` row holding the customer's name and email address.
+The insert returns `5` and the hard delete returns `1`. Row 5 is gone from `products`, while `dbo.__history` keeps the `insert` row and appends a `delete` row holding the product's name and price.
 
 In versions after NuGet `0.4.1326`, `_hardDelete` is refused on any table with `approval: enabled` (where deletes wait for human approval). For example, if `dbo.orders` has `approval: enabled` (this walkthrough leaves it off), it answers `ACCESS_DENIED` with `"Hard delete on 'dbo.orders' is not available: deletes of this table wait for approval, and an approved delete is a soft delete. Send the delete without '_hardDelete'."` and queues nothing, across plain mutations, `_batch`, `delta`, and mutation intents.
 

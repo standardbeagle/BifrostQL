@@ -1,6 +1,6 @@
 {
   "name": "delete-history-too",
-  "posterAt": 56.0,
+  "posterAt": 66.0,
   "setup": {
     "upstream": "./upstream.mjs",
     "waitFor": "http://127.0.0.1:5551/",
@@ -18,61 +18,54 @@
     },
     {
       "id": "card-outro",
-      "title": "Purge expired rows and scrub their history",
-      "sub": "BifrostQL is a .NET library that serves your SQL database as a GraphQL API and purges expired rows on a schedule, leaving only an erase record in history."
+      "title": "Purge deleted rows on a schedule",
+      "sub": "BifrostQL is a .NET library that serves your SQL tables as a GraphQL API, with soft deletes, history, and scheduled purging."
     }
   ],
   "narration": {
     "segments": [
       {
         "id": "n1",
-        "text": "Here's the customers list for Dana's shop. Because Dev Rao asked, she deletes him. He's off the list, <#0.2#> but two of his email addresses are still in the database."
+        "text": "This outdoor shop keeps its products in SQL Server. Dana's about to delete two, <#0.2#> and neither really goes away."
       },
       {
         "id": "n2",
-        "text": "In SQL Server, his row is only marked deleted. He changed his email once, so history kept both addresses: the old one and the new one."
+        "text": "The Winter tent never launched, and they've stopped selling the Camp stove. She deletes both through BifrostQL, a .NET library serving SQL as GraphQL. <#0.15#> Only the Trail tent and the Headlamp are still on the list."
       },
       {
         "id": "n3",
-        "text": "BifrostQL is a .NET library that serves SQL Server as a GraphQL API and writes that history. In appsettings.json, \"retain: 30d\" on customers means a row marked deleted and its old history values can go after 30 days."
+        "text": "In SQL Server, <#0.2#> the tent's still there with a delete date. History keeps both prices: she'd planned 310, then changed it to 289. That's handy if the delete was a mistake, but the shop doesn't want dropped ideas and prices forever."
       },
       {
         "id": "n4",
-        "text": "Cleanup runs at startup and hourly. Nothing's 30 days old yet, so it logs one table swept, <#0.15#> zero rows purged."
-      },
-      {
-        "id": "n5",
-        "text": "In SQL, we backdate the deletes 31 days for Dev and Ada, deleted the same day, and restart. It logs one row purged, <#0.2#> one row failed. What's left of Dev is one history row with his I.D. and the time."
-      },
-      {
-        "id": "n6",
-        "text": "Ada Park stayed because her orders still point at her. SQL Server's foreign key refuses, <#0.2#> and BifrostQL won't quietly delete those orders.",
-        "minimax": {
-          "emotion": "calm"
-        }
-      },
-      {
-        "id": "n7",
-        "text": "Petra may delete for good. She removes Ada's order lines and orders through the same API. On the next start, Ada goes too: <#0.2#> one row purged, zero rows failed.",
+        "text": "So appsettings.json gets one retain rule on products: <#0.2#> 30 days after a delete, the row can go, along with its old history values.",
         "minimax": {
           "emotion": "happy"
         }
       },
       {
-        "id": "n8",
-        "text": "The shop also keeps a sessions table with emails. No rule names it, <#0.2#> so ada@example.com is still sitting there."
+        "id": "n5",
+        "text": "Cleanup runs at startup, then every hour. Nothing's old enough yet, <#0.2#> so it logs zero rows purged."
       },
       {
-        "id": "n9",
-        "text": "A table is cleaned only if it has a rule, <#0.2#> and backups aren't touched.",
+        "id": "n6",
+        "text": "Instead of waiting, we backdate both deletes 31 days and restart. <#0.25#> One row purged, one failed. For the tent, history keeps one line: that product number 4 was erased, and when, <#0.15#> no name, no price."
+      },
+      {
+        "id": "n7",
+        "text": "The Camp stove failed. Three order lines point at it, <#0.15#> so SQL Server's foreign key refuses. Cleanup tries it again on every run, so nothing's lost or forced. It stays hidden, and orders stay whole."
+      },
+      {
+        "id": "n8",
+        "text": "A note in price_notes still has both prices. A rule covers only its own table, <#0.15#> and backups aren't touched.",
         "minimax": {
           "emotion": "calm"
         }
       },
       {
-        "id": "n10",
+        "id": "n9",
         "at": "card-outro+0.35",
-        "text": "All that's left of Dev is an I.D. and a date."
+        "text": "The Winter tent and its history values are gone. The orders stay."
       }
     ]
   }

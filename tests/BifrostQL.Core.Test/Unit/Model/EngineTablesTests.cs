@@ -142,19 +142,25 @@ public sealed class EngineTablesTests
         {
             var store = ModelTableReference.Find(model, name);
             store.Should().NotBeNull(name);
-            FluentActions.Invoking(() => TableMutationPipeline.GuardNotHistoryTarget(store!, model, enginePurge: true))
+            FluentActions.Invoking(() => TableMutationPipeline.GuardNotHistoryTarget(store!, model, byEngine: true))
                 .Should().Throw<BifrostExecutionError>().Which.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
         }
     }
 
-    [Fact]
-    public void AModelWithADeferrableTable_ServesTheUndoStoreAsBefore()
+    /// <summary>Every read of <c>change_set_deltas</c> is refused in such a model, so it stays in it and no rule is asked.</summary>
+    [Theory]
+    [InlineData("dbo.change_sets { policy-actions: read }", true)]
+    [InlineData("dbo.change_sets { visibility: visible }", true)]
+    [InlineData("*.change_sets { policy-actions: read }", false)]
+    [InlineData("dbo.change_sets { tenant-filter: tenant }", false)]
+    public void AModelWithADeferrableTable_ServesChangeSetsWhereARuleNamesThem(string rule, bool served)
     {
-        var model = Model(["dbo.orders { deferrable: enabled; undo-window: 1h }"], [],
+        var model = Model(["dbo.orders { deferrable: enabled; undo-window: 1h }", rule], [],
             Table("dbo", "orders", "id"), UndoTable("change_sets"), UndoTable("change_set_deltas"));
 
-        model.Tables.Should().HaveCount(3);
-        model.EngineTables.Should().BeEmpty();
+        model.Tables.Select(t => t.DbName).Should().BeEquivalentTo(
+            served ? ["orders", "change_sets", "change_set_deltas"] : new[] { "orders", "change_set_deltas" });
+        model.EngineTables.Keys.Select(t => t.DbName).Should().Equal("change_sets");
     }
 
     private static DbTable UndoTable(string name) => Table("dbo", name, (name == "change_sets"

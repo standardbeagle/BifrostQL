@@ -6,7 +6,12 @@ import { AppShellProvider } from '@bifrostql/app-shell';
 import type { AppMetadata } from '@bifrostql/app-shell';
 import { MemberList } from './member-list';
 import { buildFilterControls, buildTableFilter } from './member-list-filters';
-import { answerSchemaQuery } from '../test-support/server-schema';
+import {
+  answerSchemaQuery,
+  NO_FINANCE,
+  READ_ONLY,
+  type ServerAnswer,
+} from '../test-support/server-schema';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
@@ -20,9 +25,11 @@ interface TestIdentity {
   roles: string[];
   permissions: string[];
   claims: Record<string, unknown>;
+  tenantId?: string;
+  server?: ServerAnswer;
 }
 
-function identityWith(permissions: string[]): TestIdentity {
+function identityWith(server: ServerAnswer = {}): TestIdentity {
   return {
     id: 'user-1',
     provider: 'local',
@@ -30,7 +37,9 @@ function identityWith(permissions: string[]): TestIdentity {
     displayName: 'Test Officer',
     orgIds: [],
     roles: [],
-    permissions,
+    permissions: [],
+    tenantId: '1',
+    server,
     claims: {},
   };
 }
@@ -89,7 +98,7 @@ function createFetchMock(
   graphqlRequests = [];
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
-    const schema = answerSchemaQuery(init);
+    const schema = answerSchemaQuery(init, identity?.server);
     if (schema) {
       return schema;
     }
@@ -149,7 +158,7 @@ function createFetchMock(
             // (see `entityKeyToQueryName`).
             members: paged([
               {
-                id: 7,
+                member_id: 7,
                 first_name: 'Ada',
                 last_name: 'Lovelace',
                 email: 'ada@example.com',
@@ -262,7 +271,7 @@ describe('MemberList', () => {
 
   it('renders the member table and metadata-driven filters', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
 
     // Act
     renderMemberList();
@@ -279,7 +288,7 @@ describe('MemberList', () => {
   it('shows the Deactivate action for a member with write permission', async () => {
     // Arrange
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.read', 'main.members.write']),
+      identityWith(NO_FINANCE),
     );
 
     // Act
@@ -296,7 +305,7 @@ describe('MemberList', () => {
     // Arrange: the server rejects the deactivating update.
     const user = userEvent.setup();
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.read', 'main.members.write']),
+      identityWith(NO_FINANCE),
       sampleMetadata,
       { mutationFails: true },
     );
@@ -318,7 +327,7 @@ describe('MemberList', () => {
 
   it('hides the Deactivate action for a read-only member', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
 
     // Act
     renderMemberList();
@@ -332,7 +341,7 @@ describe('MemberList', () => {
 
   it('renders a saved-view picker driven by the overlay', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
 
     // Act
     renderMemberList();
@@ -348,7 +357,7 @@ describe('MemberList', () => {
   it('changes the issued GraphQL filter when a saved view is selected', async () => {
     // Arrange
     const user = userEvent.setup();
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
     renderMemberList();
     await waitFor(() =>
       expect(screen.getByTestId('saved-view-picker')).toBeInTheDocument(),
@@ -379,7 +388,7 @@ describe('MemberList', () => {
     // Arrange
     const user = userEvent.setup();
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.read', 'main.members.write']),
+      identityWith(NO_FINANCE),
     );
     renderMemberList();
     await waitFor(() =>
@@ -396,7 +405,7 @@ describe('MemberList', () => {
       );
       expect(mutation).toBeDefined();
       expect(mutation!.variables).toEqual({
-        detail: { id: 7, status: 'inactive' },
+        detail: { member_id: 7, status: 'inactive' },
       });
     });
   });
@@ -404,7 +413,7 @@ describe('MemberList', () => {
   it('applies the ad-hoc filter controls to the issued GraphQL query', async () => {
     // Arrange
     const user = userEvent.setup();
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
     renderMemberList();
     await waitFor(() =>
       expect(screen.getByTestId('filter-first_name')).toBeInTheDocument(),

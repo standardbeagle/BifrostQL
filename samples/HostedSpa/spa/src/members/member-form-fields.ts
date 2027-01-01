@@ -1,13 +1,10 @@
 import type { EntityMetadata, FieldMetadata } from '@bifrostql/app-shell';
 
-/** Permission that grants visibility of admin-only (`visible: false`) fields. */
-export const MEMBERS_ADMIN = 'main.members.admin';
-
 /**
  * A metadata-driven field descriptor for the member form / detail view.
  *
  * Produced by {@link buildMemberFormFields}, which combines each field's
- * overlay {@link FieldMetadata} with the current session's permissions to
+ * overlay {@link FieldMetadata} with the caller's admin grant to
  * decide whether the field is shown at all and whether it is editable.
  */
 export interface MemberFormField {
@@ -31,7 +28,7 @@ export interface MemberFormField {
 
 /**
  * Derive the ordered set of member-form fields from entity metadata, gated by
- * the current session's permissions.
+ * the caller's admin grant.
  *
  * Field order prefers the entity's `displayFields`, then any remaining
  * `fields` in declaration order, so the form layout is entirely overlay-driven
@@ -40,19 +37,18 @@ export interface MemberFormField {
  * Permission gate: a field with `visible: false` in the overlay is *admin-only*
  * (sub-task 1 established `visible: false` as the permission/visibility
  * mechanism — it gates `user_id`, `tenant_id`, `deleted_at`). Such a field is
- * omitted entirely unless the session holds {@link MEMBERS_ADMIN}; for an admin
+ * omitted entirely unless the caller holds the admin grant; for an admin
  * it is included and flagged `adminOnly`. Read-only is the union of the
  * overlay's `readOnly` flag and the admin-only-for-non-admin case.
  *
  * @param entity - The `main.members` entity metadata from the overlay.
- * @param permissions - The current session's permission strings.
+ * @param isAdmin - Whether the server grants the caller the admin role.
  */
 export function buildMemberFormFields(
   entity: EntityMetadata,
-  permissions: string[],
+  isAdmin: boolean,
 ): MemberFormField[] {
   const fields: Record<string, FieldMetadata> = entity.fields ?? {};
-  const isAdmin = permissions.includes(MEMBERS_ADMIN);
 
   const ordered = [
     ...(entity.displayFields ?? []),

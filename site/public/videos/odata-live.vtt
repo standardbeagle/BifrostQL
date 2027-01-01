@@ -1,0 +1,122 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:02.312
+Mia's order list in Excel is a copy Sam sent
+
+00:00:02.312 --> 00:00:04.939
+Monday. A Tuesday order waits for the next export.
+
+00:00:05.239 --> 00:00:06.867
+With BifrostQL, that list comes
+
+00:00:06.867 --> 00:00:08.285
+straight from the database.
+
+00:00:09.525 --> 00:00:11.674
+Sam's only login to the database sees
+
+00:00:11.674 --> 00:00:14.056
+every region, and Mia runs just the west.
+
+00:00:14.056 --> 00:00:15.915
+So Sam exports the list by hand.
+
+00:00:17.136 --> 00:00:19.050
+BifrostQL is a .NET library.
+
+00:00:19.050 --> 00:00:22.398
+It reads the database you already have and serves
+
+00:00:22.398 --> 00:00:25.337
+its tables as OData, a feed Excel can read.
+
+00:00:26.536 --> 00:00:28.646
+One line sets tenant-filter to region,
+
+00:00:28.646 --> 00:00:31.034
+so the orders table only returns your rows.
+
+00:00:31.334 --> 00:00:33.486
+Each login belongs to one region.
+
+00:00:34.829 --> 00:00:37.226
+In Excel, under Data, Get Data,
+
+00:00:37.226 --> 00:00:39.622
+From Other Sources, OData Feed,
+
+00:00:39.622 --> 00:00:41.323
+Mia types the address.
+
+00:00:42.534 --> 00:00:44.899
+Mia signs in with the west login.
+
+00:00:44.899 --> 00:00:46.762
+Excel warns the password's
+
+00:00:46.762 --> 00:00:48.768
+unencrypted over local HTTP.
+
+00:00:48.768 --> 00:00:50.631
+A shared feed needs HTTPS.
+
+00:00:50.931 --> 00:00:52.862
+Navigator lists the shop's tables.
+
+00:00:54.087 --> 00:00:55.578
+Mia loads orders.
+
+00:00:55.878 --> 00:00:59.667
+3 rows arrive: orders 1, 3, and 4, all west.
+
+00:00:59.967 --> 00:01:01.310
+Here's the SQL that ran,
+
+00:01:01.310 --> 00:01:02.765
+with its filter on region.
+
+00:01:02.765 --> 00:01:04.836
+East's rows never reach the workbook.
+
+00:01:06.469 --> 00:01:09.373
+Now an INSERT adds west order 6 to SQL Server.
+
+00:01:09.373 --> 00:01:12.151
+With the copy, Mia would see it next Monday.
+
+00:01:13.353 --> 00:01:14.305
+Back in Excel,
+
+00:01:14.305 --> 00:01:15.665
+Mia presses Refresh.
+
+00:01:15.665 --> 00:01:16.957
+Watch the last row.
+
+00:01:17.257 --> 00:01:19.641
+Now there's a fourth row: order 6.
+
+00:01:21.608 --> 00:01:22.982
+It's the same address.
+
+00:01:23.282 --> 00:01:25.096
+Leo signs in with the east
+
+00:01:25.096 --> 00:01:27.188
+login and gets orders 2 and 5.
+
+00:01:28.692 --> 00:01:30.995
+Excel reloads when you press Refresh.
+
+00:01:31.295 --> 00:01:32.448
+This feed is read-only,
+
+00:01:32.448 --> 00:01:34.051
+so it can't change the database.
+
+00:01:34.816 --> 00:01:37.473
+Sam doesn't send an export on Mondays anymore.
+
+00:01:37.473 --> 00:01:38.571
+Mia just refreshes.
+

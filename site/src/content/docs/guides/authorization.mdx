@@ -333,7 +333,7 @@ No role bypasses policy unless `:root` names one, so a claim spelled `admin` ope
 
 `policy-admin-role` applies model-wide across reads, writes, `_dbSchema`, `_can`, state transitions, server operations, encrypted-column unmasking, and adapter catalogs. Declaring a different admin role on an individual table fails model load. The admin role lifts grant gates, deny lists, `writable-values`, row scopes, and write scopes. It doesn't lift omitted actions in a non-empty `policy-actions` list, `policy-self-deny`, `policy-write-when`, or `fk-requires`.
 
-Internal engine audit writes (state-transition audit rows and declarative workflow `audit` steps) pass policy through an in-process marker no client can supply. That lets `audit_log { policy-actions: read }` block client inserts while still recording audits.
+Internal engine audit writes (state-transition audit rows and declarative workflow `audit` steps) pass policy through an in-process marker no client can supply. That lets `audit_log { policy-actions: read }` block client inserts while still recording audits. In versions after NuGet `0.4.1326`, an audit table that no rule names is closed to callers, and audits are still recorded in it.
 
 :::note[Upgrading]
 Earlier releases hard-coded `admin` as a bypass role. Add `:root { policy-admin-role: admin }` if your model relies on it.

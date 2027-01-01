@@ -4,8 +4,12 @@ import userEvent from '@testing-library/user-event';
 import { AppShellProvider } from '@bifrostql/app-shell';
 import type { AppMetadata } from '@bifrostql/app-shell';
 import { RecordPayment } from './record-payment';
-import { MEMBERS_FINANCE } from './finance-fields';
-import { answerSchemaQuery } from '../test-support/server-schema';
+import {
+  answerSchemaQuery,
+  NO_FINANCE,
+  READ_ONLY,
+  type ServerAnswer,
+} from '../test-support/server-schema';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
@@ -19,9 +23,11 @@ interface TestIdentity {
   roles: string[];
   permissions: string[];
   claims: Record<string, unknown>;
+  tenantId?: string;
+  server?: ServerAnswer;
 }
 
-function identityWith(permissions: string[]): TestIdentity {
+function identityWith(server: ServerAnswer = {}): TestIdentity {
   return {
     id: 'user-1',
     provider: 'local',
@@ -29,7 +35,9 @@ function identityWith(permissions: string[]): TestIdentity {
     displayName: 'Test Officer',
     orgIds: [],
     roles: [],
-    permissions,
+    permissions: [],
+    tenantId: '1',
+    server,
     claims: {},
   };
 }
@@ -107,30 +115,30 @@ type Row = Record<string, unknown>;
  */
 function invoiceFixture(): Row[] {
   return [
-    { id: 51, member_id: 7, member_membership_id: 21, amount_cents: 12000, status: 'open' },
-    { id: 52, member_id: 8, member_membership_id: 22, amount_cents: 6000, status: 'open' },
-    { id: 53, member_id: 9, member_membership_id: 23, amount_cents: 3000, status: 'paid' },
+    { invoice_id: 51, member_id: 7, member_membership_id: 21, amount_cents: 12000, status: 'open' },
+    { invoice_id: 52, member_id: 8, member_membership_id: 22, amount_cents: 6000, status: 'open' },
+    { invoice_id: 53, member_id: 9, member_membership_id: 23, amount_cents: 3000, status: 'paid' },
   ];
 }
 
 function paymentFixture(): Row[] {
   return [
-    { id: 91, invoice_id: 51, amount_cents: 5000, paid_on: '2025-02-01', method: 'card' },
-    { id: 92, invoice_id: 53, amount_cents: 3000, paid_on: '2025-01-15', method: 'cash' },
+    { payment_id: 91, invoice_id: 51, amount_cents: 5000, paid_on: '2025-02-01', method: 'card' },
+    { payment_id: 92, invoice_id: 53, amount_cents: 3000, paid_on: '2025-01-15', method: 'cash' },
   ];
 }
 
 const memberRows: Row[] = [
-  { id: 7, first_name: 'Ada', last_name: 'Lovelace' },
-  { id: 8, first_name: 'Grace', last_name: 'Hopper' },
-  { id: 9, first_name: 'Katherine', last_name: 'Johnson' },
+  { member_id: 7, first_name: 'Ada', last_name: 'Lovelace' },
+  { member_id: 8, first_name: 'Grace', last_name: 'Hopper' },
+  { member_id: 9, first_name: 'Katherine', last_name: 'Johnson' },
 ];
 
 function membershipFixture(): Row[] {
   return [
-    { id: 21, member_id: 7, plan_id: 3, status: 'lapsed' },
-    { id: 22, member_id: 8, plan_id: 4, status: 'lapsed' },
-    { id: 23, member_id: 9, plan_id: 4, status: 'active' },
+    { member_membership_id: 21, member_id: 7, plan_id: 3, status: 'lapsed' },
+    { member_membership_id: 22, member_id: 8, plan_id: 4, status: 'lapsed' },
+    { member_membership_id: 23, member_id: 9, plan_id: 4, status: 'active' },
   ];
 }
 
@@ -170,7 +178,14 @@ function conditionOn(filter: unknown, field: string): Record<string, unknown> | 
 
 /** Applies the `{ _eq }` / `{ _in }` condition on `field` that the read sends in `variables.filter`. */
 function applyFilter(variables: unknown, rows: Row[], field: string): Row[] {
-  const condition = conditionOn((variables as { filter?: unknown } | null)?.filter, field);
+  const filter = (variables as { filter?: { or?: unknown[] } } | null)?.filter;
+  if (filter?.or) {
+    const wanted = filter.or.map((part) => String(conditionOn(part, field)?._eq));
+    if (filter.or.every((part) => conditionOn(part, field))) {
+      return rows.filter((r) => wanted.includes(String(r[field])));
+    }
+  }
+  const condition = conditionOn(filter, field);
   if (condition && '_eq' in condition) {
     return rows.filter((r) => String(r[field]) === String(condition._eq));
   }
@@ -200,7 +215,7 @@ function createFetchMock(
 
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
-    const schema = answerSchemaQuery(init);
+    const schema = answerSchemaQuery(init, identity?.server);
     if (schema) {
       return schema;
     }
@@ -225,9 +240,9 @@ function createFetchMock(
       if (status !== 200) {
         return jsonResponse(options.workflowBody ?? '', status);
       }
-      const invoice = invoices.find((i) => String(i.id) === String(request.invoiceId));
+      const invoice = invoices.find((i) => String(i.invoice_id) === String(request.invoiceId));
       payments.unshift({
-        id: 100 + payments.length,
+        payment_id: 100 + payments.length,
         invoice_id: request.invoiceId,
         amount_cents: request.amountCents,
         paid_on: request.paidOn,
@@ -236,7 +251,7 @@ function createFetchMock(
       if (invoice) {
         invoice.status = 'paid';
         const membership = memberships.find(
-          (m) => String(m.id) === String(invoice.member_membership_id),
+          (m) => String(m.member_membership_id) === String(invoice.member_membership_id),
         );
         if (membership) {
           membership.status = 'active';
@@ -257,7 +272,7 @@ function createFetchMock(
     const window = (rows: Row[]) => ({ total: rows.length, data: rows.slice(0, limit) });
 
     if (/\bdues_invoices\b/.test(body.query)) {
-      const rows = applyFilter(body.variables, applyFilter(body.variables, invoices, 'status'), 'id');
+      const rows = applyFilter(body.variables, applyFilter(body.variables, invoices, 'status'), 'invoice_id');
       return jsonResponse({ data: { dues_invoices: window(rows) } });
     }
     if (/\bdues_payments\b/.test(body.query)) {
@@ -265,7 +280,7 @@ function createFetchMock(
     }
     if (/\bmembers\b/.test(body.query)) {
       return jsonResponse({
-        data: { members: window(applyFilter(body.variables, memberRows, 'id')) },
+        data: { members: window(applyFilter(body.variables, memberRows, 'member_id')) },
       });
     }
     if (/\bmember_memberships\b/.test(body.query)) {
@@ -283,7 +298,6 @@ function renderScreen() {
   );
 }
 
-const FINANCE_WRITER = ['main.members.write', MEMBERS_FINANCE];
 
 async function fillPayment(
   user: ReturnType<typeof userEvent.setup>,
@@ -309,9 +323,32 @@ describe('RecordPayment', () => {
     vi.restoreAllMocks();
   });
 
+  it('tells a caller who may not write the amount that recording needs finance', async () => {
+    // The sample's rule: every signed-in login reads the amounts, and writing
+    // dues_payments.amount_cents requires dues.manage.
+    globalThis.fetch = createFetchMock(
+      identityWith({
+        grants: ['signed-in'],
+        unwritable: ['dues_payments.amount_cents'],
+      }),
+    );
+
+    renderScreen();
+
+    await waitFor(() =>
+      expect(
+        screen.getByTestId('record-payment-finance-required'),
+      ).toBeInTheDocument(),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('record-payment-91')).toHaveTextContent('5000'),
+    );
+    expect(screen.queryByTestId('record-payment-add')).not.toBeInTheDocument();
+  });
+
   it('lists recorded payments resolving each invoice to a member name', async () => {
     // Arrange: a finance session sees the amount column.
-    globalThis.fetch = createFetchMock(identityWith(FINANCE_WRITER));
+    globalThis.fetch = createFetchMock(identityWith());
 
     // Act
     renderScreen();
@@ -328,7 +365,7 @@ describe('RecordPayment', () => {
   it('labels a payment against an already-paid invoice by member name', async () => {
     // Arrange: payment 92 points at invoice 53, which is `paid` — absent from
     // the open-invoice select.
-    globalThis.fetch = createFetchMock(identityWith(FINANCE_WRITER));
+    globalThis.fetch = createFetchMock(identityWith());
 
     // Act
     renderScreen();
@@ -344,7 +381,7 @@ describe('RecordPayment', () => {
   it('records a payment through the record-payment workflow endpoint', async () => {
     // Arrange
     const user = userEvent.setup();
-    globalThis.fetch = createFetchMock(identityWith(FINANCE_WRITER));
+    globalThis.fetch = createFetchMock(identityWith());
     renderScreen();
     await waitFor(() =>
       expect(screen.getByTestId('record-payment-add')).toBeInTheDocument(),
@@ -377,7 +414,7 @@ describe('RecordPayment', () => {
   it('shows the membership the workflow advanced and drops the paid invoice', async () => {
     // Arrange
     const user = userEvent.setup();
-    globalThis.fetch = createFetchMock(identityWith(FINANCE_WRITER));
+    globalThis.fetch = createFetchMock(identityWith());
     renderScreen();
     await waitFor(() =>
       expect(screen.getByTestId('record-payment-add')).toBeInTheDocument(),
@@ -408,7 +445,7 @@ describe('RecordPayment', () => {
       release = resolve;
     });
     const user = userEvent.setup();
-    globalThis.fetch = createFetchMock(identityWith(FINANCE_WRITER), sampleMetadata, {
+    globalThis.fetch = createFetchMock(identityWith(), sampleMetadata, {
       workflowGate: gate,
     });
     renderScreen();
@@ -434,7 +471,7 @@ describe('RecordPayment', () => {
   it('keeps the form and claims no status when the workflow refuses', async () => {
     // Arrange: the endpoint's policy pre-flight refuses the caller.
     const user = userEvent.setup();
-    globalThis.fetch = createFetchMock(identityWith(FINANCE_WRITER), sampleMetadata, {
+    globalThis.fetch = createFetchMock(identityWith(), sampleMetadata, {
       workflowStatus: 403,
     });
     renderScreen();
@@ -462,7 +499,7 @@ describe('RecordPayment', () => {
   it('refuses a non-positive amount without calling the workflow', async () => {
     // Arrange
     const user = userEvent.setup();
-    globalThis.fetch = createFetchMock(identityWith(FINANCE_WRITER));
+    globalThis.fetch = createFetchMock(identityWith());
     renderScreen();
     await waitFor(() =>
       expect(screen.getByTestId('record-payment-add')).toBeInTheDocument(),
@@ -484,7 +521,7 @@ describe('RecordPayment', () => {
   it('does not record when no invoice is selected', async () => {
     // Arrange
     const user = userEvent.setup();
-    globalThis.fetch = createFetchMock(identityWith(FINANCE_WRITER));
+    globalThis.fetch = createFetchMock(identityWith());
     renderScreen();
     await waitFor(() =>
       expect(screen.getByTestId('record-payment-add')).toBeInTheDocument(),
@@ -504,20 +541,20 @@ describe('RecordPayment', () => {
     // Arrange: 600 open invoices and 600 payments — past the screen's
     // 500-row list window (and the server's 100-row default).
     const invoices: Row[] = Array.from({ length: 600 }, (_, i) => ({
-      id: 1000 + i,
+      invoice_id: 1000 + i,
       member_id: 7,
       member_membership_id: 21,
       amount_cents: 100,
       status: 'open',
     }));
     const payments: Row[] = Array.from({ length: 600 }, (_, i) => ({
-      id: 5000 + i,
+      payment_id: 5000 + i,
       invoice_id: 1000 + i,
       amount_cents: 100,
       paid_on: '2025-01-01',
       method: 'card',
     }));
-    globalThis.fetch = createFetchMock(identityWith(FINANCE_WRITER), sampleMetadata, {
+    globalThis.fetch = createFetchMock(identityWith(), sampleMetadata, {
       invoices,
       payments,
     });
@@ -538,7 +575,7 @@ describe('RecordPayment', () => {
 
   it('hides recording controls for a read-only session', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
 
     // Act
     renderScreen();
@@ -556,9 +593,9 @@ describe('RecordPayment', () => {
   });
 
   it('never queries amount_cents and offers no recording to a non-finance writer', async () => {
-    // Arrange: a writer WITHOUT main.members.finance. The workflow needs an
+    // Arrange: a caller the server withholds the money columns from. The workflow needs an
     // amount the session may neither read nor write.
-    globalThis.fetch = createFetchMock(identityWith(['main.members.write']));
+    globalThis.fetch = createFetchMock(identityWith(NO_FINANCE));
 
     // Act
     renderScreen();
@@ -569,7 +606,7 @@ describe('RecordPayment', () => {
     );
 
     // Assert: no recording form, no amount cell, and no GraphQL query names
-    // the policy-read-denied column.
+    // the unreadable column.
     expect(screen.queryByTestId('record-payment-add')).not.toBeInTheDocument();
     expect(screen.queryByTestId('record-payment-91-amount')).not.toBeInTheDocument();
     expect(
@@ -578,8 +615,8 @@ describe('RecordPayment', () => {
   });
 
   it('shows amount_cents and queries it for a finance writer', async () => {
-    // Arrange: a writer WITH main.members.finance.
-    globalThis.fetch = createFetchMock(identityWith(FINANCE_WRITER));
+    // Arrange: a caller who may read and write the money columns.
+    globalThis.fetch = createFetchMock(identityWith());
 
     // Act
     renderScreen();
@@ -602,7 +639,7 @@ describe('RecordPayment', () => {
         'main.members': sampleMetadata.entities!['main.members'],
       },
     };
-    globalThis.fetch = createFetchMock(identityWith(['main.members.write']), incomplete);
+    globalThis.fetch = createFetchMock(identityWith(NO_FINANCE), incomplete);
 
     // Act
     renderScreen();

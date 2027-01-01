@@ -30,7 +30,9 @@
 -- and filtered to the caller's organizations. Recommend also write-denying it
 -- to clients so only the engine can append rows (declarative workflow audit
 -- steps and state-transition audit rows):
---     *.audit_log { policy-actions: read }   -- read-only through generated CRUD
+--     main.audit_log { policy-actions: read }   -- read-only through generated CRUD
+-- Name the table without a wildcard: where the host has a state machine, only
+-- such a rule opens the audit table to callers.
 -- A custom endpoint that inserts audit rows with the caller's context needs
 -- the create[workflow.audit] recipe from that guide instead.
 

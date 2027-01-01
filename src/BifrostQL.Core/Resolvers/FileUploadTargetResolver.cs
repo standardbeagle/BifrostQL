@@ -97,7 +97,7 @@ namespace BifrostQL.Core.Resolvers
         {
             try
             {
-                TableMutationPipeline.GuardNotHistoryTarget(table, bifrost.Model);
+                TableMutationPipeline.GuardNotHistoryTarget(table, bifrost.Model, creating ? MutationType.Insert : MutationType.Update);
                 if (!table.LoginGrants.Allows(creating ? PolicyAction.Create : PolicyAction.Update))
                     throw Refused();
                 PolicyMutationTransformer.Refuse(

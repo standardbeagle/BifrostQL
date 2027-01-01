@@ -4,8 +4,12 @@ import userEvent from '@testing-library/user-event';
 import { PathProvider } from '@standardbeagle/virtual-router';
 import { AppShellProvider } from '@bifrostql/app-shell';
 import { EmailSegments } from './email-segments';
-import type { AppMetadataWithSegments } from './segment-definitions';
-import { answerSchemaQuery } from '../test-support/server-schema';
+import type { AppMetadata } from '@bifrostql/app-shell';
+import {
+  answerSchemaQuery,
+  READ_ONLY,
+  type ServerAnswer,
+} from '../test-support/server-schema';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
@@ -19,9 +23,11 @@ interface TestIdentity {
   roles: string[];
   permissions: string[];
   claims: Record<string, unknown>;
+  tenantId?: string;
+  server?: ServerAnswer;
 }
 
-function identityWith(permissions: string[]): TestIdentity {
+function identityWith(server: ServerAnswer = {}): TestIdentity {
   return {
     id: 'user-1',
     provider: 'local',
@@ -29,7 +35,9 @@ function identityWith(permissions: string[]): TestIdentity {
     displayName: 'Test Officer',
     orgIds: [],
     roles: [],
-    permissions,
+    permissions: [],
+    tenantId: '1',
+    server,
     claims: {},
   };
 }
@@ -39,7 +47,7 @@ function identityWith(permissions: string[]): TestIdentity {
  * `main.members` entity plus a top-level `emailSegments` map declaring two
  * filter-based audiences.
  */
-const sampleMetadata: AppMetadataWithSegments = {
+const sampleMetadata: AppMetadata = {
   entities: {
     'main.members': {
       label: 'Members',
@@ -53,18 +61,6 @@ const sampleMetadata: AppMetadataWithSegments = {
       grid: {
         defaultColumns: ['first_name', 'last_name', 'email', 'status'],
       },
-    },
-  },
-  emailSegments: {
-    'active-members': {
-      name: 'Active Members',
-      entity: 'main.members',
-      filters: ['status = active'],
-    },
-    'lapsed-members': {
-      name: 'Lapsed Members',
-      entity: 'main.members',
-      filters: ['status = inactive'],
     },
   },
 };
@@ -81,7 +77,7 @@ function createFetchMock(identity: TestIdentity) {
   graphqlRequests = [];
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
-    const schema = answerSchemaQuery(init);
+    const schema = answerSchemaQuery(init, identity?.server);
     if (schema) {
       return schema;
     }
@@ -121,7 +117,7 @@ function createFetchMock(identity: TestIdentity) {
           data: {
             members: [
               {
-                id: 3,
+                member_id: 3,
                 first_name: 'Ada',
                 last_name: 'Lovelace',
                 email: 'ada@example.com',
@@ -158,7 +154,7 @@ describe('EmailSegments', () => {
 
   it('lists the email segments declared in the overlay', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
 
     // Act
     renderScreen();
@@ -177,7 +173,7 @@ describe('EmailSegments', () => {
 
   it('issues no GraphQL query until a segment is selected', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
 
     // Act
     renderScreen();
@@ -194,7 +190,7 @@ describe('EmailSegments', () => {
 
   it('runs the selected segment filter through the Bifrost query path and renders the audience', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
     const user = userEvent.setup();
 
     // Act
@@ -224,7 +220,7 @@ describe('EmailSegments', () => {
 
   it('renders no send button — the screen produces an audience list only', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
     const user = userEvent.setup();
 
     // Act
@@ -253,7 +249,7 @@ describe('EmailSegments', () => {
 
   it('re-runs the query against the newly selected segment', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
     const user = userEvent.setup();
     renderScreen();
     await waitFor(() =>

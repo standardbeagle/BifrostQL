@@ -18,7 +18,7 @@ namespace BifrostQL.Server.Test;
 /// <summary>
 /// Two endpoints on one database: <c>/undo</c> has a deferrable table, <c>/plain</c> has none. The undo
 /// store is served on <c>/plain</c> only where its base metadata names a table of it and sets it visible,
-/// and then for reading only. <c>/undo</c> serves <c>change_sets</c> and refuses <c>change_set_deltas</c>.
+/// and then for reading only. <c>/undo</c> serves <c>change_sets</c> by its rule and refuses <c>change_set_deltas</c>.
 /// </summary>
 public sealed class UndoStoreEndpointTests : IDisposable
 {
@@ -125,7 +125,7 @@ public sealed class UndoStoreEndpointTests : IDisposable
                         e.DisableAuth = true;
                         e.Metadata = [root, .. rules];
                     });
-                    Endpoint("/undo", ["main.notes { deferrable: enabled; undo-window: 1h; concurrency-token: version; history: enabled }"]);
+                    Endpoint("/undo", ["main.notes { deferrable: enabled; undo-window: 1h; concurrency-token: version; history: enabled }", "main.change_sets { policy-actions: read }"]);
                     Endpoint("/plain", plainRules);
                     o.AddProfile(new BifrostProfile
                     {

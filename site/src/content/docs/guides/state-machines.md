@@ -210,7 +210,7 @@ It also leaves out a transition a `transition-not-by` rule would refuse the call
 
 By default the audit row is written after the transition commits, so a failure can lose it. To make the two commit together, see [Commit the audit row with the transition](#commit-the-audit-row-with-the-transition).
 
-Accepted state transitions emit a `StateTransitionInfo` event after the database update commits. The default server observer (`StateTransitionAuditObserver`) writes an `audit_log` row through `IBifrostWorkflowExecutor` using an internal engine marker, so the audit insert runs through BifrostQL's mutation pipeline and passes policy grants on `audit_log` even when clients only hold `read` access.
+Accepted state transitions emit a `StateTransitionInfo` event after the database update commits. The default server observer (`StateTransitionAuditObserver`) writes an `audit_log` row through `IBifrostWorkflowExecutor` using an internal engine marker, so the audit insert runs through BifrostQL's mutation pipeline and passes policy grants on `audit_log` even when clients only hold `read` access, or none.
 
 The `audit_log` table must exist in the database with the columns `StateTransitionAuditObserver` writes:
 
@@ -219,7 +219,7 @@ The `audit_log` table must exist in the database with the columns `StateTransiti
 | `action` | `<schema>.<table>.<from>-><to>`, built from `StateTransitionInfo.Entity` (for example `main.members.pending->active`) |
 | `entity_type` | `StateTransitionInfo.Entity` — the schema-qualified table name (for example `main.members`) |
 | `entity_id` | The row's full primary key serialized as a JSON object (for example `{"member_id":2}`), matching the change-history trail so composite keys include every key column |
-| `actor_user_id` | The caller's `user_id` claim (`"anonymous"` when absent), parsed as an integer when numeric |
+| `actor_user_id` | The caller's `user_id` claim (`"anonymous"` when absent), parsed as an integer when numeric. Use a text column where a user id can be text: a numeric one refuses the value and the row is lost |
 | `summary` | The transition's `@event` suffix, or `"StateTransitioned"` when no `@event` is declared |
 | `created_at` | UTC timestamp formatted `yyyy-MM-dd HH:mm:ss` |
 | `tenant_id` | Written only when the model's `tenant-context-key` resolves a non-null tenant value for the request (parsed as an integer when numeric) |
@@ -232,7 +232,7 @@ The default audit action format is:
 
 For example, changing `main.members.status` from `pending` to `active` writes `main.members.pending->active`.
 
-Observers run after the state-changing transaction has committed. If `audit_log` does not exist or an observer throws, `StateTransitionObservers` catches the failure and continues; the committed state transition is not rolled back. The default registration gives `StateTransitionObservers` no logger, so the failure is not logged; register it with a logger, as in the snippet below, to see it.
+Observers run after the state-changing transaction has committed. If `audit_log` does not exist or an observer throws, `StateTransitionObservers` catches the failure and continues; the committed state transition is not rolled back. The failure is logged as an error that names the observer and the transition. If you register the observers yourself, pass the logger, as in the snippet below.
 
 ### Commit the audit row with the transition
 
@@ -278,7 +278,7 @@ A reason holds up to 2000 characters, or the column's length when shorter; a lon
 
 A trigger on the audit table that drops the row counts as a failure too, so a table that routes its rows elsewhere with such a trigger cannot be the target. The exception is an `INSTEAD OF` trigger on SQL Server, which reports the row as inserted whatever the trigger does with it. Codes you list in `db-error-passthrough` pass on the audit table's own errors as well.
 
-The rows are as safe as the table: give it `policy-actions: read`, or `visibility: hidden`, so that no caller can add or change one. BifrostQL writes this row itself, so the audit table's policies, tenant filter and `populate` columns do not apply to it, and the table may be `visibility: hidden`. `StateTransitionAuditObserver` writes nothing for such a table; other transition observers still run after the commit.
+In versions after NuGet `0.4.1326`, the audit table is closed to API callers, for reading and writing, until a rule in the base metadata names it without a wildcard: `main.member_moves { policy-actions: read }` opens it for reading, and no rule opens updates or deletes. On earlier versions, give it `policy-actions: read` or `visibility: hidden`, so that no caller can add or change a row. BifrostQL writes this row itself, so the audit table's policies, tenant filter and `populate` columns do not apply to it, and the table may be `visibility: hidden`. `StateTransitionAuditObserver` writes nothing for a transition audited this way; other transition observers still run after the commit.
 
 ### Customizing transition observers
 

@@ -81,7 +81,9 @@ public sealed class WorkflowAfterEngineWriteTests : IAsyncLifetime
     {
         await StartAsync(
             Workflow("audit_log", "insert", $$"""{ "table": "entries", "action": "insert", "values": { "body": "{{Body}}" } }"""),
-            $"main.entries {{ policy-actions: {actions} }}");
+            $"main.entries {{ policy-actions: {actions} }}",
+            // The caller's own insert needs the table opened; the engine's does not.
+            engineWrites ? "main.entries { label: id }" : "main.audit_log { policy-actions: create }");
 
         await PostAsync(engineWrites
             ? "mutation { tickets(update: { id: 1, status: \"closed\" }) }"

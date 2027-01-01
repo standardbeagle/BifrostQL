@@ -5,9 +5,13 @@ import { PathProvider, Routes, Route } from '@standardbeagle/virtual-router';
 import { AppShellProvider } from '@bifrostql/app-shell';
 import type { AppMetadata } from '@bifrostql/app-shell';
 import { PlanForm } from './plan-form';
-import { buildPlanFormFields, MEMBERS_ADMIN } from './plan-form-fields';
-import { MEMBERS_FINANCE } from './finance-fields';
-import { answerSchemaQuery } from '../test-support/server-schema';
+import { buildPlanFormFields } from './plan-form-fields';
+import {
+  answerSchemaQuery,
+  NO_FINANCE,
+  READ_ONLY,
+  type ServerAnswer,
+} from '../test-support/server-schema';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
@@ -21,9 +25,11 @@ interface TestIdentity {
   roles: string[];
   permissions: string[];
   claims: Record<string, unknown>;
+  tenantId?: string;
+  server?: ServerAnswer;
 }
 
-function identityWith(permissions: string[]): TestIdentity {
+function identityWith(server: ServerAnswer = {}): TestIdentity {
   return {
     id: 'user-1',
     provider: 'local',
@@ -31,7 +37,9 @@ function identityWith(permissions: string[]): TestIdentity {
     displayName: 'Test Officer',
     orgIds: [],
     roles: [],
-    permissions,
+    permissions: [],
+    tenantId: '1',
+    server,
     claims: {},
   };
 }
@@ -82,7 +90,7 @@ function createFetchMock(
   graphqlRequests = [];
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
-    const schema = answerSchemaQuery(init);
+    const schema = answerSchemaQuery(init, identity?.server);
     if (schema) {
       return schema;
     }
@@ -155,7 +163,7 @@ function createFetchMock(
 }
 
 const annualRow = {
-  id: 3,
+  plan_id: 3,
   name: 'Annual',
   description: 'Full year membership',
   billing_period: 'annual',
@@ -185,13 +193,12 @@ function renderForm(path: string) {
 
 describe('buildPlanFormFields', () => {
   const entity = sampleMetadata.entities!['main.membership_plans'];
+  const everyColumn = () => true;
+  const noMoney = (name: string) => name !== 'price_cents';
 
   it('orders fields by displayFields then declaration order', () => {
     // Act: a finance-holding session sees price_cents in the field set.
-    const fields = buildPlanFormFields(entity, [
-      MEMBERS_ADMIN,
-      MEMBERS_FINANCE,
-    ]);
+    const fields = buildPlanFormFields(entity, true, everyColumn);
 
     // Assert
     expect(fields[0].name).toBe('name');
@@ -200,10 +207,7 @@ describe('buildPlanFormFields', () => {
 
   it('omits admin-only (visible:false) tenant_id for a non-admin session', () => {
     // Act: a writer session that also holds the finance permission.
-    const fields = buildPlanFormFields(entity, [
-      'main.members.write',
-      MEMBERS_FINANCE,
-    ]);
+    const fields = buildPlanFormFields(entity, false, everyColumn);
 
     // Assert
     const names = fields.map((f) => f.name);
@@ -212,8 +216,8 @@ describe('buildPlanFormFields', () => {
   });
 
   it('omits finance field price_cents for a non-finance session', () => {
-    // Act: a writer session WITHOUT main.members.finance.
-    const fields = buildPlanFormFields(entity, ['main.members.write']);
+    // Act: a caller the server withholds the money columns from.
+    const fields = buildPlanFormFields(entity, false, noMoney);
 
     // Assert: price_cents is gated out, non-finance fields remain.
     const names = fields.map((f) => f.name);
@@ -224,10 +228,7 @@ describe('buildPlanFormFields', () => {
 
   it('includes finance field price_cents for a finance session', () => {
     // Act
-    const fields = buildPlanFormFields(entity, [
-      'main.members.write',
-      MEMBERS_FINANCE,
-    ]);
+    const fields = buildPlanFormFields(entity, false, everyColumn);
 
     // Assert
     expect(fields.map((f) => f.name)).toContain('price_cents');
@@ -235,7 +236,7 @@ describe('buildPlanFormFields', () => {
 
   it('includes tenant_id flagged adminOnly + readOnly for an admin', () => {
     // Act
-    const fields = buildPlanFormFields(entity, [MEMBERS_ADMIN]);
+    const fields = buildPlanFormFields(entity, true, everyColumn);
     const tenant = fields.find((f) => f.name === 'tenant_id');
 
     // Assert
@@ -260,7 +261,7 @@ describe('PlanForm', () => {
   it('renders a metadata-driven create form on /plans/new', async () => {
     // Arrange: a finance-holding writer sees the price_cents field.
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.write', MEMBERS_FINANCE]),
+      identityWith(),
     );
 
     // Act
@@ -276,8 +277,8 @@ describe('PlanForm', () => {
   });
 
   it('hides the price_cents field for a non-finance writer', async () => {
-    // Arrange: a writer WITHOUT main.members.finance.
-    globalThis.fetch = createFetchMock(identityWith(['main.members.write']));
+    // Arrange: a caller the server withholds the money columns from.
+    globalThis.fetch = createFetchMock(identityWith(NO_FINANCE));
 
     // Act
     renderForm('/plans/new');
@@ -293,7 +294,7 @@ describe('PlanForm', () => {
   it('issues an insert mutation on Create', async () => {
     // Arrange
     const user = userEvent.setup();
-    globalThis.fetch = createFetchMock(identityWith(['main.members.write']));
+    globalThis.fetch = createFetchMock(identityWith(NO_FINANCE));
     renderForm('/plans/new');
     await waitFor(() =>
       expect(screen.getByTestId('plan-form')).toBeInTheDocument(),
@@ -312,6 +313,7 @@ describe('PlanForm', () => {
       const detail = (mutation!.variables as { detail: Record<string, unknown> })
         .detail;
       expect(detail.name).toBe('Monthly');
+      expect(detail.tenant_id).toBe(1);
     });
   });
 
@@ -319,7 +321,7 @@ describe('PlanForm', () => {
     // Arrange
     const user = userEvent.setup();
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.write']),
+      identityWith(NO_FINANCE),
       sampleMetadata,
       annualRow,
     );
@@ -342,7 +344,7 @@ describe('PlanForm', () => {
       expect(mutation).toBeDefined();
       const detail = (mutation!.variables as { detail: Record<string, unknown> })
         .detail;
-      expect(detail.id).toBe(3);
+      expect(detail.plan_id).toBe(3);
       expect(detail.name).toBe('Annual Plus');
     });
   });
@@ -351,7 +353,7 @@ describe('PlanForm', () => {
     // Arrange
     const user = userEvent.setup();
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.write']),
+      identityWith(NO_FINANCE),
       sampleMetadata,
       annualRow,
     );
@@ -373,7 +375,7 @@ describe('PlanForm', () => {
       );
       expect(mutation).toBeDefined();
       expect(
-        (mutation!.variables as { detail: Record<string, unknown> }).detail.id,
+        (mutation!.variables as { detail: Record<string, unknown> }).detail.plan_id,
       ).toBe(3);
     });
   });
@@ -382,7 +384,7 @@ describe('PlanForm', () => {
     // Arrange: the server rejects the insert.
     const user = userEvent.setup();
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.write']),
+      identityWith(NO_FINANCE),
       sampleMetadata,
       null,
       { mutationFails: true },
@@ -408,7 +410,7 @@ describe('PlanForm', () => {
   it('does not offer Save or Deactivate to a read-only session', async () => {
     // Arrange
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.read']),
+      identityWith(READ_ONLY),
       sampleMetadata,
       annualRow,
     );

@@ -78,8 +78,10 @@ namespace BifrostQL.Server.Test
         }
 
         [Fact]
-        public async Task TheTableNamesTheSpaTestsAssume_AreTheOnesTheHostServes()
+        public async Task TheTablesTheSpaTestsAssume_AreTheOnesTheHostServes()
         {
+            // The SPA's mocks answer _dbSchema from this file, so its names, keys and
+            // column types have to be the host's own answer to the seeded admin.
             var assumed = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(
                 RepositoryRoot(), "samples", "HostedSpa", "spa", "src", "test-support", "server-tables.json")));
             var client = _factory.CreateClient();
@@ -89,20 +91,33 @@ namespace BifrostQL.Server.Test
             login.StatusCode.Should().Be(HttpStatusCode.NoContent);
 
             var response = await client.PostAsJsonAsync(
-                "/graphql", new { query = "{ _dbSchema { schema dbName graphQlName } }" });
+                "/graphql",
+                new { query = "{ _dbSchema { schema dbName graphQlName primaryKeys columns { graphQlName paramType } } }" });
 
             using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
             var served = doc.RootElement.GetProperty("data").GetProperty("_dbSchema")
-                .EnumerateArray().Select(TableName).ToList();
-            var expected = assumed.RootElement.EnumerateArray().Select(TableName).ToList();
+                .EnumerateArray().ToDictionary(t => t.GetProperty("graphQlName").GetString()!);
+
+            var expected = assumed.RootElement.EnumerateArray().ToList();
             expected.Should().NotBeEmpty();
-            served.Should().Contain(expected);
+            foreach (var table in expected)
+            {
+                var name = table.GetProperty("graphQlName").GetString()!;
+                served.Should().ContainKey(name);
+                var actual = served[name];
+                actual.GetProperty("schema").GetString().Should().Be(table.GetProperty("schema").GetString());
+                actual.GetProperty("dbName").GetString().Should().Be(table.GetProperty("dbName").GetString());
+                Strings(actual.GetProperty("primaryKeys")).Should().Equal(Strings(table.GetProperty("primaryKeys")), name);
+                actual.GetProperty("columns").EnumerateArray()
+                    .Select(c => $"{c.GetProperty("graphQlName").GetString()}: {c.GetProperty("paramType").GetString()!.TrimEnd('!')}")
+                    .Should().BeEquivalentTo(
+                        table.GetProperty("columns").EnumerateObject().Select(c => $"{c.Name}: {c.Value.GetString()}"),
+                        name);
+            }
         }
 
-        private static (string?, string?, string?) TableName(JsonElement table)
-            => (table.GetProperty("schema").GetString(),
-                table.GetProperty("dbName").GetString(),
-                table.GetProperty("graphQlName").GetString());
+        private static IEnumerable<string?> Strings(JsonElement array)
+            => array.EnumerateArray().Select(item => item.GetString()).ToList();
 
         private static string RepositoryRoot()
         {

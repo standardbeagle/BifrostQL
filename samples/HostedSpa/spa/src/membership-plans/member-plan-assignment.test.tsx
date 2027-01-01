@@ -4,7 +4,12 @@ import userEvent from '@testing-library/user-event';
 import { AppShellProvider } from '@bifrostql/app-shell';
 import type { AppMetadata } from '@bifrostql/app-shell';
 import { MemberPlanAssignment } from './member-plan-assignment';
-import { answerSchemaQuery } from '../test-support/server-schema';
+import {
+  answerSchemaQuery,
+  NO_FINANCE,
+  READ_ONLY,
+  type ServerAnswer,
+} from '../test-support/server-schema';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
@@ -18,9 +23,11 @@ interface TestIdentity {
   roles: string[];
   permissions: string[];
   claims: Record<string, unknown>;
+  tenantId?: string;
+  server?: ServerAnswer;
 }
 
-function identityWith(permissions: string[]): TestIdentity {
+function identityWith(server: ServerAnswer = {}): TestIdentity {
   return {
     id: 'user-1',
     provider: 'local',
@@ -28,7 +35,9 @@ function identityWith(permissions: string[]): TestIdentity {
     displayName: 'Test Officer',
     orgIds: [],
     roles: [],
-    permissions,
+    permissions: [],
+    tenantId: '1',
+    server,
     claims: {},
   };
 }
@@ -78,7 +87,7 @@ let graphqlRequests: Array<{ query: string; variables: unknown }>;
 
 const membershipRows = [
   {
-    id: 21,
+    member_membership_id: 21,
     member_id: 7,
     plan_id: 3,
     start_date: '2025-01-01',
@@ -88,13 +97,13 @@ const membershipRows = [
 ];
 
 const memberRows = [
-  { id: 7, first_name: 'Ada', last_name: 'Lovelace' },
-  { id: 8, first_name: 'Grace', last_name: 'Hopper' },
+  { member_id: 7, first_name: 'Ada', last_name: 'Lovelace' },
+  { member_id: 8, first_name: 'Grace', last_name: 'Hopper' },
 ];
 
 const planRows = [
-  { id: 3, name: 'Annual', is_active: true },
-  { id: 4, name: 'Monthly', is_active: true },
+  { plan_id: 3, name: 'Annual', is_active: 1 },
+  { plan_id: 4, name: 'Monthly', is_active: 1 },
 ];
 
 
@@ -114,7 +123,7 @@ function createFetchMock(
   graphqlRequests = [];
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
-    const schema = answerSchemaQuery(init);
+    const schema = answerSchemaQuery(init, identity?.server);
     if (schema) {
       return schema;
     }
@@ -225,7 +234,7 @@ describe('MemberPlanAssignment', () => {
 
   it('lists existing assignments resolving member and plan to display names', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.write']));
+    globalThis.fetch = createFetchMock(identityWith(NO_FINANCE));
 
     // Act
     renderScreen();
@@ -245,7 +254,7 @@ describe('MemberPlanAssignment', () => {
   it('assigns a member to a plan via fk-lookup selects — no manual FK id entry', async () => {
     // Arrange
     const user = userEvent.setup();
-    globalThis.fetch = createFetchMock(identityWith(['main.members.write']));
+    globalThis.fetch = createFetchMock(identityWith(NO_FINANCE));
     renderScreen();
     await waitFor(() =>
       expect(
@@ -279,8 +288,9 @@ describe('MemberPlanAssignment', () => {
       expect(mutation).toBeDefined();
       const detail = (mutation!.variables as { detail: Record<string, unknown> })
         .detail;
-      expect(detail.member_id).toBe('8');
-      expect(detail.plan_id).toBe('4');
+      expect(detail.tenant_id).toBe(1);
+      expect(detail.member_id).toBe(8);
+      expect(detail.plan_id).toBe(4);
       expect(detail.start_date).toBe('2025-06-01');
       expect(detail.status).toBe('active');
     });
@@ -289,7 +299,7 @@ describe('MemberPlanAssignment', () => {
   it('does not assign when no member or plan is selected', async () => {
     // Arrange
     const user = userEvent.setup();
-    globalThis.fetch = createFetchMock(identityWith(['main.members.write']));
+    globalThis.fetch = createFetchMock(identityWith(NO_FINANCE));
     renderScreen();
     await waitFor(() =>
       expect(
@@ -310,7 +320,7 @@ describe('MemberPlanAssignment', () => {
     // Arrange: the server rejects the membership insert.
     const user = userEvent.setup();
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.write']),
+      identityWith(NO_FINANCE),
       sampleMetadata,
       membershipRows,
       memberRows,
@@ -341,7 +351,7 @@ describe('MemberPlanAssignment', () => {
 
   it('hides assigning controls for a read-only session', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
 
     // Act
     renderScreen();

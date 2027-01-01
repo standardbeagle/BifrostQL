@@ -4,8 +4,12 @@ import { PathProvider } from '@standardbeagle/virtual-router';
 import { AppShellProvider } from '@bifrostql/app-shell';
 import type { AppMetadata } from '@bifrostql/app-shell';
 import { UnpaidDuesReport } from './unpaid-dues-report';
-import { MEMBERS_FINANCE } from '../membership-plans/finance-fields';
-import { answerSchemaQuery } from '../test-support/server-schema';
+import {
+  answerSchemaQuery,
+  NO_FINANCE,
+  READ_ONLY,
+  type ServerAnswer,
+} from '../test-support/server-schema';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
@@ -19,9 +23,11 @@ interface TestIdentity {
   roles: string[];
   permissions: string[];
   claims: Record<string, unknown>;
+  tenantId?: string;
+  server?: ServerAnswer;
 }
 
-function identityWith(permissions: string[]): TestIdentity {
+function identityWith(server: ServerAnswer = {}): TestIdentity {
   return {
     id: 'user-1',
     provider: 'local',
@@ -29,7 +35,9 @@ function identityWith(permissions: string[]): TestIdentity {
     displayName: 'Test Officer',
     orgIds: [],
     roles: [],
-    permissions,
+    permissions: [],
+    tenantId: '1',
+    server,
     claims: {},
   };
 }
@@ -75,7 +83,7 @@ function createFetchMock(identity: TestIdentity | null) {
   graphqlRequests = [];
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
-    const schema = answerSchemaQuery(init);
+    const schema = answerSchemaQuery(init, identity?.server);
     if (schema) {
       return schema;
     }
@@ -123,7 +131,7 @@ function createFetchMock(identity: TestIdentity | null) {
           data: {
             dues_invoices: [
               {
-                id: 7,
+                invoice_id: 7,
                 member_id: 2,
                 amount_cents: 5000,
                 due_on: '2026-06-01',
@@ -160,7 +168,7 @@ describe('UnpaidDuesReport', () => {
 
   it('renders the metadata-driven unpaid dues table', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
 
     // Act
     renderReport();
@@ -177,7 +185,7 @@ describe('UnpaidDuesReport', () => {
 
   it('queries dues_invoices filtered to open invoices only', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
 
     // Act
     renderReport();
@@ -194,8 +202,8 @@ describe('UnpaidDuesReport', () => {
   });
 
   it('hides the amount_cents column and never queries it for a non-finance session', async () => {
-    // Arrange: a session WITHOUT main.members.finance.
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    // Arrange: a caller the server withholds the money columns from.
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
 
     // Act
     renderReport();
@@ -212,16 +220,16 @@ describe('UnpaidDuesReport', () => {
     expect(
       screen.getByRole('columnheader', { name: /status/i }),
     ).toBeInTheDocument();
-    // No GraphQL query names the policy-read-denied column.
+    // No GraphQL query names the unreadable column.
     expect(
       graphqlRequests.find((r) => /amount_cents/.test(r.query)),
     ).toBeUndefined();
   });
 
   it('shows the amount_cents column for a finance session', async () => {
-    // Arrange: a session WITH main.members.finance.
+    // Arrange: a caller who may read and write the money columns.
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.read', MEMBERS_FINANCE]),
+      identityWith(),
     );
 
     // Act
@@ -241,7 +249,7 @@ describe('UnpaidDuesReport', () => {
   it('renders no row actions — the report is read-only', async () => {
     // Arrange
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.read', 'main.members.write']),
+      identityWith(NO_FINANCE),
     );
 
     // Act

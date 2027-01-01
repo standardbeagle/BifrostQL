@@ -4,7 +4,12 @@ import { PathProvider } from '@standardbeagle/virtual-router';
 import { AppShellProvider } from '@bifrostql/app-shell';
 import type { AppMetadata } from '@bifrostql/app-shell';
 import { EventList } from './event-list';
-import { answerSchemaQuery } from '../test-support/server-schema';
+import {
+  answerSchemaQuery,
+  NO_FINANCE,
+  READ_ONLY,
+  type ServerAnswer,
+} from '../test-support/server-schema';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
@@ -18,9 +23,11 @@ interface TestIdentity {
   roles: string[];
   permissions: string[];
   claims: Record<string, unknown>;
+  tenantId?: string;
+  server?: ServerAnswer;
 }
 
-function identityWith(permissions: string[]): TestIdentity {
+function identityWith(server: ServerAnswer = {}): TestIdentity {
   return {
     id: 'user-1',
     provider: 'local',
@@ -28,7 +35,9 @@ function identityWith(permissions: string[]): TestIdentity {
     displayName: 'Test Officer',
     orgIds: [],
     roles: [],
-    permissions,
+    permissions: [],
+    tenantId: '1',
+    server,
     claims: {},
   };
 }
@@ -79,7 +88,7 @@ function createFetchMock(
   graphqlRequests = [];
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
-    const schema = answerSchemaQuery(init);
+    const schema = answerSchemaQuery(init, identity?.server);
     if (schema) {
       return schema;
     }
@@ -128,7 +137,7 @@ function createFetchMock(
           data: {
             events: paged([
               {
-                id: 3,
+                event_id: 3,
                 title: 'Spring Picnic',
                 location: 'Riverside Park',
                 starts_at: '2026-06-01',
@@ -164,7 +173,7 @@ describe('EventList', () => {
 
   it('renders a metadata-driven event roster', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
 
     // Act
     renderEventList();
@@ -180,7 +189,7 @@ describe('EventList', () => {
 
   it('offers a New event action to a writer', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.write']));
+    globalThis.fetch = createFetchMock(identityWith(NO_FINANCE));
 
     // Act
     renderEventList();
@@ -195,7 +204,7 @@ describe('EventList', () => {
 
   it('hides the New event action from a read-only member', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']));
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY));
 
     // Act
     renderEventList();
@@ -211,7 +220,7 @@ describe('EventList', () => {
 
   it('shows a missing-entity message when the overlay omits events', async () => {
     // Arrange: an overlay with no `main.events` entity.
-    globalThis.fetch = createFetchMock(identityWith(['main.members.read']), {
+    globalThis.fetch = createFetchMock(identityWith(READ_ONLY), {
       entities: {},
     });
 

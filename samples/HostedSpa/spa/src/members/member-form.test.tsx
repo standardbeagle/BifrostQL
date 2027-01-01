@@ -5,8 +5,14 @@ import { PathProvider, Routes, Route } from '@standardbeagle/virtual-router';
 import { AppShellProvider } from '@bifrostql/app-shell';
 import type { AppMetadata } from '@bifrostql/app-shell';
 import { MemberForm } from './member-form';
-import { buildMemberFormFields, MEMBERS_ADMIN } from './member-form-fields';
-import { answerSchemaQuery } from '../test-support/server-schema';
+import { buildMemberFormFields } from './member-form-fields';
+import {
+  answerSchemaQuery,
+  NOT_ADMIN,
+  NO_FINANCE,
+  READ_ONLY,
+  type ServerAnswer,
+} from '../test-support/server-schema';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
@@ -20,9 +26,11 @@ interface TestIdentity {
   roles: string[];
   permissions: string[];
   claims: Record<string, unknown>;
+  tenantId?: string;
+  server?: ServerAnswer;
 }
 
-function identityWith(permissions: string[]): TestIdentity {
+function identityWith(server: ServerAnswer = {}): TestIdentity {
   return {
     id: 'user-1',
     provider: 'local',
@@ -30,7 +38,9 @@ function identityWith(permissions: string[]): TestIdentity {
     displayName: 'Test Officer',
     orgIds: [],
     roles: [],
-    permissions,
+    permissions: [],
+    tenantId: '1',
+    server,
     claims: {},
   };
 }
@@ -90,7 +100,7 @@ function createFetchMock(
   graphqlRequests = [];
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
-    const schema = answerSchemaQuery(init);
+    const schema = answerSchemaQuery(init, identity?.server);
     if (schema) {
       return schema;
     }
@@ -165,7 +175,7 @@ function createFetchMock(
 }
 
 const adaRow = {
-  id: 7,
+  member_id: 7,
   first_name: 'Ada',
   last_name: 'Lovelace',
   email: 'ada@example.com',
@@ -202,7 +212,7 @@ describe('buildMemberFormFields', () => {
 
   it('orders fields by displayFields then declaration order', () => {
     // Act
-    const fields = buildMemberFormFields(entity, [MEMBERS_ADMIN]);
+    const fields = buildMemberFormFields(entity, true);
 
     // Assert: first_name/last_name lead (displayFields), rest follow.
     expect(fields.slice(0, 2).map((f) => f.name)).toEqual([
@@ -214,7 +224,7 @@ describe('buildMemberFormFields', () => {
 
   it('omits admin-only (visible:false) fields for a non-admin session', () => {
     // Act
-    const fields = buildMemberFormFields(entity, ['main.members.write']);
+    const fields = buildMemberFormFields(entity, false);
 
     // Assert: tenant_id / deleted_at are gated out.
     const names = fields.map((f) => f.name);
@@ -225,7 +235,7 @@ describe('buildMemberFormFields', () => {
 
   it('includes admin-only fields, flagged adminOnly + readOnly, for an admin', () => {
     // Act
-    const fields = buildMemberFormFields(entity, [MEMBERS_ADMIN]);
+    const fields = buildMemberFormFields(entity, true);
     const tenant = fields.find((f) => f.name === 'tenant_id');
 
     // Assert
@@ -249,7 +259,7 @@ describe('MemberForm', () => {
 
   it('renders a metadata-driven create form on /members/new', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(identityWith(['main.members.write']));
+    globalThis.fetch = createFetchMock(identityWith(NO_FINANCE));
 
     // Act
     renderForm('/members/new');
@@ -266,7 +276,7 @@ describe('MemberForm', () => {
   it('hides admin-only fields for a non-admin editing a member', async () => {
     // Arrange
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.write']),
+      identityWith(NOT_ADMIN),
       sampleMetadata,
       adaRow,
     );
@@ -285,7 +295,7 @@ describe('MemberForm', () => {
   it('shows admin-only fields as read-only for an admin editing a member', async () => {
     // Arrange
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.write', MEMBERS_ADMIN]),
+      identityWith(),
       sampleMetadata,
       adaRow,
     );
@@ -307,7 +317,7 @@ describe('MemberForm', () => {
     // Arrange
     const user = userEvent.setup();
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.write']),
+      identityWith(NO_FINANCE),
       sampleMetadata,
       adaRow,
     );
@@ -330,15 +340,39 @@ describe('MemberForm', () => {
       expect(mutation).toBeDefined();
       const detail = (mutation!.variables as { detail: Record<string, unknown> })
         .detail;
-      expect(detail.id).toBe(7);
+      expect(detail.member_id).toBe(7);
       expect(detail.phone).toBe('555-9999');
+    });
+  });
+
+  it('sends only the fields the operator changed', async () => {
+    // A value sent back unchanged is still a write: the members state machine
+    // refuses `status: active` from a caller who may not make transitions.
+    globalThis.fetch = createFetchMock(identityWith(), sampleMetadata, adaRow);
+    const user = userEvent.setup();
+    renderForm('/members/7');
+    await waitFor(() =>
+      expect(screen.getByDisplayValue('555-0100')).toBeInTheDocument(),
+    );
+
+    await user.clear(screen.getByLabelText('phone'));
+    await user.type(screen.getByLabelText('phone'), '555-0199');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      const mutation = graphqlRequests.find((r) =>
+        /\bmutation\b/.test(r.query),
+      );
+      expect(mutation?.variables).toEqual({
+        detail: { member_id: 7, phone: '555-0199' },
+      });
     });
   });
 
   it('issues an insert mutation on Create', async () => {
     // Arrange
     const user = userEvent.setup();
-    globalThis.fetch = createFetchMock(identityWith(['main.members.write']));
+    globalThis.fetch = createFetchMock(identityWith(NO_FINANCE));
     renderForm('/members/new');
     await waitFor(() =>
       expect(screen.getByTestId('member-form')).toBeInTheDocument(),
@@ -364,7 +398,7 @@ describe('MemberForm', () => {
     // Arrange
     const user = userEvent.setup();
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.write']),
+      identityWith(NO_FINANCE),
       sampleMetadata,
       adaRow,
     );
@@ -386,7 +420,7 @@ describe('MemberForm', () => {
       );
       expect(mutation).toBeDefined();
       expect(
-        (mutation!.variables as { detail: Record<string, unknown> }).detail.id,
+        (mutation!.variables as { detail: Record<string, unknown> }).detail.member_id,
       ).toBe(7);
     });
   });
@@ -395,7 +429,7 @@ describe('MemberForm', () => {
     // Arrange: the server rejects the update.
     const user = userEvent.setup();
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.write']),
+      identityWith(NO_FINANCE),
       sampleMetadata,
       adaRow,
       { mutationFails: true },
@@ -423,7 +457,7 @@ describe('MemberForm', () => {
     // Arrange: the server rejects the deactivating update.
     const user = userEvent.setup();
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.write']),
+      identityWith(NO_FINANCE),
       sampleMetadata,
       adaRow,
       { mutationFails: true },
@@ -447,7 +481,7 @@ describe('MemberForm', () => {
   it('does not offer Deactivate to a read-only member', async () => {
     // Arrange
     globalThis.fetch = createFetchMock(
-      identityWith(['main.members.read']),
+      identityWith(READ_ONLY),
       sampleMetadata,
       adaRow,
     );

@@ -148,6 +148,7 @@ describe('useTableRefValue: a key no row has', () => {
         const { result } = renderHook(() => useTableRefValue(schema, 'users', 'pk', '17'), { wrapper: createWrapper() });
         await waitFor(() => expect(result.current.unmatched).toBe(true));
         expect(storedRefText('17', result.current, 'Users')).toBe('17 (no matching Users row)');
+        expect(storedRefText(0, result.current, 'Users')).toBe('0 (none)');
     });
 
     it('control: a found row is not unmatched and reads as its label; an idle or pending lookup is not unmatched', async () => {

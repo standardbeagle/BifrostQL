@@ -133,7 +133,7 @@ function FkValue({ joinTable, joinFkColumn, value, column }: { joinTable: string
     const label = lookup.value?.label;
     if (label !== null && label !== undefined && String(label) !== '') return <>{String(label)}</>;
     // A key with no linked row (T-07) says so rather than passing for a row.
-    if (lookup.unmatched) return <UnmatchedKey tableLabel={schema.findTable(joinTable)?.label ?? joinTable}>{formatFilterValue(column, value)}</UnmatchedKey>;
+    if (lookup.unmatched) return <UnmatchedKey value={value} tableLabel={schema.findTable(joinTable)?.label ?? joinTable}>{formatFilterValue(column, value)}</UnmatchedKey>;
     return <>{formatFilterValue(column, value)}</>;
 }
 
@@ -158,7 +158,7 @@ function FkTupleValue({ joinTable, sourceColumns, destinationColumns, tuple }: {
     if (label !== undefined) return <>{label}</>;
     const parts = tuple.map(([, part]) => String(part)).join(' · ');
     return ref.unmatched
-        ? <UnmatchedKey tableLabel={schema.findTable(joinTable)?.label ?? joinTable}>{parts}</UnmatchedKey>
+        ? <UnmatchedKey value={undefined} tableLabel={schema.findTable(joinTable)?.label ?? joinTable}>{parts}</UnmatchedKey>
         : <>{parts}</>;
 }
 

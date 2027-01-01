@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   Nothing is loaded before the cell is opened.
 
 ### Fixed
+- A foreign key of 0 that names no linked row shows a muted 0 (`0 (none)` as text), not "no match".
 - The editor paints its own background and text colour from `--ui-background` and `--ui-foreground`,
   so `class="dark"` on a page with no colours of its own no longer gives near-white text on white.
 - `onLocate` is called for location changes only, not again when the callback's identity changes.

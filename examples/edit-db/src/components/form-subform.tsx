@@ -77,7 +77,7 @@ export function FormSubformPanel({ parent, child, subform, row }: Props) {
     // no row (T-07): say so rather than show it like any other key.
     const value = r[c.name];
     if (fk && linked === null && value !== null && value !== undefined && singleJoinSelection(fk.join, fk.table) !== null) {
-      return <UnmatchedKey tableLabel={fk.table.label}>{formatColumnValue(value, c)}</UnmatchedKey>;
+      return <UnmatchedKey value={value} tableLabel={fk.table.label}>{formatColumnValue(value, c)}</UnmatchedKey>;
     }
     return formatColumnValue(value, c);
   };

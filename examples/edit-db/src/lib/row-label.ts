@@ -80,7 +80,17 @@ export function ownRowLabel(row: Record<string, unknown> | undefined, table: Lab
  * through here.
  */
 export function unmatchedKeyText(key: unknown, tableLabel: string): string {
-    return `${text(key)} (${unmatchedRowPhrase(tableLabel)})`;
+    return `${text(key)} (${isNoLinkKey(key) ? 'none' : unmatchedRowPhrase(tableLabel)})`;
+}
+
+/**
+ * Whether a foreign key that names no row says "none" rather than points at a
+ * lost row: a database without constraints often stores 0 for no link, as
+ * WordPress does for a post with no parent and a comment with no user. Ask
+ * only for a key already known to match nothing: a row may have the key 0.
+ */
+export function isNoLinkKey(key: unknown): boolean {
+    return key === 0 || key === '0';
 }
 
 /** "no matching Products row": the marker {@link unmatchedKeyText} appends. */

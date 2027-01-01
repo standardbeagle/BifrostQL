@@ -290,6 +290,32 @@ namespace BifrostQL.Server.Test.Grpc
         }
 
         [Fact]
+        public async Task Callers_of_one_model_who_may_use_the_same_share_an_answer_until_a_reload()
+        {
+            var tables = Enumerable.Range(0, GrpcContractProvider.MaxDescribedPerModel + 1).ToList();
+            await using var harness = await GrpcRealDbHarness.StartAsync("reflection-shared",
+                tables.Select(i => $"*.t{i} {{ policy-actions: read[r{i}] }}").ToArray(),
+                tables.Select(i => $"CREATE TABLE t{i} (id INTEGER NOT NULL PRIMARY KEY)").ToArray());
+            var contracts = harness.Services.GetRequiredService<GrpcContractProvider>();
+            Task<FileDescriptorSet> Describe(string user, int role) => contracts.DescribeAsync(
+                new Dictionary<string, object?> { ["user_id"] = user, ["roles"] = new[] { $"r{role}" } });
+
+            var first = await Describe("u1", 0);
+            (await Describe("u2", 0)).Should().BeSameAs(first, "both callers see the same table");
+            Methods(first.File.Single()).Should().BeEquivalentTo("Gett0", "Listt0", "Streamt0");
+
+            // Another role gets its own answer, also past the number that is kept.
+            foreach (var i in tables.Skip(1))
+                Methods((await Describe("u1", i)).File.Single()).Should().BeEquivalentTo($"Gett{i}", $"Listt{i}", $"Streamt{i}");
+            (await Describe("u1", 0)).Should().NotBeSameAs(first, "one view too many starts the collection over").And.Be(first);
+
+            var before = await Describe("u1", 0);
+            await harness.Exec("CREATE TABLE later (id INTEGER NOT NULL PRIMARY KEY)");
+            await ReloadAsync(harness);
+            (await Describe("u1", 0)).Should().NotBeSameAs(before, "a reload drops the kept answers").And.Be(before);
+        }
+
+        [Fact]
         public async Task A_denied_column_is_not_described_when_a_readable_ones_graphql_name_is_its_database_name()
         {
             await using var harness = await GrpcRealDbHarness.StartAsync("reflection-names",

@@ -64,6 +64,8 @@ sealed class SignInLimitDriver(string doorName) : IDriverHandler
                 return await BeginAsync(address, right: true);
             case "beginWrong":
                 return await BeginAsync(address, right: false);
+            case "beginWrongOtherCase":
+                return await BeginAsync(address, right: false, _door.Account.ToUpperInvariant());
             case "heldSignsIn":
                 return await EndAsync(address, right: true, known: false);
             case "heldFails":
@@ -129,10 +131,10 @@ sealed class SignInLimitDriver(string doorName) : IDriverHandler
 
     public Task ShutdownAsync() => Task.CompletedTask;
 
-    private async Task<Reply> BeginAsync(string address, bool right)
+    private async Task<Reply> BeginAsync(string address, bool right, string? account = null)
     {
         var (reached, lookup) = _lookups.ExpectOne();
-        var answer = _door.SignInAsync(address, right ? Door.RightPassword : "wrong");
+        var answer = _door.SignInAsync(address, account ?? _door.Account, right ? Door.RightPassword : "wrong");
         // A refused sign-in never reaches the store; an admitted one waits there.
         if (await Task.WhenAny(reached, answer) == answer)
             return await answer == Answer.RateLimited
@@ -176,8 +178,8 @@ abstract class Door
 
     public abstract ProtocolAuthAttemptLimiter Limiter { get; }
 
-    /// <summary>One sign-in from <paramref name="address"/>, on a connection of its own; completes with its answer.</summary>
-    public abstract Task<Answer> SignInAsync(string address, string password);
+    /// <summary>One sign-in from <paramref name="address"/> as <paramref name="account"/>, on a connection of its own; completes with its answer.</summary>
+    public abstract Task<Answer> SignInAsync(string address, string account, string password);
 
     protected static ClaimsPrincipal Principal(string transport) =>
         new(new ClaimsIdentity([new Claim(ClaimTypes.Name, "svc")], authenticationType: transport));
@@ -206,9 +208,9 @@ sealed class LdapDoor : Door, ILdapCredentialStore, ILdapPasswordHasher
 
     public override ProtocolAuthAttemptLimiter Limiter => _authenticator.RateLimiter;
 
-    public override async Task<Answer> SignInAsync(string address, string password)
+    public override async Task<Answer> SignInAsync(string address, string account, string password)
     {
-        var bind = new LdapBindRequest(Version: 3, Account, LdapBindAuthKind.Simple, Encoding.UTF8.GetBytes(password));
+        var bind = new LdapBindRequest(Version: 3, account, LdapBindAuthKind.Simple, Encoding.UTF8.GetBytes(password));
         var result = await _authenticator.AuthenticateAsync(bind, address, CancellationToken.None);
         if (result.Succeeded)
             return Answer.SignedIn;
@@ -260,11 +262,11 @@ sealed class RespDoor : Door, IRespCredentialStore
 
     public override ProtocolAuthAttemptLimiter Limiter => _handler.RateLimiter;
 
-    public override async Task<Answer> SignInAsync(string address, string password)
+    public override async Task<Answer> SignInAsync(string address, string account, string password)
     {
         await using var connection = new Connection(stream => _handler.HandleConnectionAsync(stream, CancellationToken.None, source: address));
         await connection.SendAsync(Encoding.ASCII.GetBytes(
-            $"*3\r\n$4\r\nAUTH\r\n$3\r\nsvc\r\n${password.Length}\r\n{password}\r\n"));
+            $"*3\r\n$4\r\nAUTH\r\n${account.Length}\r\n{account}\r\n${password.Length}\r\n{password}\r\n"));
         // The door closes the connection without a reply when the store gives no answer.
         var reply = Encoding.ASCII.GetString(await connection.ReadUntilAsync(read => read is [.., (byte)'\n']));
         return reply switch
@@ -308,10 +310,10 @@ sealed class PgDoor : Door, IPgCredentialStore
 
     public override ProtocolAuthAttemptLimiter Limiter => _handler.RateLimiter;
 
-    public override async Task<Answer> SignInAsync(string address, string password)
+    public override async Task<Answer> SignInAsync(string address, string account, string password)
     {
         await using var connection = new Connection(stream => _handler.HandleConnectionAsync(stream, CancellationToken.None, address));
-        var startup = Encoding.ASCII.GetBytes("user\0svc\0\0");
+        var startup = Encoding.ASCII.GetBytes($"user\0{account}\0\0");
         await connection.SendAsync([.. Int32(8 + startup.Length), .. Int32(PgWireProtocol.ProtocolVersion3), .. startup]);
         // A refused sign-in is answered with an error in place of the password request.
         switch (await ReadMessageTypeAsync(connection))

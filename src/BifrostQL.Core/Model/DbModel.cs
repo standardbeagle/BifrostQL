@@ -261,8 +261,8 @@ namespace BifrostQL.Core.Model
         /// </summary>
         internal IDbTable? Outbox { get; init; }
 
-        /// <summary>Every table of the model that <see cref="Model.OutboxTables"/> closes: its own outbox and those the host knows of.</summary>
-        internal IReadOnlyCollection<IDbTable> Outboxes { get; init; } = Array.Empty<IDbTable>();
+        /// <summary>Every table of the model that <see cref="Model.EngineTables"/> closes, with its kind.</summary>
+        internal IReadOnlyDictionary<IDbTable, EngineTable> EngineTables { get; init; } = new Dictionary<IDbTable, EngineTable>();
 
         /// <summary>The <c>ON DELETE CASCADE</c> keys that name a table or column the model does not have.</summary>
         internal IList<DbForeignKey> UnfollowedCascades { get; } = new List<DbForeignKey>();
@@ -517,7 +517,7 @@ namespace BifrostQL.Core.Model
             return FromTables(tables, metadataLoader, foreignKeys, additionalMetadata, SignInTables.None);
         }
 
-        internal static DbModel FromTables(List<DbTable> tables, IMetadataLoader metadataLoader, IReadOnlyCollection<DbForeignKey> foreignKeys, IDictionary<string, IDictionary<string, object?>>? additionalMetadata, SignInTables signInTables, OutboxTables? outboxTables = null)
+        internal static DbModel FromTables(List<DbTable> tables, IMetadataLoader metadataLoader, IReadOnlyCollection<DbForeignKey> foreignKeys, IDictionary<string, IDictionary<string, object?>>? additionalMetadata, SignInTables signInTables, EngineTables? engineTables = null)
         {
             foreach (var table in tables)
             {
@@ -611,7 +611,7 @@ namespace BifrostQL.Core.Model
                 t.CompareMetadata(MetadataKeys.Ui.Visibility, MetadataKeys.Ui.Hidden)
                 || BifrostSystemTables.IsAlwaysHidden(t.DbName)
                 || excludedSchemas.Contains(t.TableSchema);
-            var (outbox, allOutboxes) = (outboxTables ?? OutboxTables.Of(metadataLoader))
+            var (outbox, allEngineTables) = (engineTables ?? Model.EngineTables.Of(metadataLoader))
                 .Apply(prefixedTables, dbMetadata, additionalMetadata, IsHiddenTable);
 
             var model =
@@ -622,7 +622,7 @@ namespace BifrostQL.Core.Model
                     Metadata = dbMetadata,
                     DefaultSchema = schemaPrefixOptions.DefaultSchema,
                     Outbox = outbox,
-                    Outboxes = allOutboxes,
+                    EngineTables = allEngineTables,
                 };
 
             // Detect or parse prefix groups for name-based linking, over the hidden tables too: a

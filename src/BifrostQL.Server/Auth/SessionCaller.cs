@@ -1,5 +1,7 @@
 using System.Text.Json;
 using BifrostQL.Core.Auth;
+using BifrostQL.Core.Crypto;
+using BifrostQL.Core.Resolvers;
 using BifrostQL.Server.Auth.ApiTokens;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -72,6 +74,17 @@ namespace BifrostQL.Server.Auth
             }
             return userContext;
         }
+
+        /// <summary>
+        /// Answers a refused write with its own sentence and code: 403 when the caller may not make it,
+        /// 500 when the server's encryption keys are unavailable, and 400 otherwise.
+        /// </summary>
+        internal static Task WriteRefusalAsync(HttpContext context, BifrostExecutionError error)
+            => WriteErrorAsync(context,
+                error.ErrorCode == BifrostExecutionError.AccessDeniedCode ? StatusCodes.Status403Forbidden
+                    : DataKeyUnavailable.Is(error) ? StatusCodes.Status500InternalServerError
+                    : StatusCodes.Status400BadRequest,
+                error.Message, error.ErrorCode);
 
         /// <summary>Writes <c>{"error": message, "code": code}</c> with <paramref name="status"/>.</summary>
         internal static async Task WriteErrorAsync(HttpContext context, int status, string message, string? code)

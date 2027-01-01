@@ -151,6 +151,13 @@ apply each breaking or behaviour-change step on the way.
 
 ### Changed
 
+- **Breaking: the hook inbox is closed to API callers, and an operator can open it for reading.** In versions after
+  NuGet 0.4.1326 the table `Hooks:Inbox:Table` names follows the rule of the outbox: no endpoint and no profile of the
+  host serves it until the endpoint's base metadata names it, without a wildcard, and sets `visibility: visible`:
+  `public.webhook_inbox { visibility: visible; policy-actions: read[operator] }`. Inserts, updates and deletes through
+  the API are refused with `ACCESS_DENIED` in every case. Another endpoint of the host closes the table too when it
+  has the inbox columns. The hook routes, triggers, functions, other SQL and the retention purge work as before, and
+  a `visibility: hidden` rule on the table may stay.
 - **Breaking: the table `outbox-table` names is closed to API callers, and opens for reading only.** No endpoint and no
   profile of the host serves it, over GraphQL or any other protocol, until the endpoint's base metadata names it without
   a wildcard and sets it visible: `dbo.__outbox { visibility: visible; tenant-filter: tenant; policy-actions: read }`.
@@ -667,6 +674,13 @@ apply each breaking or behaviour-change step on the way.
 - **A host built with `AddBifrostEndpoints` refuses `Connectors` settings it does not serve.** Such a host has no connect
   endpoints, so the settings did nothing and every address answered 404. The host now stops at startup and names the
   setting. Providers that only the HTTP connector sink reads are still accepted.
+- **An encryption key that cannot be used is reported as the server's fault by every connect endpoint.** With another root
+  key over the old data keys, a disconnect answered 404 "No such connection.", pasted keys and a minted API token answered
+  400, and the way back from the provider failed without an answer. They now say what starting a connection says, "The
+  server's encryption keys are unavailable; an operator must correct them. The server log names the key.", with status 500
+  where the answer is JSON. A disconnect also stops with that answer when the key of the stored token is lost. Before, it
+  cleared the token without revoking it at the provider. A connection you may not see is still 404, like one that
+  does not exist.
 - **A read-only person is told about their sign-in, not about a token.** The connect and API-token endpoints answer "Your
   sign-in can only read, so it cannot do this."; the code is still `TOKEN_READ_ONLY`.
 

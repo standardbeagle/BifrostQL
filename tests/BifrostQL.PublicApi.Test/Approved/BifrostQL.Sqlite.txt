@@ -34,6 +34,7 @@ namespace BifrostQL.Sqlite
         protected override string LowerJsonGet(BifrostQL.Core.QueryModel.SqlExpr.JsonGet node, System.Func<BifrostQL.Core.QueryModel.SqlExpr, string> lowerOperand) { }
         protected override string PercentEncodeUtf8(string textExpression) { }
         protected override BifrostQL.Core.QueryModel.SqlDialectBase.KeySegmentText RenderKeySegment(BifrostQL.Core.QueryModel.ObjectKeySegmentColumn segment) { }
+        public override string? ReturningIdentityClauseFor(System.Collections.Generic.IReadOnlyList<string> keyColumns) { }
         public override BifrostQL.Core.QueryModel.ParameterizedSql SearchPredicate(BifrostQL.Core.QueryModel.FtsPredicateRequest request) { }
         public override bool SupportsDateGrain(string dataType) { }
         public override string UtcNowPlusSecondsSql(int seconds) { }

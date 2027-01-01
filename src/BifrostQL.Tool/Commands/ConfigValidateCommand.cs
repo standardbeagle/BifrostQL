@@ -70,6 +70,10 @@ public sealed class ConfigValidateCommand : ICommand
             modelNotValidatedReason = "model not validated: fix the rule parse errors first";
         else if (string.IsNullOrWhiteSpace(config.ConnectionString))
             modelNotValidatedReason = "model not validated: no --connection-string";
+        else if (SqliteDatabaseFile.IsMissing(config.ConnectionString))
+        {
+            return WriteValidationFailure(output, CliErrorText.MissingSqliteFile);
+        }
         else
         {
             try

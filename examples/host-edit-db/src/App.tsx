@@ -7,7 +7,7 @@ function App() {
     <>
       <h1>Host Edit DB</h1>
       <p>Host Edit DB</p>
-      <Editor uri='https://localhost:7077/raw' />
+      <Editor uri='http://localhost:5077/graphql' />
     </>
   )
 }

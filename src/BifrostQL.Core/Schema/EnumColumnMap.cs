@@ -185,7 +185,13 @@ public sealed class EnumColumnMap
         return false;
     }
 
-    /// <summary>Translates a database value to its GraphQL enum name, or null (non-enum column or drift).</summary>
+    /// <summary>
+    /// Translates a database value to its GraphQL enum name, or null (non-enum column or drift).
+    /// <para>The stored spelling may differ from the lookup table's: a foreign key compares under
+    /// the column's collation, so one that ignores case accepts <c>OPEN</c> for <c>open</c>, and
+    /// one that pads accepts <c>open </c>. The exact spelling wins; otherwise the one value the
+    /// column's collation calls equal is taken. Accent and width folding are not reproduced.</para>
+    /// </summary>
     public string? ValueToName(IDbTable table, string columnDbName, object? dbValue)
     {
         if (dbValue == null || !TryResolveEnumTable(table, columnDbName, out var enumTableDb))
@@ -195,12 +201,39 @@ public sealed class EnumColumnMap
         if (text == null)
             return null;
 
-        foreach (var entry in _enumTables[enumTableDb].Entries)
+        var entries = _enumTables[enumTableDb].Entries;
+        foreach (var entry in entries)
         {
             if (string.Equals(entry.DatabaseValue, text, StringComparison.Ordinal))
                 return entry.GraphQlName;
         }
-        return null;
+
+        return table.ColumnLookup.TryGetValue(columnDbName, out var column)
+            ? NameOfEqualValue(entries, text, column)
+            : null;
+    }
+
+    private static string? NameOfEqualValue(IReadOnlyList<EnumValueEntry> entries, string text, ColumnDto column)
+    {
+        var collation = column.Collation;
+        // SQL Server names _CI, MySQL _ci; Postgres's case-insensitive text is the citext type,
+        // which a parameter names by its quoted catalog name ("public"."citext").
+        var ignoresCase = collation?.Contains("_ci", StringComparison.OrdinalIgnoreCase) == true
+            || column.ParameterDataType.TrimEnd('"').EndsWith("citext", StringComparison.OrdinalIgnoreCase);
+        // Every SQL Server collation pads trailing spaces, as does MySQL except 0900, nopad and binary.
+        var pads = collation is not null
+            && !collation.Contains("_0900_", StringComparison.OrdinalIgnoreCase)
+            && !collation.Contains("nopad", StringComparison.OrdinalIgnoreCase)
+            && !collation.Equals("binary", StringComparison.OrdinalIgnoreCase);
+        if (!ignoresCase && !pads)
+            return null;
+
+        var comparison = ignoresCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        string Compared(string value) => pads ? value.TrimEnd(' ') : value;
+
+        var stored = Compared(text);
+        var equal = entries.Where(e => string.Equals(Compared(e.DatabaseValue), stored, comparison)).Take(2).ToList();
+        return equal.Count == 1 ? equal[0].GraphQlName : null;
     }
 
     /// <summary>Translates a GraphQL enum name to its database value, or null (non-enum column or drift).</summary>
@@ -233,7 +266,8 @@ public sealed class EnumColumnMap
     /// <summary>
     /// Rewrites enum-name operands to database values in place across the filter
     /// tree, recursing through <see cref="TableFilter.Next"/>,
-    /// <see cref="TableFilter.And"/> and <see cref="TableFilter.Or"/>. Both scalar
+    /// <see cref="TableFilter.And"/> and <see cref="TableFilter.Or"/>; below a relationship the
+    /// columns are the related table's. Both scalar
     /// (string) and collection (<see cref="IEnumerable{T}"/> of object) operands —
     /// e.g. <c>_eq</c> and <c>_in</c> — are translated. Unknown names are left
     /// unchanged.
@@ -245,14 +279,21 @@ public sealed class EnumColumnMap
 
         // A column filter is a Join node carrying the column name with a single
         // relation leaf (RelationName + Value) as its Next.
-        if (!string.IsNullOrEmpty(node.ColumnName)
-            && node.Next is { Next: null, RelationName: { Length: > 0 } } relation
-            && TryResolveEnumTable(table, node.ColumnName, out var enumTableDb))
+        var nextTable = table;
+        if (!string.IsNullOrEmpty(node.ColumnName))
         {
-            relation.Value = TranslateOperand(relation.Value, enumTableDb);
+            if (node.IsLeafColumnPredicate)
+            {
+                if (TryResolveEnumTable(table, node.ColumnName, out var enumTableDb))
+                    node.Next!.Value = TranslateOperand(node.Next.Value, enumTableDb);
+                return;
+            }
+
+            if (node.Next is not null && table.SingleLinks.TryGetValue(node.ColumnName, out var link))
+                nextTable = link.ParentTable;
         }
 
-        RewriteFilterValues(node.Next, table);
+        RewriteFilterValues(node.Next, nextTable);
         foreach (var child in node.And)
             RewriteFilterValues(child, table);
         foreach (var child in node.Or)

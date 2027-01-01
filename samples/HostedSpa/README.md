@@ -125,19 +125,17 @@ is set only through the sidecar endpoint below.
   `entity_id` = the member id, and a human-readable `summary`. A rejected link
   (unknown member or unknown user) writes nothing.
 
-### Household claim enrichment
+### Household claim enrichment (not used here)
 
-The Membership Manager policy epic scopes `households` rows by
-`household_id = {household_id}`, so an authenticated caller's user context must
-carry a `household_id` claim resolved from their own member row. This is opt-in
-on `AddBifrostLocalAuth` via the `MemberTable`, `MemberUserIdColumn`, and
-`MemberHouseholdColumn` options: when all three are set, a successful login
-resolves the caller's member row and surfaces its `household_id` as an
-`AppIdentity` provider claim. The claim is carried through the auth cookie and
-projected into the user context by `IdentityContextMapper`, so both the
-`members` row-scope (`user_id = {user_id}`) and the `households` row-scope
-(`household_id = {household_id}`) resolve end to end. A member with no household
-simply carries no `household_id` claim.
+`AddBifrostLocalAuth` can also read a household from the caller's member row at
+sign-in. The sample does not turn this on: its database has no `households` table,
+and the only row scope in `appsettings.json` is `user_id = {user_id}` on `members`.
+
+An application that scopes rows by household sets `MemberTable`,
+`MemberUserIdColumn` and `MemberHouseholdColumn`. A successful login then carries the
+row's household as a `household_id` claim, and a row scope such as
+`household_id = {household_id}` resolves from it. All three options must be set, and a
+login whose member row has no household carries no claim.
 
 ## Adding Google / Microsoft 365 login
 

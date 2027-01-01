@@ -1,0 +1,312 @@
+---
+title: "WordPress GraphQL API with BifrostQL (MySQL)"
+description: "Serve a WordPress MySQL or MariaDB database over GraphQL with BifrostQL: prefix detection, synthetic joins, _meta flattening, and read-only rules."
+---
+
+import DemoVideo from '../../../components/DemoVideo.astro';
+
+WordPress lets a site add custom fields such as a trail blog's `trail_km` and `trail_difficulty`, but its REST API returns one only after PHP code registers it. BifrostQL is a .NET library that serves a SQL database over GraphQL, so a separate trail finder can read WordPress posts, authors, and custom fields straight from MySQL or MariaDB. If your app writes posts and relies on WordPress hooks, validation, or object caches, use the WordPress REST API instead.
+
+<DemoVideo scene="wordpress" title="A trail finder on a WordPress database" description="Read a WordPress site's posts, authors, and custom fields from a separate page over GraphQL, with nothing installed in WordPress." />
+
+The trail finder's own server signs in to BifrostQL and asks for the posts, never the visitor's browser.
+
+## Quick start
+
+In a custom ASP.NET Core host, install `BifrostQL.Server` and `BifrostQL.MySql`, then register the MySQL connection factory in `Program.cs`:
+
+```bash
+dotnet add package BifrostQL.Server
+dotnet add package BifrostQL.MySql
+```
+
+```csharp
+using BifrostQL.Core.Model;
+using BifrostQL.MySql;
+using BifrostQL.Server;
+
+DbConnFactoryResolver.Register(BifrostDbProvider.MySql, cs => new MySqlDbConnFactory(cs));
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddBifrostQL(o => o.BindStandardConfig(builder.Configuration));
+
+var app = builder.Build();
+app.UseBifrostQL();
+await app.RunAsync();
+```
+
+`BifrostQL.Host` and the `bifrost` CLI already register all four dialect factories; see [Connect a Database](/BifrostQL/getting-started/connect-a-database/) for full host setup.
+
+Point `appsettings.json` at your WordPress database, set `Provider` to `mysql` or `mariadb`, and open read-only access to the three tables the trail finder needs. In `Metadata`, each line is a rule that names tables and says what callers may do, and `:root` is the default for all of them:
+
+```json
+{
+  "ConnectionStrings": {
+    "bifrost": "Server=localhost;Database=wordpress;Uid=wp_user;Pwd=xxx;"
+  },
+  "BifrostQL": {
+    "Provider": "mysql",
+    "Metadata": [
+      ":root { policy-default: deny; }",
+      "*.wp_posts { policy-actions: read; policy-read-deny: post_password; }",
+      "*.wp_postmeta { policy-actions: read; }",
+      "*.wp_users { policy-actions: read; policy-read-deny: user_email; }"
+    ]
+  }
+}
+```
+
+Authentication is on by default (`DisableAuth` defaults to `false`), so starting with the config above stops the host with `"GraphQL auth is enabled and JwtSettings is missing from config"`.
+
+1. **To try it locally**, add `"DisableAuth": true` under `"BifrostQL"`. Keep that on localhost only and remove it before anything outside localhost can reach the server.
+2. **For real**, remove `DisableAuth` and add `JwtSettings` ([Authentication](/BifrostQL/guides/authentication/)) so only your backend server signs in. With auth on, anonymous requests get HTTP `401`.
+
+Start the host with `dotnet run`, then open `/` in your browser to run queries in the playground. GraphQL listens at `/graphql`, and `BifrostQL.Host` serves the playground at `/edit`.
+
+### Run your first trail finder query
+
+WordPress doesn't declare SQL foreign keys, so BifrostQL adds synthetic foreign keys (virtual joins between core tables) and flattens key-value rows from `wp_postmeta` into a `_meta` JSON object on each post. Run this query in the playground to fetch published hikes with each author's name and custom fields:
+
+```graphql
+{
+  wp_posts(
+    filter: { and: [{ post_status: { _eq: "publish" } }, { post_type: { _eq: "post" } }] }
+    sort: [post_date_desc]
+  ) {
+    total
+    data { iD post_title post_date _meta wp_users { display_name } }
+  }
+}
+```
+
+`post_status: { _eq: "publish" }` is the caller's own filter, so these starter rules still let an authenticated caller read drafts and private posts; see [Securing a WordPress endpoint](#securing-a-wordpress-endpoint) to lock down the host.
+
+In the film, Ridge & River is a made-up blog with three published hikes by Tom Okafor. This shortened answer shows the first two and leaves out WordPress's own `_meta` keys such as `_encloseme` and `_pingme`; Three Bridges loop (5 kilometers, `easy`) is the third:
+
+```json
+{
+  "data": {
+    "wp_posts": {
+      "total": 3,
+      "data": [
+        {
+          "iD": "4",
+          "post_title": "Alder Ridge at sunrise",
+          "post_date": "2026-09-04T08:00:00",
+          "_meta": { "trail_km": "8.5", "trail_difficulty": "hard" },
+          "wp_users": { "display_name": "Tom Okafor" }
+        },
+        {
+          "iD": "6",
+          "post_title": "Pine Hollow to the lake",
+          "post_date": "2026-09-01T08:00:00",
+          "_meta": { "trail_km": "11", "trail_difficulty": "moderate" },
+          "wp_users": { "display_name": "Tom Okafor" }
+        }
+      ]
+    }
+  }
+}
+```
+
+When Tom publishes the draft Autumn route (9 kilometers, `moderate`) in WordPress, the next request returns it with no export or sync job.
+
+Counted for this example, the answer takes three SQL `SELECT` statements: posts and authors run in one batch, and `wp_postmeta` reads keys with `WHERE post_id IN (...)` in chunks of 500 posts, adding one more meta statement for every further 500 posts. There is no query per post.
+
+Run this query to verify detection for `wp_posts`:
+
+```graphql
+{
+  _dbSchema(graphQlName: "wp_posts") {
+    singleJoins { name destinationTable }
+    multiJoins { name destinationTable }
+  }
+}
+```
+
+`singleJoins` lists `wp_users` and `wp_posts` (the parent post), and `multiJoins` lists `wp_posts_children`, `wp_postmeta`, and `wp_comments`. If `_meta` or `wp_users` is missing from the schema, it usually means detection did not find the WordPress tables, or that a rule hides the table or switches detection off; see [Prefix detection and multisite](#prefix-detection-and-multisite). Table and column `metadata` in `_dbSchema` appears only for the role named in `:root { policy-admin-role: ... }`; with `DisableAuth: true`, nobody is admin and `metadata` is `[]`.
+
+## Querying posts, meta, and terms
+
+### Column naming: `ID` becomes `iD`
+
+GraphQL field names lowercase the first character of each SQL column, so `post_title` stays unchanged while `ID` becomes `iD`. Because MySQL stores `ID` as `bigint unsigned`, it arrives as a JSON string. Querying `ID` fails with `Cannot query field 'ID' on type 'wp_posts'. Did you mean 'iD'?`
+
+### Flattened `_meta` and filtered meta rows
+
+WordPress stores extensible fields in Entity-Attribute-Value (EAV) meta tables. By default, BifrostQL flattens `wp_postmeta`, `wp_commentmeta`, and `wp_termmeta` into a `_meta` JSON object on `wp_posts`, `wp_comments`, and `wp_terms`. Every value in `_meta` is a string, including underscore-prefixed protected keys such as `_edit_last` and `_thumbnail_id`.
+
+In versions after NuGet `0.4.1326`, BifrostQL hides sensitive account columns and `wp_usermeta` by default. Because `wp_usermeta` holds session tokens, `wp_users` has no `_meta` field unless it is made visible with `visibility: visible` for a trusted role: `*.wp_usermeta { visibility: visible; policy-actions: read[support]; }`. `support` stands for a role of yours, and `policy-actions: read` without the brackets lets every caller read the table.
+
+Select `_metaTruncated` to check whether all keys fit; it returns `false` for complete sets and adds one SQL query. You can also query `wp_postmeta` alongside `_meta` to filter specific meta keys:
+
+```graphql
+{
+  wp_posts(filter: { post_type: { _eq: "post" } }, limit: 5) {
+    data {
+      iD post_title _meta
+      wp_postmeta(filter: { meta_key: { _eq: "_thumbnail_id" } }) {
+        data { meta_key meta_value }
+      }
+    }
+  }
+}
+```
+
+### Reading terms alongside posts
+
+`wp_term_relationships.object_id` isn't part of the synthetic foreign keys, so posts have no nested terms field. Querying `wp_term_relationships` under `wp_posts` fails with `Cannot query field 'wp_term_relationships' on type 'wp_posts'.`
+
+To fetch categories and tags, add `policy-actions: read` rules for `wp_term_relationships`, `wp_term_taxonomy`, and `wp_terms` first (the Quick start rules deny them). Then query `wp_term_relationships` as a second root field beside `wp_posts` and match `object_id` to each post's `iD` in your client (`iD` arrives as a string). Pass `_in` when you already know the post IDs, or drop the filter to fetch a single page of relationships in the same round trip. Counted for this example, both root fields together run six SQL `SELECT` statements:
+
+```graphql
+{
+  wp_posts(
+    filter: { and: [{ post_status: { _eq: "publish" } }, { post_type: { _eq: "post" } }] }
+    sort: [post_date_desc]
+  ) {
+    data { iD post_title _meta wp_users { display_name } }
+  }
+  wp_term_relationships(filter: { object_id: { _in: [4, 5, 6] } }) {
+    data { object_id wp_term_taxonomy { taxonomy wp_terms { name slug } } }
+  }
+}
+```
+
+Each returned row pairs `object_id` with its nested `taxonomy` (`category` or `post_tag`) and term `name` and `slug`.
+
+### PHP serialized values
+
+WordPress stores structured values in PHP's `serialize()` format inside meta values and `wp_options`. BifrostQL keeps those fields as `String` and returns the raw serialized text for your client to decode. When your policy grants read access to `wp_options`:
+
+```graphql
+{
+  wp_options(filter: { option_name: { _eq: "active_plugins" } }) {
+    data { option_name option_value }
+  }
+}
+```
+
+`option_value` returns the raw serialized string, such as `a:2:{i:0;s:19:"akismet/akismet.php";i:1;s:33:"classic-editor/classic-editor.php";}`. BifrostQL tags `meta_value` on all four meta tables and `wp_options.option_value` with `type: php_serialized` and `format: php` column metadata, and any `type` or `format` rule you set overrides those defaults.
+
+## Securing a WordPress endpoint
+
+Without policy rules, BifrostQL exposes every non-hidden table and generates mutations for all of them (`_rawQuery` is not in the schema). Those mutations write straight to MySQL and bypass WordPress hooks, validation, and object caches.
+
+By default, BifrostQL hides `wp_users.user_pass`, `wp_users.user_activation_key`, `wp_signups.activation_key`, and `wp_usermeta`:
+
+- Querying `user_pass` fails with `Cannot query field 'user_pass' on type 'wp_users'. Did you mean 'user_email', 'user_url', or 'user_status'?`
+- Filtering on `user_pass` fails with `Argument 'filter' has invalid value. In field 'user_pass': Unknown field.`
+- Querying `_meta` on `wp_users` fails with `Cannot query field '_meta' on type 'wp_users'.`
+
+Under the Quick start rules, writes and unlisted tables like `wp_options` fail with `Access denied by authorization policy.` (code `ACCESS_DENIED`), and querying `wp_users.user_email` fails with `The query references a field that is not permitted by authorization policy.`
+
+Put three safeguards in place before exposing the endpoint:
+
+- **Keep browsers off `/graphql`**: This endpoint is for your own backend server only; leave `DisableAuth: false` and issue tokens only to that server. A row filter on `wp_posts` isn't enough, because the custom fields of drafts and plugin keys remain readable in `wp_postmeta`.
+- **Use a read-only MySQL login**: Policy rules stop GraphQL mutations, and a MySQL user with `SELECT`-only grants backs that up at the database if a rule is ever changed.
+- **Deny by default and block `post_password`**: WordPress stores `wp_posts.post_password` in plain text, so deny it alongside your open tables and hidden account fields. The block below replaces the Quick start `Metadata` rules; in MySQL, the schema prefix is your database name (`wordpress` below), or `*` to match any database:
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      ":root { policy-default: deny; }",
+      "wordpress.wp_posts { policy-actions: read; policy-read-deny: post_password; }",
+      "wordpress.wp_postmeta, wordpress.wp_terms, wordpress.wp_term_taxonomy, wordpress.wp_term_relationships { policy-actions: read; }",
+      "wordpress.wp_users { policy-actions: read; policy-read-deny: user_email; }",
+      "wordpress.wp_users.user_pass, wordpress.wp_users.user_activation_key { visibility: hidden; }",
+      "wordpress.wp_signups.activation_key { visibility: hidden; }",
+      "wordpress.wp_usermeta { visibility: hidden; }",
+      "wordpress.wp_options { visibility: hidden; }"
+    ]
+  }
+}
+```
+
+`visibility: hidden` removes a table or column from the schema completely, while `policy-actions: read` blocks `create`, `update`, and `delete` at the policy layer. Hiding `wp_options`, `wp_users`, or `wp_posts` keeps WordPress detection working, and the hidden table's `_meta` setup is left out.
+
+## Prefixes, multisite, plugins, and overrides
+
+### Prefix detection and multisite
+
+BifrostQL detects WordPress whenever `{prefix}users`, `{prefix}posts`, and `{prefix}options` exist together, whether the prefix is `wp_` or a custom underscore-terminated one like `mysite_`. It groups tables into a prefix group named after the prefix without its trailing `_`, and skips a prefix whose group name collides with an existing database schema name.
+
+In a WordPress multisite network (`wp_2_`, `wp_3_`, and so on), each site's tables link to that site's own tables and get the same labels and `_meta` setup, while all sites share `wp_users`: `wp_2_postmeta.post_id` links to `wp_2_posts`, and `wp_2_posts.post_author` links to the shared `wp_users`. BifrostQL matches table names under the longest prefix first.
+
+### Action Scheduler and plugin tables
+
+BifrostQL hides four Action Scheduler tables by exact prefixed name: `wp_actionscheduler_actions`, `wp_actionscheduler_claims`, `wp_actionscheduler_groups`, and `wp_actionscheduler_logs`. Exact matching leaves tables like `wp_actionscheduler_other` visible. To make a hidden table visible, add this line to the rules already in `Metadata` (replace `wordpress` with your database name or `*`); when the default is deny, the table also needs a `policy-actions` rule:
+
+```json
+"wordpress.wp_actionscheduler_actions { visibility: visible; policy-actions: read; }"
+```
+
+Other plugin tables, including WooCommerce `wc_*` tables, appear as ordinary GraphQL tables with any database-declared foreign keys and standard name-based linking, without synthetic WordPress foreign keys, labels, or EAV rules.
+
+### Manual overrides
+
+App-schema settings are `:root` rules in `BifrostQL:Metadata`:
+
+- **Restrict detection to WordPress**: `":root { app-schema: wordpress; }"` runs only WordPress detection and skips other built-in detectors. The database still needs those three core tables under one prefix and a confidence score of at least `0.5`.
+- **Disable detection**: `":root { auto-detect-app: disabled; }"` turns off WordPress detection completely and overrides `app-schema`.
+
+## Reference
+
+### Connection-string provider inference
+
+Set `BifrostQL:Provider` to `mysql` or `mariadb`; both map to `BifrostQL.MySql`. Without `Provider`, BifrostQL infers MySQL only from `Uid=`, `Pwd=` without `User Id=`, any `Port=`, or `Server=` paired with `SslMode=` (without `Initial Catalog=` or `Host=`). A string like `Server=localhost;Database=wordpress;User Id=wp;Password=xxx;` is inferred as SQL Server and sends T-SQL to MySQL.
+
+### Ten synthetic foreign keys
+
+BifrostQL defines ten synthetic foreign keys for WordPress. Nine are active by default; `wp_usermeta.user_id` appears only when `wp_usermeta` is made visible.
+
+| Source column | Target table | Target column |
+| --- | --- | --- |
+| `wp_posts.post_author` | `wp_users` | `ID` |
+| `wp_posts.post_parent` | `wp_posts` | `ID` |
+| `wp_postmeta.post_id` | `wp_posts` | `ID` |
+| `wp_usermeta.user_id` | `wp_users` | `ID` |
+| `wp_comments.comment_post_ID` | `wp_posts` | `ID` |
+| `wp_comments.user_id` | `wp_users` | `ID` |
+| `wp_commentmeta.comment_id` | `wp_comments` | `comment_ID` |
+| `wp_termmeta.term_id` | `wp_terms` | `term_id` |
+| `wp_term_taxonomy.term_id` | `wp_terms` | `term_id` |
+| `wp_term_relationships.term_taxonomy_id` | `wp_term_taxonomy` | `term_taxonomy_id` |
+
+### Four EAV `_meta` pairs
+
+| Meta table | Parent table (`eav-parent`) | FK column (`eav-fk`) | Key column (`eav-key`) | Value column (`eav-value`) |
+| --- | --- | --- | --- | --- |
+| `wp_postmeta` | `wp_posts` | `post_id` | `meta_key` | `meta_value` |
+| `wp_usermeta` (hidden by default) | `wp_users` | `user_id` | `meta_key` | `meta_value` |
+| `wp_termmeta` | `wp_terms` | `term_id` | `meta_key` | `meta_value` |
+| `wp_commentmeta` | `wp_comments` | `comment_id` | `meta_key` | `meta_value` |
+
+### Twelve core table labels
+
+Columns receive no labels. A `label` rule in metadata overrides the detected label.
+
+| Table | Label |
+| --- | --- |
+| `wp_posts` | Posts |
+| `wp_postmeta` | Post Meta |
+| `wp_users` | Users |
+| `wp_usermeta` | User Meta |
+| `wp_comments` | Comments |
+| `wp_commentmeta` | Comment Meta |
+| `wp_options` | Options |
+| `wp_terms` | Terms |
+| `wp_termmeta` | Term Meta |
+| `wp_term_taxonomy` | Term Taxonomy |
+| `wp_term_relationships` | Term Relationships |
+| `wp_links` | Links |
+
+## Related
+
+- [Application Schema Detection](/BifrostQL/concepts/app-schema-detection/): read this when you want the rules behind prefix groups, detectors, and confidence scoring.
+- [EAV & the `_meta` Field](/BifrostQL/concepts/eav-meta/): go here to configure custom `eav-*` pairs or handle `_metaTruncated` on large meta tables.
+- [Authentication](/BifrostQL/guides/authentication/): set up `JwtSettings` and bearer tokens for your backend caller.
+- [Authorization Policies](/BifrostQL/guides/authorization/): add role-scoped rules, row filters, and column restrictions.
+- [Metadata Key Reference](/BifrostQL/reference/metadata-keys/): look up any accepted model, table, or column metadata key.
+- [Configuration Reference](/BifrostQL/reference/configuration/#metadata-rule-syntax): check selector and rule syntax when writing `BifrostQL:Metadata` rules.

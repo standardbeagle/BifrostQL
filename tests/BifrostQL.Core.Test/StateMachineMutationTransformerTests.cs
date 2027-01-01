@@ -102,6 +102,7 @@ public class StateMachineMutationTransformerTests
         var result = await transformer.TransformAsync(StateMachineTable(), MutationType.Update, data, Context("pending", "officer"));
 
         result.Errors.Should().Equal("State transition is not permitted.");
+        result.ErrorCode.Should().Be(BifrostQL.Core.Resolvers.BifrostExecutionError.ValidationFailedCode);
         result.StateTransition.Should().BeNull();
     }
 
@@ -118,6 +119,7 @@ public class StateMachineMutationTransformerTests
         var result = await transformer.TransformAsync(StateMachineTable(), MutationType.Update, data, Context("pending", "member"));
 
         result.Errors.Should().Equal("State transition is not permitted.");
+        result.ErrorCode.Should().Be(BifrostQL.Core.Resolvers.BifrostExecutionError.ValidationFailedCode);
     }
 
     [Fact]
@@ -177,6 +179,7 @@ public class StateMachineMutationTransformerTests
         var result = await transformer.TransformAsync(StateMachineTable(), MutationType.Insert, data, Context("pending", "officer"));
 
         result.Errors.Should().Equal("State transition is not permitted.");
+        result.ErrorCode.Should().Be(BifrostQL.Core.Resolvers.BifrostExecutionError.ValidationFailedCode);
     }
 
     [Fact]
@@ -197,5 +200,6 @@ public class StateMachineMutationTransformerTests
         var result = await transformer.TransformAsync(StateMachineTable(), MutationType.Update, data, context);
 
         result.Errors.Should().Equal("State transition is not permitted.");
+        result.ErrorCode.Should().Be(BifrostQL.Core.Resolvers.BifrostExecutionError.ValidationFailedCode);
     }
 }

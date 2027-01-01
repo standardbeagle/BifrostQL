@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.TestDb;
@@ -41,22 +42,22 @@ public sealed class SecretTableRulesTests
     {
         await using var host = await StartAsync(rule, replacement);
 
-        var save = async () =>
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/connect/paypal/credentials")
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, "/connect/paypal/credentials")
-            {
-                Content = new StringContent("""{"fields":{"api_key":"made-up-1","api_secret":"made-up-2"}}""", Encoding.UTF8, "application/json"),
-            };
-            ApiTokenHost.AsSession(request, Ann.Subject, Ann.Email);
-            using var response = await host.Client.SendAsync(request);
-            response.EnsureSuccessStatusCode();
+            Content = new StringContent("""{"fields":{"api_key":"made-up-1","api_secret":"made-up-2"}}""", Encoding.UTF8, "application/json"),
         };
+        ApiTokenHost.AsSession(request, Ann.Subject, Ann.Email);
+        var (status, body) = await host.SendAsync(request);
 
-        if (rule is null)
-            await save.Should().NotThrowAsync();
-        else
-            await save.Should().ThrowAsync<BifrostExecutionError>();
+        status.Should().Be(rule is null ? HttpStatusCode.OK : HttpStatusCode.InternalServerError);
+        if (rule is not null)
+        {
+            body.RootElement.GetRawText().Should().Be("""{"error":"Not set up on this installation."}""");
+            host.Logs.Lines.Should().Contain(l => l.Contains("integration_connections.api_key"), "the operator's log names the column");
+            host.Logs.Lines.Should().NotContain(l => l.Contains("made-up-"), "no log line carries the keys");
+        }
         (await host.ScalarAsync("SELECT count(*) FROM integration_connections WHERE api_key IS NOT NULL")).Should().Be(rule is null ? 1L : 0L);
+        (await host.ScalarAsync("SELECT count(*) FROM integration_connections")).Should().Be(rule is null ? 1L : 0L);
     }
 
     private static async Task<ApiTokenHost> StartAsync(string? rule, string? replacement)

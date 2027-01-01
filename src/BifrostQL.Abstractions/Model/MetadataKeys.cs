@@ -599,10 +599,12 @@ namespace BifrostQL.Core.Model
             /// Model-level comma-separated path prefixes (<c>/i/, /e/</c>) the login gate lets
             /// through without sign-in for a <c>GET</c> or <c>HEAD</c>, so a hosted single-page app
             /// can serve its shell to someone who opened a link. Each prefix starts and ends with
-            /// <c>/</c>; <c>/</c> alone, and a prefix covering the GraphQL endpoint or playground,
-            /// are refused. Responses under a prefix carry <c>Cache-Control: no-store</c> and
+            /// <c>/</c>; <c>/</c> alone, and a prefix that is the GraphQL endpoint's path or lies under
+            /// it, are refused. A prefix above the endpoint or the playground is accepted and never
+            /// opens either of them. Responses under a prefix carry <c>Cache-Control: no-store</c> and
             /// <c>Referrer-Policy: no-referrer</c>.
-            /// <para>Parsed by <c>LinkRead.ParsePaths</c> (model load and the login gate).</para>
+            /// <para>Parsed by <c>LinkRead.ParsePaths</c> (model load and the login gate); the endpoint's
+            /// own path is refused by the endpoint's load, the login gate skips the playground.</para>
             /// </summary>
             public const string LinkPaths = "link-paths";
         }
@@ -1879,7 +1881,9 @@ namespace BifrostQL.Core.Model
             /// sets <see cref="EmitEvents"/>. The named table must exist and carry the
             /// columns <c>id</c>, <c>aggregate</c>, <c>op</c>, <c>payload</c>, <c>tenant</c>,
             /// <c>created_at</c>, <c>dispatched_at</c>, <c>attempts</c> and <c>dead</c>, or
-            /// model load is refused.
+            /// model load is refused. The table is not served to API callers until a base
+            /// rule names it without a wildcard and sets <c>visibility: visible</c>, and then
+            /// only for reading.
             /// <para>The column list is <see cref="OutboxColumns"/>.</para>
             /// </summary>
             public const string OutboxTable = "outbox-table";
@@ -1890,8 +1894,8 @@ namespace BifrostQL.Core.Model
             /// database sends it: add a trigger on the outbox that runs
             /// <c>pg_notify('&lt;channel&gt;', '')</c> after insert. A lowercase plain identifier;
             /// model load refuses another value, and the key on a database without notifications.
-            /// A notification only ends an idle wait: a dispatcher backing off after a failure keeps
-            /// its back-off.
+            /// A notification starts a pass at once, even while a failed event waits for its
+            /// retry. Only that event keeps its back-off.
             /// <para>Parsed by <c>OutboxWakeChannel.Parse</c> (model load and the dispatcher).</para>
             /// </summary>
             public const string OutboxWakeChannel = "outbox-wake-channel";
@@ -1904,8 +1908,8 @@ namespace BifrostQL.Core.Model
             /// carries one signature per secret. With no secret set, no webhook delivery is sent.
             /// <para>
             /// Consumed by <c>WebhookEventSink</c>, which reads the value on every delivery, so a
-            /// rotated secret applies without a restart. An unsigned delivery is never sent: the
-            /// sink reports a transient failure and the dispatcher retries, then dead-letters.
+            /// rotated secret applies without a restart. An unsigned delivery is never sent, so a
+            /// host that drains the outbox to a webhook refuses a model without a secret.
             /// </para>
             /// </summary>
             public const string WebhookSecret = "webhook-secret";
@@ -2179,11 +2183,12 @@ namespace BifrostQL.Core.Model
             public const string Writer = "history-writer";
 
             /// <summary>
-            /// Model-level switch: model load refuses a tracked table whose <c>auto-filter</c> cannot
+            /// Model-level switch in versions after NuGet <c>0.4.1326</c>: model load refuses a tracked table whose <c>auto-filter</c> cannot
             /// scope its <c>&lt;table&gt;History</c> field, because the history table has no nullable
-            /// column of a filter column's name and type, and no <c>auto-filter</c> or <c>policy-row-scope</c> of its own. Off
-            /// when absent: such a model loads with a warning in the log. A value that is not a switch
-            /// fails model load.
+            /// column of a filter column's name and type, and no <c>auto-filter</c> or <c>policy-row-scope</c> of its own. It
+            /// also refuses a tracked table when a filter transformer the host registers applies to it and
+            /// not to its history table. Off when absent: such a model loads with a warning in the log. A
+            /// value that is not a switch fails model load.
             /// </summary>
             public const string RequireScope = "history-require-scope";
 

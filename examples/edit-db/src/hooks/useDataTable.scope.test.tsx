@@ -275,3 +275,57 @@ describe('useDataTable foreign-key label sort', () => {
         expect(query.mock.calls[0][1]).toMatchObject({ sort: ['title_asc'] });
     });
 });
+
+// The header's quick search writes `filter` on the route that is open, so on a
+// drill or by-key route it is that route grid's to read; it used to change the
+// URL and nothing else.
+describe('useDataTable quick search on a scoped route grid', () => {
+    const filter = '["status","_contains","op","String"]';
+    const routeGrid = (id: string, filterTable?: string) =>
+        renderHook(() => useDataTable(orders, id, filterTable, undefined, undefined, undefined, { routeGrid: true }), { wrapper });
+
+    it('narrows a drill grid inside its parent scope', async () => {
+        currentQuery = new URLSearchParams({ filter }).toString();
+        routeGrid('7', 'customers');
+
+        await waitFor(() => expect(query).toHaveBeenCalled());
+        const [text, variables] = query.mock.calls[0];
+        expect(text).toContain('{and: [{ customer_id: { _eq: $id } }, $filter]}');
+        expect(variables).toMatchObject({ id: 7, filter: { status: { _contains: 'op' } } });
+    });
+
+    it('narrows a by-key grid inside its key', async () => {
+        currentQuery = new URLSearchParams({ filter }).toString();
+        routeGrid('7');
+
+        await waitFor(() => expect(query).toHaveBeenCalled());
+        const [text, variables] = query.mock.calls[0];
+        expect(text).toContain('{and: [{ id: { _eq: $id}}, $filter]}');
+        expect(variables).toMatchObject({ id: 7, filter: { status: { _contains: 'op' } } });
+    });
+
+    it('exports the rows the grid shows: scope and quick search', async () => {
+        currentQuery = new URLSearchParams({ filter }).toString();
+        const { result } = routeGrid('7', 'customers');
+        await waitFor(() => expect(query).toHaveBeenCalled());
+        query.mockClear();
+
+        await act(async () => { await result.current.exportRows({ format: 'csv' }); });
+
+        const [text, variables] = query.mock.calls[0];
+        expect(text).toContain('{and: [{ customer_id: { _eq: $id } }, $filter]}');
+        expect(variables).toMatchObject({ id: 7, filter: { status: { _contains: 'op' } } });
+    });
+
+    it('removes the quick search from the URL by its chip and by "Clear all"', async () => {
+        currentQuery = new URLSearchParams({ filter }).toString();
+        const { result } = routeGrid('7', 'customers');
+        await waitFor(() => expect(query).toHaveBeenCalled());
+
+        act(() => result.current.onClearQuickSearch());
+        expect(navigate).toHaveBeenLastCalledWith('?');
+        navigate.mockClear();
+        act(() => result.current.onClearAllFilters());
+        expect(navigate).toHaveBeenLastCalledWith('?');
+    });
+});

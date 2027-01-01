@@ -35,6 +35,12 @@ namespace BifrostQL.Core.Model
         /// </summary>
         public string? OnDelete { get; init; }
 
+        /// <summary>
+        /// True for a key that is read only because deletes cascade through it: it makes no link, since it references
+        /// columns that are not a declared key.
+        /// </summary>
+        internal bool CascadeOnly { get; init; }
+
         /// <summary>True when <see cref="ParentColumnNames"/> has more than one entry.</summary>
         public bool IsComposite => ParentColumnNames.Count > 1;
 

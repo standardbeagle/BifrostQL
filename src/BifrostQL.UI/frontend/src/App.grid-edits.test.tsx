@@ -137,4 +137,31 @@ describe('staged grid edits and the shell (UI-003 / UI-051)', () => {
     await waitFor(() => expect(transportToggle().textContent).toBe('Binary'));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
+
+  it('(c) Back to another table asks first, and Cancel stays on the table with the edits', async () => {
+    await openEditor();
+    const visit = (path: string) => act(() => {
+      window.history.pushState(null, '', path);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    visit('/orders');
+    fireEvent.click(screen.getByRole('button', { name: 'Stage grid edit' }));
+    visit('/customers');
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('staged grid edits');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(window.location.pathname).toBe('/orders');
+  });
+
+  it('(c) Back within the table (sort, filters) keeps the edits and does not ask', async () => {
+    await openEditor();
+    fireEvent.click(screen.getByRole('button', { name: 'Stage grid edit' }));
+    act(() => {
+      window.history.pushState(null, '', '/?sort=id:asc');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
 });

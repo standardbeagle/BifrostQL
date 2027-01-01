@@ -1,0 +1,7 @@
+// The paths are from the repository's root. One binder per door.
+binder "ldap-code" driver="dotnet tests/statewalk/LdapBindLimit.Driver/bin/Release/net10.0/LdapBindLimit.Driver.dll ldap" { performs "Account.*" "Address.*"; observes "Account" "Address"; }
+binder "resp-code" driver="dotnet tests/statewalk/LdapBindLimit.Driver/bin/Release/net10.0/LdapBindLimit.Driver.dll resp" { performs "Account.*" "Address.*"; observes "Account" "Address"; }
+binder "pgwire-code" driver="dotnet tests/statewalk/LdapBindLimit.Driver/bin/Release/net10.0/LdapBindLimit.Driver.dll pgwire" { performs "Account.*" "Address.*"; observes "Account" "Address"; }
+configuration "ldap" { use "ldap-code"; }
+configuration "resp" { use "resp-code"; }
+configuration "pgwire" { use "pgwire-code"; }

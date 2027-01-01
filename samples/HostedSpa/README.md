@@ -29,14 +29,17 @@ The project targets `net9.0`, `net10.0` and `net11.0`, so `dotnet run` needs `--
 
 Then open the printed URL (for example `http://localhost:5000`):
 
-- `/` — the SPA. Click **Load widgets from /graphql** to query the API.
+- `/` — the SPA, which opens on its sign-in screen. The seeded login is under
+  [Authorization guards as metadata](#authorization-guards-as-metadata).
 - `/playground` — the GraphiQL playground.
 - `/graphql` — the GraphQL endpoint (POST).
 
 ## Authorization guards as metadata
 
 `appsettings.json` closes the application with `policy-default: deny` and then opens
-exactly one thing per line. Grants are the union of a login's roles (the
+exactly one thing per line. An action with no bracket admits every caller, one without
+a login included; only `widgets` is declared that way. Every other action names a grant:
+`signed-in`, which `Program.cs` gives each login whatever its role, or a permission. Grants are the union of a login's roles (the
 `app_users.roles` column) and the permissions `Program.cs` resolves for them through
 `AddBifrostGrantResolver` — `officer` carries `members.manage` and `events.manage`,
 `finance` carries `dues.manage`, and `admin` carries every permission the catalogue
@@ -46,9 +49,10 @@ leave the metadata alone.
 | Guard | Metadata line |
 |---|---|
 | Closed baseline | `:root { ... policy-default: deny; }` |
-| Operational tables open to every signed-in caller | `main.members, main.member_memberships, ... { policy-actions: read,create,update,delete }` |
-| Append-only audit trail | `main.audit_log { policy-actions: read,create }` |
-| Officer-only content deletion | `main.events { policy-actions: read,create,update,delete[events.manage] }` |
+| Readable without a login | `main.widgets { policy-actions: read }` |
+| Operational tables open to every signed-in caller | `main.members, main.member_memberships, ... { policy-actions: read[signed-in],create[signed-in],update[signed-in],delete[signed-in] }` |
+| Append-only audit trail | `main.audit_log { policy-actions: read[signed-in],create[signed-in] }` |
+| Officer-only content deletion | `main.events { policy-actions: read[signed-in],create[signed-in],update[signed-in],delete[events.manage] }` |
 | Finance-only money writes | `main.dues_payments.amount_cents { write-requires: dues.manage }` |
 | Masked reads (roles visible to officers, `null` for everyone else) | `main.app_users.roles { read-requires: members.manage; deny-mode: null }` |
 | Sign-in table served (`password_hash` never is; `roles` written by `admin` only) | `main.app_users { visibility: visible }` |
@@ -59,8 +63,8 @@ leave the metadata alone.
 The sidecar workflow endpoints share the same decisions: each asks the scoped
 `IPolicyGate` (awaited from `IPolicyGateAccessor`) before the first write, so a caller the policy refuses gets a `403`
 with an empty body up front. The seed ships one login, the first admin
-(`admin@riverside-tennis.example` / `ChangeMe!2024`); `policy-default: deny` means
-an anonymous caller can read `widgets` and nothing else, so sign in through
+(`admin@riverside-tennis.example` / `ChangeMe!2024`); a caller
+without a login can read `widgets` and nothing else, so sign in through
 `POST /auth/login` before exercising the rest. `admin` is the policy engine's admin
 role, so that login passes every grant, column and row-scope check the metadata
 declares — it records payments, deletes events, reads `app_users.roles` and sees
@@ -84,7 +88,7 @@ scope. For the seeded admin and the three roles the integration tests seed besid
 
 | Answer | member | officer | finance | admin |
 |---|---|---|---|---|
-| `_grants` | `member` | `events.manage, members.manage, officer` | `dues.manage, finance` | `admin, dues.manage, events.manage, members.manage` |
+| `_grants` | `member, signed-in` | `events.manage, members.manage, officer, signed-in` | `dues.manage, finance, signed-in` | `admin, dues.manage, events.manage, members.manage, signed-in` |
 | `events.allowedActions` | `read, create, update` | `read, create, update, delete` | `read, create, update` | `read, create, update, delete` |
 | `dues_payments.amount_cents.writable` | `false` | `false` | `true` | `true` |
 | `app_users.roles.readable` | `false` | `true` | `false` | `true` |
@@ -92,7 +96,8 @@ scope. For the seeded admin and the three roles the integration tests seed besid
 | `members` rows | own row only | every row | own row only | every row |
 
 The server remains authoritative when the client sends the mutation: the projection
-shapes the controls, the policy engine decides the write.
+shapes the controls, the policy engine decides the write. Without a login, `_dbSchema`
+lists `widgets` alone and `_grants` is empty.
 
 ## Identity-to-member linking
 
@@ -102,7 +107,7 @@ FK that links a profile to its login — some members are login accounts, others
 (children, prospective members) are not, so `members.user_id` is nullable.
 
 Linking is **explicit and auditable**. It is not a side effect of any CRUD write:
-`audit_log` is read-only through the generated GraphQL API, and `members.user_id`
+`audit_log` takes no update or delete through the generated GraphQL API, and `members.user_id`
 is set only through the sidecar endpoint below.
 
 - **Endpoint** — `POST /workflows/membership/link-identity` with body

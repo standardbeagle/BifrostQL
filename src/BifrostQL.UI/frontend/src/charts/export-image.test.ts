@@ -36,11 +36,13 @@ describe("chart CSV", () => {
   it("writes the groups as the chart names them, with the plotted values", () => {
     const csv = chartCsv({ kind: "cartesian", points: [{ category: "Ada Lovelace", key: "7", values: { "sum:total": 30, "sum:total|percent-of-total": 0.25 } }] },
       [{ op: "sum", column: "total" }, { op: "sum", column: "total", derived: { kind: "percent-of-total" } }], "Customer");
+    expect(csv.startsWith("\uFEFF")).toBe(true);
     expect(csv.trim().split(/\r?\n/)).toEqual(["Customer,Sum of Total,% of total: Sum of Total (%)", "Ada Lovelace,30,25"]);
   });
 
   it("writes a stacked chart one column per series", () => {
     const csv = chartCsv({ kind: "cartesian", points: [{ category: "2025", values: { s0: 3, s1: null } }], series: [{ key: "s0", label: "North", value: "N" }, { key: "s1", label: "South", value: "S" }] }, [{ op: "count" }], "Year");
+    expect(csv.startsWith("\uFEFF")).toBe(true);
     expect(csv.trim().split(/\r?\n/)).toEqual(["Year,North,South", "2025,3,"]);
   });
 });

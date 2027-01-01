@@ -515,6 +515,12 @@ reflection, so calling `Insert`, `Update`, or `Delete` on a non-writable table
 returns `UNIMPLEMENTED` (`Method is unimplemented.`), identical to an unknown
 method. When `EnableWrites` is `false`, no write request is ever built.
 
+In versions after NuGet `0.4.1326`, the opt-in is read on each call from the endpoint's
+metadata and from the caller's [profile](/BifrostQL/guides/profiles/), and both must have it. A profile with
+`dbo.orders { grpc-write: disabled }` closes the three methods to its callers, in
+dispatch and in reflection. A profile cannot open writes the endpoint's metadata
+does not.
+
 Configure the per-table opt-in (and hide any primary-key-less table that should
 not be exposed on the endpoint) under `BifrostQL:Metadata` in `appsettings.json`:
 

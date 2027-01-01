@@ -34,12 +34,17 @@ builder.Services.AddBifrostQL(options =>
 // roles (from the app_users.roles column) and the permissions resolved here —
 // `_grants` reports exactly that set.
 //
+// SignedIn is the grant of a login as such, whatever its role. The resolver runs only for
+// an authenticated caller, so a request without a login never holds it: an action whose
+// bracket names it asks for a sign-in, where an action with no bracket admits everyone.
+//
 // The seeded first-admin's role is the admin role appsettings.json names
 // (`:root { policy-admin-role: admin }`): PolicyEvaluator already lets it
 // through every grant, column and row-scope question, so the mapping below does not
 // widen what an admin can DO. It makes `_grants` say so — a client shaping its
 // controls from the discovery query would otherwise read the admin as holding none
 // of the permissions the metadata names.
+const string SignedIn = "signed-in";
 var rolePermissions = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
 {
     ["officer"] = new[] { "members.manage", "events.manage" },
@@ -54,6 +59,7 @@ builder.Services.AddBifrostGrantResolver((identity, _, _) =>
         .SelectMany(role => rolePermissions.TryGetValue(role, out var permissions)
             ? permissions
             : Array.Empty<string>())
+        .Append(SignedIn)
         .Distinct(StringComparer.OrdinalIgnoreCase)
         .ToArray()));
 

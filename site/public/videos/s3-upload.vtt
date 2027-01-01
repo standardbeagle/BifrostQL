@@ -1,0 +1,128 @@
+WEBVTT
+
+00:00:00.001 --> 00:00:01.599
+Sam has a 200-megabyte video
+
+00:00:01.599 --> 00:00:03.424
+for this shop's Trail tent page.
+
+00:00:03.424 --> 00:00:04.736
+Normally the app server
+
+00:00:04.736 --> 00:00:06.391
+carries it twice, in and out.
+
+00:00:06.691 --> 00:00:07.961
+This one goes around it.
+
+00:00:08.452 --> 00:00:11.056
+BifrostQL is a .NET library that serves
+
+00:00:11.056 --> 00:00:13.059
+a SQL schema as a GraphQL API.
+
+00:00:13.059 --> 00:00:15.730
+Here, it signs an address so the browser
+
+00:00:15.730 --> 00:00:17.733
+uploads straight to the store.
+
+00:00:18.996 --> 00:00:21.368
+One rule sets the bucket and size limit.
+
+00:00:21.368 --> 00:00:24.334
+The video column on products takes browser-labeled
+
+00:00:24.334 --> 00:00:26.884
+MP4s, sent straight to the bucket. A hidden
+
+00:00:26.884 --> 00:00:29.612
+table remembers uploads that aren't saved yet.
+
+00:00:31.013 --> 00:00:33.015
+Sam picks trail-tent.mp4.
+
+00:00:33.015 --> 00:00:36.538
+BifrostQL returns a PUT address and a token,
+
+00:00:36.538 --> 00:00:39.261
+locked to that exact size and type
+
+00:00:39.561 --> 00:00:40.831
+for 15 minutes.
+
+00:00:41.339 --> 00:00:43.174
+First the browser asks whether
+
+00:00:43.174 --> 00:00:45.132
+this page may upload, and MinIO,
+
+00:00:45.132 --> 00:00:47.640
+a local S3 stand-in, says yes by default.
+
+00:00:47.640 --> 00:00:49.598
+An Amazon S3 bucket needs a CORS
+
+00:00:49.598 --> 00:00:51.433
+rule for that, and here's one.
+
+00:00:51.833 --> 00:00:53.323
+Then the file goes.
+
+00:00:54.181 --> 00:00:55.555
+The file's in the store,
+
+00:00:55.855 --> 00:00:58.095
+and the video column's still null.
+
+00:00:58.095 --> 00:01:00.203
+Then the page saves it by token,
+
+00:01:00.203 --> 00:01:02.838
+and Trail tent points to trail-tent.mp4.
+
+00:01:03.870 --> 00:01:05.532
+Look at those counters.
+
+00:01:05.532 --> 00:01:08.568
+Browser to BifrostQL is about 5 kilobytes,
+
+00:01:08.568 --> 00:01:10.736
+and BifrostQL to store is too.
+
+00:01:11.086 --> 00:01:13.796
+All 200 megabytes went straight to the store.
+
+00:01:14.871 --> 00:01:16.788
+On the next product, Sam picks
+
+00:01:16.788 --> 00:01:18.770
+a file one byte over the limit.
+
+00:01:18.770 --> 00:01:20.112
+BifrostQL refuses it,
+
+00:01:20.412 --> 00:01:22.343
+so the store's counter doesn't move.
+
+00:01:23.528 --> 00:01:26.072
+We cut Camp stove's upload off partway on purpose.
+
+00:01:26.072 --> 00:01:27.598
+Its video column's still null,
+
+00:01:27.598 --> 00:01:29.430
+and the bucket holds no piece of it.
+
+00:01:29.730 --> 00:01:32.115
+Sam sends the whole file again and saves it.
+
+00:01:33.581 --> 00:01:35.149
+Sam gets the same file back,
+
+00:01:35.149 --> 00:01:36.493
+straight from the store,
+
+00:01:36.493 --> 00:01:37.893
+and the checksum matches.
+

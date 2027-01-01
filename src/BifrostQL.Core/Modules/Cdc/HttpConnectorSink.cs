@@ -270,7 +270,7 @@ namespace BifrostQL.Core.Modules.Cdc
                     : status is 408 or 429 or >= 500
                         ? EventDeliveryResult.TransientFailure
                         : EventDeliveryResult.PermanentFailure;
-                return new Outcome(result, status, headers, body, RetryAfterOf(response));
+                return new Outcome(result, status, headers, body, HttpRetryAfter.Of(response));
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -413,7 +413,7 @@ namespace BifrostQL.Core.Modules.Cdc
                 if (status is 408 or 429 or >= 500)
                 {
                     _logger?.LogWarning("CDC HTTP sink token endpoint answered {Status}; will retry.", status);
-                    throw new TokenFailure(new Outcome(EventDeliveryResult.TransientFailure, 0, new JsonObject(), "", RetryAfterOf(response)));
+                    throw new TokenFailure(new Outcome(EventDeliveryResult.TransientFailure, 0, new JsonObject(), "", HttpRetryAfter.Of(response)));
                 }
                 if (status is < 200 or >= 300)
                 {
@@ -573,19 +573,6 @@ namespace BifrostQL.Core.Modules.Cdc
 
         private static string Scalar(JsonNode node)
             => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : node.ToJsonString();
-
-        private static TimeSpan? RetryAfterOf(HttpResponseMessage response)
-        {
-            var retry = response.Headers.RetryAfter;
-            if (retry?.Delta is { } delta)
-                return delta;
-            if (retry?.Date is { } date)
-            {
-                var wait = date - DateTimeOffset.UtcNow;
-                return wait > TimeSpan.Zero ? wait : TimeSpan.Zero;
-            }
-            return null;
-        }
 
         private static async Task<string> ReadCappedAsync(HttpContent content, CancellationToken ct)
         {

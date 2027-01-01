@@ -19,7 +19,10 @@ namespace BifrostQL.Server.Grpc
         private const string TimestampFile = "google/protobuf/timestamp.proto";
         private const string TimestampType = ".google.protobuf.Timestamp";
 
-        public static byte[] Write(GrpcContract contract)
+        public static byte[] Write(GrpcContract contract) => Build(contract).ToByteArray();
+
+        /// <summary>The descriptor set <see cref="Write"/> serializes.</summary>
+        internal static FileDescriptorSet Build(GrpcContract contract)
         {
             if (contract is null) throw new ArgumentNullException(nameof(contract));
 
@@ -58,7 +61,7 @@ namespace BifrostQL.Server.Grpc
             foreach (var message in set.File.SelectMany(f => f.MessageType))
                 FillJsonNames(message);
 
-            return set.ToByteArray();
+            return set;
         }
 
         /// <summary>

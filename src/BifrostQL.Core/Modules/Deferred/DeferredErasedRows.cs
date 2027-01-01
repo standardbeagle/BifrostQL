@@ -6,6 +6,7 @@ using System.Text.Json;
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules.History;
+using BifrostQL.Core.Modules.Validation;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
 using static BifrostQL.Core.Model.MetadataKeys.Deferred;
@@ -39,7 +40,8 @@ public static class DeferredErasedRows
     /// model's history tables, and returns the number of deltas cleared. An erasure clears its row's deltas
     /// itself; this brings a whole store in line with the history, after an upgrade or a restored backup. It can be
     /// run again at any time.
-    /// <para>A key used again after the erasure keeps the deltas of its new row. A row erased
+    /// <para>A row that went with an erased one through <c>ON DELETE CASCADE</c> is cleared too
+    /// (<see cref="AddCascadedAsync"/>). A key used again after the erasure keeps the deltas of its new row. A row erased
     /// under a custom history writer that left no <c>erase</c> entry is not found.</para>
     /// </summary>
     public static async Task<int> ClearRecordedErasuresAsync(
@@ -56,11 +58,17 @@ public static class DeferredErasedRows
             return 0;
 
         var tables = TablesByName(model);
+        var cascades = tables.Values.OfType<DbTable>().SelectMany(parent => parent.DeleteCascades)
+            .Where(ReferencesThePrimaryKey)
+            .ToLookup(link => $"{link.ChildTable.TableSchema}.{link.ChildTable.DbName}", StringComparer.OrdinalIgnoreCase);
+        var deltas = await LoadDeltasAsync(
+            connection, null, dialect, deltaTable, tableName: null, delta => RowOf(model, tables, delta), cancellationToken,
+            delta => ReferencesOf(model, cascades[delta.Table], delta));
+        await AddCascadedAsync(model, connection, dialect, tables, deltas, erasures, cancellationToken);
         var ids = new List<long>();
         // Rows whose first delta after the erasure has been read.
         var passed = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var delta in await LoadDeltasAsync(
-                     connection, null, dialect, deltaTable, tableName: null, delta => RowOf(model, tables, delta), cancellationToken))
+        foreach (var delta in deltas)
         {
             if (!erasures.TryGetValue(delta.Row, out var erasedAt))
                 continue;
@@ -74,22 +82,26 @@ public static class DeferredErasedRows
     }
 
     /// <summary>
-    /// Clears every delta of the row that <paramref name="key"/> names, on the transaction that erases it. The
-    /// row's deltas are all committed by then: whoever wrote one held the row until its own commit.
+    /// Clears every delta of the rows of <paramref name="table"/> that <paramref name="keys"/> name, in one read of
+    /// the store, on the transaction that erases them. The rows' deltas are all committed by then: whoever wrote one
+    /// held its row until its own commit.
     /// </summary>
-    internal static async Task ClearRowAsync(
-        MutationObserverContext context, IReadOnlyDictionary<string, object?> key)
+    internal static async Task ClearRowsAsync(
+        MutationObserverContext context, IDbTable table, IEnumerable<IReadOnlyDictionary<string, object?>> keys)
     {
         var deltaTable = RequireDeltaTable(context.Model!);
-        var tableName = $"{context.Table.TableSchema}.{context.Table.DbName}";
-        RowKey KeyOf(string json) => RowKey.Of(context.Model!, context.Table, tableName, json);
-        var erased = KeyOf(JsonSerializer.Serialize(key));
+        var tableName = $"{table.TableSchema}.{table.DbName}";
+        RowKey KeyOf(string json) => RowKey.Of(context.Model!, table, tableName, json);
+        var erased = keys.Select(key => KeyOf(JsonSerializer.Serialize(key))).ToList();
+        var exact = erased.Select(key => key.Exact).ToHashSet(StringComparer.Ordinal);
+        var folded = erased.Select(key => key.Folded).ToHashSet(StringComparer.Ordinal);
         var ids = new List<long>();
         foreach (var delta in await LoadDeltasAsync(
                      context.Connection!, context.Transaction, context.Dialect!, deltaTable, tableName, stored => stored.Pk, context.CancellationToken))
         {
             var named = KeyOf(delta.Row);
-            if (named.Exact == erased.Exact || (named.Folded == erased.Folded && await StoredKeyAsync(delta.Id) == erased.Exact))
+            if (exact.Contains(named.Exact)
+                || (folded.Contains(named.Folded) && await StoredKeyAsync(delta.Id) is { } stored && exact.Contains(stored)))
                 ids.Add(delta.Id);
         }
         await ClearAsync(context.Connection!, context.Transaction, context.Dialect!, deltaTable, ids, context.CancellationToken);
@@ -134,10 +146,147 @@ public static class DeferredErasedRows
             };
     }
 
-    /// <summary>A delta as read: <paramref name="Image"/> is null unless the read asked for it.</summary>
-    private sealed record StoredDelta(string Table, string Pk, string? Image);
+    /// <summary>
+    /// Adds to <paramref name="erasures"/> the rows that an erased row took with it through <c>ON DELETE CASCADE</c>, at
+    /// every depth the store shows. Such a row was there when its parent was erased, its last image then
+    /// references that parent, and it is gone since: the table does not have it, or the next delta inserts it anew. A
+    /// row deleted by itself before that, or moved to another parent, is not one.
+    /// </summary>
+    private static async Task AddCascadedAsync(
+        IDbModel model, DbConnection connection, ISqlDialect dialect, Dictionary<string, IDbTable> tables,
+        IReadOnlyList<DeltaOfRow> deltas, Dictionary<string, DateTimeOffset> erasures, CancellationToken cancellationToken)
+    {
+        var rows = deltas.GroupBy(delta => delta.Row, StringComparer.Ordinal)
+            .Where(row => row.Any(delta => delta.Parents.Count > 0))
+            .Select(row => row.ToList()).ToList();
+        // By folded name: a collation may let a child spell its parent's key differently. Whether the child is gone decides.
+        var erasedParents = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+        foreach (var (row, at) in erasures)
+            Widen(row, at);
+        // Each round finds the rows one level below those of the last.
+        for (var found = true; found;)
+        {
+            found = false;
+            var unseen = new List<(DeltaOfRow Last, DateTimeOffset ErasedAt)>();
+            foreach (var row in rows)
+                foreach (var (parent, erasedAt) in row.SelectMany(delta => delta.Parents).Distinct().SelectMany(ErasuresOf).ToList())
+                {
+                    if (erasures.TryGetValue(row[0].Row, out var known) && known >= erasedAt)
+                        continue;
+                    var last = row.LastOrDefault(delta => delta.CreatedAt <= erasedAt);
+                    if (last is null || last.Op == "delete" || !last.Parents.Contains(parent))
+                        continue;
+                    var next = row.FirstOrDefault(delta => delta.CreatedAt > erasedAt);
+                    if (next is null)
+                        unseen.Add((last, erasedAt));
+                    else if (next.Op == "insert")
+                        Add(last.Row, erasedAt);
+                }
 
-    private sealed record DeltaOfRow(long Id, string Row, string Op, DateTimeOffset CreatedAt);
+            foreach (var ofTable in unseen.GroupBy(row => row.Last.Table, StringComparer.Ordinal))
+            {
+                var gone = await GoneAsync(model, connection, dialect, tables[ofTable.Key], ofTable.Key, ofTable.Select(row => row.Last), cancellationToken);
+                foreach (var (last, erasedAt) in ofTable.Where(row => gone.Contains(row.Last.Row)))
+                    if (!erasures.TryGetValue(last.Row, out var known) || known < erasedAt)
+                        Add(last.Row, erasedAt);
+                // Asked once: a row that is still there was not removed.
+                var kept = ofTable.Select(row => row.Last.Row).Where(row => !gone.Contains(row)).ToHashSet(StringComparer.Ordinal);
+                rows.RemoveAll(row => kept.Contains(row[0].Row));
+            }
+
+            void Add(string row, DateTimeOffset at)
+            {
+                erasures[row] = at;
+                Widen(row, at);
+                found = true;
+            }
+        }
+
+        // The parent's own erasure, then the latest of a row whose name differs only in case, accents or spaces.
+        IEnumerable<(RowKey Parent, DateTimeOffset At)> ErasuresOf(RowKey parent)
+        {
+            var own = erasures.TryGetValue(parent.Exact, out var at);
+            if (own)
+                yield return (parent, at);
+            if (erasedParents.TryGetValue(parent.Folded, out var latest) && !(own && latest == at))
+                yield return (parent, latest);
+        }
+
+        void Widen(string row, DateTimeOffset at)
+        {
+            var folded = RowKey.Fold(row);
+            if (!erasedParents.TryGetValue(folded, out var known) || known < at)
+                erasedParents[folded] = at;
+        }
+    }
+
+    /// <summary>
+    /// The exact names of the rows of one table, each given by its last delta, that the table no longer has. One whose
+    /// key cannot be looked up, because the table's key changed since, counts as still there.
+    /// </summary>
+    private static async Task<HashSet<string>> GoneAsync(
+        IDbModel model, DbConnection connection, ISqlDialect dialect, IDbTable table, string tableName, IEnumerable<DeltaOfRow> rows,
+        CancellationToken cancellationToken)
+    {
+        var keyColumns = table.KeyColumns.ToList();
+        var gone = new HashSet<string>(StringComparer.Ordinal);
+        // The database may return a row under another spelling than the one asked for, so names that fold alike are
+        // asked for in separate reads.
+        var reads = rows.Where(row => row.Key is not null).DistinctBy(row => row.Row, StringComparer.Ordinal)
+            .GroupBy(row => RowKey.Fold(row.Row), StringComparer.Ordinal)
+            .SelectMany(alike => alike.Select((row, read) => (Row: row, Folded: alike.Key, Read: read)))
+            .GroupBy(row => row.Read, row => (row.Row, row.Folded));
+        foreach (var asked in reads)
+        {
+            var left = (await MutationCommandExecutor.LoadRowsByKeys(
+                    connection, null, dialect, table, keyColumns, keyColumns.Select(column => column.ColumnName).ToList(),
+                    asked.Select(row => row.Row.Key!).ToList(), IdsPerUpdate, cancellationToken))
+                .Select(row => RowKey.Of(model, table, tableName, JsonSerializer.Serialize(row)).Folded)
+                .ToHashSet(StringComparer.Ordinal);
+            gone.UnionWith(asked.Where(row => !left.Contains(row.Folded)).Select(row => row.Row.Row));
+        }
+        return gone;
+    }
+
+    private static bool ReferencesThePrimaryKey(TableLinkDto link)
+        => link.ParentIds.Select(column => column.ColumnName).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            .SetEquals(link.ParentTable.KeyColumns.Select(column => column.ColumnName));
+
+    /// <summary>
+    /// The rows that the row of <paramref name="delta"/>, as the write left it, references through
+    /// <paramref name="links"/>, and the row's own key as stored.
+    /// </summary>
+    private static References ReferencesOf(IDbModel model, IEnumerable<TableLinkDto> links, StoredDelta delta)
+    {
+        if (delta.AfterImage is null || !links.Any())
+            return References.None;
+        var image = new Dictionary<string, JsonElement>(
+            JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(delta.AfterImage)!, StringComparer.OrdinalIgnoreCase);
+        var parents = new List<RowKey>();
+        foreach (var link in links)
+        {
+            var key = new Dictionary<string, JsonElement>();
+            for (var i = 0; i < link.ChildIds.Count; i++)
+                if (image.TryGetValue(link.ChildIds[i].ColumnName, out var value) && value.ValueKind != JsonValueKind.Null)
+                    key[link.ParentIds[i].ColumnName] = value;
+            if (key.Count == link.ChildIds.Count)
+                parents.Add(RowKey.Of(
+                    model, link.ParentTable, $"{link.ParentTable.TableSchema}.{link.ParentTable.DbName}", JsonSerializer.Serialize(key)));
+        }
+        return new References(parents, RowKey.StoredValuesOf(model, links.First().ChildTable, delta.AfterImage));
+    }
+
+    /// <summary>A delta as read: its images are null unless the read asked for them.</summary>
+    private sealed record StoredDelta(string Table, string Pk, string? BeforeImage, string? AfterImage);
+
+    private sealed record References(IReadOnlyList<RowKey> Parents, IReadOnlyDictionary<string, object?>? Key)
+    {
+        public static readonly References None = new(Array.Empty<RowKey>(), null);
+    }
+
+    private sealed record DeltaOfRow(
+        long Id, string Table, string Row, string Op, DateTimeOffset CreatedAt, IReadOnlyList<RowKey> Parents,
+        IReadOnlyDictionary<string, object?>? Key);
 
     /// <summary>
     /// A row's name, compared as text. <see cref="Exact"/> spells the key canonically. Rows that differ only in
@@ -155,28 +304,43 @@ public static class DeferredErasedRows
             return new RowKey(exact, Fold(exact));
         }
 
-        private static string Fold(string text)
+        public static string Fold(string text)
             => string.Concat(text.Normalize(NormalizationForm.FormD)
                     .Where(c => !char.IsWhiteSpace(c) && CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark))
                 .ToUpperInvariant();
 
         private static string Spell(IDbModel model, IDbTable? table, string tableName, string json)
         {
+            // A key the model no longer reads (a table changed since) names its row as it was written.
+            return $"{tableName} {(table is not null && ValuesOf(model, table, json) is { } values ? JsonSerializer.Serialize(values, Readable) : json)}";
+        }
+
+        /// <summary>The key's values by column, each in its column's canonical form; null for a key the model does not read.</summary>
+        private static Dictionary<string, object?>? ValuesOf(IDbModel model, IDbTable table, string json)
+            => Read(table, json, (column, value) => KeyValueCanonicalizer.Canonicalize(model.TypeMapper, column, ValueOf(value)));
+
+        /// <summary>The key's values as the database stores them, to find the row by; null for a key the model does not read.</summary>
+        public static Dictionary<string, object?>? StoredValuesOf(IDbModel model, IDbTable table, string json)
+            => ValuesOf(model, table, json) is null ? null : Read(table, json, (column, value) =>
+                value.ValueKind != JsonValueKind.String ? KeyValueCanonicalizer.Canonicalize(model.TypeMapper, column, ValueOf(value))
+                : ValidationRules.IsBinaryType(column.DataType) ? value.GetBytesFromBase64()
+                : value.GetString());
+
+        private static Dictionary<string, object?>? Read(IDbTable table, string json, Func<ColumnDto, JsonElement, object?> read)
+        {
             try
             {
-                if (table is not null && JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json) is { } stored)
-                {
-                    var values = new Dictionary<string, JsonElement>(stored, StringComparer.OrdinalIgnoreCase);
-                    json = JsonSerializer.Serialize(table.KeyColumns.ToDictionary(
-                        column => column.ColumnName,
-                        column => KeyValueCanonicalizer.Canonicalize(model.TypeMapper, column, ValueOf(values[column.ColumnName]))), Readable);
-                }
+                if (JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json) is not { } stored)
+                    return null;
+                var values = new Dictionary<string, JsonElement>(stored, StringComparer.OrdinalIgnoreCase);
+                return table.KeyColumns.ToDictionary(
+                    column => column.ColumnName,
+                    column => read(column, values[column.ColumnName]));
             }
-            // A key the model no longer reads (a table changed since) names its row as it was written.
-            catch (Exception ex) when (ex is JsonException or KeyNotFoundException or BifrostExecutionError)
+            catch (Exception ex) when (ex is JsonException or KeyNotFoundException or FormatException or BifrostExecutionError)
             {
+                return null;
             }
-            return $"{tableName} {json}";
         }
 
         private static object? ValueOf(JsonElement value) => value.ValueKind switch
@@ -197,7 +361,8 @@ public static class DeferredErasedRows
 
     /// <summary>The row a delta belongs to: by the key its image stored, which the caller's spelling need not match.</summary>
     private static string RowOf(IDbModel model, Dictionary<string, IDbTable> tables, StoredDelta delta)
-        => RowKey.Of(model, tables.GetValueOrDefault(delta.Table), delta.Table, delta.Image ?? delta.Pk).Exact;
+        => RowKey.Of(model, tables.GetValueOrDefault(delta.Table), delta.Table,
+            delta.BeforeImage ?? delta.AfterImage ?? delta.Pk).Exact;
 
     /// <summary>When each erased row was last erased.</summary>
     private static async Task<Dictionary<string, DateTimeOffset>> LoadErasuresAsync(
@@ -224,7 +389,7 @@ public static class DeferredErasedRows
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
-                var row = RowOf(model, tables, new StoredDelta(reader.GetString(0), reader.GetString(1), Image: null));
+                var row = RowOf(model, tables, new StoredDelta(reader.GetString(0), reader.GetString(1), BeforeImage: null, AfterImage: null));
                 var at = DeferredTimestamp.ReadUtc(reader.GetValue(2));
                 if (!erasures.TryGetValue(row, out var last) || last < at)
                     erasures[row] = at;
@@ -235,13 +400,13 @@ public static class DeferredErasedRows
 
     /// <summary>
     /// The deltas that are not cleared yet, oldest first: of one table, without their images, or of all tables with
-    /// them. <paramref name="rowOf"/> names each delta's row as it is read, so no image outlives its own row of the
-    /// result. A delta another transaction has yet to commit is not waited for where the dialect can pass it over
-    /// (<see cref="ISqlDialect.CommittedRowsTableHint"/>).
+    /// them. <paramref name="rowOf"/> names each delta's row, and <paramref name="referencesOf"/> the rows that one
+    /// references, as it is read, so no image outlives its own row of the result. A delta another transaction has yet to
+    /// commit is not waited for where the dialect can pass it over (<see cref="ISqlDialect.CommittedRowsTableHint"/>).
     /// </summary>
     private static async Task<List<DeltaOfRow>> LoadDeltasAsync(
         DbConnection connection, DbTransaction? transaction, ISqlDialect dialect, IDbTable deltaTable, string? tableName,
-        Func<StoredDelta, string> rowOf, CancellationToken cancellationToken)
+        Func<StoredDelta, string> rowOf, CancellationToken cancellationToken, Func<StoredDelta, References>? referencesOf = null)
     {
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
@@ -264,11 +429,15 @@ public static class DeferredErasedRows
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            var image = tableName is not null ? null : !reader.IsDBNull(5) ? reader.GetString(5) : !reader.IsDBNull(6) ? reader.GetString(6) : null;
+            var stored = new StoredDelta(
+                reader.GetString(1), reader.GetString(2),
+                tableName is not null || reader.IsDBNull(5) ? null : reader.GetString(5),
+                tableName is not null || reader.IsDBNull(6) ? null : reader.GetString(6));
+            var references = referencesOf?.Invoke(stored) ?? References.None;
             deltas.Add(new DeltaOfRow(
                 Convert.ToInt64(reader.GetValue(0), CultureInfo.InvariantCulture),
-                rowOf(new StoredDelta(reader.GetString(1), reader.GetString(2), image)),
-                reader.GetString(3), DeferredTimestamp.ReadUtc(reader.GetValue(4))));
+                stored.Table, rowOf(stored), reader.GetString(3), DeferredTimestamp.ReadUtc(reader.GetValue(4)),
+                references.Parents, references.Key));
         }
         return deltas;
     }

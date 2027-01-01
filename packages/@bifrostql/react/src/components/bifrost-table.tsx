@@ -27,16 +27,19 @@ import type {
 } from '../hooks/use-bifrost-table';
 import type { UseBifrostOptions } from '../hooks/use-bifrost';
 import type {
+  FieldFilter,
   FieldNameOf,
   SortOption,
   SortOptionFor,
   TableFilter,
 } from '../types';
+import { dayBoundary } from '../utils/filter-operators';
 import { rowsToCsv, triggerDownload } from '../utils/table-export';
 import { formatCellForDisplay } from '../utils/number-display';
 import { getTheme } from './table-theme';
 import type { AnyThemeName, TableTheme } from './table-theme';
 import { InlineCellEditor } from './inline-cell-editor';
+import { rowCapability } from '../utils/row-capability';
 import type { RowKeyColumns } from '../utils/row-identity';
 import type { SearchViaConfig } from '../utils/table-search';
 import { isNestedField, readField, readGroupField } from '../utils/field-path';
@@ -516,6 +519,8 @@ export interface PaginationProps {
   page: number;
   pageSize: number;
   dataLength: number;
+  /** Every row the query matches, when known: Next ends on the last page. */
+  total?: number;
   onPrevious: () => void;
   onNext: () => void;
   style?: CSSProperties;
@@ -533,6 +538,7 @@ export function Pagination({
   page,
   pageSize,
   dataLength,
+  total,
   onPrevious,
   onNext,
   style,
@@ -544,7 +550,9 @@ export function Pagination({
   const prevRef = useRef<HTMLButtonElement>(null);
   const nextRef = useRef<HTMLButtonElement>(null);
   const atStart = page === 0;
-  const atEnd = dataLength < pageSize;
+  const atEnd =
+    dataLength < pageSize ||
+    (total !== undefined && (page + 1) * pageSize >= total);
 
   // A button that disables itself under the keyboard drops focus to the
   // page body. Hand it to the other button instead (WCAG 2.4.3).
@@ -772,6 +780,40 @@ export interface FilterBuilderProps {
   labels?: Partial<FilterBuilderLabels>;
 }
 
+/** What was typed for a column, as the operator its `filterType` has. */
+function typedFilter(column: ColumnConfig, text: string): FieldFilter {
+  switch (column.filterType) {
+    case 'number': {
+      const value = Number(text);
+      // Past 2^53 a number no longer holds every digit that was typed.
+      const exact = !Number.isInteger(value) || Number.isSafeInteger(value);
+      return { _eq: exact ? value : text };
+    }
+    case 'date':
+      return {
+        _between: [
+          dayBoundary(text, 'start', 'DateTime'),
+          dayBoundary(text, 'end', 'DateTime'),
+        ],
+      };
+    case 'select':
+      return {
+        _eq:
+          column.filterOptions?.find((option) => String(option.value) === text)
+            ?.value ?? text,
+      };
+    default:
+      return { _contains: text };
+  }
+}
+
+/**
+ * One column and one value, as the filter `BifrostTable` takes. A column's
+ * `filterType` decides the control and the operator: `text` (the default)
+ * matches a part of the value, `number` and `select` the value, `date` the
+ * day. Set it on every column that is not text: the server refuses a
+ * part-of-the-value filter on one.
+ */
 export function FilterBuilder({
   columns,
   onApply,
@@ -785,9 +827,11 @@ export function FilterBuilder({
   const [field, setField] = useState(filterableColumns[0]?.field ?? '');
   const [value, setValue] = useState('');
 
+  const column = filterableColumns.find((c) => c.field === field);
+
   const handleApply = () => {
-    if (!field || !value) return;
-    onApply({ [field]: { _contains: value } });
+    if (!column || !value) return;
+    onApply({ [field]: typedFilter(column, value) });
     setValue('');
   };
 
@@ -822,7 +866,10 @@ export function FilterBuilder({
       <select
         id={`${id}-field`}
         value={field}
-        onChange={(e) => setField(e.target.value)}
+        onChange={(e) => {
+          setField(e.target.value);
+          setValue('');
+        }}
         style={controlStyle}
         data-testid="filter-field-select"
       >
@@ -835,18 +882,36 @@ export function FilterBuilder({
       <label htmlFor={`${id}-value`} style={VISUALLY_HIDDEN}>
         {labels.value}
       </label>
-      <input
-        id={`${id}-value`}
-        type="text"
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        placeholder="Filter value..."
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') handleApply();
-        }}
-        style={controlStyle}
-        data-testid="filter-value-input"
-      />
+      {column?.filterType === 'select' ? (
+        <select
+          id={`${id}-value`}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          style={controlStyle}
+          data-testid="filter-value-input"
+        >
+          <option value=""></option>
+          {column.filterOptions?.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <input
+          id={`${id}-value`}
+          type={column?.filterType ?? 'text'}
+          step={column?.filterType === 'number' ? 'any' : undefined}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          placeholder="Filter value..."
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') handleApply();
+          }}
+          style={controlStyle}
+          data-testid="filter-value-input"
+        />
+      )}
       <button
         type="button"
         style={{ ...MIN_TARGET, ...theme.toolbarButton }}
@@ -1341,6 +1406,8 @@ interface TableRowsProps<T> {
   striped: boolean;
   hoverable: boolean;
   rowCan: (row: T, action: RowCapability) => boolean;
+  /** Whether the caller may take `action` on the row, edited here or not. */
+  rowPermits: (row: T, action: RowCapability) => boolean;
   isColumnMasked: (field: string) => boolean;
   expandable: boolean;
   childQuery: ChildQueryConfig | undefined;
@@ -1431,6 +1498,7 @@ function TableRows<T>({
   striped,
   hoverable,
   rowCan,
+  rowPermits,
   isColumnMasked,
   expandable,
   childQuery,
@@ -1544,7 +1612,7 @@ function TableRows<T>({
         const rowEditable = rowCan(row, 'update');
         const rowActionsForRow = rowActions?.filter(
           (action) =>
-            (!action.permission || rowCan(row, action.permission)) &&
+            (!action.permission || rowPermits(row, action.permission)) &&
             (!action.visible || action.visible(row)),
         );
         const defaultRowElement = (
@@ -1652,8 +1720,9 @@ function TableRows<T>({
                 isCellEditable &&
                 editing.editingCell?.rowKey === key &&
                 editing.editingCell?.field === col.field;
-              const cellError = isEditing
-                ? editing.getCellError(key, col.field)
+              const cellError = isCellEditable
+                ? ((isEditing ? editing.getCellError(key, col.field) : null) ??
+                  editing.dirtyRows.get(key)?.refusedCells?.get(col.field))
                 : undefined;
               const errorId = `${detailsIdPrefix}-error-${rowIndex}-${col.field}`;
               const cellKey = editableCellKey(key, col.field);
@@ -1672,7 +1741,11 @@ function TableRows<T>({
                   // tab stop that opens its editor on Enter or F2.
                   tabIndex={isCellEditable && !isEditing ? 0 : undefined}
                   aria-describedby={
-                    isCellEditable && !isEditing ? editHintId : undefined
+                    isCellEditable && !isEditing
+                      ? cellError
+                        ? `${errorId} ${editHintId}`
+                        : editHintId
+                      : undefined
                   }
                   onKeyDown={
                     isCellEditable && !isEditing
@@ -1695,42 +1768,40 @@ function TableRows<T>({
                   }
                 >
                   {isEditing ? (
-                    <>
-                      <InlineCellEditor
-                        column={col}
-                        value={editing.getCellValue(key, col.field)}
-                        originalValue={value}
-                        row={rowRecord}
-                        onChange={(next) =>
-                          editing.setCellValue(key, col.field, next)
-                        }
-                        onCommit={() => {
-                          void editing.commitCell();
-                        }}
-                        onCancel={() => editing.discardRow(key)}
-                        errorId={cellError ? errorId : undefined}
-                      />
-                      {cellError && (
-                        <div
-                          id={errorId}
-                          role="alert"
-                          data-testid={`cell-error-${key}-${col.field}`}
-                          style={{
-                            color: theme.errorContainer.color,
-                            fontSize: '0.85em',
-                            marginTop: '2px',
-                          }}
-                        >
-                          {cellError}
-                        </div>
-                      )}
-                    </>
+                    <InlineCellEditor
+                      column={col}
+                      value={editing.getCellValue(key, col.field)}
+                      originalValue={value}
+                      row={rowRecord}
+                      onChange={(next) =>
+                        editing.setCellValue(key, col.field, next)
+                      }
+                      onCommit={() => {
+                        void editing.commitCell();
+                      }}
+                      onCancel={() => editing.discardRow(key)}
+                      errorId={cellError ? errorId : undefined}
+                    />
                   ) : isColumnMasked(col.field) ? (
                     MASKED_CELL
                   ) : renderCell ? (
                     renderCell(value, row, col)
                   ) : (
                     formatCellValue(value)
+                  )}
+                  {cellError && (
+                    <div
+                      id={errorId}
+                      role="alert"
+                      data-testid={`cell-error-${key}-${col.field}`}
+                      style={{
+                        color: theme.errorContainer.color,
+                        fontSize: '0.85em',
+                        marginTop: '2px',
+                      }}
+                    >
+                      {cellError}
+                    </div>
                   )}
                 </td>
               );
@@ -2106,6 +2177,14 @@ export function BifrostTable<T = Record<string, unknown>>(
     onVisibleColumnsChange,
     ...bifrostOptions,
   });
+  // A row action runs the page's own code, so its permission decides alone;
+  // `rowCan(row, 'update')` also asks whether this table saves edits.
+  const hasRowKey =
+    rowKey !== undefined || (table.policy.primaryKeys?.length ?? 0) > 0;
+  const rowPermits = (row: T, action: RowCapability): boolean =>
+    action === 'update'
+      ? hasRowKey && (rowCapability(row, action) ?? table.policy.can(action))
+      : table.rowCan(row, action);
 
   // The columns drawn: those `visibleColumns` names (else every column).
   const { visibleColumns: shownFields, setVisibleColumns } =
@@ -2458,6 +2537,7 @@ export function BifrostTable<T = Record<string, unknown>>(
                   striped={striped}
                   hoverable={hoverable}
                   rowCan={table.rowCan}
+                  rowPermits={rowPermits}
                   isColumnMasked={table.isColumnMasked}
                   expandable={expandable}
                   childQuery={childQuery}
@@ -2496,6 +2576,7 @@ export function BifrostTable<T = Record<string, unknown>>(
             page={table.pagination.page}
             pageSize={table.pagination.pageSize}
             dataLength={table.data.length}
+            total={table.totalRows}
             onPrevious={table.pagination.previousPage}
             onNext={table.pagination.nextPage}
             label={`${tableLabel}, ${labels.pagination}`}

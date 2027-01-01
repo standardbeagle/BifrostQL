@@ -83,9 +83,9 @@ export function ratio(numerators: ReadonlyArray<number | null>, denominators: Re
   return { values: numerators.map((value, index) => { const by = denominators[index]; return value == null || by == null || by === 0 ? null : value / by; }) };
 }
 
-/** The total so far, in the order the groups are drawn. Refused for a truncated result. */
-export function runningTotal(values: ReadonlyArray<number | null>, truncated: boolean, op: ChartMeasure["op"]): DerivedResult {
-  if (truncated) return { refused: "A running total needs every group, and this chart shows only its top groups." };
+/** The total so far, in the order the groups are drawn. Refused when `missing` says why groups are. */
+export function runningTotal(values: ReadonlyArray<number | null>, missing: string | undefined, op: ChartMeasure["op"]): DerivedResult {
+  if (missing) return { refused: `A running total needs every group, and ${missing}.` };
   if (!ADDITIVE.has(op)) return { refused: "A running total adds a count or a sum; an average, min, max or distinct count cannot be added up." };
   let sum = 0;
   return { values: values.map((value) => { sum += value ?? 0; return sum; }) };
@@ -102,12 +102,12 @@ function nextDay(text: string): string | null {
 
 /**
  * The change from the previous period, as a fraction (0.1 = up 10%). The
- * points must be time periods in time order, every one present (a truncated
- * result is refused). A period whose previous period has no group (no rows,
+ * points must be time periods in time order, every one present (refused when
+ * `missing` says why some are not). A period whose previous period has no group (no rows,
  * so nothing to compare with) or a zero gets no value.
  */
-export function periodOverPeriod(points: readonly Pick<ChartPoint, "range">[], values: ReadonlyArray<number | null>, truncated: boolean, ordered: boolean): DerivedResult {
-  if (truncated) return { refused: "A change from the previous period needs every period, and this chart shows only its top groups." };
+export function periodOverPeriod(points: readonly Pick<ChartPoint, "range">[], values: ReadonlyArray<number | null>, missing: string | undefined, ordered: boolean): DerivedResult {
+  if (missing) return { refused: `A change from the previous period needs every period, and ${missing}.` };
   if (ordered) return { refused: "A change from the previous period needs the periods in time order: remove the sort by measure." };
   if (points.length > 0 && points.every((point) => !point.range)) return { refused: "A change from the previous period needs a date dimension grouped by period." };
   return {
@@ -130,7 +130,9 @@ export function periodOverPeriod(points: readonly Pick<ChartPoint, "range">[], v
  */
 export function applyDerivedMeasures(data: ChartData, measures: readonly ChartMeasure[], ordered: boolean): ChartData {
   if (data.kind !== "cartesian" || !measures.some((measure) => measure.derived)) return data;
-  const truncated = data.truncated === true;
+  // The row limit's cut is marked truncated too, and has no Top N to name.
+  const missing = data.incomplete ? "the server did not return them all"
+    : data.truncated ? "this chart shows only its top groups" : undefined;
   const notices: string[] = [];
   const columns = new Map<string, Array<number | null>>();
   const valuesOf = (measure: ChartMeasure) => data.points.map((point) => point.values[measureKey(measure)] ?? null);
@@ -141,8 +143,8 @@ export function applyDerivedMeasures(data: ChartData, measures: readonly ChartMe
     const result: DerivedResult =
       derived.kind === "percent-of-total" ? percentOfTotal(values, data.totals?.[measureKey(measure)], measure.op)
         : derived.kind === "ratio" ? (measures[derived.denominator] ? ratio(values, valuesOf(measures[derived.denominator])) : { refused: "The ratio's other measure no longer exists." })
-          : derived.kind === "running-total" ? runningTotal(values, truncated, measure.op)
-            : periodOverPeriod(data.points, values, truncated, ordered);
+          : derived.kind === "running-total" ? runningTotal(values, missing, measure.op)
+            : periodOverPeriod(data.points, values, missing, ordered);
     if ("refused" in result) { notices.push(result.refused); columns.set(plotKey(measure), data.points.map(() => null)); }
     else columns.set(plotKey(measure), result.values);
   }

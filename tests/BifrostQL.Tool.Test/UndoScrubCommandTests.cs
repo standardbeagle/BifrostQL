@@ -47,6 +47,29 @@ public sealed class UndoScrubCommandTests : IDisposable
         Scalar("SELECT COUNT(*) FROM change_set_deltas WHERE after_image LIKE '%bob%'").Should().Be(1L);
     }
 
+    [Theory]
+    [InlineData("UNIQUEIDENTIFIER", "'0f8fad5b-d9cb-469f-a165-70867728950e'", "'7c9e6679-7425-40de-944b-e07fc1f90ae7'")]
+    [InlineData("DATETIME", "'2026-01-01 00:00:00'", "'2026-01-02 00:00:00'")]
+    [InlineData("TEXT", "'left'", "'gone'")]
+    public async Task ClearsARowThatWentWithAnErasedOne_NotOneThatIsStillThere(string type, string left, string gone)
+    {
+        string Delta(string id) => $"(3, 'main.visits', '{{\"id\":{id.Replace('\'', '"')}}}', 'insert', 'delete', '{{\"id\":{id.Replace('\'', '"')},\"person_id\":1}}', '2026-01-01')";
+        Scalar($"""
+            PRAGMA foreign_keys = OFF;
+            CREATE TABLE visits (id {type} PRIMARY KEY, person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, version INTEGER NOT NULL);
+            INSERT INTO visits VALUES ({left}, 1, 1);
+            INSERT INTO change_set_deltas (change_set_id, "table", pk, op, inverse_op, after_image, created_at) VALUES {Delta(left)}, {Delta(gone)};
+            """);
+        const string deferrable = "{ deferrable: enabled; undo-window: 90d; concurrency-token: version; history: enabled }";
+
+        var (exit, json) = await RunAsync("undo-scrub", "--config", Config($"main.people {deferrable}", $"main.visits {deferrable}", ":root { history-table: main.history }"));
+
+        exit.Should().Be(0, json.ToString());
+        json.GetProperty("cleared").GetInt32().Should().Be(2);
+        Scalar($"SELECT COUNT(*) FROM change_set_deltas WHERE after_image LIKE '%' || {left} || '%'").Should().Be(1L);
+        Scalar($"SELECT COUNT(*) FROM change_set_deltas WHERE after_image LIKE '%' || {gone} || '%'").Should().Be(0L);
+    }
+
     [Fact]
     public async Task WithoutTheServersRules_ItRefuses()
     {

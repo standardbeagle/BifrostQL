@@ -37,7 +37,7 @@ namespace BifrostQL.Server.Connectors
         /// <summary>The function called with the connection id after a connect, unless the provider names its own.</summary>
         public string? OnConnectedFunction { get; private init; }
 
-        /// <summary>The GraphQL endpoint whose database holds the table; null selects the single endpoint.</summary>
+        /// <summary>The GraphQL endpoint whose database holds the table; null selects the single endpoint of the <c>AddBifrostQL</c> host that serves these endpoints.</summary>
         public string? Endpoint { get; private init; }
 
         /// <summary>The providers by name (case-sensitive, as they appear in paths and rows).</summary>
@@ -101,6 +101,31 @@ namespace BifrostQL.Server.Connectors
             if (baseUrl is null && providers.Values.Any(p => p.OAuth is not null))
                 throw Invalid("Connectors:PublicBaseUrl is required for an OAuth provider: the redirect URI is built on it, never on the request's Host header.");
             return settings;
+        }
+
+        // The settings only the connect endpoints read; the HTTP sink reads the section's others.
+        private static readonly string[] ConnectKeys =
+            { "Endpoint", "PublicBaseUrl", "PathPrefix", "ConnectRequires", "PersonContextKey", "OnConnectedFunction" };
+
+        /// <summary>
+        /// Stops a host built with <c>AddBifrostEndpoints</c> whose section asks for the connect
+        /// endpoints. Such a host binds no root sections when it registers its services, so it has
+        /// neither these endpoints nor the <c>Encryption</c> key their secrets are sealed with, and
+        /// every connect address would answer 404 without a word. Providers alone pass: the HTTP
+        /// connector sink reads those on any host.
+        /// </summary>
+        public static void RefuseOnEndpointsHost(IConfiguration? configuration)
+        {
+            var section = configuration?.GetSection(SectionName);
+            if (section is null || !section.Exists())
+                return;
+            var asked = ConnectKeys.Select(section.GetSection)
+                .Concat(section.GetSection("Providers").GetChildren()
+                    .SelectMany(p => new[] { p.GetSection("OAuth:AuthorizeUrl"), p.GetSection("Credentials") }))
+                .FirstOrDefault(s => s.Exists());
+            if (asked is not null)
+                throw Invalid($"{asked.Path} is set, but a host built with AddBifrostEndpoints does not serve the connect endpoints. " +
+                              "Connect providers from a host built with AddBifrostQL and UseBifrostQL, or remove the connect settings here.");
         }
 
         /// <summary>The OAuth redirect URI of <paramref name="provider"/>.</summary>

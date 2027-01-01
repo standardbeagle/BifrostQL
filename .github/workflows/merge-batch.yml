@@ -1,0 +1,52 @@
+name: Merge batch
+
+# The checks of a merge batch: ready pull requests (label `merge-ready`) merged onto main's tip as one commit, on a branch
+# merge-batch/<id>. The merge queue (standardbeagle/dev-setup, merge-batch.py) pushes the branch, reads this run, and on success
+# moves main to exactly this commit; on a failure it splits the batch to find the pull request that breaks it.
+#
+# Every workflow that checks a pull request is called from here, whole. The path filters of js-packages.yml and
+# react-package.yml belong to their own triggers and do not count here, so a batch always runs them.
+# A new check goes in here and in batch-gate's `needs`, or a batch lands without it. Nothing here publishes: the docs site, as
+# before, is deployed by the push to main (docs.yml), packages by a tag (dotnet.yml).
+#
+# Only a push to a branch of this repository starts it, never a fork's code: the queue takes no pull request from a fork.
+
+on:
+  push:
+    branches: ["merge-batch/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: merge-batch-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hygiene:
+    uses: ./.github/workflows/repo-hygiene.yml
+  dotnet:
+    uses: ./.github/workflows/dotnet-tests.yml
+  e2e:
+    uses: ./.github/workflows/e2e.yml
+  js:
+    uses: ./.github/workflows/js-packages.yml
+  react:
+    uses: ./.github/workflows/react-package.yml
+  codeql:
+    permissions: { actions: read, contents: read, security-events: write }
+    uses: ./.github/workflows/codeql.yml
+
+  batch-gate:
+    needs: [hygiene, dotnet, e2e, js, react, codeql]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every check passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        # A skipped job is red too.
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'all(.[]; .result == "success")' <<< "$NEEDS"

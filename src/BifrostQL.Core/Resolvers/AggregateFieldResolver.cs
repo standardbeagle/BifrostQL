@@ -67,8 +67,11 @@ namespace BifrostQL.Core.Resolvers
             if (row.GroupValues.TryGetValue(name, out var groupValue))
                 return StringScalarValue.ForField(context.FieldDefinition.ResolvedType, groupValue,
                     () => _groupKeyTypes?.GetValueOrDefault(name));
-            throw new BifrostExecutionError(
-                $"Aggregate field '{name}' is not in groupBy; only grouped columns, _count, and selected _sum/_avg/_min/_max/_countDistinct may be read on a group row.");
+            throw new BifrostExecutionError(NotGroupedMessage(name));
         }
+
+        /// <summary>The refusal of a column selected on a group row that it was not grouped by.</summary>
+        internal static string NotGroupedMessage(string name)
+            => $"Aggregate field '{name}' is not in groupBy; only grouped columns, _count, and selected _sum/_avg/_min/_max/_countDistinct may be read on a group row.";
     }
 }

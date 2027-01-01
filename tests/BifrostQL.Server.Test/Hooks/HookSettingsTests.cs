@@ -17,6 +17,25 @@ namespace BifrostQL.Server.Test.Hooks
                 .AddInMemoryCollection(pairs.ToDictionary(p => p.Key, string? (p) => p.Value))
                 .Build();
 
+        /// <summary>A hook inbox is this endpoint's own by Hooks:Endpoint, else when the host has only one.</summary>
+        [Theory]
+        [InlineData("/GraphQL", 2, true)]
+        [InlineData("/other", 1, false)]
+        [InlineData(null, 1, true)]
+        [InlineData(null, 2, false)]
+        public void The_inbox_belongs_to_the_hooks_endpoint_without_routes_too(string? endpoint, int endpointCount, bool isOwn)
+        {
+            var configuration = endpoint is null
+                ? Config(("Hooks:Inbox:Table", "calls"))
+                : Config(("Hooks:Inbox:Table", "calls"), ("Hooks:Endpoint", endpoint));
+
+            var reference = HookSettings.InboxReferenceFor("/graphql", configuration, endpointCount);
+
+            reference!.Table.Should().Be("calls");
+            reference.IsOwn.Should().Be(isOwn);
+            HookSettings.InboxReferenceFor("/graphql", Config(("Hooks:Path", "/hooks")), 1).Should().BeNull();
+        }
+
         [Fact]
         public void No_section_or_no_routes_mounts_nothing()
         {

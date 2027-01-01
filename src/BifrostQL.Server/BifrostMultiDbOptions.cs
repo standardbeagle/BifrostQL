@@ -318,19 +318,23 @@ namespace BifrostQL.Server
             }
 
             services.AddSingleton(this);
-            var pathCache = BuildPathCache(services);
-            services.AddSingleton(pathCache);
+            services.AddSingleton(provider => BuildPathCache(services, provider));
             var userContextFunctions = new UserContextFunctionDeclarations();
-            var linkReads = new LinkReadDeclarations(pathCache, _profileRegistry);
             foreach (var endpoint in _endpoints)
             {
                 var path = endpoint.Path.ToLowerInvariant();
                 userContextFunctions.Add(path, endpoint.Metadata, endpoint.MetadataSources);
-                linkReads.Add(path, endpoint.Metadata, endpoint.MetadataSources);
-                services.AddSingleton(new BifrostQL.Server.Auth.EndpointMetadata(path, endpoint.Metadata, endpoint.MetadataSources));
+                services.AddSingleton(new BifrostQL.Server.Auth.EndpointMetadata(
+                    path, endpoint.Metadata, endpoint.MetadataSources, _profileRegistry));
             }
             services.AddSingleton(userContextFunctions);
-            services.AddSingleton(linkReads);
+            services.AddSingleton(provider =>
+            {
+                var linkReads = new LinkReadDeclarations(provider.GetRequiredService<PathCache<Inputs>>(), _profileRegistry);
+                foreach (var endpoint in _endpoints)
+                    linkReads.Add(endpoint.Path.ToLowerInvariant(), endpoint.Metadata, endpoint.MetadataSources);
+                return linkReads;
+            });
             services.AddSingleton<IHttpContextAccessor, HttpContextAccessor>();
 
             BifrostServiceRegistrar.RegisterWorkflowServices(services);
@@ -367,9 +371,10 @@ namespace BifrostQL.Server
         /// <summary>
         /// Builds the PathCache that lazily bootstraps each endpoint's connection, DbModel,
         /// schema, and ProfileModelCache via <see cref="ProfileCacheBootstrapper"/> on first
-        /// request to that endpoint's path.
+        /// request to that endpoint's path. Built by the provider, because a load checks the host's
+        /// filter transformers; those are resolved at the first load.
         /// </summary>
-        private PathCache<Inputs> BuildPathCache(IServiceCollection services)
+        private PathCache<Inputs> BuildPathCache(IServiceCollection services, IServiceProvider provider)
         {
             var extensionsLoader = new PathCache<Inputs>();
             // Always pass the registry so a runtime ReplaceAll is honored on the next
@@ -387,7 +392,11 @@ namespace BifrostQL.Server
                 var endpointPath = endpoint.Path.ToLowerInvariant();
                 extensionsLoader.AddLoader(endpointPath, () => ProfileCacheBootstrapper.BuildInputsAsync(
                     endpointPath, connStr, providerName, endpointMetadataRules, metadataSources, registry,
-                    signInTables: BifrostServiceCollectionExtensions.SignInTablesOf(services)));
+                    signInTables: BifrostServiceCollectionExtensions.SignInTablesOf(services),
+                    filterTransformers: provider.GetRequiredService<IFilterTransformers>(),
+                    hostEndpoints: provider.GetServices<BifrostQL.Server.Auth.EndpointMetadata>(),
+                    configuration: provider.GetService<Microsoft.Extensions.Configuration.IConfiguration>(),
+                    checkModel: model => BifrostServiceRegistrar.RequireWebhookSecret(provider, extensionsLoader, endpointPath, model)));
             }
             return extensionsLoader;
         }

@@ -1,5 +1,6 @@
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
+using BifrostQL.Core.Modules.Retention;
 using BifrostQL.Model;
 using BifrostQL.Sqlite;
 using FluentAssertions;
@@ -115,6 +116,26 @@ public sealed class MutationHookApplicabilityRegistrationTests : IAsyncLifetime
 
         provider.GetRequiredService<BeforeCommitMutationHooks>().AnyApplies(table).Should().BeTrue();
         provider.GetRequiredService<InTransactionMutationHooks>().AnyApplies(table).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("history: enabled", true)]
+    [InlineData("label: Sku", false)]
+    public async Task ProductionContainer_PurgedTableThatCascadesToAHistoryTable_HasTheCascadeHook_AndKeepsTheFastPaths(string childRule, bool applies)
+    {
+        await new SqliteCommand(
+            "CREATE TABLE OrderLines (Id INTEGER PRIMARY KEY, OrderId INTEGER NOT NULL REFERENCES Orders(Id) ON DELETE CASCADE, Sku TEXT NULL); " +
+            "ALTER TABLE Orders ADD COLUMN ExpiresAt DATETIME NULL;", _keepAlive).ExecuteNonQueryAsync();
+        await using var provider = BuildProductionServices();
+        var table = await LoadTableAsync(
+            "main.Orders { ttl: 1d after ExpiresAt }",
+            $"main.OrderLines {{ {childRule} }}",
+            ":root { history-table: main.__history }");
+
+        provider.GetServices<IBeforeCommitMutationHook>().OfType<CascadeErasureHook>().Should().ContainSingle().Which.AppliesTo(table).Should().Be(applies);
+        provider.GetServices<IInTransactionMutationHook>().OfType<CascadeErasureHook>().Should().ContainSingle();
+        provider.GetRequiredService<BeforeCommitMutationHooks>().AnyApplies(table).Should().BeFalse("only a purge needs the hook");
+        provider.GetRequiredService<InTransactionMutationHooks>().AnyApplies(table).Should().BeFalse("only a purge needs the hook");
     }
 
     [Fact]

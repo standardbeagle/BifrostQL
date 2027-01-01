@@ -396,7 +396,7 @@ Profiles are saved per database in `profiles/<fingerprint>.bifrost.json`, beside
 The desktop app serves the [LLM chat endpoints](/BifrostQL/guides/llm-chat/) at `/_chat` when two things are true:
 
 1. `ANTHROPIC_API_KEY` is set in the environment `bifrostui` starts in. The app reads the key only from there: not from configuration, the vault or the UI. The key stays in the backend. No `/api/*` response carries it and it is never logged.
-2. The connected database has a [chat table pair](/BifrostQL/guides/llm-chat/#declare-the-chat-pair): one table with `chat-conversations: enabled` and one with `chat-messages: enabled`. Conversations are stored there.
+2. The connected database has a [chat table pair](/BifrostQL/guides/llm-chat/#2-configure-authentication-and-chat-metadata): one table with `chat-conversations: enabled` and one with `chat-messages: enabled`. Conversations are stored there.
 
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-...

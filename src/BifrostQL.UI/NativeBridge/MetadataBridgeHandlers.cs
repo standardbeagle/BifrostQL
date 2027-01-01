@@ -1,3 +1,5 @@
+using BifrostQL.Core.Resolvers;
+using BifrostQL.Core.Utils;
 using System.Text.Json;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
@@ -270,8 +272,17 @@ namespace BifrostQL.UI.NativeBridge
                 || !payload.TryGetProperty("profile", out var element)
                 || element.ValueKind != JsonValueKind.Object)
                 throw new ArgumentException("The request needs a 'profile' object.");
-            var profile = element.Deserialize<ProfileDef>(ProfileJson)
-                ?? throw new ArgumentException("The request needs a 'profile' object.");
+            ProfileDef profile;
+            try
+            {
+                profile = element.Deserialize<ProfileDef>(ProfileJson)
+                    ?? throw new ArgumentException("The request needs a 'profile' object.");
+            }
+            catch (JsonException ex)
+            {
+                throw BifrostErrorSink.Sanitized(JsonShapeRefusal.Describe(element, typeof(ProfileDef), path: "profile"),
+                    ex.Message, $"{nameof(MetadataBridgeHandlers)}.{nameof(ReadProfile)}");
+            }
             return profile with { Name = profile.Name?.Trim() ?? "" };
         }
 

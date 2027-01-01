@@ -1,6 +1,10 @@
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
+using System.Text;
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Resolvers;
+using Google.Protobuf.Reflection;
 
 namespace BifrostQL.Server.Grpc
 {
@@ -22,6 +26,8 @@ namespace BifrostQL.Server.Grpc
     {
         private readonly IQueryIntentExecutor _executor;
         private readonly GrpcWireOptions _options;
+        // The answers reflection has given, per caller model: a reload replaces the model and drops them.
+        private readonly ConditionalWeakTable<IDbModel, ConcurrentDictionary<string, FileDescriptorSet>> _described = new();
         private Task<Built>? _build;
         private volatile Built? _built;
 
@@ -30,6 +36,12 @@ namespace BifrostQL.Server.Grpc
             _executor = executor ?? throw new ArgumentNullException(nameof(executor));
             _options = options ?? throw new ArgumentNullException(nameof(options));
         }
+
+        /// <summary>
+        /// How many different answers are kept for one model. Callers of one model differ by what
+        /// their roles let them see, so there are few; one more than this starts the collection over.
+        /// </summary>
+        internal const int MaxDescribedPerModel = 8;
 
         private sealed record Built(IDbModel Model, GrpcFieldNumberManifest FullManifest, GrpcContract FullContract);
 
@@ -119,19 +131,25 @@ namespace BifrostQL.Server.Grpc
                 : null;
 
         /// <summary>
-        /// Whether the endpoint's own live model still opts a <paramref name="mapped"/> table into
-        /// the write RPCs.
+        /// Whether a <paramref name="mapped"/> table takes writes from the caller now: both the
+        /// endpoint's own live model and the caller's model opt it in. A profile can therefore
+        /// close the write RPCs for its callers and never open them.
         /// </summary>
-        public static bool IsWritable(IDbModel endpointModel, IDbTable mapped)
-            => endpointModel.TryGetTableFromDbName(mapped.TableSchema, mapped.DbName, out var live)
+        public static bool IsWritable(IDbModel endpointModel, IDbModel callerModel, IDbTable mapped)
+            => OptsIn(endpointModel, mapped) && OptsIn(callerModel, mapped);
+
+        private static bool OptsIn(IDbModel model, IDbTable mapped)
+            => model.TryGetTableFromDbName(mapped.TableSchema, mapped.DbName, out var live)
                 && GrpcSchemaGenerator.GrpcWriteEnabled(live);
 
         /// <summary>
         /// The part of the mapped contract the caller may use now. This is what reflection serves,
         /// so a table or column the caller's model withholds is absent from what they can discover
         /// (invariant 4), and every field described has the number and type the data RPCs use.
+        /// <para>What the caller may use is worked out on every call; only the descriptors built from it
+        /// are kept, under a key that holds all of it. The returned set is shared: do not change it.</para>
         /// </summary>
-        public async Task<GrpcContract> DescribeAsync(IDictionary<string, object?> userContext)
+        public async Task<FileDescriptorSet> DescribeAsync(IDictionary<string, object?> userContext)
         {
             var built = RequireBuilt();
             var callerModel = await GetModelAsync(userContext);
@@ -139,24 +157,45 @@ namespace BifrostQL.Server.Grpc
 
             var visible = new List<VisibleTable>();
             var addressable = new HashSet<IDbTable>();
+            var writable = new HashSet<IDbTable>();
+            // One character per mapped table and, for a visible one, one per column, in the mapped
+            // order, which is fixed until a restart.
+            var key = new StringBuilder();
             foreach (var mapped in built.Model.Tables)
             {
                 if (FindReadable(callerModel, mapped, userContext) is not { } readable)
+                {
+                    key.Append('-');
                     continue;
+                }
                 // By database name alone: a column's GraphQL name can be another column's database name.
                 var readableNames = readable.Columns.Select(c => c.DbName).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 if (KeyNames(mapped).SetEquals(KeyNames(readable.Table)))
                     addressable.Add(mapped);
+                if (_options.EnableWrites && GrpcSchemaGenerator.GrpcWriteEnabled(mapped)
+                    && IsWritable(endpointModel, callerModel, mapped))
+                    writable.Add(mapped);
+                key.Append((addressable.Contains(mapped), writable.Contains(mapped)) switch
+                {
+                    (false, false) => 'r', (true, false) => 'k', (false, true) => 'w', (true, true) => 'b',
+                });
+                foreach (var column in mapped.Columns)
+                    key.Append(readableNames.Contains(column.DbName) ? '1' : '0');
                 visible.Add(new VisibleTable(mapped, mapped.Columns.Where(c => readableNames.Contains(c.DbName)).ToList())
                 {
                     TypeMapper = built.Model.TypeMapper,
                 });
             }
 
-            return GrpcSchemaGenerator.BuildContract(visible, built.FullManifest,
-                writable: mapped => _options.EnableWrites && GrpcSchemaGenerator.GrpcWriteEnabled(mapped)
-                    && IsWritable(endpointModel, mapped),
-                addressable: addressable.Contains);
+            var described = _described.GetOrCreateValue(callerModel);
+            var view = key.ToString();
+            if (described.TryGetValue(view, out var known))
+                return known;
+            var set = GrpcDescriptorSetWriter.Build(GrpcSchemaGenerator.BuildContract(
+                visible, built.FullManifest, writable.Contains, addressable.Contains));
+            if (described.Count >= MaxDescribedPerModel)
+                described.Clear();
+            return described.GetOrAdd(view, set);
         }
 
         private static HashSet<string> KeyNames(IDbTable table)

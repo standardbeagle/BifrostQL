@@ -21,24 +21,24 @@ describe("derived measures", () => {
   });
 
   it("adds a running total in the drawn order, and refuses a truncated result", () => {
-    expect(runningTotal([5, null, 7, 3], false, "sum")).toEqual({ values: [5, 5, 12, 15] });
-    expect(runningTotal([5, 7], true, "sum")).toEqual({ refused: expect.stringMatching(/needs every group/) });
-    expect(runningTotal([5, 7], false, "avg")).toEqual({ refused: expect.stringMatching(/cannot be added up/) });
+    expect(runningTotal([5, null, 7, 3], undefined, "sum")).toEqual({ values: [5, 5, 12, 15] });
+    expect(runningTotal([5, 7], "some are gone", "sum")).toEqual({ refused: expect.stringMatching(/needs every group/) });
+    expect(runningTotal([5, 7], undefined, "avg")).toEqual({ refused: expect.stringMatching(/cannot be added up/) });
   });
 
   it("computes each month's change from the month before, with none for the first or after a gap", () => {
     const points = months(100, 120, 90);
-    expect(periodOverPeriod(points, [100, 120, 90], false, false)).toEqual({ values: [null, 0.2, -0.25] });
+    expect(periodOverPeriod(points, [100, 120, 90], undefined, false)).toEqual({ values: [null, 0.2, -0.25] });
     // April is missing: May's previous point is March, which is not the period before.
     const gapped = [points[0], points[1], { ...months(0, 0, 0, 0, 80)[4] }];
-    expect(periodOverPeriod(gapped, [100, 120, 80], false, false)).toEqual({ values: [null, 0.2, null] });
+    expect(periodOverPeriod(gapped, [100, 120, 80], undefined, false)).toEqual({ values: [null, 0.2, null] });
   });
 
   it("refuses a change from the previous period over a truncated, measure-ordered or non-time result", () => {
     const points = months(1, 2);
-    expect(periodOverPeriod(points, [1, 2], true, false)).toEqual({ refused: expect.stringMatching(/needs every period/) });
-    expect(periodOverPeriod(points, [1, 2], false, true)).toEqual({ refused: expect.stringMatching(/time order/) });
-    expect(periodOverPeriod([{}, {}], [1, 2], false, false)).toEqual({ refused: expect.stringMatching(/date dimension/) });
+    expect(periodOverPeriod(points, [1, 2], "some are gone", false)).toEqual({ refused: expect.stringMatching(/needs every period/) });
+    expect(periodOverPeriod(points, [1, 2], undefined, true)).toEqual({ refused: expect.stringMatching(/time order/) });
+    expect(periodOverPeriod([{}, {}], [1, 2], undefined, false)).toEqual({ refused: expect.stringMatching(/date dimension/) });
   });
 
   it("divides one measure by another within each group", () => {
@@ -59,6 +59,13 @@ describe("derived measures", () => {
     // The share still divides by the server total; the running total is refused.
     expect(cut.points.map((point) => [point.values[plotKey(running)], point.values[plotKey(share)]])).toEqual([[null, 0.25], [null, 0.75]]);
     expect(cut.derivedNotice).toMatch(/running total needs every group/);
+    expect(cut.derivedNotice).toMatch(/only its top groups/);
+    // The server's row limit cut this one: no Top N to blame, or to remove.
+    const limited = applyDerivedMeasures({ ...data, truncated: true, incomplete: "The row limit cut the groups." }, [running, { ...running, derived: { kind: "period-over-period", offset: 1 } }], false);
+    if (limited.kind !== "cartesian") throw new Error("cartesian expected");
+    expect(limited.derivedNotice).toMatch(/running total needs every group, and the server did not return them all/);
+    expect(limited.derivedNotice).toMatch(/needs every period, and the server did not return them all/);
+    expect(limited.derivedNotice).not.toMatch(/top groups/);
   });
 
   it("names and formats what a derived measure plots", () => {

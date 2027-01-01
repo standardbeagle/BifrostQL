@@ -41,11 +41,12 @@ Every sign-in path produces an `AppIdentity`, so downstream security modules nev
 
 Provider claims (`AppIdentity.Claims`) are copied into the dictionary first, so the mapped identity keys above always take precedence over a same-named provider claim.
 
-For an HTTP caller, the user context also includes raw claims from the authenticated principal under these four rules:
+For an HTTP caller, the user context also includes raw claims from the authenticated principal under these rules:
 
 - **Values arrive as string arrays.** Each raw claim type is stored as a `string[]` (for example, `region` holds `["us-east"]`).
 - **Keys compare case-insensitively.** Claim types differing only in case (`groups` and `Groups`) merge into one key holding all their values, and a raw claim never overwrites an existing key in another case (for example, a raw `User` claim beside `user` is dropped).
 - **Mapper-owned keys are never copied from raw claims.** Even when the mapper leaves `tenant_id` empty, a raw `tenant_id` claim is ignored rather than assigning a tenant to a tenant-less identity, so the tenant filter refuses that caller.
+- **An identity with more than one tenant value is refused.** The same value twice is still one value.
 - **A `user-context-function` writes after the mapper.** When the model names one, its columns replace these keys (`tenant_id` included) and add to `roles` and `permissions`; see [Loading the user context from a SQL function](#loading-the-user-context-from-a-sql-function-user-context-function).
 - **Metadata keys select a dictionary key without renaming mapped keys.** `tenant-context-key` and `user-audit-key` name the key a module reads from this dictionary; they do not change the names `IdentityContextMapper` writes (see [Changing claim keys](#changing-claim-keys)).
 

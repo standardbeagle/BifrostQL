@@ -13,11 +13,11 @@ To follow along with the same row counts, run [shop-two-years.sql](https://githu
 
 1. Open **Query builder** from the top bar. The **Saved queries** rail on the left belongs to the connected database, so queries saved against another database don't appear here. On a fresh database, the rail shows `No saved queries yet. Design one, then Save.` and **Save**, **Save as…**, **Rename**, and **Delete** stay disabled until you have a design on the canvas.
 2. To query orders alongside customer names, click `+` on `orders` and `customers` to place both tables on the canvas. BifrostQL reads the foreign key and adds the `INNER JOIN` on `orders.customer_id = customers.id` in the **Joins** panel automatically.
-3. Choose the output columns by ticking `id`, `region`, and `status` on the `orders` card and `name` on the `customers` card. Each ticked column appears in the criteria grid, with **Show**, **Sort**, a **Criteria** row, and an **or** row under it for alternatives. If you leave every column unticked, **View SQL** and **Run** stop with `Query must show at least one column.`
-4. To filter down to western orders with the highest order ID first, set **Sort** on the `id` row to `Desc` and enter `west` in **Criteria** on the `region` row. Leave **Row limit** at its `server cap` placeholder unless you want a smaller cap.
+3. Choose the output columns by ticking `id`, `region`, and `status` on the `orders` card and `name` on the `customers` card. Each ticked column appears as a column in the criteria grid with its name at the top, and **Table**, **Sort**, **Show**, **Criteria**, and **or** rows underneath (use **or** for alternatives). If you leave every column unticked, **View SQL** and **Run** stop with `Query must show at least one column.`
+4. To filter down to western orders with the highest order ID first, set **Sort** under `id` to `Desc` and enter `west` in **Criteria** under `region`. Leave **Row limit** at its `server cap` placeholder unless you want a smaller cap.
 5. Click **Save** to store the design for later sessions. The **Save query as** prompt opens with **Query name** prefilled as `Untitled query`.
 6. Enter `West orders` and confirm. The toolbar shows `West orders` and the status `Saved "West orders".`
-7. Click **View SQL** to inspect the parameterized `SELECT` statement before you run it:
+7. Optionally, click **View SQL** to inspect the parameterized `SELECT` statement before you run it:
 
    ```sql
    SELECT [t0].[id], [t0].[region], [t0].[status], [t1].[name]
@@ -49,19 +49,21 @@ BifrostQL trims leading and trailing spaces from query names and compares them c
 - **Overwriting a taken name:** If you name a new query or a copy with a name that is already taken, the app asks `Replace "<name>"?` and warns `A saved query named "<name>" already exists. Replace it with this one? Its current contents will be lost.` Confirming replaces the stored definition. An ordinary **Save** of the open query updates it without asking.
 - **Renaming a query:** **Rename** changes the name while keeping the saved object's `id` the same, so reports, charts, and pivots that point at it by `id` (and dashboards linked through a tile's saved object) keep working. Each rename bumps the object's `version` and writes back the last saved definition under the new name, which leaves unsaved canvas edits unsaved until you click **Save**. If another saved query already has that name, the app returns `Another saved query is already named "<name>". Choose a different name.`
 - **Deleting a query:** **Delete** asks **Delete saved query?** with `Delete the saved query "<name>"? This cannot be undone.` Once you confirm, the toolbar reports `Deleted "<name>". The design is still open, unsaved.` The design stays on the canvas so you don't lose what's in front of you, while any report, chart, pivot, or dashboard tile that still points to it tells you the query is missing.
-- **Concurrent edits:** Every save sends the `version` you opened the query with (a new query sends `0`) for optimistic concurrency, which checks that no newer version was saved while you were editing. If another window or another user of a hosted server updated the query first, the store returns `409 Conflict` and the builder displays `"<name>" was changed elsewhere. Reopen it before saving to avoid overwriting that change.` To keep your own edits before you reopen it, click **Save as…** under a new name first, then reopen the original query and compare the two.
+- **Concurrent edits:** If another window of yours saved the query first, the builder displays `"<name>" was changed elsewhere. Reopen it before saving to avoid overwriting that change.` To keep your own edits before you reopen it, click **Save as…** under a new name first, then reopen the original query and compare the two. Every save sends the `version` you opened the query with (`0` for a new query), and the store returns `409 Conflict` when a newer version is already saved.
 
 ## Schema drift and repair
 
 Whenever you open a saved query, the visual query builder checks every table and column in the restored state against the schema the app last read. That check covers placed tables, grid columns (shown, sorted, or filtered), join columns, and filter criteria.
 
-To try this, you need a shop database made for this exercise, connected before `West orders` is saved, because saved queries belong to the database they were saved against. Drop the `region` column from `dbo.orders`:
+> **Warning:** The `ALTER TABLE` command below permanently deletes the `region` column and its data, so run it only on a shop database made for this exercise.
+
+Save `West orders` in that same database first, because saved queries belong to one database. Then drop the `region` column from `dbo.orders`:
 
 ```sql
 ALTER TABLE dbo.orders DROP COLUMN region;
 ```
 
-Next, reload the schema so BifrostQL sees the change: click **Reload schema** in the SQL pane, or click **Disconnect** and connect again. When you reopen `West orders`, the stored definition stays untouched and an alert banner lists each missing table (`table <schema.name>`) or column (`column <schema.name>.<column>`):
+Next, click **Reload schema** in the SQL pane so BifrostQL sees the change: it refreshes every open pane and keeps unsaved drafts (disconnecting and connecting again works too). When you reopen `West orders`, the stored definition stays untouched and an alert banner lists each missing table (`table <schema.name>`) or column (`column <schema.name>.<column>`):
 
 ```text
 This saved query no longer matches the database.
@@ -75,9 +77,9 @@ To repair a drifted query:
 1. For a missing table (such as `table dbo.order_items is gone.`), click `×` on that table's card on the canvas. Removing the card also removes its columns and any joins that reference it.
 2. For a missing column on a table that still exists, remove it everywhere it appears:
    - In the **Joins** panel, click `×` on any join that uses the missing column.
-   - In the criteria grid, set **Sort** to `—`, clear every **Criteria** and **or** value on that column's row, and uncheck **Show** to drop the column from the design.
+   - In the criteria grid, set **Sort** to `—`, clear every **Criteria** and **or** value under the missing column, and uncheck **Show** to drop the column from the design.
 3. Once every missing reference is gone, the banner disappears. As long as at least one table stays on the canvas, **View SQL**, **Run**, **Save**, and **Save as…** turn back on, though you still need at least one checked column before **View SQL** or **Run** will execute.
-4. Click **Run** to check the repaired query before you save it. On `West orders`, removing `region` also drops the `west` filter, so **Run** now returns all 240 orders (`240 rows`), which makes the name `West orders` misleading. Either add another filter and click **Save**, or click **Rename** and then **Save**, since **Rename** leaves canvas edits unsaved.
+4. Click **Run** to check the repaired query before you save it. On `West orders`, removing `region` leaves no region to filter on, so **Run** now returns all 240 orders (`240 rows`). Give it a name that fits: click **Rename** first, then **Save**, because **Rename** alone stores the old definition.
 
 Any other saved query that used the dropped column, such as `East orders`, opens with the same drift banner until you repair it.
 
@@ -100,7 +102,7 @@ Saved visual queries share `type: query` in `/_saved-objects` with saved charts 
 
 If stored entries fail to parse, the rail shows an alert saying `1 saved query could not be read and is not listed.` or `N saved queries could not be read and are not listed.` Opening an entry whose definition version this build doesn't support displays `"<name>" is not a saved visual query this version can open.`
 
-The `definition` field stores a JSON object with `kind`, `version`, and `state`. The `version` inside `definition` is the format's version; the saved object's `version` is the one that counts saves. Inside `state`, the builder records placed tables, columns with their criteria rows, joins, an optional filter tree, and any row limit. Here is the stored definition for `West orders`:
+The `definition` field stores a JSON object with `kind`, `version`, and `state`. The `version` inside `definition` is the format's version; the saved object's `version` is the one that counts saves. Inside `state`, the builder records placed tables, columns with their criteria rows, joins, an optional filter tree, and any row limit. Here is the stored definition for `West orders` as first saved, before the exercise:
 
 ```json
 {

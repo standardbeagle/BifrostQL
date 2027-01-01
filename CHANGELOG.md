@@ -442,6 +442,14 @@ apply each breaking or behaviour-change step on the way.
   and identity, until `ScanCursorTtl`; a connection holds 64 positions and drops the oldest. `ScanCursorSecret` is
   obsolete and ignored, so a cursor no longer works after a restart or on another instance.
 
+- **A hook finds a table or function that is created after the host started.** A route whose inbox table, function or
+  resume function was missing answered 503 until a restart. Now a later call checks the database again, at most once a
+  second however many calls arrive, and the route answers 503 until the check passes.
+- **A webhook keeps its delivery id when its JSON holds text PostgreSQL's `jsonb` cannot store.** Such a body (an escaped
+  `\u0000`, or half of a surrogate pair) is stored as a JSON string, but it lost its delivery id, so every retry by the
+  provider was stored as a new row. A member name with half of a surrogate pair failed each delivery with a 500; it is
+  now stored like the others.
+
 - **An S3 request for an object's sub-resource answers `501 NotImplemented`.** `?tagging`, `?acl`, `?retention`,
   `?legal-hold`, `?versionId`, the multipart parameters and any other query parameter that selects an operation the
   S3 endpoint does not have are refused for every method, and the object stays as it is. Reading `?partNumber=1` still

@@ -4,8 +4,9 @@ using BifrostQL.Core.Auth;
 namespace BifrostQL.Core.Model;
 
 /// <summary>
-/// The write statements the connected database login holds grants for on one table, read
-/// from the engine's own privilege catalog at model load.
+/// The write statements the connected database login can make on one table or view: what its
+/// grants allow, less what the engine cannot write through a view, read from the engine's own
+/// catalog at model load.
 /// <para>Presentation only. <c>_dbSchema.allowedActions</c> leaves out an action the login
 /// lacks, so a client can hide Add, Edit or Delete before the user starts typing. The
 /// database still refuses the write itself (<c>PERMISSION_DENIED</c>); nothing here grants

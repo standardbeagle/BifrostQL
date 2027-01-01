@@ -171,19 +171,21 @@ ORDER BY s.table_schema, s.table_name, s.index_name, s.seq_in_index;
 
     /// <summary>
     /// The connected account's INSERT, UPDATE and DELETE privilege on every table of the current
-    /// database, from information_schema's privilege tables, which list the account's own grants
+    /// database, none on a view information_schema reports as not updatable, from information_schema's privilege tables, which list the account's own grants
     /// (an unprivileged account sees only its own rows). The grantee is spelled as those tables
     /// spell it, <c>'user'@'host'</c>, from CURRENT_USER(): the account the server matched, not
     /// the name the client sent. Privileges that come through a role are not in those tables,
     /// so <see cref="ReadTableGrantsAsync"/> reports nothing (unknown) for a session with an
-    /// active role.
+    /// active role, except that views which take no write still take none.
     /// </summary>
     internal static readonly string TableGrantsSql = $@"
 SELECT t.table_schema AS table_schema, t.table_name AS table_name, me.active_role AS active_role,
-    {Held("INSERT", byColumn: true)} AS can_insert,
-    {Held("UPDATE", byColumn: true)} AS can_update,
-    {Held("DELETE", byColumn: false)} AS can_delete
+    COALESCE(v.is_updatable, 'YES') = 'NO' AS read_only_view,
+    {Held("INSERT", byColumn: true)} AND COALESCE(v.is_updatable, 'YES') <> 'NO' AS can_insert,
+    {Held("UPDATE", byColumn: true)} AND COALESCE(v.is_updatable, 'YES') <> 'NO' AS can_update,
+    {Held("DELETE", byColumn: false)} AND COALESCE(v.is_updatable, 'YES') <> 'NO' AS can_delete
 FROM information_schema.tables t
+LEFT JOIN information_schema.views v ON v.table_schema = t.table_schema AND v.table_name = t.table_name
 CROSS JOIN (
     SELECT CONCAT('''', LEFT(CURRENT_USER(), CHAR_LENGTH(CURRENT_USER()) - CHAR_LENGTH(SUBSTRING_INDEX(CURRENT_USER(), '@', -1)) - 1),
                   '''@''', SUBSTRING_INDEX(CURRENT_USER(), '@', -1), '''') AS grantee,
@@ -200,9 +202,11 @@ WHERE t.table_schema = DATABASE();";
         var grants = new List<DbTableGrant>();
         while (await reader.ReadAsync())
         {
-            // MySQL answers 'NONE' with no active role, MariaDB answers NULL.
-            if (reader["active_role"] is string role && !string.Equals(role, "NONE", StringComparison.OrdinalIgnoreCase))
-                return Array.Empty<DbTableGrant>();
+            // MySQL answers 'NONE' with no active role, MariaDB answers NULL. With a role the
+            // account's privileges are unknown, but a view that takes no write still takes none.
+            if (reader["active_role"] is string role && !string.Equals(role, "NONE", StringComparison.OrdinalIgnoreCase)
+                && Convert.ToInt64(reader["read_only_view"]) != 1)
+                continue;
             var held = TableWriteGrants.None;
             if (Convert.ToInt64(reader["can_insert"]) == 1) held |= TableWriteGrants.Insert;
             if (Convert.ToInt64(reader["can_update"]) == 1) held |= TableWriteGrants.Update;

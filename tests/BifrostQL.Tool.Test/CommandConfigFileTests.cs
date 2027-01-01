@@ -159,26 +159,29 @@ public sealed class CommandConfigFileTests : IDisposable
     [Fact]
     public async Task ConnectionStringFlag_OverridesTheFilesConnectionString()
     {
+        var fromFile = ExistingDatabase("from-file.db");
+        var fromFlag = ExistingDatabase("from-flag.db");
         var configPath = await WriteConfigAsync(JsonSerializer.Serialize(new
         {
-            ConnectionStrings = new { bifrost = "Data Source=from-file.db" },
+            ConnectionStrings = new { bifrost = fromFile },
             BifrostQL = new { Path = "/gql" },
         }));
         var writer = new StringWriter();
 
         var resolved = await CommandConnection.ResolveAsync(
-            ToolConfig.Parse(new[] { "schema", "--connection-string", "Data Source=from-flag.db", "--config", configPath }),
+            ToolConfig.Parse(new[] { "schema", "--connection-string", fromFlag, "--config", configPath }),
             new OutputFormatter(writer, jsonMode: true));
 
         resolved.Should().NotBeNull(writer.ToString());
-        resolved!.Value.ConnectionString.Should().Be("Data Source=from-flag.db");
+        resolved!.Value.ConnectionString.Should().Be(fromFlag);
         resolved.Value.ConfigSection!.Path.Should().Be("/gql", "the file is still read");
     }
 
     [Fact]
     public async Task FileConnectionString_IsResolvedWithoutTheFlag()
     {
-        var configPath = await WriteConfigAsync(JsonSerializer.Serialize(new { ConnectionStrings = new { bifrost = "Data Source=from-file.db" } }));
+        var fromFile = ExistingDatabase("from-file.db");
+        var configPath = await WriteConfigAsync(JsonSerializer.Serialize(new { ConnectionStrings = new { bifrost = fromFile } }));
         var writer = new StringWriter();
 
         var resolved = await CommandConnection.ResolveAsync(
@@ -186,7 +189,15 @@ public sealed class CommandConfigFileTests : IDisposable
             new OutputFormatter(writer, jsonMode: true));
 
         resolved.Should().NotBeNull(writer.ToString());
-        resolved!.Value.ConnectionString.Should().Be("Data Source=from-file.db");
+        resolved!.Value.ConnectionString.Should().Be(fromFile);
+    }
+
+    // Resolution refuses a SQLite file that does not exist, so the named one does.
+    private string ExistingDatabase(string name)
+    {
+        var path = Path.Combine(_dir, name);
+        File.WriteAllBytes(path, []);
+        return $"Data Source={path}";
     }
 
     private async Task<string> WriteConfigAsync(string configJson)

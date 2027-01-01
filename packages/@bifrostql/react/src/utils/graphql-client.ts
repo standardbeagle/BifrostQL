@@ -69,7 +69,7 @@ export class BifrostGraphQLError extends Error {
   readonly data?: unknown;
 
   constructor(errors: readonly GraphQLErrorEntry[], data?: unknown) {
-    super(errors.map((error) => error.message).join('; '));
+    super(validationMessage(errors));
     this.name = 'BifrostGraphQLError';
     this.data = data;
     this.code = errors.find((error) => error.extensions?.code)?.extensions

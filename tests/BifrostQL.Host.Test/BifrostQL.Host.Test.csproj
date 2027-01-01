@@ -25,6 +25,8 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\BifrostQL.Host\BifrostQL.Host.csproj" />
     <ProjectReference Include="..\..\src\data\BifrostQL.Sqlite\BifrostQL.Sqlite.csproj" />
+    <!-- The forms sample under test. Aliased: it and Host each declare a Program. -->
+    <ProjectReference Include="..\..\examples\forms-sample\forms-sample.csproj" Aliases="formssample" />
   </ItemGroup>
 
 </Project>

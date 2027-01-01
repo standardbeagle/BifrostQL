@@ -39,6 +39,7 @@ public sealed class DeferredDeltaMutationHookTests : IAsyncLifetime
         await Exec("CREATE TABLE change_sets (id INTEGER PRIMARY KEY, state TEXT NOT NULL, undo_window_expires_at TEXT NOT NULL, requester TEXT NULL, tenant TEXT NULL, tables TEXT NOT NULL, created_at TEXT NOT NULL, applied_at TEXT NULL, reversed_at TEXT NULL)");
         await Exec("CREATE TABLE change_set_deltas (id INTEGER PRIMARY KEY, change_set_id INTEGER NOT NULL, \"table\" TEXT NOT NULL, pk TEXT NOT NULL, op TEXT NOT NULL, inverse_op TEXT NOT NULL, before_image TEXT NULL, after_image TEXT NULL, created_at TEXT NOT NULL)");
         await Exec("CREATE TABLE __outbox (id INTEGER PRIMARY KEY, aggregate TEXT NOT NULL, op TEXT NOT NULL, payload TEXT NOT NULL, tenant TEXT NULL, created_at TEXT NOT NULL, dispatched_at TEXT NULL, attempts INTEGER NOT NULL DEFAULT 0, dead INTEGER NOT NULL DEFAULT 0, change_set_id INTEGER NULL, state TEXT NULL)");
+        await Exec("DROP TABLE IF EXISTS \"Order.Details\"");
         await Exec("INSERT INTO widgets(id, name) VALUES (1, 'original')");
         await Exec("INSERT INTO soft_widgets(id, name) VALUES (1, 'soft-original')");
         await Exec("INSERT INTO tenant_widgets(id, tenant_id, name) VALUES (1, 1, 'tenant-original')");
@@ -1214,6 +1215,56 @@ public sealed class DeferredDeltaMutationHookTests : IAsyncLifetime
 
         result.Errors.Should().NotBeNullOrEmpty();
         result.Errors!.Should().Contain(e => e.Message.Contains("internal deferred-effects table") && e.Message.Contains("not writable"));
+    }
+
+    // A metadata rule names such a table with a wildcard, since a rule splits its selector at every dot.
+    private const string DottedRule =
+        "main.Order*Details {{ deferrable: enabled; undo-window: 1h; concurrency-token: version; history: enabled; {0} }}";
+
+    private async Task<(IDbModel Model, long ChangeSetId)> EditDottedTableAsync(string rule)
+    {
+        await Exec("CREATE TABLE \"Order.Details\" (id INTEGER PRIMARY KEY, name TEXT NULL, version INTEGER NULL DEFAULT 1)");
+        await Exec("INSERT INTO \"Order.Details\"(id, name) VALUES (1, 'original')");
+        var model = await LoadModelAsync(string.Format(DottedRule, rule));
+        var field = model.Tables.Single(t => t.DbName == "Order.Details").GraphQlName;
+        (await ExecuteMutationAsync($"mutation {{ {field}(update: {{ id: 1, name: \"edited\", version: 1 }}) }}", model, registerConcurrency: true))
+            .Errors.Should().BeNullOrEmpty();
+        (await ScalarAsync("SELECT \"table\" FROM change_set_deltas")).Should().Be("main.Order.Details", "control: the name the store keeps");
+        return (model, (await DeltasAsync()).Single().ChangeSetId);
+    }
+
+    [Fact]
+    public async Task ATableWithADotInItsName_IsUndone()
+    {
+        var (model, id) = await EditDottedTableAsync("");
+
+        (await new DeferredUndoEngine(model, new SqliteDbConnFactory(ConnString), BuildMutationExecutor(model))
+            .UndoAsync(id, new Dictionary<string, object?>())).Should().Be(new DeferredUndoResult(id, 1, 0, false));
+
+        (await ScalarAsync("SELECT name FROM \"Order.Details\"")).Should().Be("original");
+    }
+
+    [Fact]
+    public async Task ATableWithADotInItsName_WaitsForItsReviewer()
+    {
+        var (model, id) = await EditDottedTableAsync("hold-events: until-approved; approver-role: manager");
+        var queue = new DeferredReviewQueue(model, new SqliteDbConnFactory(ConnString), BuildMutationExecutor(model), new PolicyEvaluator());
+        var reviewer = new AppIdentity("reviewer", "test", tenantId: null, roles: ["manager"]);
+
+        (await queue.ListAsync(reviewer)).Select(item => item.ChangeSetId).Should().Equal(id);
+        await new DeferredOutboxReleaseEngine(model, new SqliteDbConnFactory(ConnString)).ReleaseOnceAsync(DateTimeOffset.UtcNow.AddDays(1));
+        (await ScalarAsync("SELECT state FROM change_sets")).Should().Be("held", "the end of the window does not replace the review");
+        (await queue.ApproveAsync(id, reviewer)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task TheTimedRelease_LeavesATableWithADotInItsName_ToItsReviewer()
+    {
+        var (model, _) = await EditDottedTableAsync("hold-events: until-approved; approver-role: manager");
+
+        await new DeferredOutboxReleaseEngine(model, new SqliteDbConnFactory(ConnString)).ReleaseOnceAsync(DateTimeOffset.UtcNow.AddDays(1));
+
+        (await ScalarAsync("SELECT state FROM change_sets")).Should().Be("held");
     }
 
     private static async Task<IDbModel> LoadModelAsync(params string[] extra) => await new DbModelLoader(new SqliteDbConnFactory(ConnString), new MetadataLoader(new[]

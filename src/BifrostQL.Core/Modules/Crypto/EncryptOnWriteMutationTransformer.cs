@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
 using BifrostQL.Core.Crypto;
 using BifrostQL.Core.Model;
@@ -43,10 +44,11 @@ namespace BifrostQL.Core.Modules.Crypto
             var result = new Dictionary<string, object?>(data, StringComparer.OrdinalIgnoreCase);
             var errors = new List<string>();
 
-            // An approved replay and an undo's restore re-apply data this transformer already
-            // produced (ciphertext plus its original token), so it goes back as stored.
-            var writesStoredValues = context.RestoreSoftDeleted || context.RestoreHardDeleted
-                || ApprovalInterceptMutationHook.IsApprovedReplay(context.UserContext);
+            // An approved replay re-applies this transformer's own output (ciphertext plus its
+            // original token), and an undo's restore the row as the database held it.
+            var isApprovedReplay = ApprovalInterceptMutationHook.IsApprovedReplay(context.UserContext);
+            var isRestore = context.RestoreSoftDeleted || context.RestoreHardDeleted;
+            var writesStoredValues = isApprovedReplay || isRestore;
 
             // Blind-index columns are derived server-side from their encrypted source;
             // a client-supplied value would desync the search token from the ciphertext
@@ -96,7 +98,7 @@ namespace BifrostQL.Core.Modules.Crypto
                     continue;
                 }
 
-                if (writesStoredValues)
+                if (isApprovedReplay)
                     continue;
 
                 if (keyManager is null)
@@ -120,12 +122,34 @@ namespace BifrostQL.Core.Modules.Crypto
                 // plaintext (and therefore the SAME deterministic blind-index hash) on
                 // every host, regardless of the server/thread culture.
                 var plaintext = Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty;
-                // Encrypt under the key-ref's CURRENT DEK version and stamp that version into
-                // the envelope, so the value stays decryptable after the key-ref is rotated.
-                var version = await keyManager.GetCurrentVersionAsync(keyRef);
-                var dek = await keyManager.GetDataKeyAsync(keyRef, version);
                 var aad = CryptoAad.Build(table.TableSchema, table.DbName, column.ColumnName);
-                result[key] = FieldCipher.Encrypt(dek, plaintext, aad, version);
+                if (isRestore && FieldCipher.IsEnvelopeShaped(plaintext))
+                {
+                    // The row held ciphertext: it stays as it is, and its plaintext only gives the
+                    // token. A row captured before the column was encrypted is encrypted below.
+                    var storedDek = FieldCipher.PeekKeyVersion(plaintext) is { } storedVersion
+                        ? await keyManager.GetDataKeyAsync(keyRef, storedVersion)
+                        : await keyManager.GetDataKeyAsync(keyRef);
+                    try
+                    {
+                        plaintext = FieldCipher.Decrypt(storedDek, plaintext, aad);
+                    }
+                    catch (CryptographicException)
+                    {
+                        errors.Add(
+                            $"The stored value of encrypted column '{table.TableSchema}.{table.DbName}.{column.ColumnName}' " +
+                            "does not decrypt; it cannot be restored.");
+                        continue;
+                    }
+                }
+                else
+                {
+                    // Encrypt under the key-ref's CURRENT DEK version and stamp that version into
+                    // the envelope, so the value stays decryptable after the key-ref is rotated.
+                    var version = await keyManager.GetCurrentVersionAsync(keyRef);
+                    var dek = await keyManager.GetDataKeyAsync(keyRef, version);
+                    result[key] = FieldCipher.Encrypt(dek, plaintext, aad, version);
+                }
 
                 // Populate the blind-index sibling column (if configured) with the keyed
                 // deterministic hash of the plaintext, so equality search still works.
@@ -134,9 +158,8 @@ namespace BifrostQL.Core.Modules.Crypto
                     // Single-definition derivation shared with the query-time equality
                     // rewrite (BlindIndexComputer.ComputeSearchToken) so write and read
                     // tokens can never drift.
-                    var indexKey = await keyManager.GetBlindIndexKeyAsync(
-                        keyRef, CryptoAad.Build(table.TableSchema, table.DbName, column.ColumnName));
-                    result[blindIndexColumn] = BlindIndexComputer.ComputeSearchToken(indexKey, value);
+                    var indexKey = await keyManager.GetBlindIndexKeyAsync(keyRef, aad);
+                    result[blindIndexColumn] = BlindIndexComputer.ComputeSearchToken(indexKey, plaintext);
                 }
             }
 

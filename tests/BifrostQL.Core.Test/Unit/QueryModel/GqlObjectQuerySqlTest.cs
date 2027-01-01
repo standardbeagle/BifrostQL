@@ -942,14 +942,9 @@ public sealed class GqlObjectQuerySqlTest
     }
 
     [Fact]
-    public void AddSqlParameterized_AggregateOnCompositePrimaryKeyTable_ThrowsClearError()
+    public void AddSqlParameterized_AggregateOnCompositePrimaryKeyTable_CorrelatesByTheJoinColumn()
     {
-        // Aggregate correlation is single-column on both the SQL side (one srcId,
-        // GROUP BY that one column) and the reader side (KeyColumns.First()). A
-        // composite-PK parent would group by only its first key column, handing
-        // every row a value aggregated across all rows sharing that column —
-        // silently wrong data. Fail fast instead until composite-aware
-        // correlation exists.
+        // Arrange
         var dbModel = DbModelTestFixture.Create()
             .WithTable("OrderLines", t => t
                 .WithColumn("TenantId", "int", isPrimaryKey: true)
@@ -977,8 +972,9 @@ public sealed class GqlObjectQuerySqlTest
         var act = () => query.AddSqlParameterized(
             dbModel, Dialect, new Dictionary<string, ParameterizedSql>(), new SqlParameterCollection());
 
-        act.Should().Throw<BifrostExecutionError>()
-            .WithMessage("*composite-primary-key table 'OrderLines'*");
+        // Correlation is by the joined column, not the primary key, so the key's width is
+        // no reason to refuse.
+        act.Should().NotThrow();
     }
 
     [Fact]

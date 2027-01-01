@@ -89,7 +89,10 @@ namespace BifrostQL.Core.Modules.History
 
         private bool IsPlain(string column) => Disposition(column) == ReadColumnDisposition.Allow && !_encrypted.Contains(column);
 
-        /// <summary>Rewrites the selected cells of <paramref name="results"/> in place for this caller.</summary>
+        /// <summary>
+        /// Rewrites the selected cells of <paramref name="results"/> in place for this caller. A
+        /// column this caller is shown as stored is passed through unread, whatever its text.
+        /// </summary>
         public void Project(
             GqlObjectQuery query,
             IDictionary<string, (IDictionary<string, int> index, IList<object?[]> data)> results,
@@ -101,7 +104,7 @@ namespace BifrostQL.Core.Modules.History
             var cells = query.ScalarColumns
                 .Select(c => (Column: c.DbDbName, Holds: Holds(c.DbDbName),
                     Ordinal: tableData.index.TryGetValue(c.GraphQlDbName, out var ordinal) ? ordinal : -1))
-                .Where(c => c.Holds != Content.TrailFact && c.Ordinal >= 0)
+                .Where(c => c.Ordinal >= 0 && !IsShownAsStored(c.Column))
                 .DistinctBy(c => c.Ordinal)
                 .ToList();
 

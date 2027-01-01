@@ -133,20 +133,21 @@ namespace BifrostQL.Server
         /// failure is counted afterwards with <see cref="Count"/>; the caller bounds how many of those
         /// run at once on another axis.
         /// </summary>
-        protected bool HasRoom(in Axis axis)
-        {
-            var now = _clock();
-            var window = Track(axis, now);
-            return !window.Map.TryGetValue(window.Key, out var seen)
-                || now - seen.Start >= _window
-                || seen.Count < axis.Cap;
-        }
+        protected bool HasRoom(in Axis axis) => Taken(axis) < axis.Cap;
 
         /// <summary>Counts one failure on <paramref name="axis"/>, past its cap too.</summary>
         protected void Count(in Axis axis)
         {
             var now = _clock();
             TryReserve(Track(axis, now), int.MaxValue, now, out _);
+        }
+
+        /// <summary>The slots taken on <paramref name="axis"/> in its current window.</summary>
+        protected int Taken(in Axis axis)
+        {
+            var now = _clock();
+            var window = Track(axis, now);
+            return window.Map.TryGetValue(window.Key, out var seen) && now - seen.Start < _window ? seen.Count : 0;
         }
 
         /// <summary>

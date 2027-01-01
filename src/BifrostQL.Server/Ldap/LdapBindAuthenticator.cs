@@ -63,6 +63,9 @@ namespace BifrostQL.Server.Ldap
             _logger = logger ?? NullLogger.Instance;
         }
 
+        /// <summary>The limits this authenticator holds binds to, for the state model's driver.</summary>
+        internal LdapBindRateLimiter RateLimiter => _rateLimiter;
+
         /// <summary>
         /// Authenticates one bind from <paramref name="source"/> (the connection's remote endpoint, the
         /// per-source rate-limit key). Returns a uniform success/anonymous/invalidCredentials result;

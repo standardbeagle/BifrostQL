@@ -9,7 +9,8 @@ return await DriverHost.RunAsync(new LdapBindLimitDriver());
 
 /// <summary>
 /// Drives models/ldap-bind-limit.kdl through LdapBindAuthenticator, the code every LDAP bind runs, with the limiter it
-/// makes from LdapWireOptions. The credential store holds each lookup until the model says how the bind ends.
+/// makes from LdapWireOptions. The credential store holds each lookup until the model says how the bind ends. The windows
+/// and whether an address is known are read from the limiter; the passwords sent and verified are counted here.
 /// </summary>
 sealed class LdapBindLimitDriver : IDriverHandler
 {
@@ -22,6 +23,8 @@ sealed class LdapBindLimitDriver : IDriverHandler
     private LdapBindAuthenticator _door = null!;
     private Dictionary<string, List<Bind>> _inProgress = null!;
     private HashSet<string> _known = null!;
+    private Dictionary<string, int> _wrong = null!;
+    private int _guessed;
 
     /// <summary>One bind that waits in the store. <paramref name="Known"/>: the address had signed in before it began.</summary>
     private sealed record Bind(bool Right, bool Known, TaskCompletionSource Lookup, Task<LdapBindResult> Answer);
@@ -37,6 +40,7 @@ sealed class LdapBindLimitDriver : IDriverHandler
         _store = new HeldStore();
         _inProgress = new() { ["home"] = [], ["away"] = [] };
         _known = [];
+        StartWindow();
         _door = new LdapBindAuthenticator(_store, new Hasher(), new Identities(),
             new LdapWireOptions
             {
@@ -67,19 +71,54 @@ sealed class LdapBindLimitDriver : IDriverHandler
                 return await EndAsync(address, right: false, known: true);
             case "windowEnds":
                 _now += TimeSpan.FromMinutes(1);
+                StartWindow();
                 return DriverHost.Done();
             case "dayPasses":
                 _now += TimeSpan.FromHours(24);
                 _known.Clear();
+                StartWindow();
                 return DriverHost.Done();
             default:
                 return DriverHost.Unsupported($"no binding for {request.Action}");
         }
     }
 
-    public Task<Reply> ObserveAsync(Request request, CancellationToken ct) => Task.FromResult(request.Machine == "Account"
-        ? DriverHost.Ok("Served")
-        : DriverHost.Ok("Connected") with { Fields = new() { ["inProgress"] = _inProgress[request.Instance!].Count } });
+    public Task<Reply> ObserveAsync(Request request, CancellationToken ct)
+    {
+        if (request.Machine == "Account")
+            return Task.FromResult(DriverHost.Ok("Served") with
+            {
+                Fields = new()
+                {
+                    ["failures"] = _door.RateLimiter.Counts("home", Account).PerAccount,
+                    ["guessed"] = _guessed,
+                },
+            });
+        var address = request.Instance!;
+        var binds = _inProgress[address];
+        var counts = _door.RateLimiter.Counts(address, Account);
+        return Task.FromResult(DriverHost.Ok("Connected") with
+        {
+            Fields = new()
+            {
+                ["inProgress"] = binds.Count,
+                ["known"] = counts.Known,
+                ["failures"] = counts.PerSourceAndAccount,
+                ["slots"] = counts.PerSource,
+                ["wrong"] = _wrong[address],
+                ["heldRight"] = binds.Count(b => b.Right && !b.Known),
+                ["heldWrong"] = binds.Count(b => !b.Right && !b.Known),
+                ["freeRight"] = binds.Count(b => b.Right && b.Known),
+                ["freeWrong"] = binds.Count(b => !b.Right && b.Known),
+            },
+        });
+    }
+
+    private void StartWindow()
+    {
+        _wrong = new() { ["home"] = 0, ["away"] = 0 };
+        _guessed = 0;
+    }
 
     public Task ShutdownAsync() => Task.CompletedTask;
 
@@ -94,6 +133,8 @@ sealed class LdapBindLimitDriver : IDriverHandler
             return (await answer).Succeeded || _outcomes.Last != LdapBindOutcome.RateLimited
                 ? Reply.Fault($"a bind was answered without a lookup: {_outcomes.Last}")
                 : DriverHost.Refused("rate-limited");
+        if (!right && !_known.Contains(address))
+            _guessed++;
         _inProgress[address].Add(new Bind(right, _known.Contains(address), lookup, answer));
         return DriverHost.Done();
     }
@@ -107,6 +148,8 @@ sealed class LdapBindLimitDriver : IDriverHandler
             return Reply.Fault($"a bind ended as {_outcomes.Last}");
         if (right)
             _known.Add(address);
+        else
+            _wrong[address]++;
         return DriverHost.Done();
     }
 

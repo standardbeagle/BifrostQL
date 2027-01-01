@@ -59,16 +59,7 @@ namespace BifrostQL.Server.Ldap
         /// </summary>
         public bool TryBind(string source, string account, out Attempt attempt)
         {
-            var accountKey = AccountKey(account);
-            var pairKey = $"{source}|{accountKey}";
-            var known = _lastSignIns.TryGetValue(accountKey, out var sources)
-                && sources.TryGetValue(source, out var last)
-                && Now - last < KnownSourceLifetime;
-            // The known sources are bounded by their own map, so their windows never fall back to the
-            // shared overflow window, which other clients can fill.
-            var perSource = new Axis("s:", source, _maxPerSource, AlwaysTracked: known);
-            var perPair = new Axis("p:", pairKey, _maxPerSourceAndAccount, AlwaysTracked: known);
-            var perAccount = new Axis("a:", accountKey, _maxPerAccount);
+            var (known, perSource, perPair, perAccount) = AxesOf(source, account);
 
             Admission slots = default;
             var admitted = known
@@ -94,6 +85,27 @@ namespace BifrostQL.Server.Ldap
                 Count(attempt.PerPair);
                 Count(attempt.PerAccount);
             }
+        }
+
+        /// <summary>What the limiter holds for one source and account now, for the state model's driver.</summary>
+        internal (bool Known, int PerSource, int PerSourceAndAccount, int PerAccount) Counts(string source, string account)
+        {
+            var (known, perSource, perPair, perAccount) = AxesOf(source, account);
+            return (known, Taken(perSource), Taken(perPair), Taken(perAccount));
+        }
+
+        private (bool Known, Axis PerSource, Axis PerPair, Axis PerAccount) AxesOf(string source, string account)
+        {
+            var accountKey = AccountKey(account);
+            var known = _lastSignIns.TryGetValue(accountKey, out var sources)
+                && sources.TryGetValue(source, out var last)
+                && Now - last < KnownSourceLifetime;
+            // The known sources are bounded by their own map, so their windows never fall back to the
+            // shared overflow window, which other clients can fill.
+            return (known,
+                new Axis("s:", source, _maxPerSource, AlwaysTracked: known),
+                new Axis("p:", $"{source}|{accountKey}", _maxPerSourceAndAccount, AlwaysTracked: known),
+                new Axis("a:", accountKey, _maxPerAccount));
         }
 
         /// <summary>An admitted bind, opaque outside the limiter.</summary>

@@ -313,6 +313,10 @@ public static class PolicyConfigCollector
         return result;
     }
 
+    /// <summary>A valid <c>policy-actions</c> value with only the entries of <paramref name="kept"/>, grants included.</summary>
+    internal static string KeepActions(string raw, IReadOnlyCollection<PolicyAction> kept) =>
+        string.Join(",", BracketGrammar.SplitTopLevel(raw, ',', () => MalformedBracket(raw)).Where(token => ParseActions(token).Keys.Any(kept.Contains)));
+
     private static InvalidOperationException MalformedBracket(string token) => new(
         $"Malformed bracket in 'policy-actions' token '{token}'. " +
         $"Valid actions: {string.Join(", ", Enum.GetNames<PolicyAction>())}, " +

@@ -111,6 +111,9 @@ namespace BifrostQL.Core.Model
         internal string? NamedTableValue(string? schema, string table, string key)
             => _metaRules.Select(rule => rule.NamedTableValue(schema, table, key)).LastOrDefault(value => value is not null);
 
+        /// <summary>Every value the rules give <paramref name="key"/>, whatever they select and whether or not a later rule replaces it.</summary>
+        internal IEnumerable<string> ValuesOf(string key) => _metaRules.Select(rule => rule.ValueOf(key)).OfType<string>();
+
         /// <summary>Whether <paramref name="selector"/> is the plain <c>schema.table</c> name of the table.</summary>
         internal static bool IsNameOf(string selector, string? schema, string table)
         {
@@ -277,6 +280,8 @@ namespace BifrostQL.Core.Model
             ApplyProperties(properties);
             return true;
         }
+
+        public string? ValueOf(string key) => _metadata.GetValueOrDefault(key);
 
         public string? NamedTableValue(string? schema, string table, string key)
             => _metadata.TryGetValue(key, out var value)

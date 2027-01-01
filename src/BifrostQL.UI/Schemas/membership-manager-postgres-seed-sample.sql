@@ -22,7 +22,7 @@
 --     *.tenants               { label: Clubs; auto-filter: tenant_id:tenant_ids; policy-actions: read }   -- row is the club itself
 --     *.app_users             { label: App Users; tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids }
 --     *.organization_memberships { label: Staff Roles; tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids; policy-actions: read,update }
---     *.audit_log             { label: Audit Log; tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids; policy-actions: read }
+--     public.audit_log        { label: Audit Log; tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids; policy-actions: read }
 --     *.households            { label: Households; tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids; policy-actions: read,create,update,delete; policy-row-scope: household_id = {household_id}; policy-row-scope-roles: member }
 --     *.members               { label: Members; tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids; soft-delete: deleted_at; policy-actions: read,create,update,delete; policy-row-scope: user_id = {user_id}; policy-row-scope-roles: member }
 --     *.household_members     { label: Household Members; tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids; policy-actions: read,create,update,delete }
@@ -47,7 +47,9 @@
 -- rather than physically removed, preserving dues and attendance history.
 --
 -- audit_log carries policy-actions: read so it is read-only through the
--- generated CRUD — only server-side workflow endpoints append rows.
+-- generated CRUD — only server-side workflow endpoints append rows. Its rule
+-- names it without a wildcard: where the host has a state machine, only such
+-- a rule opens the audit table to callers.
 --
 -- ============================================================
 -- Member self-service row scope (Membership Manager policy, sub-task 2/4)

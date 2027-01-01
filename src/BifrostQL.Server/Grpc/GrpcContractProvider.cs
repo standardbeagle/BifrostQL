@@ -9,6 +9,19 @@ using Google.Protobuf.Reflection;
 namespace BifrostQL.Server.Grpc
 {
     /// <summary>
+    /// What a mapped table method does, attached to its endpoint: the table it was mapped for and the
+    /// action it needs (<see cref="PolicyAction.Read"/> for Get, List and Stream).
+    /// </summary>
+    internal sealed record GrpcTableRpc(IDbTable Mapped, PolicyAction Action);
+
+    /// <summary>
+    /// One admitted call of a table method: the caller, the caller's live model and the table in it.
+    /// Set as a request feature by <see cref="GrpcListenerIsolation"/>, read by
+    /// <see cref="BifrostDynamicGrpcService"/>.
+    /// </summary>
+    internal sealed record GrpcTableCall(IDictionary<string, object?> UserContext, IDbTable Table, IDbModel Model);
+
+    /// <summary>
     /// Resolves — once — the contract the runtime gRPC front door dispatches against, and answers
     /// what of it one caller may use now. The data RPCs and server reflection both take the
     /// caller's model and tables from here, so what reflection describes is what the calls serve.
@@ -118,6 +131,34 @@ namespace BifrostQL.Server.Grpc
             => userContext is null
                 ? _executor.GetModelAsync(_options.Endpoint)
                 : _executor.GetModelAsync(_options.Endpoint, userContext);
+
+        /// <summary>
+        /// The call a caller makes of a mapped table method, or null when the method is not available
+        /// to them: it then answers like a method that was never mapped (invariant 9).
+        /// <para>The method set comes from the model loaded when the routes were mapped and stays fixed
+        /// until a restart. The rules do not: they are read on every call from the live table (same
+        /// schema and name), so a schema reload that removes the table, tightens its policy or
+        /// withdraws <c>grpc-write</c> applies to the next call. A read needs a table the caller may
+        /// read. A write needs the opt-in of both the endpoint's model and the caller's
+        /// (<see cref="IsWritable"/>) and a policy that allows the caller that write. Which rows and
+        /// columns the call reaches is the pipeline's decision (invariant 7).</para>
+        /// </summary>
+        public async Task<GrpcTableCall?> ResolveCallAsync(GrpcTableRpc rpc, IDictionary<string, object?> userContext)
+        {
+            var model = await GetModelAsync(userContext);
+            if (rpc.Action == PolicyAction.Read)
+                return FindReadable(model, rpc.Mapped, userContext) is { } readable
+                    ? new GrpcTableCall(userContext, readable.Table, model)
+                    : null;
+
+            var endpointModel = await GetModelAsync(userContext: null);
+            return IsWritable(endpointModel, model, rpc.Mapped)
+                && model.TryGetTableFromDbName(rpc.Mapped.TableSchema, rpc.Mapped.DbName, out var live)
+                && SchemaReadVisibility.AddressableTables(new[] { live }, rpc.Action, userContext).Count == 1
+                && SchemaReadVisibility.Allows(live, rpc.Action, userContext)
+                    ? new GrpcTableCall(userContext, live, model)
+                    : null;
+        }
 
         /// <summary>
         /// What the caller may read of a <paramref name="mapped"/> table in

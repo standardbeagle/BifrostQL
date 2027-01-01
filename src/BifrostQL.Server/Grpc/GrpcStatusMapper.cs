@@ -67,6 +67,18 @@ namespace BifrostQL.Server.Grpc
         /// NOT_FOUND-vs-PERMISSION_DENIED existence oracle (criterion 3).</para>
         /// </summary>
         public static Status Map(Exception ex, ServerCallContext context, ILogger logger, bool denialIsNotFound = false)
+            => Map(ex, context.Method, () => context.Deadline, context.CancellationToken, logger, denialIsNotFound);
+
+        /// <summary>
+        /// The same mapping for a fault raised before the call has a <see cref="ServerCallContext"/>:
+        /// the check <see cref="GrpcListenerIsolation"/> runs before the request message is read.
+        /// </summary>
+        public static Status Map(Exception ex, string method, CancellationToken cancellationToken, ILogger logger)
+            => Map(ex, method, () => DateTime.MaxValue, cancellationToken, logger, denialIsNotFound: false);
+
+        private static Status Map(
+            Exception ex, string method, Func<DateTime> deadline, CancellationToken cancellationToken,
+            ILogger logger, bool denialIsNotFound)
         {
             switch (ex)
             {
@@ -81,8 +93,8 @@ namespace BifrostQL.Server.Grpc
 
                 case OperationCanceledException:
                     // A client cancel or an elapsed deadline — never an internal fault to log noisily.
-                    return context.CancellationToken.IsCancellationRequested
-                        && context.Deadline <= DateTime.UtcNow
+                    return cancellationToken.IsCancellationRequested
+                        && deadline() <= DateTime.UtcNow
                             ? new Status(StatusCode.DeadlineExceeded, "The deadline was exceeded.")
                             : new Status(StatusCode.Cancelled, "The call was cancelled.");
 
@@ -101,7 +113,7 @@ namespace BifrostQL.Server.Grpc
                     // Deny equals absent (invariant 9): on a Get it is INDISTINGUISHABLE from a
                     // missing row; on every other RPC it is the status the host gives a method that
                     // is not registered, which is also what a table the caller may not read answers
-                    // (ResolveReaderAsync). PERMISSION_DENIED here told a caller the table exists and is
+                    // (GrpcListenerIsolation). PERMISSION_DENIED here told a caller the table exists and is
                     // merely closed to them. The text is fixed: the exception's names the table/tenant
                     // key and must not reach the wire (invariant 3).
                     return denialIsNotFound
@@ -172,7 +184,7 @@ namespace BifrostQL.Server.Grpc
                     // it (validation gives that no code), or the database found a required column
                     // with none or text too long for its column (DATABASE_ERROR). Fixed text: the
                     // exception's names the column (invariant 3).
-                    logger.LogDebug(ex, "gRPC {Method} refused a value: {Code}.", context.Method, unusable.ErrorCode);
+                    logger.LogDebug(ex, "gRPC {Method} refused a value: {Code}.", method, unusable.ErrorCode);
                     return new Status(StatusCode.InvalidArgument, InvalidValueMessage);
 
                 case BifrostExecutionError broken when broken.IsDeclaredRefusal || broken.ErrorCode is
@@ -182,21 +194,21 @@ namespace BifrostQL.Server.Grpc
                     // changes nothing until the data does, which is FAILED_PRECONDITION's contract,
                     // not ABORTED's. Fixed text: the exception's can name the table, the constraint or
                     // the value, and a declared refusal's sentence and code are the model's (invariant 3).
-                    logger.LogDebug(ex, "gRPC {Method} refused: {Code}.", context.Method, broken.ErrorCode);
+                    logger.LogDebug(ex, "gRPC {Method} refused: {Code}.", method, broken.ErrorCode);
                     return new Status(StatusCode.FailedPrecondition, StoredRuleMessage);
 
                 case BifrostExecutionError readOnly when readOnly.ErrorCode == BifrostExecutionError.ColumnReadOnlyCode:
-                    logger.LogDebug(ex, "gRPC {Method} refused: {Code}.", context.Method, readOnly.ErrorCode);
+                    logger.LogDebug(ex, "gRPC {Method} refused: {Code}.", method, readOnly.ErrorCode);
                     return new Status(StatusCode.InvalidArgument, ColumnReadOnlyMessage);
 
                 case BifrostExecutionError keyless when keyless.ErrorCode == MutationArgumentBinder.PartialPrimaryKeyCode:
-                    logger.LogDebug(ex, "gRPC {Method} refused: {Code}.", context.Method, keyless.ErrorCode);
+                    logger.LogDebug(ex, "gRPC {Method} refused: {Code}.", method, keyless.ErrorCode);
                     return new Status(StatusCode.InvalidArgument, PartialPrimaryKeyMessage);
 
                 default:
                     // BifrostExecutionError and everything else: treat as untrusted on the wire.
                     // Log the full detail server-side; return a generic sanitized status.
-                    logger.LogError(ex, "Unhandled error in gRPC {Method}.", context.Method);
+                    logger.LogError(ex, "Unhandled error in gRPC {Method}.", method);
                     return new Status(StatusCode.Internal, GenericMessage);
             }
         }

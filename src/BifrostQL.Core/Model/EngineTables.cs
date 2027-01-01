@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using BifrostQL.Core.Modules.Cdc;
+using BifrostQL.Core.Modules.Deferred;
 
 namespace BifrostQL.Core.Model
 {
@@ -14,6 +15,18 @@ namespace BifrostQL.Core.Model
         /// <summary>The table <c>outbox-table</c> names, written by <see cref="OutboxMutationHook"/> and the dispatcher.</summary>
         public static readonly EngineTable Outbox = new(
             "the event outbox", "the event writer, the dispatcher", MetadataKeys.Cdc.OutboxColumns);
+
+        /// <summary>
+        /// The two tables of the undo store, written by <see cref="DeferredDeltaMutationHook"/> and the undo, release
+        /// and review engines. Their names are fixed, so a table with the name and the columns is meant in any database.
+        /// </summary>
+        public static readonly IReadOnlyList<EngineTableReference> UndoStore =
+        [
+            new(new("part of the undo store", UndoWriters, MetadataKeys.Deferred.ChangeSet.Columns), MetadataKeys.Deferred.ChangeSet.Table),
+            new(new("part of the undo store", UndoWriters, MetadataKeys.Deferred.ChangeSetDelta.Columns), MetadataKeys.Deferred.ChangeSetDelta.Table),
+        ];
+
+        private const string UndoWriters = "writes to a deferrable table, the undo and review of a change set, the release pass";
     }
 
     /// <summary>
@@ -31,6 +44,9 @@ namespace BifrostQL.Core.Model
     /// <para>The base rules are held here, apart from the rules a model is built with, so that every
     /// profile of an endpoint gets one answer. The references are what the rest of the host configures; the
     /// model's own <c>outbox-table</c> is read from its metadata.</para>
+    /// <para>The undo store (<see cref="EngineTable.UndoStore"/>) is one of them in a model with no <c>deferrable</c>
+    /// table. A model that has one serves the store: <c>change_sets</c> for reading, and
+    /// <c>change_set_deltas</c> with every read refused (<see cref="DeferredConfig.IsDeltaStore"/>).</para>
     /// </summary>
     internal sealed class EngineTables
     {
@@ -62,12 +78,13 @@ namespace BifrostQL.Core.Model
 
             var outbox = Find(modelMetadata.TryGetValue(MetadataKeys.Cdc.OutboxTable, out var own) ? own?.ToString() : null);
             var baseOutbox = Find(ReferenceIn(_baseRules, additionalMetadata));
+            var references = DeferredConfig.UsesUndo(tables) ? _hostReferences : _hostReferences.Concat(EngineTable.UndoStore).ToList();
             var all = new Dictionary<IDbTable, EngineTable>();
             foreach (var table in tables)
             {
                 var kind = ReferenceEquals(table, outbox) || ReferenceEquals(table, baseOutbox)
                     ? EngineTable.Outbox
-                    : _hostReferences.FirstOrDefault(r => ModelTableReference.Find([table], r.Table) is not null
+                    : references.FirstOrDefault(r => ModelTableReference.Find([table], r.Table) is not null
                                                           && (r.IsOwn || HasColumns(table, r.Kind)))?.Kind;
                 if (kind is null)
                     continue;

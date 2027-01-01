@@ -51,8 +51,8 @@ public sealed class DeferredConfig
     /// across tenants and outside those tables' policies, so no API read may reach it: the
     /// deferred-effects hook and the undo, release and review engines read it with direct SQL.
     /// <see cref="FilterTransformersWrap"/> refuses every read, the read twin of the write refusal
-    /// in <c>TableMutationPipeline.GuardNotHistoryTarget</c>. A same-named table in a model with
-    /// no deferrable table is an ordinary application table.
+    /// in <c>TableMutationPipeline.GuardNotHistoryTarget</c>. In a model with no
+    /// deferrable table <see cref="EngineTables"/> decides what is served of the store.
     /// </summary>
     internal static bool IsDeltaStore(IDbModel model, IDbTable table)
     {
@@ -60,12 +60,15 @@ public sealed class DeferredConfig
             || ModelTableReference.Find(model, MetadataKeys.Deferred.ChangeSetDelta.Table) is not { } store
             || !string.Equals(store.TableSchema, table.TableSchema, StringComparison.OrdinalIgnoreCase))
             return false;
-        return model.Tables.Concat(model.HiddenTables).Any(candidate =>
-        {
-            try { return FromTable(candidate).IsDeferrable; }
-            catch (InvalidOperationException) { return true; } // unparseable: fail closed
-        });
+        return UsesUndo(model.Tables.Concat(model.HiddenTables));
     }
+
+    /// <summary>Whether any of a model's <paramref name="tables"/>, hidden or not, is deferrable. Metadata that does not parse counts.</summary>
+    internal static bool UsesUndo(IEnumerable<IDbTable> tables) => tables.Any(table =>
+    {
+        try { return FromTable(table).IsDeferrable; }
+        catch (InvalidOperationException) { return true; } // unparseable: fail closed
+    });
 
     /// <summary>
     /// Parses one table's deferred-effects metadata. A marked table requires an explicit,

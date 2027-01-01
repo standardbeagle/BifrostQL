@@ -5,6 +5,7 @@ using BifrostQL.Integration.Test.Infrastructure;
 using FluentAssertions;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace BifrostQL.Integration.Test;
@@ -116,6 +117,84 @@ public sealed class StateAuditInTransactionTests
         row["tenant_id"].Should().BeNull();
         row["summary"].Should().Be("ticket.closed");
         row["created_at"].Should().NotBeNull();
+    }
+
+    /// <summary>The after-commit row, in a table no rule opens, in a hidden one and in one opened for reading.</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("public.audit_log { visibility: hidden }")]
+    [InlineData("public.audit_log { policy-actions: read }")]
+    public async Task AnAfterCommitRow_IsWritten_WhetherOrNotTheTableIsServed(string? rule)
+    {
+        await using var host = await StartAsync("state_audit_after", "state-audit: after-commit", more: rule is null ? null : [rule]);
+
+        PostgresGraphQlHost.AssertNoErrors(await host.PostAsync("""mutation { tickets(update: { id: 1, status: "closed" }) }""", "7"));
+
+        var row = (await host.RowsAsync("SELECT * FROM audit_log")).Should().ContainSingle().Subject;
+        row["action"].Should().Be("public.tickets.open->closed");
+        row["entity_id"].Should().Be("""{"id":1}""");
+        row["actor_user_id"].Should().Be("7");
+        row["created_at"].Should().NotBeNull();
+        var read = (await host.PostAsync("{ audit_log { data { action } } }", "7")).RootElement.GetRawText();
+        read.Contains("\"errors\"").Should().Be(rule?.Contains("read") != true);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("visibility: hidden")]
+    [InlineData("policy-actions: read")]
+    public async Task SqlServer_AnAfterCommitRow_IsWritten_WhetherOrNotTheTableIsServed(string? rule)
+    {
+        Assert.SkipWhen(!SqlServerGraphQlHost.IsConfigured, SqlServerGraphQlHost.SkipReason);
+        var logs = new CapturingLoggerProvider();
+        await using var host = await SqlServerGraphQlHost.StartAsync(
+            "state_audit_after", AfterCommitDdl("INT IDENTITY PRIMARY KEY", "DATETIME2"), AfterCommitRules("dbo", rule),
+            services: collection => collection.AddSingleton<ILoggerProvider>(logs));
+
+        await AssertAfterCommitRow(host.PostAsync, host.ScalarAsync, rule, logs);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("visibility: hidden")]
+    [InlineData("policy-actions: read")]
+    public async Task MySql_AnAfterCommitRow_IsWritten_WhetherOrNotTheTableIsServed(string? rule)
+    {
+        Assert.SkipWhen(!MySqlGraphQlHost.IsConfigured, MySqlGraphQlHost.SkipReason);
+        var logs = new CapturingLoggerProvider();
+        await using var host = await MySqlGraphQlHost.StartAsync(
+            "state_audit_after", AfterCommitDdl("INT AUTO_INCREMENT PRIMARY KEY", "DATETIME"), schema => AfterCommitRules(schema, rule),
+            collection => collection.AddSingleton<ILoggerProvider>(logs));
+
+        await AssertAfterCommitRow(host.PostAsync, host.ScalarAsync, rule, logs);
+    }
+
+    private static string[] AfterCommitDdl(string identity, string time) =>
+    [
+        "CREATE TABLE tickets (id INT PRIMARY KEY, status VARCHAR(20) NOT NULL)",
+        "INSERT INTO tickets VALUES (1, 'open')",
+        $"""
+        CREATE TABLE audit_log (audit_id {identity}, action VARCHAR(200) NOT NULL, entity_type VARCHAR(100) NOT NULL,
+            entity_id VARCHAR(100) NOT NULL, actor_user_id VARCHAR(50) NULL, tenant_id INT NULL, summary VARCHAR(200) NULL, created_at {time} NOT NULL)
+        """,
+    ];
+
+    private static string[] AfterCommitRules(string schema, string? audit)
+    {
+        var tickets = $"{schema}.tickets {{ {Machine}; state-audit: after-commit }}";
+        return audit is null ? [tickets] : [tickets, $"{schema}.audit_log {{ {audit} }}"];
+    }
+
+    private static async Task AssertAfterCommitRow(
+        Func<string, Task<JsonDocument>> post, Func<string, Task<object?>> scalar, string? rule, CapturingLoggerProvider logs)
+    {
+        PostgresGraphQlHost.AssertNoErrors(await post("""mutation { tickets(update: { id: 1, status: "closed" }) }"""));
+
+        logs.Lines.Where(line => line.Level >= LogLevel.Error).Should().BeEmpty("the after-commit writer only logs a row it loses");
+        Convert.ToInt32(await scalar("SELECT COUNT(*) FROM audit_log")).Should().Be(1);
+        (await scalar("SELECT action FROM audit_log")).Should().BeOfType<string>().Which.Should().EndWith(".tickets.open->closed");
+        var read = (await post("{ audit_log { data { action } } }")).RootElement.GetRawText();
+        read.Contains("\"errors\"").Should().Be(rule?.Contains("read") != true);
     }
 
     [Fact]

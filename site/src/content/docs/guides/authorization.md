@@ -314,6 +314,8 @@ The engine's own bookkeeping writes (the state-transition audit row and a declar
 workflow's `audit` step) pass policy grants as the engine, through an in-process marker no
 request can supply, not through any role. They also pass an action that `policy-actions`
 omits, so `audit_log { policy-actions: read }` refuses client inserts and still records them.
+In versions after NuGet `0.4.1326`, an audit table no rule names is closed to callers and still
+records them too.
 
 :::note[Upgrading]
 Through NuGet 0.4.740, `admin` was a hard-coded bypass role at every seam, and constructor

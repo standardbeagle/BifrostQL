@@ -91,9 +91,50 @@ namespace BifrostQL.Server
             string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)
             => InsertReturningKeyAsync(table, values, userContext, cancellationToken);
 
-        private Task<object?> InsertReturningKeyAsync(
+        private async Task<object?> InsertReturningKeyAsync(
             string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken)
-            => MutateAsync(table, "insert", values, userContext, cancellationToken);
+            => userContext is not null && values is not null && PolicyIdentity.IsEngineWrite(userContext)
+               && await FindHiddenEngineTableAsync(table, userContext) is var (endpoint, engineTable)
+                ? await InsertAsEngineAsync(endpoint, engineTable, values, userContext, cancellationToken)
+                : await MutateAsync(table, "insert", values!, userContext!, cancellationToken);
+
+        /// <summary>
+        /// The table <paramref name="table"/> names when it is one BifrostQL writes itself and the schema has no
+        /// field for, and the endpoint it is on. Null for any other table, which a document reaches.
+        /// </summary>
+        private async Task<(string? Endpoint, IDbTable Table)?> FindHiddenEngineTableAsync(string table, IDictionary<string, object?> userContext)
+        {
+            var inputs = await ResolveEndpointAsync();
+            var endpoint = inputs.TryGetValue(IntentEndpointResolver.EndpointInputKey, out var path) ? path as string : null;
+            if (IntentEndpointResolver.ResolveModel(inputs, userContext, endpoint, nameof(BifrostWorkflowExecutor)).Model is not DbModel model)
+                return null;
+            var found = ModelTableReference.Find(model, table) ?? ModelTableReference.Find(model.EngineTables.Keys, table);
+            return found is not null && model.HiddenTables.Contains(found) && EngineTables.KindOf(model, found) is not null ? (endpoint, found) : null;
+        }
+
+        /// <summary>An engine's insert, through the same mutation pipeline as a document's, by the capability that reaches a hidden table.</summary>
+        private async Task<object?> InsertAsEngineAsync(
+            string? endpoint, IDbTable table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken)
+        {
+            try
+            {
+                var result = await _services.GetRequiredService<IMutationIntentExecutor>().ExecuteAsync(new MutationIntent
+                {
+                    Table = $"{table.TableSchema}.{table.DbName}",
+                    Action = MutationIntentAction.Insert,
+                    Data = ToFieldMap(values, table),
+                    UserContext = userContext,
+                    Endpoint = endpoint,
+                    HiddenTableAccess = HiddenTableAccess.Granted,
+                }, cancellationToken);
+                return result.Value;
+            }
+            catch (BifrostExecutionError ex)
+            {
+                // The shape every executor error has (ThrowOnErrors).
+                throw new InvalidOperationException(ex.Message, ex);
+            }
+        }
 
         public async Task<int> UpdateAsync(
             string table, object values, IDictionary<string, object?> userContext, CancellationToken cancellationToken = default)

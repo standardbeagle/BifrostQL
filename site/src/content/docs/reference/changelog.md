@@ -53,6 +53,25 @@ their fixes are in the full changelog.
   dispatcher write the table, and your own SQL, triggers and functions queue rows as before. Add the rule where a screen or
   an adapter reads the outbox through BifrostQL; `OutboxRequeue.RequeueAsync` and `retain`/`ttl` on the table
   need none. `visibility: hidden` on the outbox no longer stops the model from loading.
+- **Breaking: the undo store is closed to API callers, and `change_sets` opens for reading.** `change_sets` is not
+  served, over GraphQL or any other protocol, until the endpoint's base metadata names it without a wildcard and lists
+  `read`: `dbo.change_sets { tenant-filter: tenant; policy-actions: read }` (or sets `visibility: visible`). It is then
+  read only, and a profile cannot open it. Add the rule where a screen or an adapter looks up change set ids;
+  `undo`, the review queue and the release pass need none. `change_set_deltas` has no tenant column and holds whole rows:
+  an endpoint with a `deferrable` table refuses every read of it, and another endpoint serves it only when its base
+  metadata names it with `visibility: visible`. A table with one of these names that lacks the store's columns is not affected.
+- **Breaking: audit tables are closed to API callers, and open for `read` and `create` by name.** In versions after NuGet
+  0.4.1326 this covers every table `state-audit-table` names, and `audit_log` on a host where a table has a `state-column`.
+  No endpoint and no profile serves one until the endpoint's base metadata names it without a wildcard and lists the
+  action: `main.audit_log { tenant-filter: tenant_id; policy-actions: read, create[workflow.audit] }`. Updates and deletes
+  are refused with `ACCESS_DENIED` in every case. Add `read` where a screen shows the trail, and `create` where your own
+  endpoint inserts rows through `IBifrostWorkflowExecutor` with the caller's context. Audit rows BifrostQL
+  writes itself, the retention purge and key rotation need no rule.
+- **Breaking: history, operation-id and upload tables are closed on every endpoint of the host.** In versions after NuGet
+  0.4.1326 a table that `history-table`, `operation-id-store` or `file-upload-store` names in one endpoint's metadata is not
+  served by another endpoint either, when it has that table's columns. To read one there, name it in that endpoint's base metadata
+  without a wildcard: `dbo.__history { visibility: visible; policy-actions: read[operator] }`. Writes stay refused.
+  `<table>History` works as before.
 - **Breaking: the table `AddBifrostLocalAuth` signs users in from is served only when a rule names it.** No endpoint
   and no profile serves a table named as `LocalAuthOptions.UserTable` until the endpoint's base metadata names it without
   a wildcard and sets it visible: `dbo.app_users { visibility: visible; policy-actions: read }`, with the actions your

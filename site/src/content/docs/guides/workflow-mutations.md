@@ -236,7 +236,7 @@ If the workflow needs an operation-level permission that no table policy express
 
 ## The audit log
 
-The audit trail is an ordinary tenant-scoped Bifrost table — `audit_log` in `org-model.sql`:
+The audit trail is a tenant-scoped table, `audit_log` in `org-model.sql`:
 
 | Column | Purpose |
 |--------|---------|
@@ -264,15 +264,22 @@ A plain single-row CRUD edit that is already covered by audit *columns* (`update
 
 ### Scope and lock down the audit log
 
-`audit_log` carries the same metadata recipe as every other tenant-scoped org table (replace `main` with `public` on PostgreSQL or `dbo` on SQL Server):
+`audit_log` carries the tenant rules of every other org table, and lists the actions callers may take (replace `main` with `public` on PostgreSQL or `dbo` on SQL Server):
 
 ```text
-main.audit_log { tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids }
+main.audit_log { tenant-filter: tenant_id; auto-filter: tenant_id:tenant_ids; policy-actions: read }
 ```
 
-Because `audit_log` is a normal table with `tenant-filter` and `auto-filter`:
+In versions after NuGet `0.4.1326`, a table that `state-audit-table` names, and `audit_log` on a host where any table has a `state-column`, is closed to API callers until such a rule opens it:
 
-- **It is queryable through Bifrost** like any other table — `query { audit_log { data { action summary created_at } } }` — with filtering, ordering, and joins (e.g. join `actor_user_id` to `app_users`).
+- The rule is in the endpoint's base metadata and names the table without a wildcard. `read` opens reading and `create` opens inserts, each on its own; a grant in brackets, such as `create[workflow.audit]`, opens the action for its holders.
+- `update` and `delete` stay refused with `ACCESS_DENIED`, whatever the rule lists.
+- A profile can narrow the rule and never widens it. Each endpoint of the host needs its own rule.
+- BifrostQL's own audit rows (a state transition, the `audit` step of a declarative workflow) are written either way.
+
+Opened for reading, with `tenant-filter` and `auto-filter`:
+
+- **It is queryable through Bifrost** — `query { audit_log { data { action summary created_at } } }` — with filtering, ordering, and joins (e.g. join `actor_user_id` to `app_users`).
 - **It is filtered by tenant automatically.** `tenant-filter` pins every read to the caller's active `tenant_id`, and `auto-filter` AND-composes an `IN` predicate against the caller's `tenant_ids` membership set. A caller can never read another tenant's audit entries, and no custom resolver code is involved.
 
 `WorkflowAuditCompositionTests` verifies this against the generated SQL: the audit columns are selected through the standard query path, every read is constrained to the caller's tenant, the two security transformers AND-compose into one `WHERE`, a multi-tenant actor gets an `IN` clause across their tenants, and a missing tenant context fails closed.
@@ -286,8 +293,10 @@ main.audit_log { policy-actions: read, create[workflow.audit] }
 ```
 
 - **Reads** (`read`) remain open to every authenticated tenant member, scoped by `tenant-filter` and `auto-filter`.
-- **Updates and deletes** are unlisted, so `PolicyEvaluator` refuses them for everyone, including holders of `:root { policy-admin-role }`.
+- **Updates and deletes** are unlisted, so they are refused for everyone, including holders of `:root { policy-admin-role }`.
 - **Creates** (`create[workflow.audit]`) are refused for direct client mutations that lack `workflow.audit`. In the sidecar endpoint, copy the caller's context with `UserContexts.Copy(userContext)` and add `"workflow.audit"` to `permissions` (as in step 4 of the endpoint example above), preserving `tenant_id` and `user_id` so tenant pinning and actor tracking stay intact. Note that if `:root { policy-admin-role }` is configured, callers holding that admin role also satisfy a bracketed grant, so configure `policy-admin-role` only for trusted administrators.
+
+Whoever may `create` can write any row into the audit table, with any `action` and `entity_id`. For state transitions, `state-audit: in-transaction` needs no `create` at all: see [Commit the audit row with the transition](/BifrostQL/guides/state-machines/#commit-the-audit-row-with-the-transition).
 
 ### Verify the endpoint and audit trail
 

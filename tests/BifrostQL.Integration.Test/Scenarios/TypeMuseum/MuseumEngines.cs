@@ -87,6 +87,7 @@ public abstract class MuseumEngine
     public string[] Metadata() =>
     [
         $"{Schema}.ledger {{ deferrable: enabled; undo-window: 1h; concurrency-token: version; history: enabled }}",
+        $"{Schema}.change_sets {{ policy-actions: read }}",
         $":root {{ history-table: {Schema}.undo_history }}",
     ];
 

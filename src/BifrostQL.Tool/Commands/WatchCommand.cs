@@ -137,7 +137,7 @@ public sealed class WatchCommand : ICommand
         return 0;
     }
 
-    private static async Task<string> GetSchemaHashAsync(string connectionString)
+    internal static async Task<string> GetSchemaHashAsync(string connectionString)
     {
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync();

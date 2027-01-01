@@ -9,6 +9,8 @@
     <OutputType>Exe</OutputType>
     <NoWarn>$(NoWarn);xUnit1051</NoWarn>
     <RootNamespace>BifrostQL.Tool.Test</RootNamespace>
+    <!-- The one copy of the local BIFROST_TEST_* strings; CI supplies its own. -->
+    <RunSettingsFilePath Condition="'$(CI)' != 'true'">$(MSBuildThisFileDirectory)..\BifrostQL.Integration.Test\local-databases.runsettings</RunSettingsFilePath>
   </PropertyGroup>
 
   <ItemGroup>
@@ -24,6 +26,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\BifrostQL.Tool\BifrostQL.Tool.csproj" />
+    <ProjectReference Include="..\BifrostQL.TestDb\BifrostQL.TestDb.csproj" />
   </ItemGroup>
 
 </Project>

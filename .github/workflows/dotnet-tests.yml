@@ -160,6 +160,11 @@ jobs:
       - name: Test public API consumers
         run: dotnet test tests/BifrostQL.PublicApi.Test/BifrostQL.PublicApi.Test.csproj --no-build --verbosity normal --configuration Release --filter "Category!=Fuzz"
       - name: Test CLI tool
+        # `watch` reads each engine's schema (WatchSchemaHashTests).
+        env:
+          BIFROST_TEST_SQLSERVER: "Server=localhost,1433;Database=master;User Id=sa;Password=Bifrost!CI!Test1234;TrustServerCertificate=True;Encrypt=False"
+          BIFROST_TEST_POSTGRES: "Host=localhost;Port=5432;Database=bifrost_ci;Username=postgres;Password=bifrost_ci_test"
+          BIFROST_TEST_MYSQL: "Server=localhost;Port=3306;Database=bifrost_ci;User Id=root;Password=bifrost_ci_test;AllowPublicKeyRetrieval=True;SslMode=Preferred"
         run: dotnet test tests/BifrostQL.Tool.Test/BifrostQL.Tool.Test.csproj --no-build --verbosity normal --configuration Release --filter "Category!=Fuzz"
       - name: Test UI
         # Pure xunit logic tests for the desktop tool — no GUI/display needed.

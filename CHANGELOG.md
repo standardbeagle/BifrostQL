@@ -110,6 +110,8 @@ apply each breaking or behaviour-change step on the way.
   inside `page`, `groupByGrain`, `measures` and `orderBy` are refused the same way. So are a `page` that is not an
   object and a declarative tool's `detail` that is not a string.
 
+- **An identity with more than one tenant value is refused.** The same value twice is still one value.
+
 ### Fixed
 
 - **An S3 request for an object's sub-resource answers `501 NotImplemented`.** `?tagging`, `?acl`, `?retention`,

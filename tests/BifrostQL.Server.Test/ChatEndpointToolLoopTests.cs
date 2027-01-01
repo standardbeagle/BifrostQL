@@ -145,6 +145,8 @@ namespace BifrostQL.Server.Test
             do
                 events.Add(await SseReader.ReadNextAsync(reader));
             while (events[^1].Name is not ("done" or "error" or "confirmation"));
+            if (events[^1].Name != "confirmation")
+                await RequestEndedAsync(reader);
             return events;
         }
 
@@ -180,8 +182,16 @@ namespace BifrostQL.Server.Test
             do
                 after.Add(await SseReader.ReadNextAsync(reader));
             while (after[^1].Name is not ("done" or "error"));
+            await RequestEndedAsync(reader);
             return (id, after);
         }
+
+        /// <summary>
+        /// Waits for the turn's request to end. The conversation takes its next message only then,
+        /// which is after "done" is on the wire: a post in between is answered 409.
+        /// </summary>
+        private static Task RequestEndedAsync(StreamReader reader)
+            => reader.ReadToEndAsync().WaitAsync(TimeSpan.FromSeconds(10));
 
         // ---- the card says what is written ------------------------------------------------
 

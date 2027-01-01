@@ -99,11 +99,10 @@ public sealed record VisibleTable
 /// even for an admin, since <see cref="PolicyConfigCollector.FromTable"/> throws before the
 /// evaluator's admin bypass can run. A column whose evaluation faults is likewise excluded.</para>
 ///
-/// <para><b>Visibility governs what is LISTED or DESCRIBED, not whether a named table
-/// RESOLVES.</b> An adapter must still route a policy-denied table's data request through the
-/// transformer pipeline so the caller receives the authoritative server-side rejection every
-/// adapter raises for that condition (invariant 10). Using this projection to resolve a data
-/// request would substitute a different, adapter-local condition for it.</para>
+/// <para><b>Read visibility is not a write gate.</b> A read names a table through the projection;
+/// a write names one through <see cref="AddressableTables"/>, which also admits a table the caller
+/// may write but not read. The transformer pipeline still decides every row and column
+/// (invariant 7).</para>
 /// </summary>
 public static class SchemaReadVisibility
 {
@@ -141,6 +140,32 @@ public static class SchemaReadVisibility
         if (userContext is null) throw new ArgumentNullException(nameof(userContext));
 
         return ProjectTable(table, PolicyIdentity.FromUserContext(userContext));
+    }
+
+    /// <summary>
+    /// The tables among <paramref name="candidates"/> (the matches of one client-supplied name)
+    /// that the name stands for when this caller asks for <paramref name="action"/>: those the
+    /// caller may read or, when there is none, those its policy allows the action on. An empty
+    /// answer means the name is unknown to the caller, more than one that it is ambiguous.
+    /// A <see cref="ReadOnlyCaller"/> writes nothing, so for it only readable tables count.
+    ///
+    /// <para>A write door resolves through this before it checks the shape of a request, so a
+    /// table the caller may neither read nor write answers every request like a missing one
+    /// (invariant 9), and a caller who may write but not read still writes (invariant 7). Row
+    /// and column rules stay the pipeline's decision.</para>
+    /// </summary>
+    public static IReadOnlyList<IDbTable> AddressableTables(
+        IEnumerable<IDbTable> candidates, PolicyAction action, IDictionary<string, object?> userContext)
+    {
+        if (candidates is null) throw new ArgumentNullException(nameof(candidates));
+        if (userContext is null) throw new ArgumentNullException(nameof(userContext));
+
+        var identity = PolicyIdentity.FromUserContext(userContext);
+        var matches = candidates.ToList();
+        var readable = matches.Where(t => PolicyAllowing(t, PolicyAction.Read, identity) is not null).ToList();
+        return readable.Count > 0 || action == PolicyAction.Read || ReadOnlyCaller.IsReadOnly(userContext)
+            ? readable
+            : matches.Where(t => PolicyAllowing(t, action, identity) is not null).ToList();
     }
 
     /// <summary>
@@ -263,23 +288,8 @@ public static class SchemaReadVisibility
 
     private static VisibleTable? ProjectTable(IDbModel? model, IDbTable table, AppIdentity identity)
     {
-        TablePolicy policy;
-        try
-        {
-            policy = PolicyConfigCollector.FromTable(table);
-            if (!Evaluator.CanAct(policy, PolicyAction.Read, identity).Allowed)
-                return null;
-        }
-        catch (Exception ex)
-        {
-            // Fail closed: a table whose policy cannot be parsed or evaluated is hidden, never
-            // included on a benefit-of-the-doubt basis — and never for admin either, because
-            // FromTable throws before the evaluator's admin bypass can run. Model validation
-            // rejects an unparseable policy at load, so reaching here is a bug: log it.
-            Resolvers.BifrostErrorSink.Handled(nameof(SchemaReadVisibility),
-                $"Hid table {table.TableSchema}.{table.DbName} from the schema: its read policy failed to evaluate", ex);
+        if (PolicyAllowing(table, PolicyAction.Read, identity) is not { } policy)
             return null;
-        }
 
         var columns = VisibleColumns(table, policy, identity);
         return new VisibleTable(table, columns)
@@ -290,6 +300,25 @@ public static class SchemaReadVisibility
         };
     }
 
+    /// <summary>The table's policy when it allows <paramref name="action"/> to the caller, else null.</summary>
+    private static TablePolicy? PolicyAllowing(IDbTable table, PolicyAction action, AppIdentity identity)
+    {
+        try
+        {
+            var policy = PolicyConfigCollector.FromTable(table);
+            return Evaluator.CanAct(policy, action, identity).Allowed ? policy : null;
+        }
+        catch (Exception ex)
+        {
+            // Fail closed: a table whose policy cannot be parsed or evaluated is hidden, never
+            // included on a benefit-of-the-doubt basis — and never for admin either, because
+            // FromTable throws before the evaluator's admin bypass can run. Model validation
+            // rejects an unparseable policy at load, so reaching here is a bug: log it.
+            Resolvers.BifrostErrorSink.Handled(nameof(SchemaReadVisibility),
+                $"Hid table {table.TableSchema}.{table.DbName} from the schema: its policy failed to evaluate", ex);
+            return null;
+        }
+    }
 
     private static IReadOnlyList<ColumnDto> VisibleColumns(
         IDbTable table, TablePolicy policy, AppIdentity identity)

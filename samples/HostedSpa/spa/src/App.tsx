@@ -28,9 +28,6 @@ import { AttendanceByMemberReport } from './reports/attendance-by-member-report'
 import { EmailSegments } from './segments/email-segments';
 import { Dashboard } from './dashboard/dashboard';
 
-/** Permission required to view and manage the member roster. */
-const MEMBERS_READ = 'main.members.read';
-
 /**
  * The dashboard summary screen, as a nav entry.
  *
@@ -47,8 +44,8 @@ const DASHBOARD_NAV_ITEM = { path: '/dashboard', label: 'Dashboard' };
  * Reports are read-only filtered views over existing overlay entities, not
  * entities themselves, so {@link AppNav} — which is entity-driven — cannot
  * surface them on its own. They are appended to the entity-driven nav via
- * `AppNav`'s `children` render-prop. Routing is gated on the same
- * `main.members.read` permission as the rest of the SPA.
+ * `AppNav`'s `children` render-prop. Routing asks for a signed-in session, as for
+ * the rest of the SPA.
  */
 const REPORT_NAV_ITEMS = [
   { path: '/reports/unpaid-dues', label: 'Unpaid Dues' },
@@ -145,8 +142,9 @@ function AppHeader() {
  * (same-origin `/graphql`) and `SessionProvider` (same-origin auth session);
  * {@link AppLayout} provides the chrome with a metadata-driven {@link AppNav}
  * and an {@link AppHeader} carrying the logout control; {@link ProtectedRoute}
- * gates the member screens on the `main.members.read` permission, redirecting
+ * asks for a signed-in session on every screen but sign-in, redirecting
  * unauthenticated visitors to the `/login` route, which renders {@link Login}.
+ * What a signed-in caller may read or write is decided by the server per request.
  * Routing uses `@standardbeagle/virtual-router`, matching the router used
  * elsewhere in this repo's examples.
  */
@@ -165,8 +163,8 @@ function App() {
           {/*
             The login screen. `ProtectedRoute`'s `onUnauthenticated` redirects
             unauthenticated visitors here from every gated route; the screen
-            posts to `/auth/login` and, on success, refreshes the session so
-            the gates re-open. It is intentionally outside `ProtectedRoute` —
+            posts to `/auth/login` and, on success, refreshes the session and
+            leaves for `/`. It is intentionally outside `ProtectedRoute` —
             it is the destination for unauthenticated users.
           */}
           <Route path="/login">
@@ -179,26 +177,17 @@ function App() {
             `/members` route below.
           */}
           <Route path="/">
-            <ProtectedRoute
-              requirePermission={MEMBERS_READ}
-              onUnauthenticated={redirectToLogin}
-            >
+            <ProtectedRoute onUnauthenticated={redirectToLogin}>
               <Dashboard />
             </ProtectedRoute>
           </Route>
           <Route path="/dashboard">
-            <ProtectedRoute
-              requirePermission={MEMBERS_READ}
-              onUnauthenticated={redirectToLogin}
-            >
+            <ProtectedRoute onUnauthenticated={redirectToLogin}>
               <Dashboard />
             </ProtectedRoute>
           </Route>
           <Route path="/members">
-            <ProtectedRoute
-              requirePermission={MEMBERS_READ}
-              onUnauthenticated={redirectToLogin}
-            >
+            <ProtectedRoute onUnauthenticated={redirectToLogin}>
               <MemberList />
             </ProtectedRoute>
           </Route>
@@ -210,10 +199,7 @@ function App() {
             form twice.
           */}
           <Route path="/members/:id">
-            <ProtectedRoute
-              requirePermission={MEMBERS_READ}
-              onUnauthenticated={redirectToLogin}
-            >
+            <ProtectedRoute onUnauthenticated={redirectToLogin}>
               <MemberForm />
             </ProtectedRoute>
           </Route>
@@ -224,10 +210,7 @@ function App() {
             `navPlacement: main` via `AppNav`, so no nav wiring is needed here.
           */}
           <Route path="/households/:id">
-            <ProtectedRoute
-              requirePermission={MEMBERS_READ}
-              onUnauthenticated={redirectToLogin}
-            >
+            <ProtectedRoute onUnauthenticated={redirectToLogin}>
               <HouseholdForm />
             </ProtectedRoute>
           </Route>
@@ -237,18 +220,12 @@ function App() {
             comes from the overlay's `navPlacement: main` via `AppNav`.
           */}
           <Route path="/plans">
-            <ProtectedRoute
-              requirePermission={MEMBERS_READ}
-              onUnauthenticated={redirectToLogin}
-            >
+            <ProtectedRoute onUnauthenticated={redirectToLogin}>
               <PlanList />
             </ProtectedRoute>
           </Route>
           <Route path="/plans/:id">
-            <ProtectedRoute
-              requirePermission={MEMBERS_READ}
-              onUnauthenticated={redirectToLogin}
-            >
+            <ProtectedRoute onUnauthenticated={redirectToLogin}>
               <PlanForm />
             </ProtectedRoute>
           </Route>
@@ -258,10 +235,7 @@ function App() {
             `member_memberships` `navPlacement: main` via `AppNav`.
           */}
           <Route path="/memberships">
-            <ProtectedRoute
-              requirePermission={MEMBERS_READ}
-              onUnauthenticated={redirectToLogin}
-            >
+            <ProtectedRoute onUnauthenticated={redirectToLogin}>
               <MemberPlanAssignment />
             </ProtectedRoute>
           </Route>
@@ -272,10 +246,7 @@ function App() {
             overlay's `dues_payments` `navPlacement: main` via `AppNav`.
           */}
           <Route path="/payments">
-            <ProtectedRoute
-              requirePermission={MEMBERS_READ}
-              onUnauthenticated={redirectToLogin}
-            >
+            <ProtectedRoute onUnauthenticated={redirectToLogin}>
               <RecordPayment />
             </ProtectedRoute>
           </Route>
@@ -285,47 +256,32 @@ function App() {
             from the overlay's `main.events` `navPlacement: main` via `AppNav`.
           */}
           <Route path="/events">
-            <ProtectedRoute
-              requirePermission={MEMBERS_READ}
-              onUnauthenticated={redirectToLogin}
-            >
+            <ProtectedRoute onUnauthenticated={redirectToLogin}>
               <EventList />
             </ProtectedRoute>
           </Route>
           {/*
             Per-event RSVP management. Declared before `/events/:id` so the
             three-segment RSVP path is matched ahead of the two-segment form
-            route. Reuses the `main.members.read` permission gate; no distinct
-            event-manager permission is wired yet.
+            route.
           */}
           <Route path="/events/:id/rsvps">
-            <ProtectedRoute
-              requirePermission={MEMBERS_READ}
-              onUnauthenticated={redirectToLogin}
-            >
+            <ProtectedRoute onUnauthenticated={redirectToLogin}>
               <EventRsvps />
             </ProtectedRoute>
           </Route>
           {/*
             Per-event attendance check-in. Declared before `/events/:id` so the
             three-segment check-in path is matched ahead of the two-segment
-            form route, the same ordering as the RSVP route above. Reuses the
-            `main.members.read` permission gate; no distinct event-manager
-            permission is wired yet.
+            form route, the same ordering as the RSVP route above.
           */}
           <Route path="/events/:id/check-in">
-            <ProtectedRoute
-              requirePermission={MEMBERS_READ}
-              onUnauthenticated={redirectToLogin}
-            >
+            <ProtectedRoute onUnauthenticated={redirectToLogin}>
               <EventCheckin />
             </ProtectedRoute>
           </Route>
           <Route path="/events/:id">
-            <ProtectedRoute
-              requirePermission={MEMBERS_READ}
-              onUnauthenticated={redirectToLogin}
-            >
+            <ProtectedRoute onUnauthenticated={redirectToLogin}>
               <EventForm />
             </ProtectedRoute>
           </Route>
@@ -336,26 +292,17 @@ function App() {
             `MembershipNav` rather than coming from `AppNav` directly.
           */}
           <Route path="/reports/unpaid-dues">
-            <ProtectedRoute
-              requirePermission={MEMBERS_READ}
-              onUnauthenticated={redirectToLogin}
-            >
+            <ProtectedRoute onUnauthenticated={redirectToLogin}>
               <UnpaidDuesReport />
             </ProtectedRoute>
           </Route>
           <Route path="/reports/upcoming-renewals">
-            <ProtectedRoute
-              requirePermission={MEMBERS_READ}
-              onUnauthenticated={redirectToLogin}
-            >
+            <ProtectedRoute onUnauthenticated={redirectToLogin}>
               <UpcomingRenewalsReport />
             </ProtectedRoute>
           </Route>
           <Route path="/reports/expired-memberships">
-            <ProtectedRoute
-              requirePermission={MEMBERS_READ}
-              onUnauthenticated={redirectToLogin}
-            >
+            <ProtectedRoute onUnauthenticated={redirectToLogin}>
               <ExpiredMembershipsReport />
             </ProtectedRoute>
           </Route>
@@ -366,18 +313,12 @@ function App() {
             entities, so their nav entries are appended by `MembershipNav`.
           */}
           <Route path="/reports/attendance-by-event">
-            <ProtectedRoute
-              requirePermission={MEMBERS_READ}
-              onUnauthenticated={redirectToLogin}
-            >
+            <ProtectedRoute onUnauthenticated={redirectToLogin}>
               <AttendanceByEventReport />
             </ProtectedRoute>
           </Route>
           <Route path="/reports/attendance-by-member">
-            <ProtectedRoute
-              requirePermission={MEMBERS_READ}
-              onUnauthenticated={redirectToLogin}
-            >
+            <ProtectedRoute onUnauthenticated={redirectToLogin}>
               <AttendanceByMemberReport />
             </ProtectedRoute>
           </Route>
@@ -390,10 +331,7 @@ function App() {
             `MembershipNav`.
           */}
           <Route path="/reports/email-segments">
-            <ProtectedRoute
-              requirePermission={MEMBERS_READ}
-              onUnauthenticated={redirectToLogin}
-            >
+            <ProtectedRoute onUnauthenticated={redirectToLogin}>
               <EmailSegments />
             </ProtectedRoute>
           </Route>

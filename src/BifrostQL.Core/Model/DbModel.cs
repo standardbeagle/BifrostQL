@@ -401,7 +401,10 @@ namespace BifrostQL.Core.Model
 
         /// <summary>
         /// Detects common table name prefixes. A prefix must end with '_' and be shared by at least
-        /// <paramref name="minGroupSize"/> tables to form a valid group.
+        /// <paramref name="minGroupSize"/> tables to form a valid group. A prefix inside another
+        /// group's (<c>wp_2_</c> in <c>wp_</c>) is a group of its own, unless it is the name of one of
+        /// the tables: <c>app_user_role</c> and <c>app_user_log</c> are details of <c>app_users</c>,
+        /// and belong with the other <c>app_</c> tables.
         /// </summary>
         internal static List<PrefixGroup> DetectPrefixGroups(IReadOnlyCollection<IDbTable> tables, int minGroupSize = 3)
         {
@@ -424,8 +427,14 @@ namespace BifrostQL.Core.Model
                 }
             }
 
+            var entityNames = tables.Select(t => Pluralizer.Singularize(t.DbName))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            bool IsDetailPrefix(string prefix)
+                => prefix.IndexOf('_') < prefix.Length - 1
+                   && entityNames.Contains(Pluralizer.Singularize(prefix.TrimEnd('_')));
+
             return prefixBuckets
-                .Where(kvp => kvp.Value.Count >= minGroupSize)
+                .Where(kvp => kvp.Value.Count >= minGroupSize && !IsDetailPrefix(kvp.Key))
                 .OrderByDescending(kvp => kvp.Value.Count)
                 .ThenBy(kvp => kvp.Key.Length)
                 .Select(kvp => new PrefixGroup(
@@ -616,16 +625,17 @@ namespace BifrostQL.Core.Model
                     EngineTables = allEngineTables,
                 };
 
-            // Detect or parse prefix groups for name-based linking
+            // Detect or parse prefix groups for name-based linking, over the hidden tables too: a
+            // name must not reach another group's table because its own group's is hidden.
             List<PrefixGroup> prefixGroups;
             if (dbMetadata.TryGetValue(MetadataKeys.AppSchema.PrefixGroups, out var pgValue) &&
                 pgValue?.ToString() is { Length: > 0 } pgStr)
             {
-                prefixGroups = ParsePrefixGroups(pgStr, model.Tables);
+                prefixGroups = ParsePrefixGroups(pgStr, prefixedTables);
             }
             else
             {
-                prefixGroups = DetectPrefixGroups(model.Tables);
+                prefixGroups = DetectPrefixGroups(prefixedTables);
             }
 
             // Fold the detected application schema's prefix groups and synthetic foreign keys

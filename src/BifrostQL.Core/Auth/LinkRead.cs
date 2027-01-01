@@ -135,6 +135,31 @@ public static class LinkRead
     }
 
     /// <summary>
+    /// Refuses a <c>link-paths</c> prefix that is the endpoint's own path or lies under it: the
+    /// login gate never opens those as pages, so the prefix would do nothing without a word. Asked
+    /// where the endpoint's path is known, after the model's own rules passed.
+    /// </summary>
+    internal static void RequirePathsOutside(IDbModel model, string endpointPath)
+    {
+        foreach (var prefix in ParsePaths(model))
+        {
+            if (IsAtOrUnder(prefix, endpointPath))
+                throw new ModelConfigValidationException(
+                    "Invalid BifrostQL metadata configuration:" + Environment.NewLine +
+                    $"  :root [{MetadataKeys.Security.LinkPaths}]: '{prefix}' is the GraphQL endpoint '{endpointPath}' or a path " +
+                    "under it, which a link page never opens; name the pages' own prefix, as in '/i/'.");
+        }
+    }
+
+    /// <summary>Whether <paramref name="path"/> is <paramref name="root"/> or lies under it, compared as <see cref="IsUnderPrefix"/> does.</summary>
+    internal static bool IsAtOrUnder(string path, string root)
+    {
+        var trimmed = root.TrimEnd('/');
+        return path.StartsWith(trimmed, StringComparison.OrdinalIgnoreCase)
+            && (path.Length == trimmed.Length || path[trimmed.Length] == '/');
+    }
+
+    /// <summary>
     /// Whether <paramref name="path"/> lies under one of <paramref name="prefixes"/>, compared
     /// case-insensitively (as ASP.NET Core routes).
     /// </summary>

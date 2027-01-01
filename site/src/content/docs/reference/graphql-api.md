@@ -192,9 +192,10 @@ Response:
   key (a `concurrency-token` such as SQL Server `rowversion` stays on `Update_<table>` even when
   computed). See `Insert_orders` and `Update_orders` in the
   [sample schema](/BifrostQL/reference/graphql-sample-schema/).
-- **Primary key argument.** On `update` and `delete`, `_primaryKey` supplies key values
-  positionally as strings in declared key-column order and overrides key columns in the input
-  object. On `upsert` it overrides them for the existence check, the update and the insert, so
+- **Primary key argument.** `_primaryKey` supplies key values positionally as strings in
+  declared key-column order. On `update` and `delete` the key columns are required in the input
+  object too; when the two name different rows, the write is refused with `INVALID_VALUE`. On
+  `upsert`, `_primaryKey` overrides the input object's key columns for the existence check, the update and the insert, so
   when no row matches, the new row is created under the `_primaryKey` values. `insert`, `save`, `sync`, `delta`
   and `updateWhere` ignore `_primaryKey`.
 - **Return values.** The table mutation field's scalar follows a single-column key (`Int`, `BigInt`,

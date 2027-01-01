@@ -288,7 +288,7 @@ Each query log entry carries a `CorrelationId`, assigned once per GraphQL reques
 | `EXCLUSION_VIOLATION` | Exclusion-constraint violation (PostgreSQL SQLSTATE `23P01`) |
 | `FOREIGN_KEY_VIOLATION` | Foreign-key violation, on every dialect (PostgreSQL SQLSTATE `23503`) |
 | `INVALID_VALUE` | Value the database could not read as its column's type |
-| `NOT_FOUND` | Unknown table or key, malformed address, or row scoped away by the read pipeline |
+| `NOT_FOUND` | Unknown table or key, malformed address, or row scoped away by the read pipeline. Also a nested row in `save` or `sync` that isn't under the parent it was sent with; nothing is saved |
 | `STATEMENT_TIMEOUT` | Statement cancelled by the database or driver at its time limit |
 | `CONNECTION_FAILED` | Database connection error (raised by the `ConnectionFailed` factory) |
 | `SCHEMA_ERROR` | Schema loading or parsing error (raised by the `SchemaError` factory) |

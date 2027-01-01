@@ -143,6 +143,9 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
         }
     }
 
+    // The back-off after a first failure: half of the 1 s base, as a pass outside the loop has no jitter.
+    private static readonly TimeSpan FirstRetry = TimeSpan.FromSeconds(0.5);
+
     private Task<DrainOutcome> DrainAsync(IEventSink sink, int maxAttempts = 5) =>
         OutboxDispatcher.DrainOnceAsync(
             _model, _factory, sink, logger: null, batchSize: 100, maxAttempts, CancellationToken.None);
@@ -156,7 +159,7 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
         var outcome = await DrainAsync(sink);
 
         outcome.Delivered.Should().Be(1);
-        outcome.FailedAttempts.Should().BeNull("a delivered pass has no failure");
+        outcome.NextRetry.Should().BeNull("a delivered pass has no failure");
 
         var (dispatched, attempts, dead) = await ReadRowAsync(outboxId);
         dispatched.Should().BeTrue("a delivered event is stamped dispatched_at");
@@ -178,7 +181,7 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
         var outcome = await DrainAsync(sink);
 
         outcome.Delivered.Should().Be(0);
-        outcome.FailedAttempts.Should().Be(1, "the post-increment attempt count feeds the backoff");
+        outcome.NextRetry.Should().Be(FirstRetry, "the post-increment attempt count feeds the backoff");
 
         var (dispatched, attempts, dead) = await ReadRowAsync(outboxId);
         dispatched.Should().BeFalse("a transient failure must NOT stamp dispatched_at");
@@ -197,7 +200,7 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
         var outcome = await DrainAsync(sink);
 
         outcome.Delivered.Should().Be(0);
-        outcome.FailedAttempts.Should().Be(1, "an escaped exception is a transient failure");
+        outcome.NextRetry.Should().Be(FirstRetry, "an escaped exception is a transient failure");
 
         var (dispatched, attempts, _) = await ReadRowAsync(outboxId);
         dispatched.Should().BeFalse();
@@ -258,7 +261,7 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
         var outcome = await DrainAsync(failKeyOne);
 
         outcome.Delivered.Should().Be(1, "only key \"2\" delivered");
-        outcome.FailedAttempts.Should().Be(1);
+        outcome.NextRetry.Should().Be(FirstRetry);
 
         (await ReadRowAsync(oneInsert)).attempts.Should().Be(1, "key \"1\" head failed once");
         (await ReadRowAsync(oneInsert)).dispatched.Should().BeFalse();
@@ -303,7 +306,7 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
 
         (await ReadRowAsync(healthy)).dispatched.Should().BeTrue("key \"2\" drains past the stuck key's full batch");
         outcome.Delivered.Should().Be(1);
-        outcome.FailedAttempts.Should().Be(1);
+        outcome.NextRetry.Should().Be(FirstRetry);
         failKeyOne.ReceivedSubjects.Should().Equal(new[] { "1", "2" },
             "key \"1\" is tried once at its head and its later rows are never handed over out of order");
         (await ReadRowAsync(stuck[0])).attempts.Should().Be(1);
@@ -332,7 +335,7 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
         var outcome = await DrainAsync(failWidgets);
 
         outcome.Delivered.Should().Be(1, "orders/1 delivered even though widgets/1 shares its subject and is stuck");
-        outcome.FailedAttempts.Should().Be(1, "only widgets/1 failed");
+        outcome.NextRetry.Should().Be(FirstRetry, "only widgets/1 failed");
 
         (await ReadRowAsync(widgetOne)).attempts.Should().Be(1, "the stuck widgets/1 was attempted and backed off");
         (await ReadRowAsync(widgetOne)).dispatched.Should().BeFalse("widgets/1 must stay pending for retry");
@@ -360,7 +363,7 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
 
         var outcome = await DrainAsync(sink, maxAttempts: 5);
 
-        outcome.FailedAttempts.Should().BeNull("a permanent refusal does not back the loop off");
+        outcome.NextRetry.Should().BeNull("a permanent refusal is not retried");
         outcome.DeadLettered.Should().Be(1);
         outcome.Delivered.Should().Be(1);
 
@@ -584,7 +587,7 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
         sink.ReceivedSubjects.Should().BeEmpty("every row in the batch is out of the subscription's tenant");
         outcome.Delivered.Should().Be(0);
         outcome.Consumed.Should().Be(2, "both rows of the batch were stamped without delivery");
-        OutboxDispatcher.NextDelay(outcome, batchSize: 2, () => 0.5)
+        OutboxDispatcher.NextDelay(outcome, batchSize: 2)
             .Should().Be(TimeSpan.Zero, "a full batch of consumed rows means more rows are queued");
     }
 

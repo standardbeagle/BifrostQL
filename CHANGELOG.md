@@ -260,6 +260,12 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **One failing outbox event no longer holds up the others.** After a failed delivery the dispatcher slept that
+  event's back-off, up to five minutes, and every event written meanwhile waited with it. Now only the failed event
+  waits, and later events of the same row wait behind it. The rest go at the next 5-second poll.
+- **`OutboxRequeue.RequeueAsync` sends the re-queued events at once.** Without a PostgreSQL wake channel, or while
+  another event was backing off, they waited for the dispatcher's next pass.
+
 - **PostgreSQL: a `char(n)` value read from a row finds that row again.** A key or filter value on a `character` column is
   compared in the column's type, so the padding PostgreSQL adds to a shorter value no longer matters.
 

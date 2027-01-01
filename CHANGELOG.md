@@ -72,6 +72,9 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **`_dbSchema.allowedActions` no longer offers writes that cannot happen.** Every view listed `create`, `update`
+  and `delete`. A view now lists only the inserts and deletes its database would accept, and `update` is left out of
+  any view or table without a primary key (unless filtered updates are enabled on it), where it changed nothing.
 - **The forms sample (`examples/forms-sample`) builds and its forms work.** It no longer compiled, its new, edit and
   detail links answered 404, and a submitted form went nowhere. It now needs .NET 10, serves every route it links to,
   checks and applies each create, update and delete to its in-memory rows, and sorts and searches its lists. It is

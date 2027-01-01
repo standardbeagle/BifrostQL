@@ -63,6 +63,8 @@ namespace BifrostQL.Server.Connectors
                     throw Fault($"{cache.Count} GraphQL endpoints are registered; set Connectors:Endpoint to the one holding the connections table.");
                 endpoint = cache.Paths[0];
             }
+            if (!cache.HasPath(endpoint))
+                throw Fault($"Connectors:Endpoint '{endpoint}' is not a registered GraphQL endpoint.");
             var inputs = await cache.GetValueAsync(endpoint);
             if (!inputs.TryGetValue("model", out var m) || m is not IDbModel model
                 || !inputs.TryGetValue("connFactory", out var f) || f is not IDbConnFactory connFactory)

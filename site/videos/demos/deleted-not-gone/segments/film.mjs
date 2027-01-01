@@ -11,6 +11,9 @@ const DANA = {name: 'Dana', role: 'manager', color: '#39c5cf'};
 const LIST = '{\n  products(sort: [id_asc]) { data { id name price } }\n}';
 const show = {rows: {path: 'data.products.data', title: 'products'}};
 
+// Asked before the recording starts: the film opens on this answer.
+export const setup = (d) => consoleIn(d, () => d.cf()).first({title: 'SQL Server', endpoint: 'shop', action: 'sql-rows', request: 'SELECT id, name, price FROM products ORDER BY id'});
+
 export default async function run(d) {
   const stage = stageClient(d);
   const page = `${stage.base}/console`;
@@ -24,20 +27,14 @@ export default async function run(d) {
   const table = () => cf().locator('#res table').first();
   const names = (a) => a.data?.products.data.map((p) => p.name).join();
 
-  await main.ready();
-  await d.stage();
-  await d.hideCursor();
-  await main.set(sql('SELECT id, name, price FROM products ORDER BY id'));
-  await cf().evaluate(() => window.consoleReveal());
+  must(d.prep.rows.length === 3, 'three products');
+  await main.open(table());
   const n1 = beat(d, 'n1');
-  await n1.at(1000);
-  must((await main.run()).rows.length === 3, 'three products');
-  await d.frame([table()], {pad: 60, ms: 1100, max: 1.5});
   await n1.said;
 
   await settings();
   const n2 = beat(d, 'n2');
-  await n2.at(5000); await light(1);
+  await n2.at(9800); await light(1);
   await n2.said;
 
   await consoleBack(ask(DANA, 'mutation {\n  products(delete: { id: 3, version: 1 })\n}', {hero: {path: 'data.products', label: 'rows deleted'}}));

@@ -72,14 +72,15 @@ namespace BifrostQL.Core.Resolvers
         /// <c>k😀</c> does not address row <c>k</c> on SQL Server's default collation. A key compares
         /// by equality alone: a character even that collation ignores (the plan's required
         /// characters, such as ✨) still compares as absent, as the key's unique index does.</para>
+        /// <para><paramref name="parameter"/> names the bound value where it is not under the column's own name.</para>
         /// </summary>
-        public static string KeyComparison(ISqlDialect dialect, IDbTable table, string column, object? value)
+        public static string KeyComparison(ISqlDialect dialect, IDbTable table, string column, object? value, string? parameter = null)
         {
             var columnRef = dialect.EscapeIdentifier(column);
             if (ToProviderValue(value) is string text && table.ColumnLookup.TryGetValue(column, out var keyColumn)
                 && dialect.PlanTextComparison(keyColumn.Collation, new[] { text }).Collation is { } collation)
                 columnRef = dialect.CollateText(columnRef, collation);
-            return $"{ComparisonColumn(dialect, columnRef, ColumnType(table, column), value)}={ComparisonPlaceholder(dialect, dialect.AssignmentPlaceholder(column, null), ColumnType(table, column), value)}";
+            return $"{ComparisonColumn(dialect, columnRef, ColumnType(table, column), value)}={ComparisonPlaceholder(dialect, dialect.AssignmentPlaceholder(parameter ?? column, null), ColumnType(table, column), value)}";
         }
 
         private static bool BindsAsText(object? value)

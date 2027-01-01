@@ -74,45 +74,53 @@ namespace BifrostQL.Core.Modules.History
         /// Both statements are direct SQL that never re-enter the mutation pipeline, so
         /// neither triggers history-of-history, and the erasure terminates by construction.
         /// </summary>
-        public async ValueTask EraseAsync(HistoryRecord record, MutationObserverContext context)
+        public ValueTask EraseAsync(HistoryRecord record, MutationObserverContext context)
+            => EraseRowsAsync(new[] { record }, context);
+
+        // One statement purges at most this many trails, or binds about four times as many values,
+        // well under every engine's parameter limit.
+        private const int RowsPerStatement = 500;
+        private const int TombstoneParameters = 2000;
+
+        /// <summary>Erases the rows of one table that <paramref name="records"/> name, as <see cref="EraseAsync"/> erases each.</summary>
+        internal static async ValueTask EraseRowsAsync(IReadOnlyList<HistoryRecord> records, MutationObserverContext context)
         {
-            var historyTable = ResolveHistoryTable(context.Model!, record.Table);
-            var entityId = JsonSerializer.Serialize(record.Key);
+            if (records.Count == 0)
+                return;
+            var entity = records[0].Entity;
+            var historyTable = ResolveHistoryTable(context.Model!, records[0].Table);
             var tableRef = context.Dialect!.TableReference(historyTable.TableSchema, historyTable.DbName);
+            var tombstones = records.Select(TombstoneOf).ToList();
 
-            // 1. Purge the entity's existing trail. entity_id is the row's serialized primary
-            //    key (row-unique), so this reaches only this entity's trail — it cannot cross
+            // 1. Purge the entities' existing trail. entity_id is the row's serialized primary
+            //    key (row-unique), so this reaches only these entities' trail — it cannot cross
             //    to another row, or, on a tenant-filtered table, to another tenant.
-            var purgeScope = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            foreach (var chunk in tombstones.Chunk(RowsPerStatement))
             {
-                [MetadataKeys.History.Column.Entity] = record.Entity,
-                [MetadataKeys.History.Column.EntityId] = entityId,
-            };
-            await MutationCommandExecutor.ExecuteNonQuery(
-                context.Connection!, context.Transaction,
-                HistoryErasure.BuildTrailPurgeSql(context.Dialect, historyTable, tableRef, record.Entity, entityId),
-                purgeScope, cancellationToken: context.CancellationToken);
+                var entityIds = chunk.Select(t => (string)t[MetadataKeys.History.Column.EntityId]!).ToList();
+                var purgeScope = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+                {
+                    [MetadataKeys.History.Column.Entity] = entity,
+                };
+                for (var i = 0; i < entityIds.Count; i++)
+                    purgeScope[HistoryErasure.EntityIdParameter(i)] = entityIds[i];
+                await MutationCommandExecutor.ExecuteNonQuery(
+                    context.Connection!, context.Transaction,
+                    HistoryErasure.BuildTrailPurgeSql(context.Dialect, historyTable, tableRef, entity, entityIds),
+                    purgeScope, cancellationToken: context.CancellationToken);
+            }
 
-            // 2. Record the payload-free tombstone.
-            var tombstone = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
-            {
-                [MetadataKeys.History.Column.Entity] = record.Entity,
-                [MetadataKeys.History.Column.EntityId] = entityId,
-                [MetadataKeys.History.Column.Op] = HistoryErasure.EraseOp,
-                [MetadataKeys.History.Column.Actor] = record.Actor?.ToString(),
-                [MetadataKeys.History.Column.ChangedAt] = record.ChangedAt,
-                [MetadataKeys.History.Column.Before] = null,
-                [MetadataKeys.History.Column.After] = null,
-                [MetadataKeys.History.Column.ChangedColumns] = JsonSerializer.Serialize(Array.Empty<string>()),
-            };
+            // 2. Record the payload-free tombstones.
+            await MutationCommandExecutor.InsertOwnRows(
+                context.Connection!, context.Transaction, context.Dialect, historyTable, tombstones, TombstoneParameters, context.CancellationToken);
+        }
 
-            if (record.TenantScopeColumn is not null)
-                tombstone[record.TenantScopeColumn] = record.TenantScopeValue;
-
-            var insertSql = MutationCommandExecutor.BuildInsertInto(
-                context.Dialect, historyTable, tableRef, tombstone.Keys) + ";";
-            await MutationCommandExecutor.ExecuteNonQuery(
-                context.Connection!, context.Transaction, insertSql, tombstone, cancellationToken: context.CancellationToken);
+        // An erasure's record holds no values, so its row is a tombstone once it says so.
+        private static Dictionary<string, object?> TombstoneOf(HistoryRecord record)
+        {
+            var tombstone = RowOf(record);
+            tombstone[MetadataKeys.History.Column.Op] = HistoryErasure.EraseOp;
+            return tombstone;
         }
 
         /// <summary>

@@ -45,8 +45,12 @@ export function useAssistantChat(client: ChatClient, onUnavailable?: () => void)
   const nextKey = useRef(0);
   const nextTurn = useRef(0);
 
-  // A new client is a new profile (or database): its conversation is another chat.
+  // A new client is a new profile (or database): its conversation is another chat. Not on mount: a
+  // question can be sent before this first runs, and there is nothing to clear yet.
+  const conversationClient = useRef(client);
   useEffect(() => {
+    if (conversationClient.current === client) return;
+    conversationClient.current = client;
     abort.current?.abort();
     setTurns([]);
     setConversationId(null);

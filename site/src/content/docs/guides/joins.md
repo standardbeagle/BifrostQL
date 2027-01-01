@@ -353,7 +353,7 @@ Use metadata rules to remove tables, prune bridges, disable synthetic foreign ke
 
 - **Row limits on nested collections:** Omitting `limit` on a paged child or many-to-many collection returns up to `100` rows per parent. Any explicit `limit` (and `limit: -1`) is clamped per parent to `:root { max-query-rows: N }` (default `10000`, minimum `2`). `limit: 0` returns an empty `data` array while still returning `total`. Paged collections append the child table's primary key ascending as a tie-break after any caller `sort`.
 - **Nesting under many-to-many:** Nesting another relationship field beneath a many-to-many collection is not supported and raises an execution error.
-- **Composite-key restrictions:** Composite foreign keys work for single-row and child-collection navigation, but relationship filters, `_agg` paths, and many-to-many collections require single-column keys and reject composite links.
+- **Composite-key restrictions:** Composite foreign keys join on every key column for single-row fields, child collections, and `_agg`, even on tables with a composite primary key. Relationship filters and many-to-many collections still need single-column keys and refuse composite links with an error.
 - **Nested `_agg`:** Per-row `_agg` fields are supported only on root table fields, not beneath a nested join.
 - **History target tables:** Tables configured as change-history targets have all relationship links stripped so trail rows are read only through `<table>History`.
 - **Verify discovered relationships:** Run `bifrost schema --config bifrostql.json` to inspect the generated SDL and its relationship fields, query `_dbSchema` at runtime, or run `bifrost config-validate` to check metadata rules before starting the server.

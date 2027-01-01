@@ -164,7 +164,7 @@ Profiles save to `profiles/<fingerprint>.bifrost.json` beside the vault file (`~
 The desktop app serves the [LLM chat endpoints](/BifrostQL/guides/llm-chat/) at `/_chat` when two conditions hold:
 
 1. `ANTHROPIC_API_KEY` is set in the environment that launches `bifrostui`. The app reads the key only from the environment, never from configuration, the vault, or the UI, and never logs it or returns it from `/api/*`.
-2. The connected database defines a [chat table pair](/BifrostQL/guides/llm-chat/#declare-the-chat-pair): one table marked `chat-conversations: enabled` and one marked `chat-messages: enabled`. Conversations are stored in those tables.
+2. The connected database defines a [chat table pair](/BifrostQL/guides/llm-chat/#2-configure-authentication-and-chat-metadata): one table marked `chat-conversations: enabled` and one marked `chat-messages: enabled`. Conversations are stored in those tables.
 
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-...

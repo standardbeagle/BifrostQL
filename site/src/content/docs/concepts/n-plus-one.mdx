@@ -1,0 +1,202 @@
+---
+title: "Solving the GraphQL N+1 Query Problem in .NET"
+description: "How BifrostQL turns a nested GraphQL request into one batched SQL round trip per root field, with no DataLoader code to write."
+---
+
+import DemoVideo from '../../../components/DemoVideo.astro';
+
+Loading 100 orders with their customers, line items, and product names from the `shop` database in a loop turns one screen into 398 database round trips. BifrostQL reads your database schema, plans a nested GraphQL request before running SQL, and sends all four queries in one round trip with no batch loaders to write. If your database sits outside SQL Server, PostgreSQL, MySQL, and SQLite (see [SQL Dialects](/BifrostQL/reference/dialects/)), or you want hand-written resolvers with custom SQL, a resolver-based library fits better.
+
+<DemoVideo scene="n-plus-one" title="The N+1 problem: 398 database trips down to one" description="A hand-written C# order list hits SQL Server 101 times for customers and 398 times once line items and products are added, while BifrostQL returns the same 100 orders in four queries and one trip." />
+
+## How the N+1 problem happens
+
+The N+1 query problem happens when code runs 1 query to load N rows, then runs 1 extra query per row to load related records.
+
+In the film above, Maya builds an order list in C# with Dapper, a lightweight SQL library, over a `shop` database holding 100 orders, 30 customers, 197 order lines, and 3 products. Her loop loads 100 rows from `orders`, then queries `customers` once per order: **101 round trips** for one page.
+
+When the people who pack the boxes ask what goes in each one, Maya adds `order_items` and `products` inside the loop. Each of the 100 orders now queries `order_items`, and each of the 197 returned lines queries `products`, giving `1 + 100 + 100 + 197 = 398` round trips. Each trip waits for a network reply before the loop asks for the next row.
+
+## Four queries in one round trip
+
+BifrostQL runs inside your ASP.NET Core app. You register your database provider with `DbConnFactoryResolver.Register`, pass your connection string and options to `builder.Services.AddBifrostQL(...)`, and map the endpoint with `app.UseBifrostQL()` (see the [Quickstart](/BifrostQL/getting-started/) for the full setup).
+
+Send this GraphQL request against `shop` to fetch the same orders, customers, line items, and products as Maya's loop:
+
+```graphql
+{
+  orders(limit: 100) {
+    data {
+      id
+      customers {
+        name
+      }
+      order_items {
+        data {
+          quantity
+          products {
+            name
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+On the film's 100-order `shop` database in SQL Server, that request sends **4 SQL statements in 1 round trip** and returns 100 orders, 30 customers, 197 order lines, and 3 products, with each statement running once. Asking for 10 orders (`orders(limit: 10)`) runs the same 4 statements. The [Quickstart](/BifrostQL/getting-started/) `shop` starts with five orders, and because statement counts don't depend on row count, running this request there sends the same 4 statements with fewer rows.
+
+These are the two statement counts measured on the film's 100-order SQL Server database:
+
+| Selection on `orders(limit: 100)` | SQL statements | Round trips | Rows returned per statement |
+| --- | --- | --- | --- |
+| `orders` + `customers` | 2 | 1 | 100, 30 |
+| `orders` + `customers` + `order_items` + `products` | 4 | 1 | 100, 30, 197, 3 |
+
+Selecting `total` on the root field adds one count statement in the same round trip. The same nested request answers on PostgreSQL and MySQL too, and the round trips were counted on SQL Server.
+
+BifrostQL emits one SQL statement for each table field you select: the root field plus each nested relationship field, plus one count statement for root `total` and one `GROUP BY` statement for a root `_agg` field. Querying the same table twice emits two statements. Aliasing `customers` twice (`orders(limit: 2) { data { a: customers { name } b: customers { email } } }`) runs 3 statements across 2 tables, and nesting `customers` through `orders` back to `customers` also runs 3.
+
+Round trips scale with root fields, so requesting two root fields in one document (`{ orders(limit: 2) { data { id } } products { data { id } } }`) sends 2 separate batches. A `<table>Pivot` field also takes 2 round trips (one to discover pivot values and one for the cross-tab).
+
+## Inspect the SQL your request sends
+
+To see the exact batch BifrostQL sends on your own `shop` database, turn on `LogSql` and set `SlowQueryThresholdMs` to `0` in `appsettings.json`:
+
+```json
+{
+  "BifrostQL": {
+    "Logging": {
+      "LogSql": true,
+      "SlowQueryThresholdMs": 0
+    }
+  }
+}
+```
+
+A threshold of `0` makes every query count as slow, so `QueryLoggingObserver` logs each one as a warning with the semicolon-joined SQL:
+
+```text
+Slow query: Table=orders Duration=...ms RowCount=... Sql=<statements joined with ;> CorrelationId=...
+```
+
+Parameter values aren't logged. Remove both settings once you finish debugging so BifrostQL stops logging every request. To capture the SQL in code instead, register a custom `IQueryObserver` with `AddQueryObserver<T>()` and read `context.Sql` during `QueryPhase.AfterExecute`.
+
+## How BifrostQL runs a nested request
+
+Batching libraries like DataLoader collect keys after resolvers start running, while SQL compilers fold everything into one joined query. BifrostQL plans each table root field upfront and executes it as a single batch.
+
+### 1. Plan the selection tree
+
+Before opening a query, BifrostQL parses the root field's GraphQL selection into a query tree. That gives it every table, relationship, filter, sort order, and page window upfront.
+
+### 2. Generate one SQL statement per selected table field
+
+For `{ orders(limit: 2) { data { id customers { name } } } }`, BifrostQL generates these two SQL Server statements:
+
+```sql
+-- Statement 1: Root table (customer_id is added automatically for stitching)
+SELECT [id] [id],[customer_id] [customer_id]
+FROM [dbo].[orders]
+ORDER BY [id] asc OFFSET 0 ROWS FETCH NEXT 2 ROWS ONLY;
+
+-- Statement 2: Joined customers scoped to the paged order rows
+SELECT [a].[JoinId] [src_id], [b].[name] AS [name]
+FROM (
+  SELECT DISTINCT [JoinId]
+  FROM (
+    SELECT [customer_id] AS [JoinId]
+    FROM [dbo].[orders]
+    ORDER BY [id] asc OFFSET 0 ROWS FETCH NEXT 2 ROWS ONLY
+  ) [p]
+) [a]
+INNER JOIN [dbo].[customers] [b] ON [a].[JoinId] = [b].[id]
+```
+
+Statement 1 selects `[customer_id]` automatically even though the request only asked for `id`, so BifrostQL can match each customer back to its order. Statement 2 uses a derived table in `FROM` that repeats the parent's filter if any, its `ORDER BY` with a primary-key tie-break, and its `OFFSET` and `FETCH NEXT` window. The outer query deduplicates those keys with `SELECT DISTINCT` and joins to `customers` with `INNER JOIN`. Because each child statement reruns its parent's page query to collect join keys, deep nesting repeats that work at every level.
+
+### 3. Send the batch in one command
+
+BifrostQL joins the root field's statements with `";\r\n"` so they travel in one database command, and reads the result sets back in order with `NextResultAsync`.
+
+### 4. Stitch rows in memory
+
+BifrostQL maps each result set to its node in the query tree and attaches child rows to their parents using `src_id`, assembling the GraphQL response in memory with no extra database calls.
+
+### Paged nested collections, totals, and aggregates
+
+One-to-many and many-to-many nested fields return the same paged wrapper (`data`, `total`, `offset`, `limit`) as root fields. A plain `LIMIT` or `FETCH NEXT` on a joined child query would cap rows across all parents combined, letting one parent's children crowd out another's. Instead, BifrostQL uses SQL window functions partitioned by the parent join key and filters the outer `SELECT` to each parent's page:
+
+```sql
+SELECT * FROM (
+  SELECT [a].[JoinId] [src_id], [b].[quantity] AS [quantity], [b].[product_id] AS [product_id],
+    ROW_NUMBER() OVER (PARTITION BY [a].[JoinId] ORDER BY [b].[id] asc) AS [__rn],
+    COUNT(*) OVER (PARTITION BY [a].[JoinId]) AS [__total]
+  ...
+```
+
+All four dialects share this window-function paging implementation. Running `customers(limit: 3) { data { name orders(limit: 2, sort: [id_desc]) { total limit offset data { id } } } }` gives each customer up to 2 orders with its own `total`, and omitting `limit` or `offset` on a nested collection echoes `null` for those fields.
+
+Because the child query already computes `COUNT(*) OVER (PARTITION BY [a].[JoinId])`, selecting `total` on a nested collection adds no extra SQL statement. On SQL Server without a filter, the root `total` count statement reads `sys.partitions` (`index_id IN (0, 1)`) and falls back to `SELECT COUNT(*)` if no partition row matches. With a filter, it runs a parameterized query such as `SELECT COUNT(*) FROM [dbo].[orders] WHERE [orders].[status] = @p0`.
+
+Selecting a root aggregate such as `orders { data { id items: _agg(value: {order_items: {column: quantity}}, operation: Sum) } }` adds one `GROUP BY` statement to the same batch. Putting `_agg` under a nested table field is rejected with `_agg is supported only on root table fields, not under 'orders'.`
+
+BifrostQL refuses a relationship field nested inside a many-to-many collection. Query the many-to-many collection without a further nested field.
+
+## Limits and safeguards
+
+Before generating SQL, BifrostQL applies a row ceiling to every query window: the root query, the derived table that collects join keys, each parent's nested collection, and non-paged flat collections across the query.
+
+| Setting | Default | Behavior |
+| --- | --- | --- |
+| Omitted `limit` | `100` rows | BifrostQL returns up to 100 rows when a query omits `limit`. |
+| `max-query-rows` metadata | `10,000` rows | This ceiling caps `limit: -1` (all matching rows) and any larger `limit`; query `{ _maxQueryRows }` to read it. |
+| `limit: 0` | `0` rows | Passing `0` returns an empty `data` array while `total` still counts all matching rows. |
+| `BifrostQL:MaxQueryDepth` | `20` levels | This option caps selection nesting; `0` or negative values fall back to `20` instead of disabling it. |
+| `BifrostQL:MaxQueryComplexity` | Off | Setting a positive integer caps a request's calculated complexity score. |
+
+Setting `:root { max-query-rows: 3 }` in your BifrostQL metadata rules (schema-level config; see [Configuration Reference](/BifrostQL/reference/configuration/)) caps omitted `limit`, `limit: 50`, and `limit: -1` at 3 rows per page. It also caps each parent's nested collection at 3 rows while `total` still reports the full count.
+
+When a request crosses the default `MaxQueryDepth` of `20`, BifrostQL rejects it before running SQL with `extensions.code` set to `COMPLEXITY` (`Query is too nested to execute. Maximum depth is 21 levels; maximum allowed on this endpoint is 20.`). Lower `MaxQueryDepth` (and optionally set `MaxQueryComplexity`) under `BifrostQL` in `appsettings.json` if your API doesn't need 20 levels of nesting:
+
+```json
+{
+  "BifrostQL": { "MaxQueryDepth": 3 }
+}
+```
+
+With `MaxQueryDepth` set to `3`, a deeper query fails with:
+
+```text
+Query is too nested to execute. Maximum depth is 6 levels; maximum allowed on this endpoint is 3.
+```
+
+When a request crosses `MaxQueryComplexity`, BifrostQL rejects it with a message such as:
+
+```text
+Query is too complex to execute. Complexity is 1302; maximum allowed on this endpoint is 5.
+```
+
+Test your complexity threshold before rolling it out: a very small value also refuses schema-inspection queries such as `_dbSchema`.
+
+## Comparing N+1 approaches
+
+In .NET, Hot Chocolate (hand-written resolvers with DataLoaders) and BifrostQL (schema-driven query planning, where you give up custom resolvers in exchange for writing no loader code) are two examples. If you're also weighing standalone or Node.js tools, the table below compares how six common options avoid N+1.
+
+| Tool | How it avoids N+1 | What you write |
+| --- | --- | --- |
+| **Hot Chocolate** (.NET) | It pairs GreenDonut (Hot Chocolate's DataLoader library) with `IQueryable` projections, and its loaders accept selections and `QueryContext<T>`. | You write a `[DataLoader]` batch method per relationship; a source generator registers them through one `Add...DataLoaders()` call. |
+| **DataLoader** (JS, .NET, others) | Facebook's JavaScript DataLoader collects keys during an event-loop tick, caches them per request, and runs one batch per loader per tick. | You write and wire batch loaders for your resolvers. |
+| **BifrostQL** (.NET) | It generates one SQL statement for each selected table field and batches them per root field. | You write no batch loaders; it reads your SQL Server, PostgreSQL, MySQL, or SQLite schema. |
+| **Hasura** (Standalone) | In v2, its PostgreSQL engine compiles queries into joined SQL; it connects to multiple SQL databases and warehouses as a separate service. | You write no batch loaders; it reads your database schema. |
+| **PostGraphile** (Node.js) | It compiles GraphQL to SQL on PostgreSQL using look-ahead or Grafast planning. | You write no batch loaders; it reads your PostgreSQL schema. |
+| **Prisma** (Node.js) | It pairs automatic `findUnique()` batching with `include` queries and a `relationLoadStrategy` option (`join` or `query`, a preview feature in the v6 docs). | You pass `include` options or call `findUnique()` in your queries. |
+
+## Related
+
+- [Automatic Table Joins](/BifrostQL/guides/joins/): explicit joins, composite keys, and many-to-many setup when foreign keys aren't enough.
+- [Filtering, Sorting, and Paging](/BifrostQL/guides/queries/): how to filter, sort, and page root and nested results.
+- [Configuration Reference](/BifrostQL/reference/configuration/): where to set `MaxQueryDepth`, `MaxQueryComplexity`, logging, and metadata rules.
+- [GraphQL API Limits](/BifrostQL/reference/graphql-api/#limits): default page sizes, row ceilings, and batch caps.
+- [SQL Dialects](/BifrostQL/reference/dialects/): engine-specific behavior beyond SQL Server.
+- [Quickstart](/BifrostQL/getting-started/): the shop database script and full ASP.NET Core setup.

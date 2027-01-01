@@ -167,6 +167,8 @@ export function consoleIn(d, frame) {
       await frame().evaluate(() => document.getElementById('run').click());
       const answer = await answered(n);
       await d.frame([{x: 0, y: 0, width, height: width * 9 / 16}], {pad: 0, max: 3, ms: 0});
+      // Drawn once before it returns: a move set before that starts nowhere, and the film opens still.
+      await d.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       return answer;
     },
     open: (target, {ms = 3200, pad = 60, max = 1.5} = {}) => (target ? d.frame([target], {pad, max, ms, wait: false}) : d.frame([onPage(d, {x: 0, y: 0, width: 1920, height: 1080})], {pad: 0, scale: 1, ms, wait: false})),

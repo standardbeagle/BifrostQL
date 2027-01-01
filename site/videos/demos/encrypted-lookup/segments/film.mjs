@@ -1,6 +1,7 @@
 // encrypted-lookup: one continuous take on the stage's frame page.
 //
 //   1. customers in SQL Server, addresses in plain text.
+//      Encrypted alone, in a shop of its own, Dana's lookup is refused.
 //   2. The one rule in the host's own appsettings.json.
 //   3. The three addresses written back through the API; SQL Server has
 //      ciphertext and fingerprints.
@@ -27,6 +28,9 @@ const WRITE = `mutation {
 }`;
 const DANA = {name: 'Dana', role: 'support', color: '#39c5cf'}, SAM = {name: 'Sam', role: 'warehouse', color: '#e3b341'};
 
+// Asked before the recording starts: the film opens on this answer.
+export const setup = (d) => consoleIn(d, () => d.cf()).first({title: 'SQL Server', endpoint: 'shop', action: 'sql-rows', request: 'SELECT id, name, email FROM customers ORDER BY id'});
+
 export default async function run(d) {
   const stage = stageClient(d);
   const page = `${stage.base}/console`;
@@ -36,45 +40,48 @@ export default async function run(d) {
   const sql = (request, more = {}) => ({title: 'SQL Server', endpoint: 'shop', action: 'sql-rows', request, ...more});
 
   // --- 1. Plain text ------------------------------------------------------------------------------
-  await main.ready();
-  await d.stage();
-  await d.hideCursor();
-  await main.set(sql('SELECT id, name, email FROM customers ORDER BY id'));
-  await cf().evaluate(() => window.consoleReveal());
-  const n1 = beat(d, 'n1');
-  await n1.at(1200);
-  const before = await main.run();
+  const before = d.prep;
   must(before.rows.map((r) => r.email).join() === PLAIN.join(), `three addresses in plain text (${JSON.stringify(before.rows)})`);
-  await d.frame([cf().locator('#res table')], {pad: 50, ms: 1100, max: 1.5});
+  await main.open(cf().locator('#res table'), {pad: 50});
+  const n1 = beat(d, 'n1');
   await n1.said;
+
+  // --- 2. Encryption alone: the lookup is refused ---------------------------------------------------
+  await cut(d, () => main.set({title: 'SQL Server', endpoint: 'shop · first try', action: 'sql-alone', request: 'SELECT id, name, LEFT(email, 40) AS email\nFROM customers ORDER BY id'}));
   const n2 = beat(d, 'n2');
-  await d.unfocus({ms: 1200});
+  await n2.at(700);
+  const alone = await main.run();
+  must(alone.rows.length === 3 && alone.rows.every((r) => !r.email.includes('@')), `the first try holds ciphertext only (${JSON.stringify(alone.rows)})`);
+  await n2.at(3800);
+  await main.set({...ask(DANA, FIND, {hero: {label: 'refused'}}), endpoint: 'POST /graphql · first try', action: 'alone-dana'});
+  const lost = await main.click();
+  must(lost.errors?.[0].message === 'A requested column may not be used in a filter, sort, or aggregate.', `Dana's lookup is refused (${JSON.stringify(lost)})`);
   await n2.said;
 
-  // --- 2. The rule --------------------------------------------------------------------------------------
+  // --- 3. The rule --------------------------------------------------------------------------------------
   await cut(d, () => showMain(d, `${stage.base}/settings`, () => !!document.querySelector('[data-mark="0"]'), {cover: false}));
   const n3 = beat(d, 'n3');
-  await n3.at(4600);
+  await n3.at(8500);
   await cf().evaluate(() => window.mark(0));
   await n3.said;
 
-  // --- 3. Written once through the API ----------------------------------------------------------
+  // --- 4. Written once through the API ----------------------------------------------------------
   await cut(d, async () => {
     await showMain(d, page, () => typeof window.consoleSet === 'function', {cover: false});
     await main.set(ask(DANA, WRITE));
   });
   const n4 = beat(d, 'n4');
-  await n4.at(1800);
+  await n4.at(4700);
   const written = await main.click();
   must(!written.errors && [written.data.a, written.data.b, written.data.c].map(Number).join() === '1,2,3', `the three rows are written (${JSON.stringify(written)})`);
-  await n4.at(5400);
+  await n4.at(6900);
   await main.set(sql(TABLE));
   const after = await main.run();
   must(after.rows.length === 3 && after.rows.every((r) => !r.email.includes('@') && /^[0-9a-f]{16}$/.test(r.email_bidx)), `ciphertext and fingerprints (${JSON.stringify(after.rows)})`);
   await n4.said;
   await d.hold('payoff: no address left in the table', 600);
 
-  // --- 4. Dana finds her, Sam sees a mask --------------------------------------------------------
+  // --- 5. Dana finds her, Sam sees a mask --------------------------------------------------------
   await cut(d, () => main.set(ask(DANA, FIND, {hero: {path: 'data.customers.data.0.email', label: 'email', small: true}})));
   const n5 = beat(d, 'n5');
   await n5.at(2600);
@@ -95,7 +102,7 @@ export default async function run(d) {
   await n6.said;
   await d.hold('payoff: one lookup, two views', 600);
 
-  // --- 5. What SQL Server ran, and the limits ------------------------------------------------------
+  // --- 6. What SQL Server ran, and the limits ------------------------------------------------------
   await cut(d, async () => {
     await unsplit(d);
     await showMain(d, `${page}?sql`, () => typeof window.consoleSet === 'function', {cover: false});

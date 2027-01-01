@@ -5,7 +5,7 @@ description: How to design and build a product on BifrostQL. BifrostQL is the ap
 
 # Building an app on BifrostQL
 
-Read the public guide first: `site/src/content/docs/guides/building-apps.md`
+Read the public guide first: `site/src/content/docs/guides/building-apps.mdx`
 (https://dev.standardbeagle.com/BifrostQL/guides/building-apps/). This skill is the short form for agents.
 
 ## The model

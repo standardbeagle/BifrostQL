@@ -1,7 +1,7 @@
 // Upstream for delete-history-too: the engine spawns this, waits for the frame page on
 // PORT, records, then SIGTERMs it.
 //
-// The quickstart's shop with soft delete and change history on customers. The
+// The quickstart's shop with soft delete and change history on products. The
 // `pass` action restarts the host with `retain: 30d`, which runs a purge pass
 // at start, and answers with the pass's own log line.
 import fs from 'node:fs';
@@ -14,18 +14,17 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const PORTS = {frame: Number(process.env.PORT || 5551), host: 5553};
 const demo = (name, file) => path.join(here, '..', name, 'db', file);
 const ROOT = ':root { history-table: dbo.__history; user-audit-key: user_id }';
-const CUSTOMERS = 'dbo.customers { soft-delete: deleted_at; soft-delete-by: deleted_by; soft-delete-hard-role: purge_admin; history: enabled';
-const RETAIN = [ROOT, `${CUSTOMERS}; retain: 30d }`];
+const PRODUCTS = 'dbo.products { soft-delete: deleted_at; soft-delete-by: deleted_by; soft-delete-hard-role: purge_admin; history: enabled';
+const RETAIN = [ROOT, `${PRODUCTS}; retain: 30d }`];
 
 await runUpstream('delete-history-too', path.join(here, 'out', '.work', 'stage'), async (stage) => {
   stage.build({projects: [HOST_PROJECT]});
   const db = stage.database('sqlserver', 'shop', {name: 'Shop',
-    schema: [demo('quickstart', 'shop.sql'), demo('price-history', 'history.sql'), demo('delete-history-too', 'customers.sql')]});
+    schema: [demo('quickstart', 'shop.sql'), demo('price-history', 'history.sql'), demo('delete-history-too', 'products.sql')]});
   const people = signedIn({issuer: 'shop-dev', audience: 'shop-api', people: {
     dana: {name: 'Dana', roles: ['manager']},
-    petra: {name: 'Petra', roles: ['purge_admin']},
   }});
-  const host = await stage.startHost('host', {db, port: PORTS.host, provider: 'sqlserver', metadata: [ROOT, `${CUSTOMERS} }`], project: HOST_PROJECT,
+  const host = await stage.startHost('host', {db, port: PORTS.host, provider: 'sqlserver', metadata: [ROOT, `${PRODUCTS} }`], project: HOST_PROJECT,
     ...people.host, readyHeaders: people.headers.dana,
     settings: {...people.host.settings, Logging: {LogLevel: {Default: 'Warning', 'BifrostQL.Core.Modules.Retention.RetentionPurgeEngine': 'Information'}}}});
   stage.consoleActions({db, graphql: host.graphql, people});
@@ -39,7 +38,7 @@ await runUpstream('delete-history-too', path.join(here, 'out', '.work', 'stage')
     }
     throw new Error('no purge pass within 15 s of the restart');
   };
-  stage.actions['age'] = async () => { db.sql("UPDATE customers SET deleted_at = DATEADD(day, -31, deleted_at) WHERE deleted_at IS NOT NULL\nGO\n"); return {text: 'ok'}; };
+  stage.actions['age'] = async () => { db.sql("UPDATE products SET deleted_at = DATEADD(day, -31, deleted_at) WHERE deleted_at IS NOT NULL\nGO\n"); return {text: 'ok'}; };
 
   stage.routes['/console'] = async () => ({body: consolePage({title: 'GraphQL'})});
   stage.routes['/settings'] = async () => ({body: settingsPage('appsettings.json', 'the BifrostQL host · password masked', stage.shownSettings('host'),

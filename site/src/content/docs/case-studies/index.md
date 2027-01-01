@@ -1,38 +1,42 @@
 ---
-title: "BifrostQL Case Studies: Admin, Multi-Tenant, Legacy"
-description: "Three end-to-end BifrostQL walkthroughs: a web admin beside a legacy WPF app, a curated admin with a raw SQL console, and a multi-tenant SaaS back office."
+title: "BifrostQL Case Studies: Web Admin, Ops, and Multi-Tenant"
+description: "Three BifrostQL walkthroughs: a new web admin for a legacy WPF desktop app, a two-tier ops portal with raw SQL, and a multi-tenant PostgreSQL back office."
 ---
 
-Each case study takes an invented company and database and walks through a BifrostQL deployment from server setup to client code. The companies and schemas are simulated, and each walkthrough combines ASP.NET Core configuration, metadata rules, and React UI code to illustrate one deployment pattern.
-
-If you have not installed BifrostQL yet, start with [Installation & Setup](/BifrostQL/getting-started/). For runnable projects in this repository, see [Example Projects](/BifrostQL/getting-started/examples/).
-
-## Prerequisites
-
-All three walkthroughs target ASP.NET Core on .NET 9, 10, or 11 (`BifrostQL.Server`) and a React front end using [`@standardbeagle/edit-db`](/BifrostQL/guides/embedded-editor/).
+Suppose you have an existing SQL database and need a web admin, an operations console, or a multi-tenant back office. BifrostQL turns a SQL database into a GraphQL API, and [metadata rules](/BifrostQL/reference/configuration/) control access and writes (such as hiding an internal table). Each walkthrough follows an invented company and database from server config and metadata rules to a React screen. If none of the three matches your setup, start with [Installation & Setup](/BifrostQL/getting-started/) or browse [Example Projects](/BifrostQL/getting-started/examples/).
 
 ## Compare the case studies
 
-| Case study | Database | Auth model | Key metadata rules | Client stack |
-|---|---|---|---|---|
-| [Web admin for a WPF LOB app](/BifrostQL/case-studies/wpf-lob-admin/) | SQL Server | Local auth (`AddBifrostLocalAuth` + TOTP MFA) | `visibility: hidden`, `policy-actions: read`, `populate`, `label`, `raw-sql: disabled` | `@standardbeagle/edit-db` |
-| [Curated admin + raw SQL console](/BifrostQL/case-studies/two-tier-admin/) | SQL Server | Local auth (`app_users.roles`) | `soft-delete`, `soft-delete-by`, `populate`, `raw-sql`, `raw-sql-role`, `raw-sql-timeout`, `raw-sql-max-rows` | `@standardbeagle/edit-db` + custom SQL console |
-| [Multi-tenant SaaS back office](/BifrostQL/case-studies/multi-tenant-saas/) | PostgreSQL | Local auth (`tenant_id` + `roles`) | `tenant-filter`, `soft-delete`, `soft-delete-by`, `populate` | `@standardbeagle/edit-db` + custom React screens |
+Every walkthrough uses ASP.NET Core on .NET 9, 10, or 11 (`BifrostQL.Server`) and a React front end with [`@standardbeagle/edit-db`](/BifrostQL/guides/embedded-editor/), BifrostQL's embeddable data editor. All three use built-in local authentication ([`AddBifrostLocalAuth`](/BifrostQL/guides/authentication/)), so you need an authenticator app for the sign-ins.
+
+| Case study | Database | What decides access | What it shows |
+|---|---|---|---|
+| [Web Admin Portal for a Legacy WPF SQL Server App](/BifrostQL/case-studies/wpf-lob-admin/) | SQL Server | Hidden internal tables, a read-only history table, and raw SQL turned off. | The desktop app stays unchanged while a browser admin runs beside it; the walkthrough adds only a nullable column and new tables to the database the desktop app uses. Read this one if you need to add a web admin without touching an existing client. |
+| [Admin Portal with a Role-Gated Raw SQL Console](/BifrostQL/case-studies/two-tier-admin/) | SQL Server | Role-gated raw SQL with row and timeout limits. | Support staff edit records through the generated GraphQL API where deletes mark rows instead of removing them, while on-call engineers run SQL directly in a console. Read this one if one portal must serve both guarded editing and ad-hoc SQL. |
+| [Multi-Tenant SaaS Back Office with BifrostQL](/BifrostQL/case-studies/multi-tenant-saas/) | Written steps use PostgreSQL; the recording runs on SQL Server. | Per-tenant row isolation where a role never lifts the tenant filter; support staff reach other tenants through a separate path that the study sets up. | One shared database serves multiple customers, pairing the data editor with custom React screens. Read this one if you are building a multi-tenant SaaS back office. |
 
 ## The case studies
 
-### [Adding a web admin to an existing WPF LOB app](/BifrostQL/case-studies/wpf-lob-admin/)
+### [Web Admin Portal for a Legacy WPF SQL Server App](/BifrostQL/case-studies/wpf-lob-admin/)
 
-*Meridian Supply Co.* runs a ten-year-old WPF order-management app against SQL Server. The desktop client stays untouched. BifrostQL adds a browser admin beside it with a schema-driven UI, server-populated audit columns, read-only history tables, and hidden internal tables, with no stored procedures and no changes to the existing tables.
+*Meridian Supply Co.* runs a Windows Presentation Foundation (WPF) order-management app against SQL Server. Metadata rules hide `sync_state` and `app_users` with `visibility: hidden`, lock `price_history` to read-only with `policy-actions: read`, and keep raw SQL off with `raw-sql: disabled`. Other metadata rules set display labels with `label` and fill `updated_by` on writes with `populate`.
 
-### [Two admin sections: application API vs. raw SQL](/BifrostQL/case-studies/two-tier-admin/)
+You don't add stored procedures or change existing columns. The walkthrough only adds a nullable `updated_by` column (`NVARCHAR(128)`) on `dbo.customers`, `dbo.orders`, and `dbo.products`, plus `dbo.app_users` and six `_bifrost_auth_*` tables for local authentication.
 
-*Brightline Bookings* serves one SQL Server database through one admin portal with two sections. Support staff work in a curated admin backed by the generated GraphQL API, where soft deletes (`soft-delete`, `soft-delete-by`) and audit columns (`populate`) are enforced on the server. On-call engineers get an ops console powered by `_rawQuery` that is role-gated, row-capped, and time-boxed.
+### [Admin Portal with a Role-Gated Raw SQL Console](/BifrostQL/case-studies/two-tier-admin/)
 
-### [Multi-tenant field-service SaaS back office](/BifrostQL/case-studies/multi-tenant-saas/)
+*Brightline Bookings* splits one SQL Server admin portal by the roles in `app_users.roles`. Support staff use the generated GraphQL API, where metadata rules mark rows deleted instead of removing them (`soft-delete`), record who deleted them (`soft-delete-by`), and fill audit columns on writes (`populate`).
 
-*Fieldstone* stores every customer's data in one PostgreSQL database, keyed by `tenant_id`. The walkthrough covers tenant scoping with `tenant-filter`, role-gated cross-tenant support access, soft delete with `soft-delete-by`, and server-populated audit columns so client code does not pass a tenant ID.
+On-call engineers get a second section with a SQL console powered by [`_rawQuery`](/BifrostQL/reference/metadata-keys/#raw-sql), BifrostQL's raw SQL GraphQL field. The walkthrough configures metadata rules to enable it (`raw-sql`), require a role (`raw-sql-role`), cap returned rows (`raw-sql-max-rows`), and set a query timeout (`raw-sql-timeout`).
 
-## Walkthrough structure and related guides
+### [Multi-Tenant SaaS Back Office with BifrostQL](/BifrostQL/case-studies/multi-tenant-saas/)
 
-Each walkthrough covers the company and its constraints, the BifrostQL features chosen for them, the server and client setup in build order, and the boilerplate the setup avoids. Every page links to the matching guide or [Configuration Reference](/BifrostQL/reference/configuration/) the first time a feature appears.
+*Fieldstone* isolates each customer's rows in PostgreSQL by filtering on `tenant_id` with [`tenant-filter`](/BifrostQL/reference/metadata-keys/#security). Because `tenant-filter` has no bypass role, cross-tenant support access is an explicit exception using a role-gated `_rawQuery` or a separate endpoint.
+
+The walkthrough configures the same `soft-delete`, `soft-delete-by`, and `populate` metadata rules as the previous study, and adds custom React screens beside `@standardbeagle/edit-db`.
+
+## Related
+
+- [Installation & Setup](/BifrostQL/getting-started/): Start here if you haven't installed BifrostQL yet.
+- [Example Projects](/BifrostQL/getting-started/examples/): Browse runnable repository projects if you'd rather read working code first.
+- [Configuration Reference](/BifrostQL/reference/configuration/): Look up the server options and metadata rule keys these walkthroughs configure.

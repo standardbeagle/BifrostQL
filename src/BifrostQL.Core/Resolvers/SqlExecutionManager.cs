@@ -478,6 +478,12 @@ namespace BifrostQL.Core.Resolvers
         {
             var dialect = connFactory.Dialect;
 
+            // Checked here as well as in Create, which knows only the database name: the caller
+            // named the column by its GraphQL name.
+            if (request.RowKeys.Contains(request.PivotColumn, StringComparer.OrdinalIgnoreCase))
+                throw new BifrostExecutionError(
+                    $"Pivot column '{request.PivotColumnGraphQlName}' must not appear in group-by columns.");
+
             // Validate shape (column existence, pivot-not-in-rowKeys) before any SQL,
             // so a bad request fails fast with an authored message. The shape errors are
             // tagged as client-facing HERE — every message the two callees author is

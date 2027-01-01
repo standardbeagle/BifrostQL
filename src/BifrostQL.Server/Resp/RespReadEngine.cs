@@ -799,7 +799,7 @@ namespace BifrostQL.Server.Resp
                     return FormatInstant(offset.UtcDateTime);
                 case DateTime dateTime:
                     return kind == KeyColumnKind.DateTimeOffset
-                        ? FormatInstant(dateTime.Kind == DateTimeKind.Local ? dateTime.ToUniversalTime() : DateTime.SpecifyKind(dateTime, DateTimeKind.Utc))
+                        ? FormatInstant(UtcInstant.Of(dateTime))
                         : FormatInstant(dateTime);
                 case Guid guid:
                     return guid.ToString("D");

@@ -88,7 +88,7 @@ public sealed class PolicyMutationTransformer : IMutationTransformer, IModuleNam
         if (data is null) throw new ArgumentNullException(nameof(data));
         if (context is null) throw new ArgumentNullException(nameof(context));
 
-        if (Refuse(table, context.Model.TypeMapper, mutationType, data, context.UserContext) is { } refusal)
+        if (Refuse(table, context.Model.TypeMapper, mutationType, data, context.UserContext, context.MutationState) is { } refusal)
             return refusal;
 
         var policy = PolicyConfigCollector.FromTable(table);
@@ -105,9 +105,9 @@ public sealed class PolicyMutationTransformer : IMutationTransformer, IModuleNam
         // cannot change) is held to the rule too: binding a row to the caller would hand them a
         // row whose denied fields they set while it was nobody's, or after giving their own away.
         SelfDenyRule? selfDeny = null;
-        var writesDenied = ApprovalInterceptMutationHook.ColumnsSentByCaller(data, context.UserContext).Any(policy.SelfDenyColumns.Contains);
+        var writesDenied = ApprovalInterceptMutationHook.ColumnsSentByCaller(data, context.UserContext, context.MutationState).Any(policy.SelfDenyColumns.Contains);
         var writesSelfColumn = policy.SelfDenyColumns.Count > 0
-            && ApprovalInterceptMutationHook.ColumnsSentByCaller(data, context.UserContext).Any(k => string.Equals(k, policy.SelfColumn, StringComparison.OrdinalIgnoreCase))
+            && ApprovalInterceptMutationHook.ColumnsSentByCaller(data, context.UserContext, context.MutationState).Any(k => string.Equals(k, policy.SelfColumn, StringComparison.OrdinalIgnoreCase))
             && !table.KeyColumns.Any(k => string.Equals(k.ColumnName, policy.SelfColumn, StringComparison.OrdinalIgnoreCase));
         if (mutationType == MutationType.Update && (writesDenied || writesSelfColumn))
         {
@@ -141,14 +141,16 @@ public sealed class PolicyMutationTransformer : IMutationTransformer, IModuleNam
     /// <c>writable-values</c>) over the columns <paramref name="data"/> writes. Null when the
     /// write passes them. <see cref="TransformAsync"/> starts with it, and an operation-id replay
     /// asks it in place of the chain, so a caller refused here is refused on both with the same
-    /// message and code.
+    /// message and code. <paramref name="mutationState"/> is the write's own, or null where no
+    /// chain runs.
     /// </summary>
     internal static MutationTransformResult? Refuse(
         IDbTable table,
         ITypeMapper typeMapper,
         MutationType mutationType,
         Dictionary<string, object?> data,
-        IDictionary<string, object?> userContext)
+        IDictionary<string, object?> userContext,
+        IDictionary<string, object?>? mutationState)
     {
         var policy = PolicyConfigCollector.FromTable(table);
         if (!policy.HasPolicy)
@@ -184,7 +186,7 @@ public sealed class PolicyMutationTransformer : IMutationTransformer, IModuleNam
         var refused = false;
         string? sentence = null;
         var sentenceHolds = true;
-        foreach (var column in ApprovalInterceptMutationHook.ColumnsSentByCaller(data, userContext))
+        foreach (var column in ApprovalInterceptMutationHook.ColumnsSentByCaller(data, userContext, mutationState))
         {
             if (string.IsNullOrWhiteSpace(column))
                 continue;

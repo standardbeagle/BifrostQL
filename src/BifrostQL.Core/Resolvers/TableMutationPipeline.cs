@@ -60,8 +60,9 @@ namespace BifrostQL.Core.Resolvers
 
         /// <summary>
         /// Entries an operation hands its write (<c>BifrostOperationContext.InsertAsync</c>'s
-        /// <c>state</c>): copied into the write's <see cref="MutationTransformContext.MutationState"/>
-        /// before the chain runs, so the transformers and both hook phases start from them.
+        /// <c>state</c>), or the <see cref="ApprovedReplay"/> of an approved change: copied into the
+        /// write's <see cref="MutationTransformContext.MutationState"/> before the chain runs, so
+        /// the transformers and both hook phases start from them.
         /// </summary>
         public IReadOnlyDictionary<string, object?>? InitialMutationState { get; init; }
 

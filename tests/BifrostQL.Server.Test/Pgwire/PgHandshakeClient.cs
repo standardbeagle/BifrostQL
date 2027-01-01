@@ -224,12 +224,16 @@ namespace BifrostQL.Server.Test.Pgwire
             string? commandTag = null;
             string? errorSqlState = null;
             string? errorMessage = null;
+            var empty = false;
 
             while (true)
             {
                 var (type, body) = await ReadBackendAsync();
                 switch (type)
                 {
+                    case PgWireProtocol.EmptyQueryResponse:
+                        empty = true;
+                        break;
                     case PgWireProtocol.RowDescription:
                         fields.AddRange(ParseRowDescription(body));
                         break;
@@ -244,7 +248,7 @@ namespace BifrostQL.Server.Test.Pgwire
                         break;
                     case PgWireProtocol.ReadyForQuery:
                         return new SimpleQueryResult(fields, rows, commandTag, errorSqlState, errorMessage,
-                            TransactionStatus: (char)body[0]);
+                            TransactionStatus: (char)body[0], IsEmpty: empty);
                 }
             }
         }
@@ -612,7 +616,8 @@ namespace BifrostQL.Server.Test.Pgwire
         string? CommandTag,
         string? ErrorSqlState,
         string? ErrorMessage,
-        char TransactionStatus)
+        char TransactionStatus,
+        bool IsEmpty = false)
     {
         public bool HasError => ErrorSqlState is not null;
     }
@@ -627,7 +632,8 @@ namespace BifrostQL.Server.Test.Pgwire
         string? CommandTag,
         string? ErrorSqlState,
         string? ErrorMessage,
-        char TransactionStatus)
+        char TransactionStatus,
+        bool IsEmpty = false)
     {
         public bool HasError => ErrorSqlState is not null;
     }

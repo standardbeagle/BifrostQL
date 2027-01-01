@@ -1,5 +1,6 @@
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules.Approval;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Resolvers;
 
@@ -104,9 +105,9 @@ public sealed class PolicyMutationTransformer : IMutationTransformer, IModuleNam
         // cannot change) is held to the rule too: binding a row to the caller would hand them a
         // row whose denied fields they set while it was nobody's, or after giving their own away.
         SelfDenyRule? selfDeny = null;
-        var writesDenied = data.Keys.Any(policy.SelfDenyColumns.Contains);
+        var writesDenied = ApprovalInterceptMutationHook.ColumnsSentByCaller(data, context.UserContext).Any(policy.SelfDenyColumns.Contains);
         var writesSelfColumn = policy.SelfDenyColumns.Count > 0
-            && data.Keys.Any(k => string.Equals(k, policy.SelfColumn, StringComparison.OrdinalIgnoreCase))
+            && ApprovalInterceptMutationHook.ColumnsSentByCaller(data, context.UserContext).Any(k => string.Equals(k, policy.SelfColumn, StringComparison.OrdinalIgnoreCase))
             && !table.KeyColumns.Any(k => string.Equals(k.ColumnName, policy.SelfColumn, StringComparison.OrdinalIgnoreCase));
         if (mutationType == MutationType.Update && (writesDenied || writesSelfColumn))
         {
@@ -183,7 +184,7 @@ public sealed class PolicyMutationTransformer : IMutationTransformer, IModuleNam
         var refused = false;
         string? sentence = null;
         var sentenceHolds = true;
-        foreach (var column in data.Keys)
+        foreach (var column in ApprovalInterceptMutationHook.ColumnsSentByCaller(data, userContext))
         {
             if (string.IsNullOrWhiteSpace(column))
                 continue;

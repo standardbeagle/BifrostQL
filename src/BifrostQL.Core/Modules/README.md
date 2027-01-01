@@ -117,8 +117,9 @@ Hooks resolve from DI (`BeforeCommitMutationHooks`, built from every registered
 `IBeforeCommitMutationHook`). They run in registration order, each only for a table
 its `AppliesTo` accepts, and their errors are aggregated. Neither in-transaction phase is gated by the `WorkflowTriggerHost`
 suppression guard — that guard exists to stop a workflow trigger from re-firing
-itself, and it is applied where that recursion happens, in the post-commit observer
-path. Gating these phases instead would let a workflow-triggered write bypass every
+itself, and it is applied where that recursion happens: in the post-commit mutation
+observer path, and in `WorkflowTriggerHost` for state transitions, whose audit
+observer still runs. Gating these phases instead would let a workflow-triggered write bypass every
 veto hook, and would leave the two halves out of step (a suppressed before-commit
 phase with an unsuppressed after-write phase means a history write with no
 before-image). A hook that must stand down inside a workflow can check

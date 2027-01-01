@@ -116,8 +116,16 @@ apply each breaking or behaviour-change step on the way.
 
 - **An identity with more than one tenant value is refused.** The same value twice is still one value.
 
+- **`retain` on a table with `approval: enabled` is refused at startup.** Each purge pass queued the expired rows for
+  approval once more, and approving one answered `CONFLICT`, so no row was ever purged. Remove `approval` or `retain`.
+  Reject the changes that the purge already queued.
+
 ### Fixed
 
+- **A `ttl` purge queues a row for approval once.** On a table with `approval: enabled`, each pass queued every expired
+  row again while the first delete was still pending. A pass now passes over a row whose purge is pending. Approving
+  the change deletes the row. After a rejection, the next pass queues the row again. Purges queued before the upgrade
+  are not recognised, so their rows are queued one more time.
 - **The engine metrics count every write.** Only a write that changed a row was counted, always as a success, so a
   failing or refused write did not show, and writes had no durations. Each mutation field and each adapter write is
   now one `write` request with an outcome of `success`, `error` or `denied`, and records its transformer and SQL

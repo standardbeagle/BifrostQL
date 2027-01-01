@@ -3,6 +3,8 @@ title: "LDAP Endpoint for SQL Users and Groups"
 description: "Serve SQL user and group tables as a read-only LDAPv3 directory over LDAPS or StartTLS, then connect ldapsearch and Grafana."
 ---
 
+import DemoVideo from '../../../components/DemoVideo.astro';
+
 Suppose your shop's staff and teams live in SQL Server, and Grafana wants an LDAP directory for sign-in. Keeping a separate directory server in step with SQL is a second job. BifrostQL's LDAP [protocol adapter](/BifrostQL/concepts/protocol-adapters/) answers read-only LDAPv3 searches straight from your mapped tables, using the same GraphQL pipeline that enforces read policies, soft-delete, and tenant (per-customer) filters.
 
 If you need directory writes, Active Directory features, SASL/Kerberos, or replication, run OpenLDAP or Active Directory instead. If your client speaks SQL, use [PostgreSQL Wire Protocol (pgwire)](/BifrostQL/guides/pgwire/).
@@ -25,6 +27,8 @@ memberOf: cn=managers,ou=groups,dc=shop,dc=example
 ```
 
 Here's how to get there.
+
+<DemoVideo scene="ldap-directory" title="Your users table as an LDAP directory" description="Serve SQL Server's staff and teams tables over LDAP as ldapsearch omits password_hash, Grafana gives managers Admin access, moving Leo to managers promotes Leo, and setting Priya's active flag to 0 refuses new sign-ins." />
 
 ## Before you start
 

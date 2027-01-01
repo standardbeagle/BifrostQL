@@ -2,6 +2,7 @@ import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import type { InfiniteData, QueryKey } from '@tanstack/react-query';
 import { useContext, useCallback } from 'react';
 import { BifrostContext } from '../components/bifrost-provider';
+import { useRetryUnlessExpired } from '../utils/auth-retry';
 import { executeWithConfig, defaultRetryDelay } from '../utils/graphql-client';
 import { bifrostCacheScope } from '../utils/invalidation';
 
@@ -20,7 +21,10 @@ export interface UseBifrostInfiniteOptions<TData, TPageParam> {
   gcTime?: number;
   /** Whether to refetch when the window regains focus. */
   refetchOnWindowFocus?: boolean | 'always';
-  /** Number of retry attempts, or `false` to disable. Defaults to `3`. */
+  /**
+   * Number of retry attempts, or `false` to disable. Defaults to `3`. An
+   * expired session (`BifrostAuthError`) is never retried.
+   */
   retry?: number | false;
   /** Base delay in milliseconds between retries. Defaults to `1000`. */
   retryDelay?: number;
@@ -135,6 +139,7 @@ export function useBifrostInfinite<TData = unknown, TPageParam = unknown>(
     [queryClient, scope, query, initialPageParam],
   );
 
+  const retryRead = useRetryUnlessExpired(queryKey, retry);
   const result = useInfiniteQuery<
     TData,
     Error,
@@ -148,7 +153,7 @@ export function useBifrostInfinite<TData = unknown, TPageParam = unknown>(
       return executeWithConfig<TData>(config, query, variables, { signal });
     },
     enabled,
-    retry,
+    retry: retryRead,
     retryDelay: (attempt) => defaultRetryDelay(attempt, retryDelay),
     staleTime,
     gcTime,

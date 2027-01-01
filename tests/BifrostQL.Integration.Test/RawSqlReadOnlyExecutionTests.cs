@@ -1,8 +1,10 @@
 using System.Data.Common;
+using System.Diagnostics;
 using System.Security.Claims;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Integration.Test.Infrastructure;
+using BifrostQL.Model;
 using FluentAssertions;
 using System.Reflection;
 
@@ -180,6 +182,40 @@ public abstract class RawSqlReadOnlyExecutionTestsBase<TDatabase> : IClassFixtur
         (await NamesAsync(table)).Should().Equal("alpha", "beta");
     }
 
+    /// <summary>
+    /// Statements that hold <paramref name="table"/> locked against readers until their connection closes,
+    /// or null when the engine has no such lock.
+    /// </summary>
+    protected abstract string? LockTableSql(string table);
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(60)]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task RawQuery_StopsAtTheConfiguredTimeout(int? timeout)
+    {
+        Fixture.EnsureAvailable();
+        var table = await CreateVictimTableAsync();
+        var lockSql = LockTableSql(table);
+        Assert.SkipWhen(lockSql is null, "The engine has no lock a reader waits for.");
+        var factory = Fixture.Database.ConnFactory;
+        var model = await new DbModelLoader(factory, new MetadataLoader(new[] { ":root { raw-sql-timeout: 1 }" })).LoadAsync();
+
+        await using var holder = factory.GetConnection();
+        await holder.OpenAsync();
+        await using var hold = holder.CreateCommand();
+        hold.CommandText = lockSql;
+        await hold.ExecuteNonQueryAsync();
+
+        // The query waits for the lock, so only its timeout ends it.
+        var elapsed = Stopwatch.StartNew();
+        var act = async () => await RawQueryAsync($"SELECT id FROM {table}", model, timeout);
+
+        await act.Should().ThrowAsync<BifrostExecutionError>();
+        elapsed.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(RawSqlQueryResolver.DefaultTimeoutSeconds / 2));
+    }
+
     protected async Task<object?> ScalarAsync(string sql)
     {
         await using var conn = Fixture.Database.ConnFactory.GetConnection();
@@ -189,10 +225,13 @@ public abstract class RawSqlReadOnlyExecutionTestsBase<TDatabase> : IClassFixtur
         return await cmd.ExecuteScalarAsync();
     }
 
-    protected async Task<List<Dictionary<string, object?>>> RawQueryAsync(string sql)
+    protected Task<List<Dictionary<string, object?>>> RawQueryAsync(string sql)
+        => RawQueryAsync(sql, Fixture.Database.DbModel, timeout: null);
+
+    private async Task<List<Dictionary<string, object?>>> RawQueryAsync(string sql, IDbModel model, int? timeout)
     {
-        var resolver = new RawSqlQueryResolver(Fixture.Database.DbModel);
-        var context = new RawSqlFieldContext(Fixture.Database.ConnFactory, Fixture.Database.DbModel, sql);
+        var resolver = new RawSqlQueryResolver(model);
+        var context = new RawSqlFieldContext(Fixture.Database.ConnFactory, model, sql, timeout);
         context.UserContext["user"] = new ClaimsPrincipal(
             new ClaimsIdentity(new[] { new Claim(ClaimTypes.Role, Role) }, "test"));
         var result = await resolver.ResolveAsync(context);
@@ -202,10 +241,12 @@ public abstract class RawSqlReadOnlyExecutionTestsBase<TDatabase> : IClassFixtur
     private sealed class RawSqlFieldContext : IBifrostFieldContext
     {
         private readonly string _sql;
+        private readonly int? _timeout;
 
-        public RawSqlFieldContext(IDbConnFactory connFactory, IDbModel model, string sql)
+        public RawSqlFieldContext(IDbConnFactory connFactory, IDbModel model, string sql, int? timeout)
         {
             _sql = sql;
+            _timeout = timeout;
             InputExtensions = new Dictionary<string, object?>
             {
                 ["connFactory"] = connFactory,
@@ -227,8 +268,12 @@ public abstract class RawSqlReadOnlyExecutionTestsBase<TDatabase> : IClassFixtur
         public object Document => null!;
         public object Operation => null!;
         public object Variables => null!;
-        public bool HasArgument(string name) => name == "sql";
-        public T? GetArgument<T>(string name) => name == "sql" && _sql is T typed ? typed : default;
+        public bool HasArgument(string name) => name == "sql" || (name == "timeout" && _timeout is not null);
+        public T? GetArgument<T>(string name)
+        {
+            object? value = name switch { "sql" => _sql, "timeout" => _timeout, _ => null };
+            return value is T typed ? typed : default;
+        }
     }
 }
 
@@ -242,6 +287,8 @@ public class RawSqlUnusedExecutor : DispatchProxy
 public sealed class PostgresRawSqlReadOnlyExecutionTests : RawSqlReadOnlyExecutionTestsBase<PostgresTestDatabase>
 {
     public PostgresRawSqlReadOnlyExecutionTests(DatabaseFixture<PostgresTestDatabase> fixture) : base(fixture) { }
+
+    protected override string LockTableSql(string table) => $"BEGIN; LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE";
 
     protected override string WritingFunctionSql(string name, string table) =>
         $"CREATE FUNCTION {name}() RETURNS int LANGUAGE plpgsql AS $$ BEGIN DELETE FROM {table}; RETURN 1; END $$";
@@ -268,6 +315,8 @@ public sealed class MySqlRawSqlReadOnlyExecutionTests : RawSqlReadOnlyExecutionT
 {
     public MySqlRawSqlReadOnlyExecutionTests(DatabaseFixture<MySqlTestDatabase> fixture) : base(fixture) { }
 
+    protected override string LockTableSql(string table) => $"LOCK TABLES {table} WRITE";
+
     protected override string WritingFunctionSql(string name, string table) =>
         $"CREATE FUNCTION {name}() RETURNS INT DETERMINISTIC MODIFIES SQL DATA BEGIN DELETE FROM {table}; RETURN 1; END";
 }
@@ -275,6 +324,9 @@ public sealed class MySqlRawSqlReadOnlyExecutionTests : RawSqlReadOnlyExecutionT
 public sealed class SqlServerRawSqlReadOnlyExecutionTests : RawSqlReadOnlyExecutionTestsBase<SqlServerTestDatabase>
 {
     public SqlServerRawSqlReadOnlyExecutionTests(DatabaseFixture<SqlServerTestDatabase> fixture) : base(fixture) { }
+
+    protected override string LockTableSql(string table) =>
+        $"BEGIN TRANSACTION; UPDATE {table} WITH (TABLOCKX, HOLDLOCK) SET name = name";
 
     // T-SQL functions cannot write; the scope's rollback and the ScriptDom parse cover the rest.
     protected override string? WritingFunctionSql(string name, string table) => null;
@@ -302,6 +354,8 @@ public sealed class SqlServerRawSqlReadOnlyExecutionTests : RawSqlReadOnlyExecut
 public sealed class SqliteRawSqlReadOnlyExecutionTests : RawSqlReadOnlyExecutionTestsBase<SqliteTestDatabase>
 {
     public SqliteRawSqlReadOnlyExecutionTests(DatabaseFixture<SqliteTestDatabase> fixture) : base(fixture) { }
+
+    protected override string? LockTableSql(string table) => null;
 
     protected override string? WritingFunctionSql(string name, string table) => null;
 }

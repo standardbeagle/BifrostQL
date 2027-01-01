@@ -92,14 +92,4 @@ public sealed class IntentModelSnapshotTests
         query.ScalarColumns.Add(new GqlObjectColumn("title"));
         return query;
     }
-
-    private sealed class SwitchableMetadataSource : IMetadataSource
-    {
-        public IDictionary<string, IDictionary<string, object?>> Tables { get; set; } =
-            new Dictionary<string, IDictionary<string, object?>>(StringComparer.OrdinalIgnoreCase);
-
-        public int Priority => 100;
-
-        public Task<IDictionary<string, IDictionary<string, object?>>> LoadTableMetadataAsync() => Task.FromResult(Tables);
-    }
 }

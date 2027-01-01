@@ -18,7 +18,9 @@ namespace BifrostQL.Server.Pgwire
         /// The text of <paramref name="value"/> in a column advertised as <paramref name="dataType"/>.
         /// A column advertised as <c>bytea</c> (PostgreSQL's own bytea) carries pg's <c>\x</c> hex:
         /// the shared read path hands a binary value over as base64, the form the JSON doors
-        /// return, and a pg client decoding that as bytea text would read other bytes.
+        /// return, and a pg client decoding that as bytea text would read other bytes. A column
+        /// advertised as <c>date</c> carries the day alone, also when the driver reads it as a
+        /// <see cref="DateTime"/> at midnight (SqlClient, MySqlConnector).
         /// </summary>
         public static string? ToText(object? value, string dataType)
         {
@@ -28,6 +30,8 @@ namespace BifrostQL.Server.Pgwire
                 if (Convert.TryFromBase64String(base64, buffer, out var length))
                     return ToText(buffer.AsSpan(0, length).ToArray());
             }
+            if (value is DateTime day && PgTypeMap.Map(dataType).Oid == PgTypeMap.OidDate)
+                return ToText(DateOnly.FromDateTime(day));
             return ToText(value);
         }
 

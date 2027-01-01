@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using BifrostQL.Core.Auth;
 using BifrostQL.Server.Auth;
+using BifrostQL.Server.Grpc;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Http;
@@ -16,6 +17,10 @@ namespace BifrostQL.Server
         /// (bearer token or JSON request) gets 401; a browser is sent to the OIDC login, which returns
         /// it to <c>/</c>, or to the local path and query it asked for when
         /// <c>JwtSettings:RetainRequestUrl</c> is true. Authenticated requests continue.
+        ///
+        /// <para>A call on the gRPC front door's port is refused with the gRPC status
+        /// <c>UNAUTHENTICATED</c> instead, for a missing or invalid credential and for an identity
+        /// from an issuer the host does not map.</para>
         /// </summary>
         public static IApplicationBuilder UseUiAuth(this IApplicationBuilder app)
             => app.UseUiAuth(admitAnonymous: null);
@@ -44,6 +49,14 @@ namespace BifrostQL.Server
                         }
                     }
 
+                    // A gRPC client reads grpc-status, not the HTTP status, and can follow no login
+                    // redirect. The call is refused here all the same: nothing behind this gate runs.
+                    if (GrpcListenerIsolation.IsGrpcCall(context))
+                    {
+                        await GrpcListenerIsolation.RefuseUnauthenticatedAsync(context);
+                        return;
+                    }
+
                     // API/Bearer clients must get a 401, not an interactive OIDC 302 redirect
                     // to a login page they cannot follow. Only browser-style requests get the
                     // OIDC challenge. This keeps `Authorization: Bearer` and JSON API callers
@@ -68,6 +81,8 @@ namespace BifrostQL.Server
                 {
                     if (await NormalizeOidcPrincipalAsync(context))
                         await next.Invoke(context);
+                    else if (GrpcListenerIsolation.IsGrpcCall(context))
+                        await GrpcListenerIsolation.RefuseUnauthenticatedAsync(context);
                 }
             });
             return app;
@@ -119,39 +134,39 @@ namespace BifrostQL.Server
                 return true;
 
             var principal = context.User;
-            var mapper = registry.ResolveFor(principal);
-            if (mapper == null)
-            {
-                // No mapper resolved. A principal with no issuer claim is a local-auth
-                // login and is read through the local claim path — fine. But a principal
-                // that carries an `iss` from a provider this deployment has NOT mapped
-                // must be rejected: falling through would read it through the local claim
-                // shape, silently dropping its tenant/role claims and running security
-                // checks against a stripped identity. Fail closed instead.
-                var issuer = principal.FindFirstValue("iss");
-                if (!string.IsNullOrWhiteSpace(issuer))
-                {
-                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
-                    return false;
-                }
-                return true;
-            }
-
-            // Already normalized on a previous request in this cookie session.
-            if (principal.FindFirstValue(LocalAuthClaims.Provider) == mapper.Provider)
-                return true;
-
             AppIdentity identity;
             try
             {
+                var mapper = registry.ResolveFor(principal);
+                if (mapper == null)
+                {
+                    // No mapper resolved. A principal with no issuer claim is a local-auth
+                    // login and is read through the local claim path — fine. But a principal
+                    // that carries an `iss` from a provider this deployment has NOT mapped
+                    // must be rejected: falling through would read it through the local claim
+                    // shape, silently dropping its tenant/role claims and running security
+                    // checks against a stripped identity. Fail closed instead.
+                    if (!string.IsNullOrWhiteSpace(SingleValueClaim.Read(principal, "iss")))
+                    {
+                        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                        return false;
+                    }
+                    return true;
+                }
+
+                // Already normalized on a previous request in this cookie session.
+                if (SingleValueClaim.Read(principal, LocalAuthClaims.Provider) == mapper.Provider)
+                    return true;
+
                 identity = mapper.Map(principal);
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
             {
-                // The mapper refuses a malformed provider principal (no subject claim).
-                // Answer 403 here — the same status the HTTP mounts answer for the same
-                // condition (protocol-adapter-security invariant 9) — instead of letting
-                // the mapper's fault, which names the provider, escape to the host (M13).
+                // A malformed provider principal: no subject claim, or two different values for a
+                // claim that holds one (SingleValueClaim). Answer 403 here — the same status the
+                // HTTP mounts answer for the same condition (protocol-adapter-security invariant 9)
+                // — instead of letting the fault, which names the provider or the claim, escape to
+                // the host (M13).
                 context.RequestServices.GetService<ILoggerFactory>()
                     ?.CreateLogger(typeof(UIAuthMiddleware))
                     .LogWarning(ex, "OIDC principal could not be normalized; refusing the request.");
@@ -171,14 +186,7 @@ namespace BifrostQL.Server
             var carried = await UserContextFunctionStep.CarriedClaimTypesAsync(context.RequestServices).ConfigureAwait(false);
             if (carried.Count > 0 && normalized.Identity is ClaimsIdentity normalizedIdentity)
             {
-                foreach (var claim in principal.Claims)
-                {
-                    // Never the issuer: on the normalized cookie it would route the principal
-                    // back through the provider's mapper.
-                    if (carried.Contains(claim.Type) && claim.Type != "iss"
-                        && !normalizedIdentity.HasClaim(claim.Type, claim.Value))
-                        normalizedIdentity.AddClaim(new Claim(claim.Type, claim.Value, claim.ValueType));
-                }
+                UserContextArgumentReader.CarryClaims(principal, normalizedIdentity, carried);
             }
 
             await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, normalized)

@@ -321,6 +321,9 @@ namespace BifrostQL.Core.Resolvers
             // The trail holds the tracked table's rows: a caller its policy denies read
             // is refused the trail too.
             Modules.PolicyFilterTransformer.AssertTrailReadable(trackedTable, context.UserContext);
+            // query.Filter and query.Sort are still the client's alone here.
+            var reader = new Modules.History.HistoryTrailReader(trackedTable, context.UserContext);
+            reader.AssertPredicatesReadable(query);
 
             // The entity discriminator: a shared history table holds many tables'
             // trails, and this field exposes exactly ONE of them. ANDed with the
@@ -362,6 +365,13 @@ namespace BifrostQL.Core.Resolvers
                     ContextValueCoercer.Coerce(_dbModel.TypeMapper, target, scopeColumn, tenant)));
             }
 
+            // The tracked table's auto-filter, on the columns every entry copies from its row.
+            // Like the tenant pin: an entry with no value there matches no caller, and a caller
+            // without the claim is refused. The bypass role lifts it.
+            if (Modules.History.HistoryAutoFilterScope.For(_dbModel, trackedTable)
+                    .CallerFilter(_dbModel, trackedTable, context.UserContext) is { } autoFilter)
+                forced = TableFilter.CombineAnd(forced, autoFilter);
+
             // Same fail-closed transformer pass as row queries over the TARGET table
             // (its own tenant/soft-delete/policy metadata still applies), into a
             // per-call overlay (sibling root fields resolve in parallel; the shared
@@ -390,13 +400,9 @@ namespace BifrostQL.Core.Resolvers
             cryptoRead.EnsureReadable(query);
             cryptoRead.EnsureReadable(trackedTable);
 
-            // The before/after images carry the TRACKED table's column values as
-            // stored — for an encrypted column, the ciphertext envelope. Route each
-            // such value through the same projector a base-table read uses, so the
-            // caller sees exactly what a read of the row itself would show them
-            // (plaintext for the unmask role, the column's mask otherwise) and never
-            // the raw ciphertext as a decryption oracle.
-            ProjectTrailImages(query, trackedTable, data, cryptoRead, context.UserContext);
+            // An entry carries the TRACKED table's column values as stored (for an encrypted
+            // column, the ciphertext envelope): each is answered as a read of the row answers it.
+            reader.Project(query, data, cryptoRead);
 
             var total = ReadTotalCount(data, query.KeyName) ?? 0;
 
@@ -422,118 +428,6 @@ namespace BifrostQL.Core.Resolvers
                && countEntry.data[0][0] is { } countObj
                 ? Convert.ToInt32(countObj)
                 : null;
-
-        /// <summary>
-        /// Rewrites the selected <c>before</c>/<c>after</c> image cells in place so a
-        /// caller sees exactly what a read of the tracked row would show them. Image
-        /// keys are the tracked table's DB column names (the writer's contract). Each
-        /// key is first projected through the tracked table's read disposition for
-        /// <paramref name="userContext"/> (mask: value becomes null; refuse: key is
-        /// dropped, the request is not refused; admin: untouched), and only a key the
-        /// policy allows is then decrypted or masked through <paramref name="cryptoRead"/>
-        /// when the column is encrypted. Other entries pass through byte-for-byte. The
-        /// on-disk image is never changed: the trail stays complete for the audit and
-        /// is projected per caller on the wire.
-        /// </summary>
-        private static void ProjectTrailImages(
-            GqlObjectQuery query,
-            IDbTable trackedTable,
-            IDictionary<string, (IDictionary<string, int> index, IList<object?[]> data)> results,
-            Modules.Crypto.CryptoReadProjector cryptoRead,
-            IDictionary<string, object?> userContext)
-        {
-            var encryptedColumns = trackedTable.Columns
-                .Where(c => !string.IsNullOrWhiteSpace(c.GetMetadataValue(Model.MetadataKeys.Crypto.Encrypt)))
-                .Select(c => c.ColumnName)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            if (!results.TryGetValue(query.KeyName, out var tableData))
-                return; // No row result set selected (e.g. a total-only query).
-
-            var policy = PolicyConfigCollector.FromTable(trackedTable);
-            var identity = PolicyIdentity.FromUserContext(userContext);
-            var evaluator = new PolicyEvaluator();
-
-            var imageOrdinals = query.ScalarColumns
-                .Where(c => string.Equals(c.DbDbName, Model.MetadataKeys.History.Column.Before, StringComparison.OrdinalIgnoreCase)
-                            || string.Equals(c.DbDbName, Model.MetadataKeys.History.Column.After, StringComparison.OrdinalIgnoreCase))
-                .Select(c => tableData.index.TryGetValue(c.GraphQlDbName, out var ordinal) ? ordinal : -1)
-                .Where(ordinal => ordinal >= 0)
-                .Distinct()
-                .ToList();
-            if (imageOrdinals.Count == 0)
-                return;
-
-            foreach (var row in tableData.data)
-            {
-                foreach (var ordinal in imageOrdinals)
-                {
-                    if (ordinal < row.Length)
-                        row[ordinal] = ProjectImage(trackedTable, encryptedColumns, cryptoRead, evaluator, policy, identity, row[ordinal]);
-                }
-            }
-        }
-
-        private static object? ProjectImage(
-            IDbTable trackedTable,
-            IReadOnlySet<string> encryptedColumns,
-            Modules.Crypto.CryptoReadProjector cryptoRead,
-            PolicyEvaluator evaluator,
-            TablePolicy policy,
-            AppIdentity identity,
-            object? cell)
-        {
-            if (cell is null || cell is DBNull)
-                return cell;
-
-            var json = cell.ToString();
-            if (string.IsNullOrWhiteSpace(json))
-                return cell;
-
-            Dictionary<string, System.Text.Json.JsonElement>? image;
-            try
-            {
-                image = System.Text.Json.JsonSerializer
-                    .Deserialize<Dictionary<string, System.Text.Json.JsonElement>>(json);
-            }
-            catch (System.Text.Json.JsonException)
-            {
-                // The image cannot be parsed, so its encrypted values cannot be
-                // masked — refuse to return it rather than leak raw ciphertext.
-                throw new BifrostExecutionError(
-                    $"A history image of '{trackedTable.TableSchema}.{trackedTable.DbName}' is not valid JSON, so " +
-                    "its encrypted values cannot be projected. Refusing to return the raw image.");
-            }
-            if (image is null)
-                return cell;
-
-            var projected = new Dictionary<string, object?>(image.Count, StringComparer.Ordinal);
-            var changed = false;
-            foreach (var (column, value) in image)
-            {
-                var disposition = evaluator.GetReadDisposition(policy, column, identity);
-                if (disposition == ReadColumnDisposition.Refuse)
-                {
-                    changed = true;
-                    continue;
-                }
-                if (disposition == ReadColumnDisposition.Mask)
-                {
-                    projected[column] = null;
-                    changed = true;
-                }
-                else if (encryptedColumns.Contains(column) && value.ValueKind == System.Text.Json.JsonValueKind.String)
-                {
-                    projected[column] = cryptoRead.Project(trackedTable, column, value.GetString());
-                    changed = true;
-                }
-                else
-                {
-                    projected[column] = value;
-                }
-            }
-
-            return changed ? System.Text.Json.JsonSerializer.Serialize(projected) : cell;
-        }
 
         public ValueTask<IReadOnlyDictionary<string, object?>> ResolvePivotAsync(
             IBifrostFieldContext context, IDbTable table, PivotRequest request)
@@ -987,17 +881,17 @@ namespace BifrostQL.Core.Resolvers
             {
                 if (aggregate.SqlKey is null || !data.TryGetValue(aggregate.SqlKey, out var aggregateData))
                     continue;
+                var keyIndices = ReaderEnum.IndicesOf(aggregateData.index, aggregate.ResultKeyColumns);
+                var parentKeyIndices = ReaderEnum.IndicesOf(tableData.index, aggregate.ParentKeyColumnDbNames);
                 if (!aggregateData.index.TryGetValue(aggregate.FinalColumnGraphQlName, out var valueIndex)
-                    || !aggregateData.index.TryGetValue("srcId", out var keyIndex)
-                    || !tableData.index.TryGetValue(aggregate.ParentKeyColumnDbName, out var parentKeyIndex))
+                    || keyIndices is null || parentKeyIndices is null)
                     throw new BifrostExecutionError(
                         $"Aggregate '{aggregate.FinalColumnGraphQlName}' could not be correlated to its parent rows.");
 
-                var byParent = JoinRowIndex.Build(aggregateData.data, new[] { keyIndex });
+                var byParent = JoinRowIndex.Build(aggregateData.data, keyIndices);
                 for (var i = 0; i < rows.Count && i < tableData.data.Count; i++)
                 {
-                    var parentKey = tableData.data[i][parentKeyIndex];
-                    var group = byParent.First(new[] { parentKey });
+                    var group = byParent.First(parentKeyIndices.Select(key => tableData.data[i][key]).ToArray());
                     var value = group is null ? aggregate.NoRowsValue : ReaderEnum.DbConvert(group[valueIndex]);
                     ((Dictionary<string, object?>)rows[i])[aggregate.FinalColumnGraphQlName] =
                         aggregate.ResultScalar is { } resultScalar

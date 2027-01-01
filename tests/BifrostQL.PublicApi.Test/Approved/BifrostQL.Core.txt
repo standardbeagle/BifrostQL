@@ -3135,6 +3135,10 @@ namespace BifrostQL.Core.Modules.Deferred
         public bool AppliesTo(BifrostQL.Core.Model.IDbTable table) { }
         public static bool TryGetActiveChangeSetId(System.Collections.Generic.IDictionary<string, object?> transactionState, out object? id) { }
     }
+    public static class DeferredErasedRows
+    {
+        public static System.Threading.Tasks.Task<int> ClearRecordedErasuresAsync(BifrostQL.Core.Model.IDbModel model, BifrostQL.Core.Model.IDbConnFactory connections, System.Threading.CancellationToken cancellationToken = default) { }
+    }
     public enum DeferredEventHold
     {
         None = 0,
@@ -3508,11 +3512,6 @@ namespace BifrostQL.Core.Observers
         public void RecordTransformerDuration(BifrostQL.Core.Observers.EngineOperation operation, double seconds) { }
         public BifrostQL.Core.Observers.EngineMetricsSnapshot Snapshot() { }
     }
-    public sealed class EngineMetricsMutationObserver : BifrostQL.Core.Modules.IMutationObserver
-    {
-        public EngineMetricsMutationObserver(BifrostQL.Core.Observers.EngineMetrics metrics) { }
-        public System.Threading.Tasks.ValueTask OnMutationAsync(BifrostQL.Core.Modules.MutationObserverContext context) { }
-    }
     public sealed class EngineMetricsQueryObserver : BifrostQL.Core.Modules.IQueryObserver
     {
         public const string ScrapeInternalContextKey = "_bifrost_engine_metrics_scrape_internal";
@@ -3758,7 +3757,8 @@ namespace BifrostQL.Core.QueryModel
                 "link"})]
         public System.Collections.Generic.List<System.ValueTuple<BifrostQL.Core.QueryModel.LinkDirection, BifrostQL.Core.Model.TableLinkDto>> Links { get; init; }
         public object? NoRowsValue { get; }
-        public string ParentKeyColumnDbName { get; }
+        public System.Collections.Generic.IReadOnlyList<string> ParentKeyColumnDbNames { get; }
+        public System.Collections.Generic.IReadOnlyList<string> ResultKeyColumns { get; }
         public string? ResultScalar { get; init; }
         public string? SqlKey { get; set; }
         public BifrostQL.Core.QueryModel.ParameterizedSql ToSqlParameterized(BifrostQL.Core.Model.IDbModel model, BifrostQL.Core.QueryModel.ISqlDialect dialect, BifrostQL.Core.QueryModel.SqlParameterCollection parameters, BifrostQL.Core.QueryModel.GqlObjectQuery parent, BifrostQL.Core.QueryModel.ParameterizedSql parentFilter) { }
@@ -3877,6 +3877,7 @@ namespace BifrostQL.Core.QueryModel
         string? ChangedRowCountSql { get; }
         string ChildSetLockTableHint { get; }
         string CommitTransactionSql { get; }
+        string CommittedRowsTableHint { get; }
         string EmptyInsertValues { get; }
         string? FunctionArityQuery { get; }
         string LastInsertedIdentity { get; }
@@ -4174,6 +4175,7 @@ namespace BifrostQL.Core.QueryModel
         public virtual string? ChangedRowCountSql { get; }
         public virtual string ChildSetLockTableHint { get; }
         public virtual string CommitTransactionSql { get; }
+        public virtual string CommittedRowsTableHint { get; }
         protected virtual string DerivedTableFence { get; }
         public virtual string EmptyInsertValues { get; }
         public virtual string? FunctionArityQuery { get; }
@@ -4481,9 +4483,11 @@ namespace BifrostQL.Core.QueryModel
     }
     public static class TableLinkSql
     {
-        public static string DestJoinColumn(BifrostQL.Core.Model.TableLinkDto link, BifrostQL.Core.QueryModel.LinkDirection direction) { }
+        public static int ColumnCount(BifrostQL.Core.Model.TableLinkDto link) { }
+        public static string DestJoinColumn(BifrostQL.Core.Model.TableLinkDto link, BifrostQL.Core.QueryModel.LinkDirection direction, int column = 0) { }
         public static string DestTableRef(BifrostQL.Core.Model.TableLinkDto link, BifrostQL.Core.QueryModel.ISqlDialect dialect, BifrostQL.Core.QueryModel.LinkDirection direction) { }
-        public static string SourceColumns(BifrostQL.Core.Model.TableLinkDto link, BifrostQL.Core.QueryModel.ISqlDialect dialect, BifrostQL.Core.QueryModel.LinkDirection direction, string? tableName = null, string? columnName = null) { }
+        public static string SourceColumns(BifrostQL.Core.Model.TableLinkDto link, BifrostQL.Core.QueryModel.ISqlDialect dialect, BifrostQL.Core.QueryModel.LinkDirection direction, string? tableName = null, string? columnName = null, int column = 0) { }
+        public static BifrostQL.Core.Model.ColumnDto SourceJoinColumn(BifrostQL.Core.Model.TableLinkDto link, BifrostQL.Core.QueryModel.LinkDirection direction, int column = 0) { }
         public static string SourceTableRef(BifrostQL.Core.Model.TableLinkDto link, BifrostQL.Core.QueryModel.ISqlDialect dialect, BifrostQL.Core.QueryModel.LinkDirection direction) { }
     }
     public sealed class TextComparisonPlan : System.IEquatable<BifrostQL.Core.QueryModel.TextComparisonPlan>

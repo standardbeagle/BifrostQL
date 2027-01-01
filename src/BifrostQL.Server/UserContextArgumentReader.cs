@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Text.Json;
 using BifrostQL.Core.Auth;
+using BifrostQL.Server.Auth;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 
@@ -82,6 +83,39 @@ namespace BifrostQL.Server
             return types;
         }
 
+        /// <summary>
+        /// Prefix of a carried claim that must not act as the session's identity: the mapper decided
+        /// the subject, provider, tenant and household, and a raw copy beside them would be a second
+        /// value (<see cref="SingleValueClaim"/>).
+        /// </summary>
+        private const string CarriedPrefix = "bifrost:carried:";
+
+        private static readonly IReadOnlySet<string> IdentityClaimTypes =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "sub", System.Security.Claims.ClaimTypes.NameIdentifier,
+                LocalAuthClaims.Provider, LocalAuthClaims.Tenant, LocalAuthClaims.Household,
+            };
+
+        /// <summary>
+        /// Copies the claims of <paramref name="types"/> from the provider's principal onto the
+        /// re-issued session identity, for <see cref="Claim"/> to read on later requests. Never the
+        /// issuer, which would route the session back through the provider's mapper.
+        /// </summary>
+        internal static void CarryClaims(ClaimsPrincipal from, ClaimsIdentity session, IReadOnlySet<string> types)
+        {
+            foreach (var claim in from.Claims.Where(c => types.Contains(c.Type) && c.Type != "iss"))
+            {
+                var isMappedSubject = claim.Type is "sub" or System.Security.Claims.ClaimTypes.NameIdentifier
+                    && session.HasClaim(System.Security.Claims.ClaimTypes.NameIdentifier, claim.Value);
+                var type = IdentityClaimTypes.Contains(claim.Type) && !isMappedSubject
+                    ? CarriedPrefix + claim.Type
+                    : claim.Type;
+                if (!session.HasClaim(type, claim.Value))
+                    session.AddClaim(new Claim(type, claim.Value, claim.ValueType));
+            }
+        }
+
         private static string? Cookie(HttpContext context, string name)
             => context.Request.Cookies.TryGetValue(name, out var value) && !string.IsNullOrEmpty(value) ? value : null;
 
@@ -97,14 +131,18 @@ namespace BifrostQL.Server
         /// A claim's value as one text: several claims of the type (a JSON array arrives that way
         /// from the token handlers) or a JSON array value joined with single spaces, a JSON object
         /// value as its keys joined with spaces (Keycloak's <c>organization</c> claim), anything
-        /// else as it is. Read under the raw type and its inbound alias.
+        /// else as it is. Read under the raw type and its inbound alias. On a session cookie the
+        /// copy <see cref="CarryClaims"/> set aside comes first; a principal with an issuer is a
+        /// provider's own, where that name means nothing.
         /// </summary>
         internal static string? Claim(ClaimsPrincipal? principal, string type)
         {
             if (principal is null)
                 return null;
             var parts = new List<string>();
-            foreach (var claimType in WithInboundAlias(type))
+            var names = WithInboundAlias(type);
+            var isSession = !principal.HasClaim(c => string.Equals(c.Type, "iss", StringComparison.OrdinalIgnoreCase));
+            foreach (var claimType in isSession ? names.Select(n => CarriedPrefix + n).Concat(names) : names)
             {
                 foreach (var claim in principal.FindAll(claimType))
                     parts.AddRange(Expand(claim.Value));

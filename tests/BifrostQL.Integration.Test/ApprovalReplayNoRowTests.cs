@@ -1,3 +1,4 @@
+using System.Text.Json;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
 using BifrostQL.Core.Modules.Approval;
@@ -37,6 +38,14 @@ public abstract class ApprovalReplayNoRowTestBase : IAsyncLifetime
     protected abstract bool Available { get; }
     protected abstract string Schema { get; }
 
+    /// <summary>A date-time column type that keeps no zone.</summary>
+    protected abstract string ClockType { get; }
+    /// <summary>The type of a date-time column that is no token.</summary>
+    protected virtual string PlainTimeType => ClockType;
+
+    /// <summary>Tables with a token type only this engine has, and their metadata rules.</summary>
+    protected virtual (string Type, string Name)[] EngineTokenTables => Array.Empty<(string, string)>();
+
     /// <summary>The <c>pending_changes</c> store in the engine's types.</summary>
     protected abstract string QueueDdl { get; }
     protected abstract Task<IDbConnFactory> CreateDatabaseAsync();
@@ -54,6 +63,10 @@ public abstract class ApprovalReplayNoRowTestBase : IAsyncLifetime
                 "owner_id VARCHAR(20) NOT NULL DEFAULT 'dana', deleted_at VARCHAR(40) NULL, version INT NOT NULL DEFAULT 1)");
             await ExecAsync($"INSERT INTO {table} (id, name) VALUES (1, 'one'), (2, 'two')");
         }
+        foreach (var (type, name) in EngineTokenTables.Prepend((ClockType, "clocked")))
+            await ExecAsync($"CREATE TABLE {name} (id INT PRIMARY KEY, name VARCHAR(50) NOT NULL, token {type})");
+        foreach (var name in new[] { "dated", "direct" })
+            await ExecAsync($"CREATE TABLE {name} (id INT PRIMARY KEY, name VARCHAR(50) NOT NULL, due {PlainTimeType} NULL)");
         await ExecAsync("CREATE TABLE keyless (name VARCHAR(50) NOT NULL)");
         await ExecAsync("INSERT INTO keyless (name) VALUES ('one')");
 
@@ -62,10 +75,12 @@ public abstract class ApprovalReplayNoRowTestBase : IAsyncLifetime
         {
             $"{Schema}.plain {{ {gate} }}",
             $"{Schema}.keyless {{ {gate} }}",
+            $"{Schema}.dated {{ {gate} }}",
             $"{Schema}.soft {{ {gate}; soft-delete: deleted_at; tenant-filter: tenant_id }}",
             $"{Schema}.scoped {{ {gate}; policy-actions: read,create,update,delete; policy-row-scope: owner_id = {{user_id}} }}",
             $"{Schema}.versioned {{ {gate}; concurrency-token: version }}",
-        })).LoadAsync();
+            $"{Schema}.clocked {{ {gate}; concurrency-token: token }}",
+        }.Concat(EngineTokenTables.Select(t => $"{Schema}.{t.Name} {{ {gate}; concurrency-token: token }}")).ToArray())).LoadAsync();
 
         var services = new ServiceCollection();
         services.AddSingleton<IBeforeCommitMutationHook, ApprovalInterceptMutationHook>();
@@ -217,6 +232,214 @@ public abstract class ApprovalReplayNoRowTestBase : IAsyncLifetime
         (await _mutations.ExecuteAsync(Intent("ungated", action, "renamed"))).AffectedRows.Should().Be(0);
     }
 
+    /// <summary>
+    /// The queue keeps the version the requester read, so the replay asks the question the requester's
+    /// own write would have asked, and raises the token once.
+    /// </summary>
+    [Fact]
+    public async Task ARowStillAtTheVersionTheRequesterRead_IsWritten_AndItsNumberRisesOnce()
+    {
+        SkipUnlessAvailable();
+        var change = await QueueAsync("versioned", MutationIntentAction.Update);
+        (await PayloadAsync(change)).GetProperty("version").GetInt64().Should().Be(1, "the approver sees the version the requester read");
+
+        await ApproveAsync(change);
+
+        (await StateAsync(change)).Should().Be("approved");
+        (await CountAsync("versioned", "id = 2 AND name = 'renamed' AND version = 2")).Should().Be(1);
+    }
+
+    /// <summary>One edit in between leaves the row at the very number the requester's write would have set.</summary>
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task ARowSomeoneEditedSinceTheRequest_KeepsThatEdit(int version)
+    {
+        SkipUnlessAvailable();
+        var change = await QueueAsync("versioned", MutationIntentAction.Update);
+        await ExecAsync($"UPDATE versioned SET name = 'theirs', version = {version} WHERE id = 2");
+
+        await ApproveWritesNoRowAsync(change);
+
+        (await CountAsync("versioned", $"id = 2 AND name = 'theirs' AND version = {version}")).Should().Be(1);
+    }
+
+    /// <summary>
+    /// A change an earlier version queued holds the number its write would have set, which may be the
+    /// number somebody else's edit gave the row since. It cannot be checked, so it is not written.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task AChangeQueuedWithoutTheVersionItsRequesterRead_IsRefused(int stored)
+    {
+        SkipUnlessAvailable();
+        var change = await QueueAsync("versioned", MutationIntentAction.Update);
+        await ExecAsync("UPDATE pending_changes SET intended_payload = '{\"id\":2,\"name\":\"renamed\",\"version\":2}', " +
+            "requester_context = '{\"user_id\":\"dana\",\"roles\":[\"member\"],\"tenant_id\":1}'");
+        await ExecAsync($"UPDATE versioned SET name = 'theirs', version = {stored} WHERE id = 2");
+
+        await ApproveIsRefusedAsync(change,
+            "The change was queued without the version of the row its requester read, so it cannot be checked against " +
+            "the row and is still pending. Reject it and have it sent again.");
+
+        (await CountAsync("versioned", $"id = 2 AND name = 'theirs' AND version = {stored}")).Should().Be(1);
+    }
+
+    /// <summary>What the requester sent beside the key is a condition of the delete, and approving asks it too.</summary>
+    [Theory]
+    [InlineData("plain")]
+    [InlineData("soft")]
+    public async Task ADeleteWithACondition_RemovesTheRowWhileItHolds(string table)
+    {
+        SkipUnlessAvailable();
+        var change = await QueueAsync(ConditionalDelete(table, "name", "two"));
+
+        await ApproveAsync(change);
+
+        (await StateAsync(change)).Should().Be("approved");
+        (await CountAsync(table, "id = 2 AND deleted_at IS NULL")).Should().Be(0);
+        (await CountAsync(table, "id = 1 AND deleted_at IS NULL")).Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData("plain", false)]
+    [InlineData("soft", false)]
+    [InlineData("plain", true)]
+    [InlineData("soft", true)]
+    public async Task ADeleteWhoseConditionNoLongerHolds_LeavesTheRow(string table, bool inABatch)
+    {
+        SkipUnlessAvailable();
+        if (inABatch)
+        {
+            Func<Task> batch = () => _mutations.ExecuteBatchAsync(new MutationBatchIntent
+            {
+                Table = table, UserContext = User("dana", "member"),
+                Actions = new[] { new MutationBatchAction(MutationIntentAction.Delete, new Dictionary<string, object?> { ["id"] = 2, ["name"] = "two" }) },
+            });
+            await batch.Should().ThrowAsync<BifrostExecutionError>().WithMessage("*pending approval*");
+        }
+        else
+            await QueueAsync(ConditionalDelete(table, "name", "two"));
+        await ExecAsync($"UPDATE {table} SET name = 'theirs' WHERE id = 2");
+
+        await ApproveWritesNoRowAsync(1);
+
+        (await CountAsync(table, "id = 2 AND name = 'theirs' AND deleted_at IS NULL")).Should().Be(1);
+    }
+
+    /// <summary>A soft delete an earlier version queued does not say which of its columns were stamped.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASoftDeleteQueuedByAnEarlierVersion_KeepsItsCondition(bool holds)
+    {
+        SkipUnlessAvailable();
+        var change = await QueueAsync(ConditionalDelete("soft", "name", "two"));
+        await ExecAsync("UPDATE pending_changes SET requester_context = '{\"user_id\":\"dana\",\"roles\":[\"member\"],\"tenant_id\":1}'");
+        if (!holds)
+        {
+            await ExecAsync("UPDATE soft SET name = 'theirs' WHERE id = 2");
+            await ApproveWritesNoRowAsync(change);
+            return;
+        }
+
+        await ApproveAsync(change);
+
+        (await CountAsync("soft", "id = 2 AND deleted_at IS NOT NULL")).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ADeleteConditionOnATime_ComparesTheTime()
+    {
+        SkipUnlessAvailable();
+        await ExecAsync("INSERT INTO clocked (id, name, token) VALUES (1, 'one', '2026-01-02 03:04:05'), (2, 'two', '2026-01-02 03:04:05')");
+        async Task<long> Queue(int id) => await QueueAsync(ConditionalDelete("clocked", "token", new DateTime(2026, 1, 2, 3, 4, 5), id));
+        var holds = await Queue(1);
+        var moved = await Queue(2);
+        await ExecAsync("UPDATE clocked SET token = '2026-01-02 03:04:06' WHERE id = 2");
+
+        await ApproveAsync(holds);
+        await ApproveWritesNoRowAsync(moved);
+
+        (await CountAsync("clocked", "id = 1")).Should().Be(0);
+        (await CountAsync("clocked", "id = 2")).Should().Be(1);
+    }
+
+    /// <summary>A time in an ordinary column: the approval writes what the same write without a gate does.</summary>
+    [Theory]
+    [InlineData(DateTimeKind.Utc)]
+    [InlineData(DateTimeKind.Unspecified)]
+    public async Task ATimeInAnOrdinaryColumn_IsWrittenAsADirectWriteDoes(DateTimeKind kind)
+    {
+        SkipUnlessAvailable();
+        MutationIntent Write(string table, MutationIntentAction action, int id, int second) => new()
+        {
+            Table = table, Action = action, UserContext = User("dana", "member"),
+            PrimaryKey = action == MutationIntentAction.Insert ? null : new object?[] { id },
+            Data = (action == MutationIntentAction.Insert ? new Dictionary<string, object?> { ["id"] = id } : new())
+                .Concat(new Dictionary<string, object?> { ["name"] = "new", ["due"] = new DateTime(2026, 1, 2, 3, 4, second, kind).AddTicks(1234560) })
+                .ToDictionary(p => p.Key, p => p.Value),
+        };
+        await ExecAsync("INSERT INTO dated (id, name) VALUES (1, 'old')");
+        await ExecAsync("INSERT INTO direct (id, name) VALUES (1, 'old')");
+        foreach (var (action, id, second) in new[] { (MutationIntentAction.Update, 1, 5), (MutationIntentAction.Insert, 2, 6) })
+        {
+            await _mutations.ExecuteAsync(Write("direct", action, id, second));
+            await ApproveAsync(await QueueAsync(Write("dated", action, id, second)));
+        }
+
+        (await CountAsync("dated a JOIN direct b ON a.id = b.id", "a.name = 'new' AND a.due = b.due")).Should().Be(2);
+    }
+
+    protected static MutationIntent ConditionalDelete(string table, string column, object value, int id = 2) => new()
+    {
+        Table = table, Action = MutationIntentAction.Delete, PrimaryKey = new object?[] { id }, UserContext = User("dana", "member"),
+        Data = new Dictionary<string, object?> { [column] = value },
+    };
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task ADateTimeToken_GuardsTheApproval(bool asWireText) => TheTokenGuardsTheApprovalAsync("clocked", "'2026-01-02 03:04:05.123456'",
+        "'2026-01-02 03:04:06'", asWireText ? token => WireTime(token) : token => token is DateTime time ? DateTime.SpecifyKind(time, DateTimeKind.Utc) : WireTime(token));
+
+    private static string WireTime(object token)
+        => (token as DateTime? ?? DateTime.Parse((string)token, System.Globalization.CultureInfo.InvariantCulture)).ToString("yyyy-MM-ddTHH:mm:ss.FFFFFFF");
+
+    /// <summary>
+    /// Queues a change with the token as it was read, and approves it: written while the row is
+    /// untouched, refused once the row was edited. A null value leaves the token to the database.
+    /// </summary>
+    protected async Task TheTokenGuardsTheApprovalAsync(string table, string? stored, string? moved, Func<object, object> asSent)
+    {
+        SkipUnlessAvailable();
+        await ExecAsync(stored is null ? $"INSERT INTO {table} (id, name) VALUES (1, 'one'), (2, 'two')"
+            : $"INSERT INTO {table} (id, name, token) VALUES (1, 'one', {stored}), (2, 'two', {stored})");
+        async Task<long> Queue(int id)
+        {
+            var read = (await ScalarAsync($"SELECT token FROM {table} WHERE id = {id}"))!;
+            return await QueueAsync(new MutationIntent
+            {
+                Table = table, Action = MutationIntentAction.Update, PrimaryKey = new object?[] { id }, UserContext = User("dana", "member"),
+                Data = new Dictionary<string, object?> { ["name"] = "renamed", ["token"] = asSent(read) },
+            });
+        }
+        var untouched = await Queue(1);
+        var edited = await Queue(2);
+        var before = await ScalarAsync($"SELECT token FROM {table} WHERE id = 1");
+        (await PayloadAsync(untouched)).TryGetProperty("token", out _).Should().BeTrue("the approver sees the version the requester read");
+        await ExecAsync($"UPDATE {table} SET name = 'theirs'{(moved is null ? "" : $", token = {moved}")} WHERE id = 2");
+
+        await ApproveAsync(untouched);
+        await ApproveWritesNoRowAsync(edited);
+
+        (await StateAsync(untouched)).Should().Be("approved");
+        (await CountAsync(table, "id = 1 AND name = 'renamed'")).Should().Be(1);
+        (await CountAsync(table, "id = 2 AND name = 'theirs'")).Should().Be(1);
+        (await ScalarAsync($"SELECT token FROM {table} WHERE id = 1")).Should().NotBeEquivalentTo(before);
+    }
+
     protected void SkipUnlessAvailable() => Assert.SkipUnless(Available, "test database environment variable not set");
 
     private static Dictionary<string, object?> User(string id, string role)
@@ -251,7 +474,12 @@ public abstract class ApprovalReplayNoRowTestBase : IAsyncLifetime
 
     protected Task ApproveAsync(long change) => _approvals.ApproveAsync(change, User("priya", "manager"));
 
-    protected async Task ApproveWritesNoRowAsync(long change)
+    private async Task<JsonElement> PayloadAsync(long change)
+        => JsonDocument.Parse((string)(await ScalarAsync($"SELECT intended_payload FROM pending_changes WHERE id = {change}"))!).RootElement;
+
+    protected Task ApproveWritesNoRowAsync(long change) => ApproveIsRefusedAsync(change, WroteNoRow);
+
+    private async Task ApproveIsRefusedAsync(long change, string message)
     {
         BifrostExecutionError? refusal = null;
         try
@@ -266,7 +494,7 @@ public abstract class ApprovalReplayNoRowTestBase : IAsyncLifetime
         (await StateAsync(change)).Should().Be("pending", "nothing was written");
         (await CountAsync("pending_changes", $"id = {change} AND approver IS NULL AND decided_at IS NULL")).Should().Be(1);
         refusal.Should().NotBeNull("the approver must not be told that it was applied");
-        refusal!.Message.Should().Be(WroteNoRow);
+        refusal!.Message.Should().Be(message);
         refusal.ErrorCode.Should().Be("CONFLICT");
     }
 
@@ -285,7 +513,7 @@ public abstract class ApprovalReplayNoRowTestBase : IAsyncLifetime
         await command.ExecuteNonQueryAsync();
     }
 
-    private async Task<object?> ScalarAsync(string sql)
+    protected async Task<object?> ScalarAsync(string sql)
     {
         await using var connection = _connections.GetConnection();
         await connection.OpenAsync();
@@ -302,6 +530,7 @@ public sealed class SqliteApprovalReplayNoRowTests : ApprovalReplayNoRowTestBase
 
     protected override bool Available => true;
     protected override string Schema => "main";
+    protected override string ClockType => "DATETIME";
     protected override string QueueDdl => """
         CREATE TABLE pending_changes (id INTEGER PRIMARY KEY, "table" TEXT NOT NULL, op TEXT NOT NULL, intended_payload TEXT NOT NULL,
             requester TEXT NOT NULL, tenant TEXT NULL, requester_context TEXT NULL, state TEXT NOT NULL, approver TEXT NULL,
@@ -331,6 +560,8 @@ public sealed class PostgresApprovalReplayNoRowTests : ApprovalReplayNoRowTestBa
 
     protected override bool Available => TestDatabases.IsConfigured(TestEngine.Postgres);
     protected override string Schema => "public";
+    protected override string ClockType => "TIMESTAMP";
+    protected override (string, string)[] EngineTokenTables => new[] { ("TIMESTAMPTZ", "zoned") };
     protected override string QueueDdl => """
         CREATE TABLE pending_changes (id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, "table" TEXT NOT NULL, op TEXT NOT NULL,
             intended_payload TEXT NOT NULL, requester TEXT NOT NULL, tenant TEXT NULL, requester_context TEXT NULL, state TEXT NOT NULL,
@@ -344,6 +575,10 @@ public sealed class PostgresApprovalReplayNoRowTests : ApprovalReplayNoRowTestBa
     }
 
     protected override async Task DropDatabaseAsync() => await _db!.DisposeAsync();
+
+    [Fact]
+    public Task ATokenWithAZone_GuardsTheApproval()
+        => TheTokenGuardsTheApprovalAsync("zoned", "'2026-01-02 03:04:05.123456+02'", "'2026-01-02 03:04:06+02'", token => token);
 
     /// <summary>The row is there and matched; the trigger alone keeps the write out.</summary>
     [Theory]
@@ -367,6 +602,7 @@ public class MySqlApprovalReplayNoRowTests : ApprovalReplayNoRowTestBase
     protected virtual string ConnectionOptions => "";
     protected override bool Available => TestDatabases.IsConfigured(TestEngine.MySql);
     protected override string Schema => _db!.Name;
+    protected override string ClockType => "DATETIME(6)";
     protected override string QueueDdl => """
         CREATE TABLE pending_changes (id BIGINT AUTO_INCREMENT PRIMARY KEY, `table` VARCHAR(256) NOT NULL, op VARCHAR(16) NOT NULL,
             intended_payload TEXT NOT NULL, requester VARCHAR(128) NOT NULL, tenant VARCHAR(128) NULL, requester_context TEXT NULL,
@@ -398,6 +634,9 @@ public sealed class SqlServerApprovalReplayNoRowTests : ApprovalReplayNoRowTestB
 
     protected override bool Available => TestDatabases.IsConfigured(TestEngine.SqlServer);
     protected override string Schema => "dbo";
+    protected override string ClockType => "DATETIME2";
+    protected override string PlainTimeType => "DATETIME";
+    protected override (string, string)[] EngineTokenTables => new[] { ("ROWVERSION", "stamped"), ("DATETIMEOFFSET", "zoned") };
     protected override string QueueDdl => """
         CREATE TABLE pending_changes (id BIGINT IDENTITY(1,1) PRIMARY KEY, [table] NVARCHAR(256) NOT NULL, op NVARCHAR(16) NOT NULL,
             intended_payload NVARCHAR(MAX) NOT NULL, requester NVARCHAR(128) NOT NULL, tenant NVARCHAR(128) NULL,
@@ -412,6 +651,36 @@ public sealed class SqlServerApprovalReplayNoRowTests : ApprovalReplayNoRowTestB
     }
 
     protected override async Task DropDatabaseAsync() => await _db!.DisposeAsync();
+
+    /// <summary>The database raises it on every write, so nothing of it used to reach the queue.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task ARowversion_GuardsTheApproval(bool asWireText)
+        => TheTokenGuardsTheApprovalAsync("stamped", null, null, token => asWireText ? Convert.ToBase64String((byte[])token) : token);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ADeleteThatNamesARowversion_ComparesIt(bool holds)
+    {
+        SkipUnlessAvailable();
+        await ExecAsync("INSERT INTO stamped (id, name) VALUES (2, 'two')");
+        var change = await QueueAsync(ConditionalDelete("stamped", "token", (await ScalarAsync("SELECT token FROM stamped"))!));
+        if (!holds)
+            await ExecAsync("UPDATE stamped SET name = 'theirs'");
+
+        if (holds)
+            await ApproveAsync(change);
+        else
+            await ApproveWritesNoRowAsync(change);
+
+        (await CountAsync("stamped", "1 = 1")).Should().Be(holds ? 0 : 1);
+    }
+
+    [Fact]
+    public Task ATokenWithAZone_GuardsTheApproval()
+        => TheTokenGuardsTheApprovalAsync("zoned", "'2026-01-02 03:04:05.123456 +02:00'", "'2026-01-02 03:04:06 +02:00'", token => token);
 
     [Theory]
     [InlineData(true)]

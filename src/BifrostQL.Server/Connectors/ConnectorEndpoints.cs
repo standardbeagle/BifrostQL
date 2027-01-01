@@ -266,9 +266,18 @@ namespace BifrostQL.Server.Connectors
                 Redirect(context, state.Return, "error", NotSetUp);
                 return;
             }
-            var row = store.ParseId(state.Connection) is { } connectionId
-                ? await store.GetAsync(userContext, connectionId, context.RequestAborted)
-                : null;
+            ConnectionRow? row;
+            try
+            {
+                row = store.ParseId(state.Connection) is { } connectionId
+                    ? await store.GetAsync(userContext, connectionId, context.RequestAborted)
+                    : null;
+            }
+            catch (BifrostExecutionError error)
+            {
+                Redirect(context, state.Return, "error", error.Message);
+                return;
+            }
             var personScope = row?.PersonId is not null;
             if (row is null || !string.Equals(row.Provider, provider.Name, StringComparison.Ordinal) || row.Status != "connecting"
                 || Authorize(settings, provider, userContext, personScope, out var personId) is not null
@@ -328,7 +337,17 @@ namespace BifrostQL.Server.Connectors
                 data["token_expires_at"] = tokens.ExpiresAt?.UtcDateTime;
             // A disconnect may have landed while the exchange ran: then the new tokens are revoked,
             // never stored, and the row stays as the disconnect left it.
-            var current = await store.GetAsync(userContext, row.Id, context.RequestAborted);
+            ConnectionRow? current;
+            try
+            {
+                current = await store.GetAsync(userContext, row.Id, context.RequestAborted);
+            }
+            catch (BifrostExecutionError error)
+            {
+                await RevokeNewAsync(context, client, provider, tokens);
+                Redirect(context, state.Return, "error", error.Message);
+                return;
+            }
             if (current?.Status != "connecting")
             {
                 await RevokeNewAsync(context, client, provider, tokens);
@@ -423,9 +442,7 @@ namespace BifrostQL.Server.Connectors
             }
             catch (BifrostExecutionError failed)
             {
-                await SessionCaller.WriteErrorAsync(context,
-                    failed.ErrorCode == BifrostExecutionError.AccessDeniedCode ? StatusCodes.Status403Forbidden : StatusCodes.Status400BadRequest,
-                    failed.Message, failed.ErrorCode);
+                await SessionCaller.WriteRefusalAsync(context, failed);
                 return;
             }
 
@@ -514,9 +531,15 @@ namespace BifrostQL.Server.Connectors
             {
                 row = await store.GetAsync(userContext, typedId, context.RequestAborted);
             }
-            catch (BifrostExecutionError)
+            catch (BifrostExecutionError denied) when (denied.ErrorCode == BifrostExecutionError.AccessDeniedCode)
             {
                 row = null;
+            }
+            catch (BifrostExecutionError fault)
+            {
+                // The table could not be read, whichever row was asked for, so this tells nothing of the row.
+                await SessionCaller.WriteErrorAsync(context, StatusCodes.Status500InternalServerError, fault.Message, null);
+                return;
             }
             var provider = row is null ? null : settings.Providers.GetValueOrDefault(row.Provider);
             var personScope = row?.PersonId is not null;
@@ -533,8 +556,18 @@ namespace BifrostQL.Server.Connectors
             if (provider.OAuth is { RevokeUrl: not null, IsSetUp: true })
             {
                 var client = Client(context);
-                var refresh = await store.ReadSecretAsync(row.Id, "refresh_token", context.RequestAborted);
-                var access = refresh is null ? await store.ReadSecretAsync(row.Id, "access_token", context.RequestAborted) : null;
+                string? refresh, access;
+                try
+                {
+                    refresh = await store.ReadSecretAsync(row.Id, "refresh_token", context.RequestAborted);
+                    access = refresh is null ? await store.ReadSecretAsync(row.Id, "access_token", context.RequestAborted) : null;
+                }
+                catch (BifrostExecutionError fault)
+                {
+                    // Clearing the token would lose the only way to revoke it at the provider.
+                    await SessionCaller.WriteErrorAsync(context, StatusCodes.Status500InternalServerError, fault.Message, null);
+                    return;
+                }
                 if ((refresh ?? access) is { } token
                     && !await client.RevokeAsync(provider, token, refresh is null ? "access_token" : "refresh_token", context.RequestAborted))
                     Logger(context)?.LogWarning("Disconnect of provider {Provider}: the provider did not confirm the revocation; the secrets are cleared anyway.", provider.Name);

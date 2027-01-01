@@ -97,9 +97,7 @@ namespace BifrostQL.Server.Auth.ApiTokens
             }
             catch (BifrostExecutionError error)
             {
-                await SessionCaller.WriteErrorAsync(context,
-                    error.ErrorCode == BifrostExecutionError.AccessDeniedCode ? StatusCodes.Status403Forbidden : StatusCodes.Status400BadRequest,
-                    error.Message, error.ErrorCode);
+                await SessionCaller.WriteRefusalAsync(context, error);
                 return;
             }
             if (result.AffectedRows is 0)

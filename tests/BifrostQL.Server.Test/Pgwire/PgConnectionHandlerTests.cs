@@ -302,12 +302,54 @@ namespace BifrostQL.Server.Test.Pgwire
         [InlineData(PgScramVerifier.MaxSaltLength)]
         public void Decoy_SaltIsStablePerName_AtEveryDeclaredLength(int saltLength)
         {
-            var salt = PgScramVerifier.Decoy("ghost", 4096, saltLength).Salt;
+            var key = PgScramVerifier.DecoySaltKey("made-up secret");
+            var salt = PgScramVerifier.Decoy(key, "ghost", 4096, saltLength).Salt;
 
             salt.Should().HaveCount(saltLength);
-            PgScramVerifier.Decoy("ghost", 4096, saltLength).Salt.Should().Equal(salt);
+            PgScramVerifier.Decoy(key, "ghost", 4096, saltLength).Salt.Should().Equal(salt);
             if (saltLength > 1)
-                PgScramVerifier.Decoy("phantom", 4096, saltLength).Salt.Should().NotEqual(salt);
+                PgScramVerifier.Decoy(key, "phantom", 4096, saltLength).Salt.Should().NotEqual(salt);
+        }
+
+        [Fact]
+        public async Task Scram_DecoySaltSecret_GivesAnUnknownNameOneSalt_OnEveryInstanceAndRun()
+        {
+            async Task<string> SaltFor(string username, string? secret)
+            {
+                // A handler per call: an instance of its own.
+                var handler = new PgConnectionHandler(AliceStore(), BifrostAuthContextFactory.Instance, EmptyServices(),
+                    new PgWireOptions { DecoySaltSecret = secret });
+                var (client, cleanup) = await StartConnectionAsync(handler, "203.0.113.33");
+                await client.SendStartupAsync(username);
+                await client.DoScramExpectingFailureAsync("wrong");
+                await cleanup();
+                return client.LastServerFirst!.Split(',').Single(f => f.StartsWith("s=", StringComparison.Ordinal));
+            }
+
+            // Written down, so the salt is also the one of any other process with this secret.
+            (await SaltFor("ghost", "made-up secret")).Should().Be("s=4LwamOoSvJOmH9ctWpPSkA==");
+            (await SaltFor("phantom", "made-up secret")).Should().NotBe("s=4LwamOoSvJOmH9ctWpPSkA==");
+            (await SaltFor("ghost", "another secret")).Should().NotBe("s=4LwamOoSvJOmH9ctWpPSkA==");
+            (await SaltFor("ghost", null)).Should().NotBe(await SaltFor("ghost", null), "each instance without a secret has a key of its own");
+        }
+
+        [Theory]
+        [InlineData(null, PgAuthMethod.ScramSha256, 1)]
+        [InlineData("", PgAuthMethod.ScramSha256, 1)]
+        [InlineData("made-up secret", PgAuthMethod.ScramSha256, 0)]
+        [InlineData(null, PgAuthMethod.Cleartext, 0)]
+        public async Task Adapter_SaysOnceAtStart_WhatAnUnsetDecoySaltSecretMeans(string? secret, PgAuthMethod method, int lines)
+        {
+            using var cert = CreateSelfSignedCert();
+            using var logs = new CapturedLogs();
+            using var loggers = LoggerFactory.Create(b => b.AddProvider(logs));
+            var adapter = new PgWireAdapter(
+                new PgWireOptions { ServerCertificate = cert, DecoySaltSecret = secret, AuthMethod = method },
+                new FakePgCredentialStore(), loggers.CreateLogger<PgWireAdapter>());
+
+            await adapter.StartAsync(CancellationToken.None);
+
+            logs.Messages.Where(m => m.Contains("DecoySaltSecret")).Should().HaveCount(lines);
         }
 
         [Fact]
@@ -647,7 +689,7 @@ namespace BifrostQL.Server.Test.Pgwire
             {
                 AuthMethod = PgAuthMethod.ScramSha256,
                 MaxAuthAttemptsPerSource = 100,
-                MaxAuthAttemptsPerAccount = 2,
+                MaxAuthAttemptsPerAccountAcrossSources = 2,
             };
             var handler = new PgConnectionHandler(store, BifrostAuthContextFactory.Instance, EmptyServices(), options);
 
@@ -708,6 +750,87 @@ namespace BifrostQL.Server.Test.Pgwire
                 PgWireProtocol.SqlStateInvalidPassword,
                 "the per-source cap must be keyed on the client IP, not on the connection's ephemeral port");
             await throttledCleanup();
+        }
+
+        [Fact]
+        public async Task SignIns_DoNotUseUpTheWindow()
+        {
+            var handler = ThrottledHandler(AliceStore(), new PgWireOptions { MaxAuthAttemptsPerAccount = 3, MaxAuthAttemptsPerSource = 3 });
+
+            for (var signIn = 1; signIn <= 10; signIn++)
+                (await SignsInAsync(handler, "203.0.113.40", "s3cret")).Should().BeTrue($"sign-in {signIn} has the right password");
+        }
+
+        [Fact]
+        public async Task FailuresFromOtherAddresses_DoNotRefuse_AnAddressThatSignedIn()
+        {
+            var handler = ThrottledHandler(AliceStore(), new PgWireOptions());
+            (await SignsInAsync(handler, "203.0.113.40", "s3cret")).Should().BeTrue();
+
+            for (var i = 0; i < 120; i++)
+                (await SignsInAsync(handler, $"198.51.100.{i}", "wrong")).Should().BeFalse();
+
+            (await SignsInAsync(handler, "203.0.113.41", "s3cret")).Should().BeFalse(
+                "the failures fill the login's window for an address that has not signed in");
+            (await SignsInAsync(handler, "203.0.113.40", "s3cret")).Should().BeTrue();
+        }
+
+        [Theory]
+        [InlineData(typeof(TimeoutException))]
+        [InlineData(typeof(OperationCanceledException))]
+        public async Task AnUnreachableCredentialStore_UsesUpNoWindow(Type fault)
+        {
+            var store = new FaultingStore(AliceStore()) { Fault = (Exception)Activator.CreateInstance(fault)! };
+            var handler = ThrottledHandler(store, new PgWireOptions { MaxAuthAttemptsPerAccount = 2, MaxAuthAttemptsPerSource = 2 });
+            for (var i = 0; i < 5; i++)
+            {
+                var (client, cleanup) = await StartConnectionAsync(handler, "203.0.113.40");
+                await client.SendStartupAsync("alice");
+                await cleanup();
+            }
+            store.Lookups.Should().Be(5);
+
+            store.Fault = null;
+
+            (await SignsInAsync(handler, "203.0.113.40", "s3cret")).Should().BeTrue();
+        }
+
+        private static FakePgCredentialStore AliceStore() =>
+            new FakePgCredentialStore().Add("alice", "s3cret", TenantPrincipal("user-alice", "tenant-a"));
+
+        private static PgConnectionHandler ThrottledHandler(IPgCredentialStore store, PgWireOptions options)
+        {
+            options.AuthMethod = PgAuthMethod.Cleartext;
+            options.AllowCleartextPasswordWithoutTls = true; // the loopback test transport is not TLS
+            return new PgConnectionHandler(store, BifrostAuthContextFactory.Instance, EmptyServices(), options);
+        }
+
+        /// <summary>One connection from <paramref name="source"/> as alice; returns whether it got a session.</summary>
+        private static async Task<bool> SignsInAsync(PgConnectionHandler handler, string source, string password)
+        {
+            var (client, cleanup) = await StartConnectionAsync(handler, source);
+            await client.SendStartupAsync("alice");
+            var first = await client.ReadNextMessageAsync().WaitAsync(Timeout);
+            var ready = false;
+            if (first.Type == PgWireProtocol.AuthenticationRequest)
+            {
+                await client.SendPasswordAsync(password);
+                ready = (await client.WaitForReadyOrErrorAsync().WaitAsync(Timeout)).ReadyForQuery;
+            }
+            await cleanup();
+            return ready;
+        }
+
+        private sealed class FaultingStore(IPgCredentialStore inner) : IPgCredentialStore
+        {
+            public Exception? Fault { get; set; }
+            public int Lookups { get; private set; }
+
+            public Task<PgLogin?> FindAsync(string username, CancellationToken cancellationToken)
+            {
+                Lookups++;
+                return Fault is { } fault ? throw fault : inner.FindAsync(username, cancellationToken);
+            }
         }
 
         /// <summary>Like <see cref="StartConnectionAsync"/> but enters through the Kestrel

@@ -64,6 +64,10 @@ namespace BifrostQL.Server.Test.S3
             "main.assets { tenant-filter: tenant_id }",
             "main.assets.data { file: json }",
             "main.parts.image { file: json }",
+            "main.parts.photo { file: `type:image;maxSize:8;accept:image/png` }",
+            "main.parts.contract { file: `type:document;upload:hosted` }",
+            ":root { file-upload-store: main.uploads }",
+            "main.uploads { visibility: hidden }",
         };
 
         private string[] SeedSql() => new[]
@@ -78,8 +82,14 @@ namespace BifrostQL.Server.Test.S3
                 $"(5, 'tenant-a', NULL)",  // fresh single-PK target, no object
                 $"(7, 'tenant-b', NULL)",  // cross-tenant destination: owned by tenant-b
             }),
-            "CREATE TABLE parts (region TEXT, sku TEXT, image TEXT, PRIMARY KEY(region, sku))",
+            "CREATE TABLE parts (region TEXT, sku TEXT, image TEXT, photo TEXT, contract TEXT, PRIMARY KEY(region, sku))",
             "INSERT INTO parts(region, sku, image) VALUES ('us', 'widget', NULL)", // composite-PK target
+            """
+            CREATE TABLE uploads (
+                token_hash TEXT PRIMARY KEY, tenant TEXT NOT NULL, caller TEXT NOT NULL, table_name TEXT NOT NULL,
+                column_name TEXT NOT NULL, file_key TEXT NOT NULL, size INTEGER NOT NULL, content_type TEXT NOT NULL,
+                original_name TEXT, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, used_at TEXT)
+            """,
         };
 
         // ---- put: happy paths -----------------------------------------------------
@@ -320,6 +330,140 @@ namespace BifrostQL.Server.Test.S3
             var (status, xml) = await RunError(ctx);
             status.Should().Be(501);
             xml.Element("Code")!.Value.Should().Be("NotImplemented");
+        }
+
+        // ---- put: what the column accepts -----------------------------------------------
+
+        [Theory]
+        [InlineData("image/jpeg", 4, "InvalidArgument")]
+        [InlineData(null, 4, "InvalidArgument")]
+        [InlineData("image/png", 9, "EntityTooLarge")]
+        public async Task A_file_the_column_refuses_is_the_callers_error_and_stores_nothing(
+            string? contentType, int size, string code)
+        {
+            var log = new FakeLogger<S3Middleware>();
+            var ctx = PutA("/parts/photo/us/widget", new byte[size], contentType);
+            ctx.Response.Body = new MemoryStream();
+            await Build(logger: log).InvokeAsync(ctx);
+
+            ctx.Response.StatusCode.Should().Be(400);
+            ctx.Response.Body.Seek(0, SeekOrigin.Begin);
+            XElement.Load(ctx.Response.Body).Element("Code")!.Value.Should().Be(code);
+            log.Collector.GetSnapshot().Should().NotContain(e => e.Level >= LogLevel.Warning);
+            (await RunGet(GetA("/parts/photo/us/widget"))).Status.Should().Be(404);
+        }
+
+        [Fact]
+        public async Task A_column_that_takes_upload_addresses_refuses_an_s3_write()
+        {
+            var (status, xml) = await RunError(PutA("/parts/contract/us/widget", new byte[4], "application/pdf"));
+
+            status.Should().Be(400);
+            xml.Element("Code")!.Value.Should().Be("InvalidRequest");
+        }
+
+        [Fact]
+        public async Task The_log_of_a_refused_file_holds_no_control_character_of_the_caller()
+        {
+            var log = new FakeLogger<S3Middleware>();
+            var ctx = PutA("/parts/photo/us/widget", new byte[4], "image/x\u001b[2J");
+            ctx.Response.Body = new MemoryStream();
+            await Build(logger: log).InvokeAsync(ctx);
+
+            var refused = log.Collector.GetSnapshot().Should().ContainSingle(e => e.Message.Contains("refused the file")).Subject;
+            refused.Message.Should().NotContain("\u001b");
+            refused.Exception.Should().BeNull();
+        }
+
+        [Fact]
+        public async Task Control_a_file_the_column_accepts_is_stored()
+            => (await Run(PutA("/parts/photo/us/widget", new byte[8], "image/png"))).Status.Should().Be(200);
+
+        // ---- object sub-resources ------------------------------------------------------
+
+        /// <summary>
+        /// The query of every object sub-resource and object version the S3 API addresses, and one
+        /// it does not know. None of them is served: the endpoint serves the object itself.
+        /// </summary>
+        public static TheoryData<string, string> Subresources()
+        {
+            var data = new TheoryData<string, string>();
+            foreach (var method in new[] { "GET", "HEAD", "PUT", "POST", "DELETE" })
+                foreach (var query in new[]
+                {
+                    "acl", "annotation", "attributes", "encryption", "legal-hold", "renameObject", "restore",
+                    "retention", "select&select-type=2", "tagging", "torrent", "uploads", "uploadId=u1",
+                    "uploadId=u1&partNumber=1", "partNumber=2", "versionId=null", "versionId=v1&tagging",
+                    "x-id=PutObject&tagging", "TAGGING", "not-an-s3-subresource",
+                })
+                    data.Add(method, "?" + query);
+            return data;
+        }
+
+        [Theory]
+        [MemberData(nameof(Subresources))]
+        public async Task An_object_subresource_is_not_implemented_and_leaves_the_object_as_it_is(string method, string query)
+        {
+            var body = "<Tagging/>"u8.ToArray();
+            var ctx = S3TestSigner.BuildHeaderSigned(
+                method: method, path: "/assets/data/1", query: query, signTime: SignTime,
+                secret: SecretA, accessKeyId: KeyA, payloadHash: S3SigV4.HashSha256Hex(body));
+            ctx.Request.Body = new MemoryStream(body);
+            ctx.Request.ContentLength = body.Length;
+
+            var (status, xml) = await RunError(ctx);
+
+            status.Should().Be(501);
+            xml.Element("Code")!.Value.Should().Be("NotImplemented");
+            await ExistingObjectIsUnchanged();
+        }
+
+        [Theory]
+        [InlineData("PUT")]
+        [InlineData("POST")]
+        [InlineData("DELETE")]
+        public Task A_part_number_on_a_write_is_not_implemented(string method)
+            => An_object_subresource_is_not_implemented_and_leaves_the_object_as_it_is(method, "?partNumber=1");
+
+        [Fact]
+        public async Task A_copy_onto_an_object_subresource_is_not_implemented_and_leaves_the_object_as_it_is()
+        {
+            var ctx = S3TestSigner.BuildHeaderSigned(
+                method: "PUT", path: "/assets/data/1", query: "?tagging", signTime: SignTime,
+                secret: SecretA, accessKeyId: KeyA, payloadHash: S3TestSigner.EmptyPayloadHash,
+                extraSignedHeaders: new Dictionary<string, string>
+                {
+                    ["x-amz-copy-source"] = "/assets/data/1",
+                    ["x-amz-metadata-directive"] = "REPLACE",
+                });
+            ctx.Request.ContentLength = 0;
+
+            var (status, _) = await RunError(ctx);
+
+            status.Should().Be(501);
+            await ExistingObjectIsUnchanged();
+        }
+
+        [Fact]
+        public async Task Control_the_operation_name_an_sdk_adds_is_accepted_on_put_and_delete()
+        {
+            var body = "sent by an sdk"u8.ToArray();
+            (await Run(PutA("/assets/data/5", body, "text/plain", query: "?x-id=PutObject"))).Status.Should().Be(200);
+            (await RunGet(GetA("/assets/data/5"))).Body.Should().Equal(body);
+
+            var delete = S3TestSigner.BuildHeaderSigned(
+                method: "DELETE", path: "/assets/data/5", query: "?x-id=DeleteObject", signTime: SignTime,
+                secret: SecretA, accessKeyId: KeyA);
+            (await Run(delete)).Status.Should().Be(204);
+            (await RunGet(GetA("/assets/data/5"))).Status.Should().Be(404);
+        }
+
+        private async Task ExistingObjectIsUnchanged()
+        {
+            var (status, body, ctx) = await RunGet(GetA("/assets/data/1"));
+            status.Should().Be(200);
+            body.Should().Equal(Existing);
+            ctx.Response.ContentType.Should().Be("text/plain");
         }
 
         // ---- put: authorization / addressing --------------------------------------

@@ -60,6 +60,8 @@ public sealed class ExtendedServerValidationTransformer : IMutationTransformer, 
             // Refused on the same grounds the database would refuse it, so it answers with the
             // same code. A declared rule among the refusals keeps the generic classification.
             ErrorCode = errors.Count > 0 && errors.Count == unreadableValues ? BifrostExecutionError.InvalidValueCode : null,
+            // Whatever the code, everything refused here is a value the caller sent.
+            RefusesValue = errors.Count > 0,
         };
     }
 

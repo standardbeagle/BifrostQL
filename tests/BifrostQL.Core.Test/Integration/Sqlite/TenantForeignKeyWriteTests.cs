@@ -53,7 +53,7 @@ public sealed class TenantForeignKeyWriteTests : IAsyncLifetime
     {
         _keepAlive = new SqliteConnection(ConnString);
         await _keepAlive.OpenAsync();
-        foreach (var drop in new[] { "subtasks", "memos", "tasks", "projects", "contacts", "countries", "accounts" })
+        foreach (var drop in new[] { "pins", "trail", "subtasks", "memos", "tasks", "projects", "contacts", "countries", "accounts" })
             await Exec($"DROP TABLE IF EXISTS {drop}");
         await Exec("CREATE TABLE accounts (id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, name TEXT NOT NULL)");
         await Exec("CREATE TABLE countries (code TEXT PRIMARY KEY, name TEXT NOT NULL)");
@@ -110,6 +110,10 @@ public sealed class TenantForeignKeyWriteTests : IAsyncLifetime
                 FOREIGN KEY (project_org, project_code) REFERENCES projects(org, code)
             )
             """);
+        // A history table with a tenant column, and an ordinary table that references it.
+        await Exec("CREATE TABLE trail (id INTEGER PRIMARY KEY, tenant_id INTEGER NULL, entity TEXT NOT NULL, entity_id TEXT NOT NULL, op TEXT NOT NULL, actor TEXT NULL, changed_at TEXT NOT NULL, before TEXT NULL, after TEXT NULL, changed_columns TEXT NULL)");
+        await Exec("CREATE TABLE pins (id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, trail_id INTEGER NULL REFERENCES trail(id), note TEXT NOT NULL)");
+        await Exec("INSERT INTO trail(id, tenant_id, entity, entity_id, op, changed_at) VALUES (1, 1, 'main.countries', 'US', 'update', '2026-01-01'), (2, 2, 'main.countries', 'US', 'update', '2026-01-01')");
         await Exec("INSERT INTO accounts(id, tenant_id, name) VALUES (1, 1, 'mine'), (2, 2, 'theirs')");
         await Exec("INSERT INTO countries(code, name) VALUES ('US', 'United States')");
         await Exec("INSERT INTO contacts(id, tenant_id, account_id, country_code, name) VALUES (10, 1, 1, NULL, 'alice'), (20, 2, 2, NULL, 'bob')");
@@ -332,6 +336,59 @@ public sealed class TenantForeignKeyWriteTests : IAsyncLifetime
         (await CountAsync("tasks", "title = 't'")).Should().Be(0);
     }
 
+    // ---- hidden parent -------------------------------------------------------
+
+    // A hidden parent has no link field, but the column still references its row.
+    [Theory]
+    [InlineData("main.accounts { visibility: hidden }")]
+    [InlineData("main.projects { visibility: hidden }")]
+    public async Task HiddenParent_IsCheckedLikeAPublishedOne(string hide)
+    {
+        var (table, ours, theirs) = hide.Contains("accounts")
+            ? ("contacts", "name: \"c\", account_id: 1", "name: \"c\", account_id: 2")
+            : ("tasks", "title: \"c\", project_org: 1, project_code: \"A\"", "title: \"c\", project_org: 1, project_code: \"B\"");
+        var column = table == "contacts" ? "name" : "title";
+
+        ShouldBeRefused(await ExecuteAsync($"mutation {{ {table}(insert: {{ {theirs} }}) }}", extraRules: hide));
+        ShouldBeRefused(await ExecuteAsync(
+            $"mutation {{ {table}_batch(actions: [{{ insert: {{ {theirs} }} }}]) }}", extraRules: hide));
+        (await CountAsync(table, $"{column} = 'c'")).Should().Be(0);
+
+        ShouldSucceed(await ExecuteAsync($"mutation {{ {table}(insert: {{ {ours} }}) }}", extraRules: hide));
+        (await CountAsync(table, $"{column} = 'c'")).Should().Be(1);
+        var child = (await LoadModelAsync(false, hide)).GetTableFromDbName(table);
+        child.SingleLinks.Values.Should().NotContain(link => hide.Contains(link.ParentTable.DbName));
+    }
+
+    // The rule may come from a wildcard; a table without the column holds no tenant's rows.
+    [Fact]
+    public async Task HiddenParent_WithoutTheTenantColumn_IsNotTenantChecked()
+    {
+        ShouldSucceed(await ExecuteAsync(
+            "mutation { contacts(insert: { name: \"c\", country_code: \"US\" }) }",
+            extraRules: "main.countries { tenant-filter: tenant_id; visibility: hidden }"));
+        (await CountAsync("contacts", "name = 'c' AND country_code = 'US'")).Should().Be(1);
+    }
+
+    // No field follows a link to a history table, and a write that references its row is checked.
+    [Theory]
+    [InlineData("")]
+    [InlineData("; visibility: hidden")]
+    public async Task HistoryTableParent_IsChecked(string hide)
+    {
+        var rules = new[]
+        {
+            $"main.countries {{ history: enabled; history-table: main.trail{hide} }}",
+            "main.trail { tenant-filter: tenant_id }",
+            "main.pins { tenant-filter: tenant_id }",
+        };
+
+        ShouldBeRefused(await ExecuteAsync("mutation { pins(insert: { note: \"p\", trail_id: 2 }) }", extraRules: rules));
+        ShouldSucceed(await ExecuteAsync("mutation { pins(insert: { note: \"p\", trail_id: 1 }) }", extraRules: rules));
+        (await CountAsync("pins", "trail_id = 1")).Should().Be(1);
+        (await LoadModelAsync(false, rules)).GetTableFromDbName("pins").SingleLinks.Should().BeEmpty();
+    }
+
     // ---- harness -------------------------------------------------------------
 
     private static IDictionary<string, object?> TenantContext() =>
@@ -365,17 +422,18 @@ public sealed class TenantForeignKeyWriteTests : IAsyncLifetime
             return $"{e.Code}:{e.Message}:{inner.GetType().FullName}:{inner.ErrorCode}:{inner.Message}";
         }) ?? new[] { "<no errors>" });
 
-    private static async Task<IDbModel> LoadModelAsync(bool filteredUpdate = false)
+    private static async Task<IDbModel> LoadModelAsync(bool filteredUpdate = false, params string[] extraRules)
     {
-        var model = await new DbModelLoader(new SqliteDbConnFactory(ConnString), new MetadataLoader(Rules)).LoadAsync();
+        var model = await new DbModelLoader(
+            new SqliteDbConnFactory(ConnString), new MetadataLoader(Rules.Concat(extraRules).ToArray())).LoadAsync();
         if (filteredUpdate)
             model.GetTableFromDbName("contacts").Metadata[MetadataKeys.FilteredUpdate.Enabled] = FilteredUpdateConfig.EnabledValue;
         return model;
     }
 
-    private static async Task<ExecutionResult> ExecuteAsync(string mutation, bool filteredUpdate = false)
+    private static async Task<ExecutionResult> ExecuteAsync(string mutation, bool filteredUpdate = false, params string[] extraRules)
     {
-        var model = await LoadModelAsync(filteredUpdate);
+        var model = await LoadModelAsync(filteredUpdate, extraRules);
         var schema = DbSchema.FromModel(model);
         await using var provider = BuildProductionServices();
         return await new DocumentExecuter().ExecuteAsync(options =>

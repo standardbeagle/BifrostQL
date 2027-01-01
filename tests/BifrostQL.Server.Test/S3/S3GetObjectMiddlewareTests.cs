@@ -89,6 +89,13 @@ namespace BifrostQL.Server.Test.S3
                 $"(0, 'tenant-a', '{Pointer("blobs/single", Single, "application/octet-stream")}')", // PK value 0
                 $"(9, 'tenant-a', '{Pointer("blobs/empty", Empty, "text/plain")}')",  // zero-byte object
                 $"(7, 'tenant-a', 'corrupt-not-valid-json')",             // unparseable pointer
+                $"(20, 'tenant-a', '{Pointer("blobs/hello", Hello, "text/html")}')",
+                $"(21, 'tenant-a', '{Pointer("blobs/hello", Hello, "image/svg+xml")}')",
+                $"(22, 'tenant-a', '{Pointer("blobs/hello", Hello, "image/png")}')",
+                $"(23, 'tenant-a', '{Pointer("blobs/hello", Hello, "application/pdf")}')",
+                $"(24, 'tenant-a', '{Pointer("blobs/hello", Hello, "text/html; charset=utf-8")}')",
+                $"(25, 'tenant-a', '{Pointer("blobs/hello", Hello, "IMAGE/JPEG")}')",
+                $"(26, 'tenant-a', '{Pointer("blobs/hello", Hello, "application/xhtml+xml")}')",
             }),
             // Composite-PK table: object key is image/{region}/{sku}.
             "CREATE TABLE parts (region TEXT, sku TEXT, image TEXT, PRIMARY KEY(region, sku))",
@@ -126,6 +133,73 @@ namespace BifrostQL.Server.Test.S3
             ctx.Response.ContentLength.Should().Be(100);
             ctx.Response.Headers.ETag.ToString().Should().Be($"\"{ETagOf(Full)}\"");
             ctx.Response.Headers["x-amz-meta-purpose"].ToString().Should().Be("demo");
+        }
+
+        [Theory]
+        [InlineData("?x-id=GetObject")]
+        [InlineData("?response-content-type=text%2Fplain&response-cache-control=no-cache")]
+        [InlineData("?x-amz-checksum-mode=ENABLED")]
+        [InlineData("?partNumber=1")] // an SDK transfer manager's first request; the object has one part
+        public async Task Get_with_a_parameter_that_addresses_no_subresource_returns_the_object(string query)
+        {
+            var (status, body, _) = await Run(S3TestSigner.BuildHeaderSigned(
+                method: "GET", path: "/assets/data/1", query: query, signTime: SignTime,
+                secret: SecretA, accessKeyId: KeyA));
+
+            status.Should().Be(200);
+            body.Should().Equal(Full);
+        }
+
+        [Theory]
+        [InlineData(20, "text/html", "attachment")]
+        [InlineData(21, "image/svg+xml", "attachment")]
+        [InlineData(24, "text/html; charset=utf-8", "attachment")]
+        [InlineData(26, "application/xhtml+xml", "attachment")]
+        [InlineData(0, "application/octet-stream", "attachment")]
+        [InlineData(1, "text/plain", "attachment")]
+        [InlineData(22, "image/png", "inline")]
+        [InlineData(23, "application/pdf", "inline")]
+        [InlineData(25, "IMAGE/JPEG", "inline")]
+        public async Task A_download_keeps_its_type_and_says_how_a_browser_shows_it(int id, string contentType, string disposition)
+        {
+            foreach (var (method, range) in new[] { ("GET", (string?)null), ("GET", "bytes=0-0"), ("HEAD", null) })
+            {
+                var (status, _, ctx) = await Run(SignedA($"/assets/data/{id}", method, range));
+
+                status.Should().Be(range is null ? 200 : 206);
+                ctx.Response.ContentType.Should().Be(contentType);
+                ctx.Response.Headers.ContentDisposition.ToString().Should().Be(disposition);
+                ctx.Response.Headers.XContentTypeOptions.ToString().Should().Be("nosniff");
+            }
+        }
+
+        [Fact]
+        public async Task Head_of_part_one_describes_the_object()
+        {
+            var (status, _, ctx) = await Run(S3TestSigner.BuildHeaderSigned(
+                method: "HEAD", path: "/assets/data/1", query: "?partNumber=1", signTime: SignTime,
+                secret: SecretA, accessKeyId: KeyA));
+
+            status.Should().Be(200);
+            ctx.Response.ContentLength.Should().Be(Full.Length);
+        }
+
+        [Theory]
+        [InlineData(23, "attachment; filename=\"invoice.pdf\"", "attachment; filename*=UTF-8''invoice.pdf")]
+        [InlineData(23, "attachment; filename*=UTF-8''caf%C3%A9.pdf", "attachment; filename*=UTF-8''caf%C3%A9.pdf")]
+        [InlineData(23, "attachment", "attachment")]
+        [InlineData(23, "inline; filename=\"a.pdf\"", "inline; filename*=UTF-8''a.pdf")]
+        [InlineData(20, "inline; filename=\"page.html\"", "attachment; filename*=UTF-8''page.html")]
+        [InlineData(23, "attachment; filename=\"../../etc/x.pdf\"", "attachment; filename*=UTF-8''x.pdf")]
+        [InlineData(20, "x\r\nSet-Cookie: a=b", "attachment")]
+        public async Task A_request_can_name_the_download_but_not_show_an_unsafe_type_in_place(int id, string asked, string disposition)
+        {
+            var (status, _, ctx) = await Run(S3TestSigner.BuildHeaderSigned(
+                method: "GET", path: $"/assets/data/{id}", query: "?response-content-disposition=" + Uri.EscapeDataString(asked),
+                signTime: SignTime, secret: SecretA, accessKeyId: KeyA));
+
+            status.Should().Be(200);
+            ctx.Response.Headers.ContentDisposition.ToString().Should().Be(disposition);
         }
 
         [Fact]

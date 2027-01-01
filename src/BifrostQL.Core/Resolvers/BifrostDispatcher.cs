@@ -3,6 +3,7 @@ using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules.ComputedColumns;
 using BifrostQL.Core.Modules.Approval;
 using BifrostQL.Core.Modules.Deferred;
+using BifrostQL.Core.Observers;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.Schema;
 using BifrostQL.Core.Storage;
@@ -96,26 +97,50 @@ namespace BifrostQL.Core.Resolvers
         {
             var parentTypeName = context.ParentType.Name;
             var fieldName = context.FieldDefinition.Name;
+            var isRoot = _resolvers.TryGetValue((parentTypeName, fieldName), out var resolver);
+            // Every mutation root field is one write request (MutationIntentExecutor is the other
+            // entry), so it is counted here, whatever it writes underneath.
+            using var write = isRoot && parentTypeName == MutationTypeName ? StartWrite(context, resolver!) : null;
 
             try
             {
-                if (_resolvers.TryGetValue((parentTypeName, fieldName), out var resolver))
+                var result = await DispatchAsync();
+                write?.Succeeded();
+                return result;
+            }
+            catch (BifrostExecutionError ex)
+            {
+                write?.Failed(ex);
+                // The batch action index is the pipeline's, not the mapper's: a host mapper's
+                // replacement error keeps it.
+                throw BifrostGraphQlError.From(DatabaseErrorMapping.Apply(ex, context.RequestServices, _model, context.UserContext), ex.ActionIndex);
+            }
+            catch (Exception ex)
+            {
+                write?.Failed(ex);
+                throw;
+            }
+
+            async ValueTask<object?> DispatchAsync()
+            {
+                if (isRoot)
                 {
                     if (resolver is IFieldResolver fieldResolver)
                         return await fieldResolver.ResolveAsync(context);
-                    return await resolver.ResolveAsync(new BifrostFieldContextAdapter(context));
+                    return await resolver!.ResolveAsync(new BifrostFieldContextAdapter(context));
                 }
 
                 var value = await DbJoinFieldResolver.Instance.ResolveAsync(new BifrostFieldContextAdapter(context));
                 return StringScalarValue.ForField(context.FieldDefinition.ResolvedType, value, () => ColumnDataType(parentTypeName, fieldName));
             }
-            catch (BifrostExecutionError ex)
-            {
-                // The batch action index is the pipeline's, not the mapper's: a host mapper's
-                // replacement error keeps it.
-                throw BifrostGraphQlError.From(DatabaseErrorMapping.Apply(ex, context.RequestServices, _model, context.UserContext), ex.ActionIndex);
-            }
         }
+
+        private const string MutationTypeName = "databaseInput";
+
+        private static EngineWriteMeasurement? StartWrite(IResolveFieldContext context, IBifrostResolver resolver)
+            => EngineWriteMeasurement.Start(
+                context.RequestServices?.GetService(typeof(EngineMetrics)) as EngineMetrics,
+                ownsIntents: resolver is ApprovalDecisionResolver or DeferredUndoResolver or DeferredReviewResolver);
 
         /// <summary>The declared type of the column behind a row field, when the field is one.</summary>
         private string? ColumnDataType(string rowTypeName, string fieldName)
@@ -206,13 +231,14 @@ namespace BifrostQL.Core.Resolvers
             {
                 query.FieldFor("_table").Resolver = this;
 
+                // Their sources are the plain result objects, not the row readers this dispatcher reads.
                 var genericResultType = builder.Types.For("GenericTableResult");
                 foreach (var fieldName in new[] { "tableName", "columns", "rows", "totalCount" })
-                    genericResultType.FieldFor(fieldName).Resolver = this;
+                    genericResultType.FieldFor(fieldName).Resolver = NameFieldResolver.Instance;
 
                 var genericColumnType = builder.Types.For("GenericColumnMetadata");
                 foreach (var fieldName in new[] { "name", "dataType", "isNullable", "isPrimaryKey" })
-                    genericColumnType.FieldFor(fieldName).Resolver = this;
+                    genericColumnType.FieldFor(fieldName).Resolver = NameFieldResolver.Instance;
             }
 
             if (FileStorageSchemaExtensions.IsFileStorageEnabled(_model))

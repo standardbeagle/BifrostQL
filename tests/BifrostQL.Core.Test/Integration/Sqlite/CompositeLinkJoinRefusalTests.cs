@@ -14,12 +14,13 @@ using Xunit;
 namespace BifrostQL.Core.Test.Sqlite;
 
 /// <summary>
-/// Relationship filters, <c>_agg</c> paths and many-to-many collections join on one
-/// column pair. Over a <c>(tenant_id, id)</c> key that pair is <c>id</c> alone, which
-/// matches the other tenant's row with the same id. Each path refuses a composite link
-/// instead. Every fixture has two tenants sharing an id, so the old single-column join
-/// returns the foreign tenant's row (the RED), and a paired single-column control shows
-/// the path itself still works.
+/// Relationship filters and many-to-many collections join on one column pair
+/// (<c>_agg</c> joins on every pair, see CompositeLinkAggregateTests). Over a
+/// <c>(tenant_id, id)</c> key that pair is <c>id</c> alone, which matches the other
+/// tenant's row with the same id. Each path refuses a composite link instead. Every
+/// fixture has two tenants sharing an id, so the old single-column join returns the
+/// foreign tenant's row (the RED), and a paired single-column control shows the path
+/// itself still works.
 /// </summary>
 public sealed class CompositeLinkJoinRefusalTests : IAsyncLifetime
 {
@@ -123,15 +124,6 @@ public sealed class CompositeLinkJoinRefusalTests : IAsyncLifetime
 
         Data(result).GetProperty("orders").GetProperty("data").EnumerateArray()
             .Select(o => o.GetProperty("id").GetInt32()).Should().Equal(10);
-    }
-
-    [Fact]
-    public async Task AggregatePath_OverCompositeKey_IsRefused()
-    {
-        var result = await RunAsync(
-            "{ customers(sort: [tenant_id_asc]) { data { tenant_id _agg(operation: Count, value: { orders: { column: id } }) } } }");
-
-        Refusal(result).Should().Contain("composite key");
     }
 
     [Fact]

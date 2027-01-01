@@ -416,6 +416,7 @@ namespace BifrostQL.Core.Model
             // history writer plugin.
             MetadataKeys.History.Table,
             MetadataKeys.History.Writer,
+            MetadataKeys.History.RequireScope,
             // LDAP directory front door (model-level). The base DN under which every mapped
             // entry is published; a miscased key must be flagged, not silently leave a
             // mapped directory with nowhere to root its entries.

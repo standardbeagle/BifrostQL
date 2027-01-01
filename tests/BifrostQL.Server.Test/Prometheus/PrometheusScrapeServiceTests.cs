@@ -178,6 +178,34 @@ namespace BifrostQL.Server.Test.Prometheus
             text.Should().Contain("sales_total 5\n"); // the stale count (5 rows) is still served
         }
 
+        /// <summary>
+        /// The timestamp says how old the served series is. A cached or stale series keeps the time of
+        /// the collection that produced it, not the time of the scrape that served it.
+        /// </summary>
+        [Fact]
+        public async Task Last_success_timestamp_is_the_time_of_the_collection_that_produced_the_series()
+        {
+            var collectedAt = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
+            var now = collectedAt;
+            await using var harness = await ODataRealDbHarness.StartAsync("svc-age", new[] { SalesNoLabels }, Seed);
+            var reads = new ControllableReads(harness.Reads);
+            var service = Service(reads, Opts(ttl: TimeSpan.FromSeconds(10)), () => now);
+            const string expected =
+                "bifrostql_prometheus_last_success_timestamp_seconds{metric=\"sales_total\"} 1800000000\n";
+
+            (await service.ScrapeAsync()).Should().Contain(expected);
+
+            now = collectedAt.AddSeconds(5); // within the TTL: served from the cache
+            (await service.ScrapeAsync()).Should().Contain(expected);
+            reads.ExecuteCount.Should().Be(1);
+
+            now = collectedAt.AddSeconds(60); // expired, and the next collection fails: served stale
+            reads.FailWith = _ => new InvalidOperationException("db down");
+            var stale = await service.ScrapeAsync();
+            stale.Should().Contain("bifrostql_prometheus_metric_stale{metric=\"sales_total\"} 1\n");
+            stale.Should().Contain(expected);
+        }
+
         // ---- criterion 4: cardinality cap + unbounded-label rejection -----------------------
 
         [Fact]

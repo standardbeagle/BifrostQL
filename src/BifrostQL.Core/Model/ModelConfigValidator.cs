@@ -1869,6 +1869,17 @@ namespace BifrostQL.Core.Model
                     configs.Add((table, config));
             }
 
+            var requireScope = false;
+            try
+            {
+                requireScope = Utils.MetadataSwitch.ParseStrict(
+                    model.GetMetadataValue(MetadataKeys.History.RequireScope), defaultValue: false, MetadataKeys.History.RequireScope);
+            }
+            catch (InvalidOperationException ex)
+            {
+                errors.Add($"  :root [{MetadataKeys.History.RequireScope}]: {ex.Message}");
+            }
+
             if (configs.Count == 0)
                 return; // History not in use — a model-level history-table is simply unused.
 
@@ -1994,8 +2005,45 @@ namespace BifrostQL.Core.Model
                         $"'{scopeColumn}' column to '{targetName}', or point this table at its own " +
                         $"'{MetadataKeys.History.Table}' override."));
                 }
+
+                if (requireScope && UnscopedTrail(model, table) is { } unscoped)
+                    errors.Add(Problem(table, MetadataKeys.Security.AutoFilter,
+                        table.GetMetadataValue(MetadataKeys.Security.AutoFilter), unscoped));
             }
         }
+
+        /// <summary>
+        /// Why <paramref name="table"/>'s <c>auto-filter</c> does not scope its trail, or null when
+        /// it does, the history table declares its own row filter, or there is nothing to scope.
+        /// </summary>
+        private static string? UnscopedTrail(IDbModel model, IDbTable table)
+        {
+            IReadOnlyList<string> missing;
+            try { missing = HistoryAutoFilterScope.For(model, table).MissingColumns; }
+            catch (BifrostExecutionError) { return null; } // ValidateAutoFilter reports a value that does not parse.
+            if (missing.Count == 0)
+                return null;
+
+            var historyTable = HistoryConfig.FromTable(table).ResolveTargetName(model);
+            return $"does not scope '{Schema.HistorySurface.HistoryFieldName(table)}': the history table '{historyTable}' " +
+                   $"carries no scope column for {string.Join(", ", missing.Select(c => $"'{c}'"))}. Give it a nullable column of " +
+                   "the same name, type and size for each, and every entry records the row's value there. A name the history contract uses " +
+                   $"({string.Join(", ", MetadataKeys.History.HistoryColumns)}) cannot be one: rename the column, or set " +
+                   $"'{MetadataKeys.Security.AutoFilter}' or '{MetadataKeys.Policy.RowScope}' on the history table itself.";
+        }
+
+        /// <summary>
+        /// The tracked tables whose <c>auto-filter</c> does not scope their trail, for a model
+        /// without <c>history-require-scope</c>, which refuses them instead. Logged at Warning by
+        /// <c>DbModelLoader.BuildModel</c>.
+        /// </summary>
+        internal static IReadOnlyList<string> HistoryScopeAdvisories(IDbModel model)
+            => model.Tables
+                .Select(table => (Table: table, Reason: UnscopedTrail(model, table)))
+                .Where(entry => entry.Reason is not null)
+                .Select(entry => $"{entry.Table.TableSchema}.{entry.Table.DbName} [{MetadataKeys.Security.AutoFilter}] {entry.Reason} " +
+                                 $"':root {{ {MetadataKeys.History.RequireScope}: enabled }}' makes this a load error.")
+                .ToList();
 
         private static bool HistoryRecords(IDbTable table)
         {
@@ -3042,10 +3090,9 @@ namespace BifrostQL.Core.Model
             {
                 definition = StateMachineConfigCollector.FromTable(table);
             }
-            catch (Exception ex)
+            catch (StateMachineConfigException ex)
             {
-                errors.Add(Problem(table, MetadataKeys.StateMachine.StateColumn,
-                    table.GetMetadataValue(MetadataKeys.StateMachine.StateColumn), ex.Message));
+                errors.Add(Problem(table, ex.Key, ex.Value, ex.Reason));
                 return;
             }
 
@@ -3188,7 +3235,9 @@ namespace BifrostQL.Core.Model
         /// table drops out of their schema. That is the documented semantics (a column-deny
         /// table with no actions is deny-all) and is never relaxed here; the advisory only
         /// says why the table vanished. A table whose only policy is <c>policy-default:
-        /// deny</c> is deliberate and gets none. Logged at Warning by
+        /// deny</c> is deliberate and gets none. A hidden table whose <c>tenant-filter</c> names a
+        /// column it does not have gets one too: a wildcard rule may do that on purpose, a
+        /// misspelt column does not. Logged at Warning by
         /// <c>DbModelLoader.BuildModel</c>.
         /// </summary>
         internal static IReadOnlyList<string> PolicyAdvisories(IDbModel model)
@@ -3225,6 +3274,15 @@ namespace BifrostQL.Core.Model
                     "so its action allow-list is empty: every non-admin caller is denied every action and the table is " +
                     "hidden from their schema. To keep access, list the actions, e.g. " +
                     $"'{name} {{ {MetadataKeys.Policy.Actions}: read,create,update,delete }}'.");
+            }
+            foreach (var table in model.HiddenTables)
+            {
+                var column = table.GetMetadataValue(MetadataKeys.Security.TenantFilter);
+                if (!string.IsNullOrWhiteSpace(column) && !table.ColumnLookup.ContainsKey(column))
+                    advisories.Add(
+                        $"{table.TableSchema}.{table.DbName} is hidden and its {MetadataKeys.Security.TenantFilter} names " +
+                        $"'{column}', a column it does not have, so writes that reference its rows get no tenant check. " +
+                        "If the table has a tenant column, correct the name.");
             }
             return advisories;
         }

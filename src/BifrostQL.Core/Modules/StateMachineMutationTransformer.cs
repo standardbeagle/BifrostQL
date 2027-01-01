@@ -7,7 +7,8 @@ using BifrostQL.Core.Resolvers;
 namespace BifrostQL.Core.Modules;
 
 /// <summary>
-/// Enforces table-level state-machine metadata on insert and update mutations.
+/// Enforces table-level state-machine metadata on insert and update mutations. States are compared
+/// ignoring case, and an allowed write stores the spelling <c>states</c> declares.
 /// </summary>
 public sealed class StateMachineMutationTransformer : IMutationTransformer, IModuleNamed
 {
@@ -89,9 +90,10 @@ public sealed class StateMachineMutationTransformer : IMutationTransformer, IMod
 
         if (mutationType == MutationType.Insert)
         {
-            if (!string.Equals(newState.Trim(), definition.InitialState, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(newState, definition.InitialState, StringComparison.OrdinalIgnoreCase))
                 return Denied(mutationType, data);
-            RecordInsert(definition, data, newState.Trim(), context);
+            StoreDeclaredSpelling(table, definition, data, newState, context);
+            RecordInsert(definition, data, newState, context);
             return Allowed(mutationType, data);
         }
 
@@ -109,7 +111,10 @@ public sealed class StateMachineMutationTransformer : IMutationTransformer, IMod
         // the guard too — writing "open" over a row that just moved to "review" is a
         // review->open transition nobody validated.
         if (string.Equals(currentState.Trim(), newState.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            StoreDeclaredSpelling(table, definition, data, newState, context);
             return AllowedFromState(table, mutationType, data, definition.StateColumn, currentStateValue);
+        }
 
         var transition = definition.Transitions.FirstOrDefault(t =>
             string.Equals(t.From, currentState.Trim(), StringComparison.OrdinalIgnoreCase) &&
@@ -171,12 +176,14 @@ public sealed class StateMachineMutationTransformer : IMutationTransformer, IMod
         if (audit.InTransaction && TransitionReason.Read(audit, context, out reason) is { } refusal)
             return Denied(mutationType, data, refusal, BifrostExecutionError.InvalidValueCode);
 
+        StoreDeclaredSpelling(table, definition, data, newState, context);
+
         var info = new StateTransitionInfo(
             context.Model,
             table,
             entityKey,
-            currentState.Trim(),
-            newState.Trim(),
+            DeclaredSpelling(definition, currentState.Trim()),
+            DeclaredSpelling(definition, newState),
             identity.Id,
             transition.OnEvent ?? "StateTransitioned")
         {
@@ -193,6 +200,29 @@ public sealed class StateMachineMutationTransformer : IMutationTransformer, IMod
             ConflictOnNoRows = true,
             StateTransition = info,
         };
+    }
+
+    /// <summary>
+    /// <paramref name="state"/> as <c>states</c> spells it, or as given when it is not declared (a
+    /// stored state the configuration no longer lists).
+    /// </summary>
+    private static string DeclaredSpelling(StateMachineDefinition definition, string state)
+        => definition.States.FirstOrDefault(s => string.Equals(s, state, StringComparison.OrdinalIgnoreCase)) ?? state;
+
+    /// <summary>
+    /// Replaces the state an allowed write sends with its declared spelling, so a case-sensitive
+    /// filter, CHECK constraint or reader of the column still matches it. A lookup-enum column is
+    /// left alone: it is sent by enum name, and the enum transformer stores the lookup row's value,
+    /// which the foreign key names.
+    /// </summary>
+    private static void StoreDeclaredSpelling(
+        IDbTable table, StateMachineDefinition definition, Dictionary<string, object?> data, string state,
+        MutationTransformContext context)
+    {
+        if (data[definition.StateColumn] is not string
+            || context.Model.EnumColumns?.TryGetEnumType(table, definition.StateColumn, out _) == true)
+            return;
+        data[definition.StateColumn] = DeclaredSpelling(definition, state);
     }
 
     /// <summary>

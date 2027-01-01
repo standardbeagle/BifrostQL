@@ -13,6 +13,32 @@ namespace BifrostQL.Server.Test.Resp
     public class RespCommandErrorTests
     {
         [Fact]
+        public void A_database_refusal_of_a_null_for_a_required_column_is_an_invalid_value_on_every_engine()
+        {
+            var sqlServer = new FakeDriverException();
+            sqlServer.Data["HelpLink.EvtID"] = "515";
+            var mySql = new FakeDriverException("23000");
+            mySql.Data["Server Error Code"] = 1364;
+            var drivers = new Exception[]
+            {
+                sqlServer,
+                mySql,
+                new FakeDriverException("23502"),
+                new Microsoft.Data.Sqlite.SqliteException("SQLite Error 19: 'NOT NULL constraint failed: t.name'.", 19, 1299),
+            };
+
+            var replies = drivers.Select(d => RespCommandError.Map(BifrostExecutionError.FromDatabaseException(d)));
+
+            replies.Should().AllBe(RespProtocol.InvalidValueError);
+        }
+
+        private sealed class FakeDriverException : System.Data.Common.DbException
+        {
+            public FakeDriverException(string? sqlState = null) : base("the column name takes no null") => SqlState = sqlState;
+            public override string? SqlState { get; }
+        }
+
+        [Fact]
         public void AuthorizationDenial_MapsToNoPerm_NotInternalError()
         {
             // An access denial reported as "internal error" tells the client the server
@@ -40,6 +66,10 @@ namespace BifrostQL.Server.Test.Resp
             mapped.Should().NotContain("price");
             mapped.Should().NotContain("main.");
         }
+
+        [Fact]
+        public void ReadOnlyCallerRefusal_MapsToNoPerm()
+            => RespCommandError.Map(BifrostQL.Core.Auth.ReadOnlyCaller.Refusal()).Should().Be(RespProtocol.AccessDeniedError);
 
         [Fact]
         public void SchemaReloadedRefusal_MapsToTryAgain_WithTheFixedTextOnly()

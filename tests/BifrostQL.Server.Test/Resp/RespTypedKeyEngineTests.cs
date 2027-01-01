@@ -74,19 +74,24 @@ namespace BifrostQL.Server.Test.Resp
         private static async Task<List<string>> ScanAllAsync(RespEngineDbHarness harness, string table)
         {
             var keys = new List<string>();
-            var cursor = RespProtocol.ScanStartCursor;
-            for (var page = 0; page < 20; page++)
+            // One connection for the whole iteration: a cursor means nothing on another.
+            return await harness.RunAsync(Caller, async client =>
             {
-                var reply = await SendAsync(harness, RespProtocol.Scan, cursor, RespProtocol.ScanMatchOption,
-                    table + RespProtocol.ScanWildcardSuffix, RespProtocol.ScanCountOption, "1");
-                reply.Should().BeOfType<RespArray>($"SCAN answers an array, not {reply}");
-                var items = ((RespArray)reply).Items!;
-                cursor = Text(items[0])!;
-                keys.AddRange(((RespArray)items[1]).Items!.Select(i => Text(i)!));
-                if (cursor == RespProtocol.ScanStartCursor)
-                    return keys;
-            }
-            throw new Xunit.Sdk.XunitException($"SCAN of {table} did not finish in 20 pages; keys so far: {string.Join(", ", keys)}");
+                var cursor = RespProtocol.ScanStartCursor;
+                for (var page = 0; page < 20; page++)
+                {
+                    await client.SendCommandAsync(RespProtocol.Scan, cursor, RespProtocol.ScanMatchOption,
+                        table + RespProtocol.ScanWildcardSuffix, RespProtocol.ScanCountOption, "1");
+                    var reply = await client.ReadReplyAsync() ?? throw new InvalidOperationException("connection closed");
+                    reply.Should().BeOfType<RespArray>($"SCAN answers an array, not {reply}");
+                    var items = ((RespArray)reply).Items!;
+                    cursor = Text(items[0])!;
+                    keys.AddRange(((RespArray)items[1]).Items!.Select(i => Text(i)!));
+                    if (cursor == RespProtocol.ScanStartCursor)
+                        return keys;
+                }
+                throw new Xunit.Sdk.XunitException($"SCAN of {table} did not finish in 20 pages; keys so far: {string.Join(", ", keys)}");
+            });
         }
 
         private static string Label(string json) =>

@@ -152,7 +152,14 @@ apply each breaking or behaviour-change step on the way.
   schema defines. A route of your own such as `/orders/{id}/pay`, whose path names no GraphQL endpoint, now uses
   `Workflows:Endpoint` and runs as that request's caller; without the setting it is refused as before. A GraphQL
   request on an unknown path is still refused. If the setting names an endpoint that is not registered, such a route
-  is now refused even on a host with one endpoint, as scheduled runs already are.
+  is now refused even on a host with one endpoint, as scheduled runs already are. `IPolicyGateAccessor` on such a
+  route judges the same database.
+- **A write's workflows and audit row stay in the database of the write.** An `on-mutation` or `on-state-transition`
+  run, and the audit row of a state transition, now use the endpoint the write happened on, through HTTP, gRPC,
+  pgwire or RESP. Before, a host with several endpoints either ran them in the `Workflows:Endpoint` database when no
+  request named an endpoint, which could be the wrong one, or refused them. `Workflows:Endpoint` now applies only to
+  runs that no write started, such as your own routes and scheduled runs. A write on a model that no endpoint built
+  is refused its run and audit row on a host with several endpoints, and the log says why.
 - **The engine metrics count every write.** Only a write that changed a row was counted, always as a success, so a
   failing or refused write did not show, and writes had no durations. Each mutation field and each adapter write is
   now one `write` request with an outcome of `success`, `error` or `denied`, and records its transformer and SQL

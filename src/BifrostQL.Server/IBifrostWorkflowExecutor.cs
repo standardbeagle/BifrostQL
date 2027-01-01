@@ -48,7 +48,9 @@ namespace BifrostQL.Server
         /// The host's <c>Workflows:Endpoint</c>: the path of the endpoint used by a call made outside an
         /// HTTP request, or within a request whose path names no endpoint (a route of the host's own).
         /// A request whose path names an endpoint uses that one. Null selects the only registered
-        /// endpoint; a host with several then refuses such a call.
+        /// endpoint; a host with several then refuses such a call. Neither this nor the request decides
+        /// for a run that a write started, or for a transition's audit row: those run on the endpoint
+        /// of the write.
         /// </param>
         public BifrostWorkflowExecutor(
             IDocumentExecuter documentExecuter,

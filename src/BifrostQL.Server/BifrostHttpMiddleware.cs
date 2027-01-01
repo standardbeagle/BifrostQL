@@ -4,6 +4,7 @@ using BifrostQL.Core.Modules;
 using BifrostQL.Core.Modules.OperationId;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Schema;
+using BifrostQL.Core.Workflows;
 using BifrostQL.Model;
 using BifrostQL.Server.Logging;
 using GraphQL;
@@ -294,10 +295,17 @@ namespace BifrostQL.Server
     }
 
     /// <summary>
-    /// Marks a call of the workflow executor. <paramref name="Endpoint"/> is the host's
-    /// <c>Workflows:Endpoint</c>, used when no request path names an endpoint.
+    /// Marks a call of the workflow executor, or of what judges for one on a route of the host's
+    /// own (<see cref="PolicyGateAccessor"/>). <paramref name="Endpoint"/> is the host's
+    /// <c>Workflows:Endpoint</c>, used when no write started the call and no request path names an
+    /// endpoint.
     /// </summary>
-    internal sealed record WorkflowCall(string? Endpoint);
+    internal sealed record WorkflowCall(string? Endpoint)
+    {
+        /// <summary>The call with the host's configured endpoint.</summary>
+        public static WorkflowCall From(IServiceProvider services)
+            => new(services.GetService<IConfiguration>()?["Workflows:Endpoint"]);
+    }
 
     public class BifrostDocumentExecutor : IDocumentExecuter
     {
@@ -338,14 +346,18 @@ namespace BifrostQL.Server
         }
 
         /// <summary>
-        /// The endpoint a document runs on: the one the request's path names. A workflow call with no
-        /// request, or with one whose path names none, uses <see cref="WorkflowCall.Endpoint"/> when
+        /// The endpoint a document runs on. A workflow call that a write started uses the write's
+        /// (<see cref="WriteEndpoint"/>) and nothing else. Any other uses the one the request's path
+        /// names. A workflow call with no request, or with one whose path names none, uses <see cref="WorkflowCall.Endpoint"/> when
         /// the host set it. Without either, the only registered one; among several nothing is guessed
         /// (<see cref="UnknownBifrostEndpointException"/>).
         /// </summary>
         internal static async Task<Inputs> ResolveExtensionsAsync(
             PathCache<Inputs> cache, HttpContext? context, WorkflowCall? workflow = null)
         {
+            if (workflow is not null && WriteEndpoint.Current is { } write)
+                return await ResolveWriteEndpointAsync(cache, write);
+
             // When using app.Map(), the matched path moves to PathBase and Path becomes the remainder.
             // Try PathBase first (where app.Map puts the endpoint path), then Path.
             // The PathCache is ordinal-keyed while app.Map matches case-insensitively, so a
@@ -359,7 +371,7 @@ namespace BifrostQL.Server
             if (!string.IsNullOrEmpty(path) && cache.HasPath(path))
                 return await cache.GetValueAsync(path);
 
-            // A workflow started by a timer, a hosted service or a route of the host's own.
+            // A workflow no write started: a timer, a hosted service or a route of the host's own.
             if (NormalizePathKey(workflow?.Endpoint) is { Length: > 0 } named)
                 return cache.HasPath(named)
                     ? await cache.GetValueAsync(named)
@@ -379,6 +391,20 @@ namespace BifrostQL.Server
                         ? null
                         : " A workflow run from a route that names no endpoint needs one: set Workflows:Endpoint.");
 
+            return await FirstEndpointAsync(cache);
+        }
+
+        /// <summary>
+        /// The endpoint of <paramref name="write"/>. A write whose model names none (a host's own
+        /// loader built it) is certain only where one endpoint exists.
+        /// </summary>
+        private static async Task<Inputs> ResolveWriteEndpointAsync(PathCache<Inputs> cache, WriteEndpoint write)
+        {
+            if (NormalizePathKey(write.Path) is { Length: > 0 } path && cache.HasPath(path))
+                return await cache.GetValueAsync(path);
+            if (cache.Count > 1)
+                throw new UnknownBifrostEndpointException(
+                    $"A workflow run or audit row that a write started could not tell which of the {cache.Count} endpoints the write happened on, so it was refused.");
             return await FirstEndpointAsync(cache);
         }
 

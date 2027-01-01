@@ -52,7 +52,8 @@ namespace BifrostQL.Server
             await loader.VerifyCatalogAsync(baseModel);
             var enumValues = await loader.LoadEnumValuesAsync(baseModel);
             var profileCache = new ProfileModelCache(
-                loader, read, metadataRules, additionalMetadata, registry, enumValues, operations);
+                loader, read, metadataRules, additionalMetadata, registry, enumValues, operations)
+            { EndpointPath = endpointPath };
             var (model, schema) = EndpointConfigurationException.From(() =>
             {
                 // Default/base build (null → empty default profile) for back-compat extensions.

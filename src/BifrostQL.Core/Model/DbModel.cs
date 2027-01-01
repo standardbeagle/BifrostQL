@@ -197,6 +197,13 @@ namespace BifrostQL.Core.Model
         public string DefaultSchema { get; init; } = SchemaPrefixOptions.Disabled.DefaultSchema;
 
         /// <summary>
+        /// The path of the endpoint whose <see cref="Schema.ProfileModelCache"/> built this model;
+        /// null for a model built any other way. Read for what a write starts
+        /// (<see cref="Workflows.WriteEndpoint"/>).
+        /// </summary>
+        internal string? EndpointPath { get; set; }
+
+        /// <summary>
         /// GraphQL name → table. Every table's own <see cref="IDbTable.GraphQlName"/> (the
         /// field name the schema emits, unique after <see cref="DeduplicateTableGraphQlNames"/>)
         /// is registered first and always wins. A table outside <see cref="DefaultSchema"/> is
@@ -293,7 +300,8 @@ namespace BifrostQL.Core.Model
             if (index.Ambiguous.Contains(tableName))
                 throw new Resolvers.BifrostExecutionError(
                     $"Table name '{tableName}' is ambiguous: more than one schema defines a table named " +
-                    $"'{tableName}'. Resolve it with the schema-qualified lookup (schema, name) rather than a bare name.");
+                    $"'{tableName}'. Resolve it with the schema-qualified lookup (schema, name) rather than a bare name. " +
+                    "A name in config or a workflow step is written as schema.name.");
             return index.ByBare.TryGetValue(tableName, out var table)
                 ? table
                 : throw new ArgumentOutOfRangeException(nameof(tableName), tableName, $"failed table lookup on db name: {tableName}");

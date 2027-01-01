@@ -49,6 +49,9 @@ namespace BifrostQL.Core.Schema
         // One memo entry: the profile instance it was built from (its version) and the build.
         private sealed record Entry(BifrostProfile Profile, Lazy<(IDbModel Model, ISchema Schema)> Build);
 
+        /// <summary>The path of the endpoint this cache serves, stamped on every model it builds.</summary>
+        internal string? EndpointPath { get; init; }
+
         /// <summary>Test hook: invoked with the profile name at the start of each build.</summary>
         internal Action<string>? OnBuilding { get; set; }
 
@@ -255,6 +258,8 @@ namespace BifrostQL.Core.Schema
                 : (IReadOnlyCollection<string>)_baseMetadataRules;
 
             var model = _loader.BuildModel(_read, new MetadataLoader(rules), _additionalMetadata);
+            if (model is DbModel served)
+                served.EndpointPath = EndpointPath;
 
             // Unless the profile opts in, an overlay may make only the changes the guard names.
             if (profile.Metadata is { Count: > 0 } && !profile.AllowWidening)

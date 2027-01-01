@@ -234,6 +234,44 @@ namespace BifrostQL.Core.Resolvers
         /// </summary>
         internal static void BindNegativeZeroAsText(Type parameterType) => NegativeZeroAsTextParameterTypes[parameterType] = true;
 
+        // Parameter type -> how its provider leaves a text value untyped (see BindUntypedTextWith).
+        private static readonly ConcurrentDictionary<Type, Action<DbParameter>> UntypedTextBinders = new();
+
+        /// <summary>
+        /// Registers how a provider parameter type binds text with no declared type, for a server that
+        /// will not compare a text parameter with a column of another type. Called by the dialect
+        /// package (PostgreSQL).
+        /// </summary>
+        internal static void BindUntypedTextWith(Type parameterType, Action<DbParameter> binder) => UntypedTextBinders[parameterType] = binder;
+
+        /// <summary>
+        /// Binds the text of a value whose column's type the caller does not know, so that it compares
+        /// as that type: a key read from an integer, uuid or text column and carried as a string. The
+        /// other servers convert a text parameter to the column's type themselves.
+        /// </summary>
+        internal static void SetUntypedText(DbParameter parameter, string text)
+        {
+            parameter.DbType = DbType.String;
+            parameter.Value = text;
+            if (UntypedTextBinders.TryGetValue(parameter.GetType(), out var binder))
+                binder(parameter);
+        }
+
+        // Parameter types whose provider writes a decimal as text (see BindStandaloneDecimalAsDouble).
+        private static readonly ConcurrentDictionary<Type, bool> StandaloneDecimalAsDoubleParameterTypes = new();
+
+        /// <summary>
+        /// Registers a provider parameter type that writes a <see cref="decimal"/> as text. A column
+        /// converts that text to its own type, but SQL a caller wrote may compare the parameter with
+        /// an expression, which converts nothing, so there it is bound as a <see cref="double"/>.
+        /// Called by the dialect package (SQLite, where any text sorts above any number).
+        /// </summary>
+        internal static void BindStandaloneDecimalAsDouble(Type parameterType) => StandaloneDecimalAsDoubleParameterTypes[parameterType] = true;
+
+        /// <summary>The value to bind for a parameter of SQL a caller wrote, whose use in it is unknown.</summary>
+        internal static object? ToStandaloneValue(DbParameter parameter, object? value)
+            => value is decimal number && StandaloneDecimalAsDoubleParameterTypes.ContainsKey(parameter.GetType()) ? (double)number : value;
+
         private static bool IsNegativeZero(object? value) => value switch
         {
             double d => d == 0 && double.IsNegative(d),

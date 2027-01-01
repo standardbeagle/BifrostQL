@@ -3135,6 +3135,10 @@ namespace BifrostQL.Core.Modules.Deferred
         public bool AppliesTo(BifrostQL.Core.Model.IDbTable table) { }
         public static bool TryGetActiveChangeSetId(System.Collections.Generic.IDictionary<string, object?> transactionState, out object? id) { }
     }
+    public static class DeferredErasedRows
+    {
+        public static System.Threading.Tasks.Task<int> ClearRecordedErasuresAsync(BifrostQL.Core.Model.IDbModel model, BifrostQL.Core.Model.IDbConnFactory connections, System.Threading.CancellationToken cancellationToken = default) { }
+    }
     public enum DeferredEventHold
     {
         None = 0,
@@ -3877,6 +3881,7 @@ namespace BifrostQL.Core.QueryModel
         string? ChangedRowCountSql { get; }
         string ChildSetLockTableHint { get; }
         string CommitTransactionSql { get; }
+        string CommittedRowsTableHint { get; }
         string EmptyInsertValues { get; }
         string? FunctionArityQuery { get; }
         string LastInsertedIdentity { get; }
@@ -4174,6 +4179,7 @@ namespace BifrostQL.Core.QueryModel
         public virtual string? ChangedRowCountSql { get; }
         public virtual string ChildSetLockTableHint { get; }
         public virtual string CommitTransactionSql { get; }
+        public virtual string CommittedRowsTableHint { get; }
         protected virtual string DerivedTableFence { get; }
         public virtual string EmptyInsertValues { get; }
         public virtual string? FunctionArityQuery { get; }

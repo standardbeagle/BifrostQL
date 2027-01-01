@@ -483,6 +483,7 @@ namespace BifrostQL.Core.Model
             public const string Label = "label";
             public const string ReadOnly = "readonly";
             public const string Visibility = "visibility";
+            public const string Visible = "visible";
         }
         public static class Validation
         {

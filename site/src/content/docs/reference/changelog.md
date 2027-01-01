@@ -25,6 +25,14 @@ their fixes are in the full changelog.
 
 ### Changed
 
+- **Breaking: the table `AddBifrostLocalAuth` signs users in from is served only when a rule names it.** No endpoint
+  and no profile serves a table named as `LocalAuthOptions.UserTable` until the endpoint's base metadata names it without
+  a wildcard and sets it visible: `dbo.app_users { visibility: visible; policy-actions: read }`, with the actions your
+  app needs. Opened, its `PasswordHashColumn` is never served, and its `RolesColumn` is written only by callers a
+  `write-requires` rule on that column names and by the `policy-admin-role`. A computed column over the hash, `search`
+  on it, or `deferrable` on the table is a load error. Set the rule where an app, an adapter or the API tokens' people
+  lookup (`ApiTokens:People:Table`, or `person_id`'s foreign key) reads the table through BifrostQL. The host logs a warning at start with the rule to set;
+  `visibility: hidden` on the table ends it. Signing in and changing a password are unaffected.
 - **Breaking: a profile overlay may set only the keys BifrostQL names; any other key keeps its base value.** An
   overlay may set labels, descriptions, display formats and refusal wording, declare chat tables and connectors
   the base does not, add `polymorphic-*` links to a table without a policy, add a `concurrency-token`, and

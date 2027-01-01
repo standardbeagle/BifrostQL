@@ -250,6 +250,8 @@ Then configure `user-audit-key` and column `populate` rules in `BifrostQL:Metada
    }
    ```
 
+   If `AddBifrostLocalAuth` signs users in from `app_users`, that table is served only when a rule sets it visible by name: add `visibility: visible;` and the `policy-actions` you need to its line.
+
    Leave `roles` and `role_permissions` out of the tenant-filter rules so they remain global lookups.
 
    `auto-filter` scopes writes as well as reads: a caller can update or delete only the `tenants` rows in its `tenant_ids`, and cannot create one, because an insert must name a `tenant_id` inside that set. `roles` and `role_permissions` carry no filter, so any authenticated caller can still update or delete them through the generated mutations, and a member can delete its own `tenants` row, which cascades to that tenant's data. Unless clients should edit those tables, add `policy-actions: read` to each of them (or grant-gated actions; see [Row and Column Authorization Policies](/BifrostQL/guides/authorization/)).

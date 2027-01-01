@@ -18,7 +18,11 @@ namespace BifrostQL.Server.Auth
     /// </summary>
     public sealed class LocalAuthOptions
     {
-        /// <summary>Table holding app-user rows. Defaults to <c>app_users</c>.</summary>
+        /// <summary>
+        /// Table holding app-user rows. Defaults to <c>app_users</c>. No endpoint or profile serves a
+        /// table of this name until a base metadata rule names it, without a wildcard, and sets
+        /// <c>visibility: visible</c> (<c>dbo.app_users { visibility: visible; policy-actions: read }</c>).
+        /// </summary>
         public string UserTable { get; set; } = "app_users";
 
         /// <summary>Column matched against the submitted login name. Defaults to <c>email</c>.</summary>
@@ -27,7 +31,11 @@ namespace BifrostQL.Server.Auth
         /// <summary>Stable user identifier column. Defaults to <c>id</c>.</summary>
         public string IdColumn { get; set; } = "id";
 
-        /// <summary>Column holding the hashed password. Defaults to <c>password_hash</c>.</summary>
+        /// <summary>
+        /// Column holding the hashed password. Defaults to <c>password_hash</c>. Never served: no
+        /// metadata rule makes it readable or writable through an endpoint, and a served table with a
+        /// computed column over it, <c>search</c> on it, or <c>deferrable</c> is refused when the model loads.
+        /// </summary>
         public string PasswordHashColumn { get; set; } = "password_hash";
 
         /// <summary>Optional display-name column. Defaults to <c>display_name</c>.</summary>
@@ -38,7 +46,8 @@ namespace BifrostQL.Server.Auth
 
         /// <summary>
         /// Optional column holding a delimited role list (e.g. <c>admin,editor</c>).
-        /// Defaults to <c>roles</c>.
+        /// Defaults to <c>roles</c>. When the table is served, only a caller a <c>write-requires</c>
+        /// rule on this column names, or the model's <c>policy-admin-role</c>, may write it.
         /// </summary>
         public string RolesColumn { get; set; } = "roles";
 

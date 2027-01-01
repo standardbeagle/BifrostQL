@@ -318,7 +318,7 @@ namespace BifrostQL.Server
             }
 
             services.AddSingleton(this);
-            var pathCache = BuildPathCache();
+            var pathCache = BuildPathCache(services);
             services.AddSingleton(pathCache);
             var userContextFunctions = new UserContextFunctionDeclarations();
             var linkReads = new LinkReadDeclarations(pathCache, _profileRegistry);
@@ -327,6 +327,7 @@ namespace BifrostQL.Server
                 var path = endpoint.Path.ToLowerInvariant();
                 userContextFunctions.Add(path, endpoint.Metadata, endpoint.MetadataSources);
                 linkReads.Add(path, endpoint.Metadata, endpoint.MetadataSources);
+                services.AddSingleton(new BifrostQL.Server.Auth.EndpointMetadata(path, endpoint.Metadata, endpoint.MetadataSources));
             }
             services.AddSingleton(userContextFunctions);
             services.AddSingleton(linkReads);
@@ -368,7 +369,7 @@ namespace BifrostQL.Server
         /// schema, and ProfileModelCache via <see cref="ProfileCacheBootstrapper"/> on first
         /// request to that endpoint's path.
         /// </summary>
-        private PathCache<Inputs> BuildPathCache()
+        private PathCache<Inputs> BuildPathCache(IServiceCollection services)
         {
             var extensionsLoader = new PathCache<Inputs>();
             // Always pass the registry so a runtime ReplaceAll is honored on the next
@@ -385,7 +386,8 @@ namespace BifrostQL.Server
                 // is ordinal-keyed, so registration and lookup both normalize to lowercase.
                 var endpointPath = endpoint.Path.ToLowerInvariant();
                 extensionsLoader.AddLoader(endpointPath, () => ProfileCacheBootstrapper.BuildInputsAsync(
-                    endpointPath, connStr, providerName, endpointMetadataRules, metadataSources, registry));
+                    endpointPath, connStr, providerName, endpointMetadataRules, metadataSources, registry,
+                    signInTables: BifrostServiceCollectionExtensions.SignInTablesOf(services)));
             }
             return extensionsLoader;
         }

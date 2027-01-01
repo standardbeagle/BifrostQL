@@ -493,6 +493,11 @@ namespace BifrostQL.Core.Model
 
         public static DbModel FromTables(List<DbTable> tables, IMetadataLoader metadataLoader, IReadOnlyCollection<DbForeignKey> foreignKeys, IDictionary<string, IDictionary<string, object?>>? additionalMetadata)
         {
+            return FromTables(tables, metadataLoader, foreignKeys, additionalMetadata, SignInTables.None);
+        }
+
+        internal static DbModel FromTables(List<DbTable> tables, IMetadataLoader metadataLoader, IReadOnlyCollection<DbForeignKey> foreignKeys, IDictionary<string, IDictionary<string, object?>>? additionalMetadata, SignInTables signInTables)
+        {
             foreach (var table in tables)
             {
                 metadataLoader.ApplyTableMetadata(table, table.Metadata);
@@ -567,6 +572,8 @@ namespace BifrostQL.Core.Model
                     if (blindIndexTargets.Contains(column.ColumnName))
                         column.Metadata[MetadataKeys.Ui.Visibility] = MetadataKeys.Ui.Hidden;
             }
+
+            signInTables.Apply(tables, additionalMetadata);
 
             var schemaPrefixOptions = SchemaPrefixOptions.FromMetadata(dbMetadata);
             var prefixedTables = DeduplicateTableGraphQlNames(

@@ -84,7 +84,9 @@ apply each breaking or behaviour-change step on the way.
   checks and applies each create, update and delete to its in-memory rows, and sorts and searches its lists. It is
   part of the solution, and `BifrostQL.Host.Test` drives it.
 - **`bifrost test` and `bifrost doctor` check PostgreSQL, MySQL and SQLite databases** too. They opened every
-  connection string with the SQL Server driver.
+  connection string with the SQL Server driver. A SQLite `Data Source` that names no file now fails, here and in
+  `watch`, `serve`, `schema`, `export`, `config-generate`, `config-validate` and `undo-scrub`, where each created an
+  empty database there. `Mode=ReadWriteCreate` and in-memory strings work as before.
 - **`bifrost watch` works, on every engine.** On SQL Server every check failed with `Invalid column name
   'TABLE_TYPE'`, and it opened a PostgreSQL, MySQL or SQLite connection string with the SQL Server driver. It now
   reads the schema as the server does, and also notices changes to views and indexes.

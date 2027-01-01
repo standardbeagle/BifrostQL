@@ -187,7 +187,17 @@ public sealed class DoctorCommand : ICommand
 
         // Check 3: Test database connection. Skipped for a string that does not parse:
         // the driver would throw the same keyword-quoting ArgumentException.
-        if (!string.IsNullOrWhiteSpace(connectionString) && connectionStringParses)
+        if (!string.IsNullOrWhiteSpace(connectionString) && connectionStringParses && SqliteDatabaseFile.IsMissing(connectionString))
+        {
+            checks.Add(new DoctorCheck("Database Connection", DoctorStatus.Fail, CliErrorText.MissingSqliteFile));
+            issues.Add(new DoctorIssue(
+                DoctorSeverity.Error,
+                "Database Not Found",
+                CliErrorText.MissingSqliteFile,
+                new[] { "Check the Data Source path in the connection string" }
+            ));
+        }
+        else if (!string.IsNullOrWhiteSpace(connectionString) && connectionStringParses)
         {
             checks.Add(new DoctorCheck("Database Connection", DoctorStatus.Info, "Testing connection..."));
             

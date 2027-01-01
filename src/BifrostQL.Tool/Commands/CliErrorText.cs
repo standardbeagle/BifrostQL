@@ -13,6 +13,13 @@ internal static class CliErrorText
     public const string MalformedConnectionString =
         "Connection string is malformed. The provider's message is withheld because it can quote part of a value; quote any value that contains ';'.";
 
+    /// <summary>
+    /// For a <see cref="SqliteDatabaseFile.IsMissing"/> connection string. The path is left out:
+    /// it is connection-string text like any other.
+    /// </summary>
+    public const string MissingSqliteFile =
+        "The SQLite database file does not exist, and none was created. Check Data Source, or add Mode=ReadWriteCreate to create it.";
+
     public const string UnhandledFailure =
         "Command failed. The exception message is withheld because it can quote connection-string text.";
 

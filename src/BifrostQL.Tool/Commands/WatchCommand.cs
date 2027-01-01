@@ -143,6 +143,9 @@ public sealed class WatchCommand : ICommand
     /// </summary>
     internal static async Task<string> GetSchemaHashAsync(string connectionString)
     {
+        // Asked on every poll: a file removed while watching must not come back empty.
+        if (SqliteDatabaseFile.IsMissing(connectionString))
+            throw new FileNotFoundException(CliErrorText.MissingSqliteFile);
         var factory = DbConnFactoryResolver.Create(connectionString);
         await using var connection = factory.GetConnection();
         await connection.OpenAsync();

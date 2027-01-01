@@ -144,34 +144,31 @@ namespace BifrostQL.Server.Grpc
 
         /// <summary>
         /// This manifest, already reconciled over <paramref name="model"/>, for a caller who sees only
-        /// <paramref name="visible"/> of it: a withheld column's number moves to <c>reserved</c> with
-        /// no name, and a withheld table's message is left out. Entries of tables and columns the
-        /// database no longer has are kept.
+        /// <paramref name="visible"/> of it. When anything is withheld, only what is visible is named:
+        /// every other number of a visible table is reserved without a name, and the message of any
+        /// other table is left out, a dropped one included. A caller who sees everything gets the
+        /// manifest as it is.
         /// </summary>
         internal GrpcFieldNumberManifest WithoutWithheldNames(IDbModel model, IReadOnlyList<VisibleTable> visible)
         {
-            static string MessageOf(IDbTable table) => $"{table.GraphQlName}Row";
-            var readable = visible.ToDictionary(
-                v => MessageOf(v.Table), v => v.Columns.Select(c => c.GraphQlName).ToHashSet(StringComparer.Ordinal));
-            var withheldTables = model.Tables.Concat(model.HiddenTables).Select(MessageOf)
-                .Where(name => !readable.ContainsKey(name)).ToHashSet(StringComparer.Ordinal);
+            if (model.HiddenTables.Count == 0 && visible.Count == model.Tables.Count
+                && visible.All(v => v.Columns.Count == v.Table.Columns.Count()))
+                return this;
 
             var messages = new Dictionary<string, GrpcMessageNumbering>();
-            foreach (var (name, numbering) in Messages)
+            foreach (var table in visible)
             {
-                if (withheldTables.Contains(name))
-                    continue;
-                var copy = CopyNumbering(numbering);
-                messages[name] = copy;
-                if (!readable.TryGetValue(name, out var columns))
-                    continue;
-                foreach (var withheld in numbering.Fields.Where(f => !columns.Contains(f.Key)))
+                var name = $"{table.Table.GraphQlName}Row";
+                var columns = table.Columns.Select(c => c.GraphQlName).ToHashSet(StringComparer.Ordinal);
+                var numbering = CopyNumbering(Messages[name]);
+                foreach (var withheld in numbering.Fields.Keys.Where(f => !columns.Contains(f)).ToList())
                 {
-                    copy.Fields.Remove(withheld.Key);
-                    copy.Reserved.Add(withheld.Value.Number);
-                    copy.ReservedNames.Remove(withheld.Key);
+                    numbering.Reserved.Add(numbering.Fields[withheld].Number);
+                    numbering.Fields.Remove(withheld);
                 }
-                copy.Reserved.Sort();
+                numbering.Reserved.Sort();
+                numbering.ReservedNames.Clear();
+                messages[name] = numbering;
             }
 
             return new GrpcFieldNumberManifest { ManifestVersion = ManifestVersion, Messages = messages };

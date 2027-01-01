@@ -133,6 +133,16 @@ namespace BifrostQL.Server.Test.Grpc
             Fields(curated, "UpdatecustomersRequest").Keys.Should().BeEquivalentTo("id", "name");
             ShouldBePartOf(curated, harness.Contract);
 
+            // An export from the profile's model is the same file.
+            var identity = new Dictionary<string, object?>
+            {
+                ["user_id"] = "u1", ["roles"] = new[] { "member" },
+                [BifrostProfile.UserContextKey] = harness.Services.GetRequiredService<BifrostProfileRegistry>().Get(Curated),
+            };
+            var profileModel = await harness.Services.GetRequiredService<GrpcContractProvider>().GetModelAsync(identity);
+            var export = GrpcSchemaGenerator.Generate(profileModel, GrpcFieldNumberManifest.Empty(), identity, includeWrites: true);
+            FileDescriptorSet.Parser.ParseFrom(export.DescriptorSet).File.Single(f => f.Name == curated.Name).Should().Be(curated);
+
             // The data calls run on the same model.
             (await client.ListAsync("customers", Caller(Curated))).Single().Keys.Should().BeEquivalentTo("id", "name");
             var hidden = () => client.ListAsync("order_items", Caller(Curated));

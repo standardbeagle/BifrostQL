@@ -241,6 +241,8 @@ namespace BifrostQL.Server.Test.Grpc
             """{ "fields": { "total": { "number": 7, "type": "int32" } } }""",
             // The denied column was dropped once and is back.
             """{ "fields": { "id": { "number": 2, "type": "int32" } }, "reserved": [1], "reservedNames": ["cost"] }""",
+            // A column that is no longer in the database.
+            """{ "fields": { "cost_price": { "number": 1, "type": "int32" } } }""",
         };
 
         [Theory]
@@ -286,16 +288,19 @@ namespace BifrostQL.Server.Test.Grpc
         }
 
         [Fact]
-        public void A_manifest_entry_of_a_hidden_table_is_left_out_and_one_of_a_dropped_table_is_kept()
+        public void A_manifest_names_dropped_tables_only_when_no_table_is_hidden()
         {
             var hidden = Table("ledger", Col("id", "int", pk: true));
+            var whole = Model(Table("orders", Col("id", "int", pk: true)));
             var model = Model(Table("orders", Col("id", "int", pk: true)));
             model.HiddenTables.Returns(new[] { hidden });
             var manifest = GrpcFieldNumberManifest.Empty().Reconcile(GrpcSchemaVisibility.ProjectAll(
                 Model(hidden, Table("dropped", Col("id", "int", pk: true)))));
 
             GrpcSchemaGenerator.Generate(model, manifest, Admin()).Manifest.Messages.Keys
-                .Should().BeEquivalentTo("ordersRow", "droppedRow");
+                .Should().BeEquivalentTo("ordersRow");
+            GrpcSchemaGenerator.Generate(whole, manifest, Admin()).Manifest.Messages.Keys
+                .Should().BeEquivalentTo("ordersRow", "ledgerRow", "droppedRow");
         }
 
         // ---- fixtures (mirror the pgwire catalog-visibility test helpers) ----
@@ -304,6 +309,7 @@ namespace BifrostQL.Server.Test.Grpc
         {
             var model = Substitute.For<IDbModel>();
             model.Tables.Returns(tables);
+            model.HiddenTables.Returns(Array.Empty<IDbTable>());
             return model;
         }
 

@@ -35,6 +35,9 @@ namespace BifrostQL.Server.Grpc
         /// The returned manifest names only what the caller may see: a withheld column's number is
         /// reserved without its name, and a withheld table is left out. To write the manifest the
         /// server loads, use <see cref="GrpcFieldNumberManifest.Reconcile"/>.</para>
+        /// <para><paramref name="model"/> is the endpoint's model, or a profile's that keeps its table and
+        /// column names and types. <paramref name="includeWrites"/> describes the write methods of the
+        /// tables that <paramref name="model"/> opts in; the server also asks the endpoint's own model.</para>
         /// </summary>
         public static GrpcSchemaArtifacts Generate(
             IDbModel model,

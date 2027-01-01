@@ -246,7 +246,8 @@ public static class ProfileOverlayGuard
     // unset base too, so a base that withdraws its opt-in does not turn such a profile into an error.
     private static bool KeepsGrpcWritesClosed(string key, string profileValue)
         => string.Equals(key, MetadataKeys.Grpc.WriteEnabled, StringComparison.OrdinalIgnoreCase)
-           && !string.Equals(profileValue, MetadataKeys.Grpc.Enabled, StringComparison.OrdinalIgnoreCase);
+           // Compared as IDbTable.CompareMetadata, which the gate asks, compares it.
+           && !string.Equals(profileValue, MetadataKeys.Grpc.Enabled, StringComparison.InvariantCultureIgnoreCase);
 
     // policy-actions as the policy itself reads it: every action the profile keeps is the base's,
     // with the same grants. With none left the key would say nothing, and the table would have no policy.

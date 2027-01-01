@@ -776,6 +776,45 @@ namespace BifrostQL.Server.Test.Pgwire
         }
 
         [Theory]
+        [InlineData(2, 100, "203.0.113.40", "203.0.113.40")]
+        [InlineData(100, 2, "203.0.113.41", "203.0.113.42")]
+        public async Task LoginNamesThatDifferOnlyInCase_ShareOneCount(
+            int perAccount, int perAccountAcrossSources, string second, string third)
+        {
+            var store = new FaultingStore(AliceStore());
+            var handler = ThrottledHandler(store, new PgWireOptions
+            {
+                MaxAuthAttemptsPerAccount = perAccount,
+                MaxAuthAttemptsPerAccountAcrossSources = perAccountAcrossSources,
+            });
+
+            await SignsInAsync(handler, "203.0.113.40", "wrong");
+            await SignsInAsync(handler, second, "wrong", user: "ALICE");
+            store.Lookups.Should().Be(2);
+
+            // A refused attempt never reaches the store; on the wire it looks like a wrong password.
+            await SignsInAsync(handler, third, "wrong", user: "Alice");
+            store.Lookups.Should().Be(2, "the third attempt is over the limit of the one login");
+            await SignsInAsync(handler, third, "wrong", user: "bob");
+            store.Lookups.Should().Be(3, "another login has its own count");
+        }
+
+        [Fact]
+        public async Task ASignIn_IsRememberedForTheExactLoginName()
+        {
+            var store = AliceStore().Add("Alice", "other", TenantPrincipal("user-other-alice", "tenant-a"));
+            var handler = ThrottledHandler(store, new PgWireOptions { MaxAuthAttemptsPerAccountAcrossSources = 2 });
+            (await SignsInAsync(handler, "203.0.113.40", "other", user: "Alice")).Should().BeTrue();
+
+            await SignsInAsync(handler, "198.51.100.1", "wrong");
+            await SignsInAsync(handler, "198.51.100.2", "wrong");
+
+            (await SignsInAsync(handler, "203.0.113.40", "s3cret")).Should().BeFalse(
+                "the address has signed in to Alice, which is another login than alice");
+            (await SignsInAsync(handler, "203.0.113.40", "other", user: "Alice")).Should().BeTrue();
+        }
+
+        [Theory]
         [InlineData(typeof(TimeoutException))]
         [InlineData(typeof(OperationCanceledException))]
         public async Task AnUnreachableCredentialStore_UsesUpNoWindow(Type fault)
@@ -805,11 +844,12 @@ namespace BifrostQL.Server.Test.Pgwire
             return new PgConnectionHandler(store, BifrostAuthContextFactory.Instance, EmptyServices(), options);
         }
 
-        /// <summary>One connection from <paramref name="source"/> as alice; returns whether it got a session.</summary>
-        private static async Task<bool> SignsInAsync(PgConnectionHandler handler, string source, string password)
+        /// <summary>One connection from <paramref name="source"/>; returns whether it got a session.</summary>
+        private static async Task<bool> SignsInAsync(
+            PgConnectionHandler handler, string source, string password, string user = "alice")
         {
             var (client, cleanup) = await StartConnectionAsync(handler, source);
-            await client.SendStartupAsync("alice");
+            await client.SendStartupAsync(user);
             var first = await client.ReadNextMessageAsync().WaitAsync(Timeout);
             var ready = false;
             if (first.Type == PgWireProtocol.AuthenticationRequest)

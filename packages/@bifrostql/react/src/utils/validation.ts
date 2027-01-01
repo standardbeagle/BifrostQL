@@ -185,12 +185,16 @@ export function validateField(
 
 /**
  * Joins refusals the way the server joins them into one GraphQL error
- * message (`; `).
+ * message: a space after a sentence, `; ` after anything else.
  */
 export function validationMessage(
-  errors: readonly FieldValidationError[],
+  errors: readonly { readonly message: string }[],
 ): string {
-  return errors.map((error) => error.message).join('; ');
+  return errors.reduce(
+    (text, { message }) =>
+      text ? text + (/[.!?]$/.test(text) ? ' ' : '; ') + message : message,
+    '',
+  );
 }
 
 /**

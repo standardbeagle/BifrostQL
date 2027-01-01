@@ -334,6 +334,10 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **Several reasons for one refusal read as sentences.** A write refused for more than one reason answered `name must be at
+  least 2 characters.; email must be a valid email address.` The reasons are now separated by a space after a full stop
+  and by `; ` otherwise, in the server's message and in the ones the React, editor and binary clients put together. A
+  client that splits the message on `; ` has to read `extensions` or the separate errors instead.
 - **A change to a hidden table that requires approval can be found and decided.** A `ttl` purge of a table with
   `visibility: hidden` and `approval: enabled` queues its deletes, and `approve` and `reject` answered that the table is
   unavailable. They now work for a caller with the table's `approver-role`, and `pending_changes` lists the table's

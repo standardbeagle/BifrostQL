@@ -219,11 +219,11 @@ public sealed class EnumValuesWriteValidationTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task TwoRefusals_AreJoinedWithSemicolons_InColumnOrder()
+    public async Task TwoRefusals_ReadAsSentences_InColumnOrder()
     {
         var result = await ExecuteAsync("mutation { tickets(update: { id: 1, status: \"bogus\", priority: 9 }) }");
 
-        Messages(result).Should().Be($"{StatusRefusal}; {PriorityRefusal}");
+        Messages(result).Should().Be($"{StatusRefusal} {PriorityRefusal}");
     }
 
     [Fact]

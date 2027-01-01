@@ -47,7 +47,12 @@ public sealed class DeclarativeToolStartupTests : IAsyncLifetime
             "CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL REFERENCES customers(id), " +
             "status TEXT NOT NULL, total REAL NOT NULL, region TEXT NOT NULL DEFAULT 'west');" +
             "INSERT INTO customers(id, name) VALUES (1, 'Acme Corp');" +
-            "INSERT INTO orders(id, customer_id, status, total) VALUES (1, 1, 'open', 10.0);");
+            "INSERT INTO orders(id, customer_id, status, total) VALUES (1, 1, 'open', 10.0);" +
+            "CREATE TABLE students (tenant_id INTEGER NOT NULL, id INTEGER NOT NULL, PRIMARY KEY (tenant_id, id));" +
+            "CREATE TABLE courses (tenant_id INTEGER NOT NULL, id INTEGER NOT NULL, PRIMARY KEY (tenant_id, id));" +
+            "CREATE TABLE enrollments (id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, student_id INTEGER NOT NULL, course_id INTEGER NOT NULL, " +
+            "FOREIGN KEY (tenant_id, student_id) REFERENCES students(tenant_id, id), " +
+            "FOREIGN KEY (tenant_id, course_id) REFERENCES courses(tenant_id, id));");
         _otherKeepAlive = new SqliteConnection(_otherConnString);
         await _otherKeepAlive.OpenAsync();
         await ExecAsync(_otherKeepAlive, "CREATE TABLE gadgets (id INTEGER PRIMARY KEY, name TEXT NOT NULL);");
@@ -318,7 +323,7 @@ public sealed class DeclarativeToolStartupTests : IAsyncLifetime
     public async Task Document_and_budget_warnings_are_logged_once_at_start()
     {
         var host = await StartAsync(Document(ReadTool(paramDescription: "\"table\": \"main.customers\"")), Auth(warnAt: 5));
-        for (var session = 0; session < 2; session++)
+        for (var connection = 0; connection < 2; connection++)
         {
             await using var client = await ConnectAsync(host);
             await client.ListToolsAsync();
@@ -432,7 +437,112 @@ public sealed class DeclarativeToolStartupTests : IAsyncLifetime
         },
     };
 
+    [Fact]
+    public async Task A_many_to_many_include_over_a_composite_key_stops_the_host()
+    {
+        const string tool = """
+            {
+              "name": "get_student", "description": "One student with their courses.",
+              "params": { "key": { "type": "id", "description": "Primary key." } },
+              "root": { "table": "main.students", "byId": "key", "fields": ["id"] },
+              "include": [ { "relation": "courses", "as": "courses", "aggregate": { "count": true } } ]
+            }
+            """;
+        var start = () => StartAsync(Document(tool), Auth(),
+            metadata: ["main.students { many-to-many: courses:enrollments }"]);
+
+        (await start.Should().ThrowAsync<InvalidOperationException>()).Which.Message
+            .Should().ContainAll("get_student", "include[0].relation", "composite key");
+    }
+
     private Task RefusesToStart(string document, params string[] named) => RefusesToStart(document, Auth(), named);
+
+    [Theory]
+    [InlineData("\"region\": { \"type\": \"string\", \"description\": \"Region.\" }", "region")]
+    [InlineData("\"detail\": { \"type\": \"enum\", \"values\": [\"summary\", \"full\"], \"description\": \"Detail.\" }", "detail")]
+    public async Task A_parameter_that_is_declared_and_never_used_stops_the_host(string parameter, string name)
+    {
+        var read = ReadTool().Replace("\"params\": {", "\"params\": { " + parameter + ",");
+        await RefusesToStart(Document(read), "get_customer", $"params.{name}", "never used");
+    }
+
+    [Fact]
+    public async Task A_write_parameter_that_is_declared_and_never_used_stops_the_host()
+    {
+        var write = CreateOrder.Replace("\"params\": {",
+            "\"params\": { \"region\": { \"type\": \"string\", \"description\": \"Region.\" },");
+        await RefusesToStart(Document(write), "create_order", "params.region", "never used");
+    }
+
+    [Theory]
+    [InlineData("int", "\"5\"")]
+    [InlineData("int", "1.5")]
+    [InlineData("number", "true")]
+    [InlineData("bool", "\"true\"")]
+    [InlineData("string", "5")]
+    public async Task A_default_that_is_not_of_the_declared_type_stops_the_host(string type, string value)
+    {
+        var write = CreateOrder.Replace("\"type\": \"int\",", $"\"type\": \"{type}\", \"default\": {value},");
+        await RefusesToStart(Document(write), "create_order", "params.customerId.default", $"'{type}'");
+    }
+
+    [Fact]
+    public async Task A_default_on_the_byId_parameter_of_a_read_stops_the_host()
+    {
+        var read = ReadTool().Replace("\"type\": \"id\",", "\"type\": \"id\", \"default\": 1,");
+        await RefusesToStart(Document(read), "get_customer", "params.customerId.default", "byId");
+    }
+
+    [Fact]
+    public async Task A_default_on_the_byId_parameter_of_a_write_stops_the_host()
+    {
+        const string delete = """
+            {
+              "name": "delete_order", "description": "Delete an order.",
+              "params": { "orderId": { "type": "id", "default": 1, "description": "Order." } },
+              "mutation": { "table": "main.orders", "action": "delete", "byId": "orderId" }
+            }
+            """;
+        await RefusesToStart(Document(delete), "delete_order", "params.orderId.default", "byId");
+    }
+
+    [Theory]
+    [InlineData("sum", "status")]
+    [InlineData("avg", "region")]
+    public async Task A_sum_or_avg_of_a_column_that_is_not_numeric_stops_the_host(string operation, string column)
+    {
+        await RefusesToStart(
+            Document(ReadTool(include: Include($"\"aggregate\": {{ \"{operation}\": \"{column}\" }}"))),
+            "get_customer", $"include[0].aggregate.{operation}", column, "not numeric");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task A_limit_below_one_stops_the_host(int limit)
+    {
+        await RefusesToStart(Document(ReadTool(include: Include($"\"fields\": [\"id\"], \"limit\": {limit}"))),
+            "get_customer", "limit", "at least 1");
+    }
+
+    [Theory]
+    [InlineData("{ \"status\": { \"_eq\": \"$customerId\" } }")]
+    [InlineData("{ \"status\": { \"_in\": [\"open\", \"$customerId\"] } }")]
+    [InlineData("{ \"and\": [ { \"status\": { \"_neq\": \"$customerId\" } } ] }")]
+    public async Task A_parameter_reference_in_an_include_filter_stops_the_host(string filter)
+    {
+        await RefusesToStart(
+            Document(ReadTool(include: Include($"\"fields\": [\"id\"], \"filter\": {filter}"))),
+            "get_customer", "include[0].filter", "$customerId");
+    }
+
+    [Fact]
+    public async Task A_dollar_text_that_names_no_parameter_is_a_literal()
+    {
+        await StartAsync(
+            Document(ReadTool(include: Include("\"fields\": [\"id\"], \"filter\": { \"status\": { \"_eq\": \"$open\" } }"))),
+            Auth());
+    }
 
     private async Task RefusesToStart(string document, McpAuthOptions auth, params string[] named)
     {

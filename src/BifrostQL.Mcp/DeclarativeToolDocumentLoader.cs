@@ -133,6 +133,7 @@ namespace BifrostQL.Mcp
                         RejectUnknown(aggregate, AggregateKeys, $"tool '{label}' include aggregate");
                     }
                     ValidateDetailGate(include, label);
+                    ValidateLimit(include, label);
                     ValidateIncludeReturnsSomething(include, label);
                 }
                 if (includes.EnumerateArray().Any(include =>
@@ -157,6 +158,14 @@ namespace BifrostQL.Mcp
             if (include.TryGetProperty("detailGate", out var gate) && gate.ValueKind != JsonValueKind.Null &&
                 (gate.ValueKind != JsonValueKind.String || gate.GetString() != "full"))
                 throw new JsonException($"Tool '{label}' include property 'detailGate' must be \"full\" or absent.");
+        }
+
+        // A limit below 1 used to mean the 200-row cap, the opposite of what it reads as.
+        private static void ValidateLimit(JsonElement include, string label)
+        {
+            if (include.TryGetProperty("limit", out var limit) && limit.ValueKind == JsonValueKind.Number &&
+                limit.TryGetDouble(out var value) && value < 1)
+                throw new JsonException($"Tool '{label}' include property 'limit' must be at least 1.");
         }
 
         // An include returns rows (fields), measures (aggregate), or both.

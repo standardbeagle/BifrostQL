@@ -72,7 +72,29 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+### Added
+
+- **`bifrost undo-scrub` clears erased rows from the undo store.** It reads the `erase` entries of the history tables
+  and clears the stored values of the deltas written before each one. Run it once after upgrading if retention purges
+  a `deferrable` table, and after restoring the undo store from a backup. From .NET it is `DeferredErasedRows.ClearRecordedErasuresAsync`.
+
 ### Changed
+
+- **A retention purge of a `deferrable` table erases the row from the undo store too.** `retain`, and `ttl` on a table
+  without `soft-delete`, record no change set for the purge, and clear the values in the row's older deltas in the same
+  transaction. `undo` and `rejectDeferredChangeSet` pass such a row over, report it in `conflicts` with the new reason
+  `ERASED`, and reverse the rest of the set. The purge's `delete` event is not held by `hold-events`. A purge reads the
+  keys of the table's deltas, so add the index on `change_set_deltas."table"` shown in the deferred effects guide.
+  A delta now names its row by the key as stored, also where the caller spelled it in another letter case. A dialect of
+  your own can override the new `ISqlDialect.CommittedRowsTableHint`.
+- **Breaking: a profile overlay may set only the keys BifrostQL names; any other key keeps its base value.** An
+  overlay may set labels, descriptions, display formats and refusal wording, declare chat tables and connectors
+  the base does not, add `polymorphic-*` links to a table without a policy, add a `concurrency-token`, and
+  tighten the tenant, soft-delete, visibility and policy rules. `soft-delete` cannot be added to a table with
+  `history` or `emit-events`. A change to any other key (among them audit, history, approval,
+  encryption, raw SQL, row ceilings, mutation forms, storage and `x-*` keys), a stricter value included, stops
+  the endpoint's load. The message names the profile and the key. Remove the change, or set
+  `allowWidening: true` on a profile callers cannot pick for themselves.
 
 - **A declarative MCP tool document that cannot work now stops the host at startup.** A document that loaded before
   may stop it. The message names the tool and the mistake. Refused: an include `detailGate` other than `"full"`
@@ -80,13 +102,19 @@ apply each breaking or behaviour-change step on the way.
   an include `sort` or `filter` that does not compile (unknown column or operator, `_between` without two bounds); an
   include with neither `fields` nor an `aggregate` measure, or with an empty `fields`; two results under one name (two
   includes with the same `as`, or an `as` that is a root field's name); a `detail` parameter defaulting to anything
-  but `summary` or `full`. Over MCP on HTTP, a duplicate tool name, a built-in tool's name or more tools than the hard
+  but `summary` or `full`; a parameter that is declared and never used; a `default` that is not of the parameter's
+  type, or one on the `byId` parameter (it was advertised and ignored); an `aggregate` `sum` or `avg` of a column that
+  is not numeric; an include `limit` below 1 (it meant the 200-row cap); `$name` of a declared parameter inside an
+  include `filter` (it was matched as written); an include through a many-to-many link over a composite key. Over MCP
+  on HTTP, a duplicate tool name, a built-in tool's name or more tools than the hard
   cap stop the host too; before, every `initialize` answered HTTP 500.
 
 - **Every MCP tool refuses an argument it does not declare**, built-in and declarative, instead of ignoring it:
   `Tool 'create_order' does not take the argument 'region'. It takes: customerId. Nothing was run.` Unknown properties
   inside `page`, `groupByGrain`, `measures` and `orderBy` are refused the same way. So are a `page` that is not an
   object and a declarative tool's `detail` that is not a string.
+
+- **An identity with more than one tenant value is refused.** The same value twice is still one value.
 
 ### Fixed
 
@@ -111,12 +139,59 @@ apply each breaking or behaviour-change step on the way.
   returns a number that names it. A cursor works only on the connection that was given it, for the same table, pattern
   and identity, until `ScanCursorTtl`; a connection holds 64 positions and drops the oldest. `ScanCursorSecret` is
   obsolete and ignored, so a cursor no longer works after a restart or on another instance.
+- **Aggregates over a composite foreign key count only the row's own relations.** A declarative MCP include's
+  `aggregate` joined on the first key column alone, so it summed and counted other rows' records. GraphQL `_agg`,
+  which refused a composite key, now answers, joining on every column, and both now answer on a table whose primary
+  key is composite. `GqlAggregateColumn.ParentKeyColumnDbName` is
+  now `ParentKeyColumnDbNames`.
+- **A declarative include of a self-referencing to-one relation returns the referenced row.** It returned the rows
+  that reference it.
+- **A form no longer offers a list of values for one column of a composite foreign key.**
+
+- **Grafana's "Save & test" works on a pgwire data source.** It sends a query that holds only a comment (`-- ping`),
+  which was refused with `42601`. A query with no statement (nothing, `;` or `--` comments) now gets PostgreSQL's
+  empty answer. A comment beside a statement is still refused.
+- **A `DATE` column arrives over pgwire as a date.** On SQL Server and MySQL it carried a time part
+  (`2026-12-01 00:00:00`), which Grafana's driver refused.
+- **An `INNER JOIN` over pgwire drops the rows that have no match.** A row whose joined row is missing, or hidden from
+  the caller by the joined table's row filter, came back with NULLs. It is now left out, and `LIMIT`, `OFFSET` and
+  `max-query-rows` count the joined rows.
+- **`current_schema()` over pgwire names a schema that is there.** It answered `public` whatever the database. It now
+  names the schema the caller's tables are in (`dbo` on SQL Server), the same one `information_schema` and `\dt` list.
+  With tables in several schemas it is `public`, else `dbo`, else the first by name; with no visible table it is NULL.
+- **A value its column cannot hold is the caller's mistake on SQL Server and MySQL too.** Text where a number, date or
+  uniqueidentifier belongs, or a number out of range, answered `DATABASE_ERROR` on SQL Server, and some bad dates did on
+  MySQL. Both now answer `INVALID_VALUE`, as PostgreSQL did: SQLSTATE `22000` over pgwire, where it was `HV000`. The
+  database's own text stays in the server log.
+- **An S3 request for an object's sub-resource answers `501 NotImplemented`.** `?tagging`, `?acl`, `?retention`,
+  `?legal-hold`, `?versionId`, the multipart parameters and any other query parameter that selects an operation the
+  S3 endpoint does not have are refused for every method, and the object stays as it is. Reading `?partNumber=1` still
+  returns the object, which has one part.
+- **A stdio MCP server ends when its client does.** When the client closed stdin, the process kept running. The host
+  now stops, with exit code 0. If the session failed, the error is logged and the process ends with a non-zero exit
+  code. A host that registers `BifrostMcpAdapter` and also serves HTTP stops too, so do not register it on a server
+  that is started without a client on stdin.
+
+- **MCP over HTTP is stateless on purpose, and says so.** The MCP SDK made that its default in 2.x, so the transport
+  has had no session and sent no `Mcp-Session-Id` header since that update; the code still described one. Each request
+  is served as the bearer token it carries: a second token from the same client acts as itself, a missing, expired or
+  revoked one is refused. `AddBifrostMcpHttp` now sets the mode itself. A host that chooses sessions
+  (`HttpServerTransportOptions`, after `AddBifrostMcpHttp`) gets the same identity rule; a session no longer refuses a
+  second valid token. The refusal text is now `Authentication failed: this request did not present a valid identity.`
+
+- **`SqlExprBuilder.DateDiff` works on two `date` operands on PostgreSQL.** `date - date` is an integer there, so the
+  lowered SQL had no epoch to extract and failed. Dates with a time give
+  the answer they gave before.
+
+- **`SqlExprBuilder.DatePart(DateUnit.Second, …)` is a whole number on PostgreSQL**, as on the other engines. It kept
+  the fraction (`30.750000`); it is now floored (`30`).
+
 - **The document is checked against what the MCP front door serves.** Declarative tools now work on a host with
   several GraphQL endpoints (the host failed to start), the pinned `McpAuthOptions.Profile`'s model is checked too,
   and a schema reload of an endpoint the tools are not served from is not refused because of them.
 
 - **Declarative tool warnings reach the application's log.** A parameter without a description is logged once through
-  `ILogger`, and MCP on HTTP logs the tool-count warning once at host start rather than for every session.
+  `ILogger`, and MCP on HTTP logs the tool-count warning once at host start rather than for every request.
 
 - **A chat write proposal shows what will be written.** The confirmation card of a `chat-connector: plan` table could list
   a tenant or audit value the server then replaced, or a row the caller cannot see, and an approved change of such a row was
@@ -154,6 +229,8 @@ apply each breaking or behaviour-change step on the way.
   before you save.
 - **A report over a saved query now runs that query's filter.** It showed the whole table. A saved query that joins
   tables, reads another table or is gone gives a message and no rows.
+- **Setting an encrypted column to null sets its `blind-index` column to null too.** This holds for inserts,
+  updates, upserts, `sync`, `save`, `updateWhere`, batches and approved writes, and needs no encryption key.
 - **A stored report that is not valid says what is wrong** when you click it, instead of showing nothing.
 - **Opening and saving a chart or a form keeps fields the editor does not use.**
 
@@ -212,6 +289,8 @@ apply each breaking or behaviour-change step on the way.
   written under an old key. Both now answer "The server's encryption keys are unavailable; …" and the log names the
   key and the version. The first use of a new `key-ref` still makes its key. A key store of your own can implement the
   new `IDataEncryptionKeyStore.ListAsync`; without it, a gap of up to three versions is noticed.
+- **A raw query's `timeout` stays within `raw-sql-timeout`.** A query may ask for less. A larger value, 0 or a negative
+  one means the configured limit, which is 30 seconds when `raw-sql-timeout` is not set.
 - **A wrong root key no longer stops every read.** Tables without encrypted columns are served. Reads and writes of
   the others answer "The server's encryption keys are unavailable; …", where they showed
   `AUTHENTICATION_TAG_MISMATCH` and `DATABASE_ERROR`, and the log names the key the root key does not open.
@@ -272,6 +351,30 @@ apply each breaking or behaviour-change step on the way.
 
 - **`LEN` in a computed expression counts characters on MySQL.** It counted bytes, so `LEN` of `José` answered 5 where
   the other engines answer 4. `BYTE_LEN` still counts the bytes of a binary value.
+
+- **A broken state machine names the key that is wrong.** Model load logged a state-machine mistake as
+  `[state-column]: 'status' - Invalid state-machine metadata.` The line now names the key, its value and the reason,
+  such as `[transitions]: 'draft->sendt' - 'sendt' is not in 'states'`. Clients still get the generic
+  configuration-invalid sentence.
+
+- **A state-machine column stores the spelling `states` declares.** States are compared ignoring case, and a write
+  stored the caller's spelling: an update to `"PAID"` on a `paid` row succeeded with no grant and left `PAID` in the
+  column, and an insert of `"DRAFT"` stored `DRAFT`, so a case-sensitive filter, CHECK constraint or application code
+  stopped matching the row. Every write that sends the state now stores the declared spelling, and transition events
+  and `audit_log` rows name both states that way. Which writes are allowed, and to whom, is unchanged. A row already
+  stored in another casing stays updatable, and takes the declared spelling the next time a write sends its state.
+  A state column that is a lookup enum still stores the lookup row's value.
+
+- **`_rawQuery(params:)` takes an object.** Every request that sent one failed with `INVALID_OPERATION`. Each member
+  binds under its name as text, a number, a boolean or null; an object or array inside it binds as its JSON text. A
+  value that is not an object is refused with a message that says so.
+
+- **`_table` answers.** Every request failed: `filter` could not be read, and neither could the result's own fields. A
+  filter whose operator is unknown, or is given the wrong kind of value, is refused with a message.
+
+- **Local sign-in works on PostgreSQL when the user table's id is a number or a `uuid`.** MFA enrollment, the second
+  factor, the session check, a password change and the member lookup compared the id as text, which PostgreSQL refuses,
+  so they answered 500.
 
 - **A misspelled `self-approve` is refused on a table with `hold-events: until-approved`.** Without
   `approval: enabled` on the same table, a value such as `flase` loaded and counted as `true`, so a requester could

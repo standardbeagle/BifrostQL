@@ -41,6 +41,50 @@ public class FromDatabaseExceptionTests
         error.Message.Should().NotContain("secret-value").And.NotContain(sqlState);
     }
 
+    /// <summary>
+    /// SQL Server reports no SQLSTATE and MySQL files some of these under a general one, so both are
+    /// read from the server's error number.
+    /// </summary>
+    [Theory]
+    [InlineData("HelpLink.EvtID", "220")] // overflow for tinyint or smallint
+    [InlineData("HelpLink.EvtID", "232")] // overflow, a float value
+    [InlineData("HelpLink.EvtID", "235")] // text to money
+    [InlineData("HelpLink.EvtID", "241")] // text to a date or time
+    [InlineData("HelpLink.EvtID", "242")] // date out of range for datetime
+    [InlineData("HelpLink.EvtID", "244")] // text overflows tinyint or smallint
+    [InlineData("HelpLink.EvtID", "245")] // text to int
+    [InlineData("HelpLink.EvtID", "248")] // text overflows int
+    [InlineData("HelpLink.EvtID", "295")] // text to smalldatetime
+    [InlineData("HelpLink.EvtID", "8114")] // text to numeric, float or bigint
+    [InlineData("HelpLink.EvtID", "8115")] // arithmetic overflow
+    [InlineData("HelpLink.EvtID", "8169")] // text to uniqueidentifier
+    [InlineData("Server Error Code", 1366)] // MySQL: incorrect value for a column
+    [InlineData("Server Error Code", 1525)] // MySQL: incorrect DATE or DATETIME in a comparison
+    public void FromDatabaseException_ReadsABadValue_FromTheServersErrorNumber(string key, object number)
+    {
+        var driver = new FakeDbException("Conversion failed when converting the nvarchar value 'secret-value' to data type int.", "HY000");
+        driver.Data[key] = number;
+
+        var error = BifrostExecutionError.FromDatabaseException(new InvalidOperationException("wrapper", driver));
+
+        error.ErrorCode.Should().Be(BifrostExecutionError.InvalidValueCode);
+        error.Message.Should().NotContain("secret-value").And.NotContain("Conversion failed");
+    }
+
+    /// <summary>One engine's number says nothing about another's, and a fault that is not the value's stays one.</summary>
+    [Theory]
+    [InlineData("Server Error Code", 245)]
+    [InlineData("HelpLink.EvtID", "1366")]
+    [InlineData("HelpLink.EvtID", "208")] // no such table
+    [InlineData("HelpLink.EvtID", "8152")] // a write's text is too long: the column's type can read it
+    public void FromDatabaseException_KeepsOtherErrorNumbers_AsADatabaseError(string key, object number)
+    {
+        var driver = new FakeDbException("failed", "HY000");
+        driver.Data[key] = number;
+
+        BifrostExecutionError.FromDatabaseException(driver).ErrorCode.Should().Be(BifrostExecutionError.DatabaseErrorCode);
+    }
+
     [Theory]
     [InlineData("23505", DatabaseConstraintKind.Unique)]
     [InlineData("23503", DatabaseConstraintKind.ForeignKey)]

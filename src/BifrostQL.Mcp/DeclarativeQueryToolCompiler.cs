@@ -105,13 +105,21 @@ public static class DeclarativeQueryToolCompiler
         if (link is null && manyToMany is null)
             throw new InvalidOperationException($"Tool '{toolName}' include relation '{include.Relation}' is not a model relationship on '{root.TableSchema}.{root.DbName}'.");
 
-        var related = manyToMany?.TargetTable
-            ?? (ReferenceEquals(link!.ParentTable, root) ? link.ChildTable : link.ParentTable);
+        // A table that references itself is both ends of its link: only the collection the
+        // name came from says which way it is followed.
+        var toOne = single is not null;
+        var related = manyToMany?.TargetTable ?? (toOne ? link!.ParentTable : link!.ChildTable);
+        if (manyToMany is not null)
+            At($"{path}.relation", () =>
+            {
+                TableLinkResolver.RequireSingleColumnKey(manyToMany, include.Relation, "a many-to-many include");
+                return true;
+            });
         var fields = (include.Fields ?? []).Select(field => ResolveColumn(related, field, toolName)).ToArray();
         var sort = include.Sort is null ? null : At($"{path}.sort", () => CompileIncludeSort(related, include.Sort));
         if (include.Filter is { } filter)
             At($"{path}.filter", () => QueryToolCompiler.CompileFilter(related, filter));
-        var compiled = new CompiledInclude(include, link, manyToMany, related, fields, sort);
+        var compiled = new CompiledInclude(include, link, toOne, manyToMany, related, fields, sort);
         // Attach it to a throwaway root, as a call does: aggregates resolve only then.
         At(path, () =>
         {
@@ -328,9 +336,9 @@ public sealed class CompiledDeclarativeQueryTool
         // root's parent-key values; when the root is the child (many → one), match
         // the parent by ALL parent-key columns against the root's FK values. Every
         // pair is ANDed — never index-zero a composite FK.
-        var (fromColumns, matchColumns) = ReferenceEquals(link.ParentTable, _table)
-            ? (link.ParentIds, link.ChildIds)
-            : (link.ChildIds, link.ParentIds);
+        var (fromColumns, matchColumns) = include.ToOne
+            ? (link.ChildIds, link.ParentIds)
+            : (link.ParentIds, link.ChildIds);
 
         var fromValues = await ResolveRootValuesAsync(
             fromColumns, rootKeyByDbName, rootKeyValues, userContext, cancellationToken);
@@ -507,6 +515,7 @@ public sealed record DeclarativeCollectionResult(
 internal sealed record CompiledInclude(
     DeclarativeToolInclude Definition,
     TableLinkDto? Link,
+    bool ToOne,
     ManyToManyLink? ManyToMany,
     IDbTable RelatedTable,
     IReadOnlyList<ColumnDto> Fields,
@@ -579,8 +588,7 @@ internal sealed record CompiledInclude(
         }
         else
         {
-            var direction = ReferenceEquals(Link!.ParentTable, root.DbTable) ? LinkDirection.OneToMany : LinkDirection.ManyToOne;
-            links = [(direction, Link)];
+            links = [(ToOne ? LinkDirection.ManyToOne : LinkDirection.OneToMany, Link!)];
         }
 
         var aggregate = new GqlAggregateColumn(links, column.DbName,

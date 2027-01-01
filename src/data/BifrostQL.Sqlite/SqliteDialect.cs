@@ -97,6 +97,8 @@ public sealed class SqliteDialect : StandardConcatDialectBase
     /// <summary>Shared singleton instance.</summary>
     public static readonly SqliteDialect Instance = new();
 
+    static SqliteDialect() => DbParameterBinder.BindStandaloneDecimalAsDouble(typeof(Microsoft.Data.Sqlite.SqliteParameter));
+
     public SqliteDialect() : base('"', "last_insert_rowid()", " RETURNING rowid AS ID")
     {
     }

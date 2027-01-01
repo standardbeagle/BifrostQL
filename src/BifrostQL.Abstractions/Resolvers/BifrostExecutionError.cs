@@ -161,6 +161,12 @@ namespace BifrostQL.Core.Resolvers
         public const string InvalidValueCode = "INVALID_VALUE";
 
         /// <summary>
+        /// The code of a row an undo passes over because the row was erased (a retention purge
+        /// removed it for good): the undo store holds none of its values.
+        /// </summary>
+        public const string ErasedCode = "ERASED";
+
+        /// <summary>
         /// <see cref="ErrorCode"/> for a statement the database cancelled at its own time limit
         /// (<see cref="IsStatementTimeout"/>). Every front door answers with this code, which the
         /// caller may retry; the GraphQL HTTP mount throws it to the host as
@@ -398,10 +404,11 @@ namespace BifrostQL.Core.Resolvers
         /// True when the exception chain holds a driver error whose code says a value could not be
         /// read as, or does not fit, its column's type. Read from the code rather than the text, which
         /// echoes the value: PostgreSQL SQLSTATE class 22 (<c>22P02</c>, <c>22007</c>, <c>22008</c>,
-        /// <c>22003</c>, <c>22001</c>); SQL Server, which reports no SQLSTATE, the conversion,
-        /// overflow and truncation numbers in <c>Data["HelpLink.EvtID"]</c>; MySQL error 1265 (a label
-        /// an <c>ENUM</c> or <c>SET</c> column lacks) and 1366 (text for a number column). Pinned
-        /// against the real engines by <c>RespWriteFaultReplyTests</c>.
+        /// <c>22003</c>, <c>22001</c>). SQL Server reports no SQLSTATE, so its conversion, overflow
+        /// and truncation errors are read from <c>Data["HelpLink.EvtID"]</c>. MySQL files three under
+        /// a general SQLSTATE, read from the server error number: 1265 (a label an <c>ENUM</c> or
+        /// <c>SET</c> column lacks), 1366 (an incorrect value for a column) and 1525 (an incorrect
+        /// date in a comparison).
         /// </summary>
         public static bool IsInvalidValue(Exception? ex)
         {
@@ -409,12 +416,9 @@ namespace BifrostQL.Core.Resolvers
             {
                 if (current is DbException { SqlState: "22P02" or "22007" or "22008" or "22003" or "22001" })
                     return true;
-                if (current is DbException mySql
-                    && mySql.Data[MySqlServerErrorCodeKey] is MySqlDataTruncatedErrorCode or MySqlIncorrectValueErrorCode)
-                    return true;
-                if (current is DbException sqlServer
-                    && sqlServer.Data[SqlServerErrorNumberKey] is string number
-                    && SqlServerInvalidValueNumbers.Contains(number))
+                if (current is DbException { Data: var data }
+                    && (data[MySqlServerErrorCodeKey] is MySqlDataTruncatedErrorCode or MySqlWrongValueForColumnErrorCode or MySqlWrongValueErrorCode
+                        || data[SqlServerErrorNumberKey] is string number && SqlServerInvalidValueNumbers.Contains(number)))
                     return true;
             }
             return false;
@@ -440,21 +444,8 @@ namespace BifrostQL.Core.Resolvers
             return false;
         }
 
-        /// <summary>
-        /// SQL Server's "this value is not one this column can hold": date and time conversion (241,
-        /// 242, 295, 296), string conversion (235, 245, 293, 8114, 8169), overflow (220, 244, 248,
-        /// 8115) and truncation (2628, 8152).
-        /// </summary>
-        private static readonly HashSet<string> SqlServerInvalidValueNumbers = new(StringComparer.Ordinal)
-        {
-            "220", "235", "241", "242", "244", "245", "248", "293", "295", "296", "2628", "8114", "8115", "8152", "8169",
-        };
-
         /// <summary>SQLite <c>SQLITE_CONSTRAINT_NOTNULL</c>.</summary>
         private const int SqliteNotNullExtendedCode = 1299;
-
-        /// <summary>MySQL error 1366 <c>ER_TRUNCATED_WRONG_VALUE_FOR_FIELD</c>.</summary>
-        private const int MySqlIncorrectValueErrorCode = 1366;
 
         /// <summary>
         /// True when the exception chain holds a driver error whose code says the database login
@@ -529,6 +520,19 @@ namespace BifrostQL.Core.Resolvers
         /// <summary>MySQL error 1265 <c>WARN_DATA_TRUNCATED</c>, an error under strict mode: a value
         /// the column cannot hold, such as a label its <c>ENUM</c> does not list.</summary>
         private const int MySqlDataTruncatedErrorCode = 1265;
+        private const int MySqlWrongValueForColumnErrorCode = 1366;
+        private const int MySqlWrongValueErrorCode = 1525;
+
+        /// <summary>
+        /// SQL Server's errors for a value it cannot convert to the type it is compared with or
+        /// stored as, or that does not fit: 241, 242, 295 and 296 (dates), 245 and 8114 (numbers),
+        /// 235 and 293 (money), 8169 (uniqueidentifier), 220, 232, 244, 248 and 8115 (out of range),
+        /// and 2628 and 8152 (text too long).
+        /// </summary>
+        private static readonly HashSet<string> SqlServerInvalidValueNumbers = new(StringComparer.Ordinal)
+        {
+            "220", "232", "235", "241", "242", "244", "245", "248", "293", "295", "296", "2628", "8114", "8115", "8152", "8169",
+        };
 
         /// <summary>
         /// PostgreSQL's <c>query_canceled</c>: raised by <c>statement_timeout</c>, and also by a

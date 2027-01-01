@@ -6,7 +6,7 @@ namespace BifrostQL.Server.Test.Grpc
 {
     /// <summary>
     /// The load-bearing security criterion: reads are wired through <c>IBifrostAuthContextFactory</c>
-    /// + <c>IQueryIntentExecutor</c> and are FAIL-CLOSED even though bearer identity is a later slice.
+    /// + <c>IQueryIntentExecutor</c> and are FAIL-CLOSED.
     /// A call with NO identity resolves to an empty user context, which the pipeline treats as
     /// fail-closed on a tenant-scoped table — it gets a denial, NEVER another tenant's or the global
     /// unfiltered rows. Two tenants driving the same RPCs see disjoint rows, with the tenant predicate

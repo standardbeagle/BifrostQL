@@ -75,6 +75,10 @@ public class DbConnFactoryResolverTests
     [InlineData("Data Source=file:shop?mode=memory&cache=shared")]
     [InlineData("Data Source=file:shop.db?mode=ro")]
     [InlineData("Data Source=file:data/shop")]
+    // A builder quotes a path that holds a space or an "=".
+    [InlineData("Data Source=\"my shop.db\"")]
+    [InlineData("Data Source='my shop.db'")]
+    [InlineData("Data Source=\"file:shop?mode=ro\"")]
     public void DetectProvider_Sqlite_ConnectionStrings_ReturnsSqlite(string connectionString)
     {
         DbConnFactoryResolver.DetectProvider(connectionString).Should().Be(BifrostDbProvider.Sqlite);

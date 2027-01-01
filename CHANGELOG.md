@@ -80,13 +80,14 @@ apply each breaking or behaviour-change step on the way.
   and `delete`. A view now lists only the inserts and deletes its database would accept, and `update` is left out of
   any view or table without a primary key (unless filtered updates are enabled on it), where it changed nothing.
 - **The forms sample (`examples/forms-sample`) builds and its forms work.** It no longer compiled, its new, edit and
-  detail links answered 404, and a submitted form went nowhere. It now needs .NET 10, serves every route it links to,
+  detail links answered 404, and a submitted form went nowhere. It now targets .NET 10, serves every route it links to,
   checks and applies each create, update and delete to its in-memory rows, and sorts and searches its lists. It is
   part of the solution, and `BifrostQL.Host.Test` drives it.
 - **`bifrost test` and `bifrost doctor` check PostgreSQL, MySQL and SQLite databases** too. They opened every
   connection string with the SQL Server driver. A SQLite `Data Source` that names no file now fails, here and in
   `watch`, `serve`, `schema`, `export`, `config-generate`, `config-validate` and `undo-scrub`, where each created an
-  empty database there. `Mode=ReadWriteCreate` and in-memory strings work as before.
+  empty database there. `Mode=ReadWriteCreate` and in-memory strings work as before. Every host now takes a SQLite URI
+  (`Data Source=file:...`) and a quoted path (`Data Source="my shop.db"`) for SQLite, where it guessed SQL Server.
 - **`bifrost watch` works, on every engine.** On SQL Server every check failed with `Invalid column name
   'TABLE_TYPE'`, and it opened a PostgreSQL, MySQL or SQLite connection string with the SQL Server driver. It now
   reads the schema as the server does, and also notices changes to views and indexes.

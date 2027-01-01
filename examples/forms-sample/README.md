@@ -8,7 +8,7 @@ Demonstrates all features of BifrostQL's schema-driven HTML forms using in-memor
 dotnet run --project examples/forms-sample/forms-sample.csproj
 ```
 
-Needs the .NET 10 SDK. Open http://localhost:5000 in your browser.
+Needs the .NET 11 SDK and the .NET 10 runtime. Open http://localhost:5000 in your browser.
 
 The forms submit: a create, update or delete is checked (antiforgery token, then
 `BifrostFormValidator`), applied to the in-memory rows, and redirects to the list. Rows reset when

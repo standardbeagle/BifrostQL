@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
+import { UTF8_BOM } from '@standardbeagle/edit-db';
 import { ResponsiveContainer, Sankey, Tooltip } from 'recharts';
-import { SankeyLinkShape, SankeyNodeShape } from '../../charts/sankey-shapes';
+import { SANKEY_MARGIN, SankeyLinkShape, SankeyNodeShape } from '../../charts/sankey-shapes';
 import { saveTextFileNative } from '../../lib/file-bridge';
 import { bridgeErrorText } from '../../lib/native-bridge';
 import { formatBytes } from '../bytes';
@@ -40,7 +41,7 @@ export function SankeyFlow({ flow, title, fileName }: { flow: Flow; title: strin
   };
   const save = async () => {
     try {
-      const result = await saveTextFileNative(`${fileName}.csv`, flowCsv(flow), `Save ${title}`);
+      const result = await saveTextFileNative(`${fileName}.csv`, UTF8_BOM + flowCsv(flow), `Save ${title}`);
       setStatus(result.saved ? `Saved ${result.path ?? 'the CSV'}.` : null);
     } catch (err) {
       setStatus(`Could not save: ${bridgeErrorText(err)}`);
@@ -76,7 +77,7 @@ export function SankeyFlow({ flow, title, fileName }: { flow: Flow; title: strin
               iterations={64}
               node={<SankeyNodeShape />}
               link={<SankeyLinkShape />}
-              margin={{ top: 12, right: 160, bottom: 12, left: 160 }}
+              margin={SANKEY_MARGIN}
             >
               <Tooltip formatter={(value) => formatFlowValue(flow, Number(value))} />
             </Sankey>

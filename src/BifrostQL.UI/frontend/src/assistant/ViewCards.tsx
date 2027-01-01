@@ -222,7 +222,7 @@ function ChartCard({ title, spec }: { title: string; spec: ChartDefinitionV2 }) 
     {result === null ? <p className="assistant-card__loading" role="status">Reading the chart's groups…</p>
       : result.error !== null ? <p className="assistant-card__error" role="alert">{result.error}</p>
       : <>
-        {data?.kind === "cartesian" && data.truncated && <p className="assistant-card__note" role="status">Showing the top {data.points.length} groups; more groups exist. Ask a narrower question to see the rest.</p>}
+        {data?.kind === "cartesian" && data.truncated && !data.incomplete && <p className="assistant-card__note" role="status">Showing the top {data.points.length} groups; more groups exist. Ask a narrower question to see the rest.</p>}
         <div className="assistant-chart"><ChartPreview type={spec.chartType} data={data!} measures={spec.measures} dimensions={dimensions} definition={spec} onDrill={showRows} fill /></div>
         {showData && <ChartDataTable data={data!} measures={spec.measures} dimensions={dimensions} caption={title} onDrill={showRows} />}
         {!showData && <p className="assistant-card__hint">Click a mark to see the rows behind it.</p>}

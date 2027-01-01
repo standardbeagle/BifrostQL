@@ -1,12 +1,12 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useToast } from '../hooks/useToast';
 import { ConfirmDialog } from './confirm-dialog';
-import { binaryDataUrl, detectContentKind, formatBinaryPreview, sniffBinaryContent, type ContentKind } from '@/lib/content-detect';
+import { binaryDataUrl, detectContentKind, formatBinaryPreview, isJsonDbType, sniffBinaryContent, type ContentKind } from '@/lib/content-detect';
 import { BinaryViewer } from './binary/BinaryViewer';
 import { base64Source } from './binary/binary-source';
 import { useSaveFile } from '../hooks/useSaveFile';
 import { contentDownloadName } from '../lib/content-download';
-import { reformatJsonText } from '../lib/json-text';
+import { jsonTextProblem, reformatJsonText } from '../lib/json-text';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import {
@@ -76,6 +76,8 @@ export interface ContentPanelTarget {
     isReadOnly: boolean;
     /** The value is SQL NULL, not an empty string or zero bytes. */
     isNull?: boolean;
+    /** The column takes JSON only (native json/jsonb, or the JSON scalar). */
+    jsonOnly?: boolean;
     /** The value is still being fetched: `value` holds nothing yet. */
     loading?: boolean;
     /** Which row this is, as a person reads it ("invoice.pdf", "Order ID 7"). */
@@ -108,6 +110,8 @@ export function ContentPanel({
     const [copied, setCopied] = useState(false);
     const [saving, setSaving] = useState(false);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
+    // Why the edited text is not JSON, and which button found out.
+    const [jsonProblem, setJsonProblem] = useState<{ reason: string; from: 'format' | 'save' } | null>(null);
     const fullScreenToggle = useRef<HTMLButtonElement>(null);
     // Leaving full screen by Escape or a click outside keeps the panel open, so
     // focus goes to the toggle that entered it, wherever it was in the viewer.
@@ -154,6 +158,7 @@ export function ContentPanel({
         setCellKey([target?.rowKey, target?.columnName]);
         setEditing(false);
         setEditValue('');
+        setJsonProblem(null);
         setCopied(false);
         setSaving(false);
         // A closed panel reopens at its normal size.
@@ -202,6 +207,7 @@ export function ContentPanel({
 
     const handleStartEdit = useCallback(() => {
         setEditValue(formatted);
+        setJsonProblem(null);
         setEditing(true);
         requestAnimationFrame(() => textareaRef.current?.focus());
     }, [formatted]);
@@ -211,7 +217,9 @@ export function ContentPanel({
         setEditValue('');
     }, []);
 
-    const handleSaveEdit = useCallback(async () => {
+    const jsonOnly = !!target?.jsonOnly || (!!dbType && isJsonDbType(dbType));
+
+    const saveEdit = useCallback(async () => {
         // Compare against the formatted text the editor was seeded with, so an
         // untouched Save doesn't rewrite the row with reformatted content.
         if (editValue === formatted) {
@@ -233,10 +241,25 @@ export function ContentPanel({
         }
     }, [onSave, editValue, formatted, saving]);
 
+    const handleSaveEdit = useCallback(() => {
+        // A value that was JSON and no longer parses is not stored unasked. Text
+        // columns may hold it on purpose; emptying one is such a purpose.
+        if (kind === 'json' && editValue !== formatted && (jsonOnly || editValue.trim() !== '')) {
+            const reason = jsonTextProblem(editValue);
+            if (reason !== null) {
+                setJsonProblem({ reason, from: 'save' });
+                return;
+            }
+        }
+        void saveEdit();
+    }, [kind, editValue, formatted, jsonOnly, saveEdit]);
+
     const handleFormat = useCallback(() => {
         if (kind === 'json') {
             const reformatted = reformatJsonText(editValue, 2);
             if (reformatted !== null) setEditValue(reformatted);
+            const reason = reformatted === null ? jsonTextProblem(editValue) : null;
+            setJsonProblem(reason === null ? null : { reason, from: 'format' });
         } else if (kind === 'xml') {
             setEditValue(editValue.replace(/>\s*</g, '>\n<').trim());
         }
@@ -373,7 +396,7 @@ export function ContentPanel({
                         ref={textareaRef}
                         aria-label={`Edit ${target?.columnName ?? 'content'}`}
                         value={editValue}
-                        onChange={(e) => setEditValue(e.target.value)}
+                        onChange={(e) => { setEditValue(e.target.value); setJsonProblem(null); }}
                         className={cn(
                             'flex-1 w-full rounded-md border border-input bg-background px-3 py-2',
                             'text-xs font-mono leading-relaxed',
@@ -381,6 +404,22 @@ export function ContentPanel({
                             'resize-none min-h-[200px]',
                         )}
                     />
+                    {jsonProblem && (
+                        <div className="flex items-center gap-2">
+                            <p role="alert" className="text-xs text-destructive">
+                                {jsonProblem.from === 'format'
+                                    ? `Can't format: not valid JSON. ${jsonProblem.reason}.`
+                                    : jsonOnly
+                                        ? `Not saved: not valid JSON. ${jsonProblem.reason}. This column holds JSON only.`
+                                        : `Not valid JSON: ${jsonProblem.reason}. Fix it, or save it as it is.`}
+                            </p>
+                            {jsonProblem.from === 'save' && !jsonOnly && (
+                                <Button type="button" variant="outline" size="sm" className="ml-auto shrink-0" onClick={saveEdit} disabled={saving}>
+                                    Save as is
+                                </Button>
+                            )}
+                        </div>
+                    )}
                     <div className="flex items-center gap-2 justify-end">
                         <Button type="button" variant="ghost" size="sm" onClick={handleCancelEdit} disabled={saving}>
                             Cancel

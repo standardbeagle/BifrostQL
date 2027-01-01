@@ -72,6 +72,53 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **A server-rendered insert form checks a key the user types.** `BifrostFormValidator` skipped every primary key, so a blank key, or text in a number key, passed validation on a table whose key the database doesn't generate, although `BifrostFormBuilder` marks that field required. A posted key is now checked like any other field; a key that isn't posted is still left to the database.
+- **A table shows rows written elsewhere in the desktop app.** A record saved in a form, or changed by a statement in
+  the SQL editor, was missing from the Data tab for up to five minutes. The table now reads its rows again. A page
+  that embeds the editor can ask for the same after its own writes with `notifyRowsChanged()`.
+
+- **Several SQL results no longer run into each other.** They shared the pane by shrinking: the "Stopped at the
+  error" line lay over the error, and a result of three rows showed one. The list of results scrolls instead.
+- **A pivot over too many columns says "more than 100 distinct values".** It gave 101 as the count, which is only
+  where the server stops counting.
+- **A Sankey chart in a narrow dashboard tile no longer runs backwards.** The chart kept 130 pixels free on each side, so in a tile narrower than that its width went below zero and the flow was drawn mirrored, with the target column on the left. The labels sit inside the bars, so the chart now uses the whole width. The flow diagrams in the Performance pane had the same fault.
+- **The record form asks before it drops what you typed.** Moving to another record, New, Go, Close and Delete, in
+  the form or a child form, showed the next thing and lost unsaved values without a word. They now ask first.
+
+- **Charts, slicers and pivot totals say when the server's row limit cut them.** With `max-query-rows` at 100 or
+  lower, a chart drew part of its groups, a slicer listed part of its values and pivot subtotals were left out,
+  all without a word. Each now says so, with the server's number, and a running total no longer blames Top N for it.
+
+- **A KPI card over a date column counts the running period as running on its last day.** On 31 December it
+  showed Q4 as a finished quarter and compared it with Q3.
+
+- **The Charts and Pivot panes show the filter their data is under, and let you remove it.** A chart made with the
+  grid's Visualize, or saved that way, narrowed its numbers without saying so.
+
+- **The pivot no longer offers the Columns field as a row**, and says why when one is dragged onto Rows.
+
+- **"Saved" goes away once you change a chart, pivot, form or metadata profile**, so it no longer stands beside
+  unsaved changes.
+
+- **`bifrostui vault remove` and `vault export` exit 1 for a server that is not in the vault.**
+
+- **`bifrostui vault export` and `vault list --json` warn on stderr that the output holds passwords in plain
+  text.** What they print to stdout is the same.
+
+- **A SQL Server certificate that is not trusted is said so**, with the Trust Server Certificate setting to turn
+  on, where the desktop app showed a "pre-login handshake" error: for a saved server and when it lists databases. The
+  certificate is checked as before.
+- **Broken JSON is said, not saved without a word.** In the content panel, Format now says why it cannot format, and
+  Save asks before it stores text that no longer parses in a text column (`Save as is` stores it). The record form keeps
+  Format and notes the reason under the field.
+- **A JSON column gets the text you typed.** A JSON string such as `"123"` was saved as the number 123, other strings
+  were refused, and integers past 2^53 were rounded.
+
+- **Query builder: joining through a junction table now runs.** Taking the offered many-to-many join ended in "Table … is not connected to the query by any join".
+- **Query builder: removing every table lets go of the saved query**, so Save no longer overwrites it with the next design. Removing a table also drops the join offers that name it.
+- **ER diagram: the exported PNG keeps arrowheads, dashed lines and edge labels**, and says "No primary key (read-only)" as the diagram does.
+- **ER diagram: a relationship label no longer covers its whole line.**
+- **ER diagram: "Open in ERD" on a junction table shows the whole diagram**, not the previously chosen table's neighbourhood.
 ### Added
 
 - **`<table>History` follows the table's `auto-filter`.** Give the history table a nullable column with the name, type
@@ -89,6 +136,12 @@ apply each breaking or behaviour-change step on the way.
 
 ### Changed
 
+- **Breaking: a `blind-index` column belongs to one encrypted column.** Model load refuses two encrypted columns of a
+  table that name the same `blind-index` column, and names both: give each its own index column. A
+  `Connectors:ConnectionsTable` with a `blind-index` on `access_token`, `refresh_token` or `token_expires_at` is refused
+  when a connector call opens it: remove the index from those columns.
+- **Undo on a `deferrable` table restores encrypted columns.** Stored ciphertext goes back unchanged, a value stored as
+  plain text is encrypted, and the blind index is derived from the plaintext. Ciphertext that does not decrypt is refused.
 - **Breaking: pgwire: `PgWireOptions.ScramIterations` and `ScramSaltLength` declare the SCRAM settings of the credential store.**
   The defaults, 4096 iterations and a 16-byte salt, are those of `PgScramVerifier.Derive`. A login whose verifier has
   other settings is refused with `invalid_password`, and the log names it. If your store derives with its own values, set
@@ -179,11 +232,18 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **The Assistant keeps a question asked the moment the chat opens.** The pane could clear it and stay on the welcome
+  screen.
 - **A `ttl` purge queues a row for approval once.** On a table with `approval: enabled`, each pass queued every expired
   row again while the first delete was still pending. A pass now passes over a row whose purge is pending. Approving
   the change deletes the row. After a rejection, the next pass queues the row again. Purges queued before the upgrade
   are not recognised, so their rows are queued one more time.
-
+- **An approved `ttl` purge erases like an unattended one.** It deleted the row but wrote its values to the history, and
+  kept them in the undo store of a `deferrable` table. Both are now cleared, as for a purge without approval. The
+  retention rule is checked again at the approval: when it no longer purges the row, the answer is `CONFLICT` and the
+  change stays pending, so that it can be rejected. Reject purges that were queued before the upgrade; the next pass
+  queues their rows again. A host that creates `ApprovalDecisionService` itself has to set its new `Reader` to approve
+  purges. Without it, approving one is refused, the row and the pending change stay, and the log names the property.
 - **What an approved change sets off follows the usual rules.** A workflow started by an approved change now runs its
   writes like any other write: `encrypt` columns are encrypted, their `blind-index` is filled in and their validation
   rules are checked. The `audit_log` row of a state transition is written the same way, and when `audit_log` itself
@@ -388,6 +448,27 @@ apply each breaking or behaviour-change step on the way.
 - **Long plain text opens in the content panel.** A `nvarchar(max)` value the column cut off had no expand button.
 - **The record form shows a binary value's real size.** It could count one or two bytes too many.
 - **The content panel shows that it is loading** while a large value is fetched.
+- **A refused saved object says what is wrong in plain words.** A `PUT /_saved-objects` with a wrong type or a missing
+  property answered 400 with the .NET serializer's message and type names. It now names the property and what it should
+  be, for example `Saved object 'definition' is required.`; the serializer's message goes to the debug log. The desktop
+  app's query builder and profile requests do the same, and a request that fails on JSON in the desktop window is now
+  answered instead of dropped.
+- **A dashboard tile no longer covers another.** Dragging or resizing a tile could put it on top of a neighbour, which
+  hid it, and Save kept it that way. Tiles in the way now move down and the tiles below a gap move up; a new tile takes
+  the first free place, and a saved dashboard with covered tiles opens with each in sight. A tile can also be made
+  smaller, with the new ↖ button, down to a minimum for its kind.
+- The embedded editor paints its own background and text colour from the theme tokens. `class="dark"` on a
+  page with no colours of its own gave near-white text on white.
+- The embedded editor calls `onLocate` for location changes only. A callback with a new identity, as one
+  using react-router's `navigate` has, was called again and undid browser Back.
+- The embedded editor's `tables` list also applies to related data: no child column, link or read for a
+  table that is not listed. The delete confirmation still counts what the delete reaches.
+
+- **`UseBifrostSpa` with no web root folder stops startup.** It started, and every page of the app answered 404.
+  It now throws `InvalidOperationException` naming the folder.
+- **`UseBifrostSpa` warns when the playground sits on `/`.** `/` serves GraphiQL instead of the app; the warning
+  names the setting to change (`BifrostQL:Playground`, for example `/playground`).
+
 - **Editing a report and saving it no longer drops parts of it.** The filter, sum totals, footer, page size, column
   labels and lower group levels stay. When a change of table or grouping takes one of them out, the editor says which
   before you save.
@@ -398,6 +479,18 @@ apply each breaking or behaviour-change step on the way.
 - **A stored report that is not valid says what is wrong** when you click it, instead of showing nothing.
 - **Opening and saving a chart or a form keeps fields the editor does not use.**
 
+- Desktop UI: browser Back and Forward bring back the grid's table, sort, filters and grouping, and each change makes one history entry. Leaving a table or a record form that way asks first if it holds unsaved edits.
+- Data editor: a grid that opened grouped (`?gb=...`) loads its rows when you choose **No grouping**.
+- Data editor: every date and date-time column, on all four databases, filters with date operators and a date picker, and typed text such as `2026-12` no longer reads as a day in another month.
+
+- **The desktop app's index advisor reads only your database's statements.** The server's statement statistics hold
+  every database's queries, so a staging copy with the same table names could add indexes to the list. The advisor now
+  skips those statements and says how many.
+
+- **Index health's Maintenance column covers the text that scrolls under it.** On a row that wraps to two lines, bits
+  of that text showed below its buttons.
+- **The index advisor no longer suggests an index in the order a table is already kept in.** It counted a read ordered
+  by the clustered key as a sort, and offered a copy of that key to avoid it.
 - **`save` writes a nested row only under the parent it is nested in.** `orders(save: { id: 1, order_items: [{ id: 3,
   quantity: 42 }] })` changed line 3 although it belonged to order 2, and a line that does not exist was skipped while
   the save answered success. An update or a `_op: delete` of such a row, at any depth, now refuses the whole save with
@@ -441,9 +534,27 @@ apply each breaking or behaviour-change step on the way.
 - **A delete that names a SQL Server `rowversion` works.** It failed with `DATABASE_ERROR`, and so did the undo of an
   insert into a table whose concurrency token is one.
 
+- **A transaction in the desktop SQL editor is one transaction.** Each statement ran on a connection of its own, so
+  `BEGIN; UPDATE …; ROLLBACK;` kept the update. One Run is now one database session: `ROLLBACK` undoes, `COMMIT` saves,
+  and a transaction still open when the run ends or fails is rolled back, with a message that says so. Temp tables and
+  `SET` options also last from one statement to the next, and end with the run. MySQL's `@variables` work too.
+
+- **Explain (run) refuses a T-SQL batch with its own `COMMIT` or `ROLLBACK`.** SQL Server needs no `;` between
+  statements, so `UPDATE … COMMIT` ran as one, and the update stayed though the dialog said it is rolled back.
+
 - **A system-versioned SQL Server table takes inserts.** Its period columns were required in the insert input, though
   the database lets nobody write them. They are now read-only.
 
+- **The quick search narrows a drill-down, link or by-key grid.** It changed the address and nothing else. It now
+  filters the rows of that grid, never beyond the parent row or key it was opened for. Export and Visualize on such
+  a grid keep the same rows; Visualize is no longer offered on a drill-down that a chart filter cannot express
+  (a composite or polymorphic link).
+
+- **The foreign-key column filter reaches every linked row.** It listed the first 100 with no search and no note.
+  It now has the edit form's search box, and says when the list is cut. The edit form and form runner say so too.
+
+- **Every CSV file from the desktop UI starts with a UTF-8 BOM,** so Excel reads non-ASCII names. Report, chart,
+  pivot, space map and flow files did not; grid, sidebar and SQL result files already did.
 - **A `policy-row-scope` with more than one term is refused when the model loads.** `a = {x} OR b = {y}` loaded and
   then refused every read of the table. The rule takes one term, `column = {context-key}`.
 - **A caller without the context value a `policy-row-scope` needs gets `ACCESS_DENIED`**, as for a tenant filter or a

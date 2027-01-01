@@ -549,8 +549,8 @@ namespace BifrostQL.Core.Resolvers
             var (_, distinctRows) = await ExecuteRawAsync(connFactory, distinctSql, cancellationToken);
             if (distinctRows.Count > request.MaxPivotColumns)
                 throw new BifrostExecutionError(
-                    $"Pivot column '{request.PivotColumnGraphQlName}' has {distinctRows.Count} distinct values in scope, " +
-                    $"exceeding the limit of {request.MaxPivotColumns}. Add a filter to narrow the pivot column, " +
+                    $"Pivot column '{request.PivotColumnGraphQlName}' has more than {request.MaxPivotColumns} distinct values in scope, " +
+                    "the most one pivot can have. Add a filter to narrow the pivot column, " +
                     "or pivot on a lower-cardinality column.");
             // The CASE arms bind each value as the driver read it, so it compares as the
             // column's own type. The wire form (DbConvert) is only for the label: Npgsql reads

@@ -61,7 +61,7 @@ describe("PivotPane", () => {
 
   it("keeps the last successful grid visible and gives later cardinality errors actionable guidance", async () => {
     let pivots = 0;
-    const live = { query: vi.fn((query: string) => query.includes("PaneSchema") ? Promise.resolve(schema) : ++pivots === 1 ? Promise.resolve(payload) : Promise.reject(new Error("Pivot column 'quarter' has 101 distinct values in scope, exceeding the limit of 100. Add a filter to narrow the pivot column, or pivot on a lower-cardinality column."))) };
+    const live = { query: vi.fn((query: string) => query.includes("PaneSchema") ? Promise.resolve(schema) : ++pivots === 1 ? Promise.resolve(payload) : Promise.reject(new Error("Pivot column 'quarter' has more than 100 distinct values in scope, the most one pivot can have. Add a filter to narrow the pivot column, or pivot on a lower-cardinality column."))) };
     render(<PivotPane fetcher={live as never} initialDefinition={definition} store={{ list: vi.fn().mockResolvedValue([]) } as never} />);
     await screen.findByText("12");
     fireEvent.change(screen.getByLabelText("Pivot aggregate"), { target: { value: "count" } });
@@ -105,7 +105,7 @@ describe("PivotPane", () => {
 
   it("exports the entire rendered matrix with the shared exporter", async () => {
     const csv = await buildPivotCsv({ ...payload.salesPivot, truncated: false });
-    expect(csv.split("\r\n")).toEqual(["region,Q1,Q2,(null),(empty)", "north,12,7,1,2", "south,3,9,0,0"]);
+    expect(csv.split("\r\n")).toEqual(["\uFEFFregion,Q1,Q2,(null),(empty)", "north,12,7,1,2", "south,3,9,0,0"]);
   });
 
   // R2-12 sibling: the aggregate picker read "sum" and "avg"; each option is named.
@@ -240,7 +240,7 @@ describe("PivotPane", () => {
 
     it("exports the labels it shows", async () => {
       const csv = await buildPivotCsv({ ...rowsPayload.ordersPivot, truncated: false, labels: { customer_id: new Map([["1", "Ada"]]) } }, (column) => column === "customer_id" ? "Customer" : column);
-      expect(csv.split("\r\n")).toEqual(["Customer,Open", "Ada,5", "2,6", "3,7", "4,8"]);
+      expect(csv.split("\r\n")).toEqual(["\uFEFFCustomer,Open", "Ada,5", "2,6", "3,7", "4,8"]);
     });
 
     // T-07: a target labelled by its own key had no lookup, so customer 4,
@@ -315,6 +315,7 @@ describe("PivotPane matrix: totals, formatting and drill-through", () => {
 
   it("writes the totals into the CSV", async () => {
     const csv = await buildPivotCsv({ ...matrix.salesPivot, truncated: false }, (column) => column, parsePivotTotals({ _rowTotals: [{ region: "north", _sum: { amount: 17 } }, { region: "south", _sum: { amount: 50 } }], _columnTotals: [{ quarter: "Q1", _sum: { amount: 33 } }, { quarter: "Q2", _sum: { amount: 30 } }], _grandTotal: [{ _sum: { amount: 31.25 } }] }, { ...withTotals, rowKeys: ["region"], pivotColumn: "quarter", valueColumn: "amount", aggregate: "sum" }));
+    expect(csv.startsWith("\uFEFF")).toBe(true);
     expect(csv.trim().split(/\r?\n/)).toEqual(["region,Q1,Q2,Total", "north,10,30,17", "south,50,,50", "Total,33,30,31.25"]);
   });
 });
@@ -384,5 +385,38 @@ describe("an unsaved pivot", () => {
     fireEvent.change(screen.getByLabelText("Open saved pivot"), { target: { value: "pivot-1" } });
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Discard and open" }));
     await waitFor(() => expect((screen.getByLabelText("Pivot name") as HTMLInputElement).value).toBe("Quarterly"));
+  });
+});
+
+describe("PivotPane rows, filter and status", () => {
+  const store = () => ({ list: vi.fn().mockResolvedValue([]), put: vi.fn(async (item) => ({ ...item, version: 1 })) });
+
+  it("does not offer the Columns field as a row, and says why a dropped one is refused", async () => {
+    render(<PivotPane fetcher={fetcher() as never} initialDefinition={definition} store={store() as never} />);
+    await screen.findByText("12");
+    const picker = screen.getByLabelText("Add pivot row");
+    expect(within(picker).queryByRole("option", { name: "Quarter" })).toBeNull();
+    expect(within(picker).getByRole("option", { name: "Amount" })).toBeTruthy();
+    fireEvent.drop(screen.getByRole("group", { name: "Pivot rows" }), { dataTransfer: { getData: () => "quarter" } });
+    expect(screen.getByText("Quarter is the Columns field, so it can't also be a row.")).toBeTruthy();
+  });
+
+  it("shows a table source's filter and removes it", async () => {
+    const live = fetcher();
+    render(<PivotPane fetcher={live as never} initialDefinition={{ ...definition, source: { kind: "table", table: "sales", filter: { region: { _eq: "north" } }, filterType: "TableFiltersalesInput" } }} store={store() as never} />);
+    await screen.findByText("12");
+    expect(screen.getByRole("region", { name: "Pivot filters" }).textContent).toContain("Region: north");
+    fireEvent.click(screen.getByRole("button", { name: "Remove filter Region: north" }));
+    await waitFor(() => expect(String(live.query.mock.calls[live.query.mock.calls.length - 1][0])).not.toContain("$filter"));
+    expect(screen.queryByRole("region", { name: "Pivot filters" })).toBeNull();
+  });
+
+  it("drops \"Saved\" once the pivot is changed", async () => {
+    render(<PivotPane fetcher={fetcher() as never} initialDefinition={definition} store={store() as never} />);
+    fireEvent.change(screen.getByLabelText("Pivot name"), { target: { value: "Quarterly" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save pivot" }));
+    await screen.findByText('Saved "Quarterly".');
+    fireEvent.change(screen.getByLabelText("Pivot aggregate"), { target: { value: "count" } });
+    expect(screen.queryByText('Saved "Quarterly".')).toBeNull();
   });
 });

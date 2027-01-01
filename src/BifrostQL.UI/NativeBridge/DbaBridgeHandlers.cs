@@ -68,6 +68,10 @@ namespace BifrostQL.UI.NativeBridge
         public const string ConfirmExecuteMessage =
             "This statement changes data. Confirm it to run it inside a transaction that is rolled back.";
 
+        /// <summary>The refusal for running a T-SQL batch that would end the transaction it is rolled back with.</summary>
+        public const string EndsItsOwnTransactionMessage =
+            "Explain (run) rolls the statement back, so it cannot run one that contains COMMIT or ROLLBACK. Explain the statement on its own.";
+
         /// <summary>Default command timeouts per kind, in seconds (spec 3.4).</summary>
         internal static class Timeouts
         {
@@ -211,6 +215,9 @@ namespace BifrostQL.UI.NativeBridge
             var statement = DbaStatementGuard.RequireSingle(request.Statement!, session.Engine);
             if (request.Actual && !DbaStatementGuard.IsPlainRead(statement, session.Engine))
             {
+                // First: the confirmation promises a rollback, which this statement would have ended already.
+                if (DbaStatementGuard.EndsItsOwnTransaction(statement, session.Engine))
+                    throw new ArgumentException(EndsItsOwnTransactionMessage);
                 if (!request.ConfirmExecute)
                     throw new ArgumentException(ConfirmExecuteMessage);
                 if (session.Capabilities.CanWriteDdl == DbaWriteAbility.No)

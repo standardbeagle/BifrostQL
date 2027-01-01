@@ -9,7 +9,7 @@ import { EditorConfigProvider, type SaveFileRequest } from '../hooks/useEditorCo
 vi.mock('../hooks/useToast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
 vi.mock('../lib/json-text', async (importOriginal) => {
     const actual = await importOriginal<typeof import('../lib/json-text')>();
-    return { reformatJsonText: vi.fn(actual.reformatJsonText) };
+    return { ...actual, reformatJsonText: vi.fn(actual.reformatJsonText) };
 });
 
 const target = (value: string): ContentPanelTarget => ({

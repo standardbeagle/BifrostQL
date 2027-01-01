@@ -3,27 +3,31 @@ title: "Test the LDAP Endpoint with ldapsearch and Grafana"
 description: "Verify a live BifrostQL LDAP endpoint with ldapsearch and Grafana: StartTLS, LDAPS, cleartext refusal, paging, groups, rate limits, and isolation."
 ---
 
-Once your [LDAP endpoint](/BifrostQL/guides/ldap/) is ready, run these eight checks, each with its command and the exact answer. They show that real clients trust your certificate, and that your endpoint refuses a password over an open connection and keeps tenants apart. With your own endpoint, jump to [Shell variables and helper](#shell-variables-and-helper) and swap in your names. The checks expect the sample's people, two tenants, and 122 entries in tenant 1, so compare the meaning rather than the counts. Step 8 blocks the login it uses for a minute, so take a test login. To follow along exactly, start with [Set up the test host](#set-up-the-test-host).
+You wired up a BifrostQL [LDAP endpoint](/BifrostQL/guides/ldap/). Before you point Grafana or an internal tool at it, you want proof from real LDAP clients. Will they trust your certificate, refuse passwords over an open connection, and keep tenants apart?
+
+Let's walk through eight live checks, each with its command and the exact answer to look for. To follow along from scratch, start with [Set up the test host](#set-up-the-test-host).
+
+Already have a live endpoint? Jump to [Shell variables and helper](#shell-variables-and-helper) and swap in your own names. These checks expect the sample's people, two tenants, and 122 entries in tenant 1, so compare the meaning rather than the counts. Step 8 blocks the login it uses for a minute, so pick a test login you don't mind waiting on.
 
 ## Prerequisites
 
 For the checks:
 
 - `ldapsearch` and `ldapwhoami` (`apt-get install ldap-utils` on Debian/Ubuntu).
-- Bash 4 or newer for `ask`; macOS ships an older Bash and wasn't tested.
-- Your CA certificate. Don't set `LDAPTLS_REQCERT=never`: it hides certificate errors.
+- Bash 4 or newer, for the `ask` helper; macOS ships an older Bash and wasn't tested.
+- Your CA certificate. Don't set `LDAPTLS_REQCERT=never`, because it hides certificate errors.
 
-For the test host:
+For the sample test host:
 
-- The .NET 10 SDK and OpenSSL.
-- SQL Server 2022 or newer (for `GENERATE_SERIES`) with an empty `ldap_smoke` database.
+- The .NET 10 SDK and OpenSSL, to build the host and generate certificates.
+- SQL Server 2022 or newer (for `GENERATE_SERIES`), with an empty `ldap_smoke` database.
 - Grafana, for Step 7 only.
 
-Use `127.0.0.1` everywhere with `IP:127.0.0.1` in the certificate's Subject Alternative Name. OpenLDAP's `libldap` checks `localhost` against the machine name, failing StartTLS with `Connect error (-11)` and LDAPS with `Can't contact LDAP server (-1)`, both reporting `TLS: hostname does not match name in peer certificate`.
+One quirk is worth knowing up front: use `127.0.0.1` everywhere and put `IP:127.0.0.1` in your certificate's Subject Alternative Name. OpenLDAP's `libldap` checks `localhost` against the machine name instead. When it trips over that, StartTLS fails with `Connect error (-11)` and LDAPS fails with `Can't contact LDAP server (-1)`, both reporting `TLS: hostname does not match name in peer certificate`.
 
 ## Set up the test host
 
-Create the project and add both packages:
+Let's build a small test host so we have a clean directory to poke at. Create the project and add both packages:
 
 ```bash
 dotnet new web -n LdapSmoke
@@ -32,7 +36,9 @@ dotnet add package BifrostQL.Server
 dotnet add package BifrostQL.SqlServer
 ```
 
-BifrostQL ships no default `ILdapCredentialStore` or `ILdapPasswordHasher`, so binds fail closed until you register both ([Authentication and identity mapping](/BifrostQL/guides/ldap/#authentication-and-identity-mapping)). Save `hash.cs` as `../hash/hash.cs` in a folder of its own beside `LdapSmoke`, and run `(cd ../hash && dotnet run hash.cs)` once for each of the three people with a password: `ada`, `bob`, and `grafana`. Inside the project folder, `dotnet run` would start the project instead.
+BifrostQL ships no default `ILdapCredentialStore` or `ILdapPasswordHasher`, so binds fail closed until you register both ([Authentication and identity mapping](/BifrostQL/guides/ldap/#authentication-and-identity-mapping)). That means our database needs real password hashes before anyone can sign in.
+
+Save the helper below as `../hash/hash.cs` in a folder of its own beside `LdapSmoke`. Keeping it outside the project folder stops `dotnet run` from starting the web project instead. Run `(cd ../hash && dotnet run hash.cs)` once for each of the three people with a password: `ada`, `bob`, and `grafana`.
 
 ```csharp
 #:sdk Microsoft.NET.Sdk.Web
@@ -42,7 +48,7 @@ Console.Error.Write("Password: ");
 Console.WriteLine(new PasswordHasher<string>().HashPassword("", Console.ReadLine()!));
 ```
 
-In `ldap_smoke`, create `users`, `groups`, and `user_groups` for two tenants, which are isolated customer slices in one database. Tenant 1 has `ada`, who is in the group `admins`, a login for Grafana named `grafana`, and 120 more people for the paging test. Tenant 2 has only `bob`:
+Now let's create `users`, `groups`, and `user_groups` in `ldap_smoke` for two tenants, which are isolated customer slices in one database. Tenant 1 gets `ada` (who belongs to the group `admins`), a `grafana` login for Grafana, and 120 more people for the paging test. Tenant 2 gets only `bob`:
 
 ```sql
 CREATE TABLE users (
@@ -78,7 +84,7 @@ INSERT INTO groups (id, tenant_id, name, description) VALUES (1, 1, 'admins', 'T
 INSERT INTO user_groups (id, tenant_id, group_id, user_id) VALUES (1, 1, 1, 1);
 ```
 
-Type these commands in the shell where you'll start the host so `LDAP_PFX_PASSWORD` stays set:
+Next we need a local CA and server certificate that OpenLDAP and Grafana will trust. Type these commands in the shell where you'll start the host so `LDAP_PFX_PASSWORD` stays set:
 
 ```bash
 export LDAP_PFX_PASSWORD="$(openssl rand -hex 16)"
@@ -89,7 +95,7 @@ openssl x509 -req -in ldap.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 30
 openssl pkcs12 -export -out ldap.pfx -inkey ldap.key -in ldap.crt -certfile ca.crt -passout env:LDAP_PFX_PASSWORD
 ```
 
-Put mappings and ports in `appsettings.json` ([Mapping tables into the directory](/BifrostQL/guides/ldap/#mapping-tables-into-the-directory)). The connection string is a placeholder, so put your own server and password there:
+Now tell BifrostQL how those tables map into the directory and which ports to open ([Mapping tables into the directory](/BifrostQL/guides/ldap/#mapping-tables-into-the-directory)). Put the settings below in `appsettings.json`, and swap your own server and password into the placeholder connection string:
 
 ```json
 {
@@ -112,9 +118,9 @@ Put mappings and ports in `appsettings.json` ([Mapping tables into the directory
 }
 ```
 
-If a metadata rule is invalid, the host still starts, GraphQL answers HTTP 200 with a configuration error in place of data, and the server log names the table, the key, and the reason.
+Watch the server log when you start up. If a metadata rule is invalid, the host still starts, GraphQL answers HTTP 200 with a configuration error in place of data, and the server log names the table, the key, and the reason.
 
-Replace `Program.cs` and add `UserSignIn.cs`. `BindAddress` defaults to loopback; keep `AnonymousBindEnabled` `false` in production unless needed:
+Next, wire up the host by replacing `Program.cs` and adding `UserSignIn.cs`. `BindAddress` defaults to loopback, and you'll want `AnonymousBindEnabled` kept `false` in production unless you need anonymous discovery:
 
 ```csharp
 // Program.cs
@@ -192,7 +198,7 @@ public sealed class UserPasswordHasher : ILdapPasswordHasher
 }
 ```
 
-Start the host from the `LdapSmoke` folder, because `ldap.pfx` is found relative to it:
+Start the server from inside the `LdapSmoke` folder, because `ldap.pfx` is found relative to that folder:
 
 ```bash
 Certificate__Password="$LDAP_PFX_PASSWORD" dotnet run
@@ -200,7 +206,9 @@ Certificate__Password="$LDAP_PFX_PASSWORD" dotnet run
 
 ## Shell variables and helper
 
-In a second terminal in `LdapSmoke`, export these variables and define `ask`, which searches over LDAPS as the named login and reads the password from that login's variable. For standard ports, set `LDAP_PORT=389` and `LDAPS_PORT=636` instead (unprivileged Linux processes can't bind below `1024`).
+Leave the host running and open a second terminal in `LdapSmoke`. To save typing the same `ldapsearch` flags on every check, let's export these variables and define an `ask` helper. It searches over LDAPS as the login you name and reads the password from that login's environment variable.
+
+Testing an endpoint on standard ports? Set `LDAP_PORT=389` and `LDAPS_PORT=636` instead. Our sample uses higher ports because unprivileged Linux processes can't bind below `1024`.
 
 ```bash
 export LDAP_PORT=1389
@@ -220,13 +228,15 @@ ask() {
 
 ## Step 1: Check anonymous discovery and its ceiling
 
-Anonymous callers should see only the RootDSE, the root discovery entry, and a bare subschema, which is the directory's schema entry. This needs `AnonymousBindEnabled = true`; the default `false` answers `Invalid credentials (49)`.
+First, let's see what a stranger can read without signing in. Anonymous callers should see only the RootDSE (the root discovery entry) and a bare subschema (the directory's schema entry). This check needs `AnonymousBindEnabled = true`, because the default `false` answers `Invalid credentials (49)`.
+
+Ask for the RootDSE first:
 
 ```bash
 ldapsearch -x -LLL -H "ldap://127.0.0.1:$LDAP_PORT" -s base -b "" "(objectClass=*)"
 ```
 
-Expect the RootDSE with your base DN (distinguished name):
+Expect the RootDSE advertising your base DN (distinguished name):
 
 ```text
 dn:
@@ -237,13 +247,13 @@ subschemaSubentry: cn=subschema
 vendorName: BifrostQL
 ```
 
-Read `cn=subschema`:
+That tells LDAP clients where the directory tree begins. Now read `cn=subschema`:
 
 ```bash
 ldapsearch -x -LLL -H "ldap://127.0.0.1:$LDAP_PORT" -s base -b "cn=subschema" "(objectClass=*)"
 ```
 
-Expect a bare skeleton with no `objectClasses` or `attributeTypes`:
+You should see a bare skeleton with no `objectClasses` or `attributeTypes`:
 
 ```text
 dn: cn=subschema
@@ -251,7 +261,7 @@ objectClass: top
 objectClass: subschema
 ```
 
-Read `ou=people` anonymously:
+So discovery works. Now what happens if that same anonymous caller tries to read `ou=people`?
 
 ```bash
 ldapsearch -x -LLL -H "ldap://127.0.0.1:$LDAP_PORT" -b "ou=people,dc=example,dc=com" "(objectClass=*)"
@@ -266,7 +276,9 @@ Expect `Insufficient access (50)` and `Additional information: anonymous access 
 
 ## Step 2: Confirm the cleartext gate
 
-BifrostQL refuses a credentialed bind on plain LDAP before checking passwords. Because the client still transmits the password first, pass a made-up one:
+Next, let's make sure nobody can sign in over plain LDAP. BifrostQL refuses a credentialed bind on an open connection before checking any password.
+
+Because the client still sends the password on the wire first, pass a made-up one:
 
 ```bash
 ldapsearch -x -LLL -H "ldap://127.0.0.1:$LDAP_PORT" \
@@ -274,7 +286,7 @@ ldapsearch -x -LLL -H "ldap://127.0.0.1:$LDAP_PORT" \
   -b "dc=example,dc=com" "(uid=ada)"
 ```
 
-Expect `Confidentiality required (13)` and no entries:
+You should get `Confidentiality required (13)` and no entries:
 
 ```text
 ldap_bind: Confidentiality required (13)
@@ -287,7 +299,7 @@ ldap_bind: Confidentiality required (13)
 
 ## Step 3: Bind over StartTLS and check for hashes
 
-StartTLS, which upgrades a plain connection on `$LDAP_PORT` to TLS before binding, protects passwords on the standard port. Pass `-ZZ`, because `-Z` can fall back to cleartext:
+Plain LDAP rejected our bind. Now let's upgrade that same `$LDAP_PORT` connection with StartTLS, which wraps the connection in TLS before binding so passwords stay encrypted on the standard port. Pass `-ZZ`, because `-Z` can fall back to cleartext:
 
 ```bash
 ldapsearch -x -LLL -ZZ -H "ldap://127.0.0.1:$LDAP_PORT" \
@@ -295,7 +307,7 @@ ldapsearch -x -LLL -ZZ -H "ldap://127.0.0.1:$LDAP_PORT" \
   -b "ou=people,dc=example,dc=com" "(uid=ada)"
 ```
 
-Expect `ada`'s entry:
+You should get `ada`'s entry, complete with `memberOf`:
 
 ```text
 dn: uid=ada,ou=people,dc=example,dc=com
@@ -306,7 +318,9 @@ mail: ada@example.com
 memberOf: cn=admins,ou=groups,dc=example,dc=com
 ```
 
-A normal search doesn't ask for the hash, so ask for everything, by name too. Run a second search over LDAPS through `ask` for `*`, `+`, `userPassword`, and `password_hash`, verify `all.txt` holds `ada`, and count hashes:
+StartTLS worked and `libldap` trusted our certificate. Now let's check that `policy-read-deny` really keeps password hashes out of responses. A normal search doesn't ask for them, so let's ask for everything, by name too.
+
+Run a second search over LDAPS through `ask` for `*`, `+`, `userPassword`, and `password_hash`, verify `all.txt` holds `ada`, and count any hash matches:
 
 ```bash
 ask ada -b "dc=example,dc=com" "(uid=ada)" "*" "+" userPassword password_hash | tee all.txt
@@ -314,7 +328,7 @@ grep -c '^dn:' all.txt
 grep -ciE 'password|AQAAAA|QVFBQUF' all.txt
 ```
 
-Expect `ada` without credential fields, `1` from `dn:`, and `0` from the hash check. That second `grep` exits `1` on zero matches, which is the good result here (add `\$2[aby]\$` or `argon2` for those hashers).
+Expect `ada` with no credential fields, `1` from `dn:`, and `0` from the hash check. That second `grep` exits `1` on zero matches, which is the good result here (add `\$2[aby]\$` or `argon2` if you use those hashers).
 
 **If it differs:**
 
@@ -326,13 +340,13 @@ Expect `ada` without credential fields, `1` from `dn:`, and `0` from the hash ch
 
 ## Step 4: Bind over LDAPS and test an unsupported operation
 
-LDAPS wraps `$LDAPS_PORT` in TLS from byte one. Verify a search returns `ada`:
+StartTLS handles upgrades on `$LDAP_PORT`, while LDAPS wraps `$LDAPS_PORT` in TLS from byte one. Let's run a search through `ask` and confirm `ada` comes back cleanly:
 
 ```bash
 ask ada -b "ou=people,dc=example,dc=com" "(uid=ada)" uid cn mail
 ```
 
-Expect `ada`'s entry:
+Expect `ada`'s entry with the three requested attributes:
 
 ```text
 dn: uid=ada,ou=people,dc=example,dc=com
@@ -341,7 +355,7 @@ cn: Ada Lovelace
 mail: ada@example.com
 ```
 
-Verify `ldapwhoami` fails cleanly instead of hanging:
+Searches work over LDAPS. What happens when a client sends an extended operation BifrostQL doesn't support? Let's run `ldapwhoami` to confirm it fails cleanly instead of hanging:
 
 ```bash
 ldapwhoami -x -H "ldaps://127.0.0.1:$LDAPS_PORT" \
@@ -356,16 +370,16 @@ Expect `Server is unwilling to perform (53)` and `additional info: extended oper
 
 ## Step 5: Verify tenant isolation across two logins
 
-Search as `bob` and `ada`, excluding `user*` paging rows:
+Both encrypted transports work, so let's test the boundary between tenants. Search the tree as `bob` and then as `ada`, skipping the `user*` paging rows so you can read the output:
 
 ```bash
 ask bob -b "dc=example,dc=com" "(objectClass=*)" dn
 ask ada -b "dc=example,dc=com" "(!(uid=user*))" dn
 ```
 
-Expect disjoint DNs: `bob` sees only `uid=bob,ou=people,dc=example,dc=com`; `ada` sees `uid=ada` and `uid=grafana`. `ada`'s list has no groups, because a group has no `uid`, so the filter `(!(uid=user*))` doesn't match it.
+The two lists should share no DNs. `bob` sees only `uid=bob,ou=people,dc=example,dc=com`, while `ada` sees `uid=ada` and `uid=grafana`. `ada`'s list has no groups, because a group has no `uid`, so the filter `(!(uid=user*))` doesn't match it.
 
-Ask `ada` for `bob`'s DN and a nonexistent RDN (relative distinguished name, the leaf segment). Both answers must match so callers can't tell whether `bob` exists:
+Listing is only half the check. What if `ada` asks for `bob`'s DN directly? Let's compare `ada`'s lookup of `bob` against a nonexistent RDN (relative distinguished name, the leaf segment). Both answers must match so callers can't tell whether `bob` exists:
 
 ```bash
 ask ada -s base -b "uid=bob,ou=people,dc=example,dc=com" "(objectClass=*)" > foreign.txt 2>&1
@@ -376,7 +390,7 @@ diff -u foreign.txt missing.txt && echo "same"
 wc -c foreign.txt missing.txt
 ```
 
-Expect exit `0` on both, `same` from `diff`, and `0` bytes. Check exit `0` first, because identical failures also match.
+Expect exit `0` on both, `same` from `diff`, and `0` bytes. Check exit `0` first, because identical failures also match. When both exit `0` with empty files, tenant isolation is holding.
 
 **If it differs:**
 
@@ -385,7 +399,7 @@ Expect exit `0` on both, `same` from `diff`, and `0` bytes. Check exit `0` first
 
 ## Step 6: Walk paged results
 
-Tenant 1's 122 users in pages of `50` force two continuation cookies and three pages:
+Remember those 120 extra people we added to tenant 1? They're here for this step. Asking for tenant 1's 122 users in pages of `50` forces two continuation cookies and three pages, so we can verify nothing drops or repeats:
 
 ```bash
 ask ada -E pr=50/noprompt -b "ou=people,dc=example,dc=com" "(objectClass=*)" dn > pages.txt 2>&1
@@ -396,7 +410,7 @@ echo "duplicates: $(grep '^dn:' pages.txt | sort | uniq -d | wc -l)"
 grep '^# pagedresults' pages.txt | cut -c1-45
 ```
 
-Expect `exit: 0`, `pages: 3`, `entries: 122`, `duplicates: 0`, two non-empty cookies, and a final empty `# pagedresults: cookie=`.
+Expect `exit: 0`, `pages: 3`, `entries: 122`, and `duplicates: 0`, along with two non-empty cookies and a final empty `# pagedresults: cookie=`. That empty cookie at the end tells the client there are no more pages.
 
 **If it differs:**
 
@@ -405,9 +419,11 @@ Expect `exit: 0`, `pages: 3`, `entries: 122`, `duplicates: 0`, two non-empty coo
 
 ## Step 7: Log in and map roles from Grafana
 
+Command-line checks are green, so let's test a real application. If you aren't running Grafana, you can skip ahead to Step 8.
+
 Follow [Grafana](/BifrostQL/guides/ldap/#grafana) and copy `ca.crt` to `/etc/grafana/bifrost-ca.crt`. Set `GRAFANA_LDAP_BIND_PASSWORD` to `$GRAFANA_PASSWORD` in the Grafana service's own environment. Run Grafana on the host's machine and network, because `127.0.0.1` inside a container is the container.
 
-Use these `/etc/grafana/ldap.toml` values; `member_of = "memberOf"` is required because `MemberOfEnabled = true` alone maps `ada` to `Viewer`:
+Put these values in `/etc/grafana/ldap.toml`. Keep `member_of = "memberOf"` in there: `MemberOfEnabled = true` alone maps `ada` to `Viewer`:
 
 ```toml
 [[servers]]
@@ -439,7 +455,7 @@ org_role = "Viewer"
 
 Turn on LDAP sign-in in `grafana.ini` under `[auth.ldap]` with `enabled = true` and `config_file = /etc/grafana/ldap.toml`, then restart Grafana.
 
-Export `GRAFANA_ADMIN_PASSWORD` (Grafana's admin password) and call its admin API:
+Before opening a browser, let's check what Grafana's admin API sees. Export `GRAFANA_ADMIN_PASSWORD` (Grafana's admin password) and call all three routes:
 
 ```bash
 export GRAFANA_ADMIN_PASSWORD="<grafana-admin-password>"
@@ -452,9 +468,9 @@ curl -sS -w "\nHTTP %{http_code}\n" -u "admin:$GRAFANA_ADMIN_PASSWORD" \
   http://127.0.0.1:3000/api/admin/ldap/bob
 ```
 
-Expect `/status` `200` with `"available":true` on `127.0.0.1` and `$LDAPS_PORT`, `/ada` `200` with `cn`, `mail`, and `Admin` via `cn=admins`, and `/bob` `404` with `No user was found in the LDAP server(s) with that username`.
+Expect `/status` to return `200` with `"available":true` on `127.0.0.1` and `$LDAPS_PORT`. `/ada` should return `200` with `cn`, `mail`, and `Admin` via `cn=admins`, and `/bob` should return `404` with `No user was found in the LDAP server(s) with that username`.
 
-Sign in as both at `http://127.0.0.1:3000/login`: `ada` gets `Admin`, and `bob` gets `401` (`Invalid username or password`). Grafana looks people up with its own login. That login belongs to tenant 1. So it can't find `bob`.
+Now sign in as both at `http://127.0.0.1:3000/login`. `ada` gets `Admin`, and `bob` gets `401` (`Invalid username or password`). Why can't `bob` sign in? Grafana looks people up with its own login, and that login belongs to tenant 1, so it can't find `bob`.
 
 **If it differs:**
 
@@ -464,24 +480,26 @@ Sign in as both at `http://127.0.0.1:3000/login`: `ada` gets `Admin`, and `bob` 
 
 ## Step 8: Check groups, size limits, and bind rate limiting
 
-Check `member` and reverse `memberOf`; `MemberOfEnabled = true` enables `memberOf` on many-to-many tables:
+First, check `member` on the group and reverse `memberOf` on the person (`MemberOfEnabled = true` turns on `memberOf` for many-to-many tables):
 
 ```bash
 ask ada -b "ou=groups,dc=example,dc=com" "(cn=admins)" cn member
 ask ada -b "ou=people,dc=example,dc=com" "(uid=ada)" uid memberOf
 ```
 
-Expect `cn=admins` with `member: uid=ada,ou=people,dc=example,dc=com` and no foreign DN, and `uid=ada` with `memberOf: cn=admins,ou=groups,dc=example,dc=com`.
+Expect `cn=admins` with `member: uid=ada,ou=people,dc=example,dc=com` and no foreign DN, plus `uid=ada` with `memberOf: cn=admins,ou=groups,dc=example,dc=com`.
 
-Test size limits with `-z 1`, below `MaxSearchResults` (default `1000`):
+Next, let's test size limits by passing `-z 1`, well below `MaxSearchResults` (default `1000`):
 
 ```bash
 ask ada -z 1 -b "dc=example,dc=com" "(objectClass=*)" dn
 ```
 
-Expect `dn: cn=admins,ou=groups,dc=example,dc=com` and `Size limit exceeded (4)`. Returned entries are real and partial; page for more.
+Expect `dn: cn=admins,ou=groups,dc=example,dc=com` and `Size limit exceeded (4)`. The returned entries are real and partial; page when you need more.
 
-Test rate limiting last. Sign-ins that succeed don't count, and neither does the refusal in Step 2, which happens before the password is checked. Send ten wrong passwords for `ada` to hit `MaxBindAttemptsPerAccount` (default `10` per 1-minute `BindRateLimitWindow`), then send the real password:
+We kept rate limiting for last because it locks `ada` out for a minute. In versions after NuGet `0.4.1326`, sign-ins that succeed don't count (up to `0.4.1326`, they count too); the refusal in Step 2 doesn't count either, because it happens before the password is checked.
+
+Send ten wrong passwords for `ada` to hit `MaxBindAttemptsPerAccount` (default `10` per 1-minute `BindRateLimitWindow`), then send the real password right after:
 
 ```bash
 for i in $(seq 1 10); do
@@ -492,12 +510,14 @@ done
 ask ada -b "dc=example,dc=com" "(uid=ada)" uid
 ```
 
-Expect `ldap_bind: Invalid credentials (49)` with an empty diagnostic, identical to a wrong password. The limit counts `UID=ADA,ou=people,...` as the same login. Wait a minute, rerun that `ask` command, and confirm `uid: ada` with exit `0`.
+Even with the real password, expect `ldap_bind: Invalid credentials (49)` with an empty diagnostic, identical to a wrong password. Case changes won't slip past it either: the limit counts `UID=ADA,ou=people,...` as the same login. Wait a minute, rerun that `ask` command, and confirm `uid: ada` comes back with exit `0`.
 
 <details>
 <summary>Other bind rate limits</summary>
 
-Two broader limits also count failures per `BindRateLimitWindow` (default `1 min`): `MaxBindAttemptsPerSource` allows `100` from one address across accounts, and `MaxBindAttemptsPerAccountAcrossSources` allows `100` for one DN across addresses. An address that signed in to that same account in the last 24 hours isn't stopped by the limit across addresses. BifrostQL remembers up to 1,000 such addresses per account, in memory, until the host restarts. Clients behind a proxy or NAT share one source address.
+Two broader limits also count failures per `BindRateLimitWindow` (default `1 min`): `MaxBindAttemptsPerSource` allows `100` from one address across accounts, and `MaxBindAttemptsPerAccountAcrossSources` (new in versions after NuGet `0.4.1326`) allows `100` for one DN across addresses.
+
+An address that signed in to that same account in the last 24 hours isn't stopped by the limit across addresses. BifrostQL remembers up to 1,000 such addresses per account, in memory, until the host restarts. Clients behind a proxy or NAT share one source address.
 
 </details>
 
@@ -508,11 +528,13 @@ Two broader limits also count failures per `BindRateLimitWindow` (default `1 min
 
 ## What to record
 
-Log each step's pass/fail result plus versions from `ldapsearch -VV` and Grafana. Confirm Step 2 returned `13`, Step 3 found `1` entry and `0` hash matches, and Step 5 exited `0` with identical output. Report failures instead of dropping `-ZZ`, and don't set `LDAPTLS_REQCERT=never`: it hides certificate errors.
+If you're keeping a run log, record each step's pass/fail result plus the versions from `ldapsearch -VV` and Grafana. Confirm that Step 2 returned `13`, Step 3 found `1` entry and `0` hash matches, and Step 5 exited `0` with identical output.
+
+Report failures instead of dropping `-ZZ`, and don't set `LDAPTLS_REQCERT=never`, because it hides certificate errors.
 
 ## Other search errors and limits
 
-BifrostQL's own tests verify these errors, though this live run doesn't trigger all of them.
+BifrostQL's own tests verify these errors, though this live run doesn't trigger all of them:
 
 | Result | Cause and fix |
 | --- | --- |

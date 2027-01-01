@@ -111,8 +111,8 @@ public sealed class DeferredDeltaMutationHook : IInTransactionMutationHook
 
         if (HistoryErasure.Erases(context))
         {
-            await DeferredErasedRows.ClearRowAsync(
-                context, ResolveKeyData(context.Table, context.Data, context.Result, before: null, MutationType.Delete));
+            await DeferredErasedRows.ClearRowsAsync(
+                context, context.Table, [ResolveKeyData(context.Table, context.Data, context.Result, before: null, MutationType.Delete)]);
             return;
         }
         await DeferredErasedRows.EnsureNotErasedAsync(context);

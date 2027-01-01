@@ -1,0 +1,578 @@
+---
+title: "Inbound Hooks: Webhooks, Link Actions, and SQL Functions"
+description: "Receive signed webhooks in a PostgreSQL inbox table, or route links, chat commands, and signed-in calls to SQL functions with configuration only."
+---
+
+import DemoVideo from '../../../components/DemoVideo.astro';
+
+Some callers can't send a GraphQL document, such as a payment provider posting a signed webhook, a customer submitting a plain HTML form from an estimate link, or a Slack slash command. An inbound hook gives them an HTTP address under `/hooks/<name>` or `/hooks/<name>/<key>` configured in `appsettings.json` with no C# endpoint. Each route uses either the `inbox` handler, which stores the request as a row for your SQL to process, or the `function` handler, which calls a PostgreSQL function to build the HTTP response.
+
+Use [GraphQL queries](/BifrostQL/guides/queries/) for direct table access from your app, and [CDC events](/BifrostQL/guides/cdc-events/) to push database changes out to external services.
+
+<DemoVideo
+  scene="payment-webhook"
+  title="A payment webhook, straight into your tables"
+  description="A local Stripe-shaped webhook pays Ada Park's order 1 through /hooks/stripe, skips a duplicate delivery, rejects a bad signature, and recovers an event for a missing order."
+/>
+
+Inbound hooks require **PostgreSQL** with `BifrostQL.Server` and `BifrostQL.Ngsql`. On another database engine, the host still starts, runs authentication and signature checks, answers admitted calls with `503` (`{"error":"hook_unavailable"}`), and logs why.
+
+## Receive a payment webhook
+
+This walkthrough wires `/hooks/stripe` to the quickstart's `shop` database, where Ada Park's order 1 is `"open"` with one trail tent at 249.00 and two headlamps at 32.00, totaling 313.00. BifrostQL verifies the HMAC signature, a keyed SHA-256 hash of the timestamp and request body, and inserts a row into `webhook_inbox`. Your database trigger then updates `orders` and writes `payments` in the same transaction.
+
+Because the quickstart's `shop.sql` uses SQL Server syntax, load the PostgreSQL version below.
+
+<details>
+<summary>PostgreSQL shop schema and sample data</summary>
+
+```sql
+CREATE TABLE customers (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name varchar(100) NOT NULL, email varchar(200) NOT NULL);
+CREATE TABLE products (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name varchar(100) NOT NULL, price numeric(10, 2) NOT NULL);
+CREATE TABLE orders (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, customer_id int NOT NULL REFERENCES customers(id), region varchar(20) NOT NULL, status varchar(20) NOT NULL);
+CREATE TABLE order_items (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, order_id int NOT NULL REFERENCES orders(id), product_id int NOT NULL REFERENCES products(id), quantity int NOT NULL);
+INSERT INTO customers (name, email) VALUES ('Ada Park', 'ada@example.com'), ('Ben Ortiz', 'ben@example.com'), ('Chloe Webb', 'chloe@example.com');
+INSERT INTO products (name, price) VALUES ('Trail tent', 249.00), ('Camp stove', 64.50), ('Headlamp', 32.00);
+INSERT INTO orders (customer_id, region, status) VALUES (1, 'west', 'open'), (2, 'east', 'shipped'), (3, 'west', 'shipped'), (1, 'west', 'open'), (2, 'east', 'open');
+INSERT INTO order_items (order_id, product_id, quantity) VALUES (1, 1, 1), (1, 3, 2), (2, 2, 1), (3, 3, 1), (4, 2, 1), (5, 1, 1), (5, 2, 2);
+```
+
+</details>
+
+To follow along, you need:
+
+- A PostgreSQL `shop` database loaded with the script above. A fresh shop has five orders.
+- The quickstart host using `BifrostQL.Ngsql` instead of `BifrostQL.SqlServer`, with `ConnectionStrings:bifrost` pointing at your PostgreSQL database, such as `Host=localhost;Port=5432;Database=shop;Username=postgres;Password=xxx`. See [Connect a Database](/BifrostQL/getting-started/connect-a-database/).
+- `bash`, `curl`, and `openssl` to send the test requests.
+
+You don't need a Stripe account, and sign-in can stay off with `"DisableAuth": true` as in the quickstart. Add the PostgreSQL package to the quickstart host with `dotnet add package BifrostQL.Ngsql`, and change only two lines in `Program.cs`, with no hook code:
+
+```csharp
+using BifrostQL.Ngsql;
+DbConnFactoryResolver.Register(BifrostDbProvider.PostgreSql, cs => new PostgresDbConnFactory(cs));
+```
+
+### 1. Create the inbox table and handler SQL
+
+Run this SQL in `shop` to create the `webhook_inbox` and `payments` tables, the payment handler functions, and the insert trigger.
+
+```sql
+CREATE TABLE webhook_inbox (
+  id bigserial PRIMARY KEY,
+  source text NOT NULL,
+  received_at timestamptz NOT NULL DEFAULT now(),
+  delivery_id text,
+  payload jsonb NOT NULL,
+  processed_at timestamptz,
+  error text,
+  headers jsonb,
+  CONSTRAINT webhook_already_received UNIQUE (source, delivery_id)
+);
+
+CREATE TABLE payments (
+  id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  order_id int NOT NULL REFERENCES orders(id),
+  amount numeric(10, 2) NOT NULL,
+  paid_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE FUNCTION take_payment(event jsonb) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE
+  paid_order int := (event #>> '{data,object,client_reference_id}')::int;
+BEGIN
+  IF event ->> 'type' IS DISTINCT FROM 'checkout.session.completed' THEN
+    RETURN;
+  END IF;
+  UPDATE orders SET status = 'paid' WHERE id = paid_order;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'There is no order %', paid_order;
+  END IF;
+  INSERT INTO payments (order_id, amount)
+  VALUES (paid_order, (event #>> '{data,object,amount_total}')::numeric / 100);
+END $$;
+
+CREATE FUNCTION process_webhook(inbox_id bigint) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE
+  event jsonb;
+BEGIN
+  SELECT payload INTO event FROM webhook_inbox
+   WHERE id = inbox_id AND processed_at IS NULL FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+  PERFORM take_payment(event);
+  UPDATE webhook_inbox SET processed_at = now(), error = NULL WHERE id = inbox_id;
+EXCEPTION WHEN OTHERS THEN
+  UPDATE webhook_inbox SET error = SQLERRM WHERE id = inbox_id;
+END $$;
+
+CREATE FUNCTION webhook_inbox_after_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM process_webhook(NEW.id);
+  RETURN NULL;
+END $$;
+
+CREATE TRIGGER webhook_inbox_after_insert AFTER INSERT ON webhook_inbox
+  FOR EACH ROW WHEN (NEW.source = 'stripe') EXECUTE FUNCTION webhook_inbox_after_insert();
+```
+
+An `AFTER INSERT` trigger runs inside the inbox insert transaction, so catching exceptions in `process_webhook` lets the inbox row commit with its `error` text on failure. The provider still receives `200`, and the event stays in `webhook_inbox` for you to reprocess later. Scoping the trigger to `WHEN (NEW.source = 'stripe')` leaves rows from other senders for their own handlers.
+
+`process_webhook` locks the inbox row with `FOR UPDATE` and returns early if `processed_at` is already set, so two workers reprocessing the same row at the same time can't pay an order twice. The `UNIQUE (source, delivery_id)` constraint allows at most one inbox row per delivery ID within a `source`. Rows without a delivery ID are never treated as duplicates.
+
+In this demo, `take_payment` trusts the incoming event without checking `payment_status`, comparing the currency or amount with the order, or stopping two different events from paying one order twice. A real shop checks those fields and adds a unique constraint on `payments`.
+
+### 2. Configure the route and start the host
+
+In versions after NuGet 0.4.1326, API callers can't read or change the table `Hooks:Inbox:Table` names over any protocol. On 0.4.1326 and earlier, keep `public.webhook_inbox { visibility: hidden }` in `BifrostQL:Metadata`; that rule loads without a warning and may stay after an upgrade. Merge the settings below into `appsettings.json`: add the `Metadata` line with `visibility: hidden` (which removes a table from the GraphQL schema) inside your existing `BifrostQL` section, and place `Hooks` as a root section beside it:
+
+```json
+{
+  "BifrostQL": { "Metadata": ["public.webhook_inbox { visibility: hidden }"] },
+  "Hooks": {
+    "Inbox": { "Table": "public.webhook_inbox" },
+    "Routes": [
+      { "Name": "stripe", "Auth": "anonymous",
+        "Signature": { "Scheme": "timestamped-hmac-sha256", "Header": "Stripe-Signature" },
+        "Handler": "inbox", "DeliveryIdPath": "id" }
+    ]
+  }
+}
+```
+
+Keep signing secrets and `basic` passwords out of committed files by supplying them from environment variables or your secret store. BifrostQL uses a signing secret as exact UTF-8 bytes, including Stripe's `whsec_` prefix on real Stripe endpoints.
+
+Because the host reads the secret at startup, export it and start the host in the same shell. The `0` in `Hooks__Routes__0__Signature__Secrets` is the route's zero-based position in `Routes`:
+
+```bash
+export Hooks__Routes__0__Signature__Secrets="whsec_local_dev_secret"
+dotnet run --urls http://localhost:5000
+```
+
+Both `UseBifrostQL()` and `UseBifrostEndpoints()` mount `Hooks` whenever it defines routes, so the terminal logs `Inbound hooks mounted at /hooks: stripe.` Leave this terminal running and run the `curl` calls below in a second terminal. Run the GraphQL queries in GraphiQL, the quickstart's browser query page at `http://localhost:5000/graphiql`, or send them with `curl` to `http://localhost:5000/graphql`.
+
+### 3. Confirm the inbox table is hidden
+
+Right after the host starts, verify that `webhook_inbox` is hidden by querying it in GraphQL:
+
+```graphql
+{ webhook_inbox { data { id } } }
+```
+
+The response must return this error:
+
+```text
+Cannot query field 'webhook_inbox' on type 'database'.
+```
+
+When a rule's table name in `BifrostQL:Metadata` matches nothing, BifrostQL drops the rule without a message, so check the spelling of the name.
+
+### 4. Send a signed payment event
+
+First check order 1 in GraphQL:
+
+```graphql
+{ orders(filter: { id: { _eq: 1 } }) { data { id status customers { name } } } }
+```
+
+It returns `{"id": 1, "status": "open", "customers": {"name": "Ada Park"}}`.
+
+Timestamped signatures expire after `ToleranceSeconds` (300 seconds of allowed clock skew by default), so define `send_event` in your second terminal to sign each request with the current Unix time. Then send a Stripe-shaped `checkout.session.completed` event for order 1:
+
+```bash
+SECRET="whsec_local_dev_secret"
+send_event() {
+  local t sig
+  t=$(date +%s)
+  sig=$(printf '%s.%s' "$t" "$1" | openssl dgst -sha256 -hmac "$SECRET" -hex | sed 's/^.* //')
+  curl -i http://localhost:5000/hooks/stripe -H "Stripe-Signature: t=$t,v1=$sig" -H 'Content-Type: application/json' --data "$1"
+}
+send_event '{"id":"evt_1001","type":"checkout.session.completed","data":{"object":{"id":"cs_test_evt_1001","client_reference_id":"1","payment_status":"paid","amount_total":31300,"currency":"usd"}}}'
+```
+
+The first call answers `200` with `{"received":true}`. Order 1 is now `"paid"`, and `{ payments { total data { order_id amount } } }` returns `"total": 1` with `order_id: 1` and `amount: "313.00"`.
+
+Run the exact same `send_event` line again to test a duplicate delivery. It answers `200` with `{"received":true,"duplicate":true}` and adds no second inbox row or payment.
+
+Now send an event signed with a wrong secret:
+
+```bash
+SECRET="wrong" send_event '{"id":"evt_9999","type":"checkout.session.completed","data":{"object":{"id":"cs_test_evt_9999","client_reference_id":"4","payment_status":"paid","amount_total":6450,"currency":"usd"}}}'
+```
+
+That answers `401` with an empty body. Nothing enters `webhook_inbox`, and order 4 stays `"open"`.
+
+If something fails:
+
+- **Startup stops with `The Hooks configuration is invalid:`**: Fix each problem listed in the terminal, where each line names the route and setting without printing any secret. A misspelled optional key isn't reported because BifrostQL validates only known keys.
+- **Every GraphQL request returns HTTP `200` with `The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem.`**: A rule in `BifrostQL:Metadata` is invalid. The host stays up, so check the server log for the table, key, and reason.
+- **The hook call returns `401` with an empty body**: `Hooks__Routes__0__Signature__Secrets` didn't match `$SECRET` byte-for-byte, the header wasn't `Stripe-Signature`, or `t` was outside `ToleranceSeconds` of the server clock. Check the log for `signature missingheader`, `signature stale`, or `signature mismatch`.
+- **The hook call returns `503` with `{"error":"hook_unavailable"}`**: The host isn't connected to PostgreSQL, or a configured inbox table or SQL function is missing or invalid, such as `webhook_inbox` lacking `UNIQUE (source, delivery_id)`. BifrostQL checks configured tables and functions after startup and logs the problem. Creating or fixing the object is enough without restarting, because a later call at least one second after the last check verifies it again.
+
+### 5. Recover a failed row
+
+On a fresh `shop` database there are five orders, so order 6 doesn't exist yet. If your database already has extra orders, pick an order number that doesn't exist yet before sending `evt_1002`, and create orders later until you reach that number. If `evt_1002` is already stored from an earlier try, use a new event ID.
+
+Send `evt_1002` for order 6:
+
+```bash
+send_event '{"id":"evt_1002","type":"checkout.session.completed","data":{"object":{"id":"cs_test_evt_1002","client_reference_id":"6","payment_status":"paid","amount_total":6450,"currency":"usd"}}}'
+```
+
+Because `process_webhook` catches the exception from `take_payment`, `/hooks/stripe` answers `200` with `{"received":true}`. Resending `evt_1002` answers `200` with `{"received":true,"duplicate":true}` without running the trigger again. BifrostQL doesn't retry failed rows and doesn't log errors caught by your trigger.
+
+Check `webhook_inbox` in PostgreSQL:
+
+```sql
+SELECT source, delivery_id, processed_at IS NOT NULL AS processed, error FROM webhook_inbox ORDER BY id;
+```
+
+```text
+ source | delivery_id | processed |        error
+--------+-------------+-----------+---------------------
+ stripe | evt_1001    | t         |
+ stripe | evt_1002    | f         | There is no order 6
+```
+
+Insert the missing order in GraphQL:
+
+```graphql
+mutation { orders(insert: { customer_id: 1, region: "west", status: "open" }) }
+```
+
+On a fresh shop, this returns `6`.
+
+Reprocess unprocessed `stripe` rows manually or from a scheduled SQL job, filtering by `source = 'stripe'` so other senders' rows stay untouched:
+
+```sql
+SELECT process_webhook(id) FROM webhook_inbox WHERE source = 'stripe' AND processed_at IS NULL;
+```
+
+Re-running the `SELECT` on `webhook_inbox` shows both rows with `processed = t` and an empty `error`. The `payments` table now holds `1 | 313.00` and `6 | 64.50`, and order 6 is `"paid"`.
+
+## How the `inbox` handler works
+
+An `inbox` route inserts one row into `Hooks:Inbox:Table` in its own transaction and answers after the insert commits, trigger work included. The write runs as the system with no user context, tenant filter, authorization policy, or GraphQL write hooks.
+
+In versions after NuGet 0.4.1326, you can let operators read the inbox table by replacing the `visibility: hidden` rule in the endpoint's base metadata with `public.webhook_inbox { visibility: visible; policy-actions: read[operator] }`. The rule must name the table without a wildcard. Without `policy-actions`, every caller of that endpoint can read it. Inserts, updates, and deletes through the API stay refused with `ACCESS_DENIED`, whatever `policy-actions` or `policy-admin-role` say. A profile can hide an opened inbox, and it can't open a closed one.
+
+Another process over the same database that doesn't set `Hooks:Inbox:Table` doesn't know the table, so keep `visibility: hidden` there.
+
+BifrostQL checks that your inbox table has these columns and a unique constraint or index on exactly `(source, delivery_id)`:
+
+| Column | Type | Value |
+| --- | --- | --- |
+| `source` | `text`, `citext`, or `varchar` | The route's `Source` setting. |
+| `received_at` | `timestamptz` | Set to `now()` by BifrostQL on insert. |
+| `delivery_id` | `text`, `citext`, or `varchar` | The delivery ID from `DeliveryIdPath` or `DeliveryIdHeader`, or `NULL` when absent. |
+| `payload` | `jsonb` or `json` | The parsed JSON value, or a JSON string when the body can't be stored as `jsonb`. |
+| `processed_at` | `timestamptz` | Left `NULL` for your SQL handler to fill. |
+| `error` | `text`, `citext`, or `varchar` | Left `NULL` for your SQL handler to record failures. |
+| `headers` (optional) | `jsonb` or `json` | The request headers when present; adding this column later takes effect after a reload or restart. |
+
+For both `inbox` and `function` handlers, BifrostQL records header names in lowercase and joins repeated values. It keeps signature headers and strips `Authorization`, `Cookie`, and `Proxy-Authorization`.
+
+Extra columns with defaults are allowed, and `id` isn't checked. Because the insert uses `ON CONFLICT DO NOTHING` with no target column list, a conflict on any other unique constraint you add also answers `{"received":true,"duplicate":true}` and stores nothing.
+
+PostgreSQL's `jsonb` type stores the parsed JSON value rather than the original signed bytes, so you can't re-verify a signature from `payload` later. With `DeliveryIdPath`, the path must lead to a string or a number. When the field is missing or holds anything else, `delivery_id` is `NULL` and a retry inserts a new row. The same happens in three rarer cases: bodies that aren't JSON, JSON nested deeper than 64 levels, and delivery IDs containing an escaped `\u0000` or a lone surrogate. Otherwise, BifrostQL still reads the delivery ID from JSON that `jsonb` refuses because of an escaped `\u0000` or a lone surrogate elsewhere in a value or member name; those payloads store as a JSON string, and retries still answer `duplicate`. With `DeliveryIdHeader`, BifrostQL reads the ID from that header and the body's shape doesn't matter.
+
+Slow `AFTER INSERT` triggers delay the HTTP response because they run inside the insert transaction. An uncaught trigger exception rolls back the insert and answers `500` with `{"error":"hook_failed"}`, letting a provider retry later. For slow work, skip the trigger and poll `WHERE processed_at IS NULL` from a background job.
+
+## How the `function` handler works
+
+When a caller expects a real HTTP response such as a redirect, HTML, or JSON, point the route at a PostgreSQL function taking these four arguments and returning `jsonb` or `json`:
+
+```sql
+CREATE FUNCTION public.estimate_link_decision(key text, headers jsonb, body text, caller jsonb) RETURNS jsonb
+```
+
+| Argument | Value |
+| --- | --- |
+| `key` | The path segment after `/hooks/<name>/`, or `NULL` when there is none. |
+| `headers` | The request headers as JSON, using the same lowercase and stripped-header rules as `inbox`. |
+| `body` | The raw request body as text; parse form posts like `a=1&b=2` in SQL. |
+| `caller` | `NULL` on `anonymous` and `basic` routes. On `session` routes, the signed-in identity as JSON with `user_id`, `roles`, `permissions`, `tenant_id` when present, sign-in claims, and fields added by your user-context function. See [Authentication](/BifrostQL/guides/authentication/). |
+
+The function runs in one transaction as the system with no tenant filter or authorization policy, so it can do whatever the database login permits. Read the tenant from `caller` on `session` routes, or look it up from `key` on `anonymous` routes.
+
+Return a JSON object describing the HTTP response. Here are three common shapes:
+
+```sql
+-- 303 redirect after a form post
+RETURN '{"status": 303, "headers": {"Location": "/e/abc?decided=accepted"}}'::jsonb;
+-- JSON response body
+RETURN '{"status": 200, "body": {"ok": true}}'::jsonb;
+-- HTML response with a custom status and content type
+RETURN '{"status": 409, "content_type": "text/html; charset=utf-8", "body": "<p>Already decided.</p>"}'::jsonb;
+```
+
+`status` defaults to `200` and must be between `200` and `599`. Returning `{}` sends `200` with an empty body. A string `body` is sent as-is with a default `Content-Type` of `text/plain; charset=utf-8`, while any other JSON value is sent as JSON.
+
+Custom `headers` require visible ASCII values, so percent-encode `Location`. Framing headers such as `Content-Type`, `Content-Length`, `Transfer-Encoding`, and `Connection` are dropped with a warning. Every hook response, whether `inbox` or `function`, includes `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
+
+Raising an exception, returning an out-of-range status, or setting an invalid header rolls back the transaction before commit and answers `500` with `{"error":"hook_failed"}`. Return a `4xx` response object instead of raising for refusals the caller should see.
+
+### Waiting for a database notification
+
+When a `function` route queues outbound work and must wait for the answer before replying, return an `await` directive:
+
+```json
+{ "await": "<key>", "timeout_seconds": 20 }
+```
+
+BifrostQL registers the waiter, commits the first transaction, and waits on PostgreSQL's `LISTEN`/`NOTIFY` pub/sub notifications for `pg_notify` on `Hooks:AwaitChannel` matching `<key>`, or until `timeout_seconds` elapses, capped by `MaxAwaitSeconds`. It then opens a new transaction and calls the route's `ResumeFunction` to build the HTTP response:
+
+```sql
+CREATE FUNCTION public.hook_invoice_pay_resume(key text, context jsonb) RETURNS jsonb
+-- context is {"timed_out": false} when notified, or {"timed_out": true} on timeout
+```
+
+See [Ask a provider and wait for checkout](#ask-a-provider-and-wait-for-checkout) below for a complete runnable example on `shop`.
+
+All waiters share one dedicated `LISTEN` connection named `bifrostql-hook-listener` in `pg_stat_activity`. If that connection drops, it reconnects starting at 1 second and doubling up to 30 seconds. Because the waiter is registered before commit, a `pg_notify` inside the first transaction wakes it cleanly. Any route with a resume function waits up to 5 seconds for that connection before opening its transaction, answering `503` if it isn't ready.
+
+Notifications sent while the listener reconnects are lost, so the call resumes when its timeout expires. Read the real database state in your resume function instead of trusting `timed_out`.
+
+If a function asks to wait when its resume function doesn't exist, that call answers `500` and rolls back; from then on the route answers `503` until you create the resume function. A resume function that asks to wait again also answers `500`. Exceeding `Hooks:MaxWaiters` or `Hooks:MaxWaitersPerCaller` answers `503` with `{"error":"hook_unavailable"}` and rolls back the first function's work.
+
+If the HTTP client disconnects while waiting, the resume function never runs while the first transaction stays committed. Sweep stale pending rows in SQL.
+
+### Telling a hook's writes apart
+
+Every hook transaction sets the transaction-local setting `bifrost.hook` to the route name so triggers can record where a write came from:
+
+```sql
+NEW.decided_via := CASE WHEN current_setting('bifrost.hook', true) = 'estimate-decision' THEN 'link' ELSE 'staff' END;
+```
+
+## More examples
+
+These three `function` routes pair with the sample `Hooks` block under [Configuration](#configuration). `slack` and `invoice-pay` run directly on `shop`. `estimate-decision` uses an `estimates` table that isn't part of `shop`, so its route answers `503` there until its function exists.
+
+### Accept or decline from an estimate link
+
+This example uses an `estimates` table that isn't part of `shop`. A plain HTML form lets a customer accept or decline an estimate with no script:
+
+```html
+<form method="post" action="/hooks/estimate-decision/{token}">
+  <textarea name="note" maxlength="2000"></textarea>
+  <button name="decision" value="accepted">Accept estimate</button>
+  <button name="decision" value="declined">Decline</button>
+</form>
+```
+
+```sql
+CREATE FUNCTION public.estimate_link_decision(key text, headers jsonb, body text, caller jsonb) RETURNS jsonb
+LANGUAGE plpgsql AS $$
+DECLARE
+  form jsonb := (SELECT jsonb_object_agg(split_part(kv, '=', 1),
+                   replace(split_part(kv, '=', 2), '+', ' '))
+                   FROM unnest(string_to_array(body, '&')) kv);
+  decided text;
+BEGIN
+  IF key IS NULL OR length(key) < 32 THEN
+    RETURN jsonb_build_object('status', 404);
+  END IF;
+  UPDATE estimates SET status = form->>'decision', decision_note = form->>'note'
+   WHERE link_token = key AND status = 'sent' AND form->>'decision' IN ('accepted', 'declined')
+  RETURNING status INTO decided;
+  RETURN jsonb_build_object('status', 303, 'headers', jsonb_build_object(
+    'Location', '/e/' || key || '?decided=' || coalesce(decided, 'unavailable')));
+END $$;
+```
+
+Percent-decode form values in production. Because this route is `anonymous` and unsigned, nothing but your function stands between the URL and your data. An estimate link therefore needs a long random token, at least 32 characters so nobody can guess another link, checked before anything changes, and the update should stay limited to what that link permits. Because `estimates` holds link tokens and GraphQL publishes every table by default, hide it with `public.estimates { visibility: hidden }` in `BifrostQL:Metadata`.
+
+Path tokens appear in the request URL, which ASP.NET Core logs at `Information` under `Microsoft.AspNetCore.Hosting.Diagnostics`. Because `dotnet new web` defaults `Microsoft.AspNetCore` to `Warning`, keep `Microsoft.AspNetCore.Hosting` at `Warning` or treat request logs as sensitive.
+
+### Respond to a Slack command
+
+Slack sends slash commands like `/open-orders` as a signed form post using `slack-v0` to `/hooks/slack`. On `shop` after the walkthrough paid order 1, this function answers `{"text": "2 orders are open"}`:
+
+```sql
+CREATE FUNCTION public.hook_slack(key text, headers jsonb, body text, caller jsonb) RETURNS jsonb
+LANGUAGE sql AS $$
+  SELECT jsonb_build_object('body', jsonb_build_object('text', count(*) || ' orders are open'))
+    FROM orders WHERE status = 'open'
+$$;
+```
+
+To try it on `shop`, add the `slack` route from [Configuration](#configuration) to `Hooks:Routes`, export its signing secret for that route's position in `Routes`, and restart the host.
+
+In production, parse `command`, `text`, `user_id`, and `team_id` from `body` to look up the workspace and answer within Slack's three-second window.
+
+### Ask a provider and wait for checkout
+
+The `invoice-pay` route records a pending checkout request in `checkout_requests`, waits for a provider URL, and then redirects the customer or returns `409`. Run this SQL in `shop` to create the table and both functions:
+
+```sql
+CREATE TABLE checkout_requests (
+  id text PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id int NOT NULL REFERENCES orders(id),
+  checkout_url text
+);
+
+CREATE FUNCTION public.hook_invoice_pay(key text, headers jsonb, body text, caller jsonb) RETURNS jsonb
+LANGUAGE sql AS $$
+  INSERT INTO checkout_requests (order_id) VALUES (key::int)
+  RETURNING jsonb_build_object('await', id, 'timeout_seconds', 20)
+$$;
+
+CREATE FUNCTION public.hook_invoice_pay_resume(key text, context jsonb) RETURNS jsonb
+LANGUAGE sql AS $$
+  SELECT CASE WHEN checkout_url IS NULL
+    THEN jsonb_build_object('status', 409, 'body', 'Online payment isn''t available right now.')
+    ELSE jsonb_build_object('status', 303, 'headers', jsonb_build_object('Location', checkout_url)) END
+    FROM checkout_requests WHERE id = key
+$$;
+```
+
+Add this route object to `Hooks:Routes` in `appsettings.json`:
+
+```json
+{ "Name": "invoice-pay", "Auth": "anonymous", "Handler": "function", "Function": "public.hook_invoice_pay" }
+```
+
+Because `checkout_requests` is a new table, GraphQL publishes it like any other, so add `public.checkout_requests { visibility: hidden }` to `BifrostQL:Metadata`. Restart the host so it reads the new route and metadata rule.
+
+Start a waiting request for order 4:
+
+```bash
+curl -s -i -X POST http://localhost:5000/hooks/invoice-pay/4
+```
+
+While that request waits, play the provider from a second terminal with one SQL statement:
+
+```sql
+WITH answered AS (
+  UPDATE checkout_requests SET checkout_url = 'https://pay.example.com/c/4'
+   WHERE order_id = 4 AND checkout_url IS NULL RETURNING id
+)
+SELECT pg_notify('bifrost_await', id) FROM answered;
+```
+
+The waiting `curl` command answers right away with `303 See Other` and `Location: https://pay.example.com/c/4`. If nobody sends the notification, the same call waits 20 seconds and answers `409` with `Online payment isn't available right now.`
+
+Using the order number as the key is just for this demo; a real checkout link needs a long random token like the estimate link above. In production, the HTTP connector sink on the [CDC events](/BifrostQL/guides/cdc-events/) page makes the call to the provider, and your result handling stores the checkout URL and sends the `pg_notify`.
+
+## Who may call
+
+Hook routes sit ahead of the login gate and never fall through to a SPA's `index.html`.
+
+Each request passes these checks in order:
+
+1. **Route lookup (`404`):** BifrostQL matches the route name and checks the optional path key. An unknown route name, a key longer than 512 characters, or more than one path segment after the route name answers `404`.
+2. **HTTP method (`405`):** A request whose method isn't in `Methods` answers `405` with an `Allow` header.
+3. **Rate limit (`429`):** BifrostQL checks `RateLimitPerMinute` here, except on signed routes that count only failed signatures at step 7; see [Rate limits](#rate-limits).
+4. **Declared body size (`413`):** When `Content-Length` is larger than `MaxBodyBytes`, BifrostQL rejects the request before reading the body.
+5. **Authentication (`401`, `403`, or `503`):** BifrostQL checks the caller according to the route's `Auth` mode below.
+6. **Actual body size (`413`):** While reading the body, BifrostQL enforces `MaxBodyBytes` even without a `Content-Length` header.
+7. **Signature verification (`401`):** When `Signature` is configured, BifrostQL verifies the HMAC over the raw request body. Signed routes that skipped step 3 count failed signatures toward the rate limit here; see [Rate limits](#rate-limits).
+8. **Handler checks (`400` or `503`):** A body containing a raw NUL byte (`\0`) answers `400` with an empty body. If the host isn't running on PostgreSQL, or a configured inbox table or SQL function is missing or invalid, the route answers `503` with `{"error":"hook_unavailable"}`.
+
+| `Auth` | Admitted callers | Refusal response |
+| --- | --- | --- |
+| `anonymous` | Any caller can reach the route, and a `function` route receives `NULL` for `caller`. | Calls past the rate limit answer `429`; see [Rate limits](#rate-limits). |
+| `session` | Signed-in cookie or bearer callers are projected the same way as GraphQL and passed as `caller`; use this when a signed-in screen needs SQL and a provider together. | Missing sessions answer `401`, refused identities or cross-site cookie calls answer `403`, and an unavailable identity lookup answers `503`. |
+| `basic` | Callers whose `Username` and `Password` match in constant-time comparison are admitted. | Missing or wrong credentials answer `401` with `WWW-Authenticate: Basic realm="hooks", charset="UTF-8"`. |
+
+Cookie-authenticated `session` calls must come from your site. BifrostQL returns `403` when `Sec-Fetch-Site` is present and isn't `same-origin` or `none`, or when `Origin` is present and names another origin. Bearer calls without cookies skip that check. When `BifrostQL:DisableAuth` is `true`, non-session hooks keep working while `session` routes answer `401` to every request and log a warning.
+
+### Signatures
+
+A `Signature` check works alongside any `Auth` mode. BifrostQL checks raw body bytes in constant time against every secret in `Secrets`, which accepts a comma-separated string or a JSON array. To rotate a key without downtime, add the new secret, switch the provider over, and remove the old one. Signature headers may be up to 4,096 characters long; missing, malformed, stale, or mismatched signatures answer `401` with an empty body before anything runs.
+
+| `Scheme` | Header format | Signed payload | Common senders |
+| --- | --- | --- | --- |
+| `hmac-sha256` | Required `Header` holding hex, `sha256=<hex>`, or base64. | `<body>` | GitHub, Shopify, and similar providers. |
+| `timestamped-hmac-sha256` | Required `Header` holding `t=<unix seconds>,v1=<hex>` with optional extra `v1` values; any matching `v1` passes. | `<t>.<body>` | Stripe, Stripe-style processors, and BifrostQL outbound signing. |
+| `slack-v0` | `X-Slack-Signature: v0=<hex>` paired with `X-Slack-Request-Timestamp`. | `v0:<timestamp>:<body>` | Slack. |
+
+The two timestamped schemes reject timestamps further than `ToleranceSeconds` from the server clock. Replay is still possible within that window, so keep `inbox` routes idempotent with `DeliveryIdPath` and keep `function` routes idempotent on their token or state.
+
+Because `hmac-sha256` signs no timestamp, setting `ToleranceSeconds` on it stops startup, and captured requests verify forever. Pair it with `inbox` and `DeliveryIdPath`, or with an idempotent function. Avoid `DeliveryIdHeader` on signed routes because headers aren't signed and a replay with a new header value stores a duplicate row. Startup logs warnings for `DeliveryIdHeader` on a signed route and for an anonymous, unsigned `inbox` route.
+
+### Rate limits
+
+How `RateLimitPerMinute` counts calls depends on whether the route has a `Signature` and its `Auth` mode:
+
+- **Signed routes other than `basic` (`anonymous` or `session` with a `Signature`)** count only failed signatures, after checking the signature. Valid signed calls are never rate-limited, so spoofed traffic from a provider's address can't lock it out.
+- **`basic` routes** take a slot before checking credentials and release it on a match, whether or not `Signature` is set. Wrong passwords fill the window, and while it is full even the right password is refused, so use a long random password.
+- **Unsigned `anonymous` routes and unsigned `session` routes with a limit** count every call.
+
+Refused calls return `429` with `Retry-After: 60`. Limits key on the connection's remote address, grouping IPv6 addresses by `/64`. Behind a reverse proxy, add ASP.NET Core's forwarded-headers middleware before `UseBifrostQL` and trust only your proxy, or every caller shares one rate-limit window.
+
+## What is logged
+
+BifrostQL's refusal lines hold only the route, status, client address, and reason, and BifrostQL never logs request bodies, header values, passwords, or signing secrets on its own. When a SQL function raises an uncaught exception, its escaped message does reach the log, so don't quote caller input in `RAISE EXCEPTION`.
+
+- **Refusals** log at `Information` with the route, status, client address, and reason, such as `Inbound hook 'stripe' refused 401 from 127.0.0.1: signature mismatch.`, `signature missingheader`, `signature stale`, `basic credentials missing or wrong`, or `rate limited`.
+- **Duplicates** log at `Information` as `Inbound hook '<name>': delivery already received; answered 200.`
+- **Uncaught function exceptions** log at `Error` with the exception type, PostgreSQL SQLSTATE, and escaped message.
+- **Missing or invalid inbox tables and functions** log at `Error` once per problem with the reason.
+- **Errors caught by your `inbox` trigger** stay in `webhook_inbox.error` and aren't logged by BifrostQL.
+
+## Configuration
+
+Place `Hooks` at the root of `appsettings.json` beside `ConnectionStrings` and `JwtSettings`. This configuration defines five routes: the four shown on this page (`stripe`, `estimate-decision`, `slack`, and `invoice-pay`), plus `postmark`, which accepts Basic-authenticated webhooks into the same `webhook_inbox` table without a delivery ID so a retry inserts a new row.
+
+```json
+"Hooks": {
+  "Inbox": { "Table": "public.webhook_inbox" },
+  "Routes": [
+    { "Name": "stripe", "Methods": "POST", "Auth": "anonymous",
+      "Signature": { "Scheme": "timestamped-hmac-sha256", "Header": "Stripe-Signature" },
+      "Handler": "inbox", "Source": "stripe", "DeliveryIdPath": "id" },
+    { "Name": "postmark", "Methods": "POST", "Auth": "basic",
+      "Handler": "inbox", "Source": "postmark" },
+    { "Name": "estimate-decision", "Methods": "POST", "Auth": "anonymous", "RateLimitPerMinute": 30,
+      "Handler": "function", "Function": "public.estimate_link_decision", "MaxBodyBytes": 16384 },
+    { "Name": "slack", "Methods": "POST", "Auth": "anonymous",
+      "Signature": { "Scheme": "slack-v0" },
+      "Handler": "function", "Function": "public.hook_slack" },
+    { "Name": "invoice-pay", "Methods": "POST", "Auth": "anonymous", "RateLimitPerMinute": 30,
+      "Handler": "function", "Function": "public.hook_invoice_pay" }
+  ]
+}
+```
+
+Supply the signing secrets and credentials through environment variables matching each route's position in `Routes`: `Hooks__Routes__0__Signature__Secrets` for `stripe`, `Hooks__Routes__1__Username` and `Hooks__Routes__1__Password` for `postmark`, and `Hooks__Routes__3__Signature__Secrets` for `slack`.
+
+### Section settings
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `Hooks:Path` | `/hooks` | Base URL path where hook routes mount. |
+| `Hooks:Endpoint` | The only endpoint | GraphQL endpoint path whose database the hooks use when a host serves several endpoints. |
+| `Hooks:Inbox:Table` | None | PostgreSQL inbox table; required when any route uses `inbox`. |
+| `Hooks:AwaitChannel` | `bifrost_await` | PostgreSQL `LISTEN`/`NOTIFY` channel for awaited `function` routes. |
+| `Hooks:MaxWaiters` | `500` | Maximum concurrent awaiting calls across the host; calls past it answer `503` and roll back. |
+| `Hooks:MaxWaitersPerCaller` | `10` | Maximum concurrent awaiting calls per caller, keyed by signed-in user on `session` routes and client address otherwise. |
+| `Hooks:Routes` | None | Route definitions below; when empty, no hook middleware mounts. |
+
+### Route settings
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `Name` | Required | Route name of 1 to 64 letters, digits, `-`, or `_`, starting with a letter or digit; mounted at `/hooks/<Name>` and `/hooks/<Name>/<key>`. |
+| `Methods` | `POST` | Allowed HTTP methods (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`) as `"GET,POST"` or a JSON array; other methods get `405` with `Allow`. |
+| `Auth` | Required | Caller authentication mode: `anonymous`, `session`, or `basic`. |
+| `Username`, `Password` | None | Credentials for `basic` routes; both are required on `basic` and disallowed on other modes. |
+| `RateLimitPerMinute` | `60` (`anonymous`, `basic`); off (`session`) | Calls allowed per client address per minute, where `0` disables the limit; see [Rate limits](#rate-limits). |
+| `Signature` | None | Raw-body signature verification object (`Scheme`, `Header`, `Secrets`, and optional `ToleranceSeconds`), usable with any `Auth` mode. |
+| `Signature:ToleranceSeconds` | `300` | Maximum clock skew in seconds for timestamped signature schemes, up to `3600`. |
+| `Handler` | Required | Request handler type: `inbox` or `function`. |
+| `Source` | Route name | Value written to `webhook_inbox.source` on `inbox` routes, up to 128 characters. |
+| `DeliveryIdPath` | None | Dotted JSON path into the body (`id`, `data.object.id`) whose string or number is the `inbox` delivery ID; can't be combined with `DeliveryIdHeader`. |
+| `DeliveryIdHeader` | None | Request header name (`X-GitHub-Delivery`) for the `inbox` delivery ID instead of `DeliveryIdPath`. |
+| `Function` | Required for `function` | PostgreSQL function to invoke, optionally schema-qualified; allowed on `function` routes only. |
+| `ResumeFunction` | `<Function>_resume` | PostgreSQL function called after an `await` completes or times out. |
+| `MaxBodyBytes` | 256 KiB (`inbox`), 1 MiB (`function`) | Body size ceiling, up to 16 MiB; larger requests get `413` with or without `Content-Length`. |
+| `MaxAwaitSeconds` | `25` | Longest `timeout_seconds` a `function` route may request, up to `120`. |
+
+## Related
+
+- [Configuration reference](/BifrostQL/reference/configuration/#settings-reference): complete `Hooks` and metadata keys.
+- [CDC events](/BifrostQL/guides/cdc-events/): the outbound side, including the outbox table and HTTP sink.
+- [Authentication](/BifrostQL/guides/authentication/): how BifrostQL validates and projects `session` callers.
+- [Connect a Database](/BifrostQL/getting-started/connect-a-database/): PostgreSQL setup with `BifrostQL.Ngsql`.

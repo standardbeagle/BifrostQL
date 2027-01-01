@@ -315,10 +315,15 @@ internal sealed class ApiTokenHost : IAsyncDisposable
             "\",\"expires_in\":3600,\"team\":{\"id\":\"T-42\",\"name\":\"Acme Team\"}}";
         public HttpStatusCode TokenStatus { get; set; } = HttpStatusCode.OK;
 
+        /// <summary>Runs before the token endpoint answers: what happens while an exchange is under way.</summary>
+        public Func<Task>? BeforeToken { get; set; }
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
             Requests.Enqueue((request.Method.Method, request.RequestUri!, body, request.Headers.Authorization?.ToString()));
+            if (BeforeToken is not null && request.RequestUri!.AbsolutePath == "/token")
+                await BeforeToken();
             return request.RequestUri!.AbsolutePath switch
             {
                 "/token" => new HttpResponseMessage(TokenStatus) { Content = new StringContent(TokenResponse, Encoding.UTF8, "application/json") },

@@ -141,6 +141,60 @@ export async function dblclick(d, target) {
   await d.page.mouse.dblclick(x, y);
 }
 
+// The request console (console-page.mjs) in any frame: set a request, press its
+// Run on camera or off it, and get the answer the page shows.
+export function consoleIn(d, frame) {
+  const ready = () => frame().waitForFunction(() => typeof window.consoleSet === 'function', null, {timeout: 20000});
+  const answered = async (n) => {
+    await frame().waitForFunction((k) => window.consoleRuns > k, n, {timeout: 20000});
+    return frame().evaluate(() => window.consoleLast);
+  };
+  const runs = () => frame().evaluate(() => window.consoleRuns);
+  return {
+    ready,
+    set: async (c) => { await ready(); await frame().evaluate((x) => window.consoleSet(x), c); },
+    // The film's first picture. `first` belongs in the take's exported setup(),
+    // which the engine cuts from the recording: it asks the first request and
+    // goes close on the answer, and returns it (the take reads it as d.prep).
+    // `open` is the take's first move: out to `target`, or to the whole page,
+    // while the script goes on. So the film starts on a full, moving picture.
+    first: async (c, {width = 840} = {}) => {
+      await ready();
+      await d.stage();
+      await d.hideCursor();
+      await frame().evaluate((x) => window.consoleSet(x), c);
+      const n = await runs();
+      await frame().evaluate(() => document.getElementById('run').click());
+      const answer = await answered(n);
+      await d.frame([{x: 0, y: 0, width, height: width * 9 / 16}], {pad: 0, max: 3, ms: 0});
+      return answer;
+    },
+    open: (target, {ms = 3200, pad = 60, max = 1.5} = {}) => (target ? d.frame([target], {pad, max, ms, wait: false}) : d.frame([onPage(d, {x: 0, y: 0, width: 1920, height: 1080})], {pad: 0, scale: 1, ms, wait: false})),
+    run: async () => { const n = await runs(); await frame().evaluate(() => document.getElementById('run').click()); return answered(n); },
+    click: async () => { const n = await runs(); await d.click(frame().getByRole('button', {name: /^Run/}), {after: 150}); await d.hideCursor(); return answered(n); },
+    checked: () => frame().evaluate(() => window.consoleCheck),
+  };
+}
+
+// A hard cut: a still covers the apps while `change` runs, then lifts.
+export async function cut(d, change) {
+  await d.page.evaluate((s) => window.__stage.cover(s), await d.snapshot());
+  await d.unfocus({ms: 0});
+  try { await change(); } finally { await d.sleep(150); await d.page.evaluate(() => window.__stage.uncover()); await d.sleep(260); }
+}
+
+// A line of narration and its clock: `at(ms)` waits until that long after it began.
+export function beat(d, id) {
+  const start = Date.now();
+  return {said: d.say(id, {wait: false}), at: (ms) => d.sleep(Math.max(0, ms - (Date.now() - start)))};
+}
+
+// The side pane's frame, once it is there.
+export async function waitSide(d) {
+  for (let i = 0; i < 200; i++) { const f = sideFrame(d); if (f) return f; await d.sleep(100); }
+  throw new Error('take: side frame never loaded');
+}
+
 // The left `width` px of a page-wide row or field, as a camera target: a close-up
 // on the whole of it centres, and cuts off the words the row starts with.
 export async function startOf(d, target, width = 760) {

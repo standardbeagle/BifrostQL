@@ -1020,7 +1020,7 @@ Common `errors[].extensions.code` values returned by mutations (see the full gen
 
 | `extensions.code` | When it occurs |
 |-------------------|----------------|
-| `NO_UPDATE_COLUMNS` | An update supplied no non-key column |
+| `NO_UPDATE_COLUMNS` | An update supplied nothing the caller may set: only key columns, or only columns the server owns |
 | `PARTIAL_PRIMARY_KEY` | A write supplied only part of a composite primary key |
 | `CONFLICT` | Unique/primary-key violation, stale `concurrency-token`, or concurrent state-machine change |
 | `SAVE_CONFLICT` | The database chose the write as a deadlock victim; nothing of it was saved and it may be retried ([details](#a-save-chosen-as-a-deadlock-victim)) |

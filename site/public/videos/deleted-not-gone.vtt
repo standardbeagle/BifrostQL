@@ -1,0 +1,116 @@
+WEBVTT
+
+00:00:00.036 --> 00:00:02.558
+This shop keeps three products in SQL Server.
+
+00:00:02.558 --> 00:00:04.015
+One wrong delete from Dana
+
+00:00:04.015 --> 00:00:05.416
+means restoring a backup.
+
+00:00:05.716 --> 00:00:07.172
+Does a delete have to be final?
+
+00:00:08.489 --> 00:00:10.420
+BifrostQL serves your SQL
+
+00:00:10.420 --> 00:00:12.429
+database as a GraphQL API.
+
+00:00:12.629 --> 00:00:15.272
+On products, you add two columns,
+
+00:00:15.272 --> 00:00:17.354
+deleted_at and deleted_by,
+
+00:00:17.354 --> 00:00:20.157
+plus two rules in appsettings.json:
+
+00:00:20.157 --> 00:00:23.361
+soft delete and a seven-day undo window.
+
+00:00:24.676 --> 00:00:26.427
+Now Dana deletes product 3,
+
+00:00:26.427 --> 00:00:28.048
+the headlamp, by mistake.
+
+00:00:28.048 --> 00:00:30.124
+The API answers one row deleted.
+
+00:00:30.124 --> 00:00:32.134
+We've all picked the wrong row.
+
+00:00:33.105 --> 00:00:35.231
+Products now lists two of the three:
+
+00:00:35.231 --> 00:00:38.125
+the trail tent and camp stove. Ask for product 3,
+
+00:00:38.425 --> 00:00:39.695
+and the list is empty.
+
+00:00:40.686 --> 00:00:42.060
+Look in SQL Server,
+
+00:00:42.410 --> 00:00:44.664
+and the headlamp is still there.
+
+00:00:44.664 --> 00:00:47.693
+BifrostQL turned the delete into an update,
+
+00:00:47.693 --> 00:00:49.524
+so deleted_at has the time
+
+00:00:49.524 --> 00:00:51.285
+and deleted_by says Dana.
+
+00:00:52.804 --> 00:00:55.021
+To check the recycle bin without SQL,
+
+00:00:55.021 --> 00:00:57.718
+query products with _onlyDeleted set to true,
+
+00:00:57.718 --> 00:01:00.175
+and there's the headlamp. People only see
+
+00:01:00.175 --> 00:01:02.572
+deleted products they're allowed to see.
+
+00:01:03.579 --> 00:01:05.932
+Undo works on the recorded change rather
+
+00:01:05.932 --> 00:01:08.521
+than the row, so to bring the headlamp back,
+
+00:01:08.521 --> 00:01:11.404
+query change_sets. Dana's delete is change set 1,
+
+00:01:11.404 --> 00:01:14.346
+showing her name and when the undo window expires.
+
+00:01:15.355 --> 00:01:18.216
+She runs the undo mutation for change set 1.
+
+00:01:18.516 --> 00:01:21.053
+One row is undone, and the headlamp is back,
+
+00:01:21.053 --> 00:01:23.013
+so products lists all three again.
+
+00:01:24.024 --> 00:01:25.996
+In this shop, the undo window
+
+00:01:25.996 --> 00:01:27.628
+closes after seven days.
+
+00:01:27.928 --> 00:01:30.637
+A direct SQL delete still removes the row.
+
+00:01:31.216 --> 00:01:32.656
+Dana has the headlamp back,
+
+00:01:32.656 --> 00:01:34.042
+without touching a backup.
+

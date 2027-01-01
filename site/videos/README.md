@@ -189,6 +189,14 @@ down on SIGTERM (processes killed, databases dropped).
 - `stage.consoleActions({db, graphql, people})`: the console page's actions:
   `sql`, `sql-rows` (a SELECT, rows by column name), `claims`, and
   `graphql-ana` for each person. SQL Server only.
+- `stage.shownSettings(id)`: a host's `appsettings.json` from disk with the
+  password masked, for `settingsPage`; it throws when a secret from the host's
+  environment stands in the file.
+- For a `film.mjs`, `stage/take.mjs` has the steps the console films share:
+  `consoleIn(d, frame)` (`ready`, `set`, `run`, `click`, `checked`) drives a
+  console page, `beat(d, id)` says a line and waits for a moment in it with
+  `at(ms)`, `cut(d, change)` changes the page between shots, and `waitSide(d)`
+  waits for the second window.
 - `stage.vaultAdd(id, {db, name})` + `stage.startUi(id, {port, connect: false})`:
   the desktop UI (`bifrostui --headless`) with the database saved in its vault,
   so the welcome screen shows it and one click connects. That is a real first

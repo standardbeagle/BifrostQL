@@ -1,0 +1,82 @@
+{
+  "name": "two-apis-profiles",
+  "posterAt": 45.0,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5556/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5556/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "One database, two APIs",
+      "sub": "BifrostQL reads your SQL database and serves a GraphQL API shaped by named profiles from one config."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "This shop runs SQL Server. Sam builds a partner storefront, <#0.2#> and what the shop pays per product can't show up. Normally you'd build a second API for Dana's back office."
+      },
+      {
+        "id": "n2",
+        "text": "BifrostQL reads this database and serves one GraphQL API. Its first rule denies everything, so without a profile, nobody gets anything."
+      },
+      {
+        "id": "n3",
+        "text": "A profile is a named set of rules, picked in a header. Storefront opens names and prices. Back office adds cost, suppliers, and price changes, for staff only."
+      },
+      {
+        "id": "n4",
+        "text": "Sam asks storefront for products and sees the headlamp at 32 dollars. Ask for cost, <#0.2#> and there's no such field. Ask for customers, and there's no such table."
+      },
+      {
+        "id": "n5",
+        "text": "Dana asks for the same products with the back-office header. <#0.2#> The trail tent sells for 249 dollars, cost the shop 131, with supplier Northwind Canvas. Yes, it's the same address.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n6",
+        "text": "Dana lowers the headlamp to 29 dollars 50, and the storefront reads the new price. <#0.2#> SQL Server has one products table with that row.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n7",
+        "text": "What if Dana tries setting it to one dollar through the storefront? <#0.2#> She gets access denied. Storefront's read only, so even Dana can't change a price there.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n8",
+        "text": "Sam names back-office without the role, <#0.2#> and he's refused. The answer doesn't tell him which role he'd need, so you can't probe for it."
+      },
+      {
+        "id": "n9",
+        "text": "Dana drops the header and gets refused too. <#0.2#> Leave it out, and you get nothing, because the base opens nothing.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n10",
+        "at": "card-outro+0.35",
+        "text": "Sam's storefront sells, and purchase cost stays in Dana's back office."
+      }
+    ]
+  }
+}

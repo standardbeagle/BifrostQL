@@ -3,6 +3,7 @@ extern alias formssample;
 using System.Net;
 using System.Text.RegularExpressions;
 using FluentAssertions;
+using Xunit;
 using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace BifrostQL.Host.Test;

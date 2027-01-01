@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -127,7 +128,12 @@ namespace BifrostQL.Server.Connectors
                 return;
             }
 
-            var store = await ConnectionStore.ResolveAsync(context.RequestServices, settings);
+            var store = await StoreAsync(context, settings, provider.Name, s => s.TokenColumns());
+            if (store is null)
+            {
+                Redirect(context, returnPath, "error", NotSetUp);
+                return;
+            }
             object id;
             try
             {
@@ -254,7 +260,12 @@ namespace BifrostQL.Server.Connectors
                 return;
             }
 
-            var store = await ConnectionStore.ResolveAsync(context.RequestServices, settings);
+            var store = await StoreAsync(context, settings, provider.Name);
+            if (store is null)
+            {
+                Redirect(context, state.Return, "error", NotSetUp);
+                return;
+            }
             var row = store.ParseId(state.Connection) is { } connectionId
                 ? await store.GetAsync(userContext, connectionId, context.RequestAborted)
                 : null;
@@ -320,9 +331,7 @@ namespace BifrostQL.Server.Connectors
             var current = await store.GetAsync(userContext, row.Id, context.RequestAborted);
             if (current?.Status != "connecting")
             {
-                if (oauth.RevokeUrl is not null)
-                    await client.RevokeAsync(provider, tokens.RefreshToken ?? tokens.AccessToken,
-                        tokens.RefreshToken is null ? "access_token" : "refresh_token", context.RequestAborted);
+                await RevokeNewAsync(context, client, provider, tokens);
                 Redirect(context, state.Return, "error", "This connection was changed meanwhile. Start the connection again.");
                 return;
             }
@@ -330,10 +339,14 @@ namespace BifrostQL.Server.Connectors
             {
                 await store.UpdateAsync(userContext, row.Id, data, context.RequestAborted);
             }
-            catch (BifrostExecutionError error)
+            catch (Exception error) when (error is not OperationCanceledException)
             {
-                logger?.LogWarning("Connect callback for provider {Provider}: the tokens could not be stored ({Code}).", provider.Name, error.ErrorCode);
-                Redirect(context, state.Return, "error", "The connection could not be saved. Try again.");
+                logger?.LogWarning("Connect callback for provider {Provider}: the tokens could not be stored ({Reason}).", provider.Name, ReasonOf(error));
+                // Nobody holds the new tokens, so they must not stay valid at the provider.
+                await RevokeNewAsync(context, client, provider, tokens);
+                const string sentence = "The connection could not be saved. Try again.";
+                await FailAsync(store, userContext, row.Id, sentence, context.RequestAborted);
+                Redirect(context, state.Return, "error", sentence);
                 return;
             }
 
@@ -342,6 +355,16 @@ namespace BifrostQL.Server.Connectors
                 Redirect(context, state.Return, "error", status.Error);
             else
                 Redirect(context, state.Return, "connected", provider.Name);
+        }
+
+        // Revokes tokens that were issued and will not be stored.
+        private static async Task RevokeNewAsync(HttpContext context, OAuthClient client, ProviderSettings provider, OAuthTokens tokens)
+        {
+            if (provider.OAuth!.RevokeUrl is null)
+                return;
+            if (!await client.RevokeAsync(provider, tokens.RefreshToken ?? tokens.AccessToken,
+                    tokens.RefreshToken is null ? "access_token" : "refresh_token", context.RequestAborted))
+                Logger(context)?.LogWarning("Connect callback for provider {Provider}: the provider did not confirm the revocation of tokens that were not stored.", provider.Name);
         }
 
         // ---- POST credentials --------------------------------------------------------------
@@ -370,9 +393,12 @@ namespace BifrostQL.Server.Connectors
                 return;
             }
 
-            var store = await ConnectionStore.ResolveAsync(context.RequestServices, settings);
-            foreach (var column in provider.Credentials)
-                store.RequireSealed(column);
+            var store = await StoreAsync(context, settings, provider.Name, _ => provider.Credentials);
+            if (store is null)
+            {
+                await SessionCaller.WriteErrorAsync(context, StatusCodes.Status500InternalServerError, NotSetUp, null);
+                return;
+            }
             object id;
             try
             {
@@ -471,7 +497,12 @@ namespace BifrostQL.Server.Connectors
             var userContext = await SessionCaller.RequireAsync(context, writes: true);
             if (userContext is null)
                 return;
-            var store = await ConnectionStore.ResolveAsync(context.RequestServices, settings);
+            var store = await StoreAsync(context, settings, null);
+            if (store is null)
+            {
+                await SessionCaller.WriteErrorAsync(context, StatusCodes.Status500InternalServerError, NotSetUp, null);
+                return;
+            }
             if (store.ParseId(id) is not { } typedId)
             {
                 await SessionCaller.WriteErrorAsync(context, StatusCodes.Status404NotFound, "No such connection.", BifrostExecutionError.NotFoundCode);
@@ -538,6 +569,39 @@ namespace BifrostQL.Server.Connectors
         // ---- shared --------------------------------------------------------------------------
 
         /// <summary>
+        /// The connections table, when it is usable and a secret written to <paramref name="secrets"/>
+        /// can be sealed. Null when not: the log names the fault, the caller is told the provider is
+        /// not set up, and nothing has been written or asked of the provider.
+        /// </summary>
+        private static async Task<ConnectionStore?> StoreAsync(HttpContext context, ConnectorSettings settings, string? provider,
+            Func<ConnectionStore, IEnumerable<string>>? secrets = null)
+        {
+            try
+            {
+                var store = await ConnectionStore.ResolveAsync(context.RequestServices, settings);
+                if (secrets is not null)
+                    store.RequireCanSeal(secrets(store));
+                return store;
+            }
+            catch (ConnectionFault fault)
+            {
+                Logger(context)?.LogError("Provider connections are not set up ({Provider}): {Detail}", provider ?? "disconnect", fault.Detail);
+                return null;
+            }
+        }
+
+        // Why a write failed, for the log: a code, or the fault's own text. A database's message can
+        // quote the row, so only its SQLSTATE is named.
+        private static string ReasonOf(Exception error)
+        {
+            if (error is ConnectionFault fault)
+                return fault.Detail;
+            if ((error as DbException ?? error.InnerException as DbException)?.SqlState is { Length: > 0 } state)
+                return "SQLSTATE " + state;
+            return (error as BifrostExecutionError)?.ErrorCode ?? error.GetType().Name;
+        }
+
+        /// <summary>
         /// Null when the caller may hold a connection of this scope, else the refusal sentence. A
         /// person-scoped connection is the caller's own (<paramref name="personId"/>); an
         /// account-scoped one needs the provider's (or the section's) <c>ConnectRequires</c> grant,
@@ -594,7 +658,7 @@ namespace BifrostQL.Server.Connectors
                     ["error"] = sentence,
                 }, ct);
             }
-            catch (BifrostExecutionError)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // The redirect still says what went wrong; the row keeps its last state.
             }

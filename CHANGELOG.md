@@ -260,6 +260,19 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A provider connection that cannot be stored is refused before the person leaves for the provider.** A token column
+  that is not both `encrypt` and `visibility: hidden`, a missing encryption key or a missing connections table was found
+  only after the person had approved. Connecting now answers "Not set up on this installation." at the start, opens no
+  row, and the log names the column or setting. Pasted keys and a disconnect answer the same sentence with status 500.
+- **Tokens that could not be stored are revoked at the provider.** When the save fails after the approval, the new tokens
+  are revoked (with a `RevokeUrl`), the connection's status becomes `error` instead of staying `connecting`, and the log
+  line gives the reason, which was empty before.
+- **A host built with `AddBifrostEndpoints` refuses `Connectors` settings it does not serve.** Such a host has no connect
+  endpoints, so the settings did nothing and every address answered 404. The host now stops at startup and names the
+  setting. Providers that only the HTTP connector sink reads are still accepted.
+- **A read-only person is told about their sign-in, not about a token.** The connect and API-token endpoints answer "Your
+  sign-in can only read, so it cannot do this."; the code is still `TOKEN_READ_ONLY`.
+
 - **PostgreSQL: a `char(n)` value read from a row finds that row again.** A key or filter value on a `character` column is
   compared in the column's type, so the padding PostgreSQL adds to a shorter value no longer matters.
 

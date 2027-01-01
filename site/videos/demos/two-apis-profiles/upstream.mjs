@@ -47,7 +47,11 @@ await runUpstream('two-apis-profiles', path.join(here, 'out', '.work', 'stage'),
       headers: {'Content-Type': 'application/json', ...headers, 'X-BifrostQL-Profile': profile}, body: JSON.stringify({query})})).json();
   }
   stage.routes['/console'] = async () => ({body: consolePage({title: 'GraphQL'})});
-  stage.routes['/settings'] = async () => ({body: settingsPage('appsettings.json', 'the BifrostQL host · password masked', stage.shownSettings('host'),
-    {mark: [METADATA[0], Profiles.storefront.metadata[0], Profiles['back-office'].metadata[1]], size: 15, collapse: ['ConnectionStrings', 'JwtSettings']})});
+  // The file in two views, each readable on its own: the base rules, then the two profiles.
+  const shown = stage.shownSettings('host');
+  stage.routes['/settings'] = async () => ({body: settingsPage('appsettings.json', 'the BifrostQL host · password masked', shown,
+    {mark: [METADATA[0]], size: 19, collapse: ['ConnectionStrings', 'Profiles', 'JwtSettings']})});
+  stage.routes['/profiles'] = async () => ({body: settingsPage('appsettings.json', 'the same file · only its profiles', {Profiles: shown.BifrostQL.Profiles},
+    {mark: [Profiles.storefront.metadata[0], ...Profiles['back-office'].metadata], size: 17})});
   stage.serveFrame(PORTS.frame, {main: '/console', title: 'Shop'});
 });

@@ -159,6 +159,29 @@ public sealed class ComputedColumnConfigTests
     }
 
     [Theory]
+    [InlineData("x:Float:ROUND(Total)", "ROUND", "exactly 2", 1)]
+    [InlineData("x:Float:round(Total, 2, 3)", "ROUND", "exactly 2", 3)]
+    [InlineData("x:String:UPPER(Name, Name)", "UPPER", "exactly 1", 2)]
+    [InlineData("x:Int:LEN()", "LEN", "exactly 1", 0)]
+    [InlineData("x:String:COALESCE(Name)", "COALESCE", "at least 2", 1)]
+    [InlineData("x:String:UPPER(COALESCE(Name))", "COALESCE", "at least 2", 1)]
+    public void Validate_FunctionWithTheWrongArgumentCount_FailsLoad(string entry, string function, string expected, int count)
+    {
+        var value = "ok:String:Name; " + entry;
+
+        Problems((MetadataKeys.Computed.Expression, value)).Should().Equal(
+            $"  dbo.Orders [computed-expr]: '{value}' - Computed column entry '{entry}': " +
+            $"SQL function '{function}' expects {expected} argument(s) but was called with {count}.");
+    }
+
+    [Theory]
+    [InlineData("x:String:COALESCE(Name, Name, 'none')")]
+    [InlineData("x:String:COALESCE(Name, 'none')")]
+    [InlineData("x:Float:ROUND(Total, 2)")]
+    public void Validate_FunctionWithAnAllowedArgumentCount_Loads(string entry)
+        => Problems((MetadataKeys.Computed.Expression, entry)).Should().BeEmpty();
+
+    [Theory]
     [InlineData(MetadataKeys.Computed.Expression, "a:String:Name; ")]
     [InlineData(MetadataKeys.Computed.Expression, "; a:String:Name;;")]
     [InlineData(MetadataKeys.Computed.Sql, "a:Float:{Total};")]

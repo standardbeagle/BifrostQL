@@ -166,14 +166,15 @@ public sealed class ComputedColumnExpressionTests
     [Fact]
     public void Collector_ExpressionMetadata_ParsesNumericLiteralAsParameter()
     {
-        var model = BuildModelWithExprMetadata("bumped:Float:ROUND(firstName)");
+        var model = BuildModelWithExprMetadata("bumped:Float:ROUND(firstName, 2)");
         var table = model.GetTableFromDbName("People");
         var computed = ComputedColumnConfigCollector.Find(table, "bumped")!;
 
         var parameters = new SqlParameterCollection();
         var sql = computed.RenderExpression(table, SqlServerDialect.Instance, parameters);
 
-        sql.Should().Be("ROUND([first_name])");
+        sql.Should().Be("ROUND([first_name], @p0)");
+        parameters.Parameters.Should().ContainSingle().Which.Value.Should().Be(2L);
     }
 
     [Fact]

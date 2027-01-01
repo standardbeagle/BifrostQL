@@ -247,6 +247,12 @@ apply each breaking or behaviour-change step on the way.
   `PERMISSION_DENIED` and can be tried again once it is granted. A dialect of your own can override the new
   `ISqlDialect.IdentityInsert`.
 
+- **The server sets the columns that say who deleted a row and when.** The columns `soft-delete` and `soft-delete-by`
+  name, and those marked `populate: deleted-on` or `deleted-by`, are written by a delete or a restore only. An
+  insert or update may still carry them, so a whole row can be sent back: the values are ignored, as for `created-by`.
+  An update that carries nothing else answers `NO_UPDATE_COLUMNS`; an upsert of an existing row or a `save`/`sync`
+  node like that writes nothing.
+
 - **A delete that names a SQL Server `rowversion` works.** It failed with `DATABASE_ERROR`, and so did the undo of an
   insert into a table whose concurrency token is one.
 

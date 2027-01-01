@@ -271,13 +271,21 @@ namespace BifrostQL.Core.Resolvers
         /// Runs the transformer chain on a write the caller answers as a no-op without writing
         /// (an empty upsert, a key-only upsert of an existing row), in the write's transaction,
         /// and throws its refusal. Authorization lives in the chain, so a no-op answer given
-        /// before it would let a refused caller read a denied write as one that ran.
+        /// before it would let a refused caller read a denied write as one that ran. The
+        /// chain's own "nothing to set" is that no-op, not a refusal of it.
         /// </summary>
         internal static Task ThrowIfChainRefusesNoOpAsync(
             IDbTable table, MutationType mutationType, Dictionary<string, object?> data, MutationPipelineContext ctx)
             => RunInTransactionAsync(ctx, async (conn, transaction) =>
-                (await ctx.Transformers.TransformAsync(
-                    table, mutationType, data, TransformContext(ctx, conn, transaction, ctx.ConnFactory.Dialect, NewWriteState(ctx)))).ThrowIfDenied());
+                ThrowIfNoOpDenied(await ctx.Transformers.TransformAsync(
+                    table, mutationType, data, TransformContext(ctx, conn, transaction, ctx.ConnFactory.Dialect, NewWriteState(ctx)))));
+
+        /// <summary><see cref="MutationTransformResult.ThrowIfDenied"/> for a write answered as a no-op.</summary>
+        internal static void ThrowIfNoOpDenied(MutationTransformResult result)
+        {
+            if (result.ErrorCode != MutationArgumentBinder.NoUpdateColumnsCode)
+                result.ThrowIfDenied();
+        }
 
         /// <summary>
         /// Judges an insert before its content is stored outside the database

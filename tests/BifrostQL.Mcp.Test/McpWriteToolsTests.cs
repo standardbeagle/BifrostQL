@@ -311,5 +311,32 @@ namespace BifrostQL.Mcp.Test
                 (await DbScalarAsync("SELECT name FROM orders WHERE id = 2")).Should().Be("b-only");
             });
         }
+
+        [Fact]
+        public async Task InsertAndUpdate_LeaveTheSoftDeleteColumnUnset_AndDeleteSetsIt()
+        {
+            await WithClientAsync(enableWrites: true, async client =>
+            {
+                var insert = await client.CallToolAsync("bifrost_insert", new Dictionary<string, object?>
+                {
+                    ["table"] = "orders",
+                    ["values"] = new Dictionary<string, object?> { ["name"] = "fresh", ["tenant_id"] = "A", ["deleted_at"] = "2020-01-01T00:00:00" },
+                });
+                insert.IsError.Should().NotBeTrue();
+                (await DbScalarAsync("SELECT COUNT(*) FROM orders WHERE name = 'fresh' AND deleted_at IS NULL")).Should().Be(1L);
+
+                var update = await client.CallToolAsync("bifrost_update", new Dictionary<string, object?>
+                {
+                    ["table"] = "orders",
+                    ["id"] = 1,
+                    ["set"] = new Dictionary<string, object?> { ["name"] = "changed", ["deleted_at"] = "2020-01-01T00:00:00" },
+                });
+                update.StructuredContent!.Value.GetProperty("result").GetInt32().Should().Be(1);
+                (await DbScalarAsync("SELECT COUNT(*) FROM orders WHERE name = 'changed' AND deleted_at IS NULL")).Should().Be(1L);
+
+                await client.CallToolAsync("bifrost_delete", new Dictionary<string, object?> { ["table"] = "orders", ["id"] = 1 });
+                (await DbScalarAsync("SELECT COUNT(*) FROM orders WHERE name = 'changed' AND deleted_at IS NOT NULL")).Should().Be(1L);
+            });
+        }
     }
 }

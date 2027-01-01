@@ -84,7 +84,8 @@ export function readSession(events, {server, prompt}) {
 
 // The session page, for one session or two side by side (window.session(steps, i)).
 // panes: [{title, sub, color, count}]; count shows how many calls have been made so far. window.step(n, i) shows the first n steps of pane i
-// and scrolls the newest into view; window.hit([text...]) marks those words.
+// and scrolls the newest into view; window.hit([text...]) marks those words,
+// window.hitSentence(text) one whole sentence.
 export function sessionPage(...panes) {
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(panes[0].title)}</title><style>
   *{box-sizing:border-box}
@@ -145,6 +146,15 @@ export function sessionPage(...panes) {
     for (const n of nodes) { let end = Infinity; for (const [k, len] of words.map((w) => [n.data.indexOf(w), w.trimEnd().length]).filter(([k]) => k >= 0).sort((a, b) => b[0] - a[0])) {
       if (k + len > end) continue; const r = document.createRange(); r.setStart(n, k); r.setEnd(n, k + len); r.surroundContents(document.createElement('mark')); end = k; count++; } }
     return count;
+  };
+  // Marks one whole sentence, also when bold or code splits it into several texts. false: not on screen, or half inside another element.
+  window.hitSentence = (text, i = 0) => {
+    const walk = document.createTreeWalker(log(i), NodeFilter.SHOW_TEXT); let all = ''; const at = [];
+    while (walk.nextNode()) if (walk.currentNode.parentElement.closest('.s.on')) { at.push([walk.currentNode, all.length]); all += walk.currentNode.data; }
+    const from = all.indexOf(text), to = from + text.length; if (from < 0) return false;
+    const [a, a0] = at.findLast(([, k]) => k <= from), [b, b0] = at.findLast(([, k]) => k < to);
+    const r = document.createRange(); r.setStart(a, from - a0); r.setEnd(b, to - b0);
+    try { r.surroundContents(document.createElement('mark')); return true; } catch { return false; }
   };
 </script></body></html>`;
 }

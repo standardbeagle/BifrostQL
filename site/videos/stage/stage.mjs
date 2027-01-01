@@ -138,7 +138,9 @@ export function createDatabase(engine, purpose, {name: fixed} = {}) {
     runSql(engine, `IF DB_ID('${name}') IS NOT NULL BEGIN ALTER DATABASE [${name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [${name}]; END\nGO\n`);
   } else if (fixed && engine === 'postgres') {
     runSql(engine, `DROP DATABASE IF EXISTS "${name}" WITH (FORCE);`);
-  } else if (fixed) throw new Error('createDatabase: a fixed name is SQL Server or PostgreSQL only for now');
+  } else if (fixed) {
+    runSql(engine, `DROP DATABASE IF EXISTS \`${name}\`;`);
+  }
   if (engine === 'sqlserver') {
     runSql(engine, `CREATE DATABASE [${name}];\nGO\nALTER DATABASE [${name}] SET RECOVERY SIMPLE;\nGO\n`);
   } else if (engine === 'postgres') {

@@ -1,5 +1,7 @@
 using System.Net;
 using System.Security.Cryptography.X509Certificates;
+using Microsoft.AspNetCore.Cryptography.KeyDerivation;
+using Microsoft.AspNetCore.Identity;
 
 namespace BifrostQL.Server.Resp
 {
@@ -120,23 +122,52 @@ namespace BifrostQL.Server.Resp
         public TimeSpan AuthenticationTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
         /// <summary>
-        /// Maximum authentication attempts admitted from one source within
-        /// <see cref="AuthRateLimitWindow"/>. Redis keeps a connection usable after a failed AUTH so
-        /// a client can retry, which left password guessing unbounded: one socket could try forever
-        /// and reconnecting cost nothing. The source is the peer's IP address, so reconnecting does not
-        /// reset the count. Connections whose remote address the listener cannot report share one
-        /// bucket. Default 100, matching the LDAP bind limiter.
+        /// The PBKDF2 iteration count of every password hash in the credential store. A login whose hash
+        /// has another count is refused with <c>WRONGPASS</c>, and the log names it. Set it when the store
+        /// hashes with a count of its own. Must be at least 1. Default 100000, the default of
+        /// <see cref="PasswordHasher{TUser}"/>.
+        /// <para>An unknown name is verified against a hash with this count and
+        /// <see cref="PasswordHashAlgorithm"/>.</para>
+        /// </summary>
+        public int PasswordHashIterations { get; set; } = new PasswordHasherOptions().IterationCount;
+
+        /// <summary>
+        /// The PBKDF2 algorithm of every password hash in the credential store. A login whose hash has
+        /// another is refused with <c>WRONGPASS</c>, and the log names it. Default <c>HMACSHA512</c>, the
+        /// algorithm of <see cref="PasswordHasher{TUser}"/> since .NET 7; earlier versions made
+        /// <c>HMACSHA256</c> hashes with 10000 iterations.
+        /// </summary>
+        public KeyDerivationPrf PasswordHashAlgorithm { get; set; } = KeyDerivationPrf.HMACSHA512;
+
+        /// <summary>
+        /// Failed authentication attempts admitted from one address within
+        /// <see cref="AuthRateLimitWindow"/>, over all accounts, before further attempts from it are
+        /// refused. A sign-in does not count, nor does an attempt the credential store gave no answer for;
+        /// an attempt still being verified does until it ends. Default 100.
+        /// <para>The address is the peer's IP address, so reconnecting does not reset the count.
+        /// Connections whose remote address the listener cannot report share one count.</para>
         /// </summary>
         public int MaxAuthAttemptsPerSource { get; set; } = 100;
 
         /// <summary>
-        /// Maximum authentication attempts admitted against one account name within
-        /// <see cref="AuthRateLimitWindow"/>, whatever their source. Bounds a distributed guess at
-        /// one login, which the per-source cap alone cannot see. Default 10, matching LDAP.
+        /// Failed authentication attempts admitted from one address to one account name within
+        /// <see cref="AuthRateLimitWindow"/> before that address's further attempts on that account are
+        /// refused. Other addresses keep their own count. A sign-in does not count. Default 10.
+        /// <para>An attempt still being verified counts too, until the address has signed in to the
+        /// account; from then on only finished failures do, and <see cref="MaxAuthAttemptsPerSource"/>
+        /// bounds how many run at once.</para>
         /// </summary>
         public int MaxAuthAttemptsPerAccount { get; set; } = 10;
 
-        /// <summary>The fixed window both authentication-attempt caps are counted over. Default 1 minute.</summary>
+        /// <summary>
+        /// Failed authentication attempts admitted to one account name from all addresses together within
+        /// <see cref="AuthRateLimitWindow"/> before attempts on that account are refused. An address that
+        /// signed in to the account in the last 24 hours is not refused by this limit. That is remembered
+        /// in memory, so after a restart an address has to sign in once more. Default 100.
+        /// </summary>
+        public int MaxAuthAttemptsPerAccountAcrossSources { get; set; } = 100;
+
+        /// <summary>The fixed window over which the three authentication limits are counted. Default 1 minute.</summary>
         public TimeSpan AuthRateLimitWindow { get; set; } = TimeSpan.FromMinutes(1);
 
         /// <summary>

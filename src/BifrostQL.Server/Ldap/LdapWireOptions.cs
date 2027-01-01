@@ -179,8 +179,9 @@ namespace BifrostQL.Server.Ldap
 
         /// <summary>
         /// Failed binds admitted from one address within <see cref="BindRateLimitWindow"/>, over all
-        /// accounts, before further binds from it are refused. A successful bind does not count; one
-        /// still being verified does until it succeeds. Default 100.
+        /// accounts, before further binds from it are refused. A successful bind does not count, nor does
+        /// one the credential store gave no answer for; one still being verified does until it ends.
+        /// Default 100.
         /// </summary>
         public int MaxBindAttemptsPerSource { get; set; } = 100;
 

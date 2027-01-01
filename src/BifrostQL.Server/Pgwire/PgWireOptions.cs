@@ -66,6 +66,14 @@ namespace BifrostQL.Server.Pgwire
         public int ScramSaltLength { get; set; } = PgScramVerifier.SaltLength;
 
         /// <summary>
+        /// Secret the SCRAM salt answered for an unknown login name is derived from. Set the same long
+        /// random value on every instance: a name then gets the same salt from each of them and after a
+        /// restart, as a stored login does. Unset, each instance derives it from a random key it makes at
+        /// start, and a warning at start says so. Default null.
+        /// </summary>
+        public string? DecoySaltSecret { get; set; }
+
+        /// <summary>
         /// Development-only override that permits the <see cref="PgAuthMethod.Cleartext"/>
         /// password exchange over a NON-TLS connection. Default OFF: a cleartext password
         /// is only ever invited and read once the session is confidential (an SslStream);
@@ -148,26 +156,38 @@ namespace BifrostQL.Server.Pgwire
         public TimeSpan WriteTimeout { get; set; } = TimeSpan.FromSeconds(60);
 
         /// <summary>
-        /// Maximum authentication attempts (SCRAM or cleartext) admitted per connection source
-        /// (client IP) within <see cref="AuthRateLimitWindow"/> before further attempts from
-        /// that source are refused. Both methods verify through PBKDF2, so an unbounded
-        /// attempt rate is a CPU-exhaustion vector; the refusal happens BEFORE any credential
-        /// lookup or hash work and answers with the SAME invalid_password wire shape as a
-        /// wrong password (no throttle-state oracle). Enforced by <see cref="PgAuthRateLimiter"/>.
-        /// Default 100.
+        /// Failed authentication attempts (SCRAM or cleartext) admitted from one address (client IP)
+        /// within <see cref="AuthRateLimitWindow"/>, over all login names, before further attempts from it
+        /// are refused with <c>invalid_password</c>. A sign-in does not count, nor does an attempt the
+        /// credential store gave no answer for; an attempt still in progress does until it ends, and so
+        /// does one the client left before it sent a password. Default 100.
+        /// <para>Both methods verify through PBKDF2, so an unbounded attempt rate is a CPU-exhaustion
+        /// vector; the refusal happens BEFORE any credential lookup or hash work and answers with the
+        /// SAME wire shape as a wrong password (no throttle-state oracle). Enforced by
+        /// <see cref="PgAuthRateLimiter"/>.</para>
         /// </summary>
         public int MaxAuthAttemptsPerSource { get; set; } = 100;
 
         /// <summary>
-        /// Maximum authentication attempts admitted against one login name within
-        /// <see cref="AuthRateLimitWindow"/>, whatever their source. Each connection carries one
-        /// attempt, but reconnecting is free, so without this axis many source addresses could
-        /// guess one account without bound. Every connection counts, successful or not, so size
-        /// it above the rate at which a connection pool for one login reconnects. Default 100.
+        /// Failed authentication attempts admitted from one address to one login name within
+        /// <see cref="AuthRateLimitWindow"/> before that address's further attempts on that login are
+        /// refused. Other addresses keep their own count. A sign-in does not count. Default 10.
+        /// <para>An attempt still in progress counts too, until the address has signed in to the login;
+        /// from then on only finished failures do, and <see cref="MaxAuthAttemptsPerSource"/> bounds how
+        /// many run at once. So set it above the number of connections a pool opens at the same moment
+        /// before its first one is signed in.</para>
         /// </summary>
-        public int MaxAuthAttemptsPerAccount { get; set; } = 100;
+        public int MaxAuthAttemptsPerAccount { get; set; } = 10;
 
-        /// <summary>The fixed window over which both auth caps are counted. Default 1 minute.</summary>
+        /// <summary>
+        /// Failed authentication attempts admitted to one login name from all addresses together within
+        /// <see cref="AuthRateLimitWindow"/> before attempts on that login are refused. An address that
+        /// signed in to the login in the last 24 hours is not refused by this limit. That is remembered in
+        /// memory, so after a restart an address has to sign in once more. Default 100.
+        /// </summary>
+        public int MaxAuthAttemptsPerAccountAcrossSources { get; set; } = 100;
+
+        /// <summary>The fixed window over which the three authentication limits are counted. Default 1 minute.</summary>
         public TimeSpan AuthRateLimitWindow { get; set; } = TimeSpan.FromMinutes(1);
 
         /// <summary>

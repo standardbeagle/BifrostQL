@@ -119,7 +119,12 @@ namespace BifrostQL.Server.Test.Pgwire
         {
             var (type, body) = await ReadBackendAsync();
             RequireAuth(type, body, PgWireProtocol.AuthCleartextPassword);
+            await SendPasswordAsync(password);
+        }
 
+        /// <summary>Answers a cleartext password request the test has already read.</summary>
+        public async Task SendPasswordAsync(string password)
+        {
             using var msg = new MemoryStream();
             WriteCString(msg, password);
             await WriteFrontendAsync(PgWireProtocol.PasswordMessage, msg.ToArray());

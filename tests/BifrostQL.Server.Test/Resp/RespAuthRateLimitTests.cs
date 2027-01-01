@@ -81,13 +81,13 @@ namespace BifrostQL.Server.Test.Resp
         {
             var now = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
             var limiter = new RespAuthRateLimiter(
-                maxPerSource: 100, maxPerAccount: 2, window: Window, clock: () => now);
+                maxPerSource: 100, maxPerSourceAndAccount: 100, maxPerAccount: 2, window: Window, clock: () => now);
 
-            limiter.TryAttempt("10.0.0.1", "victim").Should().BeTrue();
-            limiter.TryAttempt("10.0.0.2", "victim").Should().BeTrue();
-            limiter.TryAttempt("10.0.0.3", "victim").Should().BeFalse(
+            limiter.TryBegin("10.0.0.1", "victim", out _).Should().BeTrue();
+            limiter.TryBegin("10.0.0.2", "victim", out _).Should().BeTrue();
+            limiter.TryBegin("10.0.0.3", "victim", out _).Should().BeFalse(
                 "the per-account window is at its cap although no source has spent its budget");
-            limiter.TryAttempt("10.0.0.3", "other").Should().BeTrue(
+            limiter.TryBegin("10.0.0.3", "other", out _).Should().BeTrue(
                 "the account cap is per login, not per source: a different login from the same source is admitted");
         }
 
@@ -103,16 +103,16 @@ namespace BifrostQL.Server.Test.Resp
         {
             var now = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
             var limiter = new RespAuthRateLimiter(
-                maxPerSource: 100, maxPerAccount: 1, window: Window, clock: () => now);
+                maxPerSource: 100, maxPerSourceAndAccount: 100, maxPerAccount: 1, window: Window, clock: () => now);
             var huge = new string('u', 1 << 20);
 
-            limiter.TryAttempt("10.0.0.1", huge + "a").Should().BeTrue();
-            limiter.TryAttempt("10.0.0.2", huge + "b").Should().BeTrue(
+            limiter.TryBegin("10.0.0.1", huge + "a", out _).Should().BeTrue();
+            limiter.TryBegin("10.0.0.2", huge + "b", out _).Should().BeTrue(
                 "a different account name has its own window, however long the shared prefix");
-            limiter.TryAttempt("10.0.0.3", huge + "a").Should().BeFalse(
+            limiter.TryBegin("10.0.0.3", huge + "a", out _).Should().BeFalse(
                 "the same account name maps to the same window");
 
-            limiter.TrackedKeys.Should().OnlyContain(k => k.Length <= 2 + 64,
+            limiter.TrackedKeys.Should().OnlyContain(k => k.Length <= 2 + "10.0.0.1|".Length + 64,
                 "an account key is stored as a fixed-size digest, never the raw wire string");
         }
 
@@ -158,6 +158,44 @@ namespace BifrostQL.Server.Test.Resp
                 "a reconnect from an unknown address draws on the same per-source budget");
         }
 
+        [Fact]
+        public async Task Sign_ins_do_not_use_up_the_window()
+        {
+            await using var fixture = await StartAsync(new FakeTimeProvider(), attemptsPerSource: 3);
+
+            for (var signIn = 1; signIn <= 10; signIn++)
+            {
+                await fixture.Client.SendCommandAsync("AUTH", "alice", "s3cret");
+                (await ReplyAsync(fixture)).Should().BeOfType<RespSimpleString>($"sign-in {signIn} has the right password");
+            }
+        }
+
+        [Fact]
+        public async Task Failures_from_other_addresses_do_not_refuse_an_address_that_signed_in()
+        {
+            var handler = Handler(AliceStore(), new RespWireOptions { MaxAuthAttemptsPerAccount = 2 });
+            (await AuthOnceAsync(handler, "10.0.0.1", "s3cret")).Should().Be("+OK\r\n");
+
+            for (var i = 0; i < 120; i++)
+                await AuthOnceAsync(handler, $"10.1.0.{i}", "wrong");
+
+            (await AuthOnceAsync(handler, "10.0.0.1", "s3cret")).Should().Be("+OK\r\n");
+        }
+
+        [Fact]
+        public async Task An_unreachable_credential_store_uses_up_no_window()
+        {
+            var store = new FaultingStore(AliceStore()) { Down = true };
+            var handler = Handler(store, new RespWireOptions { MaxAuthAttemptsPerAccount = 2, MaxAuthAttemptsPerSource = 2 });
+            for (var i = 0; i < 5; i++)
+                await FluentActions.Awaiting(() => AuthOnceAsync(handler, "10.0.0.1", "s3cret"))
+                    .Should().ThrowAsync<TimeoutException>();
+
+            store.Down = false;
+
+            (await AuthOnceAsync(handler, "10.0.0.1", "s3cret")).Should().Be("+OK\r\n");
+        }
+
         // ---- fixtures --------------------------------------------------------
 
         private static Task<RespFixture> StartAsync(TimeProvider clock, int attemptsPerSource)
@@ -184,6 +222,43 @@ namespace BifrostQL.Server.Test.Resp
             };
 
             return RespFixture.StartAsync(store, RespFixture.EmptyServices(), options, clock);
+        }
+
+        private static FakeRespCredentialStore AliceStore() => new FakeRespCredentialStore().Add(
+            "alice", "s3cret",
+            new ClaimsPrincipal(new ClaimsIdentity(
+                new[] { new Claim(ClaimTypes.NameIdentifier, "user-alice") }, "resp")));
+
+        private static RespConnectionHandler Handler(IRespCredentialStore store, RespWireOptions options)
+        {
+            options.AllowCleartextAuth = true; // the test transport is not TLS
+            return new RespConnectionHandler(
+                store, BifrostAuthContextFactory.Instance, RespFixture.EmptyServices(), options);
+        }
+
+        /// <summary>One connection from <paramref name="source"/> that sends one AUTH as alice; returns the raw
+        /// reply, or throws what ended the connection.</summary>
+        private static async Task<string> AuthOnceAsync(RespConnectionHandler handler, string source, string password)
+        {
+            var transport = new StalledReaderTransport();
+            using var stop = new CancellationTokenSource();
+            var session = handler.HandleConnectionAsync(transport.ServerStream, stop.Token, source: source);
+            await transport.SendAsync(System.Text.Encoding.ASCII.GetBytes(
+                $"*3\r\n$4\r\nAUTH\r\n$5\r\nalice\r\n${password.Length}\r\n{password}\r\n"));
+            var reply = transport.ReadAvailableAsync();
+            await (await Task.WhenAny(reply, session)).WaitAsync(TimeSpan.FromSeconds(10));
+            var answer = System.Text.Encoding.ASCII.GetString(await reply.WaitAsync(TimeSpan.FromSeconds(10)));
+            stop.Cancel();
+            await session.WaitAsync(TimeSpan.FromSeconds(10));
+            return answer;
+        }
+
+        private sealed class FaultingStore(IRespCredentialStore inner) : IRespCredentialStore
+        {
+            public bool Down { get; set; }
+
+            public Task<RespLogin?> FindAsync(string username, CancellationToken cancellationToken) =>
+                Down ? throw new TimeoutException("the store is down") : inner.FindAsync(username, cancellationToken);
         }
 
         private static string Message(RespValue? reply) =>

@@ -56,6 +56,12 @@ namespace BifrostQL.Server.Pgwire
                 throw new ArgumentOutOfRangeException(nameof(_options.ScramSaltLength), _options.ScramSaltLength,
                     $"pgwire ScramSaltLength must be 1..{PgScramVerifier.MaxSaltLength}: it is the salt length of the credential store's verifiers.");
 
+            if (_options.AuthMethod == PgAuthMethod.ScramSha256 && string.IsNullOrEmpty(_options.DecoySaltSecret))
+                _logger.LogWarning(
+                    "pgwire: DecoySaltSecret is not set, so the salt answered for an unknown login name comes from a " +
+                    "random key made at start: it changes with a restart and differs between instances. Set " +
+                    "DecoySaltSecret to the same value on every instance to keep it the same.");
+
             if (_options.AuthMethod == PgAuthMethod.Cleartext && _options.AllowCleartextPasswordWithoutTls)
                 _logger.LogWarning(
                     "pgwire: AllowCleartextPasswordWithoutTls is ON — passwords may cross the wire in the " +

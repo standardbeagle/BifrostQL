@@ -4,6 +4,7 @@ using System.Security.Claims;
 using BifrostQL.Server.Resp;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace BifrostQL.Server.Test.Resp
 {
@@ -98,6 +99,13 @@ namespace BifrostQL.Server.Test.Resp
             IRespCredentialStore store, IServiceProvider services, RespWireOptions options,
             TimeProvider? timeProvider, IPasswordHasher<string>? passwordHasher,
             params IRespCommandHandler[] dataHandlers)
+            => await StartAsync(store, services, options, timeProvider, passwordHasher, logger: null, dataHandlers);
+
+        /// <summary>As above, with a logger for the handler.</summary>
+        public static async Task<RespFixture> StartAsync(
+            IRespCredentialStore store, IServiceProvider services, RespWireOptions options,
+            TimeProvider? timeProvider, IPasswordHasher<string>? passwordHasher, ILogger<RespConnectionHandler>? logger,
+            params IRespCommandHandler[] dataHandlers)
         {
             var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
@@ -110,7 +118,7 @@ namespace BifrostQL.Server.Test.Resp
 
             var handler = new RespConnectionHandler(
                 store, services.GetService<IBifrostAuthContextFactory>() ?? BifrostAuthContextFactory.Instance, services, options,
-                dataHandlers.Length > 0 ? dataHandlers : null, logger: null, connectionLimiter: null, timeProvider: timeProvider,
+                dataHandlers.Length > 0 ? dataHandlers : null, logger: logger, connectionLimiter: null, timeProvider: timeProvider,
                 passwordHasher: passwordHasher);
             // Close the server socket when the handler returns (QUIT / protocol-error / EOF), exactly
             // as Kestrel closes the connection when OnConnectedAsync returns — so a client blocked on a

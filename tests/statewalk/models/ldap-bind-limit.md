@@ -19,14 +19,16 @@ stateDiagram-v2
     Connected --> Connected : beginWrong by client when not known and failures < 2 and slots < 3 and svc.failures < 3
     Connected --> Connected : heldSignsIn [heldRight > 0]
     Connected --> Connected : heldFails [heldWrong > 0]
+    Connected --> Connected : heldLosesTheStore [heldWrong > 0]
     Connected --> Connected : beginRight by client when known and failures < 2 and slots < 3
     Connected --> Connected : beginWrong by client when known and failures < 2 and slots < 3
     Connected --> Connected : knownSignsIn [freeRight > 0]
     Connected --> Connected : knownFails [freeWrong > 0]
+    Connected --> Connected : knownLosesTheStore [freeWrong > 0]
 ```
 
 ```text
-contract: ldap-bind-limit (fixture nobody-has-bound)
+contract: ldap-bind-limit (fixture nobody-has-signed-in)
 kind: application
 actors: client (client)
 
@@ -48,7 +50,7 @@ machine Account (instances svc)
       data: set away.failures 0
       data: set away.slots 0
       data: set away.wrong 0
-    dayPasses [environment]: 24 hours pass without a bind; nothing is in progress
+    dayPasses [environment]: 24 hours pass without a sign-in; nothing is in progress
       else: changes nothing
       requires: home.inProgress == 0 and away.inProgress == 0
       data: set failures 0
@@ -64,9 +66,9 @@ machine Account (instances svc)
 
 machine Address (instances home, away)
   observable states:
-    Connected: the address may send binds
+    Connected: the address may sign in
   data:
-    inProgress (int, initially 0): the address's binds that have no answer yet
+    inProgress (int, initially 0): the address's sign-ins that have no answer yet
     known (bool, initially false): (not stated in the model)
     failures (int, initially 0): (not stated in the model)
     slots (int, initially 0): (not stated in the model)
@@ -76,20 +78,21 @@ machine Address (instances home, away)
     freeRight (int, initially 0): (not stated in the model)
     freeWrong (int, initially 0): (not stated in the model)
   rule only-failures-count: failures == wrong + heldRight + heldWrong
+  rule slots-are-held-or-failed: slots == wrong + inProgress
   rule guesses-from-a-new-address: not known => wrong + heldWrong <= 2
   rule guesses-from-any-address: wrong + heldWrong + freeWrong <= 3
   actions:
-    beginRight (by client): a bind with the right password arrives
+    beginRight (by client): a sign-in with the right password arrives
       case known and failures < 2 and slots < 3: add inProgress 1; add slots 1; add freeRight 1
       case not known and failures < 2 and slots < 3 and svc.failures < 3: add inProgress 1; add slots 1; add heldRight 1; add failures 1; add svc.failures 1
       refusals: (not stated in the model)
       controls: (not stated in the model)
-    beginWrong (by client): a bind with a wrong password arrives
+    beginWrong (by client): a sign-in with a wrong password arrives
       case known and failures < 2 and slots < 3: add inProgress 1; add slots 1; add freeWrong 1
       case not known and failures < 2 and slots < 3 and svc.failures < 3: add inProgress 1; add slots 1; add heldWrong 1; add failures 1; add svc.failures 1; add svc.guessed 1
       refusals: (not stated in the model)
       controls: (not stated in the model)
-    heldSignsIn [environment]: a right password is verified; the bind began before the address was known
+    heldSignsIn [environment]: a right password is verified; the sign-in began before the address was known
       else: changes nothing
       requires: heldRight > 0
       data: add inProgress -1
@@ -98,19 +101,28 @@ machine Address (instances home, away)
       data: add failures -1
       data: add svc.failures -1
       data: set known true
-    heldFails [environment]: a wrong password is verified; the bind began before the address was known
+    heldFails [environment]: a wrong password is verified; the sign-in began before the address was known
       else: changes nothing
       requires: heldWrong > 0
       data: add inProgress -1
       data: add heldWrong -1
       data: add wrong 1
-    knownSignsIn [environment]: a right password is verified; the bind began when the address was known
+    heldLosesTheStore [environment]: the credential store gives no answer, so a wrong password is not checked; the sign-in began before the address was known
+      else: changes nothing
+      requires: heldWrong > 0
+      data: add inProgress -1
+      data: add heldWrong -1
+      data: add slots -1
+      data: add failures -1
+      data: add svc.failures -1
+      data: add svc.guessed -1
+    knownSignsIn [environment]: a right password is verified; the sign-in began when the address was known
       else: changes nothing
       requires: freeRight > 0
       data: add inProgress -1
       data: add freeRight -1
       data: add slots -1
-    knownFails [environment]: a wrong password is verified; the bind began when the address was known
+    knownFails [environment]: a wrong password is verified; the sign-in began when the address was known
       else: changes nothing
       requires: freeWrong > 0
       data: add inProgress -1
@@ -118,6 +130,12 @@ machine Address (instances home, away)
       data: add wrong 1
       data: add failures 1
       data: add svc.failures 1
+    knownLosesTheStore [environment]: the credential store gives no answer, so a wrong password is not checked; the sign-in began when the address was known
+      else: changes nothing
+      requires: freeWrong > 0
+      data: add inProgress -1
+      data: add freeWrong -1
+      data: add slots -1
 
 rules:
   guesses-from-all-new-addresses: svc.guessed <= 3

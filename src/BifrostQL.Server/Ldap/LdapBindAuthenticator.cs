@@ -76,7 +76,7 @@ namespace BifrostQL.Server.Ldap
             var account = bind.Name ?? string.Empty;
             var password = bind.SimplePassword;
             LdapBindRateLimiter.Attempt? attempt = null;
-            var signedIn = false;
+            var outcome = LdapBindRateLimiter.Outcome.Failed;
             try
             {
                 // Anonymous bind (zero-length DN + zero-length password): gated separately (criterion 4).
@@ -84,8 +84,8 @@ namespace BifrostQL.Server.Ldap
                     return Anonymous(account, source);
 
                 // Rate limit before any hash work; a trip costs nothing (criterion 3). The attempt is
-                // completed in the finally below, so one that throws or is cancelled counts as failed.
-                if (!_rateLimiter.TryBind(source, account, out var admitted))
+                // completed in the finally below, so one that throws after the lookup counts as failed.
+                if (!_rateLimiter.TryBegin(source, account, out var admitted))
                     return Fail(LdapBindOutcome.RateLimited, account, source);
                 attempt = admitted;
 
@@ -100,10 +100,13 @@ namespace BifrostQL.Server.Ldap
 
                 // Resolve. A store fault must never reach the wire (invariant 3): log it, treat the DN
                 // as unknown, and still run the decoy verify below so the timing profile is unchanged.
+                // Without an answer from the store no password is checked, so the bind does not count.
                 LdapCredentialRecord? record;
+                outcome = LdapBindRateLimiter.Outcome.NotChecked;
                 try
                 {
                     record = await _store.FindAsync(account, ct);
+                    outcome = LdapBindRateLimiter.Outcome.Failed;
                 }
                 catch (Exception ex)
                 {
@@ -118,7 +121,9 @@ namespace BifrostQL.Server.Ldap
                 var matches = VerifyFailingClosed(password, record?.PasswordHash ?? _hasher.DecoyHash);
                 var credentialOk = record is not null && record.Enabled && matches;
                 if (!credentialOk)
-                    return Fail(LdapBindOutcome.InvalidCredentials, account, source);
+                    return Fail(
+                        outcome == LdapBindRateLimiter.Outcome.NotChecked ? LdapBindOutcome.StoreUnavailable : LdapBindOutcome.InvalidCredentials,
+                        account, source);
 
                 // Project the candidate principal through the shared factory. A subject-less principal
                 // projects to an empty context (rejected); an unmapped issuer throws (rejected). Both
@@ -129,14 +134,14 @@ namespace BifrostQL.Server.Ldap
                 if (userContext is null)
                     return Fail(LdapBindOutcome.InvalidCredentials, account, source);
 
-                signedIn = true;
+                outcome = LdapBindRateLimiter.Outcome.SignedIn;
                 Audit(LdapBindOutcome.Success, account, source);
                 return LdapBindResult.Success(userContext);
             }
             finally
             {
                 if (attempt is { } completed)
-                    _rateLimiter.Complete(completed, signedIn);
+                    _rateLimiter.Complete(completed, outcome);
                 // Secret hygiene: wipe the presented password on every path (success or failure).
                 if (password is { Length: > 0 })
                     CryptographicOperations.ZeroMemory(password);

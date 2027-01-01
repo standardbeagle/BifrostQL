@@ -179,8 +179,10 @@ namespace BifrostQL.Server.Ldap
 
         /// <summary>
         /// Failed binds admitted from one address within <see cref="BindRateLimitWindow"/>, over all
-        /// accounts, before further binds from it are refused. A successful bind does not count; one
-        /// still being verified does until it succeeds. Default 100.
+        /// accounts, before further binds from it are refused. A successful bind does not count, nor does
+        /// one the credential store gave no answer for; one still being verified does until it ends.
+        /// Default 100.
+        /// Counted this way in versions after NuGet <c>0.4.1326</c>.
         /// </summary>
         public int MaxBindAttemptsPerSource { get; set; } = 100;
 
@@ -188,6 +190,7 @@ namespace BifrostQL.Server.Ldap
         /// Failed binds admitted from one address to one bind DN within
         /// <see cref="BindRateLimitWindow"/> before that address's further binds to that DN are
         /// refused. Other addresses keep their own count. A successful bind does not count. Default 10.
+        /// Counted this way in versions after NuGet <c>0.4.1326</c>.
         /// <para>A bind still being verified counts too, until the address has signed in to the DN; from
         /// then on only finished failures do, and <see cref="MaxBindAttemptsPerSource"/> bounds how many
         /// run at once.</para>
@@ -199,6 +202,7 @@ namespace BifrostQL.Server.Ldap
         /// <see cref="BindRateLimitWindow"/> before binds to that DN are refused. An address that
         /// signed in to the DN in the last 24 hours is not refused by this limit. That is remembered in
         /// memory, so after a restart an address has to sign in once more. Default 100.
+        /// In versions after NuGet <c>0.4.1326</c>.
         /// </summary>
         public int MaxBindAttemptsPerAccountAcrossSources { get; set; } = 100;
 

@@ -32,7 +32,7 @@ export async function signedInStage(stage, {name, schema, metadata, people, port
     if (JSON.stringify(Metadata) !== JSON.stringify(rules)) throw new Error("the host's appsettings.json does not hold the film's rules");
     return {body: settingsPage('appsettings.json', 'the BifrostQL host', {BifrostQL: {Metadata}}, {size, mark: mark ?? rules})};
   };
-  stage.state.people = people;
+  stage.state.people = Object.fromEntries(Object.entries(people).map(([who, p]) => [who, {...p, token: signed.claims[who]}]));
   stage.state.db = {name: db.name};
   return {db, host, restart: start}; // restart(rules): the same host with other rules
 }

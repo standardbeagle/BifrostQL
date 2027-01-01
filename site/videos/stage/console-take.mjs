@@ -32,9 +32,11 @@ export async function consoleTake(d, {colors = {}} = {}) {
     try { await change(); } finally { await d.sleep(150); await d.page.evaluate(() => window.__stage.uncover()); await d.sleep(260); }
   };
   const single = async () => { if (side) { await unsplit(d); side = false; } };
-  const caller = (who) => ({name: who[0].toUpperCase() + who.slice(1), role: people[who].role, color: colors[who]});
-  const setGraphql = (who, request, extra = {}, frame = cf()) => frame.evaluate((c) => window.consoleSet(c),
-    {title: 'GraphQL', endpoint: '', action: `graphql-${who}`, request, caller: caller(who), ...extra});
+  // `claims: true` prints what the person's token says under the header, decoded as it is sent.
+  const caller = (who, claims) => ({name: who[0].toUpperCase() + who.slice(1), role: people[who].role, color: colors[who],
+    ...(claims && {claims: people[who].token, keys: ['sub', 'role']})});
+  const setGraphql = (who, request, {claims, ...extra} = {}, frame = cf()) => frame.evaluate((c) => window.consoleSet(c),
+    {title: 'GraphQL', endpoint: '', action: `graphql-${who}`, request, caller: caller(who, claims), ...extra});
   const setSql = (frame, request, extra = {}) => frame.evaluate((c) => window.consoleSet(c),
     {title: 'SQL Server', endpoint: db.name, action: 'sql-rows', request, ...extra});
   const page = (path) => showMain(d, at(path), ready, {cover: false});

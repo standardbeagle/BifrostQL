@@ -42,6 +42,7 @@ namespace BifrostQL.Core.Modules.Crypto
 
             var result = new Dictionary<string, object?>(data, StringComparer.OrdinalIgnoreCase);
             var errors = new List<string>();
+            var valueRefusals = 0;
 
             var isApprovedReplay = ApprovedReplay.Of(context.MutationState) is not null;
 
@@ -73,10 +74,12 @@ namespace BifrostQL.Core.Modules.Crypto
             // here, before encryption. An approved replay carries ciphertext validated at enqueue.
             if (!isApprovedReplay)
             {
+                var before = errors.Count;
                 foreach (var column in table.Columns)
                     if (IsEncrypted(column))
                         Validation.ExtendedServerValidationTransformer.ValidatePlaintext(
                             table, column, mutationType, data, context, errors);
+                valueRefusals = errors.Count - before;
             }
 
             foreach (var (key, value) in data)
@@ -144,6 +147,9 @@ namespace BifrostQL.Core.Modules.Crypto
                 MutationType = mutationType,
                 Data = result,
                 Errors = errors.ToArray(),
+                // A missing key manager is the server's fault, so only a refusal made wholly of
+                // plaintext rules is the caller's value.
+                RefusesValue = errors.Count > 0 && errors.Count == valueRefusals,
                 AdditionalFilter = mutationType == MutationType.Update ? ReEncryptionPredicate(table, context) : null,
             };
         }

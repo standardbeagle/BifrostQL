@@ -64,6 +64,9 @@ namespace BifrostQL.UI.NativeBridge
             CancellationToken ct)
         {
             var unpooled = new DbConnectionStringBuilder { ConnectionString = active.ConnectionString, ["Pooling"] = "False" };
+            // The editor sends no parameters: without this, MySqlConnector refuses a script's own @variables.
+            if (active.Provider == BifrostDbProvider.MySql)
+                unpooled["Allow User Variables"] = "True";
             var factory = DbConnFactoryResolver.Create(unpooled.ConnectionString, active.Provider);
             await using var conn = factory.GetConnection();
 

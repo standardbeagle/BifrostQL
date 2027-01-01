@@ -151,6 +151,12 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **The engine metrics count every write.** Only a write that changed a row was counted, always as a success, so a
+  failing or refused write did not show, and writes had no durations. Each mutation field and each adapter write is
+  now one `write` request with an outcome of `success`, `error` or `denied`, and records its transformer and SQL
+  durations. A batch or a nested save is one request, not one per row. A write that matched no row, or was queued for
+  approval, is a success. A replayed operation id is not counted. The public class `EngineMetricsMutationObserver`
+  is removed; `AddBifrostPrometheus` is all a host needs.
 - **Aggregates over a composite foreign key count only the row's own relations.** A declarative MCP include's
   `aggregate` joined on the first key column alone, so it summed and counted other rows' records. GraphQL `_agg`,
   which refused a composite key, now answers, joining on every column, and both now answer on a table whose primary
@@ -289,6 +295,12 @@ apply each breaking or behaviour-change step on the way.
   `PERMISSION_DENIED` and can be tried again once it is granted. A dialect of your own can override the new
   `ISqlDialect.IdentityInsert`.
 
+- **The server sets the columns that say who deleted a row and when.** The columns `soft-delete` and `soft-delete-by`
+  name, and those marked `populate: deleted-on` or `deleted-by`, are written by a delete or a restore only. An
+  insert or update may still carry them, so a whole row can be sent back: the values are ignored, as for `created-by`.
+  An update that carries nothing else answers `NO_UPDATE_COLUMNS`; an upsert of an existing row or a `save`/`sync`
+  node like that writes nothing.
+
 - **A delete that names a SQL Server `rowversion` works.** It failed with `DATABASE_ERROR`, and so did the undo of an
   insert into a table whose concurrency token is one.
 
@@ -343,6 +355,29 @@ apply each breaking or behaviour-change step on the way.
   PostgreSQL or SQLite is refused the same way. An update that sets the values the row already holds is still
   approved. A client's own write that matches no row is the no-op it was.
 
+- **Approving a queued update no longer overwrites somebody else's edit.** On a table with `approval` and
+  `concurrency-token`, the queue kept the raised token, not the one the requester had read. So an update of a row
+  nobody had touched answered `CONFLICT` and could never be approved, and an update of a row somebody had edited
+  once since the request was written over that edit. A date-time token always answered `CONFLICT`, and a SQL Server
+  `rowversion` was refused as missing. The queue now keeps the version the requester read: `approve` writes the row
+  if it is still at that version and raises the token once, and otherwise answers `CONFLICT` and leaves the change
+  `pending`.
+  **Updates of such a table that were queued before this version can't be approved.** They don't say which version
+  the requester read. `approve` answers `CONFLICT` for them: reject them and have them sent again.
+
+- **Approving a queued delete asks its condition.** A delete that sent more than the key, such as
+  `orders(delete: { id: 1, status: "draft" })`, was approved by key alone, so the row went even when its status had
+  changed since the request. `approve` now applies the condition the requester sent. When it no longer holds, `approve`
+  answers `CONFLICT`, the row stays, and the change stays `pending`. This includes deletes that are already queued.
+
+- **More queued changes can be approved.** A change to an enum column was refused as not a valid value. A change
+  to a table whose policy closes a column that BifrostQL fills itself, such as `policy-write-deny: updated_by`, was
+  refused with `ACCESS_DENIED`. A change of either kind that is already queued must be rejected and sent again.
+  A change that writes an infinity or a NaN to a floating-point column could not be queued at all.
+  A time that server code or a typed protocol sends is now written as the same write without the gate writes it, in
+  every date-time column and not only the concurrency token. MySQL refused such a UTC time with `INVALID_VALUE` at
+  `approve`, and SQLite stored the time in another spelling.
+
 - **A `pattern`, `minlength` or `maxlength` the server cannot use is refused at startup.** A pattern with a
   backreference or a lookaround loaded, and then every write with a value in that column answered `DATABASE_ERROR`; a
   length like `ten` failed every write of its table and every `_dbSchema` read. The configuration is now invalid, and the
@@ -372,6 +407,27 @@ apply each breaking or behaviour-change step on the way.
 
 - **`LEN` in a computed expression counts characters on MySQL.** It counted bytes, so `LEN` of `José` answered 5 where
   the other engines answer 4. `BYTE_LEN` still counts the bytes of a binary value.
+
+- **Workflow definitions that cannot be loaded refuse every request before it writes.** With two workflows of one
+  name the host answered reads, and every write answered `INVALID_OPERATION` although its row was stored. Reads and
+  writes now answer `The server's BifrostQL configuration is invalid; an operator must correct it. The server log
+  names the problem.`, and the log names the workflow. `IWorkflowRunner.RunAsync` returns a failed run with that
+  message and the code `invalid_configuration`. An observer of a committed write that cannot be built is logged and no
+  longer turns the write's answer into an error.
+
+- **A state transition made by a triggered workflow starts no other workflow.** That was documented, and held for
+  `on-mutation` triggers only, so two workflows could move a row back and forth without end. The transition is still
+  audited. If you chained `on-state-transition` workflows, put the later steps in the first one. Transitions made by a
+  client or by a manual workflow start workflows as before.
+
+- **The trace of a workflow's `parallel` step lists its inner steps.** They were missing, so a failed run did not say
+  which one failed. They come before the `parallel` entry, in the order you wrote them. A step that never ran because
+  another one had failed says `Workflow step did not run, because another step failed.`
+
+- **A workflow's insert step hands on the key of the row it wrote.** Its output held only the values sent, so
+  `{{ steps.order.id }}` was null. It now has the key columns too, by GraphQL field name, for a number the database
+  gave (0 included), also as part of a composite key. A key that a column default or a trigger fills is known only for
+  a single-column key on PostgreSQL.
 
 - **A broken state machine names the key that is wrong.** Model load logged a state-machine mistake as
   `[state-column]: 'status' - Invalid state-machine metadata.` The line now names the key, its value and the reason,

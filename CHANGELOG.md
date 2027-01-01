@@ -280,6 +280,9 @@ apply each breaking or behaviour-change step on the way.
   uniqueidentifier belongs, or a number out of range, answered `DATABASE_ERROR` on SQL Server, and some bad dates did on
   MySQL. Both now answer `INVALID_VALUE`, as PostgreSQL did: SQLSTATE `22000` over pgwire, where it was `HV000`. The
   database's own text stays in the server log.
+- **The Redis port serves `HMGET` and `HMSET`.** StackExchange.Redis sends them for `HashGet` and `HashSet` with several
+  fields, and got `ERR unknown command`. `HMGET` answers each field as `HGET` does, in one read. `HMSET` writes as `HSET`
+  does and answers `OK`, or nil when it reached no row, which that client throws on.
 - **`MGET` and `EXISTS` on text, date and GUID keys read each table in one statement.** Every key not found cost a
   statement of its own, and a date key in `yyyy-MM-dd` form cost one even when found. A key is now read alone only when
   it could be another spelling of a row the batch returned, such as a different case under a case-insensitive collation.

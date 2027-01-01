@@ -2,6 +2,7 @@ using System.Text.Json;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
 using BifrostQL.Core.Resolvers;
+using BifrostQL.Core.Schema;
 using BifrostQL.Server.SchemaReload;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -171,6 +172,8 @@ namespace BifrostQL.Mcp
                     errors.Add($"{prefix} at params.{name}.default references value '{defaultValue}' outside enum values.");
             }
 
+            CheckParameterUse(tool, errors);
+
             if (tool.Mutation is { } mutation)
             {
                 ValidateMutationTool(tool, mutation, model, errors);
@@ -205,7 +208,10 @@ namespace BifrostQL.Mcp
                 foreach (var field in include.Fields ?? [])
                     CheckColumn(related, field, $"{path}.fields", errors);
                 if (include.Filter is { ValueKind: JsonValueKind.Object } filter)
+                {
                     ValidateFilterColumns(filter, related, $"{path}.filter", errors);
+                    CheckNoParameterReference(tool, filter, $"{path}.filter", errors);
+                }
                 if (include.Aggregate is { } aggregate)
                 {
                     foreach (var (operation, column) in new[]
@@ -214,11 +220,83 @@ namespace BifrostQL.Mcp
                         ("min", aggregate.Min), ("max", aggregate.Max),
                     })
                     {
-                        if (column is not null)
-                            CheckColumn(related, column, $"{path}.aggregate.{operation}", errors);
+                        if (column is null)
+                            continue;
+                        CheckColumn(related, column, $"{path}.aggregate.{operation}", errors);
+                        if (operation is "sum" or "avg")
+                            CheckNumeric(model, related, column, $"{path}.aggregate.{operation}", errors);
                     }
                 }
             }
+        }
+
+        // A parameter is advertised to the caller, so one the tool never reads, or a default it
+        // never applies, is a promise the call does not keep.
+        private static void CheckParameterUse(DeclarativeToolDefinition tool, List<string> errors)
+        {
+            var byId = tool.Mutation is { } mutation ? mutation.ById : tool.Root.ById;
+            var used = new HashSet<string>(StringComparer.Ordinal);
+            if (byId is not null)
+                used.Add(byId);
+            if (tool.Mutation is { } write)
+                used.UnionWith(write.Values.Values.Select(TryParameterReference).OfType<string>());
+            else if (tool.Include.Any(include => include.DetailGate == "full"))
+                used.Add("detail");
+
+            foreach (var (name, parameter) in tool.Params)
+            {
+                var path = $"Tool '{tool.Name}' at params.{name}";
+                if (!used.Contains(name))
+                    errors.Add($"{path} is declared but never used.");
+                else if (parameter.Default is not { } value)
+                    continue;
+                else if (name == byId)
+                    errors.Add($"{path}.default is ignored: a byId parameter must be sent on every call.");
+                else if (parameter.Type != "enum" && !MatchesType(tool.Name, name, value, parameter))
+                    errors.Add($"{path}.default must be a value of the declared type '{parameter.Type}'.");
+            }
+        }
+
+        // The rule a call's argument meets, so a default cannot bind what a caller could not send.
+        private static bool MatchesType(
+            string toolName, string name, JsonElement value, DeclarativeToolParameter parameter)
+        {
+            if (parameter.Type == "id")
+                return value.ValueKind is JsonValueKind.String or JsonValueKind.Number or JsonValueKind.Array;
+            try
+            {
+                DeclarativeMutationTool.ValidateArgument(toolName, name, value, parameter);
+                return true;
+            }
+            catch (ToolPromptException)
+            {
+                return false;
+            }
+        }
+
+        // A filter is fixed text: "$name" there is matched as written, never replaced.
+        private static void CheckNoParameterReference(
+            DeclarativeToolDefinition tool, JsonElement filter, string path, List<string> errors)
+        {
+            if (TryParameterReference(filter) is { } name && tool.Params.ContainsKey(name))
+                errors.Add($"{path} uses '${name}', but a filter cannot use parameters; the text would be matched as written.");
+            else if (filter.ValueKind == JsonValueKind.Object)
+                foreach (var property in filter.EnumerateObject())
+                    CheckNoParameterReference(tool, property.Value, path, errors);
+            else if (filter.ValueKind == JsonValueKind.Array)
+                foreach (var item in filter.EnumerateArray())
+                    CheckNoParameterReference(tool, item, path, errors);
+        }
+
+        // An unknown column is CheckColumn's to report.
+        private static void CheckNumeric(
+            IDbModel model, IDbTable table, string name, string path, List<string> errors)
+        {
+            var column = table.Columns.FirstOrDefault(candidate =>
+                string.Equals(candidate.DbName, name, StringComparison.OrdinalIgnoreCase));
+            if (column is not null &&
+                !AggregateSurface.IsNumeric(model.TypeMapper.GetGraphQlType(column.EffectiveDataType)))
+                errors.Add($"{path} column '{name}' is not numeric.");
         }
 
         private static void ValidateMutationTool(

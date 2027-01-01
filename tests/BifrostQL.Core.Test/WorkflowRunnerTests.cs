@@ -312,6 +312,53 @@ public class WorkflowRunnerTests
         }
     }
 
+    /// <summary>
+    /// The trace of a <c>parallel</c> step held only the step itself, so it said neither what ran nor which
+    /// branch failed.
+    /// </summary>
+    [Theory]
+    [InlineData("members", true)]
+    [InlineData("missing", false)]
+    public async Task RunAsync_ParallelStep_TracesItsInnerStepsInDefinitionOrder(string middleTable, bool succeeds)
+    {
+        var executor = new CapturingWorkflowDataExecutor();
+        executor.Rows[("members", "1")] = new Dictionary<string, object?> { ["member_id"] = 1L };
+        var workflow = new WorkflowDefinition
+        {
+            Name = "fan-out",
+            Trigger = new WorkflowTrigger { Type = "manual" },
+            Steps = new[]
+            {
+                new WorkflowStep
+                {
+                    Name = "load",
+                    Type = "parallel",
+                    Payload = Json($$"""
+                        { "steps": [
+                          { "name": "first", "type": "query", "payload": { "table": "members", "id": 1 } },
+                          { "name": "second", "type": "branch", "payload": { "condition": true, "then": [
+                            { "name": "second-inner", "type": "query", "payload": { "table": "{{middleTable}}", "id": 1, "required": true } }] } },
+                          { "name": "third", "type": "policy-check", "payload": { "table": "members", "action": "read" } }
+                        ] }
+                        """),
+                },
+            },
+        };
+
+        var result = await new WorkflowRunner(new Dictionary<string, WorkflowDefinition>(), executor)
+            .RunAsync(workflow, new Dictionary<string, object?>(), new Dictionary<string, object?>());
+
+        result.Trace.Select(t => (t.StepName, t.StepType, t.Succeeded)).Should().Equal(
+            ("first", "query", true),
+            ("second-inner", "query", succeeds),
+            ("second", "branch", succeeds),
+            ("third", "policy-check", true),
+            ("load", "parallel", succeeds));
+        result.Trace[0].Output.Should().BeSameAs(executor.Rows[("members", "1")]);
+        result.Trace[1].Error.Should().Be(succeeds ? null : "Workflow row was not found.");
+        result.Error.Should().Be(succeeds ? null : new WorkflowRunError("step_failed", "Workflow step failed.", "load"));
+    }
+
     private static JsonElement Json(string json)
     {
         using var doc = JsonDocument.Parse(json);

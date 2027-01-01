@@ -97,3 +97,11 @@ tier "ldap-bind-limit-model" {
   run "bash" "tests/statewalk/ldap-bind-limit.sh"
   reports "none"
 }
+
+// A soft-deleting table's row, live, deleted and purged, driven through BifrostQL's GraphQL on SQLite.
+tier "soft-delete-model" {
+  named-only
+  statewalk "check" "tests/statewalk/models/soft-delete-row.kdl" "--variants"
+  statewalk "gen" "tests/statewalk/models/soft-delete-row.kdl" "--out" "{batch.dir}/features"
+  statewalk "run" "tests/statewalk/models/soft-delete-row.kdl" "{batch.dir}/features" "--refusals" "--driver" "dotnet run --project tests/statewalk/SoftDeleteRow.Driver -c Release"
+}

@@ -429,6 +429,8 @@ public sealed class TreeSyncExecutor
                 foreach (var op in level)
                 {
                     var node = await PrepareNodeAsync(op);
+                    if (node is null)
+                        continue;
                     if (node.DivertMessage is not null)
                         pendingApproval = node.DivertMessage;
                     else
@@ -441,6 +443,8 @@ public sealed class TreeSyncExecutor
                 foreach (var op in level)
                 {
                     var node = await PrepareNodeAsync(op);
+                    if (node is null)
+                        continue;
                     if (node.DivertMessage is not null)
                     {
                         pendingApproval = node.DivertMessage;
@@ -524,8 +528,8 @@ public sealed class TreeSyncExecutor
         };
 
         // Links the node to its parents, runs its transformer chain and its before-commit hooks,
-        // and reports an approval divert; writes nothing.
-        async Task<PreparedNode> PrepareNodeAsync(TreeSyncOperation op)
+        // and reports an approval divert; writes nothing. Null for a node with nothing to write.
+        async Task<PreparedNode?> PrepareNodeAsync(TreeSyncOperation op)
         {
             cancellationToken.ThrowIfCancellationRequested();
             // Resolve FK links BEFORE transforming so audit / policy see the
@@ -563,6 +567,9 @@ public sealed class TreeSyncExecutor
                 // that a row the save cannot reach differs from one that is not there.
                 if (result.Errors.Length > 0 && result.ErrorCode != BifrostExecutionError.AccessDeniedCode && MustBeFound(op))
                     await EnsureFoundAsync(op);
+                // A node that names nothing but server-set columns has no write of its own.
+                if (result.ErrorCode == MutationArgumentBinder.NoUpdateColumnsCode)
+                    return null;
                 result.ThrowIfDenied();
                 transformResult = result;
 

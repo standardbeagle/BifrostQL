@@ -593,6 +593,13 @@ namespace BifrostQL.Server.Pgwire
             {
                 // One PgSql per query: the catalog responder and the translator share its parse.
                 var sql = new PgSql(Encoding.UTF8.GetString(TrimTrailingNul(body)));
+                if (sql.IsEmpty)
+                {
+                    await PgProtocolIO.WriteMessageAsync(stream, PgWireProtocol.EmptyQueryResponse, Array.Empty<byte>(), ct);
+                    await WriteReadyForQueryAsync(stream, ct);
+                    return;
+                }
+
                 var executor = seams.Executor;
 
                 // Catalog / introspection queries (psql \d, BI-tool schema discovery) are

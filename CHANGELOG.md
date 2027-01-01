@@ -114,6 +114,17 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A `;` inside a text literal of a computed column is part of the text.** `computed-expr` and `computed-sql`
+  split entries at every `;`, so `c:String:name || '; ' || email` loaded without complaint and `c` returned the
+  name alone. A literal that never closes is now refused.
+
+- **A computed column entry that cannot work now stops the load, where it was skipped or failed later.** This covers
+  `computed-expr`, `computed-sql`, `computed-plugin` and `file-folder`, so a host that started before may not now.
+  The message names the table, the key and the entry. Refused: too few parts, a name that is not a GraphQL name, an
+  empty type or expression, and a `computed-plugin` fourth part other than `depends=`. A `computed-expr` function
+  called with the wrong number of arguments is refused too, including `ROUND(price)`, which SQLite, PostgreSQL and
+  MySQL ran: write `ROUND(price, 0)`.
+
 - **An S3 request for an object's sub-resource answers `501 NotImplemented`.** `?tagging`, `?acl`, `?retention`,
   `?legal-hold`, `?versionId`, the multipart parameters and any other query parameter that selects an operation the
   S3 endpoint does not have are refused for every method, and the object stays as it is. Reading `?partNumber=1` still

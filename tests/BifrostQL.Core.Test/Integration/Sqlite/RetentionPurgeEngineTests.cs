@@ -361,6 +361,48 @@ public sealed class RetentionPurgeEngineTests : IAsyncLifetime
         (await ScalarAsync("SELECT group_concat(id) FROM metrics")).Should().Be("1", "the rows after the poison key still purge");
     }
 
+    // Every pass started at the lowest key again. As many refused rows as a pass may visit used it up
+    // each time, and the rows behind them were never purged.
+    [Fact]
+    public async Task RefusedRowsThatFillAPass_DoNotKeepTheRowsBehindThemForever()
+    {
+        await Exec("CREATE TRIGGER keep_metrics BEFORE DELETE ON metrics WHEN old.id <= 2 BEGIN SELECT RAISE(ABORT, 'held by a reference'); END");
+        var (engine, _, reader, _) = Build(batchSize: 2, maxRowsPerPass: 2);
+        var model = await reader.GetModelAsync(EndpointPath);
+        var metrics = model.GetTableFromDbName("metrics");
+        var config = RetentionConfig.FromTable(metrics);
+        Task<int> Pass(bool dryRun = false, List<RetentionCandidate>? candidates = null) => engine.SweepTableForTenantAsync(
+            model, metrics, config, null, null, EndpointPath, Now, CancellationToken.None, dryRun, candidates);
+
+        (await Pass()).Should().Be(0, "ids 1 and 2 are refused and use up the pass");
+        var next = new List<RetentionCandidate>();
+        await Pass(dryRun: true, next);
+        next.Select(c => Convert.ToInt64(c.PrimaryKey[0])).Should().Equal(new[] { 3L, 4L }, "a dry-run shows what the next pass visits");
+        (await Pass()).Should().Be(2, "the second pass starts behind them, and the dry-run did not move it");
+        (await Pass()).Should().Be(1);
+        (await ScalarAsync("SELECT group_concat(id) FROM (SELECT id FROM metrics ORDER BY id)")).Should().Be("1,2");
+
+        await Exec("DROP TRIGGER keep_metrics");
+        (await Pass()).Should().Be(2, "the end was reached, so the refused rows get their next try");
+        (await ScalarAsync("SELECT COUNT(*) FROM metrics")).Should().Be("0");
+    }
+
+    [Fact]
+    public async Task APassThatFindsNothingBehindTheRememberedKey_StartsAtTheLowestKeyAgain()
+    {
+        await Exec("CREATE TRIGGER keep_metrics BEFORE DELETE ON metrics BEGIN SELECT RAISE(ABORT, 'held by a reference'); END");
+        var (engine, _, reader, _) = Build(batchSize: 2, maxRowsPerPass: 5);
+        var model = await reader.GetModelAsync(EndpointPath);
+        var metrics = model.GetTableFromDbName("metrics");
+        Task<int> Pass() => engine.SweepTableForTenantAsync(
+            model, metrics, RetentionConfig.FromTable(metrics), null, null, EndpointPath, Now, CancellationToken.None);
+
+        (await Pass()).Should().Be(0, "all five are refused, and the pass ends exactly at its limit");
+        await Exec("DROP TRIGGER keep_metrics");
+
+        (await Pass()).Should().Be(5, "no pass is spent on an empty rest");
+    }
+
     // ---- dry-run: same selection path, zero deletes ------------------------------
 
     [Fact]

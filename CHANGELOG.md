@@ -357,6 +357,10 @@ apply each breaking or behaviour-change step on the way.
 - **`ROUND(x, 2)` works on PostgreSQL,** over `numeric` and float columns. The digit count was bound as a type
   `round` does not take, and `round` takes no float with a count, so selecting the column failed with a database error. A whole number written in a `computed-expr` is also
   bound as an integer on every database, where it was a decimal, which the SQLite driver binds as text.
+- **Rows a retention purge can't delete no longer block the rows behind them.** Each pass started at the lowest key, so a
+  table with as many refused rows as a pass may visit (`maxRowsPerPass`, 10,000) never purged the rest. A pass that
+  stops at that limit now continues behind its last row next time, and starts at the lowest key again once it has
+  reached the end. A restarted host starts at the lowest key.
 - **`_dbSchema` no longer calls a column writable that only the server fills.** `writable` is now `false` on identity,
   computed and `populate` columns, where `isReadOnly` is `true`, for every caller. `BifrostTable`, `useBifrostTable`,
   `FieldControl` and `usePolicy().writable()` follow it, so they no longer offer an editor whose value is not kept.

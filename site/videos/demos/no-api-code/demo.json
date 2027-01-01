@@ -1,0 +1,81 @@
+{
+  "name": "no-api-code",
+  "posterAt": 70.0,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5411/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5411/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Build internal tools with BifrostQL",
+      "sub": "BifrostQL is a .NET library that reads your SQL schema, applies your rules, and serves a GraphQL API."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "A shop asks Lena for a returns desk: clerks ship orders, a manager approves refunds. That usually begins with an API project. Lena wrote the page and seven rules, and no API."
+      },
+      {
+        "id": "n2",
+        "text": "This 14-line Program.cs is the whole server. BifrostQL is a .NET library that reads your database schema and serves a GraphQL API. <#0.15#> Nobody wrote an endpoint for orders or refunds."
+      },
+      {
+        "id": "n3",
+        "text": "Those rules live in appsettings.json. Staff can ship open orders, though only managers can cancel them. Refunds cap at 200, so a typo won't slip through. A manager has to approve them, and nobody approves their own."
+      },
+      {
+        "id": "n4",
+        "text": "Omar, a clerk, types a 320 refund for a cracked headlamp, and the API answers, \"amount must be at most 200.\" <#0.2#> Lena didn't write a check for it in the page.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n5",
+        "text": "Omar asks for 32 instead. The API holds it, so nothing's in the refunds table yet."
+      },
+      {
+        "id": "n6",
+        "text": "Ruth, the manager, sees the same page. It asks the API which steps Ruth can take, adding Cancel order beside Ship. Where Omar had the refund form, Ruth has the \"Waiting for approval\" refund list."
+      },
+      {
+        "id": "n7",
+        "text": "Ruth approves it, <#0.2#> and the row is written: 32.00 for order 1, Ada Park's order.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n8",
+        "text": "Lena still wrote the screens and set up the sign-in. <#0.2#> BifrostQL runs the seven rules in the API, so they hold for any page that calls it.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n9",
+        "at": "card-outro+0.35",
+        "text": "The shop has its returns desk, and Lena wrote no API."
+      }
+    ]
+  }
+}

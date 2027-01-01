@@ -1,0 +1,221 @@
+---
+title: "Building an App on BifrostQL"
+description: "Serve your app's data API from SQL schema and metadata rules, keep the host small, and connect a UI with @bifrostql/react."
+---
+
+import DemoVideo from '../../../components/DemoVideo.astro';
+
+Suppose your store runs the `shop` database from the [Quickstart](/BifrostQL/getting-started/) and needs a returns desk with role checks, refund caps, and manager approvals. By the end of this guide, you'll have that returns API running from your SQL schema and seven metadata rules, with no custom API endpoints. You still own the ASP.NET Core host project, the UI screens, and an identity provider that issues bearer tokens.
+
+<DemoVideo scene="no-api-code" title="A returns desk with no API code" description="Lena builds a returns desk for a shop from a page and seven rules; Omar's 320 refund is refused, a 32 refund waits, and Ruth approves it." />
+
+## Build the returns desk
+
+Start from the Quickstart's `shop` database, where order 1 belongs to Ada Park with status `open`, and its 14-line `Program.cs`.
+
+Add two tables to `shop`: `refunds` below, and `pending_changes` (the queue table for edits awaiting approval, using the DDL in [Approval workflows](/BifrostQL/guides/approval-workflows/)):
+
+```sql
+CREATE TABLE refunds (
+  id INT IDENTITY PRIMARY KEY,
+  order_id INT NOT NULL REFERENCES orders(id),
+  amount DECIMAL(10,2) NOT NULL,
+  reason NVARCHAR(200) NOT NULL);
+```
+
+Update `appsettings.json` to turn on JWT authentication (replacing `"DisableAuth": true` from the Quickstart with `false`) and add seven metadata rules (CSS-like lines that attach policies, validation, and workflows to tables and columns) inside the same `"BifrostQL"` object:
+
+```json
+{
+  "JwtSettings": {
+    "Bearer": {
+      "Issuer": "shop",
+      "Audience": "shop-api"
+    }
+  },
+  "BifrostQL": {
+    "DisableAuth": false,
+    "Metadata": [
+      "dbo.* { policy-actions: read }",
+      "dbo.orders { policy-actions: read,update }",
+      "dbo.orders { state-column: status; initial-state: open; states: open,shipped,cancelled; transitions: open->shipped[clerk,manager]|open->cancelled[manager] }",
+      "dbo.refunds { policy-actions: read,create }",
+      "dbo.refunds.amount { min: 1; max: 200 }",
+      "dbo.refunds { approval: enabled; approver-role: manager; self-approve: false }",
+      "dbo.pending_changes { policy-actions: read[manager] }"
+    ]
+  }
+}
+```
+
+How these rules work:
+
+- **Wildcard scope and overrides.** `dbo.* { policy-actions: read }` opens every table in `dbo` to every signed-in caller, so name specific tables on an existing database. A rule for one table replaces the wildcard's value for that key.
+- **Role brackets and column scope.** Brackets like `[clerk,manager]` limit an action or transition to those roles; without brackets, any signed-in caller can run it. On `dbo.orders`, `update` opens every writable column of the table while the state rule guards only `status`; to close a column to other roles, add a `write-requires` rule on that column (such as `write-requires: manager`).
+- **Check order and separate rules.** `min: 1; max: 200` runs before `approval: enabled`, so out-of-range refunds never enter `pending_changes`. `dbo.orders` and `dbo.refunds` each appear twice so each rule says one thing; you can combine them into one block per table.
+
+Next, you need signed-in tokens for two staff members: Omar, a clerk, and Ruth, a manager. BifrostQL checks tokens and doesn't issue them; each token's `role` claim carries `clerk` for Omar or `manager` for Ruth, and that role is what brackets like `[clerk,manager]` name in a rule. Set `JwtSettings__Bearer__SigningKey` (at least 32 bytes) in the environment rather than in `appsettings.json`, then restart the host so it loads the new tables and rules. That signing key is for tests and development only; production uses `JwtSettings:Bearer:Authority` ([Authentication](/BifrostQL/guides/authentication/) covers OIDC setup).
+
+Save `token.mjs` below to mint a one-hour test token with Node:
+
+```js
+// token.mjs: a test token for one person, good for an hour
+import { createHmac } from 'node:crypto';
+const [name, role] = process.argv.slice(2);
+const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+const body = part({ alg: 'HS256', typ: 'JWT' }) + '.' + part({
+  sub: name, role, iss: 'shop', aud: 'shop-api', exp: Math.floor(Date.now() / 1000) + 3600,
+});
+const key = process.env.JwtSettings__Bearer__SigningKey;
+console.log(body + '.' + createHmac('sha256', key).update(body).digest('base64url'));
+```
+
+With `JwtSettings__Bearer__SigningKey` set to the same value as for the host, run `token.mjs` for Omar and for Ruth:
+
+```bash
+node token.mjs omar clerk
+node token.mjs ruth manager
+```
+
+Send each GraphQL request below to `http://localhost:5000/graphql` with an `Authorization` header containing `Bearer` and the token (`Authorization: Bearer <token>`), in GraphiQL's Headers tab too. A request without a valid bearer token returns HTTP `401`.
+
+1. **Read orders and ship order 1.** Run this query first with Omar's token, then with Ruth's (`_availableTransitions` is a generated field listing the status changes the caller's role can run):
+
+   ```graphql
+   {
+     orders(limit: 5, sort: [id_asc]) {
+       data { id status _availableTransitions customers { name } }
+     }
+   }
+   ```
+
+   On order 1 (status `open`), Omar gets `["shipped"]` and Ruth gets `["shipped", "cancelled"]`, so the screen can show a cancel control only for Ruth. With Omar's token, running `mutation { orders(update: { id: 1, status: "cancelled" }) }` returns `VALIDATION_FAILED` with `"State transition is not permitted."` Still using Omar's token, ship order 1 with `mutation { orders(update: { id: 1, status: "shipped" }) }`, which returns `{"data": {"orders": 1}}`. Afterward, order 1 is `shipped` and has no transitions left.
+
+2. **Block an out-of-range refund.** With Omar's token, submit a `320` refund for a cracked headlamp:
+
+   ```graphql
+   mutation {
+     refunds(insert: { order_id: 1, amount: 320, reason: "Cracked headlamp" })
+   }
+   ```
+
+   The `max: 200` rule stops the write before approval runs, returning `"amount must be at most 200."`
+
+3. **Hold a valid refund for approval.** With Omar's token, lower `amount` to `32` and send the mutation again. Because `dbo.refunds` has `approval: enabled`, the API returns `PENDING_APPROVAL` with `"Change to 'dbo.refunds' requires approval: it was submitted as a pending change (state 'pending') and is pending approval — it is not applied until approved."`
+
+   Check `refunds` in SQL before approval:
+
+   ```sql
+   SELECT id, order_id, amount, reason FROM refunds;
+   ```
+
+   The query returns no rows yet.
+
+4. **Approve as manager and verify the row.** `approve` needs the `id` of the pending change. With Ruth's token, first query `pending_changes` (hidden from clerks by `read[manager]`) to read that `id`:
+
+   ```graphql
+   {
+     pending_changes(filter: { state: { _eq: "pending" } }) {
+       data { id requester intended_payload }
+     }
+   }
+   ```
+
+   If Omar calls `mutation { approve(pendingChangeId: 1) }` with that `id` (here `1`), `self-approve: false` blocks Omar with `"The requester cannot approve their own change."`
+
+   With Ruth's token, pass that `id` to `approve`:
+
+   ```graphql
+   mutation { approve(pendingChangeId: 1) }
+   ```
+
+   Run the SQL check again:
+
+   ```sql
+   SELECT id, order_id, amount, reason FROM refunds;
+   ```
+
+   Now `refunds` holds one row for order 1: `amount` `32.00`, `reason` `Cracked headlamp`, proving the approval applied the write.
+
+## What to know
+
+- **Validation runs on one write pipeline.** Field rules in metadata (`required`, `min`, `max`, `min-length`, `max-length`, `pattern`, `enum-values`) apply across GraphQL mutations, batch writes, and protocol adapters. BifrostQL publishes effective rules in `_dbSchema` (the built-in schema query) as `required`, `min`, `max`, `maxLength`, `pattern`, `patternMessage`, and `file { maxSize accept }`, plus per-caller `writable` and `allowedActions`. Server-filled columns like `populate: created-by` report `writable: false`.
+- **Column policies need `policy-actions` on the table.** Adding `write-requires` or `read-requires` to a column makes the table policy-bearing. Without `policy-actions` on that table, every action is denied to non-admins: the table disappears from `_dbSchema` and queries return `"Access denied by authorization policy."` Declare both lines, such as `dbo.products { policy-actions: read,create,update,delete }` alongside `dbo.products.price { write-requires: manager }`. Writing a restricted column returns `ACCESS_DENIED` with `"The mutation writes a field that is not permitted by authorization policy."`
+- **Batch transactions cover one table.** Each `<table>_batch` mutation (and `useBifrostBatch`) runs one transaction for one table, so writes across several tables run in separate transactions. To save a parent row and its child rows in one transaction, use a [graph `save` mutation](/BifrostQL/guides/mutations/#explicit-ops-graph-saves-save).
+- **Local password sign-in needs host wiring.** OIDC and JWT bearer auth need only `JwtSettings`. Local password sign-in requires `AddBifrostLocalAuth` and `UseBifrostLocalAuth` in `Program.cs`, a login form posting to `/auth/login`, and a second factor (MFA) by default.
+- **Extra front doors are opt-in.** GraphQL is enabled by default; pgwire, gRPC, OData, MCP, S3, and LDAP must be added and configured in the host.
+
+## Connect a React UI
+
+Wire a React frontend with `@bifrostql/react` ([React hooks](/BifrostQL/guides/react-hooks/)), or drop in `<Editor>` from `@standardbeagle/edit-db` ([Embeddable data editor](/BifrostQL/guides/embedded-editor/)) when you want generated CRUD forms.
+
+Inside `BifrostProvider`, `BifrostTable` loads, filters, sorts, and pages a table without hand-written GraphQL. Its default `editable="auto"` turns on inline editing when `_dbSchema` allows `update` and you pass `onRowUpdate`, while `identity` scopes the policy lookup to the signed-in user id:
+
+```tsx
+import {
+  BifrostTable,
+  buildUpdateMutation,
+  useBifrostMutation,
+} from '@bifrostql/react';
+
+const columns = [
+  { field: 'id', header: 'Order', sortable: true },
+  { field: 'region', header: 'Region', sortable: true },
+  { field: 'status', header: 'Status', sortable: true },
+];
+
+function OrdersTable({ userId }: { userId: string }) {
+  const update = useBifrostMutation(buildUpdateMutation('orders'), {
+    invalidateQueries: ['orders'],
+  });
+
+  return (
+    <BifrostTable
+      table="orders"
+      columns={columns}
+      identity={userId}
+      onRowUpdate={async (row, changes) => {
+        await update.mutateAsync({ detail: { id: row.id, ...changes } });
+      }}
+    />
+  );
+}
+```
+
+Three boundaries shape the rest of your screens:
+
+- **Custom forms and retries.** `@bifrostql/react` doesn't ship a form component. Pass `validate` on write hooks, or call `validateRow(rules, row, mode)`, to check `_dbSchema` rules before sending ([Validate before sending](/BifrostQL/guides/react-hooks/#validate-before-sending)). `useBifrostMutation` sends an `Idempotency-Key` header; when `operation-id-store` and `operation-id` are configured on the server, a retry that sends the same operation key replays the recorded result of the first request. `useBifrostDiff` sends no `Idempotency-Key` header.
+- **Role-based controls.** `usePolicy` reads `_dbSchema` and `_grants` so screens hide controls the caller can't use. On `BifrostTable`, a row action with `permission: 'delete'` renders only where the API allows it.
+- **Workflows without built-in components.** Approvals (`approve`, `reject`, and listing `pending_changes`), state transitions (`_availableTransitions`), and file uploads don't have dedicated components yet. Send those GraphQL operations with `useBifrostClient`, or call `uploadFile` for hosted file transfers.
+
+## Where to put application logic
+
+When a new requirement arrives, try these three layers in order before writing C# host code:
+
+1. **Metadata.** Check the [configuration reference](/BifrostQL/reference/configuration/) and [metadata keys](/BifrostQL/reference/metadata-keys/) first so policies, validation, state transitions, and approvals stay in config.
+2. **Schema and SQL.** Put integrity rules and cross-row calculations in keys, constraints, views, generated columns, and SQL functions or triggers. BifrostQL publishes views for querying alongside tables.
+3. **A new BifrostQL feature.** When metadata and SQL can't express a generic capability, request or add it to BifrostQL and drive it from metadata.
+
+Reserve [server operations](/BifrostQL/guides/server-operations/), [mutation hooks](/BifrostQL/guides/mutation-hooks/), and [extension points](/BifrostQL/guides/extensibility/) for external integrations and BifrostQL modules. Putting ordinary app rules in host hooks rebuilds the API layer you skipped.
+
+## Where to go next
+
+Pick the guide that matches what your app needs next:
+
+| When you need | Guide |
+|---|---|
+| Table CRUD, relations, filters, sorting, and paging | [Schema generation](/BifrostQL/concepts/schema-generation/), [Queries](/BifrostQL/guides/queries/), [Joins](/BifrostQL/guides/joins/) |
+| Writes, upserts, batches, and graph saves | [Mutations](/BifrostQL/guides/mutations/) |
+| Totals and group-by rollups | [Aggregate queries](/BifrostQL/guides/aggregate-queries/) |
+| Bearer tokens, OIDC, and local sign-in | [Authentication](/BifrostQL/guides/authentication/) |
+| Table, row, and column access policies | [Authorization](/BifrostQL/guides/authorization/), [Field encryption and masking](/BifrostQL/concepts/field-encryption/) |
+| Role-gated status lifecycles | [State machines](/BifrostQL/guides/state-machines/) |
+| Approval queues and undo windows | [Approval workflows](/BifrostQL/guides/approval-workflows/), [Deferred effects](/BifrostQL/guides/deferred-effects/) |
+| Validation rules and computed columns | [Computed columns and validation](/BifrostQL/concepts/computed-columns-and-validation/) |
+| Multi-tenant isolation and soft deletes | [Multi-tenant org model](/BifrostQL/guides/org-model/), [Modules](/BifrostQL/guides/modules/) |
+| Audit columns, change history, and outgoing events | [Recording change history](/BifrostQL/guides/change-history/), [Emitting change events](/BifrostQL/guides/cdc-events/) |
+| File uploads and downloads | [File storage](/BifrostQL/guides/file-storage/) |
+| Full-text search | [Full-text search](/BifrostQL/guides/full-text-search/) |
+| Retention and compliance controls | [Retention](/BifrostQL/guides/retention/), [Compliance controls](/BifrostQL/guides/compliance-controls/) |
+| Serving a SPA from the BifrostQL host | [Hosted SPA](/BifrostQL/guides/hosted-spa/) |
+| Other client protocols | [Protocol adapters](/BifrostQL/concepts/protocol-adapters/) |

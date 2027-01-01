@@ -3419,6 +3419,57 @@ namespace BifrostQL.Core.Model
                 && string.Equals(table.DbName, name, StringComparison.OrdinalIgnoreCase));
         }
 
+        /// <summary>
+        /// The file columns whose uploads, and the folder columns whose listings, cannot work: no bucket is
+        /// configured for them, or their bucket's provider is not registered. An advisory and not an error:
+        /// the rest of such a model works, hosts run with it, and a host may give a
+        /// <see cref="FileStorageService"/> of its own a bucket or a provider the model does not know.
+        /// Logged at Warning by <c>DbModelLoader.BuildModel</c>.
+        /// </summary>
+        internal static IReadOnlyList<string> FileStorageAdvisories(IDbModel model)
+        {
+            var advisories = new List<string>();
+            var storage = new FileStorageService();
+            foreach (var table in model.Tables)
+            {
+                foreach (var column in table.Columns.Where(FileStorageService.IsFileColumn))
+                {
+                    var bucket = storage.GetBucketConfig(table, column, model);
+                    Check(table, column.ColumnName, bucket?.BucketName, bucket?.ProviderType, "file column", "uploads to it fail");
+                }
+                foreach (var folder in FileFolderComputedColumnCollector.FromTable(table))
+                {
+                    var provider = folder.ExpressionOrProvider switch
+                    {
+                        FileFolderComputedColumnCollector.LocalProviderName => "local",
+                        FileFolderComputedColumnCollector.S3ProviderName => "s3",
+                        _ => null, // A provider of the host's own, which finds its store itself.
+                    };
+                    if (provider is null)
+                        continue;
+                    string bucket;
+                    try { bucket = FileFolderComputedColumnProviderBase.BucketFor(table, model, folder.Options).BucketName; }
+                    catch (InvalidOperationException) { continue; } // An option that does not parse is the read's own error.
+                    Check(table, folder.Name, bucket, provider, "folder column", "reading it fails");
+                }
+            }
+            return advisories;
+
+            void Check(IDbTable table, string column, string? bucket, string? provider, string kind, string effect)
+            {
+                var name = $"{table.TableSchema}.{table.DbName}.{column}";
+                if (string.IsNullOrWhiteSpace(bucket))
+                    advisories.Add(
+                        $"{name} is a {kind}, but no '{MetadataKeys.Storage.Config}' names a bucket for it, its table or ':root', " +
+                        $"so {effect}. Add one, e.g. ':root {{ {MetadataKeys.Storage.Config}: `bucket:<name>;provider:local` }}'.");
+                else if (!StorageProviderRegistry.IsAvailable(provider!))
+                    advisories.Add(
+                        $"{name} is a {kind} kept by the storage provider '{provider}', which is not registered, so {effect}. " +
+                        "Correct the name, or register the provider before the host is built " +
+                        "(for 's3': AwsStorageRegistration.Register() of BifrostQL.Aws).");
+            }
+        }
+
         private static string Problem(IDbTable table, string metadataKey, string? value, string reason)
             => $"  {table.TableSchema}.{table.DbName} [{metadataKey}]: '{value}' - {reason}";
     }

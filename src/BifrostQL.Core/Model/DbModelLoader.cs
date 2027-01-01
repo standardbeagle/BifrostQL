@@ -160,10 +160,11 @@ namespace BifrostQL.Model
             ModelConfigValidator.Validate(model);
             // Valid but easy to misread (a policy table with no policy-actions is hidden
             // from every non-admin caller; an auto-filter its trail cannot follow; a purge whose
-            // cascades leave the model): say why at load, on the error sink's logger.
+            // cascades leave the model; a file column nothing stores): say why at load, on the error sink's logger.
             foreach (var advisory in ModelConfigValidator.PolicyAdvisories(model)
                 .Concat(ModelConfigValidator.HistoryScopeAdvisories(model))
                 .Concat(ModelConfigValidator.RetentionCascadeAdvisories(model))
+                .Concat(ModelConfigValidator.FileStorageAdvisories(model))
                 .Concat(_engineTables.Advisories(model, additionalMetadata)))
                 BifrostQL.Core.Resolvers.BifrostErrorSink.Logger?.LogWarning("BifrostQL metadata: {Advisory}", advisory);
             return model;

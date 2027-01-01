@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- The receiver-down film's host: BifrostHost's shape on SQL Server, built
+       against this repo's projects. The outbox, the webhook and its retries are
+       settings in the appsettings.json the stage writes per take; the key that
+       signs Sam's login reaches the host only through its environment. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../../src/BifrostQL.Server/BifrostQL.Server.csproj" />
+    <ProjectReference Include="../../../../src/data/BifrostQL.SqlServer/BifrostQL.SqlServer.csproj" />
+  </ItemGroup>
+
+</Project>

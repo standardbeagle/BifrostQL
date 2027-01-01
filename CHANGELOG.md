@@ -150,7 +150,7 @@ apply each breaking or behaviour-change step on the way.
   `Content-Disposition`: PNG, JPEG, GIF, WebP and PDF are `inline`, every other type is an `attachment`. A
   `response-content-disposition` in the request can name the file and ask for an `attachment`. The stored
   `Content-Type` is unchanged.
-- **An S3 upload the column or its bucket refuses answers `400`,** so an SDK no longer retries it as a server fault:
+- **An S3 upload the column or its bucket refuses answers `400`,** which an SDK does not retry:
   `InvalidArgument` for a missing or unaccepted content type, `EntityTooLarge` for a file above the size limit, and
   `InvalidRequest` for a column that takes its files through upload addresses (`upload`).
 - **A stdio MCP server ends when its client does.** When the client closed stdin, the process kept running. The host

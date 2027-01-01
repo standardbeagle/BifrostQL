@@ -4,11 +4,12 @@ using System.Security.Cryptography.X509Certificates;
 namespace BifrostQL.Server.Resp
 {
     /// <summary>
-    /// Configuration for the Redis RESP-protocol front door: the codec and connection loop,
-    /// PING/HELLO/AUTH/SELECT/INFO, fail-closed identity, the read commands
-    /// (GET/MGET/HGET/HGETALL/EXISTS/TYPE/SCAN) and the opt-in write commands (SET/MSET/HSET/DEL,
-    /// see <see cref="EnableWrites"/>). The endpoint those commands run against is selected by
-    /// <see cref="Endpoint"/>.
+    /// Settings for the Redis front door, which requires sign-in before answering any command and
+    /// uses <see cref="Endpoint"/> to pick the BifrostQL endpoint to run against. It answers
+    /// <c>PING</c>, <c>HELLO</c>, <c>AUTH</c>, <c>SELECT</c>, and <c>INFO</c>, plus the read commands
+    /// <c>GET</c>, <c>MGET</c>, <c>HGET</c>, <c>HMGET</c>, <c>HGETALL</c>, <c>EXISTS</c>,
+    /// <c>TYPE</c>, and <c>SCAN</c>. When <see cref="EnableWrites"/> is enabled, it also answers
+    /// <c>SET</c>, <c>MSET</c>, <c>HSET</c>, <c>HMSET</c>, and <c>DEL</c>.
     /// </summary>
     public sealed class RespWireOptions
     {
@@ -159,14 +160,8 @@ namespace BifrostQL.Server.Resp
         public TimeSpan WriteTimeout { get; set; } = TimeSpan.FromMinutes(1);
 
         /// <summary>
-        /// Secret the opaque SCAN cursor is MAC'd with. Configure it to make cursors survive a
-        /// restart and resolve across instances; absent one a per-instance random key is generated
-        /// and the trade-off is logged at startup. The cursor carries only a primary-key position —
-        /// the MAC is a tamper and replay guard, not the authorization boundary, which the query
-        /// pipeline holds unconditionally.
-        /// <para>No longer used: a SCAN cursor is now a number naming a position the server holds for
-        /// the connection that was given it, so there is nothing to sign, and a cursor does not work on
-        /// another connection, instance or restart.</para>
+        /// Unused setting with no effect; remove it from your configuration. <c>SCAN</c> positions are
+        /// stored on the server for each connection, so nothing needs to be signed.
         /// </summary>
         [Obsolete("ScanCursorSecret is no longer used: SCAN cursors are held per connection. Remove the setting.")]
         public string? ScanCursorSecret { get; set; }
@@ -187,7 +182,7 @@ namespace BifrostQL.Server.Resp
         public string? Endpoint { get; set; }
 
         /// <summary>
-        /// Master gate for the RESP WRITE surface (SET/MSET/HSET/DEL). <b>Off by default</b>: until a
+        /// Master gate for the RESP WRITE surface (SET/MSET/HSET/HMSET/DEL). <b>Off by default</b>: until a
         /// deployment explicitly opts in by setting this <c>true</c>, every write command is
         /// refused with a clean <c>-ERR</c> and executes NOTHING — the front door exposes reads
         /// only. This is a fail-closed posture: a write path is the highest-risk surface, so it

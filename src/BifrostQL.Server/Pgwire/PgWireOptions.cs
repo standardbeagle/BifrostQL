@@ -77,10 +77,10 @@ namespace BifrostQL.Server.Pgwire
         public bool AllowCleartextPasswordWithoutTls { get; set; }
 
         /// <summary>
-        /// Maximum number of concurrent authenticated + admitted connections. The N+1th
-        /// connection is refused cleanly with <c>53300 too_many_connections</c> during
-        /// startup and closed — never left to crash or hang. Enforced lock-free by
-        /// <see cref="PgwireConnectionLimiter"/>. Default 100.
+        /// Maximum number of client connections allowed at one time, defaulting to <c>100</c> and counted
+        /// as soon as a client connects before TLS or sign-in. Any connection over the limit is rejected
+        /// with <c>53300 too_many_connections</c> and closed. Because rejection happens before TLS
+        /// starts, clients using TLS may report it as an SSL or TLS error.
         /// </summary>
         public int MaxConnections { get; set; } = 100;
 

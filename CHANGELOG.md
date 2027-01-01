@@ -89,6 +89,12 @@ apply each breaking or behaviour-change step on the way.
 
 ### Changed
 
+- **Breaking: a `blind-index` column belongs to one encrypted column.** Model load refuses two encrypted columns of a
+  table that name the same `blind-index` column, and names both: give each its own index column. A
+  `Connectors:ConnectionsTable` with a `blind-index` on `access_token`, `refresh_token` or `token_expires_at` is refused
+  when a connector call opens it: remove the index from those columns.
+- **Undo on a `deferrable` table restores encrypted columns.** Stored ciphertext goes back unchanged, a value stored as
+  plain text is encrypted, and the blind index is derived from the plaintext. Ciphertext that does not decrypt is refused.
 - **Breaking: pgwire: `PgWireOptions.ScramIterations` and `ScramSaltLength` declare the SCRAM settings of the credential store.**
   The defaults, 4096 iterations and a 16-byte salt, are those of `PgScramVerifier.Derive`. A login whose verifier has
   other settings is refused with `invalid_password`, and the log names it. If your store derives with its own values, set

@@ -46,6 +46,7 @@ namespace BifrostQL.Server
             BifrostQL.Server.Hooks.HooksEndpoint.MapIfConfigured(app, options.IsUsingAuth);
             // Direct file transfers carry their permission in the address, so they pass no login gate.
             BifrostQL.Server.Transfers.TransferMiddleware.Map(app);
+            IgnoredRootSections.Warn(app.ApplicationServices);
 
             foreach (var endpoint in options.Endpoints)
             {

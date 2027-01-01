@@ -350,24 +350,79 @@ public sealed class MutationIntentExecutorTests : IAsyncLifetime
     }
 
     /// <summary>
-    /// The ordinary update route stays scoped by the soft-delete guard, so an
-    /// external caller cannot un-delete a row by writing <c>deleted_at = NULL</c>
-    /// through a plain Update either.
+    /// An update of nothing but the soft-delete column has nothing to set: only a delete or a
+    /// restore writes that column.
     /// </summary>
     [Fact]
     public async Task Update_ExternalIntent_CannotClearSoftDeleteOnDeletedRow()
     {
         var executor = BuildExecutor();
 
-        var result = await executor.ExecuteAsync(new MutationIntent
+        var act = () => executor.ExecuteAsync(new MutationIntent
         {
             Table = "events", Action = MutationIntentAction.Update,
             Data = new Dictionary<string, object?> { ["deleted_at"] = null },
             PrimaryKey = new object?[] { 2 }, UserContext = TenantContext(1), Endpoint = EndpointPath,
         });
 
-        result.AffectedRows.Should().Be(0);
+        (await act.Should().ThrowAsync<BifrostExecutionError>())
+            .Which.ErrorCode.Should().Be(MutationArgumentBinder.NoUpdateColumnsCode);
         (await ScalarAsync("SELECT deleted_at FROM events WHERE id = 2")).Should().NotBeNullOrEmpty();
+    }
+
+    /// <summary>A whole row sent back with a NULL deletion time does not reach a deleted row either.</summary>
+    [Fact]
+    public async Task Update_WholeRowWithNullSoftDeleteColumn_LeavesADeletedRowDeleted()
+    {
+        var executor = BuildExecutor();
+
+        var result = await executor.ExecuteAsync(new MutationIntent
+        {
+            Table = "events", Action = MutationIntentAction.Update,
+            Data = new Dictionary<string, object?> { ["label"] = "back", ["deleted_at"] = null },
+            PrimaryKey = new object?[] { 2 }, UserContext = TenantContext(1), Endpoint = EndpointPath,
+        });
+
+        result.AffectedRows.Should().Be(0);
+        (await ScalarAsync("SELECT label FROM events WHERE id = 2")).Should().Be("already-soft-deleted");
+        (await ScalarAsync("SELECT deleted_at FROM events WHERE id = 2")).Should().NotBeNullOrEmpty();
+    }
+
+    [Fact]
+    public async Task Update_LeavesTheSoftDeleteColumnOfALiveRowUnset()
+    {
+        var executor = BuildExecutor();
+
+        var result = await executor.ExecuteAsync(new MutationIntent
+        {
+            Table = "events", Action = MutationIntentAction.Update,
+            Data = new Dictionary<string, object?> { ["label"] = "changed", ["deleted_at"] = "2020-01-01 00:00:00" },
+            PrimaryKey = new object?[] { 1 }, UserContext = TenantContext(1), Endpoint = EndpointPath,
+        });
+
+        result.AffectedRows.Should().Be(1);
+        (await ScalarAsync("SELECT label FROM events WHERE id = 1")).Should().Be("changed");
+        (await ScalarAsync("SELECT deleted_at FROM events WHERE id = 1")).Should().BeNullOrEmpty();
+    }
+
+    /// <summary>A re-inserted row keeps the deletion time its captured image holds.</summary>
+    [Fact]
+    public async Task Restore_HardDeletedRow_KeepsTheCapturedSoftDeleteColumn()
+    {
+        await Exec("DELETE FROM events WHERE id = 2");
+        var executor = BuildExecutor();
+
+        await executor.ExecuteAsync(new MutationIntent
+        {
+            Table = "events", Action = MutationIntentAction.Restore, Restore = MutationRestoreCapability.HardDeleted,
+            Data = new Dictionary<string, object?>
+            {
+                ["id"] = 2, ["tenant_id"] = 1, ["label"] = "already-soft-deleted", ["deleted_at"] = "2000-01-01 00:00:00",
+            },
+            UserContext = TenantContext(1), Endpoint = EndpointPath,
+        });
+
+        (await ScalarAsync("SELECT deleted_at FROM events WHERE id = 2")).Should().Be("2000-01-01 00:00:00");
     }
 
     /// <summary>

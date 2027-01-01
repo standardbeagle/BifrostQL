@@ -1,0 +1,10 @@
+stateDiagram-v2
+    %% soft-delete-row: machine Row
+    [*] --> Live
+    Live --> Live : edit by editor/deleter/purger [self is Live]
+    Live --> Live : editWithDeletionColumns by editor/deleter/purger [self is Live]
+    Live --> Live : editWithEmptyDeletionColumns by editor/deleter/purger [self is Live]
+    Live --> Deleted : delete by deleter/purger [self is Live]
+    Live --> Purged : purge by purger [self in (Live, Deleted)]
+    Deleted --> Purged : purge by purger [self in (Live, Deleted)]
+    Purged --> [*]

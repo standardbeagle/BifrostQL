@@ -153,6 +153,8 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **`_table` reads tables on PostgreSQL and MySQL.** The table name was quoted for SQL Server on every database, so each
+  call failed there.
 - **A workflow's `query` step reads a table that has a hidden column.** The step returns the columns the endpoint
   serves; before, any `visibility: hidden` column made it fail.
 - **gRPC write requests keep their field numbers when a column is added or dropped.** With a checked-in manifest, the

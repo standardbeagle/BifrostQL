@@ -215,7 +215,7 @@ That returns `open` with 2 orders totaling `377.50` and `shipped` with 1 order t
 
 If `psql` can't connect:
 
-- **Wrong password, unknown user, or rate limit**: `psql` prints `FATAL:  password authentication failed.` Too many sign-in attempts look just the same as a wrong password. Every sign-in counts toward the rate limits, including successful ones; see [Authentication and identity mapping](#authentication-and-identity-mapping).
+- **Wrong password, unknown user, or rate limit**: `psql` prints `FATAL:  password authentication failed.` Too many sign-in attempts look just the same as a wrong password. In versions after NuGet `0.4.1326`, only failed sign-ins count toward the rate limits; up to `0.4.1326`, successful ones count too. See [Authentication and identity mapping](#authentication-and-identity-mapping).
 - **Missing subject claim**: `psql` prints `FATAL:  authenticated login does not map to an authorized identity.`; set `ClaimTypes.NameIdentifier` on the principal.
 - **Self-signed local certificate**: `sslmode=verify-full` rejects untrusted certificates, so use `sslmode=require` locally.
 
@@ -293,7 +293,11 @@ Metabase, which uses the PostgreSQL JDBC driver, can't add this port as a databa
 - **`Verifier`** holds the `PgScramVerifier.Derive(password)` value for that login. Under `ScramSha256`, the secret never crosses the wire; under `Cleartext`, the server checks the password against the stored verifier. If your store uses its own iteration count or salt length, set `ScramIterations` and `ScramSaltLength` to match, or those logins are refused.
 - **`Principal`** is projected through [`IBifrostAuthContextFactory`](/BifrostQL/guides/protocol-adapters/#identity-the-auth-context-factory), the same check used by HTTP GraphQL and WebSockets; a subject-less or unmapped-issuer principal fails with `28000`.
 
-Authentication fails closed: an unknown username returns `null`, and a store must never return an ambient or anonymous identity. Unknown usernames run the same SCRAM exchange, and an unknown username, wrong password, or exceeded auth rate limit (`MaxAuthAttemptsPerSource` or `MaxAuthAttemptsPerAccount`) all end with `28P01`.
+Authentication fails closed: an unknown username returns `null`, and a store must never return an ambient or anonymous identity. Unknown usernames run the same SCRAM exchange, and an unknown username, wrong password, or hitting a sign-in limit all end with `28P01`. In versions after NuGet `0.4.1326`, set `DecoySaltSecret` to the same long random value on every instance so an unknown username gets the same salt across instances and restarts, as a stored login does. Left unset, each instance generates a random key at startup and logs a warning.
+
+In versions after NuGet `0.4.1326`, only failed sign-in attempts count toward three limits per `AuthRateLimitWindow` (1 minute): `MaxAuthAttemptsPerAccount` (10 from one address to one login), `MaxAuthAttemptsPerSource` (100 from one address), and `MaxAuthAttemptsPerAccountAcrossSources` (100 to one login from all addresses). An address that signed in to that login in the last 24 hours isn't refused by `MaxAuthAttemptsPerAccountAcrossSources`; the server keeps that record in memory, so it starts again after a restart. An attempt the credential store gives no answer for doesn't count.
+
+A client that connects, sees the password request, and hangs up counts as a failed attempt; `psql` does this once before it prompts for a password. An attempt in progress holds its place until it ends, so a pool that opens more than 10 connections at the same moment as its very first has the rest refused. Open one connection first, or set `MaxAuthAttemptsPerAccount` above the pool's size.
 
 On `SSLRequest`, pgwire upgrades the connection to TLS 1.2 or 1.3. Under default `ScramSha256`, the server doesn't force TLS, so `sslmode=disable` still signs in and sends rows in plaintext; ask for TLS with `sslmode=require` or stricter on untrusted networks. Under `Cleartext`, skipping `SSLRequest` fails with `08P01` (`FATAL:  cleartext password authentication requires a TLS connection; send SSLRequest first.`) unless `AllowCleartextPasswordWithoutTls` is `true` in local development.
 
@@ -470,6 +474,7 @@ Configure these properties inside `AddBifrostPgwire(o => { ... })`:
 | `AllowCleartextPasswordWithoutTls` | `bool` | `false` | This dev-only flag permits `Cleartext` without TLS with a startup warning; `ScramSha256` ignores it. |
 | `ScramIterations` | `int` | `4096` | Every verifier in your credential store must use this iteration count. The default is what `PgScramVerifier.Derive` uses, so set it only when your store derives with a value of its own. A login whose verifier has another count is refused with `invalid_password`, and the server log names that login. |
 | `ScramSaltLength` | `int` | `16` | Every verifier in your credential store must use this salt length in bytes (1 to 1024). The default is what `PgScramVerifier.Derive` uses, so set it only when your store derives with a value of its own. A login whose verifier has another length is refused with `invalid_password`, and the server log names that login. |
+| `DecoySaltSecret` | `string?` | `null` | Versions after NuGet `0.4.1326`: shared long random secret so unknown usernames get the same SCRAM salt across instances and restarts; when `null`, each instance generates a random key at startup and logs a warning. |
 | `MaxConnections` | `int` | `100` | The port caps concurrent connections before TLS and auth (minimum `1`). |
 | `ServerCertificate` | `X509Certificate2?` | *(required)* | The server presents this TLS certificate on `SSLRequest`; startup stops without it. |
 | `HandshakeTimeout` | `TimeSpan` | `30s` | Pre-auth connections must reach `ReadyForQuery` within this window. |
@@ -478,9 +483,10 @@ Configure these properties inside `AddBifrostPgwire(o => { ... })`:
 | `MaxPortals` | `int` | `200` | Each session holds up to this many named portals. |
 | `MaxSessionStatementBytes` | `long` | `8 MiB` (`8388608`) | Named statements, cached parses, and parameter OIDs stay within this positive byte cap. |
 | `MaxSessionPortalBytes` | `long` | `32 MiB` (`33554432`) | Open portals' parameters, plans, catalog rows, and suspended rows stay within this positive byte cap. |
-| `MaxAuthAttemptsPerSource` | `int` | `100` | One client IP gets this many login attempts per window (minimum `1`). |
-| `MaxAuthAttemptsPerAccount` | `int` | `100` | One login gets this many attempts across all IPs per window (minimum `1`); set above your pool's reconnect rate. |
-| `AuthRateLimitWindow` | `TimeSpan` | `1m` | Both auth rate limits share this positive window. |
+| `MaxAuthAttemptsPerSource` | `int` | `100` | One client IP gets this many failed login attempts per window (minimum `1`); up to NuGet `0.4.1326`, successful sign-ins count too. |
+| `MaxAuthAttemptsPerAccount` | `int` | `10` | One client IP gets this many failed attempts to one login per window (minimum `1`), default `10` in versions after NuGet `0.4.1326` (up to `0.4.1326`, default `100` across all IPs, including successful sign-ins); set above your pool's size if it opens all connections at once. |
+| `MaxAuthAttemptsPerAccountAcrossSources` | `int` | `100` | Versions after NuGet `0.4.1326`: one login gets this many failed attempts across all IPs per window; an IP that signed in to that login in the last 24 hours isn't refused. |
+| `AuthRateLimitWindow` | `TimeSpan` | `1m` | The auth rate limits share this positive window. |
 | `Endpoint` | `string?` | `null` | Queries target this GraphQL endpoint; `null` selects the single endpoint and fails startup otherwise. |
 
 ## Related

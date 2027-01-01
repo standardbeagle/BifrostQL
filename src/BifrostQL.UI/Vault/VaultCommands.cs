@@ -178,6 +178,7 @@ public static class VaultCommands
             if (asJson)
             {
                 var jsonServers = servers.Select(s => s.Server).ToList();
+                WarnOfPlainTextPasswords(jsonServers);
                 Console.WriteLine(JsonSerializer.Serialize(jsonServers, PrettyJson));
                 return;
             }
@@ -224,12 +225,13 @@ public static class VaultCommands
             if (servers.Count == before)
             {
                 Console.Error.WriteLine($"Server '{name}' not found in vault.");
-                return;
+                return 1;
             }
 
             vault = vault with { Servers = servers };
             await VaultStore.Save(vault, vaultPath);
             Console.WriteLine($"Removed '{name}'.");
+            return 0;
         });
 
         return cmd;
@@ -256,8 +258,10 @@ public static class VaultCommands
             if (servers.Count == 0)
             {
                 Console.Error.WriteLine(name is not null ? $"Server '{name}' not found." : "No servers to export.");
-                return;
+                return name is not null ? 1 : 0;
             }
+
+            WarnOfPlainTextPasswords(servers.Select(s => s.Server));
 
             if (format == "env")
             {
@@ -274,9 +278,18 @@ public static class VaultCommands
                 var json = JsonSerializer.Serialize(jsonServers, PrettyJson);
                 Console.WriteLine($"export BIFROST_SERVERS='{json}'");
             }
+
+            return 0;
         });
 
         return cmd;
+    }
+
+    /// <summary>Said on stderr, so a script reading the output gets exactly what it got before.</summary>
+    private static void WarnOfPlainTextPasswords(IEnumerable<VaultServer> servers)
+    {
+        if (servers.Any(s => !string.IsNullOrEmpty(s.Password)))
+            Console.Error.WriteLine("Warning: this output contains passwords in plain text.");
     }
 
     private static string FormatAddress(VaultServer server)

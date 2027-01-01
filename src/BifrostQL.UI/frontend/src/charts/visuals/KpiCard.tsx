@@ -48,7 +48,9 @@ export function kpiSummary(data: ChartData, measure: ChartMeasure, now: Date): K
   const nowText = clockText(now);
   const trend = timed.map((point) => point.values[key] ?? null);
   const last = timed[timed.length - 1];
-  const running = asText(last.range![1]) >= nowText && asText(last.range![0]) <= nowText;
+  // A DATE column's range is date text: its end counts up to the clock's same length, the whole last day.
+  const end = asText(last.range![1]);
+  const running = end >= nowText.slice(0, end.length) && asText(last.range![0]) <= nowText;
   const complete = running ? timed.slice(0, -1) : timed;
   const toDate = running ? { period: last.category, value: last.values[key] ?? null } : undefined;
   const head = complete[complete.length - 1];

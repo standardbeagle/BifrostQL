@@ -9,7 +9,7 @@ import { runQuickstart } from './helpers';
  * Photino's `window.external`; here the server is started with
  * `--enable-http-bridge` (see global-setup), which exposes the SAME handler
  * instances over loopback HTTP. So these tests drive the shipped handlers —
- * exec-sql, get-builder-schema, build-sql, build-and-exec — not a stand-in.
+ * exec-sql-script, get-builder-schema, build-sql, build-and-exec — not a stand-in.
  *
  * DOM facts these tests rely on, read off the running pane:
  *  - Pane switching is a toolbar button per pane, exact-named.
@@ -90,17 +90,44 @@ test.describe('Desktop bridge panes (E-commerce)', () => {
     await page.keyboard.press('Enter');
     await page.keyboard.type('SELECT * FROM no_such_table_here');
     const failed = page.waitForResponse(
-      (r) => r.url().endsWith('/_bridge/exec-sql') && r.request().postData()?.includes('no_such_table_here') === true,
+      (r) => r.url().endsWith('/_bridge/exec-sql-script') && r.request().postData()?.includes('no_such_table_here') === true,
     );
     await page.getByRole('button', { name: /^Run/ }).click();
 
-    // UI-027: the database refusing the caller's SQL is the caller's error, never a 500.
-    expect((await failed).status()).toBe(400);
+    // UI-027: the database refusing the caller's SQL is an answer about that statement, never a 500.
+    const answer = await failed;
+    expect(answer.status()).toBe(200);
+    const { outcomes } = (await answer.json()).result;
+    expect(outcomes).toHaveLength(2);
+    expect(outcomes[0].error).toBeUndefined();
+    expect(outcomes[1].error.message).toMatch(/no_such_table_here/);
     // A swallowed error would leave the pane looking like an empty result set.
     await expect(page.locator('.sql-console').getByText(/no such table|no_such_table_here|error/i).first())
       .toBeVisible({ timeout: 20_000 });
     // UI-027: the head named "offset 9" (a buffer index); it names the line.
     await expect(page.locator('.sql-console').getByText(/Statement 2 · error at line 2\b/)).toBeVisible();
+  });
+
+  // The console sent each statement on its own connection, so the rollback had nothing to undo.
+  test('SQL console rolls a transaction back, and says so when the script leaves it open', async ({ page }) => {
+    const runThenCount = async (script: string) => {
+      const editor = page.locator('.cm-content').first();
+      await editor.click();
+      await page.keyboard.press('ControlOrMeta+a');
+      await page.keyboard.insertText(`${script}\nSELECT count(*) AS zeroed FROM products WHERE price = -1;`);
+      await page.getByRole('button', { name: /^Run/ }).click();
+    };
+    await openPane(page, 'SQL');
+
+    await runThenCount('BEGIN; UPDATE products SET price = -1; ROLLBACK;');
+    await expect(page.getByRole('region', { name: 'Statement 4 results, 1 row' }).getByText('0', { exact: true })).toBeVisible();
+    await expect(page.locator('.sql-console').getByRole('alert')).toHaveCount(0);
+
+    await runThenCount('BEGIN; UPDATE products SET price = -1;');
+    await expect(page.locator('.sql-console').getByRole('alert')).toHaveText(
+      'The transaction was not committed when the run ended, so it was rolled back. None of its changes were saved.');
+    await runThenCount('');
+    await expect(page.getByRole('region', { name: 'Statement 1 results, 1 row' }).getByText('0', { exact: true })).toBeVisible();
   });
 
   test('query builder derives the join between two related tables', async ({ page }) => {

@@ -33,7 +33,8 @@ export interface EditorConfig {
      * exposes everything the server returns — which on a managed host also means
      * its own bookkeeping tables (Azure SQL surfaces firewall rules this way).
      * Filtering here rather than in the sidebar keeps excluded tables out of
-     * routing and FK lookups too, not just out of the list.
+     * routing and FK lookups too, not just out of the list, and a shown table
+     * gets no child column or link for them. It is not access control.
      */
     tables?: string[];
     /**

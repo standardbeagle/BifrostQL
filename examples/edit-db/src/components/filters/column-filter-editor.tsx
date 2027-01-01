@@ -1,6 +1,8 @@
 import type { Column, RowData } from '@tanstack/react-table';
 import type { DataTableFeatures } from '@/lib/table-features';
 import { isNumericScalar, isTimestampScalar } from '@/lib/scalar-types';
+import { columnDateKind } from '@/lib/format-value';
+import type { Column as SchemaColumn } from '@/types/schema';
 import { TextFilter } from './text-filter';
 import { NumberFilter } from './number-filter';
 import { DateFilter } from './date-filter';
@@ -67,7 +69,10 @@ export function columnFilterKind<TData extends RowData, TValue>(column: Column<D
     const fk = getFkMeta(column);
     if (fk?.joinFkColumn) return 'fk';
     if (fk?.tuple) return 'fk-tuple';
-    const paramType = ((column.columnDef.meta as { paramType?: string })?.paramType ?? '').replace('!', '');
+    const meta = column.columnDef.meta as { paramType?: string; column?: Pick<SchemaColumn, 'paramType' | 'dbType'> } | undefined;
+    const paramType = (meta?.paramType ?? '').replace('!', '');
+    // By type, before the scalar: a `date` column travels as String.
+    if (meta?.column && columnDateKind(meta.column)) return 'date';
     if (paramType === 'String') return 'text';
     if (isNumericScalar(paramType)) return 'number';
     if (isTimestampScalar(paramType)) return 'date';

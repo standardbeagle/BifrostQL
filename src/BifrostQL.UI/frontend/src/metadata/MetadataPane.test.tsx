@@ -142,3 +142,14 @@ describe('MetadataPane in a narrow window', () => {
     expect(assistant.classList.contains('bifrost-split__side--end')).toBe(true);
   });
 });
+
+describe("MetadataPane status line", () => {
+  it("drops \"Saved\" once the profile is changed", async () => {
+    await newProfile();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('Saved "Sales assistant".');
+    // The first "Label" field is the profile's own; the table editor open below has column ones.
+    fireEvent.change(screen.getAllByLabelText(/^Label/)[0], { target: { value: 'Sales' } });
+    expect(screen.queryByText('Saved "Sales assistant".')).toBeNull();
+  });
+});

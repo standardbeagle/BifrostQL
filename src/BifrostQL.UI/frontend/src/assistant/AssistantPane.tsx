@@ -168,8 +168,8 @@ function Conversation({ fetcher: panesFetcher, serverProfile, profileLabel, data
     setTables(null);
     // The cards name columns by their labels and FK categories by their rows' labels; without
     // the schema they still render, with GraphQL names.
-    fetcher.query<{ _dbSchema: Parameters<typeof toPaneTables>[0] }>(PANE_SCHEMA_QUERY)
-      .then((result) => { if (live) setTables(toPaneTables(result._dbSchema ?? [])); })
+    fetcher.query<{ _maxQueryRows?: number; _dbSchema: Parameters<typeof toPaneTables>[0] }>(PANE_SCHEMA_QUERY)
+      .then((result) => { if (live) setTables(toPaneTables(result._dbSchema ?? [], result._maxQueryRows)); })
       .catch(() => { if (live) setTables([]); });
     return () => { live = false; };
   }, [fetcher]);

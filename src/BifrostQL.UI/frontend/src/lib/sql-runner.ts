@@ -1,20 +1,17 @@
 /**
- * Executes a parsed batch of SQL statements sequentially and collects a per-statement
- * outcome (result set, or error text pinned to the statement's source offset). Kept
- * separate from the React console so the batch semantics are unit-testable against a
- * stub executor without a DOM or the Photino bridge:
+ * Runs a parsed batch of SQL statements and pairs each one with its outcome (result
+ * set, or error text pinned to the statement's source offset). Kept separate from the
+ * React console so it is unit-testable without a DOM or the Photino bridge.
  *
- * - run order is preserved, one outcome per executed statement;
- * - the batch stops at the first failing statement. Later statements are reported as
- *   skipped, never run: they were written assuming the earlier ones succeeded, and a
- *   mis-split block body (or a failed CREATE) must not leave its tail running on its own.
- *
- * The executor is injected (the console passes `execSql`), so nothing here knows about
- * the bridge transport; the console remains the only place that talks to the host.
+ * The whole batch goes to the host in one call, which runs it in order on one database
+ * session (so a transaction spans its statements) and stops at the first failing one.
+ * Later statements are reported as skipped, never run: they were written assuming the
+ * earlier ones succeeded, and a mis-split block body (or a failed CREATE) must not
+ * leave its tail running on its own.
  */
 
-import { BridgeError, type BridgeErrorLocation } from './native-bridge';
-import type { SqlResult } from './sql-bridge';
+import { bridgeErrorFromPayload, type BridgeErrorLocation } from './native-bridge';
+import type { SqlResult, SqlScriptResult, UncommittedTransaction } from './sql-bridge';
 import type { SqlStatement } from './sql-statements';
 
 export interface StatementOutcome {
@@ -66,30 +63,20 @@ export interface SqlBatchResult {
   outcomes: StatementOutcome[];
   /** Statements not run because an earlier statement failed. */
   skipped: SqlStatement[];
+  /** What became of a transaction the batch did not commit. */
+  transaction: UncommittedTransaction;
 }
 
 export async function runSqlStatements(
   statements: SqlStatement[],
-  exec: (sql: string) => Promise<SqlResult>,
-  clock: () => number = () => performance.now(),
+  exec: (statements: string[]) => Promise<SqlScriptResult>,
 ): Promise<SqlBatchResult> {
-  const outcomes: StatementOutcome[] = [];
-  for (let i = 0; i < statements.length; i++) {
+  const script = await exec(statements.map((statement) => statement.text));
+  const outcomes = script.outcomes.map(({ result, error, elapsedMs }, i): StatementOutcome => {
     const statement = statements[i];
-    const started = clock();
-    try {
-      const result = await exec(statement.text);
-      outcomes.push({ statement, result, elapsedMs: Math.round(clock() - started) });
-    } catch (err) {
-      outcomes.push({
-        statement,
-        error: err instanceof Error ? err.message : String(err),
-        errorLocation: err instanceof BridgeError ? err.location : undefined,
-        errorSummary: err instanceof BridgeError ? err.summary : undefined,
-        elapsedMs: Math.round(clock() - started),
-      });
-      return { outcomes, skipped: statements.slice(i + 1) };
-    }
-  }
-  return { outcomes, skipped: [] };
+    if (result) return { statement, result, elapsedMs };
+    const { message, location, summary } = bridgeErrorFromPayload(error);
+    return { statement, error: message, errorLocation: location, errorSummary: summary, elapsedMs };
+  });
+  return { outcomes, skipped: statements.slice(outcomes.length), transaction: script.transaction };
 }

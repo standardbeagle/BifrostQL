@@ -680,6 +680,116 @@ public sealed class OutboxDispatcherTests : IAsyncLifetime
         }
     }
 
+    private static readonly TimeSpan Poll = TimeSpan.FromSeconds(5);
+
+    // The loop over the test's outbox on a fake clock. The receiver refuses key "1" while
+    // refusing() is true; a back-off lasts an hour and the idle poll five seconds.
+    private async Task WithLoopAsync(
+        Func<bool> refusing, int maxAttempts, Func<RecordingClock, ScriptedSink, OutboxRequeue, Task> test)
+    {
+        var cache = new BifrostQL.Core.Schema.PathCache<GraphQL.Inputs>();
+        cache.AddLoader("/graphql", () => Task.FromResult(new GraphQL.Inputs(new Dictionary<string, object?>
+        {
+            ["model"] = _model,
+            ["connFactory"] = _factory,
+        })));
+        var sink = new ScriptedSink(env => env["subject"]!.ToString() == "1" && refusing()
+            ? EventDeliveryResult.TransientFailure
+            : EventDeliveryResult.Delivered);
+        var clock = new RecordingClock();
+        var hour = TimeSpan.FromHours(1);
+        var dispatcher = new OutboxDispatcher(cache, sink, jitter: () => 1.0,
+            delivery: new OutboxDeliverySettings(TimeSpan.Zero, maxAttempts, hour, hour))
+        {
+            PollInterval = Poll,
+            Time = clock,
+        };
+        using var cts = new CancellationTokenSource();
+        var run = dispatcher.RunAsync(cts.Token);
+        try
+        {
+            await test(clock, sink, new OutboxRequeue(cache, dispatcher));
+        }
+        finally
+        {
+            cts.Cancel();
+            await run;
+        }
+    }
+
+    // The wait the loop armed after its latest pass. The 10 s only bound a hang.
+    private static async Task<TimeSpan> NextWaitAsync(RecordingClock clock)
+        => await clock.Armed.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+
+    [Fact]
+    public async Task RunAsync_ARowInItsBackoff_DoesNotDelayAHealthyRow_NorLetItsKeyOvertakeIt()
+    {
+        // The whole loop slept the failing row's back-off (up to five minutes), so an event
+        // written meanwhile for another key waited for it.
+        var refuse = true;
+        var stuck = await SeedRowAsync(1);
+        await WithLoopAsync(() => refuse, maxAttempts: 0, async (clock, sink, _) =>
+        {
+            (await NextWaitAsync(clock)).Should().Be(Poll, "the loop keeps looking for other rows while key \"1\" backs off");
+            var later = await SeedRowAsync(1, op: "update");
+            var healthy = await SeedRowAsync(2);
+
+            clock.Advance(Poll);
+            (await NextWaitAsync(clock)).Should().Be(Poll, "a row that is not due brings no pass sooner than the idle poll");
+
+            (await ReadRowAsync(healthy)).dispatched.Should().BeTrue("key \"2\" does not wait for key \"1\"");
+            (await ReadRowAsync(stuck)).attempts.Should().Be(1, "key \"1\" is not tried again before its back-off ends");
+            (await ReadRowAsync(later)).Should().Be((false, 0L, false), "key \"1\"'s later event stays behind its first");
+
+            refuse = false;
+            clock.Advance(TimeSpan.FromHours(1));
+            await NextWaitAsync(clock);
+            sink.ReceivedIds.Should().Equal(stuck.ToString(), healthy.ToString(), stuck.ToString(), later.ToString());
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Requeue_WakesTheLoop_WithoutAWakeChannel(bool anotherRowBacksOff)
+    {
+        // The signal was heeded only by a loop that listened on a PostgreSQL wake channel and
+        // had no failure to back off from; otherwise the row waited for the next pass.
+        if (anotherRowBacksOff)
+            await SeedRowAsync(1);
+        var dead = await SeedRowAsync(2, attempts: 3, dead: 1);
+        await WithLoopAsync(() => true, maxAttempts: 0, async (clock, _, requeue) =>
+        {
+            await NextWaitAsync(clock);
+
+            (await requeue.RequeueAsync()).Should().Be(1);
+            var woken = async () => await NextWaitAsync(clock); // the clock has not moved
+
+            await woken.Should().NotThrowAsync("the re-queue starts a pass");
+            (await ReadRowAsync(dead)).dispatched.Should().BeTrue("a re-queued row goes at once");
+        });
+    }
+
+    [Fact]
+    public async Task Requeue_OfARowThatDiedOnThisHost_StartsItsRetriesAfresh()
+    {
+        var id = await SeedRowAsync(1);
+        var refuse = true;
+        await WithLoopAsync(() => refuse, maxAttempts: 2, async (clock, _, requeue) =>
+        {
+            await NextWaitAsync(clock);
+            clock.Advance(TimeSpan.FromHours(1));
+            await NextWaitAsync(clock);
+            (await ReadRowAsync(id)).Should().Be((false, 2L, true));
+
+            refuse = false;
+            (await requeue.RequeueAsync()).Should().Be(1);
+            var woken = async () => await NextWaitAsync(clock);
+            await woken.Should().NotThrowAsync("the re-queue starts a pass");
+            (await ReadRowAsync(id)).dispatched.Should().BeTrue("no back-off from before the re-queue holds it");
+        });
+    }
+
     /// <summary>A fake clock that reports the due time of every timer armed on it, so a test
     /// reads the wait the dispatcher chose and advances only once it is waiting.</summary>
     private sealed class RecordingClock : Microsoft.Extensions.Time.Testing.FakeTimeProvider

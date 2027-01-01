@@ -4,6 +4,7 @@ import { PathProvider } from '@standardbeagle/virtual-router';
 import { AppShellProvider } from '@bifrostql/app-shell';
 import { Dashboard } from './dashboard';
 import { MEMBERS_FINANCE } from '../membership-plans/finance-fields';
+import { answerSchemaQuery } from '../test-support/server-schema';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
@@ -64,6 +65,10 @@ function createFetchMock(
   graphqlRequests = [];
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
+    const schema = answerSchemaQuery(init);
+    if (schema) {
+      return schema;
+    }
 
     if (url.includes('/auth/session')) {
       if (identity === null) {
@@ -119,31 +124,31 @@ function createFetchMock(
     const limit = limitMatch ? Number(limitMatch[1]) : SERVER_DEFAULT_ROW_WINDOW;
     const window = (rows: unknown[]) => paged(rows.slice(0, limit), rows.length);
     let data: Record<string, unknown> = {};
-    if (body.query.includes('main_dues_invoicesAggregate')) {
+    if (/\bdues_invoicesAggregate\b/.test(body.query)) {
       data = {
-        main_dues_invoicesAggregate: [
+        dues_invoicesAggregate: [
           {
             _count: OPEN_INVOICE_COUNT,
             _sum: { amount_cents: OPEN_INVOICE_COUNT * INVOICE_CENTS },
           },
         ],
       };
-    } else if (body.query.includes('main_members')) {
-      data = { main_members: window(rowsOf(ACTIVE_MEMBER_COUNT)) };
-    } else if (body.query.includes('main_dues_invoices')) {
+    } else if (/\bmembers\b/.test(body.query)) {
+      data = { members: window(rowsOf(ACTIVE_MEMBER_COUNT)) };
+    } else if (/\bdues_invoices\b/.test(body.query)) {
       const includesAmount = body.query.includes('amount_cents');
       data = {
-        main_dues_invoices: window(
+        dues_invoices: window(
           rowsOf(OPEN_INVOICE_COUNT).map((row) => ({
             ...row,
             ...(includesAmount ? { amount_cents: INVOICE_CENTS } : {}),
           })),
         ),
       };
-    } else if (body.query.includes('main_member_memberships')) {
-      data = { main_member_memberships: window(rowsOf(1)) };
-    } else if (body.query.includes('main_event_attendance')) {
-      data = { main_event_attendance: window(rowsOf(4)) };
+    } else if (/\bmember_memberships\b/.test(body.query)) {
+      data = { member_memberships: window(rowsOf(1)) };
+    } else if (/\bevent_attendance\b/.test(body.query)) {
+      data = { event_attendance: window(rowsOf(4)) };
     }
 
     return Promise.resolve({
@@ -279,7 +284,7 @@ describe('Dashboard', () => {
       // metrics answer normally.
       globalThis.fetch = createFetchMock(
         identityWith(['main.members.read', MEMBERS_FINANCE]),
-        { failingTable: 'main_dues_invoices' },
+        { failingTable: 'dues_invoices' },
       );
 
       // Act

@@ -77,6 +77,33 @@ namespace BifrostQL.Server.Test
             doc.RootElement.GetProperty("permissions").GetArrayLength().Should().Be(0);
         }
 
+        [Fact]
+        public async Task TheTableNamesTheSpaTestsAssume_AreTheOnesTheHostServes()
+        {
+            var assumed = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(
+                RepositoryRoot(), "samples", "HostedSpa", "spa", "src", "test-support", "server-tables.json")));
+            var client = _factory.CreateClient();
+            var login = await client.PostAsJsonAsync(
+                "/auth/login",
+                new { login = SampleDatabase.FirstAdminEmail, password = SampleDatabase.FirstAdminPassword });
+            login.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+            var response = await client.PostAsJsonAsync(
+                "/graphql", new { query = "{ _dbSchema { schema dbName graphQlName } }" });
+
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var served = doc.RootElement.GetProperty("data").GetProperty("_dbSchema")
+                .EnumerateArray().Select(TableName).ToList();
+            var expected = assumed.RootElement.EnumerateArray().Select(TableName).ToList();
+            expected.Should().NotBeEmpty();
+            served.Should().Contain(expected);
+        }
+
+        private static (string?, string?, string?) TableName(JsonElement table)
+            => (table.GetProperty("schema").GetString(),
+                table.GetProperty("dbName").GetString(),
+                table.GetProperty("graphQlName").GetString());
+
         private static string RepositoryRoot()
         {
             var directory = new DirectoryInfo(AppContext.BaseDirectory);

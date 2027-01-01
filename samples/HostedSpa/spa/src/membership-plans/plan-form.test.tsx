@@ -7,6 +7,7 @@ import type { AppMetadata } from '@bifrostql/app-shell';
 import { PlanForm } from './plan-form';
 import { buildPlanFormFields, MEMBERS_ADMIN } from './plan-form-fields';
 import { MEMBERS_FINANCE } from './finance-fields';
+import { answerSchemaQuery } from '../test-support/server-schema';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
@@ -81,6 +82,10 @@ function createFetchMock(
   graphqlRequests = [];
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
+    const schema = answerSchemaQuery(init);
+    if (schema) {
+      return schema;
+    }
 
     if (url.includes('/auth/session')) {
       if (identity === null) {
@@ -132,7 +137,7 @@ function createFetchMock(
           status: 200,
           statusText: 'OK',
           json: () =>
-            Promise.resolve({ data: { main_membership_plans: 1 } }),
+            Promise.resolve({ data: { membership_plans: 1 } }),
         } as Response);
       }
     }
@@ -143,7 +148,7 @@ function createFetchMock(
       json: () =>
         Promise.resolve({
           data: {
-            main_membership_plans: paged(planRow ? [planRow] : [])},
+            membership_plans: paged(planRow ? [planRow] : [])},
         }),
     } as Response);
   });

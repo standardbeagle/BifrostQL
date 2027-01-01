@@ -692,8 +692,8 @@ namespace BifrostQL.Core.Resolvers
         {
             if (services is null || outcomes.Count == 0) return;
 
-            var mutationObservers = services.GetService<MutationObservers>();
-            var transitionObservers = services.GetService<StateTransitionObservers>();
+            var mutationObservers = MutationNotifier.ObserversAfterCommit<MutationObservers>(services);
+            var transitionObservers = MutationNotifier.ObserversAfterCommit<StateTransitionObservers>(services);
             var triggersSuppressed = MutationNotifier.IsWorkflowTriggerSuppressed(userContext);
 
             foreach (var outcome in outcomes)

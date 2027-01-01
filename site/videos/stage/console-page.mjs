@@ -63,7 +63,7 @@ export function consolePage({title = 'Console'} = {}) {
   .note{display:none;align-items:baseline;gap:14px;padding:10px 18px;border-top:1px solid var(--line);background:#11161d;font:600 17px 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--mut)}
   .note.on{display:flex}.note code{color:var(--ink)}
   .hero.small strong{font-size:34px;color:var(--ink)}
-  .hero.bad strong{color:var(--bad);font-size:34px;line-height:1.2}
+  .hero.bad strong{color:var(--bad);font-size:34px;line-height:1.2;white-space:normal;min-width:0}
   .hero.flash strong{animation:f .9s ease-out}@keyframes f{from{background:rgba(63,185,80,.35)}to{background:transparent}}
   .hero.bad.flash strong{animation-name:fb}@keyframes fb{from{background:rgba(255,123,114,.3)}to{background:transparent}}
   .idle{color:var(--mut)}
@@ -72,7 +72,7 @@ export function consolePage({title = 'Console'} = {}) {
   .who.on{display:flex}.who i{font-style:normal;font-weight:600;color:var(--mut)}
   .foot{display:flex;flex-wrap:wrap;align-items:stretch;border-top:1px solid var(--line);background:var(--panel)}
   .foot .hero{flex:1 1 auto;border-top:0}
-  .check{display:none;flex:none;flex-direction:column;justify-content:center;gap:4px;padding:12px 28px;border-left:1px solid var(--line)}
+  .check{display:none;flex:none;margin-left:auto;flex-direction:column;justify-content:center;gap:4px;padding:12px 28px;border-left:1px solid var(--line)}
   .check.on{display:flex}
   .check span{font:600 16px 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--mut);white-space:nowrap}
   .check strong{font:800 56px/1 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--ink);font-variant-numeric:tabular-nums}

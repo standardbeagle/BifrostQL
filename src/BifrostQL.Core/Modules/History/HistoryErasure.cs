@@ -92,9 +92,10 @@ namespace BifrostQL.Core.Modules.History
         {
             var entityTest = Resolvers.DbParameterBinder.KeyComparison(
                 dialect, historyTable, MetadataKeys.History.Column.Entity, entity);
-            var entityIdTests = string.Join(" OR ", entityIds.Select((entityId, i) => Resolvers.DbParameterBinder.KeyComparison(
-                dialect, historyTable, MetadataKeys.History.Column.EntityId, entityId, EntityIdParameter(i))));
-            return $"DELETE FROM {historyTableRef} WHERE {entityTest} AND {(entityIds.Count == 1 ? entityIdTests : $"({entityIdTests})")};";
+            var entityIdTest = entityIds.Count == 1
+                ? Resolvers.DbParameterBinder.KeyComparison(dialect, historyTable, MetadataKeys.History.Column.EntityId, entityIds[0])
+                : Resolvers.DbParameterBinder.KeyIsAnyOf(dialect, historyTable, MetadataKeys.History.Column.EntityId, entityIds, EntityIdParameter);
+            return $"DELETE FROM {historyTableRef} WHERE {entityTest} AND {entityIdTest};";
         }
 
         internal static string EntityIdParameter(int index)

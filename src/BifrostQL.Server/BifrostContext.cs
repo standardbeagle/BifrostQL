@@ -102,7 +102,7 @@ namespace BifrostQL.Server
             // No mapper. A principal with no issuer is local auth (or an already-normalized
             // cookie) — read locally. An authenticated principal carrying an issuer from a
             // provider this deployment has not accepted must be rejected, fail closed.
-            var issuer = principal.FindFirstValue("iss");
+            var issuer = SingleValueClaim.Read(principal, "iss");
             if (!string.IsNullOrWhiteSpace(issuer) && principal.Identity?.IsAuthenticated == true)
                 throw new UnmappedOidcIssuerException(issuer);
 
@@ -114,15 +114,16 @@ namespace BifrostQL.Server
         /// When an <see cref="IOidcClaimMapper"/> is supplied (the principal came from an OIDC
         /// provider rather than local auth) the mapper owns the projection so Google and
         /// Microsoft 365 principals normalize to the identical contract local auth produces;
-        /// otherwise the shared local-auth claim shape is read directly.
+        /// otherwise the shared local-auth claim shape is read directly. Throws
+        /// <see cref="AmbiguousClaimException"/> when the subject, provider, tenant or household
+        /// carries two different values (<see cref="SingleValueClaim"/>).
         /// </summary>
         internal static AppIdentity BuildAppIdentity(ClaimsPrincipal principal, IOidcClaimMapper? oidcMapper = null)
         {
             if (oidcMapper != null)
                 return oidcMapper.Map(principal);
 
-            var id = principal.FindFirstValue(ClaimTypes.NameIdentifier)
-                ?? principal.FindFirstValue("sub")
+            var id = SingleValueClaim.Read(principal, "sub", ClaimTypes.NameIdentifier)
                 ?? principal.Identity?.Name
                 ?? string.Empty;
             if (string.IsNullOrWhiteSpace(id))
@@ -140,17 +141,17 @@ namespace BifrostQL.Server
                 id = "anonymous";
             }
 
-            var provider = principal.FindFirstValue(LocalAuthClaims.Provider) ?? "unknown";
+            var provider = SingleValueClaim.Read(principal, LocalAuthClaims.Provider) ?? "unknown";
             var email = principal.FindFirstValue(ClaimTypes.Email);
             var displayName = principal.FindFirstValue(ClaimTypes.Name);
-            var tenantId = principal.FindFirstValue(LocalAuthClaims.Tenant);
+            var tenantId = SingleValueClaim.Read(principal, LocalAuthClaims.Tenant);
             var orgIds = principal.FindAll(LocalAuthClaims.Org).Select(c => c.Value).ToArray();
             var roles = principal.FindAll(ClaimTypes.Role).Select(c => c.Value).ToArray();
 
             // Re-surface the household provider claim carried through the cookie so
             // the households policy row-scope resolves for the caller.
             IReadOnlyDictionary<string, object?>? claims = null;
-            var household = principal.FindFirstValue(LocalAuthClaims.Household);
+            var household = SingleValueClaim.Read(principal, LocalAuthClaims.Household);
             if (!string.IsNullOrWhiteSpace(household))
                 claims = new Dictionary<string, object?>
                 {

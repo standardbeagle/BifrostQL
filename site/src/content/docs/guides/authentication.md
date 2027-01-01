@@ -74,7 +74,7 @@ For a local-auth-only host, set `BifrostQL:DisableAuth` to `true` in `appsetting
 }
 ```
 
-`BindStandardConfig` requires a `JwtSettings` section unless `BifrostQL:DisableAuth` is `true`. Running with `DisableAuth: true` skips the OIDC challenge gate (`UseUiAuth`), so the host calls `UseAuthentication()` and protects `/graphql` itself (either in middleware as shown below, or with `:root { policy-default: deny }` in metadata). To offer local login next to an OIDC provider instead, keep `DisableAuth: false` with `JwtSettings`: `AddBifrostQL` and `AddBifrostLocalAuth` share one `Cookies` scheme in either call order, local sign-ins are revalidated against their session row, and OIDC sign-ins pass through.
+`BindStandardConfig` requires a `JwtSettings` section unless `BifrostQL:DisableAuth` is `true`. Running with `DisableAuth: true` skips the OIDC challenge gate (`UseUiAuth`), so the host calls `UseAuthentication()` and protects `/graphql` itself (either in middleware as shown below, or in metadata, with `:root { policy-default: deny }` and a grant in brackets on every action that needs a sign-in, such as `read[member]`; `policy-default: deny` alone closes only the tables no rule opens). To offer local login next to an OIDC provider instead, keep `DisableAuth: false` with `JwtSettings`: `AddBifrostQL` and `AddBifrostLocalAuth` share one `Cookies` scheme in either call order, local sign-ins are revalidated against their session row, and OIDC sign-ins pass through.
 
 ```csharp
 using BifrostQL.Core.Crypto;

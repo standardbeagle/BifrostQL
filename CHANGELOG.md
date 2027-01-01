@@ -300,6 +300,9 @@ apply each breaking or behaviour-change step on the way.
 - **`_dbSchema` no longer calls a column writable that only the server fills.** `writable` is now `false` on identity,
   computed and `populate` columns, where `isReadOnly` is `true`, for every caller. `BifrostTable`, `useBifrostTable`,
   `FieldControl` and `usePolicy().writable()` follow it, so they no longer offer an editor whose value is not kept.
+- **The HostedSpa sample asks for a sign-in for everything but its widgets.** Its rules name a grant on every other
+  action, `policy-actions: read[signed-in],create[signed-in]`, and `Program.cs` gives `signed-in` to every login, whatever
+  its role. An action with no bracket admits every caller, also one who has not signed in. `_grants` lists the new name.
 - **`@bifrostql/react`: an expired session is one event.** A read refused with an expired session was sent four times, and `onSessionExpired` ran each time; reads that failed together each called `refreshToken`. The refused read is now sent once (after its one refresh), and the requests of one `BifrostProvider` that fail together share one `refreshToken` call and one `onSessionExpired`. Other failures are retried as before.
 - **`@bifrostql/react`: `useBifrostTable` runs under React Native with its defaults.** It crashed on the missing `window.location`; URL sync is now off where there is no page address. `exportCsv`, `exportExcel`, `exportJson`, `triggerDownload` and `copyToClipboard` reported success where there is no document or clipboard, and now reject (`triggerDownload` throws). `fetchAll` gives the rows there.
 - **`@bifrostql/react`: `BifrostTable` shows a refused save at the cell.** The server's sentence stands under the cell, closed and reopened, until the cell is saved, sent again or discarded. Without `onSaveError` the edit used to vanish with no word. `editing.dirtyRows` carries it as `refusedCells`.

@@ -62,9 +62,10 @@ export async function consoleTake(d, {colors = {}} = {}) {
       await d.sleep(100);
     }
   };
-  const file = async (path) => {
+  // {marked: false}: a file without the line the film points at yet
+  const file = async (path, {marked = true} = {}) => {
     await single();
-    await showMain(d, at(path), () => !!document.querySelector('[data-mark="0"]'), {cover: false});
+    await showMain(d, at(path), marked ? () => !!document.querySelector('[data-mark="0"]') : () => !!document.querySelector('.l'), {cover: false});
   };
   const click = async (frame) => {
     const answer = await answerTo(frame, (run) => d.click(run, {after: 100}));

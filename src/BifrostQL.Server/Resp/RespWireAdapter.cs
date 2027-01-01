@@ -52,6 +52,15 @@ namespace BifrostQL.Server.Resp
                     $"RespWireOptions.MaxPreAuthFrameLength must be between {RespProtocol.MinPreAuthFrameLength} " +
                     "and MaxFrameLength.");
 
+            if (_options.PasswordHashIterations < 1)
+                throw new ArgumentOutOfRangeException(nameof(RespWireOptions.PasswordHashIterations),
+                    _options.PasswordHashIterations,
+                    "RespWireOptions.PasswordHashIterations must be at least 1: it is the iteration count of the credential store's password hashes.");
+            if (!Enum.IsDefined(_options.PasswordHashAlgorithm))
+                throw new ArgumentOutOfRangeException(nameof(RespWireOptions.PasswordHashAlgorithm),
+                    _options.PasswordHashAlgorithm,
+                    "RespWireOptions.PasswordHashAlgorithm must name the algorithm of the credential store's password hashes.");
+
             if (!_options.RequireAuthentication)
                 _logger.LogWarning(
                     "resp front door on port {Port} started with authentication DISABLED — commands run " +

@@ -110,7 +110,7 @@ export interface BuildAndExecResult {
   truncated: boolean;
 }
 
-// A built query can run for many seconds; pad the bridge deadline like execSql.
+// A built query can run for many seconds; pad the bridge deadline like execSqlScript.
 const DEFAULT_EXEC_TIMEOUT_MS = 60_000;
 
 /**

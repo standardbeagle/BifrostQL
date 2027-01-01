@@ -103,6 +103,11 @@ export function bridgeErrorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** The error a host error payload (`{ message, position?, line?, summary? }`) describes. */
+export function bridgeErrorFromPayload(payload: unknown): BridgeError {
+  return new BridgeError("error", extractErrorMessage(payload), extractErrorLocation(payload), extractErrorSummary(payload));
+}
+
 /** The host's plain `summary` of an error payload, or undefined. */
 function extractErrorSummary(payload: unknown): string | undefined {
   if (!payload || typeof payload !== "object") return undefined;
@@ -372,8 +377,7 @@ function dispatchInbound(raw: string): void {
     if (envelope.kind === "result") {
       request.resolve(envelope.payload);
     } else {
-      const message = extractErrorMessage(envelope.payload);
-      request.reject(new BridgeError("error", message, extractErrorLocation(envelope.payload), extractErrorSummary(envelope.payload)));
+      request.reject(bridgeErrorFromPayload(envelope.payload));
     }
     return;
   }

@@ -76,3 +76,26 @@ export function reformatJsonText(text: string, indent: number): string | null {
     }
     return parts.join('');
 }
+
+/**
+ * A JSON parser's message in plain words: without the engine's prefix and the
+ * copy of the text it quotes, with the place as line and column.
+ */
+export function plainParserMessage(message: string): string {
+    return message
+        .replace(/^JSON(\.parse| Parse error): /, '')
+        .replace(/, (\.\.\.)?"[\s\S]*"(\.\.\.)? is not valid JSON$/, '')
+        .replace(/ in JSON at position \d+/, '')
+        .replace(/ \(line (\d+) column (\d+)\)/, ' at line $1, column $2')
+        .replace(/ of the JSON data$/, '');
+}
+
+/** Why `text` is not JSON, or null when it is. */
+export function jsonTextProblem(text: string): string | null {
+    try {
+        JSON.parse(text);
+        return null;
+    } catch (e) {
+        return plainParserMessage((e as Error).message);
+    }
+}

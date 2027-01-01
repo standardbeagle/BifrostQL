@@ -48,7 +48,7 @@ All generated RPCs live under package `bifrostql` and service `BifrostQuery`. Na
 
 The manifest pins `{Table}Row` columns only. Request and response wrapper messages use local `1..n` numbering, with key and column fields ordered by their `{Table}Row` manifest number.
 
-Write RPCs (`Insert`, `Update`, `Delete`) are generated only when both `GrpcWireOptions.EnableWrites` is `true` and the table carries `grpc-write: enabled` metadata. Every mutation response carries `int64 affected_rows = 1` and `string returned_key = 2` (populated on insert when the database generates a key).
+Write RPCs (`Insert`, `Update`, `Delete`) are generated only when both `GrpcWireOptions.EnableWrites` is `true` and the table carries `grpc-write: enabled` metadata. In versions after NuGet `0.4.1326`, a caller whose profile gives the table another `grpc-write` value is described none of them, and calling one answers `UNIMPLEMENTED`. Every mutation response carries `int64 affected_rows = 1` and `string returned_key = 2` (populated on insert when the database generates a key).
 
 ### Primary-key addressing
 
@@ -191,6 +191,8 @@ var existing = File.Exists("grpc-field-manifest.json")
 var reconciled = existing.Reconcile(visible);
 File.WriteAllText("grpc-field-manifest.json", reconciled.ToJson());
 ```
+
+To export the descriptors one caller may see without going through reflection, pass the same manifest to `GrpcSchemaGenerator.Generate(model, manifest, userContext)`. In versions after NuGet `0.4.1326` it numbers the whole model, as the server does, and returns the caller's part, so a field has the same number there as on the server. Its `Manifest` names only what that caller may see (a withheld column's number is reserved without a name), so do not load it into the server.
 
 Pass the checked-in file to `AddBifrostGrpc` at host startup:
 

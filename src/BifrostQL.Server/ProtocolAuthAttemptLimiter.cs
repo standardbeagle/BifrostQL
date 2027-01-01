@@ -21,6 +21,19 @@ namespace BifrostQL.Server
     /// instance shared between two front doors would let traffic on one consume the other's
     /// budget.</para>
     ///
+    /// <para><b>Limits on failures.</b> A door that tells the limiter how each attempt ended uses
+    /// <see cref="TryBegin"/> and <see cref="Complete"/> instead of <c>TryAdmit</c>. Only failures then
+    /// count, and in a third window too: per source and account. An attempt takes its slots when it is
+    /// admitted, so parallel guesses cannot all pass before the first one fails, and
+    /// <see cref="Complete"/> gives them back unless it failed.</para>
+    ///
+    /// <para><b>Known sources.</b> A source that signed in to an account within
+    /// <see cref="KnownSourceLifetime"/> is not held to the account's window over all sources, so other
+    /// clients cannot use that window up for it. Its own window with the account then counts finished
+    /// failures only: a service account that signs in many times at once is not refused because the
+    /// earlier attempts are still being verified. The per-source window still takes a slot for each of
+    /// them, which bounds how many can run at once.</para>
+    ///
     /// <para>Counters live in a <see cref="ConcurrentDictionary{TKey,TValue}"/> keyed by axis+key
     /// and roll over with their window. This is a per-process guard on the unauthenticated path; a
     /// deployment needing cross-node lockout layers its own policy on top.</para>
@@ -28,7 +41,8 @@ namespace BifrostQL.Server
     internal abstract class ProtocolAuthAttemptLimiter
     {
         /// <summary>
-        /// Hard cap on tracked (axis+key) counters. Nothing removes an entry on its own and a fresh
+        /// Hard cap on tracked (axis+key) counters, apart from <see cref="Axis.AlwaysTracked"/> keys, which
+        /// the map of known sources bounds. Nothing removes an entry on its own and a fresh
         /// key is created per distinct source or account, so an account-spraying or
         /// address-churning peer would otherwise grow this map without bound on the
         /// unauthenticated path. The cap is enforced on INSERT only: an already-tracked counter
@@ -42,14 +56,23 @@ namespace BifrostQL.Server
         /// </summary>
         internal const int DefaultMaxTrackedKeys = 20_000;
 
+        /// <summary>How long after its last sign-in to an account a source stays known for it.</summary>
+        internal static readonly TimeSpan KnownSourceLifetime = TimeSpan.FromHours(24);
+
         private readonly int _maxPerSource;
         private readonly int _maxPerAccount;
+        private readonly int _maxPerSourceAndAccount;
+        private readonly int _maxKnownSourcesPerAccount;
         private readonly TimeSpan _window;
         private readonly Func<DateTimeOffset> _clock;
         private readonly int _maxTrackedKeys;
         private readonly ConcurrentDictionary<string, Window> _windows = new(StringComparer.Ordinal);
-        // The shared windows for keys the full map cannot track, keyed by axis ("s:"/"a:").
+        // The shared windows for keys the full map cannot track, keyed by axis ("s:"/"p:"/"a:").
         private readonly ConcurrentDictionary<string, Window> _overflow = new(StringComparer.Ordinal);
+        // The last sign-in per account and source. Only a verified credential adds an entry, and past the
+        // account's cap its longest unused source goes. So the map is bounded by the accounts that
+        // exist, and sign-ins to one account never push out the sources of another.
+        private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, DateTimeOffset>> _lastSignIns = new(StringComparer.Ordinal);
         // Plain object + Monitor: the sweep needs Monitor.TryEnter, so a skipped sweep never
         // blocks an admission behind another thread's sweep.
         private readonly object _sweepGate = new();
@@ -57,17 +80,22 @@ namespace BifrostQL.Server
 
         protected ProtocolAuthAttemptLimiter(
             int maxPerSource, int maxPerAccount, TimeSpan window,
-            Func<DateTimeOffset>? clock = null, int maxTrackedKeys = DefaultMaxTrackedKeys)
+            Func<DateTimeOffset>? clock = null, int maxTrackedKeys = DefaultMaxTrackedKeys,
+            int maxPerSourceAndAccount = int.MaxValue, int maxKnownSourcesPerAccount = 1000)
         {
             if (maxPerSource < 1) throw new ArgumentOutOfRangeException(nameof(maxPerSource));
             if (maxPerAccount < 1) throw new ArgumentOutOfRangeException(nameof(maxPerAccount));
             if (window <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(window));
             if (maxTrackedKeys < 1) throw new ArgumentOutOfRangeException(nameof(maxTrackedKeys));
+            if (maxPerSourceAndAccount < 1) throw new ArgumentOutOfRangeException(nameof(maxPerSourceAndAccount));
+            if (maxKnownSourcesPerAccount < 1) throw new ArgumentOutOfRangeException(nameof(maxKnownSourcesPerAccount));
             _maxPerSource = maxPerSource;
             _maxPerAccount = maxPerAccount;
             _window = window;
             _clock = clock ?? (() => DateTimeOffset.UtcNow);
             _maxTrackedKeys = maxTrackedKeys;
+            _maxPerSourceAndAccount = maxPerSourceAndAccount;
+            _maxKnownSourcesPerAccount = maxKnownSourcesPerAccount;
         }
 
         /// <summary>Number of tracked counters — for tests asserting the map stays bounded.</summary>
@@ -95,31 +123,169 @@ namespace BifrostQL.Server
         /// </summary>
         protected bool TryAdmit(string source, string? account, out Admission admission)
         {
-            admission = default;
-            var accountKey = account is null ? null : $"a:{HashAccountKey(CanonicalAccountName(account))}";
-            var sourceKey = $"s:{source}";
-            var now = _clock();
-            var sourceWindow = Track(sourceKey, "s:", now);
-            var accountWindow = accountKey is null ? default : Track(accountKey, "a:", now);
-            // Each axis is reserved atomically: check-and-increment in one compare-and-swap, so N
-            // concurrent attempts against a window at cap-1 admit exactly one, not N. A separate
-            // read then increment let every in-flight attempt pass the read before any counted.
-            if (!TryReserve(sourceWindow, _maxPerSource, now, out var sourceStart)) return false;
-            var accountStart = default(DateTimeOffset);
-            if (accountKey is not null && !TryReserve(accountWindow, _maxPerAccount, now, out accountStart))
+            var sourceAxis = new Axis("s:", source, _maxPerSource);
+            return account is null
+                ? TryAdmit([sourceAxis], out admission)
+                : TryAdmit([sourceAxis, new Axis("a:", AccountKey(account), _maxPerAccount)], out admission);
+        }
+
+        /// <summary>
+        /// Admits one attempt whose failure counts and whose sign-in does not, or returns false when a
+        /// window it is held to is at its cap. Every admitted <paramref name="attempt"/> goes to
+        /// <see cref="Complete"/> once its outcome is known.
+        /// </summary>
+        public bool TryBegin(string source, string account, out Attempt attempt)
+        {
+            var (known, perSource, perPair, perAccount) = AxesOf(source, account);
+
+            Admission slots = default;
+            var admitted = known
+                ? HasRoom(perPair) && TryAdmit([perSource], out slots)
+                : TryAdmit([perSource, perPair, perAccount], out slots);
+            attempt = new Attempt(slots, known, source, perPair, perAccount);
+            return admitted;
+        }
+
+        /// <summary>Records how an attempt <see cref="TryBegin"/> admitted ended.</summary>
+        public void Complete(in Attempt attempt, Outcome outcome)
+        {
+            switch (outcome)
             {
-                // A refusal on the account axis must not consume the source axis.
-                Release(sourceWindow, sourceStart);
-                return false;
+                case Outcome.SignedIn:
+                    Refund(attempt.Slots);
+                    Remember(attempt.PerAccount.Key, attempt.Source);
+                    break;
+                case Outcome.NotChecked:
+                    Refund(attempt.Slots);
+                    break;
+                case Outcome.Failed when attempt.Known:
+                    Count(attempt.PerPair);
+                    Count(attempt.PerAccount);
+                    break;
             }
-            admission = new Admission(
-                new Slot(sourceWindow.Map, sourceWindow.Key, sourceStart),
-                accountKey is null ? null : new Slot(accountWindow.Map, accountWindow.Key, accountStart));
+        }
+
+        /// <summary>How an attempt ended.</summary>
+        internal enum Outcome
+        {
+            /// <summary>It did not sign in. It stays counted.</summary>
+            Failed,
+
+            /// <summary>It signed in. Its slots are given back, and the source is known for the account.</summary>
+            SignedIn,
+
+            /// <summary>The credential store gave no answer, so nothing was checked. Its slots are given back.</summary>
+            NotChecked,
+        }
+
+        /// <summary>What the limiter holds for one source and account now, for the state model's driver.</summary>
+        internal (bool Known, int PerSource, int PerSourceAndAccount, int PerAccount) Counts(string source, string account)
+        {
+            var (known, perSource, perPair, perAccount) = AxesOf(source, account);
+            return (known, Taken(perSource), Taken(perPair), Taken(perAccount));
+        }
+
+        private (bool Known, Axis PerSource, Axis PerPair, Axis PerAccount) AxesOf(string source, string account)
+        {
+            var accountKey = AccountKey(account);
+            var known = _lastSignIns.TryGetValue(accountKey, out var sources)
+                && sources.TryGetValue(source, out var last)
+                && _clock() - last < KnownSourceLifetime;
+            // The known sources are bounded by their own map, so their windows never fall back to the
+            // shared overflow window, which other clients can fill.
+            return (known,
+                new Axis("s:", source, _maxPerSource, AlwaysTracked: known),
+                new Axis("p:", $"{source}|{accountKey}", _maxPerSourceAndAccount, AlwaysTracked: known),
+                new Axis("a:", accountKey, _maxPerAccount));
+        }
+
+        /// <summary>An attempt <see cref="TryBegin"/> admitted, opaque outside the limiter.</summary>
+        internal readonly struct Attempt
+        {
+            internal Attempt(Admission slots, bool known, string source, Axis perPair, Axis perAccount)
+            {
+                Slots = slots;
+                Known = known;
+                Source = source;
+                PerPair = perPair;
+                PerAccount = perAccount;
+            }
+
+            internal Admission Slots { get; }
+            internal bool Known { get; }
+            internal string Source { get; }
+            internal Axis PerPair { get; }
+            internal Axis PerAccount { get; }
+        }
+
+        private void Remember(string accountKey, string source)
+        {
+            var sources = _lastSignIns.GetOrAdd(accountKey, _ => new(StringComparer.Ordinal));
+            sources[source] = _clock();
+            while (sources.Count > _maxKnownSourcesPerAccount)
+                sources.TryRemove(sources.MinBy(entry => entry.Value));
+        }
+
+        /// <summary>
+        /// Takes one slot on every one of <paramref name="axes"/>, or on none when any of them is at
+        /// its cap: a refusal on one axis must not consume another.
+        /// </summary>
+        private bool TryAdmit(ReadOnlySpan<Axis> axes, out Admission admission)
+        {
+            var now = _clock();
+            var slots = new Slot[axes.Length];
+            for (var i = 0; i < axes.Length; i++)
+            {
+                // Each axis is reserved atomically: check-and-increment in one compare-and-swap, so N
+                // concurrent attempts against a window at cap-1 admit exactly one, not N. A separate
+                // read then increment let every in-flight attempt pass the read before any counted.
+                var window = Track(axes[i], now);
+                if (!TryReserve(window, axes[i].Cap, now, out var start))
+                {
+                    Refund(new Admission(slots[..i]));
+                    admission = default;
+                    return false;
+                }
+                slots[i] = new Slot(window.Map, window.Key, start);
+            }
+            admission = new Admission(slots);
             return true;
         }
 
         /// <summary>
-        /// Gives back the slots <paramref name="admission"/> took, on both axes, after the
+        /// Whether <paramref name="axis"/> is under its cap now, taking no slot. For an attempt whose
+        /// failure is counted afterwards with <see cref="Count"/>; the caller bounds how many of those
+        /// run at once on another axis.
+        /// </summary>
+        private bool HasRoom(in Axis axis) => Taken(axis) < axis.Cap;
+
+        /// <summary>Counts one failure on <paramref name="axis"/>, past its cap too.</summary>
+        private void Count(in Axis axis)
+        {
+            var now = _clock();
+            TryReserve(Track(axis, now), int.MaxValue, now, out _);
+        }
+
+        /// <summary>The slots taken on <paramref name="axis"/> in its current window.</summary>
+        private int Taken(in Axis axis)
+        {
+            var now = _clock();
+            var window = Track(axis, now);
+            return window.Map.TryGetValue(window.Key, out var seen) && now - seen.Start < _window ? seen.Count : 0;
+        }
+
+        /// <summary>
+        /// One window an attempt is counted in. <paramref name="Prefix"/> keeps the axes apart and names
+        /// the overflow window; <paramref name="AlwaysTracked"/> gives the key a window of its own even
+        /// when the map is full, for a set of keys that is bounded elsewhere.
+        /// </summary>
+        internal readonly record struct Axis(string Prefix, string Key, int Cap, bool AlwaysTracked = false);
+
+        /// <summary>The key of an account name in any axis: its canonical form, hashed.</summary>
+        private string AccountKey(string account) => HashAccountKey(CanonicalAccountName(account));
+
+        /// <summary>
+        /// Gives back the slots <paramref name="admission"/> took, on every axis, after the
         /// credential verified. Each slot is released only while its window is still the one it
         /// was taken in (the same compare-and-swap <see cref="TryAdmit(string, string?)"/> uses), so
         /// a refund never credits a later window. A default <see cref="Admission"/> refunds nothing.
@@ -127,10 +293,8 @@ namespace BifrostQL.Server
         /// </summary>
         protected void Refund(in Admission admission)
         {
-            if (admission.Source is { } source)
-                Release((source.Map, source.Key), source.Start);
-            if (admission.Account is { } account)
-                Release((account.Map, account.Key), account.Start);
+            foreach (var slot in admission.Slots)
+                Release((slot.Map, slot.Key), slot.Start);
         }
 
         /// <summary>The window slot one admitted attempt took on one axis.</summary>
@@ -143,14 +307,11 @@ namespace BifrostQL.Server
         /// </summary>
         internal readonly struct Admission
         {
-            internal Admission(Slot source, Slot? account)
-            {
-                Source = source;
-                Account = account;
-            }
+            private readonly Slot[]? _slots;
 
-            internal Slot? Source { get; }
-            internal Slot? Account { get; }
+            internal Admission(Slot[] slots) => _slots = slots;
+
+            internal Slot[] Slots => _slots ?? [];
         }
 
         /// <summary>
@@ -159,12 +320,13 @@ namespace BifrostQL.Server
         /// them as empty, so dropping them changes no decision), else its axis's shared overflow
         /// window. Existing counters are never evicted, so a live decision is never dropped.
         /// </summary>
-        private (ConcurrentDictionary<string, Window> Map, string Key) Track(string key, string axis, DateTimeOffset now)
+        private (ConcurrentDictionary<string, Window> Map, string Key) Track(in Axis axis, DateTimeOffset now)
         {
-            if (_windows.ContainsKey(key) || _windows.Count < _maxTrackedKeys)
+            var key = axis.Prefix + axis.Key;
+            if (axis.AlwaysTracked || _windows.ContainsKey(key) || _windows.Count < _maxTrackedKeys)
                 return (_windows, key);
             TrySweepExpired(now);
-            return _windows.Count < _maxTrackedKeys ? (_windows, key) : (_overflow, axis);
+            return _windows.Count < _maxTrackedKeys ? (_windows, key) : (_overflow, axis.Prefix);
         }
 
         /// <summary>

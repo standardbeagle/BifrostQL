@@ -201,6 +201,10 @@ public sealed class MySqlDialect : LimitOffsetDialectBase
     public override string TextCast(string columnExpression, string dataType)
         => IsSinglePrecision(dataType) ? $"({columnExpression} * 1e0)" : base.TextCast(columnExpression, dataType);
 
+    /// <inheritdoc />
+    /// <remarks>MySQL's CAST takes CHAR, not varchar.</remarks>
+    public override string TextCast(string columnExpression) => $"CAST({columnExpression} AS CHAR)";
+
     private static bool IsSinglePrecision(string dataType) => StringNormalizer.NormalizeType(dataType) == "float";
 
     /// <inheritdoc />

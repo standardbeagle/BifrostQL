@@ -260,6 +260,10 @@ public sealed class PostgresDialect : StandardConcatDialectBase
             return $"{placeholder}::{dataType}";
 
         var t = StringNormalizer.NormalizeType(dataType);
+        // A char(n) value is read back padded, and against a text parameter the column loses its padding while
+        // the parameter keeps it. The cast names bpchar: character without a length is char(1).
+        if (t is "character" or "bpchar")
+            return $"{placeholder}::bpchar";
         return NeedsParameterCast(t) ? $"{placeholder}::{t}" : placeholder;
     }
 

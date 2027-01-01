@@ -93,9 +93,20 @@ namespace BifrostQL.Core.Resolvers
             // object this call just created, and an upload the pipeline goes on to
             // veto cannot have overwritten the row's existing content in place
             // (protocol-adapter-security invariant 8a).
-            var fileMetadata = await _storageService.UploadFileAsync(
-                table, column, model, recordId, fileContent!, fileName, contentType,
-                cancellationToken: context.CancellationToken);
+            FileMetadata fileMetadata;
+            try
+            {
+                fileMetadata = await _storageService.UploadFileAsync(
+                    table, column, model, recordId, fileContent!, fileName, contentType,
+                    cancellationToken: context.CancellationToken);
+            }
+            // As insertWithFiles answers it (FileInsert.StoreAsync); only the request's own cancellation is passed on.
+            catch (Exception ex) when (ex is not BifrostExecutionError
+                && !(ex is OperationCanceledException && context.CancellationToken.IsCancellationRequested))
+            {
+                throw FileStorageErrors.StorageFailed(
+                    $"Storing the file of {table.TableSchema}.{table.DbName}.{column.ColumnName} failed", ex);
+            }
 
             int affectedRows;
             try

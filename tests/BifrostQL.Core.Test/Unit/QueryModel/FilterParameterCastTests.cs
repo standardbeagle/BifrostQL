@@ -28,6 +28,9 @@ public sealed class FilterParameterCastTests
     [InlineData("point", "@p0::point")]
     [InlineData("box", "@p0::box")]
     [InlineData("tsvector", "@p0::tsvector")]
+    // A char(n) column compares without its padding only against its own type; character alone is char(1).
+    [InlineData("character", "@p0::bpchar")]
+    [InlineData("bpchar", "@p0::bpchar")]
     public void Postgres_CastParameterReference_CastsNonStringTypes(string dataType, string expected)
     {
         PostgresDialect.Instance.CastParameterReference("@p0", dataType).Should().Be(expected);

@@ -39,6 +39,7 @@ import { dbSuppliesInsertValue, isFieldRequired } from '../lib/mutation-payload'
 import { isDateColumn, toDateInputValue } from '../lib/date-input';
 import { isExactScalar, isIntegerScalar } from '../lib/scalar-types';
 import { fkDestinationColumnFor, isComposite, isFkMember } from '../lib/fk';
+import { cutListText } from './fk-list-search';
 import { storedRefText, useTableRef, useTableRefValue, type TableRefValue } from '../hooks/useTableRef';
 import { useExactNumberField } from '../hooks/useExactNumberField';
 import {
@@ -56,6 +57,7 @@ import { nextIndex, canNavigate, positionLabel, keyPositionLabel, type NavDirect
 import { FormSubformPanel } from './form-subform';
 import { ConfirmDialog } from './confirm-dialog';
 import { useRovingToolbar } from '../hooks/useRovingToolbar';
+import { UnsavedEditsProvider, useDiscardGuard, useReportUnsavedEdits } from '../hooks/useUnsavedEdits';
 import type { ChildFilterPlan } from '../lib/form-subform';
 
 const EMPTY_VALUES: Record<string, unknown> = {};
@@ -348,7 +350,7 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
   });
 
   // Unwrap the active row + total from whichever read shape came back.
-  const currentRow = useMemo<Record<string, unknown> | null>(() => {
+  const readRow = useMemo<Record<string, unknown> | null>(() => {
     if (!rowData || !rowQuery) return null;
     if (rowQuery.kind === 'offset') {
       const page = (rowData as BrowseResponse)[table.name];
@@ -365,6 +367,41 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
     : undefined;
   if (offsetTotal !== undefined && offsetTotal !== total) setTotal(offsetTotal);
 
+  // The values the draft was seeded with. The draft is dirty only while a value
+  // differs from them: typing a field back to what was loaded is not an edit,
+  // and must not pin the form against a re-seed (a concurrent writer's change
+  // would then be saved over with the old values).
+  const [baseline, setBaseline] = useState<Record<string, unknown>>({});
+  // What the draft was last seeded from.
+  const [seededFrom, setSeededFrom] = useState<{
+    rowKey: string | null;
+    currentRow: Record<string, unknown> | null;
+    location: Location;
+    isNew: boolean;
+    bound: BoundField[];
+    initialValues: Record<string, unknown>;
+  } | null>(null);
+
+  // A child form open under this record holds values of its own.
+  const [childDirty, setChildDirty] = useState(false);
+  const dirty = childDirty || draftDiffers(draft, baseline);
+  useReportUnsavedEdits(dirty);
+  const { ask, dialog: discardDialog } = useDiscardGuard(dirty);
+  // Counts discards, so the child forms of a discarded move start over.
+  const [discards, setDiscards] = useState(0);
+  const discard = () => {
+    setDraft(baseline);
+    setDiscards((n) => n + 1);
+  };
+
+  // A re-read can find another record at this offset (a row added before it),
+  // or none. Unsaved values stay with the record they were typed on.
+  const held = dirty && !isNew && seededFrom?.location === location && seededFrom.currentRow
+    && (!readRow || rowIdOf(readRow, table, 0) !== seededFrom.rowKey)
+    ? seededFrom.currentRow
+    : null;
+  const currentRow = held ?? readRow;
+
   // Identity of the row the draft was seeded from. Re-seeding keys on THIS, not
   // on the `currentRow` OBJECT: a background refetch (window focus, or the
   // invalidateQueries fired after any save/delete) mints a new object for the
@@ -372,17 +409,11 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
   // object-identity dependency then overwrote whatever the user had typed.
   // Same guard shape as the dirty check in data-edit.tsx.
   const rowKey = isNew ? NEW_ROW_KEY : currentRow ? rowIdOf(currentRow, table, 0) : null;
-  // The values the draft was seeded with. The draft is dirty only while a value
-  // differs from them: typing a field back to what was loaded is not an edit,
-  // and must not pin the form against a re-seed (a concurrent writer's change
-  // would then be saved over with the old values).
-  const [baseline, setBaseline] = useState<Record<string, unknown>>({});
 
   // Seed the editable draft whenever the row under the form changes. Done
   // while rendering (comparing against the inputs of the last seed) rather
   // than in an effect, so a new row never paints with the previous draft.
-  const seedInputs = { rowKey, currentRow, isNew, bound, initialValues };
-  const [seededFrom, setSeededFrom] = useState<typeof seedInputs | null>(null);
+  const seedInputs = { rowKey, currentRow, location, isNew, bound, initialValues };
   if (
     !seededFrom ||
     seededFrom.rowKey !== rowKey ||
@@ -448,8 +479,13 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
   }, [jump]);
 
   const setField = useCallback((name: string, value: unknown) => {
-    setDraft((d) => ({ ...d, [name]: value }));
-  }, []);
+    // A date input holds a cut-down form of the stored value: typed back to
+    // what it showed, the field holds the stored value again.
+    const b = bound.find((f) => f.column.name === name);
+    const typedBack = b && (b.control === 'date' || b.control === 'datetime')
+      && toInputValue(b.control, b.column, value) === toInputValue(b.control, b.column, baseline[name]);
+    setDraft((d) => ({ ...d, [name]: typedBack ? baseline[name] : value }));
+  }, [bound, baseline]);
 
   const save = useCallback(async () => {
     // Client validation mirrors the server rules before any write.
@@ -506,7 +542,7 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
     }
   }, [bound, isEditable, draft, editColumnNames, isNew, mutation, table, columnByName, queryClient, cacheScope]);
 
-  const remove = useCallback(async () => {
+  const remove = async () => {
     const pk = pkFilterFor(currentRow, table);
     if (!pk) {
       setFormError("This record has no complete key, so it can't be deleted.");
@@ -514,13 +550,15 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
     }
     try {
       await del.deleteRow(pk);
+      // The values typed on the deleted record go with it.
+      discard();
       setMode('browse');
       setLocation({ kind: 'offset', index: Math.max(0, (currentIndex < 0 ? 0 : currentIndex) - 1) });
       invalidateAfterTableWrite(queryClient, cacheScope, table.name);
     } catch (e) {
       setFormError(e instanceof Error ? e.message : String(e));
     }
-  }, [currentRow, table, del, currentIndex, queryClient, cacheScope]);
+  };
 
   if (bound.length === 0) {
     return <div className={classes.notice}>This form has no fields that match the current schema.</div>;
@@ -533,13 +571,13 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
   return (
     <div className={classes.root}>
       <div ref={toolbarRef} {...toolbarProps} className={classes.toolbar} role="toolbar" aria-label="Record navigation">
-        <button type="button" className={classes.btn} onClick={() => navigate('first')} disabled={isNew || !canNavigate(navPosition, total, 'first')} aria-label="First record">« First</button>
-        <button type="button" className={classes.btn} onClick={() => navigate('prev')} disabled={isNew || !canNavigate(navPosition, total, 'prev')} aria-label="Previous record">‹ Previous</button>
+        <button type="button" className={classes.btn} onClick={() => ask(() => navigate('first'), discard)} disabled={isNew || !canNavigate(navPosition, total, 'first')} aria-label="First record">« First</button>
+        <button type="button" className={classes.btn} onClick={() => ask(() => navigate('prev'), discard)} disabled={isNew || !canNavigate(navPosition, total, 'prev')} aria-label="Previous record">‹ Previous</button>
         <span className={classes.position} role="status" aria-label="Record position">{isNew ? 'New record' : positionText}</span>
-        <button type="button" className={classes.btn} onClick={() => navigate('next')} disabled={isNew || !canNavigate(navPosition, total, 'next')} aria-label="Next record">Next ›</button>
-        <button type="button" className={classes.btn} onClick={() => navigate('last')} disabled={isNew || !canNavigate(navPosition, total, 'last')} aria-label="Last record">Last »</button>
+        <button type="button" className={classes.btn} onClick={() => ask(() => navigate('next'), discard)} disabled={isNew || !canNavigate(navPosition, total, 'next')} aria-label="Next record">Next ›</button>
+        <button type="button" className={classes.btn} onClick={() => ask(() => navigate('last'), discard)} disabled={isNew || !canNavigate(navPosition, total, 'last')} aria-label="Last record">Last »</button>
         {/* Re-reads the record and its subforms after a change made elsewhere;
-            unsaved edits in the draft are kept (the dirty guard). */}
+            unsaved edits in the draft are kept, with their record. */}
         <button type="button" className={classes.btn} onClick={() => refreshTableData(queryClient, cacheScope, table.name)} disabled={isNew} aria-label="Refresh record" title="Re-read this record and its related records">Refresh</button>
         <span className={classes.spacer} />
         <input
@@ -549,9 +587,9 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
           placeholder="Jump to key…"
           aria-label="Jump to key"
         />
-        <button type="button" className={classes.btn} onClick={doJump} aria-label="Go to key">Go</button>
-        {access.canCreate && <button type="button" className={classes.btn} onClick={startNew} aria-label="New record">New</button>}
-        {onClose && <button type="button" className={classes.btn} onClick={onClose} aria-label="Close form">Close</button>}
+        <button type="button" className={classes.btn} onClick={() => { if (jump.trim() !== '') ask(doJump, discard); }} aria-label="Go to key">Go</button>
+        {access.canCreate && <button type="button" className={classes.btn} onClick={() => ask(startNew, discard)} aria-label="New record">New</button>}
+        {onClose && <button type="button" className={classes.btn} onClick={() => ask(onClose, discard)} aria-label="Close form">Close</button>}
       </div>
 
       <div className={classes.body}>
@@ -585,10 +623,13 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
             })}
           </div>
         )}
-        {!isNew && currentRow && schema && (definition.subforms ?? []).map((subform) => {
-          const child = resolveDefinitionTable(schema, subform.childTable);
-          return child ? <FormSubformPanel key={subform.relationship} parent={table} child={child} subform={subform} row={currentRow} /> : <p key={subform.relationship} className={classes.notice}>{subform.label} is not available in this schema.</p>;
-        })}
+        <UnsavedEditsProvider onChange={setChildDirty}>
+          {!isNew && currentRow && schema && (definition.subforms ?? []).map((subform) => {
+            const child = resolveDefinitionTable(schema, subform.childTable);
+            // Keyed by the parent record: an open child form belongs to it.
+            return child ? <FormSubformPanel key={`${subform.relationship}\u0000${rowKey}\u0000${discards}`} parent={table} child={child} subform={subform} row={currentRow} /> : <p key={subform.relationship} className={classes.notice}>{subform.label} is not available in this schema.</p>;
+          })}
+        </UnsavedEditsProvider>
       </div>
 
       <div className={classes.footer}>
@@ -604,7 +645,7 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
           {isNew ? 'Create' : 'Save'}
         </button>
         {!isNew && !noRecords && access.canDelete && (
-          <button type="button" className={classes.btn} onClick={() => setConfirmingDelete(true)} disabled={del.isPending}>Delete</button>
+          <button type="button" className={classes.btn} onClick={() => ask(() => setConfirmingDelete(true))} disabled={del.isPending}>Delete</button>
         )}
       </div>
       <ConfirmDialog
@@ -617,6 +658,7 @@ export function FormRunnerView({ table, definition: savedDefinition, fieldMetada
         isPending={del.isPending}
         onConfirm={() => { setConfirmingDelete(false); void remove(); }}
       />
+      {discardDialog}
     </div>
   );
 }
@@ -739,6 +781,7 @@ function FkSelectControl({ common, fk, schema, value, required, onChange }: {
       {options.data.map((r) => (
         <option key={String(r.key)} value={String(r.key)}>{labelOf(r)}</option>
       ))}
+      {options.truncated && <option disabled>{cutListText(options.data.length, false)}</option>}
     </select>
   );
 }

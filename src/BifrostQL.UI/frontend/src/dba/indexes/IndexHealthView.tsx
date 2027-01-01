@@ -319,37 +319,39 @@ function IndexRow({ row, columns, busy, canRescan, onPreview, onRescan }: Omit<I
         ))}
       </td>
       <td className="dba-indexes__actions">
-        {actions.length > 0 && row.ref && (
-          <>
-            <label className="dba-sr-only" htmlFor={selectId}>Maintenance for {name}</label>
-            <select id={selectId} value={action} onChange={(e) => setAction(e.target.value)}>
-              {actions.map((a) => (
-                <option key={a} value={a}>{actionLabel(a)}{a === recommended ? ' (suggested)' : ''}</option>
-              ))}
-            </select>
+        <div className="dba-indexes__action-row">
+          {actions.length > 0 && row.ref && (
+            <>
+              <label className="dba-sr-only" htmlFor={selectId}>Maintenance for {name}</label>
+              <select id={selectId} value={action} onChange={(e) => setAction(e.target.value)}>
+                {actions.map((a) => (
+                  <option key={a} value={a}>{actionLabel(a)}{a === recommended ? ' (suggested)' : ''}</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="dba-indexes__button"
+                aria-label={`Preview ${actionLabel(action).toLowerCase()} of ${name}`}
+                disabled={working}
+                aria-busy={working}
+                onClick={() => onPreview(action, { ref: row.ref, name })}
+              >
+                Preview…
+              </button>
+            </>
+          )}
+          {canRescan && tableId && (
             <button
               type="button"
-              className="dba-indexes__button"
-              aria-label={`Preview ${actionLabel(action).toLowerCase()} of ${name}`}
-              disabled={working}
-              aria-busy={working}
-              onClick={() => onPreview(action, { ref: row.ref, name })}
+              className="dba-link-button"
+              disabled={busy === `rescan:${tableId}`}
+              onClick={() => onRescan(tableId, String(row.values[KEY.table] ?? ''))}
+              aria-label={`Rescan ${String(row.values[KEY.table] ?? '')} in Sampled mode`}
             >
-              Preview…
+              Rescan
             </button>
-          </>
-        )}
-        {canRescan && tableId && (
-          <button
-            type="button"
-            className="dba-link-button"
-            disabled={busy === `rescan:${tableId}`}
-            onClick={() => onRescan(tableId, String(row.values[KEY.table] ?? ''))}
-            aria-label={`Rescan ${String(row.values[KEY.table] ?? '')} in Sampled mode`}
-          >
-            Rescan
-          </button>
-        )}
+          )}
+        </div>
       </td>
     </tr>
   );

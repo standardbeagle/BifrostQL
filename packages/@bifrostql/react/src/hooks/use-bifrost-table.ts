@@ -34,6 +34,7 @@ import { useTableResponsive } from './internal/use-table-responsive';
 import { useTableSelection } from './internal/use-table-selection';
 import { useVirtualScroll } from './internal/use-table-virtual-scroll';
 import { useTableRowKey } from './internal/use-table-row-key';
+import { rowCapability } from '../utils/row-capability';
 import { rowKeyColumnList } from '../utils/row-identity';
 import type { SelectionEntry } from '../utils/selection';
 import type { CompoundFilter } from '../types';
@@ -396,9 +397,7 @@ export function useBifrostTable<T = Record<string, unknown>>(
     // A keyless table (or one whose key is not read yet) takes no keyed
     // write: nothing would target this one row.
     if (writeRefusal !== null) return false;
-    const own = (row as { _can?: Partial<Record<RowCapability, boolean>> })
-      ._can?.[action];
-    const allowed = own ?? policy.can(action);
+    const allowed = rowCapability(row, action) ?? policy.can(action);
     return action === 'update' ? wantsEditing && allowed : allowed;
   };
 
@@ -483,7 +482,9 @@ export function useBifrostTable<T = Record<string, unknown>>(
     // Column-level: which columns take an edit on a row that may be updated.
     // The table/row permission is applied per row through `rowCan`.
     editable: wantsEditing,
-    writable: policy.writable,
+    // A key names the row a write goes to, so no write changes it.
+    writable: (field) =>
+      policy.writable(field) && !policy.primaryKeys?.includes(field),
     data: dataWithComputed,
     rowKey,
     rowId,

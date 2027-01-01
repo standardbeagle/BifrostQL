@@ -1,5 +1,7 @@
 using System.Text.Json;
 using BifrostQL.Core.QueryModel.VisualQuery;
+using BifrostQL.Core.Resolvers;
+using BifrostQL.Core.Utils;
 
 namespace BifrostQL.UI.NativeBridge
 {
@@ -27,8 +29,17 @@ namespace BifrostQL.UI.NativeBridge
             if (payload.ValueKind != JsonValueKind.Object)
                 throw new ArgumentException("Visual query payload must be an object.");
 
-            var spec = payload.Deserialize<VisualQuerySpec>(SpecJson)
-                ?? throw new ArgumentException("Invalid visual query spec.");
+            VisualQuerySpec spec;
+            try
+            {
+                spec = payload.Deserialize<VisualQuerySpec>(SpecJson)
+                    ?? throw new ArgumentException("Invalid visual query spec.");
+            }
+            catch (JsonException ex)
+            {
+                throw BifrostErrorSink.Sanitized(JsonShapeRefusal.Describe(payload, typeof(VisualQuerySpec)),
+                    ex.Message, $"{nameof(VisualQueryBridge)}.{nameof(Parse)}");
+            }
 
             return spec with { Filter = NormalizeFilter(spec.Filter) };
         }

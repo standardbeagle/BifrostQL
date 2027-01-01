@@ -1,5 +1,7 @@
 using System.Collections.Generic;
+using System.Linq;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules.Approval;
 using BifrostQL.Core.QueryModel;
 
 namespace BifrostQL.Core.Modules.History
@@ -60,10 +62,12 @@ namespace BifrostQL.Core.Modules.History
         /// <summary>
         /// Whether this write is an erasure purge that physically removed its row. A purge the
         /// pipeline turned into a soft delete arrives as an update, leaves the row in place and
-        /// is recorded like any other write.
+        /// is recorded like any other write. A purge that waited for approval says so in its
+        /// <see cref="ApprovedReplay"/>.
         /// </summary>
         internal static bool Erases(MutationObserverContext context)
-            => context.MutationType == MutationType.Delete && IsErasurePurge(context.UserContext);
+            => context.MutationType == MutationType.Delete
+               && (IsErasurePurge(context.UserContext) || ApprovedReplay.Of(context.MutationState) is { ErasesRow: true });
 
         /// <summary>
         /// The DELETE that purges an entity's existing trail rows during erasure, scoped by
@@ -77,12 +81,24 @@ namespace BifrostQL.Core.Modules.History
         /// </summary>
         public static string BuildTrailPurgeSql(
             ISqlDialect dialect, IDbTable historyTable, string historyTableRef, string entity, string entityId)
+            => BuildTrailPurgeSql(dialect, historyTable, historyTableRef, entity, new[] { entityId });
+
+        /// <summary>
+        /// The same DELETE for the trails of several rows of one <paramref name="entity"/>. The n-th id
+        /// binds to <see cref="EntityIdParameter"/>, the first one being <c>entity_id</c>.
+        /// </summary>
+        internal static string BuildTrailPurgeSql(
+            ISqlDialect dialect, IDbTable historyTable, string historyTableRef, string entity, IReadOnlyList<string> entityIds)
         {
             var entityTest = Resolvers.DbParameterBinder.KeyComparison(
                 dialect, historyTable, MetadataKeys.History.Column.Entity, entity);
-            var entityIdTest = Resolvers.DbParameterBinder.KeyComparison(
-                dialect, historyTable, MetadataKeys.History.Column.EntityId, entityId);
+            var entityIdTest = entityIds.Count == 1
+                ? Resolvers.DbParameterBinder.KeyComparison(dialect, historyTable, MetadataKeys.History.Column.EntityId, entityIds[0])
+                : Resolvers.DbParameterBinder.KeyIsAnyOf(dialect, historyTable, MetadataKeys.History.Column.EntityId, entityIds, EntityIdParameter);
             return $"DELETE FROM {historyTableRef} WHERE {entityTest} AND {entityIdTest};";
         }
+
+        internal static string EntityIdParameter(int index)
+            => index == 0 ? MetadataKeys.History.Column.EntityId : $"{MetadataKeys.History.Column.EntityId}_{index}";
     }
 }

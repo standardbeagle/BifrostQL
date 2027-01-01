@@ -14,8 +14,8 @@ namespace BifrostQL.Core.Modules.Cdc
     /// more than one <see cref="IEventSink"/>.
     ///
     /// <para>With no fallback, an event outside the prefix is refused permanently and the
-    /// dispatcher dead-letters it: it stays in the outbox for an operator to inspect or replay,
-    /// and it does not back the loop off (which would delay the prefixed events).</para>
+    /// dispatcher dead-letters it at once: it stays in the outbox for an operator to inspect or
+    /// replay, and is not retried.</para>
     /// </summary>
     public sealed class AggregatePrefixRoutingSink : IOutcomeEventSink
     {

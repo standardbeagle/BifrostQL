@@ -65,6 +65,9 @@ namespace BifrostQL.Core.Modules.Connectors
             "provider", "access_token", "refresh_token", "token_expires_at", "external_account_id", "api_key", "api_secret",
         };
 
+        // The columns WriteTokensAsync writes.
+        private static readonly string[] TokenColumns = { "access_token", "refresh_token", "token_expires_at" };
+
         private readonly IDbTable _table;
         private readonly IDbConnFactory _factory;
         private readonly EnvelopeKeyManager? _keys;
@@ -78,8 +81,9 @@ namespace BifrostQL.Core.Modules.Connectors
 
         /// <summary>
         /// The store for <paramref name="qualifiedTable"/> in <paramref name="model"/>. Throws
-        /// <see cref="InvalidOperationException"/> when the table is not in the model or has no
-        /// <c>id</c> column.
+        /// <see cref="InvalidOperationException"/> when the table is not in the model, has no
+        /// <c>id</c> column, or gives a token column a <c>blind-index</c>: <see cref="WriteTokensAsync"/>
+        /// writes those columns itself and keeps no index.
         /// </summary>
         public static ConnectionStore For(IDbModel model, IDbConnFactory factory, string qualifiedTable, EnvelopeKeyManager? keys)
         {
@@ -87,6 +91,11 @@ namespace BifrostQL.Core.Modules.Connectors
                 ?? throw new InvalidOperationException($"Connectors:ConnectionsTable '{qualifiedTable}' is not a table of the model.");
             if (Column(table, "id") is null)
                 throw new InvalidOperationException($"Connectors:ConnectionsTable '{qualifiedTable}' has no 'id' column.");
+            foreach (var name in TokenColumns)
+                if (!string.IsNullOrWhiteSpace(Column(table, name)?.GetMetadataValue(MetadataKeys.Crypto.BlindIndex)))
+                    throw new InvalidOperationException(
+                        $"Connectors:ConnectionsTable '{qualifiedTable}' sets '{MetadataKeys.Crypto.BlindIndex}' on '{name}'; " +
+                        "a token refresh does not maintain a blind index. Remove it from that column.");
             return new ConnectionStore(table, factory, keys);
         }
 

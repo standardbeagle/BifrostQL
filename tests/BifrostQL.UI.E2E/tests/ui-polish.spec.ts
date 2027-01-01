@@ -45,6 +45,38 @@ test.describe('SQL console layout (E-commerce)', () => {
     expect(editor.bottom - editor.top, 'bordered editor height').toBeGreaterThanOrEqual(slot.bottom - slot.top - 1);
     expect(run.top - editor.bottom, 'gap above Run').toBeLessThan(40);
   });
+
+  // Several results shared the pane by shrinking: the "Stopped at the error"
+  // line lay over the error box, and a three-row result showed one row.
+  test('several results keep their height and never overlap; a long one scrolls inside itself', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 640 });
+    await runQuickstart(page, 'E-commerce');
+    await page.getByRole('button', { name: 'SQL', exact: true }).click();
+    const editor = page.locator('.sql-console .cm-content');
+    await expect(editor).toBeVisible({ timeout: 10_000 });
+    const run = async (sql: string) => {
+      await editor.fill(sql);
+      await page.getByRole('button', { name: /^Run/ }).click();
+    };
+
+    await run('SELECT 1 AS n UNION ALL SELECT 2 UNION ALL SELECT 3;\nSELECT * FROM missing_table;\nSELECT 4 AS n;');
+    const skipped = page.locator('.sql-console__statement--skipped');
+    await expect(skipped).toContainText('1 later statement was not run', { timeout: 20_000 });
+    const grid = page.getByRole('region', { name: /^Statement 1 results/ });
+    expect(await grid.evaluate((el) => el.scrollHeight - el.clientHeight), 'rows hidden in a three-row result').toBeLessThanOrEqual(1);
+    const error = page.locator('.sql-console__statement--error .sql-console__error');
+    expect(overlaps(await box(skipped), await box(error)), 'the stop line over the error').toBe(false);
+    // Control: the results are taller than the pane, so they had to share or scroll.
+    expect(await page.locator('.sql-console__results').evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
+
+    await run('SELECT a.product_id FROM products a CROSS JOIN products b;');
+    await expect(page.locator('.sql-console__statement')).toHaveCount(1, { timeout: 20_000 });
+    const long = page.getByRole('region', { name: /^Statement 1 results/ });
+    await expect(long.locator('tbody tr').nth(3)).toBeVisible();
+    expect(await long.evaluate((el) => el.scrollHeight - el.clientHeight), 'a long result scrolls in its own grid').toBeGreaterThan(100);
+    const pane = await box(page.locator('.sql-console__results'));
+    expect((await box(long)).bottom).toBeLessThanOrEqual(pane.bottom + 1);
+  });
 });
 
 test.describe('Grid polish (E-commerce customers)', () => {

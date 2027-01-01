@@ -194,6 +194,26 @@ public class BifrostFormValidatorTests
 
     #region Delete Mode
 
+    [Theory]
+    [InlineData("", "required")]
+    [InlineData("seven", "valid number")]
+    public void Validate_InsertWithABadPostedKey_ReturnsError(string key, string expected)
+    {
+        var form = new Dictionary<string, string?> { ["Id"] = key, ["Name"] = "Alice", ["Email"] = "alice@example.com" };
+
+        var result = new BifrostFormValidator().Validate(form, CreateUsersTable(), FormMode.Insert);
+
+        Assert.Contains(result.Errors, e => e.FieldName == "Id" && e.Message.Contains(expected));
+    }
+
+    [Fact]
+    public void Validate_InsertWithAGoodPostedKey_NoError()
+    {
+        var form = new Dictionary<string, string?> { ["Id"] = "7", ["Name"] = "Alice", ["Email"] = "alice@example.com" };
+
+        Assert.True(new BifrostFormValidator().Validate(form, CreateUsersTable(), FormMode.Insert).IsValid);
+    }
+
     [Fact]
     public void Validate_DeleteMode_OnlyValidatesPrimaryKey()
     {

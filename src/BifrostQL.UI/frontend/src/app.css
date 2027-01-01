@@ -1059,10 +1059,16 @@
     gap: 12px;
   }
 
+  /* Each result keeps its own height and the list scrolls: shrinking to share
+     the pane drew the "Stopped at the error" line over the error box and hid
+     rows of a three-row result. The cap keeps a long grid scrolling inside
+     itself, which its row windowing needs. */
   .sql-console__statement {
     display: flex;
     flex-direction: column;
+    flex: 0 0 auto;
     gap: 6px;
+    max-height: 100%;
     min-height: 0;
   }
 
@@ -1077,6 +1083,7 @@
   }
 
   .sql-console__error {
+    flex: 0 0 auto;
     color: var(--text-bright);
     background: color-mix(in srgb, var(--accent-danger) 18%, var(--void-surface));
     border: 1px solid var(--accent-danger);

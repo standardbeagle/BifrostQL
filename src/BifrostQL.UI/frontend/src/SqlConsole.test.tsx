@@ -13,7 +13,7 @@ import { tags } from '@lezer/highlight';
 
 vi.mock('./lib/sql-bridge', () => ({
   isSqlBridgeAvailable: () => true,
-  execSql: vi.fn(),
+  execSqlScript: vi.fn(),
 }));
 vi.mock('./lib/builder-bridge', () => ({
   getBuilderSchema: () => Promise.reject(new Error('no schema in this test')),
@@ -106,10 +106,14 @@ describe('sqlHighlightStyle', () => {
 // to write a readonly database'"), with no plain sentence to lead it.
 describe('SqlConsole errors', () => {
   it('leads the database text with the plain sentence the host sends', async () => {
-    const { execSql } = await import('./lib/sql-bridge');
-    const { BridgeError } = await import('./lib/native-bridge');
-    vi.mocked(execSql).mockRejectedValue(new BridgeError('error', "SQLite Error 8: 'attempt to write a readonly database'.",
-      undefined, 'This database is open read-only, so it cannot be changed.'));
+    const { execSqlScript } = await import('./lib/sql-bridge');
+    vi.mocked(execSqlScript).mockResolvedValue({
+      outcomes: [{
+        error: { message: "SQLite Error 8: 'attempt to write a readonly database'.", summary: 'This database is open read-only, so it cannot be changed.' },
+        elapsedMs: 1,
+      }],
+      transaction: 'none',
+    });
     render(<SqlConsole provider="sqlite" />);
     editorView().dispatch({ changes: { from: 0, insert: "UPDATE posts SET title = 'x'" } });
     fireEvent.click(await screen.findByRole('button', { name: /^Run/ }));
@@ -170,9 +174,13 @@ describe('SqlConsole history labels', () => {
 // its statement, each heading counting "1 row".
 describe('SqlConsole result blocks', () => {
   it('names each block\'s export buttons by statement and counts one row as 1 row', async () => {
-    const { execSql } = await import('./lib/sql-bridge');
-    vi.mocked(execSql).mockImplementation(async (sql: string) => ({
-      columns: [{ name: sql.includes('2') ? 'b' : 'a', type: 'int' }], rows: [[1]], rowsAffected: -1, truncated: false,
+    const { execSqlScript } = await import('./lib/sql-bridge');
+    vi.mocked(execSqlScript).mockImplementation(async (statements: string[]) => ({
+      outcomes: statements.map((sql) => ({
+        result: { columns: [{ name: sql.includes('2') ? 'b' : 'a', type: 'int' }], rows: [[1]], rowsAffected: -1, truncated: false },
+        elapsedMs: 1,
+      })),
+      transaction: 'none',
     }));
     render(<SqlConsole provider="postgres" />);
     editorView().dispatch({ changes: { from: 0, insert: 'select 1 as a; select 2 as b;' } });
@@ -185,5 +193,46 @@ describe('SqlConsole result blocks', () => {
     const heads = Array.from(document.querySelectorAll('.sql-console__statement-head')).map((h) => h.textContent ?? '');
     expect(heads).toHaveLength(2);
     for (const head of heads) expect(head).toMatch(/· 1 row ·/);
+  });
+});
+
+// One Run is one session: a transaction the script leaves open is rolled back by the host, and
+// the console says so. Silence would read as "saved".
+describe('SqlConsole transactions', () => {
+  const done = { result: { columns: [], rows: [], rowsAffected: 1, truncated: false }, elapsedMs: 1 };
+  async function run(sql: string, answer: Awaited<ReturnType<typeof import('./lib/sql-bridge')['execSqlScript']>> | Error) {
+    const { execSqlScript } = await import('./lib/sql-bridge');
+    vi.mocked(execSqlScript).mockReset();
+    if (answer instanceof Error) vi.mocked(execSqlScript).mockRejectedValue(answer);
+    else vi.mocked(execSqlScript).mockResolvedValue(answer);
+    render(<SqlConsole provider="sqlite" />);
+    editorView().dispatch({ changes: { from: 0, insert: sql } });
+    fireEvent.click(await screen.findByRole('button', { name: /^Run/ }));
+    return vi.mocked(execSqlScript);
+  }
+
+  it('sends the whole script in one call and says when its transaction was rolled back', async () => {
+    const exec = await run('BEGIN; UPDATE t SET x = 1;', { outcomes: [done, done], transaction: 'rolledBack' });
+    expect((await screen.findByRole('alert')).textContent)
+      .toBe('The transaction was not committed when the run ended, so it was rolled back. None of its changes were saved.');
+    expect(exec.mock.calls).toEqual([[['BEGIN', 'UPDATE t SET x = 1']]]);
+  });
+
+  it('says so when the connection was lost before the host could ask', async () => {
+    await run('BEGIN; UPDATE t SET x = 1;', { outcomes: [done, { error: { message: 'gone' }, elapsedMs: 1 }], transaction: 'unknown' });
+    await screen.findByText(/^The app could not check for an open transaction when the run ended\. If there was one, the database rolls it back\.$/);
+  });
+
+  it('says nothing about a transaction when none was left open', async () => {
+    await run('UPDATE t SET x = 1;', { outcomes: [done], transaction: 'none' });
+    await screen.findByText(/1 row affected/);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('says what a timed-out run kept, and offers its statements back', async () => {
+    const { BridgeError } = await import('./lib/native-bridge');
+    await run('UPDATE t SET x = 1;', new BridgeError('timeout', 'timed out after 60000ms'));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/^The run took too long and was stopped\..*\ntimed out after 60000ms$/);
+    expect(screen.getByRole('option', { name: 'UPDATE t SET x = 1' })).toBeTruthy();
   });
 });

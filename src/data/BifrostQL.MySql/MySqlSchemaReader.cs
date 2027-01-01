@@ -115,7 +115,8 @@ FROM information_schema.tables
 WHERE table_schema = DATABASE()
 ORDER BY table_schema, table_name;
 
--- Foreign keys (child -> parent column pairs, ordered for composite keys)
+-- Foreign keys (child -> parent column pairs, ordered for composite keys), and those of other
+-- databases through which deletes cascade out of this one
 SELECT
     kcu.constraint_name,
     kcu.table_schema   AS child_schema,
@@ -131,8 +132,9 @@ LEFT JOIN information_schema.referential_constraints rc
   ON rc.constraint_schema = kcu.constraint_schema
  AND rc.constraint_name = kcu.constraint_name
  AND rc.table_name = kcu.table_name
-WHERE kcu.table_schema = DATABASE()
-  AND kcu.referenced_table_name IS NOT NULL
+WHERE kcu.referenced_table_name IS NOT NULL
+  AND (kcu.table_schema = DATABASE()
+       OR (kcu.referenced_table_schema = DATABASE() AND rc.delete_rule = 'CASCADE'))
 ORDER BY kcu.table_schema, kcu.table_name, kcu.constraint_name, kcu.ordinal_position;
 
 -- Indexes (key columns in key order). Expression-key entries have a NULL

@@ -8,6 +8,7 @@ import { groupKeyLabel } from "../../lib/group-key";
 import type { FilterValue } from "../filter-context";
 import type { SlicerTileConfig } from "../dashboard-model";
 import { buildSlicerValuesQuery, DATE_PRESETS, datePresetRange, dateRangeValues, dayOf, MAX_SLICER_VALUES, type DatePreset } from "./slicer-model";
+import { cutAtCeiling } from "../../lib/row-ceiling";
 
 export type SlicerValue = (FilterValue & { labels?: string[] }) | null;
 interface SlicerProps { fetcher: GraphQLFetcher; config: SlicerTileConfig; table?: PaneTable; contextFilter?: Record<string, unknown>; orderByCount: boolean; onChange: (value: SlicerValue) => void }
@@ -68,7 +69,7 @@ function DropdownSlicer({ fetcher, config, table, contextFilter, orderByCount, o
   const name = paneColumnLabel(table, config.target.column);
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
-  const [state, setState] = useState<{ options: Option[]; more: boolean } | { error: string } | null>(null);
+  const [state, setState] = useState<{ options: Option[]; more: boolean; cap: number } | { error: string } | null>(null);
   const searchId = useId();
   useEffect(() => { const timer = window.setTimeout(() => setQuery(search), 300); return () => window.clearTimeout(timer); }, [search]);
   const contextKey = JSON.stringify(contextFilter ?? null);
@@ -79,7 +80,10 @@ function DropdownSlicer({ fetcher, config, table, contextFilter, orderByCount, o
       const { query: text, variables } = buildSlicerValuesQuery(config, { filter: contextFilter, search: query || undefined, orderByCount });
       const result = await fetcher.query<Record<string, Array<Record<string, unknown>>>>(text, variables, { signal: controller.signal });
       const rows = result[`${config.target.table}Aggregate`] ?? [];
-      const shown = rows.slice(0, MAX_SLICER_VALUES);
+      // A list cut at the server's ceiling keeps one fewer than it, so "N+" stays true.
+      const cut = cutAtCeiling(rows.length, MAX_SLICER_VALUES + 1, table?.maxQueryRows);
+      const cap = cut ? table!.maxQueryRows! - 1 : MAX_SLICER_VALUES;
+      const shown = rows.slice(0, cap);
       const labels = await resolveForeignLabels(fetcher, table, [config.target.column], () => shown.map((row) => row[config.target.column]), controller.signal);
       const options = shown.map((row) => {
         const value = row[config.target.column];
@@ -87,7 +91,7 @@ function DropdownSlicer({ fetcher, config, table, contextFilter, orderByCount, o
         const label = value === null || value === undefined ? NULL_CATEGORY_LABEL : foreignLabelOf(labels, config.target.column, value) ?? groupKeyLabel(value);
         return { value: value ?? null, label, count: Number(row._count ?? 0) };
       });
-      if (live) setState({ options, more: rows.length > MAX_SLICER_VALUES });
+      if (live) setState({ options, more: rows.length > cap, cap });
     })().catch((reason) => { if (live) setState({ error: reason instanceof Error ? reason.message : String(reason) }); });
     return () => { live = false; controller.abort(); };
     // contextKey stands for contextFilter's content: a new object with the same filters is no change.
@@ -112,7 +116,7 @@ function DropdownSlicer({ fetcher, config, table, contextFilter, orderByCount, o
     </select></label>
     {state === null && <p className="bifrost-slicer__note" role="status">Loading values…</p>}
     {state && "more" in state && (state.more || query) && (isTextColumn(column)
-      ? <><p className="bifrost-slicer__note" id={searchId}>{state.more ? `${MAX_SLICER_VALUES}+ values: type to search.` : `Values containing "${query}".`}</p><input type="search" aria-label={`Search ${name} values`} aria-describedby={searchId} value={search} onChange={(event) => setSearch(event.target.value)} /></>
-      : <p className="bifrost-slicer__note">{MAX_SLICER_VALUES}+ values: showing the {MAX_SLICER_VALUES} {orderByCount ? "most frequent" : "first"}. Other filters narrow the list.</p>)}
+      ? <><p className="bifrost-slicer__note" id={searchId}>{state.more ? `${state.cap}+ values: type to search.` : `Values containing "${query}".`}</p><input type="search" aria-label={`Search ${name} values`} aria-describedby={searchId} value={search} onChange={(event) => setSearch(event.target.value)} /></>
+      : <p className="bifrost-slicer__note">{state.cap}+ values: showing the {state.cap} {orderByCount ? "most frequent" : "first"}. Other filters narrow the list.</p>)}
   </div>;
 }

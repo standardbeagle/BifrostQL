@@ -58,6 +58,7 @@ namespace BifrostQL.MySql
         public override bool RequiresTextCast(string dataType, string graphQlType) { }
         public override BifrostQL.Core.QueryModel.ParameterizedSql SearchPredicate(BifrostQL.Core.QueryModel.FtsPredicateRequest request) { }
         public override bool SupportsDateGrain(string dataType) { }
+        public override string TextCast(string columnExpression) { }
         public override string TextCast(string columnExpression, string dataType) { }
         public override string TextContainsExactly(string textExpression, string parameterReference) { }
         public override string UtcNowPlusSecondsSql(int seconds) { }

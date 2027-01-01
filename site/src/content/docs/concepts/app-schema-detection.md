@@ -82,9 +82,9 @@ At model load, BifrostQL checks your table names against its WordPress and Drupa
 - **Prefix groups** (`wp_`, `mysite_`) scope name-based joins (links inferred from matching column names; see [Automatic Table Joins](/BifrostQL/guides/joins/)) to tables sharing that prefix.
 - **Synthetic foreign keys** add joins the application relies on when SQL has no constraint.
 - **Visibility rules** (`visibility: hidden`) keep internal tables out of the schema.
-- **Display labels** (`label`) give core tables readable names in schema metadata.
+- **Display titles** (`title`) give core tables readable names, which the desktop app and the embedded editor show.
 - **EAV metadata** (`eav-parent`, `eav-fk`, `eav-key`, `eav-value`) flattens WordPress meta tables into `_meta` JSON fields on their parent tables.
-- **Column metadata**: WordPress stores some options as PHP-serialized text; BifrostQL labels that column and returns the text as it is stored.
+- **Column metadata**: WordPress stores some options as PHP-serialized text; BifrostQL labels that column and returns the text as it is stored. `wp_posts.guid` gets `display-format: image`, so the editor opens an uploaded picture from its address.
 
 If you hide a meta table such as `wp_postmeta`, the `_meta` field disappears from its parent (`wp_posts`).
 
@@ -134,7 +134,7 @@ If `detected-app` is missing, check for one of these causes:
 - A [signature table](#supported-applications) is missing or renamed (WordPress: the three must share a prefix, except the `users` table a network shares).
 - A database schema has the same name as the prefix group.
 
-Over GraphQL, `_dbSchema` (see [_dbSchema Reference](/BifrostQL/reference/db-schema/)) doesn't show `detected-app` itself, but it shows its effect: the added joins appear with `relationshipKind: "foreign-key"`, and callers who hold the role named by `policy-admin-role` can also read the `metadata` pairs (`label`, `eav-parent`, `eav-fk`, `eav-key`, `eav-value`, `type`, `format`).
+Over GraphQL, `_dbSchema` (see [_dbSchema Reference](/BifrostQL/reference/db-schema/)) doesn't show `detected-app` itself, but it shows its effect: the added joins appear with `relationshipKind: "foreign-key"`, and callers who hold the role named by `policy-admin-role` can also read the `metadata` pairs (`title`, `eav-parent`, `eav-fk`, `eav-key`, `eav-value`, `type`, `format`).
 
 ### Turn detection off
 
@@ -150,7 +150,7 @@ If another database shares a detector's signature tables and triggers a false po
 }
 ```
 
-With detection off, you get no synthetic foreign keys, labels, or `_meta` fields: querying `{ wp_posts { data { _meta } } }` returns "Cannot query field '_meta' on type 'wp_posts'." Name-based joins stay active, and your own metadata rules still apply.
+With detection off, you get no synthetic foreign keys, titles, or `_meta` fields: querying `{ wp_posts { data { _meta } } }` returns "Cannot query field '_meta' on type 'wp_posts'." Name-based joins stay active, and your own metadata rules still apply.
 
 **Warning:** `auto-detect-app: disabled` turns off the default hidden account-data rules too, and the internal tables detection hid come back into the API (WordPress Action Scheduler tables, and Drupal `cache_*`, `queue`, `watchdog`, and `semaphore` tables). On a WordPress or Drupal database, write your own `visibility: hidden` rules for those columns and tables.
 
@@ -188,7 +188,7 @@ Separate multiple `prefix=group` entries with commas; BifrostQL appends a traili
 
 ### Custom applications
 
-Built-in detection covers WordPress and Drupal only, and you can't register a custom `IAppSchemaDetector`. For other schemas, combine `:root` `prefix-groups` with table and column rules (`visibility: hidden`, `label`, `eav-*`) in `BifrostQL:Metadata`.
+Built-in detection covers WordPress and Drupal only, and you can't register a custom `IAppSchemaDetector`. For other schemas, combine `:root` `prefix-groups` with table and column rules (`visibility: hidden`, `title`, `eav-*`) in `BifrostQL:Metadata`.
 
 ## Supported applications
 
@@ -226,7 +226,7 @@ For each detected prefix (`wp_`, `wp_2_`), these rules apply when the referenced
 | `commentmeta` | `comments` | `comment_id` | `meta_key` / `meta_value` |
 
 - **Hidden Action Scheduler tables (4)**: `{prefix}actionscheduler_actions`, `{prefix}actionscheduler_claims`, `{prefix}actionscheduler_groups`, and `{prefix}actionscheduler_logs` (the background-job tables of WooCommerce and other plugins) get `visibility: hidden`.
-- **Table labels (12)**: `posts`, `postmeta`, `users`, `usermeta`, `comments`, `commentmeta`, `options`, `terms`, `termmeta`, `term_taxonomy`, `term_relationships`, and `links` receive display `label` values.
+- **Table titles (12)**: `posts`, `postmeta`, `users`, `usermeta`, `comments`, `commentmeta`, `options`, `terms`, `termmeta`, `term_taxonomy`, `term_relationships`, and `links` receive a display `title`.
 - **Serialized options**: `{prefix}options.option_value` carries `type: php_serialized` and `format: php`.
 
 ### Drupal
@@ -251,7 +251,7 @@ When the referenced tables exist, Drupal detection adds these rules:
 | `comment_entity_statistics.entity_id` | `node_field_data.nid` |
 
 - **Hidden table prefixes (5)**: Any table starting with `cache_`, `semaphore`, `queue`, `sessions`, or `watchdog` gets `visibility: hidden`. Prefix matching hides `queue_of_my_own`, while `cachetags` stays visible because it has no underscore after `cache`.
-- **Table labels (12)**: `node`, `node_field_data`, `node_access`, `node_revision`, `node_field_revision`, `users`, `users_field_data`, `taxonomy_term_field_data`, `taxonomy_term_hierarchy`, `taxonomy_index`, `comment_field_data`, and `comment_entity_statistics` receive display `label` values.
+- **Table titles (12)**: `node`, `node_field_data`, `node_access`, `node_revision`, `node_field_revision`, `users`, `users_field_data`, `taxonomy_term_field_data`, `taxonomy_term_hierarchy`, `taxonomy_index`, `comment_field_data`, and `comment_entity_statistics` receive a display `title`.
 
 ## Related
 

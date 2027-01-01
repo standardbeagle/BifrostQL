@@ -63,7 +63,7 @@ Run a query that uses a synthetic foreign key and `_meta` flattening:
 }
 ```
 
-You can also inspect `_dbSchema(graphQlName: "wp_posts")` to confirm the injected `singleJoins` and `multiJoins` report `relationshipKind: "foreign-key"` (admin callers also see the `label` pair in `metadata`; the `eav-*` pairs are on `wp_postmeta`). In host code, `model.GetMetadataValue("detected-app")` returns `"wordpress"` and `model.GetMetadataValue("detection-confidence")` returns a score between `0.6` and `1.0`.
+You can also inspect `_dbSchema(graphQlName: "wp_posts")` to confirm the injected `singleJoins` and `multiJoins` report `relationshipKind: "foreign-key"` (admin callers also see the `title` pair in `metadata`; the `eav-*` pairs are on `wp_postmeta`). In host code, `model.GetMetadataValue("detected-app")` returns `"wordpress"` and `model.GetMetadataValue("detection-confidence")` returns a score between `0.6` and `1.0`.
 
 ## What auto-detection does
 
@@ -106,13 +106,13 @@ Those four tables are left out of the generated GraphQL schema, exactly as if ea
 }
 ```
 
-Replace `wordpress` with your MySQL database name (or use `*` to match any schema). Other plugin tables, including WooCommerce `wc_*` tables, are exposed as ordinary GraphQL tables with any declared database foreign keys and standard name-based linking within the prefix group; `WordPressDetector` does not add synthetic foreign keys, labels, or EAV rules for them.
+Replace `wordpress` with your MySQL database name (or use `*` to match any schema). Other plugin tables, including WooCommerce `wc_*` tables, are exposed as ordinary GraphQL tables with any declared database foreign keys and standard name-based linking within the prefix group; `WordPressDetector` does not add synthetic foreign keys, titles, or EAV rules for them.
 
-### Friendly labels
+### Friendly table names
 
-The twelve core tables receive human-readable `label` metadata:
+The twelve core tables receive a human-readable `title`, which the desktop app and the embedded editor show:
 
-| Table | Label |
+| Table | Title |
 |-------|-------|
 | `wp_posts` | Posts |
 | `wp_postmeta` | Post Meta |
@@ -127,7 +127,7 @@ The twelve core tables receive human-readable `label` metadata:
 | `wp_term_relationships` | Term Relationships |
 | `wp_links` | Links |
 
-Columns are not labeled — column names appear as-is (subject to the naming rule below).
+Columns get no name of their own: column names appear as they are (subject to the naming rule below). `wp_posts.guid` gets `display-format: image`, so the editor opens an uploaded picture from its address.
 
 ### Column naming: `ID` becomes `iD`
 

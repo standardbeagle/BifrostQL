@@ -1302,6 +1302,7 @@ namespace BifrostQL.Server.Ldap
         RateLimited = 3,
         PasswordTooLong = 4,
         AnonymousDisabled = 5,
+        StoreUnavailable = 6,
     }
     public sealed class LdapConfigurationException : System.Exception
     {
@@ -1528,9 +1529,11 @@ namespace BifrostQL.Server.Pgwire
         public BifrostQL.Server.Pgwire.PgAuthMethod AuthMethod { get; set; }
         public System.TimeSpan AuthRateLimitWindow { get; set; }
         public System.Net.IPAddress BindAddress { get; set; }
+        public string? DecoySaltSecret { get; set; }
         public string? Endpoint { get; set; }
         public System.TimeSpan HandshakeTimeout { get; set; }
         public int MaxAuthAttemptsPerAccount { get; set; }
+        public int MaxAuthAttemptsPerAccountAcrossSources { get; set; }
         public int MaxAuthAttemptsPerSource { get; set; }
         public int MaxConnections { get; set; }
         public int MaxPortals { get; set; }
@@ -1729,12 +1732,15 @@ namespace BifrostQL.Server.Resp
         public System.TimeSpan IdleTimeout { get; set; }
         public int MaxAggregateElements { get; set; }
         public int MaxAuthAttemptsPerAccount { get; set; }
+        public int MaxAuthAttemptsPerAccountAcrossSources { get; set; }
         public int MaxAuthAttemptsPerSource { get; set; }
         public int MaxBulkLength { get; set; }
         public int MaxConnections { get; set; }
         public int MaxFrameLength { get; set; }
         public int MaxNestingDepth { get; set; }
         public int MaxPreAuthFrameLength { get; set; }
+        public Microsoft.AspNetCore.Cryptography.KeyDerivation.KeyDerivationPrf PasswordHashAlgorithm { get; set; }
+        public int PasswordHashIterations { get; set; }
         public int Port { get; set; }
         public bool RequireAuthentication { get; set; }
         [System.Obsolete("ScanCursorSecret is no longer used: SCAN cursors are held per connection. Remove " +

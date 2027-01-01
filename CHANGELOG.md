@@ -72,6 +72,18 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **Breaking: the sign-in limits of the Redis and PostgreSQL doors count failures, as the LDAP door's do.** A sign-in
+  does not count. `MaxAuthAttemptsPerAccount` is per address and account, with a default of 10 at both doors. The new `MaxAuthAttemptsPerAccountAcrossSources` (100) limits one account over all addresses, and
+  an address that signed in to the account in the last 24 hours is not refused by it. Raise `MaxAuthAttemptsPerAccount` for
+  a connection pool that opens more than 10 connections at once before its first sign-in.
+- **Breaking: `RespWireOptions.PasswordHashIterations` (100000) and `PasswordHashAlgorithm` (`HMACSHA512`) declare the
+  password hashes of the Redis door's credential store.** The defaults are those of ASP.NET Core's `PasswordHasher` since
+  .NET 7. A login whose hash has other settings is refused with `WRONGPASS`, and the server log names it. A store with
+  hashes of its own settings, or from an earlier .NET, sets the two options.
+- **`PgWireOptions.DecoySaltSecret` keeps the SCRAM salt for an unknown login name the same across restarts and
+  instances.** Without it each instance makes a key at start, and a warning says so.
+- **A sign-in the credential store gives no answer for does not count toward the limits** of the LDAP, Redis and
+  PostgreSQL doors. `ILdapBindObserver` gets it as the new outcome `StoreUnavailable`.
 - **The chat no longer tells people it made up an earlier answer.** A conversation keeps an answer's text and not
   the lookups behind it, so on the next question the model could take its own correct figures for a guess and say
   so. It is now told that the lookups are left out. Text written before and after a lookup is also two paragraphs
@@ -150,6 +162,13 @@ apply each breaking or behaviour-change step on the way.
   `AddBifrostQL` registers the hook; a host that builds its own hook lists adds `CascadeErasureHook` to both.
 
 ### Changed
+
+- **Breaking: WordPress and Drupal account data is hidden unless you publish it.** In versions after NuGet
+  `0.4.1326`, the columns `user_pass` and `user_activation_key` of `wp_users`, `activation_key` of `wp_signups` and
+  `pass` of Drupal's `users_field_data`, and the tables `wp_usermeta` and Drupal's `sessions`, have
+  `visibility: hidden` by default. `wp_users` has no `_meta` field then, and queries and writes that name any of these
+  are refused. A rule of your own wins: `"*.wp_usermeta { visibility: visible; }"` publishes the table and brings
+  `_meta` back. With `auto-detect-app: disabled` nothing is hidden.
 
 - **Breaking: the hook inbox is closed to API callers, and an operator can open it for reading.** In versions after
   NuGet 0.4.1326 the table `Hooks:Inbox:Table` names follows the rule of the outbox: no endpoint and no profile of the
@@ -288,6 +307,9 @@ apply each breaking or behaviour-change step on the way.
 - **The HostedSpa sample asks for a sign-in for everything but its widgets.** Its rules name a grant on every other
   action, `policy-actions: read[signed-in],create[signed-in]`, and `Program.cs` gives `signed-in` to every login, whatever
   its role. An action with no bracket admits every caller, also one who has not signed in. `_grants` lists the new name.
+- **`_dbSchema` no longer calls a column writable that only the server fills.** `writable` is now `false` on identity,
+  computed and `populate` columns, where `isReadOnly` is `true`, for every caller. `BifrostTable`, `useBifrostTable`,
+  `FieldControl` and `usePolicy().writable()` follow it, so they no longer offer an editor whose value is not kept.
 - **`@bifrostql/react`: an expired session is one event.** A read refused with an expired session was sent four times, and `onSessionExpired` ran each time; reads that failed together each called `refreshToken`. The refused read is now sent once (after its one refresh), and the requests of one `BifrostProvider` that fail together share one `refreshToken` call and one `onSessionExpired`. Other failures are retried as before.
 - **`@bifrostql/react`: `useBifrostTable` runs under React Native with its defaults.** It crashed on the missing `window.location`; URL sync is now off where there is no page address. `exportCsv`, `exportExcel`, `exportJson`, `triggerDownload` and `copyToClipboard` reported success where there is no document or clipboard, and now reject (`triggerDownload` throws). `fetchAll` gives the rows there.
 - **`@bifrostql/react`: `BifrostTable` shows a refused save at the cell.** The server's sentence stands under the cell, closed and reopened, until the cell is saved, sent again or discarded. Without `onSaveError` the edit used to vanish with no word. `editing.dirtyRows` carries it as `refusedCells`.

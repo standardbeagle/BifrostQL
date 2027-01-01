@@ -47,7 +47,8 @@ address) to accept remote clients such as Grafana or Metabase running on another
 or inside Docker. Your hosting URLs (`UseUrls`, `ASPNETCORE_URLS`, `--urls`) continue to bind alongside it. See [Authentication and identity mapping](#authentication-and-identity-mapping)
 for a complete `MyCredentialStore` and `LoadServerCertificate` implementation.
 
-`PgWireOptions`:
+`PgWireOptions` (`ScramIterations`, `ScramSaltLength`, `DecoySaltSecret` and `MaxAuthAttemptsPerAccountAcrossSources` are in
+versions after NuGet `0.4.1326`, and the other two `MaxAuthAttempts…` limits count as described here from there on):
 
 | Option | Type | Default | Meaning |
 |--------|------|---------|---------|
@@ -63,9 +64,13 @@ for a complete `MyCredentialStore` and `LoadServerCertificate` implementation.
 | `MaxPortals` | `int` | `200` | Named portals one session may hold. Over the cap, `Bind` returns `54000 program_limit_exceeded` and the session survives. The unnamed portal is exempt. |
 | `MaxSessionStatementBytes` | `long` | `8 MiB` (`8388608`) | Total bytes a session's named prepared statements hold: each statement's SQL text, its cached parse and its parameter-type OIDs, estimated conservatively (a long `IN` list costs far more than its text). A `Parse` that would cross it gets `54000`. The unnamed statement is exempt. Must be positive. |
 | `MaxSessionPortalBytes` | `long` | `32 MiB` (`33554432`) | Total bytes open portals may hold: each portal's received `Bind` parameter bytes and what the statement it was bound from holds, the translated plan a portal keeps once it is described or executed, the rows a catalog-query portal keeps, and the result rows suspended portals (row-limited `Execute`) keep for resume. Portals close at `Sync` or `Close('P')`. A `Bind` that would cross it gets `54000`, and so does a `Describe` or `Execute` whose plan, catalog rows or suspension would cross it, before any row is sent. Must be positive. |
-| `MaxAuthAttemptsPerSource` | `int` | `100` | Authentication attempts (SCRAM or cleartext) admitted from one client IP per `AuthRateLimitWindow`. Over the cap, the refusal is issued before any credential lookup or PBKDF2 work, with the same `28P01 invalid_password` shape as a wrong password. Must be at least `1`. |
-| `MaxAuthAttemptsPerAccount` | `int` | `100` | Authentication attempts admitted against one login name per `AuthRateLimitWindow`, whatever their source. Same refusal as the per-source cap. Every connection counts, so set it above the rate a connection pool for one login reconnects. Must be at least `1`. |
-| `AuthRateLimitWindow` | `TimeSpan` | `1m` | Fixed window for both authentication caps. Must be positive. |
+| `ScramIterations` | `int` | `4096` | PBKDF2 iteration count of every verifier in the credential store. A login whose verifier has another is refused with `28P01`, and the log names it. |
+| `ScramSaltLength` | `int` | `16` | Salt length, in bytes, of every verifier in the credential store, from 1 to 1024. A login that differs is refused the same way. |
+| `DecoySaltSecret` | `string?` | `null` | Secret the SCRAM salt for an unknown login name is derived from. Set the same long random value on every instance, and the salt stays the same across instances and restarts. Unset, each instance makes a random key at start and logs a warning. |
+| `MaxAuthAttemptsPerSource` | `int` | `100` | Failed authentication attempts (SCRAM or cleartext) admitted from one client IP per `AuthRateLimitWindow`, over all login names. Over the limit, the refusal is issued before any credential lookup or PBKDF2 work, with the same `28P01 invalid_password` shape as a wrong password. Must be at least `1`. |
+| `MaxAuthAttemptsPerAccount` | `int` | `10` | Failed authentication attempts admitted from one client IP to one login name per `AuthRateLimitWindow`. Must be at least `1`. |
+| `MaxAuthAttemptsPerAccountAcrossSources` | `int` | `100` | Failed authentication attempts admitted to one login name per `AuthRateLimitWindow`, from all addresses together. An address that signed in to the login in the last 24 hours is not refused by it. Must be at least `1`. |
+| `AuthRateLimitWindow` | `TimeSpan` | `1m` | Fixed window for the three authentication limits. Must be positive. |
 | `Endpoint` | `string?` | `null` | Registered BifrostQL endpoint path to read against; `null` selects the single endpoint. Unset with several endpoints registered, or a path none is registered under, refuses to start. |
 
 ## Authentication and identity mapping
@@ -124,7 +129,8 @@ principal are what scope every subsequent read.
 
 An unknown username still runs the full exchange against a decoy verifier with the
 same iteration count and a salt derived from the username (stable across
-connections, as RFC 5802 §5.1 requires), so it fails at the proof step with the same
+connections, as RFC 5802 §5.1 requires, and, in versions after NuGet `0.4.1326`, across restarts
+and instances once `DecoySaltSecret` is set), so it fails at the proof step with the same
 work and the same wire shape as a wrong password — no user-existence oracle by
 timing, by error, or by salt change.
 
@@ -137,6 +143,20 @@ and served rows over the unencrypted TCP socket, so configure clients with
 Under `PgAuthMethod.Cleartext`, a client that skips `SSLRequest` is refused before any
 credential lookup or password challenge (`08P01 protocol_violation`) unless the
 development-only `AllowCleartextPasswordWithoutTls` option is set to `true`.
+
+### Limits on failed sign-ins
+
+This section describes versions after NuGet `0.4.1326`.
+
+Only failed attempts count toward the three limits. A sign-in does not, and neither does an attempt the credential
+store gave no answer for. A client that connects, sees the password request and hangs up counts as failed; `psql`
+does this once before it prompts for a password.
+
+An attempt in progress holds its place until it ends. Until an address has signed in to a login, that includes its
+place in `MaxAuthAttemptsPerAccount`, so a connection pool that opens more than 10 connections at the same moment as
+its very first has the rest refused. Open one connection first, or set the option above the pool's size. Once the
+address has signed in, `MaxAuthAttemptsPerSource` alone bounds how many attempts it can have in progress. The server
+remembers an address for 24 hours, in memory, so this starts again after a restart.
 
 ## The supported SQL subset
 

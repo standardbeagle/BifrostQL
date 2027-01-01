@@ -22,13 +22,6 @@ namespace BifrostQL.Server.Ldap
         {
         }
 
-        /// <summary>
-        /// Admits one bind, or returns false when a window it is held to is at its cap. Every admitted
-        /// <paramref name="attempt"/> goes to <see cref="ProtocolAuthAttemptLimiter.Complete"/> once its
-        /// outcome is known.
-        /// </summary>
-        public bool TryBind(string source, string account, out Attempt attempt) => TryBegin(source, account, out attempt);
-
         // The per-account key is the DN's canonical comparison form (RFC 4514: attribute types and
         // values match case-insensitively, separator whitespace is insignificant), hashed. The
         // canonical form makes every respelling of one DN share ONE window — keyed on the raw

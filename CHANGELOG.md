@@ -114,6 +114,11 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **Grafana's "Save & test" works on a pgwire data source.** It sends a query that holds only a comment (`-- ping`),
+  which was refused with `42601`. A query with no statement (nothing, `;` or `--` comments) now gets PostgreSQL's
+  empty answer. A comment beside a statement is still refused.
+- **A `DATE` column arrives over pgwire as a date.** On SQL Server and MySQL it carried a time part
+  (`2026-12-01 00:00:00`), which Grafana's driver refused.
 - **An S3 request for an object's sub-resource answers `501 NotImplemented`.** `?tagging`, `?acl`, `?retention`,
   `?legal-hold`, `?versionId`, the multipart parameters and any other query parameter that selects an operation the
   S3 endpoint does not have are refused for every method, and the object stays as it is. Reading `?partNumber=1` still
@@ -233,6 +238,8 @@ apply each breaking or behaviour-change step on the way.
   written under an old key. Both now answer "The server's encryption keys are unavailable; …" and the log names the
   key and the version. The first use of a new `key-ref` still makes its key. A key store of your own can implement the
   new `IDataEncryptionKeyStore.ListAsync`; without it, a gap of up to three versions is noticed.
+- **A raw query's `timeout` stays within `raw-sql-timeout`.** A query may ask for less. A larger value, 0 or a negative
+  one means the configured limit, which is 30 seconds when `raw-sql-timeout` is not set.
 - **A wrong root key no longer stops every read.** Tables without encrypted columns are served. Reads and writes of
   the others answer "The server's encryption keys are unavailable; …", where they showed
   `AUTHENTICATION_TAG_MISMATCH` and `DATABASE_ERROR`, and the log names the key the root key does not open.
@@ -313,6 +320,19 @@ apply each breaking or behaviour-change step on the way.
 
 - **`LEN` in a computed expression counts characters on MySQL.** It counted bytes, so `LEN` of `José` answered 5 where
   the other engines answer 4. `BYTE_LEN` still counts the bytes of a binary value.
+
+- **A broken state machine names the key that is wrong.** Model load logged a state-machine mistake as
+  `[state-column]: 'status' - Invalid state-machine metadata.` The line now names the key, its value and the reason,
+  such as `[transitions]: 'draft->sendt' - 'sendt' is not in 'states'`. Clients still get the generic
+  configuration-invalid sentence.
+
+- **A state-machine column stores the spelling `states` declares.** States are compared ignoring case, and a write
+  stored the caller's spelling: an update to `"PAID"` on a `paid` row succeeded with no grant and left `PAID` in the
+  column, and an insert of `"DRAFT"` stored `DRAFT`, so a case-sensitive filter, CHECK constraint or application code
+  stopped matching the row. Every write that sends the state now stores the declared spelling, and transition events
+  and `audit_log` rows name both states that way. Which writes are allowed, and to whom, is unchanged. A row already
+  stored in another casing stays updatable, and takes the declared spelling the next time a write sends its state.
+  A state column that is a lookup enum still stores the lookup row's value.
 
 - **`_rawQuery(params:)` takes an object.** Every request that sent one failed with `INVALID_OPERATION`. Each member
   binds under its name as text, a number, a boolean or null; an object or array inside it binds as its JSON text. A

@@ -376,7 +376,7 @@ apply each breaking or behaviour-change step on the way.
 - **The HostedSpa sample keeps each login to its own club.** In versions after NuGet `0.4.1326`, its tables declare
   `tenant-filter: tenant_id`, deleting an invoice or a payment asks for `dues.manage`, and a member added without a
   status starts as `pending`, the state machine's first state. A database file made by an earlier version of the sample
-  keeps its old default; delete it and the sample makes a new one.
+  keeps its old default; delete it and the sample makes a new one. The table `tenants` is hidden from the API.
 - **The app-metadata overlay follows the caller's read rules in all its parts.** In versions after NuGet `0.4.1326`,
   `GET /_app-metadata` keeps saved views, the columns a relationship shows, and sorts and filters that follow a path
   (`teams.name`) to the tables and columns the caller may read, as it does the grid's default columns. `workflows` is

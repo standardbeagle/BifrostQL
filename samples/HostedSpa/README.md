@@ -51,6 +51,7 @@ leave the metadata alone.
 | Closed baseline | `:root { ... policy-default: deny; }` |
 | Readable without a login | `main.widgets { policy-actions: read }` |
 | Rows of the login's own club only, admins included | `main.app_users, main.members, ... { tenant-filter: tenant_id }` |
+| List of clubs not served, to admins either | `main.tenants { visibility: hidden }` |
 | Operational tables open to every signed-in caller | `main.members, main.member_memberships, ... { policy-actions: read[signed-in],create[signed-in],update[signed-in],delete[signed-in] }` |
 | Finance-only deletion of invoices and payments | `main.dues_invoices, main.dues_payments { policy-actions: read[signed-in],create[signed-in],update[signed-in],delete[dues.manage] }` |
 | Append-only audit trail | `main.audit_log { policy-actions: read[signed-in],create[signed-in] }` |

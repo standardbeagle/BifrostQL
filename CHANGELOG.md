@@ -72,7 +72,29 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+### Added
+
+- **`bifrost undo-scrub` clears erased rows from the undo store.** It reads the `erase` entries of the history tables
+  and clears the stored values of the deltas written before each one. Run it once after upgrading if retention purges
+  a `deferrable` table, and after restoring the undo store from a backup. From .NET it is `DeferredErasedRows.ClearRecordedErasuresAsync`.
+
 ### Changed
+
+- **A retention purge of a `deferrable` table erases the row from the undo store too.** `retain`, and `ttl` on a table
+  without `soft-delete`, record no change set for the purge, and clear the values in the row's older deltas in the same
+  transaction. `undo` and `rejectDeferredChangeSet` pass such a row over, report it in `conflicts` with the new reason
+  `ERASED`, and reverse the rest of the set. The purge's `delete` event is not held by `hold-events`. A purge reads the
+  keys of the table's deltas, so add the index on `change_set_deltas."table"` shown in the deferred effects guide.
+  A delta now names its row by the key as stored, also where the caller spelled it in another letter case. A dialect of
+  your own can override the new `ISqlDialect.CommittedRowsTableHint`.
+- **Breaking: a profile overlay may set only the keys BifrostQL names; any other key keeps its base value.** An
+  overlay may set labels, descriptions, display formats and refusal wording, declare chat tables and connectors
+  the base does not, add `polymorphic-*` links to a table without a policy, add a `concurrency-token`, and
+  tighten the tenant, soft-delete, visibility and policy rules. `soft-delete` cannot be added to a table with
+  `history` or `emit-events`. A change to any other key (among them audit, history, approval,
+  encryption, raw SQL, row ceilings, mutation forms, storage and `x-*` keys), a stricter value included, stops
+  the endpoint's load. The message names the profile and the key. Remove the change, or set
+  `allowWidening: true` on a profile callers cannot pick for themselves.
 
 - **A declarative MCP tool document that cannot work now stops the host at startup.** A document that loaded before
   may stop it. The message names the tool and the mistake. Refused: an include `detailGate` other than `"full"`
@@ -92,6 +114,8 @@ apply each breaking or behaviour-change step on the way.
   inside `page`, `groupByGrain`, `measures` and `orderBy` are refused the same way. So are a `page` that is not an
   object and a declarative tool's `detail` that is not a string.
 
+- **An identity with more than one tenant value is refused.** The same value twice is still one value.
+
 ### Fixed
 
 - **Aggregates over a composite foreign key count only the row's own relations.** A declarative MCP include's
@@ -103,6 +127,10 @@ apply each breaking or behaviour-change step on the way.
   that reference it.
 - **A form no longer offers a list of values for one column of a composite foreign key.**
 
+- **An S3 request for an object's sub-resource answers `501 NotImplemented`.** `?tagging`, `?acl`, `?retention`,
+  `?legal-hold`, `?versionId`, the multipart parameters and any other query parameter that selects an operation the
+  S3 endpoint does not have are refused for every method, and the object stays as it is. Reading `?partNumber=1` still
+  returns the object, which has one part.
 - **A stdio MCP server ends when its client does.** When the client closed stdin, the process kept running. The host
   now stops, with exit code 0. If the session failed, the error is logged and the process ends with a non-zero exit
   code. A host that registers `BifrostMcpAdapter` and also serves HTTP stops too, so do not register it on a server
@@ -158,6 +186,8 @@ apply each breaking or behaviour-change step on the way.
   before you save.
 - **A report over a saved query now runs that query's filter.** It showed the whole table. A saved query that joins
   tables, reads another table or is gone gives a message and no rows.
+- **Setting an encrypted column to null sets its `blind-index` column to null too.** This holds for inserts,
+  updates, upserts, `sync`, `save`, `updateWhere`, batches and approved writes, and needs no encryption key.
 - **A stored report that is not valid says what is wrong** when you click it, instead of showing nothing.
 - **Opening and saving a chart or a form keeps fields the editor does not use.**
 
@@ -276,6 +306,17 @@ apply each breaking or behaviour-change step on the way.
 
 - **`LEN` in a computed expression counts characters on MySQL.** It counted bytes, so `LEN` of `José` answered 5 where
   the other engines answer 4. `BYTE_LEN` still counts the bytes of a binary value.
+
+- **`_rawQuery(params:)` takes an object.** Every request that sent one failed with `INVALID_OPERATION`. Each member
+  binds under its name as text, a number, a boolean or null; an object or array inside it binds as its JSON text. A
+  value that is not an object is refused with a message that says so.
+
+- **`_table` answers.** Every request failed: `filter` could not be read, and neither could the result's own fields. A
+  filter whose operator is unknown, or is given the wrong kind of value, is refused with a message.
+
+- **Local sign-in works on PostgreSQL when the user table's id is a number or a `uuid`.** MFA enrollment, the second
+  factor, the session check, a password change and the member lookup compared the id as text, which PostgreSQL refuses,
+  so they answered 500.
 
 - **A misspelled `self-approve` is refused on a table with `hold-events: until-approved`.** Without
   `approval: enabled` on the same table, a value such as `flase` loaded and counted as `true`, so a requester could

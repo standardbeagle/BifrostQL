@@ -136,20 +136,27 @@ namespace BifrostQL.Core.Modules.Approval
         internal static IDbTable? Find(IDbModel model) => ModelTableReference.Find(model, TableName);
 
         /// <summary>
-        /// True when <paramref name="table"/> is the approval queue of a model that gates at
-        /// least one table, hidden or not. Such a table is written ONLY by the approval module (the enqueue in
+        /// True when <paramref name="table"/> is the approval queue: it has the queue's name and
+        /// every column a decision reads (<see cref="Columns"/>), with or without others, in any
+        /// schema. Every endpoint that publishes the table gives the same answer, whether or not its
+        /// own model gates a table. In a model that gates one, hidden or not, the store the gate
+        /// uses is the queue by name alone. Such a table is written ONLY by the approval module (the
+        /// enqueue in
         /// <see cref="ApprovalInterceptMutationHook"/>, the decisions in
         /// <see cref="ApprovalDecisionService"/>), never through a mutation path: a caller who
         /// could write it could forge a change under any requester identity, or mark one
         /// approved, without the decision's tenant, self-approval, role and policy checks.
         /// <c>TableMutationPipeline.GuardNotHistoryTarget</c> refuses every such write, and
         /// <see cref="FilterTransformersWrap"/> scopes every read to the caller's tenant
-        /// and its approvers (<see cref="ReadScopeFilter"/>). A same-named table in a model with no approval
-        /// gate is an ordinary application table and is left alone.
+        /// and its approvers (<see cref="ReadScopeFilter"/>). A same-named table without the
+        /// queue's columns, in a model with no approval gate, is an ordinary application table.
         /// </summary>
         internal static bool IsApprovalQueue(IDbModel model, IDbTable table)
             => string.Equals(table.DbName, TableName, StringComparison.OrdinalIgnoreCase)
-               && Find(model) is { } store
+               && (ModelTableReference.HasColumns(table, Columns) || IsGateStore(model, table));
+
+        private static bool IsGateStore(IDbModel model, IDbTable table)
+            => Find(model) is { } store
                // Compared by name, not instance: a table object from another load of the same
                // model must not slip past the guard.
                && string.Equals(store.TableSchema, table.TableSchema, StringComparison.OrdinalIgnoreCase)

@@ -128,7 +128,7 @@ public sealed class WriteRequiresMessageTests : IAsyncLifetime
 
         var data = new Dictionary<string, object?> { ["id"] = 1, ["profile_id"] = 9, ["cost_rate"] = 1.5 };
         PolicyMutationTransformer.Refuse(model.GetTableFromDbName("people"), model.TypeMapper, MutationType.Update, data,
-            Caller("people.admin"))!.Errors.Should().Equal(Sentence);
+            Caller("people.admin"), mutationState: null)!.Errors.Should().Equal(Sentence);
     }
 
     [Fact]
@@ -175,7 +175,7 @@ public sealed class WriteRequiresMessageTests : IAsyncLifetime
     {
         var data = new Dictionary<string, object?> { ["id"] = 1, ["profile_id"] = profile };
         return PolicyMutationTransformer.Refuse(model.GetTableFromDbName("people"), model.TypeMapper, MutationType.Update, data,
-            Caller(grant))!.Errors.Should().ContainSingle().Subject;
+            Caller(grant), mutationState: null)!.Errors.Should().ContainSingle().Subject;
     }
 
     private static Dictionary<string, object?> Caller(params string[] grants)

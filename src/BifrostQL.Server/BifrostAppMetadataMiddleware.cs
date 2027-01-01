@@ -147,12 +147,14 @@ namespace BifrostQL.Server
         private async Task<AppMetadataModel> FilterForCallerAsync(
             HttpContext context, AppMetadataModel overlay, IDictionary<string, object?> userContext)
         {
-            if (overlay.Entities.Count == 0)
-                return overlay;
-
             var reads = context.RequestServices.GetService<IQueryIntentExecutor>();
             if (reads is null)
                 return overlay;
+
+            // No entity needs the model, so an unreachable database does not fail the request; the
+            // workflows go all the same, as AppMetadataVisibility drops them.
+            if (overlay.Entities.Count == 0)
+                return new AppMetadataModel();
 
             var model = await reads.GetModelAsync(_options.GraphQlEndpoint, userContext);
             return AppMetadataVisibility.Project(overlay, model, userContext);

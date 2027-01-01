@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Product video</title>
+<style>
+  body { margin: 0; padding: 18px 24px; font: 23px/1.3 Inter, 'Segoe UI', system-ui, sans-serif; color: #1c2733; background: #fff; }
+  @media (min-width: 900px) { body { zoom: 1.5; } }
+  h1 { margin: 0; font-size: 34px; } h1 span { float: right; font-size: 26px; font-weight: 600; color: #57606a; }
+  #video { margin: 6px 0 14px; font-weight: 600; } #none { color: #9a6700; } a { color: #0969da; font-weight: 700; }
+  .row { display: flex; align-items: center; gap: 16px; height: 50px; margin-bottom: 12px; white-space: nowrap; }
+  label, button { font: inherit; font-weight: 700; box-sizing: border-box; height: 48px; padding: 11px 20px; border: 0; border-radius: 9px; background: #24292f; color: #fff; line-height: 26px; cursor: pointer; }
+  button:disabled { background: #d8dee4; color: #57606a; }
+  progress { flex: 1; min-width: 0; height: 26px; accent-color: #1a7f37; } .broken progress { accent-color: #cf222e; }
+  #sent { width: 62px; text-align: right; font-weight: 700; }
+  #status { min-height: 60px; margin: 0 0 8px; } .broken #status { color: #cf222e; font-weight: 600; }
+</style>
+<h1><span id="price"></span><b id="name"></b></h1>
+<p id="video"><span id="none" hidden>No video yet</span><a id="download" hidden>Download the video</a></p>
+<div class="row"><label for="file">Choose a video</label><input id="file" type="file" accept="video/mp4" hidden><span id="picked"></span></div>
+<div class="row"><button id="upload" disabled>Upload</button><progress id="bar" max="1" value="0"></progress><span id="sent"></span></div>
+<p id="status" role="status"></p>
+<button id="save" disabled>Save</button>
+<script type="module">
+  const $ = (id) => document.getElementById(id);
+  const recordId = new URLSearchParams(location.search).get('product') ?? '1';
+  let file, target;
+
+  async function graphql(query, variables) {
+    const reply = await fetch('/graphql', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionStorage.token}` },
+      body: JSON.stringify({ query, variables }),
+    });
+    const { data, errors } = await reply.json();
+    if (errors) throw new Error(errors[0].message);
+    return data;
+  }
+
+  const askTarget = async () => (await graphql(`
+    mutation ($id: String, $name: String, $type: String, $size: Int!) {
+      _fileUploadTarget(table: "products", column: "video", recordId: $id,
+        filename: $name, contentType: $type, size: $size) {
+        uploadUrl method headers uploadToken expiresAt
+      }
+    }`, { id: recordId, name: file.name, type: file.type, size: file.size }))._fileUploadTarget;
+
+  // XMLHttpRequest, because fetch does not report upload progress.
+  const send = () => new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open(target.method, target.uploadUrl);
+    for (const [name, value] of Object.entries(target.headers)) request.setRequestHeader(name, value);
+    request.upload.onprogress = (event) => progress(event.loaded / event.total);
+    request.onload = () => request.status < 300 ? resolve() : reject(new Error(`The store answered ${request.status}`));
+    request.onerror = () => reject(new Error('The upload broke off.'));
+    request.send(file);
+  });
+
+  const progress = (part) => { $('bar').value = part; $('sent').textContent = `${Math.floor(part * 100)}%`; };
+  const say = (text, broken = false) => { $('status').textContent = text; document.body.classList.toggle('broken', broken); };
+
+  async function showVideo() {
+    const { _fileDownload: video } = await graphql(`
+      query ($id: String) {
+        _fileDownload(table: "products", column: "video", recordId: $id, disposition: ATTACHMENT) { accessUrl }
+      }`, { id: recordId });
+    $('none').hidden = !!video;
+    $('download').hidden = !video;
+    if (video) $('download').href = video.accessUrl;
+  }
+
+  $('file').onchange = async (event) => {
+    file = event.target.files[0];
+    $('picked').textContent = `${file.name}, ${(file.size / 1e6).toFixed(1)} MB`;
+    $('upload').disabled = $('save').disabled = true;
+    progress(0);
+    say('');
+    try {
+      target = await askTarget();
+      $('upload').disabled = false;
+      say('Ready to upload');
+    } catch (error) { say(error.message, true); }
+  };
+
+  $('upload').onclick = async () => {
+    $('upload').disabled = true;
+    progress(0);
+    say('Sending');
+    try {
+      target ??= await askTarget();
+      await send();
+      $('save').disabled = false;
+      say('Uploaded, not saved yet');
+    } catch (error) {
+      target = null; // the next try gets an address of its own
+      $('upload').disabled = false;
+      say(error.message, true);
+    }
+  };
+
+  $('save').onclick = async () => {
+    $('save').disabled = true;
+    try {
+      await graphql(`
+        mutation ($id: String!, $token: String) {
+          _fileUpload(table: "products", column: "video", recordId: $id, uploadToken: $token) { success }
+        }`, { id: recordId, token: target.uploadToken });
+      await showVideo();
+      say('Saved');
+    } catch (error) { say(error.message, true); }
+  };
+
+  if (sessionStorage.token) {
+    const { products } = await graphql('query ($id: Int!) { products(filter: { id: { _eq: $id } }) { data { name price } } }', { id: Number(recordId) });
+    $('name').textContent = products.data[0].name;
+    $('price').textContent = `$${Number(products.data[0].price).toFixed(2)}`;
+    await showVideo();
+    document.body.dataset.ready = 'true';
+  }
+</script>
+</html>

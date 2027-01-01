@@ -132,6 +132,7 @@ using BifrostQL.Core.Model;
 var forms = new BifrostFormBuilder(model, basePath: "/admin");
 var validator = new BifrostFormValidator();
 
+app.UseAuthorization(); // after app.UseBifrostQL(...), before your routes
 app.MapGet("/admin/form/{table}/insert", (string table) =>
 {
     if (!model.TryGetTableFromDbName(table, out var dbTable))
@@ -164,7 +165,7 @@ app.MapPost("/admin/form/{table}/insert", async (string table, HttpRequest req) 
 }).RequireAuthorization();
 ```
 
-`BifrostFormBuilder` emits plain `<form method="POST">` markup with no anti-forgery hidden field and registers no authentication or authorization middleware. Because you map the routes yourself, require authorization on every endpoint and add CSRF protection (for example, inject an anti-forgery token from ASP.NET Core's `IAntiforgery` into the rendered form and validate it on POST).
+`BifrostFormBuilder` emits plain `<form method="POST">` markup with no anti-forgery hidden field and registers no authentication or authorization middleware. Because you map the routes yourself, require authorization on every endpoint and add CSRF protection (for example, inject an anti-forgery token from ASP.NET Core's `IAntiforgery` into the rendered form and validate it on POST). Register `builder.Services.AddAuthorization();` before `builder.Build()`, and call `app.UseAuthorization();` after `app.UseBifrostQL(...)` and before your routes. Without both lines, `.RequireAuthorization()` answers 500 or 401 even for a signed-in caller.
 
 `examples/forms-sample/Program.cs` shows minimal-API GET routes for list, view, insert, update, delete, and validation demos returning `Results.Content(html, "text/html")`.
 

@@ -1,28 +1,26 @@
 ---
 title: "Authoring Declarative MCP Tools in BifrostQL"
-description: "Design declarative BifrostQL MCP tools in JSON: consolidate lookups with includes, manage the 12/24 tool budget, gate destructive writes, and validate at boot."
+description: "Define domain-specific MCP tools in JSON for BifrostQL: fold related tables, gate writes and roles, stay within the tool budget, and validate at startup."
 ---
 
-BifrostQL ships a fixed set of generic MCP tools (schema, query, aggregate,
-search — see the [MCP Server guide](/BifrostQL/guides/mcp-server/)). On top of
-those you can author domain-specific tools with the
-[declarative tool document](/BifrostQL/reference/mcp-declarative-tools/).
+Suppose your AI assistant already knows a customer's ID (for example `1` for Ada Park) and somebody asks which of Ada's orders are still open. `bifrost_row_context`, one of BifrostQL's built-in MCP tools, can't filter related rows. You want domain tools like `get_customer_context` that return one row with its filtered child rows and totals in a single call, or scoped writes like `ship_order`. A declarative tool document (`mcp-tools.json`) defines those tools in JSON over the [Model Context Protocol](https://modelcontextprotocol.io) (MCP, the JSON-RPC protocol assistants use to call server tools).
 
-## Consolidate, don't proliferate
+If you only want general exploration across every table without maintaining a tool file, use the built-in tools in the [MCP Server guide](/BifrostQL/guides/mcp-server/). For every JSON key, startup check, and filter operator, see the [Declarative MCP Tool Document Reference](/BifrostQL/reference/mcp-declarative-tools/).
 
-Prefer one rich tool over many thin ones.
+## Add your first read tool
 
-An agent picks tools from their names and descriptions. Five near-identical
-customer getters (`get_customer`, `get_customer_orders`, `get_customer_address`,
-`get_customer_tickets`, `get_customer_invoices`) force the agent to fan out
-several calls, burn context re-reading envelopes, and guess which tool to start
-with. One consolidated tool answers the question in a single call.
+This walkthrough builds on `ShopMcpHost` from [Add MCP to your own host with sign-in](/BifrostQL/guides/mcp-server/#add-mcp-to-your-own-host-with-sign-in). Because `BifrostQL.Mcp` isn't on NuGet yet, finish that section first so these pieces are in place:
 
-Save the document as a JSON object with `version` (`1`) and a `tools` array.
-Table names must be schema-qualified (`schema.Table`): `dbo.Customers` on SQL
-Server, `public.customers` on PostgreSQL, `main.Customers` on SQLite (the schema
-is always `main`), and `<database>.customers` on MySQL. The examples on this
-page use SQL Server's `dbo`.
+- **Host project:** `ShopMcpHost` references the source projects and configures `McpAuthMode.Bearer` in `Program.cs`.
+- **Database:** Your SQL Server `shop` database is loaded from [`shop.sql`](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/quickstart/db/shop.sql).
+- **Tenant rule:** `appsettings.json` keeps `dbo.orders { tenant-filter: region }` so callers only see orders in their own region (see [Row and Column Authorization Policies](/BifrostQL/guides/authorization/)).
+- **Local token:** `$BIFROST_MCP_TOKEN` holds a `west`-region bearer token (`"bifrost:tenant": "west"`), and `JwtSettings__Bearer__SigningKey` is exported in the host's shell.
+
+In `shop.sql`, customer `1` (Ada Park) has two open orders in `west` (`1` and `4`), and customer `2` (Ben Ortiz) has orders in `east` (`2` and `5`).
+
+### Define the tool in `mcp-tools.json`
+
+Create `mcp-tools.json` in your `ShopMcpHost` directory. Every tool document is a JSON object with `"version": 1` and a `"tools"` array. Table names must be schema-qualified (`schema.table`, matched ignoring case), so the SQL Server samples below use `dbo.customers` and `dbo.orders`; see [schema prefixes for PostgreSQL, SQLite, and MySQL](/BifrostQL/reference/mcp-declarative-tools/) in the reference.
 
 ```json
 {
@@ -30,29 +28,34 @@ page use SQL Server's `dbo`.
   "tools": [
     {
       "name": "get_customer_context",
-      "description": "Fetch a customer with their open orders and, when detail is full, recent order history.",
+      "description": "One customer with their open orders; detail full adds the order history.",
       "params": {
-        "customerId": { "type": "id", "table": "dbo.Customers", "description": "Customer primary key." }
+        "customerId": {
+          "type": "id",
+          "table": "dbo.customers",
+          "description": "Customer primary key."
+        }
       },
       "root": {
-        "table": "dbo.Customers",
+        "table": "dbo.customers",
         "byId": "customerId",
-        "fields": ["Id", "Name", "Email", "City"]
+        "fields": ["id", "name"]
       },
       "include": [
         {
           "relation": "orders",
           "as": "openOrders",
-          "filter": { "Status": { "_eq": "open" } },
-          "fields": ["Id", "OrderDate", "Total", "Status"],
-          "sort": "-Id",
-          "limit": 5
+          "filter": { "status": { "_eq": "open" } },
+          "fields": ["id", "status"],
+          "sort": "-id",
+          "limit": 5,
+          "aggregate": { "count": true }
         },
         {
           "relation": "orders",
           "as": "orderHistory",
-          "fields": ["Id", "OrderDate", "Total", "Status"],
-          "sort": "-Id",
+          "fields": ["id", "status"],
+          "sort": "-id",
           "limit": 20,
           "detailGate": "full"
         }
@@ -62,262 +65,371 @@ page use SQL Server's `dbo`.
 }
 ```
 
-When an agent calls `get_customer_context` with default `summary` detail:
+Because `get_customer_context` looks up a row by primary key, the caller must already know the customer ID. When an assistant only has a name such as `Ada`, it finds the ID first with `bifrost_search` or `bifrost_query` and then calls `get_customer_context`.
 
-```json
-{ "customerId": "42" }
+Here's how this JSON connects to your schema:
+
+- `"type": "id"` marks `customerId` as a primary-key parameter, and `"table": "dbo.customers"` names its table so BifrostQL validates the key type at startup and coerces incoming values at call time.
+- `byId` points the root lookup at that `id` parameter (`"customerId"`). See [composite primary keys](/BifrostQL/reference/mcp-declarative-tools/) in the reference.
+- `relation` names the foreign-key relationship on `dbo.customers` (`"orders"`). Call `bifrost_describe_table` from the MCP Server guide (which lists `foreignKeysOut` and `foreignKeysIn`) if you aren't sure what BifrostQL named a relationship.
+- `as` chooses the output property name in the returned JSON (`"openOrders"` and `"orderHistory"`), which lets you include `orders` twice with different filters or limits.
+
+Every include must declare a non-empty `fields` list or at least one `aggregate` measure; an include with neither stops startup. Leave `fields` out when you only want totals; an empty `fields` array stops startup.
+
+### Register the file and start the host
+
+Open `Program.cs` in `ShopMcpHost` and add one line right after `AddBifrostMcpHttp(...)`:
+
+```csharp
+builder.Services.AddBifrostMcpTools("mcp-tools.json");
 ```
 
-The tool returns the root row and its non-gated `fields` includes inside a
-`{ "found", "data", "truncated" }` envelope (`data` is `null` when `found` is
-`false`):
+`AddBifrostMcpTools` opens a relative path from the process working directory, so running `dotnet run` inside `ShopMcpHost` loads `ShopMcpHost/mcp-tools.json` (a missing file stops startup). Start the host with `JwtSettings__Bearer__SigningKey` exported in that shell:
+
+```bash
+dotnet run --urls http://127.0.0.1:5000
+```
+
+At startup, BifrostQL parses `mcp-tools.json` and validates every tool against the live database model on each GraphQL endpoint that serves MCP, including any endpoint pinned to a [profile](/BifrostQL/guides/profiles/) (a named set of metadata rules that narrows what callers can see). If you misspell a table, column, or relation, the host stops at startup and names the tool and mistake:
+
+```text
+Declarative MCP tool document validation failed:
+- Tool 'get_customer_context' at root.fields references unknown column 'nam' on table 'dbo.customers'.
+```
+
+See [What stops startup](#what-stops-startup) for the other common startup errors.
+
+### Call the tool
+
+BifrostQL serves MCP over HTTP statelessly, so a single `tools/list` or `tools/call` request with your bearer token works without an `initialize` step or a session header. With `ShopMcpHost` running and `$BIFROST_MCP_TOKEN` exported for the `west` caller, check `tools/list` to confirm `get_customer_context` appears alongside the built-in tools:
+
+```bash
+curl -s -X POST http://127.0.0.1:5000/mcp \
+  -H "Authorization: Bearer $BIFROST_MCP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+Then call `get_customer_context` for Ada Park (`"customerId": "1"`):
+
+```bash
+curl -s -X POST http://127.0.0.1:5000/mcp \
+  -H "Authorization: Bearer $BIFROST_MCP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_customer_context","arguments":{"customerId":"1"}}}'
+```
+
+The response JSON shown on this page is the `structuredContent` object inside the JSON-RPC `result`. For Ada Park, it returns the root row and `openOrders` inside a `{ "found", "data", "truncated" }` envelope:
 
 ```json
 {
   "found": true,
   "data": {
-    "Id": 42,
-    "Name": "Acme Corp",
-    "Email": "ops@acme.example",
-    "City": "Austin",
+    "id": 1,
+    "name": "Ada Park",
+    "openOrders_count": 2,
     "openOrders": [
-      { "Id": 108, "OrderDate": "2026-04-01", "Total": 420.0, "Status": "open" }
+      { "id": 4, "status": "open" },
+      { "id": 1, "status": "open" }
     ]
   },
   "truncated": []
 }
 ```
 
-Because `orderHistory` sets `"detailGate": "full"`, it is omitted above and the
-tool's input schema automatically adds a `detail` enum (`"summary"` or `"full"`,
-default `"summary"`). Passing `{ "customerId": "42", "detail": "full" }`
-includes `orderHistory` in `data`. With generic tools, the same lookup takes
-separate `bifrost_query` calls for the customer and each related table; a
-consolidated declared tool folds the root row and its `fields` includes into
-one call and one response envelope. BifrostQL's eval suite measures this on a
-"customer's open orders and their total" task: the generic tools take two calls
-(`bifrost_query`, then `bifrost_aggregate`) and 237 response bytes, and one
-declared tool with a filtered `fields` include takes one call and 120 bytes.
+These runtime rules shape what callers see in this response:
 
-### Signs you should consolidate
+- **Missing or out-of-scope root row:** The tool returns `"found": false`, `"data": null`, and `"truncated": []`.
+- **Sort order:** `sort: "-id"` orders by highest ID first (`4`, then `1`).
+- **Row caps and `truncated`:** Each include is capped at 200 rows, or 50 through a many-to-many junction (a join table), narrowed further by `limit` and the server-wide `max-query-rows` ceiling. Any cut include has its `as` name listed in `truncated`, while `aggregate` counts still cover all matching rows the caller can see: with `"limit": 1`, `openOrders` returns one row and `truncated` is `["openOrders"]`, while `openOrders_count` stays `2`.
+- **Many-to-one includes:** A many-to-one include comes back as an array too (for example `"customer": [{ "name": "Ada Park" }]`).
+- **Tenant scoping on related rows:** When the same `west` caller asks for customer `2` (Ben Ortiz, whose orders are all in `east`), `dbo.customers` has no tenant filter, so `"found"` is still `true` with Ben's `id` and `name`, `"openOrders_count": 0`, and `"openOrders": []`. A caller signed in with no tenant value fails the whole call with an `isError` tool result (`access_denied: ...`).
 
-- Two tools that are almost always called together.
-- A tool whose name is `<entity>_<one_field>` — fold the field into the entity tool.
-- An agent transcript that repeatedly calls tool A, then immediately tool B with A's output.
+## Return more detail on request and add totals
 
-## Mind the tool budget
+You don't have to return a large order history on every call or maintain a second tool just to fetch it.
 
-Declared tools share a budget with the built-ins. The 6 built-in read and schema
-tools count first (9 when `EnableWrites = true` and an `IMutationIntentExecutor`
-is registered). Declared write tools count only when writes are enabled.
+### Hold back large includes with `detailGate`
 
-By default BifrostQL logs a warning once the total passes 12 tools and fails
-load past 24 (`McpToolBudgetOptions.WarnThreshold` and `.HardCap`):
+In `get_customer_context`, `orderHistory` stayed out of the first response because it sets `"detailGate": "full"`. Whenever at least one include sets `"detailGate": "full"`, BifrostQL reserves the `detail` enum parameter (`"summary"` or `"full"`, default `"summary"`) and adds it to the tool's input schema automatically if you haven't declared it.
 
-- With writes off (6 built-ins): the warning fires at the 7th declared tool and
-  load fails past 18.
-- With writes enabled (9 built-ins): the warning fires at the 4th declared tool
-  and load fails past 15.
+Calling the same tool with `"detail": "full"`:
 
-Treat the warning as a prompt to consolidate thin tools before raising
-`HardCap`. Configure custom thresholds on `McpAuthOptions.ToolPolicy`:
+```json
+{ "customerId": "1", "detail": "full" }
+```
+
+returns the same envelope as before with one extra property inside `data`:
+
+```json
+"orderHistory": [
+  { "id": 4, "status": "open" },
+  { "id": 1, "status": "open" }
+]
+```
+
+`orderHistory` has no status filter, so it returns all of Ada's visible orders. Both of Ada's orders in `shop.sql` are `open`, so `orderHistory` matches `openOrders` for customer `1`; for customer `3` (Chloe Webb, whose order `3` in `west` is `shipped`), `openOrders` is empty while `orderHistory` returns order `3`.
+
+Passing any value for `detail` other than `"summary"` or `"full"` (including a non-string value) fails the call with `Invalid detail '...'. Allowed values: summary, full.`.
+
+### Compute totals without fetching rows
+
+The `openOrders` include asks for both `fields` and `"aggregate": { "count": true }`, which added `"openOrders_count": 2` to `data`. When the assistant only needs numbers and no child rows, leave out `fields` and keep `aggregate`; the include's `as` name isn't emitted as an array.
+
+`aggregate` supports `count`, `sum`, `avg`, `min`, and `max` (`sum` and `avg` require a numeric column; trying to sum a text column like `status` stops startup). Each measure adds an `<as>_<measure>` property to `data` without the column's name (`<as>_count`, `<as>_sum`, `<as>_avg`, `<as>_min`, `<as>_max`). For example, on a tool rooted on `dbo.orders`, this aggregate-only include counts line items and sums their quantities:
+
+```json
+{
+  "relation": "order_items",
+  "as": "itemLines",
+  "aggregate": { "count": true, "sum": "quantity" }
+}
+```
+
+In `shop.sql`, order `1` has one trail tent and two headlamps, so that include adds two keys to `data`:
+
+```json
+"itemLines_count": 2,
+"itemLines_sum": 3
+```
+
+When a root row has no matching related rows, `_count` is `0`, while `_sum`, `_avg`, `_min`, and `_max` are `null`. Every output name in one tool (root fields, each `as` that returns `fields`, and each `<as>_<measure>`) must be unique ignoring case.
+
+The `openOrders` filter uses `{ "status": { "_eq": "open" } }`. BifrostQL validates every filter's columns and operators at startup, and include filters accept fixed values only (never `$param` references). See [aggregate keys, filter operators, and grouping syntax](/BifrostQL/reference/mcp-declarative-tools/) in the reference.
+
+## Add write tools
+
+Declared write tools are off by default, so read-only deployments never expose them. They don't appear in `tools/list` and can't be called until you add one property (`EnableWrites = true`) to the `McpAuthOptions` you already have in `Program.cs`:
 
 ```csharp
-var mcpAuth = new McpAuthOptions
+builder.Services.AddBifrostMcpHttp(new McpAuthOptions
 {
     Mode = McpAuthMode.Bearer,
-    ValidateBearerToken = token => MyJwt.Validate(token),
-    ToolPolicy =
-    {
-        Budget = { WarnThreshold = 16, HardCap = 32 },
-    },
-};
+    ValidateBearerToken = _ => services!.GetRequiredService<IHttpContextAccessor>().HttpContext?.User
+        is { Identity.IsAuthenticated: true } user ? user : null,
+    EnableWrites = true,
+});
 ```
 
-### Restrict tools by role
+Setting `EnableWrites = true` logs a startup warning and also turns on the three built-in write tools (`bifrost_insert`, `bifrost_update`, and `bifrost_delete`) for every caller who can reach the server. A role gate on your own declared tool doesn't cover those built-in tools; to restrict them by role, list them in `McpAuthOptions.ToolPolicy.RoleToolAllowList`. Your table policies still apply to every write tool.
 
-To hide a declared tool from callers who lack a role, add `policy.allowedRoles`
-to its JSON definition:
+To try each write tool below, append its JSON object to the `"tools"` array in `mcp-tools.json`, restart the host, and run `tools/list` to confirm the tool appears before calling it. Each call below goes into the `params` of the same `tools/call` request as before, as `"name"` and `"arguments"`.
 
-```json
-"policy": { "allowedRoles": ["support"] }
-```
+### Insert a row
 
-You can also map role names to tool names in C# through
-`McpAuthOptions.ToolPolicy.RoleToolAllowList`:
-
-```csharp
-mcpAuth.ToolPolicy.RoleToolAllowList = new Dictionary<string, IReadOnlyList<string>>
-{
-    ["support"] = ["get_customer_context", "close_support_ticket"],
-};
-```
-
-Both settings feed the same fail-closed gate on `tools/list` and `tools/call`.
-A caller without a matching role does not see the tool and receives
-`Tool '<name>' is not available for the current identity.` on a direct call.
-An empty `allowedRoles` array hides the tool from all callers. Tools named by
-neither setting stay ungated.
-
-## Fold related data with includes
-
-Choose the include shape that matches what the agent needs from the related
-table:
-
-| Include key | Behavior |
-| --- | --- |
-| `fields`, `sort`, `limit` | Returns a bounded array of related rows under `as` (such as `"openOrders"`, newest five). `limit` can only narrow the built-in cap of 200 rows (50 for a many-to-many junction read) and the server's `max-query-rows` ceiling. Any cut include is named in the response's `truncated` array. |
-| `filter` | Scopes the related rows with a structured `{ "Column": { "_op": value } }` predicate (supports `and`/`or` groups). Column names are validated at startup and values bind as SQL parameters. |
-| `detailGate: "full"` | Keeps expensive or rarely needed relations out of the default `summary` response and returns them only when the caller passes `"detail": "full"`. |
-| `aggregate` | Returns `<as>_<measure>` values (such as `openOrders_count`, `openOrders_sum`) in `data`, computed over the related rows the include's `filter` and the caller's scope allow. A root row with no such related rows gets `null`. |
-
-The compiler matches every column of a composite primary key or composite
-foreign key automatically. Pass composite `id` values as an array in key-column
-order or as a `v1|v2` delimited string.
-
-## Write tools: off by default, and confirmed
-
-Declared mutation tools map parameters onto a single write through the full
-mutation pipeline (`IMutationIntentExecutor`).
-
-1. **They are off by default.** Declared write tools are neither listed nor
-   callable until the server sets `McpAuthOptions.EnableWrites = true`; enabling
-   writes logs a startup warning. A read-only deployment never exposes them.
-2. **Supply values and a key, without a `WHERE` clause.** For `update` and
-   `delete`, declare a `byId` parameter (`"type": "id"`) for the positional
-   primary key; the pipeline ANDs the caller's scope onto the write, so an
-   out-of-tenant key writes zero rows. The DSL has no predicate field for writes.
-3. **Destructive actions require confirmation.** `update` and `delete` tools
-   carry `destructiveHint: true`, add a boolean `confirm` argument to their input
-   schema, and build no intent unless the call passes `"confirm": true`.
-
-An `insert` tool omits `byId` and maps parameters (`$param`) or fixed literals
-in `values`:
+An `insert` tool omits `byId`, maps input parameters (`"$param"`) or fixed literals in `values`, and doesn't require `confirm`. Notice that `customerId` uses `"type": "int"` here because it fills a column in `values` rather than a `byId` primary-key lookup:
 
 ```json
 {
-  "name": "create_support_ticket",
-  "description": "File a support ticket for the caller's tenant.",
+  "name": "create_order",
+  "description": "Open a new order for a customer.",
   "params": {
-    "subject": { "type": "string", "description": "Ticket subject." },
-    "body":    { "type": "string", "description": "Ticket body." }
+    "customerId": {
+      "type": "int",
+      "description": "Customer the order belongs to."
+    }
   },
   "mutation": {
-    "table": "dbo.Tickets",
+    "table": "dbo.orders",
     "action": "insert",
-    "values": { "subject": "$subject", "body": "$body", "status": "open" }
+    "values": { "customer_id": "$customerId", "status": "open" }
   }
 }
 ```
 
-A fixed literal like `"status": "open"` sets a default. A fixed literal for a
-security column (such as `tenant_id`) cannot widen scope because the pipeline's
-transformer still pins the caller's tenant.
+Calling `create_order` with `{"customerId": 2}` as the `west` caller inserts the row and returns the new identity:
 
-An `update` (or `delete`) tool addresses one row with `byId`:
+```json
+{ "table": "dbo.orders", "action": "insert", "result": 6 }
+```
+
+Every declared and built-in tool refuses arguments it doesn't declare and runs nothing. Sending `{"customerId": 2, "region": "east"}` to `create_order` returns an `isError` tool result:
+
+```text
+Tool 'create_order' does not take the argument 'region'. It takes: customerId. Nothing was run.
+```
+
+Because `dbo.orders` has `tenant-filter: region`, BifrostQL stamps `region = "west"` from the caller's identity automatically. Even if you hard-code `"region": "east"` in `values`, BifrostQL overwrites it with the caller's tenant. That protection depends on the table's tenant configuration, so configure [Row and Column Authorization Policies](/BifrostQL/guides/authorization/) on any table that needs row isolation.
+
+### Update or delete a row
+
+`update` and `delete` tools address one row by primary key through `byId` (`"type": "id"`); the tool format has no `WHERE` clause. BifrostQL marks them with `destructiveHint: true` and adds a boolean `confirm` argument to their input schema.
+
+`confirm` means the server requires the caller to send the JSON boolean `true`. No person is asked, and an assistant can send `"confirm": true` on its own. If you need a person to approve a change before it runs, have your MCP client ask the user first, or use BifrostQL's [chat `plan` connector](/BifrostQL/guides/chat-connectors/), which holds a proposed write until a person approves it.
 
 ```json
 {
-  "name": "close_support_ticket",
-  "description": "Mark a support ticket closed with a resolution note.",
+  "name": "ship_order",
+  "description": "Mark one order as shipped.",
   "params": {
-    "ticketId":   { "type": "id", "table": "dbo.Tickets", "description": "Ticket primary key." },
-    "resolution": { "type": "string", "description": "Closing note." }
+    "orderId": {
+      "type": "id",
+      "table": "dbo.orders",
+      "description": "Order primary key."
+    }
   },
   "mutation": {
-    "table": "dbo.Tickets",
+    "table": "dbo.orders",
     "action": "update",
-    "byId": "ticketId",
-    "values": { "status": "closed", "resolution": "$resolution" }
+    "byId": "orderId",
+    "values": { "status": "shipped" }
   }
 }
 ```
 
-Calling `close_support_ticket` without `"confirm": true`:
-
-```json
-{ "ticketId": "17", "resolution": "Replaced card." }
-```
-
-returns an `isError` tool result without touching the database:
+Calling `ship_order` without `"confirm": true` (for example `{"orderId": "1"}`, or with the string `"confirm": "true"`) returns an `isError` tool result and leaves order `1` open:
 
 ```text
-Tool 'close_support_ticket' is destructive (update). Re-invoke with "confirm": true to proceed; no change was made.
+Tool 'ship_order' is destructive (update). Re-invoke with "confirm": true to proceed; no change was made.
 ```
 
-Re-invoking with `"confirm": true`:
+Calling it with `"confirm": true`:
 
 ```json
-{ "ticketId": "17", "resolution": "Replaced card.", "confirm": true }
+{ "orderId": "1", "confirm": true }
 ```
 
-executes the update and returns the affected row count (`0` if the row is
-outside the caller's scope):
+updates the row and returns the affected row count:
 
 ```json
-{ "table": "dbo.Tickets", "action": "update", "result": 1 }
+{ "table": "dbo.orders", "action": "update", "result": 1 }
 ```
 
-## Write for the agent
+When the same `west` caller sends `{"orderId": "2", "confirm": true}` for an `east`-region order, BifrostQL applies the table's tenant filter to the write, leaves order `2` unchanged, and returns `"result": 0`.
 
-- **Descriptions are prompts.** Every description must be at least 10 characters.
-  Say what the tool answers and when to use it, not just what table it hits.
-- **Describe every parameter.** An undescribed parameter logs a load-time
-  warning and leaves the agent guessing.
-- **Name tools by intent.** Prefer task names (`get_customer_context`) over SQL
-  shape (`select_customers_join_orders`).
+A `delete` tool omits `values` and follows the same `confirm: true` and tenant-scoping rules:
 
-## Ship it
+```json
+{
+  "name": "delete_order",
+  "description": "Delete one order by primary key.",
+  "params": {
+    "orderId": {
+      "type": "id",
+      "table": "dbo.orders",
+      "description": "Order primary key."
+    }
+  },
+  "mutation": {
+    "table": "dbo.orders",
+    "action": "delete",
+    "byId": "orderId"
+  }
+}
+```
 
-Register the tool document alongside your BifrostQL endpoint and MCP transport.
-For Streamable HTTP:
+Calling `delete_order` with `{"orderId": "2", "confirm": true}` as `west` returns `{"table": "dbo.orders", "action": "delete", "result": 0}` because order `2` is in `east`; calling it on an order in `west` (such as order `6` created earlier) removes the row and returns `"result": 1`.
+
+These calls changed the `shop` database (order `1` is shipped, and order `6` came and went), so reload `shop.sql` to see the earlier answers again.
+
+## Restrict tools by role
+
+BifrostQL gets a caller's roles from `IBifrostAuthContextFactory`, which turns each sign-in into an authenticated context (see [Authentication](/BifrostQL/guides/authentication/) for other role sources). An identity with no roles sees no role-gated tools.
+
+The local `west` token from the MCP Server guide carries no `role` claim, so adding a role gate to `ship_order` makes `ship_order` disappear from your own `tools/list`. To try the gate locally as a manager, add `"role":["manager"]` to the payload line of the token recipe from the MCP Server guide and export the new `$BIFROST_MCP_TOKEN` (`b64url` is the helper function from that guide's recipe):
+
+```bash
+payload=$(printf '{"sub":"wes","bifrost:tenant":"west","role":["manager"],"iss":"shop-dev","aud":"shop","exp":%s}' $(($(date +%s) + 3600)) | b64url)
+```
+
+Then add `policy.allowedRoles` to `ship_order` in `mcp-tools.json` and restart the host:
+
+```json
+"policy": { "allowedRoles": ["manager"] }
+```
+
+Role matching ignores case (`Manager` matches `manager`), and an empty `allowedRoles` array (`[]`) hides the tool from every caller. You can also map role names to tool names (declared or built-in) in C# by adding `ToolPolicy` to the `McpAuthOptions` in `Program.cs` (keep the properties you already have):
 
 ```csharp
-var mcpAuth = new McpAuthOptions
+ToolPolicy =
 {
-    Mode = McpAuthMode.Bearer,
-    ValidateBearerToken = token => MyJwt.Validate(token),
-    // EnableWrites = true, // opt-in for insert/update/delete tools
-};
-
-builder.Services.AddBifrostQL(o => { /* configure database endpoint */ });
-builder.Services.AddBifrostMcpHttp(mcpAuth, endpoint: "/graphql");
-builder.Services.AddBifrostMcpTools("mcp-tools.json");
-
-var app = builder.Build();
-app.MapBifrostMcp("/mcp");
+    RoleToolAllowList = new Dictionary<string, IReadOnlyList<string>>
+    {
+        ["manager"] = ["bifrost_insert", "bifrost_update", "bifrost_delete"],
+    },
+},
 ```
 
-For stdio hosting, register `mcpAuth` as a singleton, add
-`AddProtocolAdapter<BifrostMcpAdapter>()` inside `AddBifrostQL`, and call
-`AddBifrostMcpTools(...)` the same way.
+Both settings feed the same check on `tools/list` and `tools/call`, which hides a tool unless the caller holds a listed role. A caller without the `manager` role doesn't see `ship_order` in `tools/list` and receives `Tool 'ship_order' is not available for the current identity.` on a direct call. Tools named by neither setting stay ungated.
 
-Two additional overloads load documents from non-file stores with async I/O at
-host start:
+## Keep your tool surface lean
 
-- `AddBifrostMcpTools(Func<CancellationToken, Task<Stream>> openStream, string description = "stream")`
-  opens a stream once at startup and disposes it after parsing.
-- `AddBifrostMcpTools(IDeclarativeToolDocumentSource source)` accepts a custom
-  source implementing `OpenReadAsync(CancellationToken)`.
+An assistant picks tools from their names and descriptions, and every extra tool makes that choice harder.
 
-Every table, column, relation, and parameter reference is checked against the
-live model at host start. A reference to a missing table, column, relation, or
-parameter stops the host at startup with the failing path:
+### Fold related lookups together
 
-```text
-System.InvalidOperationException: Declarative MCP tool document validation failed:
-- Tool 'get_customer_context' at root.fields references unknown column 'Emai' on table 'dbo.Customers'.
+Five thin getters (`get_customer`, `get_customer_orders`, `get_customer_address`, `get_customer_tickets`, `get_customer_invoices`) force the assistant to guess where to start and chain several calls. Fold tools together when you spot any of these patterns:
+
+- Two tools are almost always called together.
+- A tool's name looks like `<entity>_<one_field>`, meaning that field belongs on the entity tool.
+- Transcripts repeatedly show the assistant calling tool A and immediately passing its output to tool B.
+
+In BifrostQL's SQLite eval, getting a customer's open orders and their total takes two built-in calls (`bifrost_query`, then `bifrost_aggregate`) and 237 response bytes. One declared tool returns each open order's `id` and `total` in one call and 120 bytes, and the assistant adds them up.
+
+### Write clear descriptions
+
+- Every tool `description` must be at least 10 characters after trimming whitespace (shorter ones stop startup), and it should state what the tool answers and when to pick it instead of just naming a table.
+- Every parameter should carry a `description`; leaving one out logs a warning to the application log once at startup and leaves the assistant guessing.
+- Tool names should describe the business task (`get_customer_context`, `ship_order`) instead of the SQL shape (`select_customers_join_orders`).
+
+### Stay within the tool budget
+
+Declared tools share a budget with the built-ins. The 6 built-in read and schema tools count first, or 9 when `EnableWrites = true`. Declared write tools count only when writes are enabled.
+
+By default, BifrostQL logs a startup warning once when the total passes 12 tools (`WarnThreshold`) and stops startup past 24 (`HardCap`):
+
+| Writes | Built-in tools | First declared tool that warns | Maximum declared tools |
+| --- | --- | --- | --- |
+| Off | 6 | 7th | 18 |
+| On | 9 | 4th | 15 |
+
+Treat the warning as a prompt to consolidate thin tools before raising the cap. To change the thresholds, add `ToolPolicy` to the `McpAuthOptions` in `Program.cs`, and keep the properties you already have:
+
+```csharp
+ToolPolicy =
+{
+    Budget = { WarnThreshold = 16, HardCap = 32 },
+},
 ```
 
-To verify a tool after the host starts cleanly, connect an MCP client (or MCP
-Inspector) to `/mcp` with a valid bearer token (in `Bearer` mode), call
-`tools/list` to confirm the tool and its generated schema appear, and invoke
-`tools/call` with sample arguments to inspect the `{ "found", "data", "truncated" }`
-or `{ "table", "action", "result" }` payload. See the
-[DSL reference](/BifrostQL/reference/mcp-declarative-tools/) for every key.
+## What stops startup
+
+Every structural and schema check runs at startup, so mistakes show up in only two places: when the host starts, or as an `isError` tool result on a call. If a later schema reload would break a declared tool, the reload fails and the host keeps serving the old schema.
+
+The table below lists the startup mistakes you're most likely to hit:
+
+| Mistake | Startup message |
+| --- | --- |
+| Missing file or unknown JSON property | `Failed to load declarative MCP tool document from '<path>': ...` |
+| Unknown table, column, or relation | `Declarative MCP tool document validation failed:` with `- Tool '<name>' at ... references unknown ...` |
+| A parameter that nothing uses (a parameter counts as used when it is `byId`, referenced in mutation `values`, or `detail` with a `detailGate: "full"` include) | `Tool '<name>' at params.<p> is declared but never used.` |
+| `default` set on a `byId` parameter | `Tool '<name>' at params.<p>.default is ignored: a byId parameter must be sent on every call.` |
+| `sum` or `avg` on a non-numeric column | `... .aggregate.sum column '<col>' is not numeric.` |
+| Parameter reference (`$param`) inside an include `filter` | `... .filter uses '$<p>', but a filter cannot use parameters; the text would be matched as written.` |
+| Include with neither `fields` nor an `aggregate` measure | `... include declares neither 'fields' nor an 'aggregate' measure, so it returns nothing.` |
+| Total tools past `HardCap` | `MCP tool surface declares <N> tools, exceeding the hard cap of 24 (warn threshold 12). Consolidate related operations into fewer, richer tools, or raise McpToolBudgetOptions.HardCap deliberately.` |
+
+Invalid `limit` (below `1`), `detailGate` values other than `"full"`, wrong-typed `default` values, `root.byId` parameters whose type isn't `"id"`, duplicate tool or output names, built-in tool name collisions, and invalid `sort` or `filter` syntax also stop startup; see [every startup rule and message](/BifrostQL/reference/mcp-declarative-tools/) in the reference.
+
+## Host over stdio
+
+To run declared tools over stdio instead of HTTP, follow [Let the assistant launch the host (stdio)](/BifrostQL/guides/mcp-server/#let-the-assistant-launch-the-host-stdio) in the MCP Server guide, which registers `McpAuthOptions` as a singleton, sends console logs to stderr, and adds `AddProtocolAdapter<BifrostMcpAdapter>()` inside `AddBifrostQL`. Then add `builder.Services.AddBifrostMcpTools("mcp-tools.json");` the same way you do for HTTP.
+
+## Load from a stream or custom source
+
+Two additional `AddBifrostMcpTools` overloads load the tool document from non-file stores with async I/O at host start:
+
+- `AddBifrostMcpTools(Func<CancellationToken, Task<Stream>> openStream, string description = "stream")` opens a stream once at startup and disposes it after parsing.
+- `AddBifrostMcpTools(IDeclarativeToolDocumentSource source)` reads from a custom source implementing `OpenReadAsync(CancellationToken)`.
+
+See [Registration](/BifrostQL/reference/mcp-declarative-tools/#registration) in the reference for stream-loading examples.
 
 ## Related
 
-- [MCP Server (Agent Tools)](/BifrostQL/guides/mcp-server/) — hosting over stdio or Streamable HTTP, auth modes, and the built-in tool surface.
-- [Declarative MCP Tool Document Reference](/BifrostQL/reference/mcp-declarative-tools/) — full JSON schema, parameter types, filter operators, and policy keys.
-- [Row and Column Authorization Policies](/BifrostQL/guides/authorization/) — tenant pinning, row scope, and column policies enforced beneath every declared tool.
+- [MCP Server (Agent Tools)](/BifrostQL/guides/mcp-server/): hosting over stdio or Streamable HTTP, project references, bearer token setup, and the built-in tool surface.
+- [Declarative MCP Tool Document Reference](/BifrostQL/reference/mcp-declarative-tools/): full JSON schema, composite keys, parameter types, filter operators, and all startup rules.
+- [Row and Column Authorization Policies](/BifrostQL/guides/authorization/): tenant pinning, row scope, and column policies enforced beneath every declared tool.
+- [Authentication](/BifrostQL/guides/authentication/): JWT bearer tokens, claim mapping, roles, and sign-in configuration.
+- [Chat Connectors](/BifrostQL/guides/chat-connectors/): human-approved writes with the `plan` connector.

@@ -1,0 +1,832 @@
+---
+title: "GraphQL File Uploads to Local Disk and S3 in BifrostQL"
+description: "Store product photos, PDFs, and large videos on local disk or S3 while keeping JSON pointers in SQL rows with policy and concurrency checks."
+---
+
+import DemoVideo from '../../../components/DemoVideo.astro';
+
+Suppose your `shop` database needs product photos, PDF manuals, and 200 MB demo videos without binary SQL columns or a separate upload service. Point BifrostQL at a bucket (a local folder or an S3 bucket) and tag your text columns with `file` metadata, and it adds upload, download, and delete operations to GraphQL while storing a small JSON pointer in each row. Here BifrostQL writes to local disk or S3; if AWS CLI or `rclone` clients need to read SQL file columns over the S3 wire instead, see [S3-Compatible Object Storage over SQL](/BifrostQL/guides/s3/).
+
+<DemoVideo
+  scene="s3-upload"
+  title="Big uploads, straight to S3"
+  description="Uploading a made-up 200 MB MP4 file straight from the browser to MinIO (standing in for Amazon S3) with upload:presigned, keeping the bytes off BifrostQL while saving the pointer on the products row."
+/>
+
+## Add a file column with local storage
+
+Start on `shop` with local disk storage, which needs no cloud account or extra package. You'll need a running BifrostQL host on `shop` ([Getting Started](/BifrostQL/getting-started/)), a writable folder such as `/var/lib/shop/files`, and a bearer token for a user who can update `products` ([Authentication](/BifrostQL/guides/authentication/)). If you're here for files over 22 MB, skim step 2 for the config syntax and jump to [File transfers](#file-transfers).
+
+### 1. Add a wide text column
+
+BifrostQL writes file bytes to your bucket and stores a JSON pointer of about 250 to 350 characters in SQL. Declare a wide text column: `NVARCHAR(MAX)` on SQL Server, `text` or `jsonb` on PostgreSQL, `TEXT` on MySQL (MySQL has no unbounded text type, and `TEXT` is wide enough for the pointer), or an unbounded text type on SQLite.
+
+```sql
+ALTER TABLE products ADD photo NVARCHAR(MAX) NULL;
+```
+
+A narrow column like `VARCHAR(100)` fails length validation (`photo must be at most 100 characters.`) and writes nothing to disk.
+
+### 2. Declare a bucket and tag the column
+
+Storage rules live in `BifrostQL.Metadata` inside `appsettings.json` on `:root` (the setting for the whole database), a table, or a column. Point `:root` at your local folder and tag `dbo.products.photo`:
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      ":root { storage: `bucket:/var/lib/shop/files;provider:local` }",
+      "dbo.products.photo { file: `type:image;maxSize:5242880;accept:image/*` }"
+    ]
+  }
+}
+```
+
+Wrap multi-setting values in backticks, because the parser ends a property at a bare `;` and treats `provider:local` as an unrecognized key. Tag each file column itself with `file` or its own `storage` rule; `storage` on `:root` or a table only chooses the bucket, and the older `file-storage` key is ignored.
+
+When a metadata rule is invalid, BifrostQL fails at load: the host still starts, every request on that endpoint answers HTTP 200 with `"The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem."`, and the server log names the bad rule. Throughout this page, "fails at load" means that behavior.
+
+Two mistakes only log a warning at load, so the endpoint keeps working and only uploads fail with `FILE_STORAGE_FAILED`: a `file` column with no bucket, and a storage provider that isn't registered. Virtual folder columns are checked the same way.
+
+### 3. Upload a file and inspect the row
+
+Declaring `storage` or `file` adds four GraphQL operations: `_fileUpload`, `_fileDownload`, `_fileDelete`, and `_fileUploadTarget`.
+
+Inline uploads send bytes as base64 in a JSON `Upload` variable. Three size limits apply, and the smallest counts: the column's 5 MiB `maxSize`, the bucket's 10 MiB default when it omits `maxSize`, and Kestrel's default 30,000,000-byte request body limit (about 22 MB of file, because base64 expands bytes by about a third). Requests over the body limit return HTTP 413 with `"The request body is too large."`.
+
+Write the request JSON to a file so larger photos don't hit shell argument limits, then upload `tent.png` to product 1 (`Trail tent`):
+
+```bash
+{
+  printf '{"query": "mutation Upload($f: Upload!) { _fileUpload(table: \\"products\\", column: \\"photo\\", recordId: \\"1\\", file: $f, filename: \\"tent.png\\", contentType: \\"image/png\\") { success fileKey originalName contentType size uploadedAt } }", "variables": {"f": "'
+  base64 < tent.png | tr -d '\n'
+  printf '"}}'
+} > body.json
+
+curl -sS http://localhost:5000/graphql \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $TOKEN" \
+  --data-binary @body.json
+```
+
+BifrostQL returns the generated key and metadata (`_fileUpload` never returns a download URL):
+
+```json
+{
+  "data": {
+    "_fileUpload": {
+      "success": true,
+      "fileKey": "products/photo/1_20270101074628982_43ea8f97.png",
+      "originalName": "tent.png",
+      "contentType": "image/png",
+      "size": 216,
+      "uploadedAt": "2027-01-01T07:46:28.9847123Z"
+    }
+  }
+}
+```
+
+Pass both `filename` and `contentType`. Without `filename`, `OriginalName` is `null` and the generated key (`<table>/<column>/<record id>_<timestamp>_<8 random hex>`) gets no extension. When a column `accept` or bucket `mimetypes` list is set, omitting `contentType` returns `CONTENT_TYPE_REQUIRED`. Oversized files return `FILE_TOO_LARGE`, and disallowed types return `CONTENT_TYPE_NOT_ALLOWED`.
+
+The file lands at `/var/lib/shop/files/products/photo/1_20270101074628982_43ea8f97.png`, and `products.photo` holds this JSON pointer:
+
+```json
+{
+  "FileKey": "products/photo/1_20270101074628982_43ea8f97.png",
+  "OriginalName": "tent.png",
+  "ContentType": "image/png",
+  "Size": 216,
+  "BucketName": "/var/lib/shop/files",
+  "ProviderType": "local",
+  "UploadedAt": "2027-01-01T07:46:28.9847123Z",
+  "ETag": "…",
+  "CustomMetadata": null
+}
+```
+
+`BucketName` and `ProviderType` are informational. Reads resolve the bucket from live metadata, so moving to a new bucket needs no pointer rewrites as long as the files live in the new bucket under the same keys. Pointers omit access URLs so short-lived links aren't copied into history, CDC, or audit tables.
+
+### 4. Show the file in the browser and delete it
+
+Ask `_fileDownload` with `disposition: INLINE` or `ATTACHMENT` for a sealed `/_blob?s=…` address. A sealed address carries an encrypted, signed token that grants temporary access without a session, expiring after 15 minutes by default:
+
+```graphql
+query {
+  _fileDownload(table: "products", column: "photo", recordId: "1", disposition: INLINE, expirationMinutes: 15) {
+    fileKey
+    originalName
+    accessUrl
+    contentType
+    size
+    expiresAt
+  }
+}
+```
+
+Drop `accessUrl` straight into an `<img>` tag even when your app signs in with bearer tokens. On local storage, omitting `disposition` returns an opaque `local://products/photo/1_20270101074628982_43ea8f97.png` value so filesystem paths never leak.
+
+If your app uses cookie sign-in, you can also mount `app.UseBifrostBlobs()` right after `app.UseBifrostQL()` to serve file columns at `/_blob/{table}/{column}?k.<key>=…`:
+
+```csharp
+app.UseBifrostQL();
+app.UseBifrostBlobs();
+```
+
+```html
+<img src="/_blob/products/photo?k.id=1&v=products%2Fphoto%2F1_20270101074628982_43ea8f97.png" alt="">
+```
+
+An `<img>` tag can't send the bearer token from step 3, so without cookie sign-in `/_blob/products/photo` returns `401`.
+
+Delete the file with `_fileDelete`:
+
+```graphql
+mutation {
+  _fileDelete(table: "products", column: "photo", recordId: "1")
+}
+```
+
+`_fileDelete` clears the pointer, deletes the stored object, and returns `true` even on an empty column.
+
+That's a working file column on local disk. Next, you can [insert a row with its file](#create-a-row-with-its-file), [add S3](#s3-as-the-backing-store), or [upload large files](#file-transfers).
+
+## Create a row with its file
+
+`_fileUpload` updates an existing row. To create a row and upload its file together, use `insertWithFiles`. It needs `create` permission instead of `update`, and it's the only way to insert into a `NOT NULL` file column through GraphQL unless `file-pointer-input: caller` is set.
+
+Suppose `shop` adds `manuals (id, product_id, title, doc NOT NULL)` with `doc` tagged `file`:
+
+```graphql
+mutation Attach($row: manuals_insert_with_files!) {
+  manuals(insertWithFiles: $row)
+}
+```
+
+```json
+{
+  "row": {
+    "product_id": 1,
+    "title": "Pitching the tent",
+    "doc": {
+      "content": "JVBERi0xLjQgeA==",
+      "filename": "pitch.pdf",
+      "contentType": "application/pdf"
+    }
+  }
+}
+```
+
+The mutation returns the new row's id (`{"data": {"manuals": 1}}`), matching `insert`. Its input `<table>_insert_with_files` mirrors `Insert_<table>`, typing file columns as `FileContentInput` (`content`, `uploadToken`, `filename`, `contentType`). Pass `content` on inline columns or `uploadToken` on [file-transfer columns](#file-transfers), which carry name and type on the token.
+
+`insertWithFiles` works wherever [`insert`](/BifrostQL/guides/mutations/) does, one row at a time, so `_batch`, `save`, `sync`, and `delta` exclude it. Callers can't supply a key, path, or bucket. For inline content, BifrostQL generates `<table>/<column>/<random id>_<timestamp>_<random>`, and with an `uploadToken` it generates `<table>/<column>/<random>/<random>`; neither includes an extension, and `filename` stays in `OriginalName`. It runs the same [mutation pipeline](#failed-writes-delete-their-file-with-two-exceptions) as `insert`, including [operation ids](/BifrostQL/guides/mutations/#operation-ids): retrying with the same operation id and bytes returns the first row without storing a second file. Regular `insert` still takes text on file columns under the [pointer rules](#only-the-server-writes-a-pointer).
+
+From React, use [`buildInsertWithFilesMutation` and `fileContent`](/BifrostQL/guides/react-hooks/#insert-a-row-with-its-file).
+
+## S3 as the backing store
+
+To store files in Amazon S3, MinIO, or Cloudflare R2, register the S3 provider from `BifrostQL.Aws`. These examples were run against MinIO; Amazon S3 and Cloudflare R2 weren't run directly. Because `BifrostQL.Aws` isn't on NuGet yet, pick one of two tested options:
+
+- **Copy the four source files.** Install `AWSSDK.S3` from NuGet and copy `AwsStorageRegistration.cs`, `S3ObjectReadStream.cs`, `S3StorageProvider.cs`, and `S3StreamedPut.cs` from `src/BifrostQL.Aws` at the Git tag matching your BifrostQL package. They use only public `BifrostQL.Core` types and work with the published `BifrostQL.Server` package.
+- **Reference the project from a clone.** Clone BifrostQL and reference `src/BifrostQL.Aws/BifrostQL.Aws.csproj` (tested with `BifrostQL.Server` and `BifrostQL.SqlServer` from the same clone; mixing a source reference with NuGet packages hasn't been tested).
+
+Add these two lines to `Program.cs` before `WebApplication.CreateBuilder(args)`:
+
+```csharp
+using BifrostQL.Aws;
+
+AwsStorageRegistration.Register();
+```
+
+Without `AwsStorageRegistration.Register()`, the host still starts, logs a warning naming the column and unregistered `s3` provider, and fails uploads with `FILE_STORAGE_FAILED`.
+
+Once registered, any `:root`, table, or column rule can target `s3`:
+
+```text
+:root { storage: `bucket:my-app-files;provider:s3;region:us-east-1;prefix:uploads` }
+```
+
+Set `endpoint` and `pathstyle:true` for S3-compatible stores like MinIO (`region` is ignored when `endpoint` is set), and leave both unset for AWS regional endpoints. Credentials come from the AWS credential chain (`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, instance roles, or profiles).
+
+On an S3 column without `upload`, `_fileDownload` without `disposition` returns a presigned GET URL directly to the store, exposing the store address and bucket name. Pass `disposition` for a sealed `/_blob?s=…` URL instead.
+
+## File transfers
+
+Inline uploads are capped by the column's and bucket's `maxSize` first, and end at about 22 MB however high they're set. For larger files, like a 200 MB product video, add `upload:hosted` to the column so browsers `PUT` raw bytes to `/_upload/…` outside GraphQL. BifrostQL streams `upload:hosted` bytes to local disk or S3 without holding the file in memory. Browsers stay on one origin, never see bucket names or store addresses, and the store needs no CORS or public access. If heavy S3 traffic later saturates your web hosts, you can switch an S3 column to [`upload:presigned`](#presigned-addresses-an-optimization).
+
+Both transfer modes send one `PUT` with no chunking or resume, so interrupted uploads restart from zero. One file can be at most `2,147,483,647` bytes (2 GiB minus 1 byte), because `_fileUploadTarget`'s `size` argument is a GraphQL `Int`.
+
+### 1. Create the upload table and configure the column
+
+Add `video` to `products` and create a hidden `file_uploads` table to track pending tokens:
+
+```sql
+ALTER TABLE products ADD video NVARCHAR(MAX) NULL;
+
+CREATE TABLE file_uploads (
+    token_hash    CHAR(64)      NOT NULL PRIMARY KEY,
+    tenant        VARCHAR(100)  NOT NULL,
+    caller        VARCHAR(100)  NOT NULL,
+    table_name    VARCHAR(200)  NOT NULL,
+    column_name   VARCHAR(200)  NOT NULL,
+    file_key      VARCHAR(400)  NOT NULL,
+    size          BIGINT        NOT NULL,
+    content_type  VARCHAR(127)  NOT NULL,
+    original_name NVARCHAR(255) NULL,
+    created_at    DATETIME2     NOT NULL,
+    expires_at    DATETIME2     NOT NULL,
+    used_at       DATETIME2     NULL
+);
+CREATE INDEX ix_file_uploads_caller ON file_uploads (tenant, caller);
+```
+
+For the three timestamp columns on other engines, use `timestamptz` on PostgreSQL, `datetime(6)` on MySQL (using InnoDB, the default, because tokens are consumed inside the write transaction), or `TEXT` on SQLite. Outside SQL Server, `varchar(255)` works for `original_name`.
+
+Reuse the local folder from earlier, point `:root` at `file_uploads`, hide that table, and enable `upload:hosted` on `video`. The `photo` line is from the first part, so leave it out if you skipped here without that column:
+
+```text
+:root { storage: `bucket:/var/lib/shop/files;provider:local;maxSize:262144000`; file-upload-store: dbo.file_uploads }
+dbo.file_uploads { visibility: hidden }
+dbo.products.photo { file: `type:image;maxSize:5242880;accept:image/*` }
+dbo.products.video { file: `type:video;maxSize:262144000;accept:video/mp4;upload:hosted` }
+```
+
+The bucket's `maxSize` must be at least as large as its largest column's (otherwise the 10 MiB default wins and refuses 200 MB with `FILE_TOO_LARGE`), while `photo`'s own limit still keeps photos at 5 MiB.
+
+BifrostQL fails at load if any column sets `upload` while `file-upload-store` is missing, names a nonexistent or visible table, lacks a required column, or uses a primary key other than `token_hash` (exact messages under [Transfer route statuses](#transfer-route-statuses)).
+
+### 2. Ask, send, save, and open
+
+1. **Ask for an upload target.** Pass `recordId` for an existing row or omit it for a new row. Callers need create permission on the table for a new row, update permission for an existing row, and write permission on the column; unauthorized callers get `ACCESS_DENIED` without learning whether the column takes files or the row exists. BifrostQL checks `size` and `contentType` before issuing a target. If you omit `contentType`, it defaults to `application/octet-stream` and fails with `CONTENT_TYPE_NOT_ALLOWED` when an allow-list rejects that type:
+
+   ```graphql
+   mutation {
+     _fileUploadTarget(
+       table: "products"
+       column: "video"
+       recordId: "1"
+       filename: "trail-tent.mp4"
+       contentType: "video/mp4"
+       size: 200000000
+     ) {
+       uploadUrl
+       method
+       headers
+       uploadToken
+       expiresAt
+     }
+   }
+   ```
+
+   Under `upload:hosted`, `uploadUrl` is `/_upload/…` on your host, `method` is `PUT`, `headers` is `{"Content-Type": "video/mp4"}` (the content type you asked for), and `expiresAt` is 15 minutes ahead (or shorter if `maxurlexpiry` is lower). Asking for `262144001` bytes fails here with `FILE_TOO_LARGE` without touching storage.
+
+   Callers need a user id (`FILE_UPLOAD_ANONYMOUS` otherwise) and can hold at most 100 unused targets across all hosts (`FILE_UPLOAD_LIMIT`) until consumed or removed by [background cleanup](#what-happens-when-a-step-fails). Concurrent requests near 100 can all fail, and the cap is never exceeded.
+
+2. **Send the file bytes.** `PUT` exactly `size` bytes to `target.uploadUrl` with every returned header:
+
+   ```js
+   const res = await fetch(target.uploadUrl, {
+     method: target.method,
+     headers: target.headers,
+     body: file,
+     credentials: 'omit',
+   });
+   if (!res.ok) throw new Error(await res.text());
+   ```
+
+   `credentials: 'omit'` keeps cookies off a same-origin `/_upload/` request (the route ignores them), and don't send bearer tokens either. On success, `/_upload/` returns `204`. Each address takes one file. After a lost `PUT` response, request a new target instead of treating `412` as success, because `412` only says that some file arrived at this address and doesn't confirm it's yours. A dropped connection stores nothing and lets the same address retry (other HTTP codes are under [Transfer route statuses](#transfer-route-statuses)).
+
+3. **Save the row with `uploadToken`.** Pass `uploadToken` in `_fileUpload` for an existing row or `insertWithFiles` for a new one:
+
+   ```graphql
+   mutation {
+     _fileUpload(table: "products", column: "video", recordId: "1", uploadToken: "…") {
+       success
+       fileKey
+       originalName
+       contentType
+       size
+     }
+   }
+   ```
+
+   ```graphql
+   mutation {
+     products(insertWithFiles: { name: "Tarp", price: 39.00, video: { uploadToken: "…" } })
+   }
+   ```
+
+   BifrostQL moves the staged object to `products/video/<random>/<random>` (no extension), writes the pointer (`"Size": 200000000`, `"ProviderType": "local"`, and `"BucketName": null` under `upload:hosted`), and sets `used_at` in `file_uploads`. Saving before the `PUT` finishes fails with `FILE_UPLOAD_INCOMPLETE`. BifrostQL checks expiry when the `PUT` starts and again when the write starts, so an upload started in time can finish. A validation failure leaves the token usable until expiry so users can fix the form without re-uploading.
+
+   With [operation ids](/BifrostQL/guides/mutations/#operation-ids) enabled, send `Idempotency-Key` on `_fileUpload` or `insertWithFiles` so retries get the first result instead of `FILE_UPLOAD_TOKEN_INVALID` (required when `operation-id: required` is set). Without them, check whether the row updated before retrying.
+
+   From React, `uploadFile` requests the target and runs the `PUT` with progress and cancellation (pass the same table and column to the write):
+
+   ```tsx
+   const client = useBifrostClient();
+   const token = await uploadFile(client, 'products', 'video', picked, {
+     onProgress: ({ loaded, total }) => setShare(loaded / total),
+     signal,
+   });
+   await client.mutate(buildInsertWithFilesMutation('products'), {
+     detail: { name: 'Tarp', price: 39.00, video: fileContentFromToken(token) },
+   });
+   ```
+
+4. **Open the file.** Pass `disposition` (`ATTACHMENT` or `INLINE`) to `_fileDownload` for a sealed `/_blob?s=…` URL:
+
+   ```graphql
+   {
+     _fileDownload(table: "products", column: "video", recordId: "1", disposition: ATTACHMENT) {
+       accessUrl
+       expiresAt
+     }
+   }
+   ```
+
+   On `upload:hosted`, `_fileDownload` always returns a sealed `/_blob?s=…` address and defaults to `ATTACHMENT` if you omit `disposition`. `ATTACHMENT` prompts the browser to save under `OriginalName`, and `video/mp4` serves as an `application/octet-stream` attachment even if you request `INLINE`. See [Serve files to the browser](#serve-files-to-the-browser) for inline rules, headers, and expiry.
+
+### Presigned addresses: an optimization
+
+The film at the top of this page uses `upload:presigned` to upload a made-up 200 MB file with an MP4 header straight from the browser to MinIO (standing in for Amazon S3). About 5 KB passed between browser and BifrostQL while 200 MB went straight to the store. Use `upload:presigned` only when measurements show file traffic saturating your web hosts; otherwise keep `upload:hosted`.
+
+`upload:presigned` requires an S3-compatible store ([S3 as the backing store](#s3-as-the-backing-store)) and fails at load on `local`. Give `dbo.products.video` its own `storage` rule so `photo` stays on `:root`'s local folder (here `127.0.0.1:59000` is a local MinIO):
+
+```text
+dbo.products.video { storage: `bucket:shop-videos;provider:s3;endpoint:http://127.0.0.1:59000;pathstyle:true;maxSize:262144000`; file: `type:video;maxSize:262144000;accept:video/mp4;upload:presigned` }
+```
+
+For a column already on an S3 bucket, switching from `upload:hosted` to `upload:presigned` is one word in metadata. In this walkthrough `video` starts on a local folder, so it also needs the S3 provider registered and the `storage` rule above. Either way, your GraphQL, `PUT`, and React code stay unchanged, as long as the browser can reach the store directly and both bucket CORS and your site's Content-Security-Policy allow that origin.
+
+Under `upload:presigned`, `_fileUploadTarget` returns a signed `uploadUrl` targeting `.bifrost-staging/products/video/<random>` on the store, `method` `PUT`, and `headers` `{"Content-Type": "video/mp4", "If-None-Match": "*"}`. On MinIO, a valid `PUT` returns `200`, and a dropped upload leaves the bucket empty. Errors seen on MinIO: a wrong length or content type returns `403 SignatureDoesNotMatch`, omitting `If-None-Match` returns `400`, and a second `PUT` returns `412`. After saving, the pointer stores `"ProviderType": "s3"` and the bucket name in `"BucketName"`. `_fileDownload` with `disposition` returns a signed store URL, and unsigned requests get `403`.
+
+Because the page and store are different origins, browsers send a CORS `OPTIONS` preflight for `PUT` with `Content-Type` and `If-None-Match`. MinIO allows all origins by default and doesn't implement `PutBucketCors`. Amazon S3 blocks cross-origin requests by default, so add a bucket CORS rule (untested directly on Amazon S3; use as a starting shape):
+
+```json
+[
+  {
+    "AllowedOrigins": ["https://shop.example"],
+    "AllowedMethods": ["PUT", "GET"],
+    "AllowedHeaders": ["Content-Type", "If-None-Match"]
+  }
+]
+```
+
+Choosing `upload:presigned` gives up six `upload:hosted` properties:
+
+- **One API origin.** Browsers call a second origin your CSP must allow and see bucket names and keys.
+- **A private store.** Your `endpoint` must be reachable from user browsers instead of staying private.
+- **Host-managed CORS.** Your bucket must define its own CORS rule.
+- **Host transfer caps and logs.** BifrostQL's transfer limits don't apply on the store; whatever the store limits or logs is its own matter.
+- **Safety headers and byte sniffing.** S3 can't attach `X-Content-Type-Options` or CSP to presigned responses, and nothing checks `INLINE` bytes against the declared type (unsafe types still serve as attachments, and a separate bucket origin limits exposure).
+- **Immediate URL cutoff after commit.** Until a staging URL expires, the store still takes a `PUT` to it, leaving a stray object until the [staging lifecycle rule](#running-it-in-production) clears it.
+
+## Serve files to the browser
+
+BifrostQL serves stored files over HTTP in two ways:
+
+1. **Session route (`/_blob/{table}/{column}?k.<key>=…`)**, mounted by `app.UseBifrostBlobs()`. It checks the caller's sign-in and policies on every request. Because `<img>` sends no `Authorization` header, it reads login cookies like `/graphql` and inherits its auth requirement (`401` without sign-in) unless `BifrostBlobOptions.RequireAuth` overrides it.
+2. **Sealed temporary address (`/_blob?s=…`)**, mounted automatically by `app.UseBifrostQL()` (alongside `/_upload/…`) and minted by `_fileDownload` with a `disposition`. It opens for anyone holding the URL until `expiresAt`, with no session needed.
+
+| Aspect | Session route (`/_blob/{table}/{column}`) | Sealed address (`/_blob?s=…`) |
+|---|---|---|
+| Access check | BifrostQL checks the caller's session on every request and returns `404 Not found.` for unauthorized callers, missing rows, empty columns, corrupt pointers, or missing objects. | Anyone holding the URL can read until `expiresAt`; tampered or expired URLs return `404 Not found.`. |
+| Rendered in place | PNG, JPEG, GIF, and WebP render in place; PDFs and all other types serve as attachments. | `INLINE` renders PNG, JPEG, GIF, WebP, and PDF in place and serves other types (including `video/mp4`) as `application/octet-stream` attachments; `ATTACHMENT` downloads under `OriginalName`. |
+| Type verification | BifrostQL sniffs the content type from file bytes instead of the pointer's `ContentType`. | BifrostQL checks magic bytes on `INLINE` and falls back to an attachment on mismatch. |
+| Size limit | Files are capped at `MaxBlobBytes` (default 32 MiB; larger files return `413` with `The value exceeds the N-byte blob limit.`). | Files follow the column and bucket `maxSize`. |
+
+Both routes send `X-Content-Type-Options: nosniff` and `Cache-Control: private, no-store` so browsers don't guess types or share cached copies, and uploaded HTML or SVG never executes on your origin. On `/_blob?s=…`, inline images also send `Content-Security-Policy: default-src 'none'; sandbox`, while PDFs omit the sandbox so browser PDF viewers can open them (use `ATTACHMENT` to keep user PDFs off your origin). Sealed addresses omit `ETag`. On `/_blob/{table}/{column}`, append a cache-buster like `v=` set to `FileKey` or `ETag` when replacing a file, because the route ignores parameters without `k.`.
+
+Both routes support `HEAD` and single `Range` requests by fetching only that range. Local disk downloads stream through `FileStream`.
+
+Every request to `/_blob/{table}/{column}` and every `_fileDownload` query enforces tenant filters, soft delete, and [row scope, `read-requires`, and `policy-read-deny`](/BifrostQL/guides/authorization/) (`policy-read-deny` masks restricted columns only with `deny-mode: null`). While `/_blob/{table}/{column}` returns `404` for every forbidden or missing case so URLs can't probe existence, `_fileDownload` returns `null` for an invisible row, empty column, or masked column, and `ACCESS_DENIED` when a policy denies the table or column.
+
+On `_fileDownload`, `expirationMinutes` defaults to 15, must be positive, and is clamped to `maxurlexpiry` (default 60 minutes) and never beyond seven days. Keep it short because the URL grants access without a session.
+
+Set `BifrostBlobOptions.ServeFileColumns = false` to serve binary SQL columns only; see [Binary links](/BifrostQL/guides/workbench/content-and-attachments/#binary-links--the-second-encoding) for options and status codes.
+
+### Serve files from your own ASP.NET Core route
+
+For a custom path or headers, use `FileObjectSeam`. Call `builder.Services.AddAuthorization()` and place `app.UseAuthorization()` **after** `app.UseBifrostQL()`, or ASP.NET Core checks authorization before BifrostQL reads the bearer token and rejects signed-in callers.
+
+```csharp
+using BifrostQL.Core.Resolvers;
+using BifrostQL.Core.Storage;
+using BifrostQL.Server;
+
+builder.Services.AddAuthorization();
+// ...
+app.UseBifrostQL();
+app.UseAuthorization();
+
+app.MapGet("/files/{table}/{column}/{recordId}", async (
+    HttpContext httpContext,
+    string table,
+    string column,
+    string recordId,
+    IQueryIntentExecutor reads,
+    IMutationIntentExecutor writes,
+    CancellationToken ct) =>
+{
+    IDictionary<string, object?> userContext;
+    try
+    {
+        userContext = await httpContext.GetBifrostUserContextAsync();
+    }
+    catch (BifrostIdentityRejectedException)
+    {
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
+    }
+
+    var seam = new FileObjectSeam(reads, writes);
+    FileObjectSeam.ResolvedFileObject? file;
+    try
+    {
+        file = await seam.ResolveAsync(table.ToLowerInvariant(), $"{column}/{recordId}", userContext, ct);
+    }
+    catch (BifrostExecutionError ex) when (ex.ErrorCode == BifrostExecutionError.NotFoundCode)
+    {
+        return Results.NotFound();
+    }
+
+    if (file is null)
+        return Results.NotFound();
+
+    httpContext.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    httpContext.Response.Headers.ContentDisposition = "attachment";
+    httpContext.Response.ContentType = file.ContentType ?? "application/octet-stream";
+    httpContext.Response.ContentLength = file.ContentLength;
+    await seam.CopyContentToAsync(file, httpContext.Response.Body, 0, file.ContentLength, ct);
+    return Results.Empty;
+}).RequireAuthorization();
+```
+
+This route takes single-column primary keys only; no address of this route can carry a composite key (`FileObjectSeam` joins composite primary keys with `/`, so `/files/pairs/doc/3/4` doesn't match `{recordId}` and returns `404`). For composite keys or key characters outside `[A-Za-z0-9_-]`, define a route of your own shape and build the seam's key with `S3ObjectKeyMap.KeyFor(columnDto, primaryKey)`, passing the model's `ColumnDto` (rather than the route's `column` string) and the key values in declared key order. For S3 clients, enable the [S3-compatible endpoint](/BifrostQL/guides/s3/).
+
+## Limits in `_dbSchema`
+
+Callers who can see a file column in `_dbSchema` get its effective upload limits so file pickers can reject bad files upfront:
+
+```graphql
+{ _dbSchema(graphQlName: "products") { columns { graphQlName file { maxSize accept } } } }
+```
+
+```json
+{ "graphQlName": "photo", "file": { "maxSize": 5242880, "accept": ["image/*"] } }
+```
+
+`maxSize` is the effective byte cap. `accept` returns the column's `accept` list, else the bucket's `mimetypes`, else `null` (any type); joined with `,`, it fits an `<input type="file">` `accept` attribute. Uploads still enforce bucket `mimetypes`. Non-file columns return `"file": null`, and raw `file` and `storage` metadata stay admin-only.
+
+## Only the server writes a pointer
+
+Every reader acts on the object a pointer names: `_fileDownload`, `/_blob`, the [S3 endpoint](/BifrostQL/guides/s3/), and `_fileDelete`. Because of that, callers can't choose pointers on any write path (`insert`, `update`, `updateWhere`, `upsert`, `save`, `sync`, batch, delta, gRPC, RESP, or MCP). A file column takes only `null` (clearing it) or the exact pointer that same row already holds, echoed unchanged and compared inside the write transaction as text or equal JSON. Because `updateWhere` names no single row, it takes only `null`.
+
+Only callers who can read the pointer may echo it. On a column the caller can't read under `policy-read-deny` (whatever its `deny-mode`) or `read-requires`, or on any `encrypt` column, BifrostQL refuses every pointer value, even the right one, so writes can't probe values; omit the column or send `null`. Any other value returns `FILE_REFERENCE_NOT_ALLOWED`, even a pointer copied from another row the caller owns (otherwise deleting one row's file would destroy the other's). Attach files via `insertWithFiles`, `_fileUpload`, or S3 `PUT`. Writes failing another check (policy, tenant, or stale concurrency token) return that error instead. Approval queues and deferred undo (undoing a completed deferred change set) replay recorded pointers.
+
+These rules cover every column with `file` or its own `storage` tag, and only those columns read as files. Tag both a SQL view and its base table if both expose a file column. Direct SQL writes are unaffected.
+
+Two escape hatches exist for host writes:
+
+- **Host code (`IMutationIntentExecutor` or a server operation)** passes the `FileMetadata` returned by `FileStorageService.UploadFileAsync` instead of JSON text; no wire format produces `FileMetadata`.
+- **`file-pointer-input: caller`** lets API writers submit any text for migrations or imports. Any writer on that column can then read and delete any bucket object whose key they know across tenants, so remove it after importing.
+
+### Upgrading to this check
+
+Earlier setups treated every column on a table with `storage` as a file column. Now each file column needs its own tag (such as `dbo.products.photo { file: document }`) while still inheriting the table's bucket. Until tagged, its files aren't served, uploaded, deleted, or listed; nothing stored changes, and adding the tag restores access.
+
+This check guards new writes while existing pointers keep working until cleared. If API callers could previously write file columns, audit three places:
+
+- **Duplicate keys across rows.** Compare `FileKey` across every file column sharing a bucket, even across tables.
+- **Keys that don't match their row.** Flag rows whose key starts with another table, column, or record id (illegal filename characters become `_`).
+- **Pending changes.** Inspect file values in pending approvals and undoable deferred change sets before approving or undoing them.
+
+A key mismatch is a lead rather than proof: `insertWithFiles` uses a random id with matching table and column, and copied or split rows, renamed keys or columns, and custom host code also cause legitimate mismatches. Confirm suspect rows against history or their owner, then clear bad pointers with an update to `null` or SQL. **Never use `_fileDelete` on a suspect row**, because it deletes the stored object, which may belong to another row.
+
+## Token-guarded tables
+
+On tables declaring `concurrency-token` (a version column blocking concurrent overwrites), `_fileUpload` and `_fileDelete` require the row's read version in `concurrencyToken`:
+
+```graphql
+mutation {
+  _fileDelete(table: "orders", column: "invoice", recordId: "42", concurrencyToken: "7")
+}
+```
+
+File mutations have no `update` fieldset, so they take `concurrencyToken` as a named argument. A stale token fails with `CONFLICT`, keeping existing objects and deleting any new blob. Omitting it returns `INVALID_VALUE`, and sending it on an unguarded table is also rejected so clients never assume an unguarded write was checked ([Mutations](/BifrostQL/guides/mutations/#optimistic-concurrency)).
+
+## What happens when a step fails
+
+### When checks run
+
+On inline `_fileUpload`, BifrostQL checks row visibility ([tenant isolation](/BifrostQL/guides/modules/#tenant-isolation), soft delete, and [authorization policies](/BifrostQL/guides/authorization/)), file size, and MIME allow-lists before storing anything. Every upload writes to a fresh random key, so rejected callers never overwrite existing blobs. `insertWithFiles` checks caller policy, every file's size and MIME type, and row pre-checks before storing anything, timing out slow stores after 5 minutes. Store failures return `FILE_STORAGE_FAILED` while logging the underlying reason; requests aborted by the caller aren't reported as storage failures.
+
+With file transfers, bytes are already staged when commit runs. Before moving the staged object into place (5-minute copy timeout), BifrostQL re-checks caller policy, row visibility, current limits, and stored size.
+
+### Failed writes delete their file, with two exceptions
+
+`_fileUpload` and `insertWithFiles` run the full mutation pipeline: authorization, validation, tenant isolation, [optimistic concurrency](/BifrostQL/guides/mutations/#optimistic-concurrency), audit stamps, [approval workflows](/BifrostQL/guides/approval-workflows/), [change history](/BifrostQL/guides/change-history/), and the [CDC outbox](/BifrostQL/guides/cdc-events/). If a write or token commit fails on hooks, [write scope or `policy-self-deny`](/BifrostQL/guides/authorization/), or database constraints, BifrostQL rolls back the row, deletes only this call's new object, and logs any key it couldn't delete.
+
+Two outcomes keep the file:
+
+- **Diverted approvals (`PENDING_APPROVAL`)** keep the stored object so the approver can replay the write.
+- **Ambiguous commit failures** (a dropped or canceled connection during commit) keep the file and log its key rather than risking a committed row pointing to a missing file.
+
+### What stays in the bucket for cleanup
+
+Overwriting a file column saves the new pointer without deleting the old object, and rejecting a pending approval also leaves its object for out-of-band cleanup. `_fileDelete` commits the SQL clear before deleting the object so a policy veto or approval gate never deletes data early; if storage deletion fails afterward, the error names the unreferenced key.
+
+For file transfers, background cleanup runs every 10 minutes and removes unused tokens, staged files, and unreferenced copies about an hour after expiry, or later if deletes fail. After a restart, an endpoint's old uploads wait until its first request. Crashes leave at most a spare object, though on local disk a non-journaling filesystem can still lose a directory entry on power loss.
+
+### Route caps, token isolation, and path safety
+
+`/_upload/…` and `/_blob?s=…` enforce these limits:
+
+| Limit | Default | When exceeded or hit |
+|---|---|---|
+| Concurrent uploads per host | 32 | The route returns `503` with `Retry-After`. |
+| Concurrent downloads per host | 64 | The route returns `503` with `Retry-After`; downloads minted without a user id count against this cap only. |
+| Concurrent uploads per user per tenant | 8 | The route returns `503` with `Retry-After`. |
+| Concurrent downloads per user per tenant | 32 | The route returns `503` with `Retry-After`. |
+| Unused upload targets per caller | 100 across all hosts | `_fileUploadTarget` returns `FILE_UPLOAD_LIMIT`. |
+| Transfer duration | 10 minutes | The route returns `408` (200 MB over `upload:hosted` needs about 2.7 Mbit/s). |
+| Upload body size | Target's declared `size` | Reading stops at declared size; a different length returns `400`. |
+| Endpoint lookup | 5 seconds | The route returns `503` if no loaded endpoint answers in time. |
+
+Store errors during a transfer return opaque `500` or `408` responses and cut off in-flight downloads.
+
+Each `uploadToken` is single-use and bound to one caller, tenant, table, and column. BifrostQL stores only its hash in `file_uploads`, separately from the upload URL secret, so neither table access nor proxy logs can claim an upload; mismatched use returns `FILE_UPLOAD_TOKEN_INVALID`.
+
+Both providers reject `..` segments with `INVALID_STORAGE_KEY`. Local storage also rejects absolute paths and paths outside the bucket and prefix, while S3 strips leading `/`.
+
+## Running it in production
+
+**Use an absolute path for `local` buckets.** Relative paths resolve against the host's working directory, which changes with how the service starts. Local storage never creates symlinks and skips them when listing, though a symlink placed manually inside the folder is followed if a key crosses it.
+
+**Scope S3 credentials and use HTTPS.** Host credentials need `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject`, and `s3:ListBucket`. Under `upload:hosted`, no other caller needs access to the store. Use HTTPS for custom `endpoint` URLs, because plain `http` sends bytes unencrypted.
+
+**Verify `If-None-Match` and expire `.bifrost-staging/`.** Staging overwrite protection relies on the store honoring `If-None-Match: *` on `PUT`. AWS S3 and MinIO honor it; on stores that ignore it, a holder of a staging URL can replace the file until commit (size, type, and committed files stay fixed). Add a bucket lifecycle rule expiring `.bifrost-staging/` (under `prefix` if set) after one day to clear stray staged files, moving existing files out of that prefix first. A copy into the final place that finishes after the server gave up on it stays in the bucket as an unreferenced object of declared size. No row names it, and the lifecycle rule doesn't reach it because it isn't in `.bifrost-staging/`.
+
+**Place `UseCors` before `UseBifrostQL` for cross-origin frontends.** On `upload:hosted`, call `app.UseCors(…)` first because BifrostQL answers `OPTIONS` without CORS headers.
+
+**Raise proxy limits and disable buffering on `/_upload/`.** Reverse proxies must accept request bodies up to your largest column's `maxSize` on `/_upload/` and stream them without buffering.
+
+**Share Data Protection keys and folders across hosts.** Load-balanced hosts must share ASP.NET Core Data Protection keys (which seal `/_blob?s=…`) through a shared key store with one `SetApplicationName`. Hosts on `local` storage must also share the storage folder.
+
+**Keep clocks synchronized.** Token expiry and cleanup rely on host clocks, and S3 rejects requests with skewed signatures, so sync clocks across hosts and the store.
+
+**Drain `file_uploads` before changing a column's bucket.** Stop minting targets and drain pending tokens first, because cleanup checks only the current bucket and needs a loaded endpoint with delete permission.
+
+**Rewrite pre-switch pointers if bucket names are sensitive.** `FileKey` alone opens nothing and readable callers can see it, but rows written before switching to `upload:hosted` still keep `BucketName` in their JSON pointer.
+
+## Virtual folder columns
+
+`file-folder` exposes a storage prefix as a computed JSON column listing files under each row:
+
+```text
+dbo.products { file-folder: `assets:JSON:local:folder=product-assets/{Id},depends=Id` }
+```
+
+Entries use `fieldName:GraphQlType:provider:options` (three segments `fieldName:provider:options` default to `JSON`). Separate multiple folder columns on one table with `;` inside backticks.
+
+- **`provider`** takes `local` or `s3`.
+- **`folder`** sets the path template with `{ColumnName}` placeholders (default `fieldName`).
+- **`depends`** lists extra columns the folder needs. Columns in `folder` load automatically, and the folder inherits read policies from every dependency, returning `null` if any resolves to `null`.
+- **`recursive`** walks subfolders when `true` (default `false`).
+- **Inline bucket overrides** (`storage`, `bucket`, `prefix`, `region`, `endpoint`, `pathstyle`) replace the table or `:root` bucket for that column.
+
+Query the column like any field:
+
+```graphql
+query {
+  products(_primaryKey: ["1"]) {
+    data {
+      id
+      assets
+    }
+  }
+}
+```
+
+Entries return as a PascalCase JSON array sorted folders first, then by `Key`:
+
+```json
+{
+  "data": {
+    "products": {
+      "data": [
+        {
+          "id": 1,
+          "assets": [
+            {
+              "Name": "renders",
+              "Key": "product-assets/1/renders",
+              "IsFolder": true,
+              "Size": null,
+              "LastModified": "2027-01-01T07:45:00+00:00",
+              "ContentType": null,
+              "Url": "local://product-assets/1/renders"
+            },
+            {
+              "Name": "spec.pdf",
+              "Key": "product-assets/1/spec.pdf",
+              "IsFolder": false,
+              "Size": 245760,
+              "LastModified": "2027-01-01T07:46:28+00:00",
+              "ContentType": null,
+              "Url": "local://product-assets/1/spec.pdf"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
+```
+
+On S3, `Url` uses `s3://<bucket>/<key>` and folders return `LastModified: null`. On local disk, a nonexistent folder returns `[]`.
+
+## Reference
+
+### `storage` settings
+
+Settings are case-insensitive `key:value` pairs separated by `;` inside backticks. Resolution walks column, table, then `:root`, and a nearer `storage` rule replaces the farther one whole without merging: omitting `provider` or `maxSize` falls back to `local` and 10 MiB, so repeat settings you want to keep.
+
+BifrostQL fails at load on unknown keys (`Unknown storage config key 'maxsise' in 'maxsise:5'.`), malformed segments (`Malformed storage config segment 'local'; expected 'key:value'.`), invalid sizes (`Metadata 'maxsize' must be a positive integer, but was '0'.`), and missing buckets (`a storage value must name a bucket ('bucket:<name>')`) so typos can't silently disable limits.
+
+| Setting (alias) | Type | Default | Behavior |
+|---|---|---|---|
+| `bucket` (`bucketname`) | string | *required* | `bucket` names the local folder or S3 bucket; omitting it fails at load. |
+| `provider` (`providertype`) | string | `local` | `provider` picks the backend (`local` is built in; `BifrostQL.Aws` adds `s3`). |
+| `prefix` (`pathprefix`) | string | none | BifrostQL prepends `prefix` to every object key in the bucket. |
+| `region` | string | none | `region` sets the AWS region (such as `us-east-1`), ignored with `endpoint`. |
+| `endpoint` (`endpointurl`) | string | none | `endpoint` points S3 at a custom URL such as MinIO. |
+| `pathstyle` (`usepathstyle`) | boolean switch | `false` | When enabled, S3 uses path-style URLs (`true`/`false`, `on`/`off`, `yes`/`no`, `enabled`/`disabled`, `1`/`0`). |
+| `maxsize` (`maxfilesize`) | positive integer | `10485760` (10 MiB) | Bucket uploads can be at most `maxsize` bytes. |
+| `mimetypes` (`allowedmimetypes`) | comma-separated list | empty (all allowed) | `mimetypes` allows exact case-insensitive MIME types or `type/*` wildcards. |
+| `maxurlexpiry` (`maxpresignedurlexpirationminutes`) | positive integer | `60` | Download URLs expire in at most `maxurlexpiry` minutes, capped at seven days. |
+
+### `file` settings
+
+A bare token like `file: json` or `file: document` tags the column with defaults. Case-insensitive `key:value` segments fail at load on unknown keys (`Unknown file config key 'maxsise' in 'maxSise:5'.`) or invalid `upload` modes (`'upload' must be 'hosted' or 'presigned'; got 'direct'.`). Only `maxSize`, `accept`, and `upload` affect uploads; the rest validate at load with no runtime effect.
+
+| Setting (alias) | Type | Default | Behavior |
+|---|---|---|---|
+| `maxSize` (`maxfilesize`) | positive integer | none (bucket `maxsize`) | Column uploads can be at most `maxSize` bytes; the smaller cap wins. |
+| `accept` (`acceptmimetypes`) | comma-separated list | none (bucket `mimetypes` applies) | `accept` allows exact case-insensitive MIME types or `type/*` wildcards. |
+| `upload` | `hosted`, `presigned` | none | `upload` moves bytes out of GraphQL and refuses inline uploads ([File transfers](#file-transfers)). |
+| `type` (`filetype`) | string | none | Uploads ignore `type`; BifrostQL parses it for HTML hints (`image`, `document`, `video`, `audio`, `archive`). |
+| `thumbnails` (`generatethumbnails`) | boolean switch | `false` | BifrostQL validates `thumbnails` at load and generates no thumbnails. |
+| `sizes` (`thumbnailsizes`) | comma-separated list | none | BifrostQL parses `sizes` at load and ignores it at runtime. |
+| `public` (`publicaccess`) | boolean switch | `false` | BifrostQL validates `public` at load; it never bypasses auth. |
+| `path` (`custompath`) | string | none | BifrostQL parses `path` at load; every upload gets a generated key. |
+
+### GraphQL schema
+
+All four file operations appear once `:root`, a table, or a column declares `storage`, or any column declares `file` (`_fileUploadTarget` appears even without `upload`). The GraphQL endpoint accepts `application/json` only; GraphQL multipart (`multipart/form-data` with `operations`/`map`) isn't supported.
+
+For composite primary keys, join `recordId` values with `-` in declared key order (`"3-4"`). `recordId` on `_fileDownload` is optional because `link` and `id` serve [link reads](/BifrostQL/guides/link-reads/). `uploadedAt` and `expiresAt` are UTC ISO 8601 `DateTime` strings.
+
+```graphql
+type database {
+  _fileDownload(
+    table: String!
+    column: String!
+    recordId: String
+    link: String
+    id: String
+    expirationMinutes: Int
+    disposition: FileDisposition
+  ): FileDownloadResult
+}
+
+type databaseInput {
+  _fileUpload(
+    table: String!
+    column: String!
+    recordId: String!
+    file: Upload
+    uploadToken: String
+    filename: String
+    contentType: String
+    concurrencyToken: String
+  ): FileUploadResult
+
+  _fileUploadTarget(
+    table: String!
+    column: String!
+    filename: String
+    contentType: String
+    size: Int!
+    recordId: String
+  ): FileUploadTarget!
+
+  _fileDelete(
+    table: String!
+    column: String!
+    recordId: String!
+    concurrencyToken: String
+  ): Boolean
+}
+
+input FileContentInput {
+  content: Upload
+  uploadToken: String
+  filename: String
+  contentType: String
+}
+
+type FileUploadResult {
+  success: Boolean!
+  fileKey: String
+  originalName: String
+  contentType: String
+  size: Int
+  uploadedAt: DateTime
+}
+
+type FileDownloadResult {
+  fileKey: String
+  originalName: String
+  contentType: String
+  size: Int
+  accessUrl: String
+  uploadedAt: DateTime
+  expiresAt: DateTime
+}
+
+type FileUploadTarget {
+  uploadUrl: String!
+  method: String!
+  headers: JSON!
+  uploadToken: String!
+  expiresAt: DateTime!
+}
+
+enum FileDisposition {
+  INLINE
+  ATTACHMENT
+}
+```
+
+### Errors
+
+Rows marked *(default GraphQL error)* carry `extensions.code` `BIFROST_EXECUTION_ERROR`.
+
+| Condition | Code (`extensions.code`) | Message |
+|---|---|---|
+| Table unknown or ambiguous | *(default GraphQL error)* | `The requested table was not found.` |
+| Missing or non-file column (`_fileUpload`, `_fileDownload`, `_fileDelete`) | *(default GraphQL error)* | `Column '<column>' was not found on the requested table` or `Column '<column>' is not configured for file storage` |
+| Missing column (`_fileUploadTarget`) | *(default GraphQL error)* | `The column was not found on the requested table.` |
+| Column without `upload` (`_fileUploadTarget`) | `FILE_TRANSFER_UNAVAILABLE` | `This column takes its file in the write itself, not through an upload target.` |
+| No write permission (`_fileUploadTarget`) | `ACCESS_DENIED` | `You may not write this file.` |
+| `size` below 1 (`_fileUploadTarget`) | *(default GraphQL error)* | `size must be the file's length in bytes, at least 1.` |
+| Composite `recordId` arity mismatch | *(default GraphQL error)* | `recordId '<id>' does not address a row of '<table>': its composite primary key expects <N> value(s) (<columns>) joined by '-', but received <M>.` |
+| Invalid base64 in `file` | `INVALID_VALUE` (variable) or `ARGUMENTS_OF_CORRECT_TYPE` (literal) | Variable: `Variable '$f' is invalid. Unable to convert '<value>' to 'Upload'`. Literal: `Argument 'file' has invalid value. Expected type 'Upload', found "<value>".` |
+| File over `maxSize` | `FILE_TOO_LARGE` | `File size (<N> bytes) exceeds maximum allowed (<M> bytes)` |
+| MIME type disallowed | `CONTENT_TYPE_NOT_ALLOWED` | `MIME type '<type>' is not allowed by the <storage bucket\|column> configuration. Allowed types: <list>` |
+| Missing `contentType` with allow-list | `CONTENT_TYPE_REQUIRED` | `Content type is required by the <storage bucket\|column> configuration but was not provided.` |
+| Store failed, unregistered provider, or no bucket (`_fileUpload`, `insertWithFiles`) | `FILE_STORAGE_FAILED` | `The file could not be stored, so nothing was written.` |
+| Pointer supplied that row doesn't hold | `FILE_REFERENCE_NOT_ALLOWED` | `'<column>' holds a file, so it takes the file itself ('insertWithFiles' or '_fileUpload'), not a reference to a stored one. A reference is accepted only unchanged, on the row that already holds it.` |
+| Inline bytes sent to an `upload` column | `FILE_UPLOAD_TOKEN_REQUIRED` | `This file is sent before the write: ask for an upload target first.` |
+| Bad, used, expired, or mis-scoped token | `FILE_UPLOAD_TOKEN_INVALID` | `This upload can no longer be used. Send the file again.` |
+| Missing or wrong-size staged file | `FILE_UPLOAD_INCOMPLETE` | `The file was not received in full. Send it again, then save.` |
+| `_fileUploadTarget` without user id | `FILE_UPLOAD_ANONYMOUS` | `Asking for an upload target needs a caller with a user id.` |
+| 100 unused targets held | `FILE_UPLOAD_LIMIT` | `You have 100 uploads that no save has used. Save them, or try again in two hours, when the unused ones are gone.` |
+| Provider or host can't mint target | `FILE_TRANSFER_UNAVAILABLE` | The message names which requirement is missing. |
+| Empty `content` in `insertWithFiles` | *(default GraphQL error)* | `File content is required` |
+| Row missing or invisible (`_fileUpload`, `_fileDelete`) | *(default GraphQL error)* | `Record not found or not accessible on the requested table.` |
+| Stale `concurrencyToken` | `CONFLICT` | `The concurrency token no longer matches — the row was modified or removed since it was read. Reload and retry.` |
+| Missing `concurrencyToken` on guarded table | `INVALID_VALUE` | `The update must include the concurrency token column '<column>' (the version the row was read at).` |
+| `concurrencyToken` on unguarded table | *(default GraphQL error)* | `Table '<schema>.<table>' does not use a concurrency token, so 'concurrencyToken' must not be supplied.` |
+| Diverted by approval gate | `PENDING_APPROVAL` | `Change to '<schema>.<table>' requires approval: it was submitted as a pending change (state 'pending') and is pending approval — it is not applied until approved.` |
+| Non-positive `expirationMinutes` | *(default GraphQL error)* | `expirationMinutes must be a positive number of minutes; got <value>.` |
+| Corrupt stored JSON pointer | *(default GraphQL error)* | `File metadata for '<table>.<column>' record '<id>' could not be parsed; …` |
+| Key traversal or path outside bucket | `INVALID_STORAGE_KEY` | Local: `Storage key must not contain '..' path segments.`, `File key must be relative to the storage bucket.`, or `Storage key resolves outside the storage bucket.` S3: `S3 key must not contain parent directory traversal.` |
+| Store delete fails after pointer cleared | *(default GraphQL error)* | `The file pointer for '<table>.<column>' was cleared, but the backing object at storage key '<fileKey>' could not be deleted: it is now unreferenced residue and must be reclaimed manually.` |
+
+#### Transfer route statuses
+
+`/_upload/…` and `/_blob?s=…` return these HTTP statuses and texts:
+
+| Status | Response text | When it occurs |
+|---|---|---|
+| `204` | *(empty body)* | The `PUT` upload succeeded. |
+| `206` | *(requested byte range)* | A `Range` request to `/_blob?s=…` returned part of the file. |
+| `400` | `The body is not the size the upload target was asked for.` | Body length differs from the target's `size`. |
+| `404` | `Not found.` | The address was already saved, or it is unknown, changed, or expired. |
+| `408` | `The transfer took too long.` | The transfer hit the 10-minute cap or the store timed out. |
+| `409` | `This file is being sent already.` | Another request is already uploading to the same address. |
+| `412` | `A file was received at this address already. Ask for a new upload target to send another.` | A second `PUT` hit an address that already received a file before the save. |
+| `415` | `Send the file with the Content-Type of its upload target.` | `Content-Type` doesn't match the target's declared type. |
+| `416` | *(unsatisfiable range)* | A `Range` request to `/_blob?s=…` doesn't fit the file. |
+| `500` | *(opaque error)* | The store failed during a transfer. |
+| `503` | `Too many transfers are running. Try again in a moment.` | A host or per-user cap was reached; the response includes `Retry-After`. |
+| `503` | `The upload could not be looked up. Try again in a moment.` | No loaded endpoint answered within 5 seconds; the response includes `Retry-After`. |
+
+BifrostQL fails at load on broken file-transfer rules and logs exact messages, including `1 column(s) set 'upload' but no upload store is configured.`, `'dbo.nope' does not name an existing table.`, `store table 'dbo.file_uploads' must be 'visibility: hidden'; it names every tenant's pending files.`, `store table '...' is missing required column(s): ...`, and `the local provider has no signed addresses; set 'upload:hosted'`.
+
+## Related
+
+- [S3-Compatible Object Storage over SQL](/BifrostQL/guides/s3/): AWS CLI and `rclone` clients read these file columns over the S3 wire.
+- [Row and Column Authorization Policies](/BifrostQL/guides/authorization/): Read and write policies govern every file query, upload, and delete.
+- [Metadata Key Reference](/BifrostQL/reference/metadata-keys/): Every built-in metadata key and its allowed scopes live here.
+- [BifrostQL Configuration Reference](/BifrostQL/reference/configuration/): All `appsettings.json` options and metadata rule syntax live here.

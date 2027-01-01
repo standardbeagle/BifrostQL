@@ -74,7 +74,7 @@ For a local-auth-only host, set `BifrostQL:DisableAuth` to `true` in `appsetting
 }
 ```
 
-`BindStandardConfig` requires a `JwtSettings` section unless `BifrostQL:DisableAuth` is `true`. Running with `DisableAuth: true` skips the OIDC challenge gate (`UseUiAuth`), so the host calls `UseAuthentication()` and protects `/graphql` itself (either in middleware as shown below, or with `:root { policy-default: deny }` in metadata). To offer local login next to an OIDC provider instead, keep `DisableAuth: false` with `JwtSettings`: `AddBifrostQL` and `AddBifrostLocalAuth` share one `Cookies` scheme in either call order, local sign-ins are revalidated against their session row, and OIDC sign-ins pass through.
+`BindStandardConfig` requires a `JwtSettings` section unless `BifrostQL:DisableAuth` is `true`. Running with `DisableAuth: true` skips the OIDC challenge gate (`UseUiAuth`), so the host calls `UseAuthentication()` and protects `/graphql` itself (either in middleware as shown below, or in metadata, with `:root { policy-default: deny }` and a grant in brackets on every action that needs a sign-in, such as `read[member]`; `policy-default: deny` alone closes only the tables no rule opens). To offer local login next to an OIDC provider instead, keep `DisableAuth: false` with `JwtSettings`: `AddBifrostQL` and `AddBifrostLocalAuth` share one `Cookies` scheme in either call order, local sign-ins are revalidated against their session row, and OIDC sign-ins pass through.
 
 ```csharp
 using BifrostQL.Core.Crypto;
@@ -602,11 +602,12 @@ To gate only BifrostQL's own GraphQL endpoint and playground, pass the scope exp
 
 ```csharp
 app.UseBifrostQL(BifrostAuthGateScope.BifrostRoutes);
+app.UseAuthorization();
 app.MapGet("/health", () => "ok");                    // reachable anonymously
 app.MapPost("/billing", Bill).RequireAuthorization(); // your route, your authorization
 ```
 
-`BifrostRoutes` widens what an anonymous caller can reach. Every route your host maps must then declare its own authorization. Choose it deliberately.
+`BifrostRoutes` widens what an anonymous caller can reach. Every route your host maps must then declare its own authorization. Choose it deliberately. Register `builder.Services.AddAuthorization();` before `builder.Build()`, and call `app.UseAuthorization();` after `app.UseBifrostQL(...)` and before your routes. Without either line a route with `.RequireAuthorization()` answers 500. With `AddAuthorization()` alone, ASP.NET Core runs authorization before `UseBifrostQL()` reads the token, so a signed-in caller gets 401.
 
 Under either scope, the gate lets two kinds of request through without sign-in when the model asks for them: a `GET` or `HEAD` under a `:root { link-paths: … }` prefix (a link's page), and a GraphQL `POST` that may be a link read of a `link-read` object, which may then read that object by its exact link value and nothing else. A model with neither key opens nothing. See [Link Reads](/BifrostQL/guides/link-reads/).
 

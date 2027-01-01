@@ -141,7 +141,8 @@ public sealed class PolicyMutationTransformer : IMutationTransformer, IModuleNam
     /// <c>writable-values</c>) over the columns <paramref name="data"/> writes. Null when the
     /// write passes them. <see cref="TransformAsync"/> starts with it, and an operation-id replay
     /// asks it in place of the chain, so a caller refused here is refused on both with the same
-    /// message and code.
+    /// message and code. <paramref name="mutationState"/> is the write's own, or null where no
+    /// chain runs.
     /// </summary>
     internal static MutationTransformResult? Refuse(
         IDbTable table,
@@ -149,7 +150,7 @@ public sealed class PolicyMutationTransformer : IMutationTransformer, IModuleNam
         MutationType mutationType,
         Dictionary<string, object?> data,
         IDictionary<string, object?> userContext,
-        IDictionary<string, object?>? mutationState = null)
+        IDictionary<string, object?>? mutationState)
     {
         var policy = PolicyConfigCollector.FromTable(table);
         if (!policy.HasPolicy)

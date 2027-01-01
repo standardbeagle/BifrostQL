@@ -6,7 +6,9 @@ using BifrostQL.TestDb;
 using FluentAssertions;
 using GraphQL;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Time.Testing;
 using Npgsql;
+using NSubstitute;
 using Xunit;
 
 namespace BifrostQL.Server.Test.Hooks
@@ -80,6 +82,54 @@ namespace BifrostQL.Server.Test.Hooks
                 await Task.Delay(200);
 
             problem.Should().BeNull();
+        }
+
+        [Fact]
+        public async Task A_missing_object_is_looked_for_once_a_second_and_only_by_the_routes_that_need_it()
+        {
+            Assert.SkipWhen(_db is null, TestDatabases.NotConfiguredReason(TestEngine.Postgres));
+            var time = new FakeTimeProvider();
+            var hooks = new HookDatabase(_settings, Endpoint(new PostgresDbConnFactory(_db.ConnectionString)), null, time);
+            var (inbox, function) = (_settings.Routes[0], _settings.Routes[1]);
+            var (_, first) = await hooks.ResolveAsync(inbox, default);
+            first.InboxProblem.Should().Be("the table does not exist.");
+            await _db.ExecuteAsync(InboxDdl);
+
+            time.Advance(HookDatabase.RecheckInterval - TimeSpan.FromMilliseconds(1));
+            (await hooks.ResolveAsync(inbox, default)).Report.Should().BeSameAs(first, "the second is not over");
+            time.Advance(TimeSpan.FromMilliseconds(1));
+            (await hooks.ResolveAsync(function, default)).Report.Should().BeSameAs(first, "its own function was there");
+
+            var (_, second) = await hooks.ResolveAsync(inbox, default);
+            second.InboxProblem.Should().BeNull();
+            time.Advance(TimeSpan.FromDays(1));
+            (await hooks.ResolveAsync(inbox, default)).Report.Should().BeSameAs(second, "a check that passed stands");
+        }
+
+        [Fact]
+        public async Task Calls_while_the_database_is_down_share_one_check_a_second_and_are_all_refused()
+        {
+            var opened = 0;
+            var factory = Substitute.For<IDbConnFactory>();
+            factory.GetConnection().Returns(_ =>
+            {
+                Interlocked.Increment(ref opened);
+                throw new InvalidOperationException("down");
+            });
+            var time = new FakeTimeProvider();
+            var hooks = new HookDatabase(_settings, Endpoint(factory), null, time);
+            async Task RefusedAsync()
+                => await FluentActions.Awaiting(() => hooks.ResolveAsync(_settings.Routes[1], default)).Should().ThrowAsync<HookUnavailableException>();
+
+            await RefusedAsync();
+            var perCheck = opened;
+            perCheck.Should().BePositive("the control: a check opens a connection");
+            await Task.WhenAll(Enumerable.Range(0, 50).Select(_ => RefusedAsync()));
+            opened.Should().Be(perCheck);
+
+            time.Advance(HookDatabase.RecheckInterval);
+            await Task.WhenAll(Enumerable.Range(0, 50).Select(_ => RefusedAsync()));
+            opened.Should().Be(2 * perCheck);
         }
     }
 }

@@ -260,6 +260,14 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A hook finds a table or function that is created after the host started.** A route whose inbox table, function or
+  resume function was missing answered 503 until a restart. Now a later call checks the database again, at most once a
+  second however many calls arrive, and the route answers 503 until the check passes.
+- **A webhook keeps its delivery id when its JSON holds text PostgreSQL's `jsonb` cannot store.** Such a body (an escaped
+  `\u0000`, or half of a surrogate pair) is stored as a JSON string, but it lost its delivery id, so every retry by the
+  provider was stored as a new row. A member name with half of a surrogate pair failed each delivery with a 500; it is
+  now stored like the others.
+
 - **PostgreSQL: a `char(n)` value read from a row finds that row again.** A key or filter value on a `character` column is
   compared in the column's type, so the padding PostgreSQL adds to a shorter value no longer matters.
 

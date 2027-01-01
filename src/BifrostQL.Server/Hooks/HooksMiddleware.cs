@@ -201,7 +201,7 @@ namespace BifrostQL.Server.Hooks
 
         private async Task HandleInboxAsync(HttpContext context, HookRoute route, byte[] body)
         {
-            var (factory, report) = await _database.ResolveAsync(context.RequestAborted).ConfigureAwait(false);
+            var (factory, report) = await _database.ResolveAsync(route, context.RequestAborted).ConfigureAwait(false);
             if (report.InboxProblem is not null)
                 throw new HookUnavailableException("The inbox table cannot be used: " + report.InboxProblem);
 
@@ -246,7 +246,7 @@ namespace BifrostQL.Server.Hooks
         private async Task HandleFunctionAsync(
             HttpContext context, HookRoute route, string? key, byte[] body, string? callerJson, string callerKey)
         {
-            var (factory, report) = await _database.ResolveAsync(context.RequestAborted).ConfigureAwait(false);
+            var (factory, report) = await _database.ResolveAsync(route, context.RequestAborted).ConfigureAwait(false);
             var (problem, functionSql, resumeSql) = report.Functions[route.Name];
             if (problem is not null)
                 throw new HookUnavailableException("The route's function cannot run: " + problem);
@@ -290,8 +290,11 @@ namespace BifrostQL.Server.Hooks
                 }
 
                 if (resumeSql is null)
+                {
+                    report.ResumeMissed[route.Name] = true;
                     throw new InvalidOperationException(
                         $"The function asked to await, but its resume function {route.ResumeFunction} does not exist.");
+                }
                 // Registered before the commit: a NOTIFY the function's own transaction sends is
                 // delivered at that commit, and must find the waiter already there. A refusal rolls
                 // the function's work back.

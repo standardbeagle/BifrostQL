@@ -4,8 +4,8 @@ using BifrostQL.Core.Resolvers;
 namespace BifrostQL.Server.Resp
 {
     /// <summary>
-    /// The RESP hash commands (HGETALL/HGET) — a Bifrost row projected as a Redis field/value hash.
-    /// Both REUSE the slice-2 single-row read path verbatim: the same key parser, the same composite-PK
+    /// The RESP hash commands (HGETALL/HGET/HMGET) — a Bifrost row projected as a Redis field/value hash.
+    /// All REUSE the slice-2 single-row read path verbatim: the same key parser, the same composite-PK
     /// mapping (<see cref="Core.QueryModel.TableFilter.FromPrimaryKey"/>, never <c>[0]</c>), and the same
     /// <see cref="RespReadEngine.ResolveRowsAsync"/> call through <c>IQueryIntentExecutor</c> under the
     /// session identity — so tenant isolation, soft-delete and column policy run unconditionally and no
@@ -30,6 +30,13 @@ namespace BifrostQL.Server.Resp
         /// <summary>Encodes one column value: its scalar text as a bulk string, or the protocol Null for a SQL NULL.</summary>
         protected static RespValue FieldValue(object? value, int protocol) =>
             value is null ? NullValue(protocol) : RespValue.Bulk(RespReadEngine.FieldValueText(value));
+
+        /// <summary>One field of a resolved row, or the protocol Null when the row or the field is not visible.</summary>
+        protected static RespValue VisibleField(
+            IReadOnlyDictionary<string, object?>? row, IDbTable table, string field, int protocol) =>
+            row is not null && RespReadEngine.TryResolveVisibleField(row, table, field, out var value)
+                ? FieldValue(value, protocol)
+                : NullValue(protocol);
     }
 
     /// <summary>
@@ -92,7 +99,7 @@ namespace BifrostQL.Server.Resp
     {
         public override string Name => RespProtocol.HGet;
 
-        protected override int TrailingNonKeyArgumentCount => 1; // the trailing <field> is not a key
+        protected override int KeyArgumentEnd(int argumentCount) => 2; // the <field> after the key is not a key
 
         protected override RespValue? ValidateArity(int argumentCount) => RequireArgs(argumentCount, 3, Name);
 
@@ -101,13 +108,32 @@ namespace BifrostQL.Server.Resp
         {
             var rows = await RespReadEngine.ResolveRowsAsync(
                 executor, model, keys, context.Session.UserContext, context.Endpoint, cancellationToken);
-            var protocol = context.Session.Protocol;
-            var field = context.Arguments[2];
+            return VisibleField(rows[0], keys[0].Table, context.Arguments[2], context.Session.Protocol);
+        }
+    }
 
-            return rows[0] is { } row
-                   && RespReadEngine.TryResolveVisibleField(row, keys[0].Table, field, out var value)
-                ? FieldValue(value, protocol)
-                : NullValue(protocol);
+    /// <summary>
+    /// <c>HMGET &lt;table&gt;:&lt;pk…&gt; &lt;field&gt; [&lt;field&gt; …]</c> — several columns of one row, as an
+    /// array in the order asked. Each entry is what HGET answers for that field, so a missing row answers
+    /// one Null per field. StackExchange.Redis sends it for <c>HashGet</c> with several fields.
+    /// </summary>
+    internal sealed class RespHMGetCommandHandler : RespHashCommandHandler
+    {
+        public override string Name => RespProtocol.HMGet;
+
+        protected override RespValue? ValidateArity(int argumentCount) =>
+            argumentCount >= 3 ? null : RespValue.Err(RespProtocol.WrongArgCount(Name));
+
+        protected override int KeyArgumentEnd(int argumentCount) => 2; // everything after the key is a field
+
+        protected override async Task<RespValue> ExecuteAsync(
+            RespCommandContext context, IQueryIntentExecutor executor, IDbModel model, IReadOnlyList<RespKey> keys, CancellationToken cancellationToken)
+        {
+            var rows = await RespReadEngine.ResolveRowsAsync(
+                executor, model, keys, context.Session.UserContext, context.Endpoint, cancellationToken);
+            return RespValue.Arr(context.Arguments.Skip(2)
+                .Select(field => VisibleField(rows[0], keys[0].Table, field, context.Session.Protocol))
+                .ToArray());
         }
     }
 }

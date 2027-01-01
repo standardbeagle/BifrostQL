@@ -16,7 +16,7 @@ statewalk check "$model.kdl" --variants --out "$out/check"
     echo "Written from [\`ldap-bind-limit.kdl\`](ldap-bind-limit.kdl). Change the model, not this page."
     echo
     echo '```mermaid'
-    cat "$out/check/ldap-bind-limit.mmd"
+    cat "$out/check/ldap_bind_limit.mmd"
     echo '```'
     echo
     echo '```text'

@@ -8,7 +8,7 @@ namespace BifrostQL.Core.Observers
     /// and the SQL execution duration into the read histogram. The dimensions are the fixed
     /// <see cref="EngineOperation"/>/<see cref="EngineRequestOutcome"/> enums — never the table,
     /// tenant, user, or SQL text — so the emitted labels are bounded by construction (criterion 2).
-    /// The write dimension is fed by <see cref="EngineMetricsMutationObserver"/>.
+    /// The write dimension is recorded at the two places a write enters (<see cref="EngineWriteMeasurement"/>).
     ///
     /// <para>Recursion guard (criterion 3): the Prometheus scrape collects its business series by
     /// executing aggregate intents through the same query path this observer watches. If those
@@ -48,7 +48,7 @@ namespace BifrostQL.Core.Observers
                 return ValueTask.CompletedTask;
 
             // The query-observer seam is the READ path (QueryType is a query shape, never a mutation);
-            // writes are recorded by EngineMetricsMutationObserver. AfterExecute fires only on a
+            // writes are recorded by EngineWriteMeasurement. AfterExecute fires only on a
             // completed execution, so the outcome here is a success; error/denied outcomes are the
             // error path's to record (it does not reach this phase).
             _metrics.RecordRequest(EngineOperation.Read, EngineRequestOutcome.Success);

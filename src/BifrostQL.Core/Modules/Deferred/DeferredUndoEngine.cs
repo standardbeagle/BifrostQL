@@ -145,9 +145,14 @@ public sealed class DeferredUndoEngine
     /// The code of an error that refuses one row's inverse (<see cref="IsRowRefusal"/>), or null.
     /// An error the model declares in <c>db-refusal</c> is one too, under its declared code: it
     /// arrives here as the database raised it, before <see cref="DatabaseErrorMapping"/> answers.
+    /// So is a value the column cannot store now, such as the null a MySQL zero date reads as, or a
+    /// null in a column made NOT NULL since.
     /// </summary>
     private string? RowRefusalCode(BifrostExecutionError error)
-        => DeclaredRefusals.FromPrefix(error, _model)?.ErrorCode ?? (IsRowRefusal(error) ? error.ErrorCode : null);
+        => DeclaredRefusals.FromPrefix(error, _model)?.ErrorCode
+           ?? (IsRowRefusal(error) ? error.ErrorCode
+               : BifrostExecutionError.IsUnstorableValue(error) ? BifrostExecutionError.InvalidValueCode
+               : null);
 
     /// <summary>
     /// The error codes that refuse one row's inverse: the database or a rule said no to THIS
@@ -313,7 +318,10 @@ public sealed class DeferredUndoEngine
             data[token] = version;
         }
         if (delta.InverseOp == "restore")
+        {
             RemoveColumnsTheDatabaseFills(table, delta, data, restoringSoftDeletedRow, token);
+            RemoveZeroDates(table, delta, data, restoringSoftDeletedRow);
+        }
 
         // The captured image holds the file references the row itself held.
         if (toWrite)
@@ -368,6 +376,25 @@ public sealed class DeferredUndoEngine
                 : column.IsIdentity && after is not null
                     && data.TryGetValue(name, out var before) && after.TryGetValue(name, out var written) && Equals(before, written);
             if (isFilled)
+                data.Remove(name);
+        }
+    }
+
+    /// <summary>
+    /// Takes a zero date out of a restore. The image holds null for it, which its NOT NULL column
+    /// refuses. An update leaves out a column that read null before and after the write, so it
+    /// keeps what it holds. A re-inserted row gets the NOT NULL column's declared default, the zero
+    /// date, unless the server's sql_mode refuses it; a nullable column gets NULL, which reads the
+    /// same. An update that replaced a zero date keeps its null. A refused row is reported as a conflict.
+    /// </summary>
+    private static void RemoveZeroDates(IDbTable table, Delta delta, Dictionary<string, object?> data, bool isUpdate)
+    {
+        var after = isUpdate ? DeserializeObject(delta.AfterImage, "post-write image") : null;
+        foreach (var name in data.Where(pair => pair.Value is null).Select(pair => pair.Key).ToList())
+        {
+            if (after is null
+                    ? table.ColumnLookup.TryGetValue(name, out var column) && column is { MayHoldZeroDate: true, IsNullable: false }
+                    : after.TryGetValue(name, out var written) && written is null)
                 data.Remove(name);
         }
     }
@@ -542,7 +569,7 @@ public sealed class DeferredUndoEngine
             if (string.Equals(pair.Key, token, StringComparison.OrdinalIgnoreCase)
                 || (table.ColumnLookup.TryGetValue(pair.Key, out var column) && column.IsComputed)) continue;
             var ordinal = reader.GetOrdinal(pair.Key);
-            var actual = reader.IsDBNull(ordinal) ? null : BifrostQL.Core.Resolvers.DbCell.Read(reader, ordinal);
+            var actual = DbCell.ReadOrNull(reader, ordinal);
             if (!string.Equals(JsonSerializer.Serialize(actual), pair.Value.GetRawText(), StringComparison.Ordinal)) return false;
         }
         return true;

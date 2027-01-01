@@ -1,0 +1,128 @@
+WEBVTT
+
+00:00:00.191 --> 00:00:01.854
+Here's the Orders table:
+
+00:00:01.854 --> 00:00:03.795
+5,000 rows, page after page.
+
+00:00:04.095 --> 00:00:05.790
+Sam wants to call every customer
+
+00:00:05.790 --> 00:00:06.955
+with a big open order.
+
+00:00:07.455 --> 00:00:09.994
+This desktop app comes with BifrostQL,
+
+00:00:09.994 --> 00:00:12.601
+an open source .NET library that serves
+
+00:00:12.601 --> 00:00:14.472
+your SQL database as an API.
+
+00:00:15.076 --> 00:00:17.366
+Nobody's scrolling all those pages,
+
+00:00:17.366 --> 00:00:20.572
+so Sam filters Total for greater or equal to 500.
+
+00:00:21.079 --> 00:00:24.392
+That leaves 2,524 orders.
+
+00:00:24.999 --> 00:00:27.635
+For open orders, Sam adds Status contains open.
+
+00:00:27.635 --> 00:00:29.710
+Each filter is a chip above the grid,
+
+00:00:29.710 --> 00:00:30.832
+so nothing's hidden.
+
+00:00:31.329 --> 00:00:32.483
+The count's down to
+
+00:00:32.733 --> 00:00:36.336
+757 orders. That's the call list.
+
+00:00:36.915 --> 00:00:39.218
+Larger orders have more at stake,
+
+00:00:39.218 --> 00:00:41.870
+so two clicks on Total put them first.
+
+00:00:41.870 --> 00:00:43.755
+The database sorts all 757,
+
+00:00:43.755 --> 00:00:45.639
+rather than just this page.
+
+00:00:46.265 --> 00:00:47.747
+Where should Sam start?
+
+00:00:47.747 --> 00:00:50.647
+Grouping the same 757 by Region and adding up
+
+00:00:50.647 --> 00:00:53.804
+Total puts the region with the most orders first.
+
+00:00:54.322 --> 00:00:55.813
+South squeaks into first:
+
+00:00:56.113 --> 00:00:58.302
+210 open orders,
+
+00:00:58.302 --> 00:01:01.586
+just two more than east,
+
+00:01:01.586 --> 00:01:03.501
+worth 157,779.
+
+00:01:03.997 --> 00:01:05.311
+That settles the region.
+
+00:01:05.311 --> 00:01:06.734
+Sam heads back to the rows
+
+00:01:06.734 --> 00:01:08.103
+and adds one more filter:
+
+00:01:08.103 --> 00:01:09.307
+Region contains south.
+
+00:01:09.820 --> 00:01:13.203
+210 orders are left, the largest still first.
+
+00:01:13.700 --> 00:01:15.706
+Sam opens the first one with Edit,
+
+00:01:15.706 --> 00:01:18.302
+writes "Call Friday" in the note, and saves.
+
+00:01:19.853 --> 00:01:21.227
+The note is in the row.
+
+00:01:21.717 --> 00:01:23.891
+Sam wants the list for those calls,
+
+00:01:23.891 --> 00:01:25.506
+so Export saves it as CSV.
+
+00:01:26.147 --> 00:01:27.336
+The file holds
+
+00:01:27.636 --> 00:01:30.702
+all 210, though the grid shows one page. That's
+
+00:01:30.702 --> 00:01:33.573
+the first order in it, and the note's there.
+
+00:01:34.583 --> 00:01:35.632
+Back on the grid,
+
+00:01:35.882 --> 00:01:38.081
+the first call goes to Nadia Tanaka.
+
+00:01:38.816 --> 00:01:42.199
+BifrostQL can't make the other 209 calls for Sam.
+

@@ -72,8 +72,21 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+### Added
+
+- **`bifrost undo-scrub` clears erased rows from the undo store.** It reads the `erase` entries of the history tables
+  and clears the stored values of the deltas written before each one. Run it once after upgrading if retention purges
+  a `deferrable` table, and after restoring the undo store from a backup. From .NET it is `DeferredErasedRows.ClearRecordedErasuresAsync`.
+
 ### Changed
 
+- **A retention purge of a `deferrable` table erases the row from the undo store too.** `retain`, and `ttl` on a table
+  without `soft-delete`, record no change set for the purge, and clear the values in the row's older deltas in the same
+  transaction. `undo` and `rejectDeferredChangeSet` pass such a row over, report it in `conflicts` with the new reason
+  `ERASED`, and reverse the rest of the set. The purge's `delete` event is not held by `hold-events`. A purge reads the
+  keys of the table's deltas, so add the index on `change_set_deltas."table"` shown in the deferred effects guide.
+  A delta now names its row by the key as stored, also where the caller spelled it in another letter case. A dialect of
+  your own can override the new `ISqlDialect.CommittedRowsTableHint`.
 - **Breaking: a profile overlay may set only the keys BifrostQL names; any other key keeps its base value.** An
   overlay may set labels, descriptions, display formats and refusal wording, declare chat tables and connectors
   the base does not, add `polymorphic-*` links to a table without a policy, add a `concurrency-token`, and
@@ -97,6 +110,8 @@ apply each breaking or behaviour-change step on the way.
   inside `page`, `groupByGrain`, `measures` and `orderBy` are refused the same way. So are a `page` that is not an
   object and a declarative tool's `detail` that is not a string.
 
+- **An identity with more than one tenant value is refused.** The same value twice is still one value.
+
 ### Fixed
 
 - **What an approved change sets off follows the usual rules.** A workflow started by an approved change now runs its
@@ -105,6 +120,11 @@ apply each breaking or behaviour-change step on the way.
   needs approval, the row is queued; before, it was refused. A value that such a write stored in an `encrypt` column
   before this version is stored as it was sent: write it again to have it encrypted.
 
+- **Grafana's "Save & test" works on a pgwire data source.** It sends a query that holds only a comment (`-- ping`),
+  which was refused with `42601`. A query with no statement (nothing, `;` or `--` comments) now gets PostgreSQL's
+  empty answer. A comment beside a statement is still refused.
+- **A `DATE` column arrives over pgwire as a date.** On SQL Server and MySQL it carried a time part
+  (`2026-12-01 00:00:00`), which Grafana's driver refused.
 - **An S3 request for an object's sub-resource answers `501 NotImplemented`.** `?tagging`, `?acl`, `?retention`,
   `?legal-hold`, `?versionId`, the multipart parameters and any other query parameter that selects an operation the
   S3 endpoint does not have are refused for every method, and the object stays as it is. Reading `?partNumber=1` still
@@ -164,6 +184,8 @@ apply each breaking or behaviour-change step on the way.
   before you save.
 - **A report over a saved query now runs that query's filter.** It showed the whole table. A saved query that joins
   tables, reads another table or is gone gives a message and no rows.
+- **Setting an encrypted column to null sets its `blind-index` column to null too.** This holds for inserts,
+  updates, upserts, `sync`, `save`, `updateWhere`, batches and approved writes, and needs no encryption key.
 - **A stored report that is not valid says what is wrong** when you click it, instead of showing nothing.
 - **Opening and saving a chart or a form keeps fields the editor does not use.**
 
@@ -222,6 +244,8 @@ apply each breaking or behaviour-change step on the way.
   written under an old key. Both now answer "The server's encryption keys are unavailable; …" and the log names the
   key and the version. The first use of a new `key-ref` still makes its key. A key store of your own can implement the
   new `IDataEncryptionKeyStore.ListAsync`; without it, a gap of up to three versions is noticed.
+- **A raw query's `timeout` stays within `raw-sql-timeout`.** A query may ask for less. A larger value, 0 or a negative
+  one means the configured limit, which is 30 seconds when `raw-sql-timeout` is not set.
 - **A wrong root key no longer stops every read.** Tables without encrypted columns are served. Reads and writes of
   the others answer "The server's encryption keys are unavailable; …", where they showed
   `AUTHENTICATION_TAG_MISMATCH` and `DATABASE_ERROR`, and the log names the key the root key does not open.
@@ -282,6 +306,30 @@ apply each breaking or behaviour-change step on the way.
 
 - **`LEN` in a computed expression counts characters on MySQL.** It counted bytes, so `LEN` of `José` answered 5 where
   the other engines answer 4. `BYTE_LEN` still counts the bytes of a binary value.
+
+- **A broken state machine names the key that is wrong.** Model load logged a state-machine mistake as
+  `[state-column]: 'status' - Invalid state-machine metadata.` The line now names the key, its value and the reason,
+  such as `[transitions]: 'draft->sendt' - 'sendt' is not in 'states'`. Clients still get the generic
+  configuration-invalid sentence.
+
+- **A state-machine column stores the spelling `states` declares.** States are compared ignoring case, and a write
+  stored the caller's spelling: an update to `"PAID"` on a `paid` row succeeded with no grant and left `PAID` in the
+  column, and an insert of `"DRAFT"` stored `DRAFT`, so a case-sensitive filter, CHECK constraint or application code
+  stopped matching the row. Every write that sends the state now stores the declared spelling, and transition events
+  and `audit_log` rows name both states that way. Which writes are allowed, and to whom, is unchanged. A row already
+  stored in another casing stays updatable, and takes the declared spelling the next time a write sends its state.
+  A state column that is a lookup enum still stores the lookup row's value.
+
+- **`_rawQuery(params:)` takes an object.** Every request that sent one failed with `INVALID_OPERATION`. Each member
+  binds under its name as text, a number, a boolean or null; an object or array inside it binds as its JSON text. A
+  value that is not an object is refused with a message that says so.
+
+- **`_table` answers.** Every request failed: `filter` could not be read, and neither could the result's own fields. A
+  filter whose operator is unknown, or is given the wrong kind of value, is refused with a message.
+
+- **Local sign-in works on PostgreSQL when the user table's id is a number or a `uuid`.** MFA enrollment, the second
+  factor, the session check, a password change and the member lookup compared the id as text, which PostgreSQL refuses,
+  so they answered 500.
 
 - **A misspelled `self-approve` is refused on a table with `hold-events: until-approved`.** Without
   `approval: enabled` on the same table, a value such as `flase` loaded and counted as `true`, so a requester could

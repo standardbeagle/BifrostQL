@@ -98,6 +98,16 @@ public sealed class SaveStateTransitionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AStateSentInAnotherCasing_IsStoredAndAuditedAsDeclared()
+    {
+        PostgresGraphQlHost.AssertNoErrors(await AsAnnAsync("""mutation { folders(save: { id: 1, name: "B", tickets: [{ id: 1, status: "CLOSED" }] }) }"""));
+        PostgresGraphQlHost.AssertNoErrors(await AsAnnAsync("""mutation { tickets_batch(actions: [{ insert: { id: 4, title: "four", status: "Open" } }, { update: { id: 2, status: "Closed" } }]) }"""));
+
+        (await StatesAsync()).Should().Be("1:closed 2:closed 3:open 4:open");
+        (await AuditedAsync()).Should().Equal("""public.tickets.open->closed {"id":1}""");
+    }
+
+    [Fact]
     public async Task TheGrant_AdmitsItsHolder()
     {
         PostgresGraphQlHost.AssertNoErrors(await AsAnnAsync("""mutation { tickets(save: { id: 2, status: "archived" }) }""", "keeper"));

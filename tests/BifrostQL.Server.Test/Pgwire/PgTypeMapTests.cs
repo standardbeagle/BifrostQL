@@ -62,6 +62,19 @@ namespace BifrostQL.Server.Test.Pgwire
         }
 
         [Fact]
+        public void A_date_column_carries_a_date_when_the_driver_reads_it_as_a_DateTime()
+        {
+            // SqlClient and MySqlConnector read a DATE as a DateTime at midnight. The column is
+            // advertised as pg's date, and a client that parses it strictly refuses a time part.
+            var day = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Unspecified);
+            PgValueEncoder.ToText(day, "date").Should().Be("2026-12-01");
+            PgValueEncoder.ToText(DateTime.SpecifyKind(day, DateTimeKind.Utc), "date").Should().Be("2026-12-01");
+
+            // Control: a timestamp column keeps its time, midnight included.
+            PgValueEncoder.ToText(day, "datetime2").Should().Be("2026-12-01 00:00:00");
+        }
+
+        [Fact]
         public void A_bytea_column_carries_pg_hex_for_the_base64_the_read_path_hands_over()
         {
             // The read path hands a binary value over as base64 (the JSON doors' form); a column

@@ -99,7 +99,13 @@ public sealed class PostgresDialect : StandardConcatDialectBase
     // Npgsql sends DateTime/DateOnly/DateTimeOffset MinValue as -infinity and MaxValue as
     // infinity (unless the process sets Npgsql.DisableDateTimeInfinityConversions), so a year-0001
     // key a front door decoded to DateTime.MinValue found nothing and a write stored -infinity.
-    static PostgresDialect() => DbParameterBinder.AdaptParameters(typeof(Npgsql.NpgsqlParameter), BindRangeEdgesAsText);
+    static PostgresDialect()
+    {
+        DbParameterBinder.AdaptParameters(typeof(Npgsql.NpgsqlParameter), BindRangeEdgesAsText);
+        // `bigint = text` has no operator. Undeclared, the parameter takes the type it is compared with.
+        DbParameterBinder.BindUntypedTextWith(typeof(Npgsql.NpgsqlParameter),
+            parameter => ((Npgsql.NpgsqlParameter)parameter).NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Unknown);
+    }
 
     /// <summary>
     /// Rebinds a year-0001 or year-9999 temporal value as the text PostgreSQL reads as that value,

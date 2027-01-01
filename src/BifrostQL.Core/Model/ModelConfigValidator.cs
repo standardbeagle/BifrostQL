@@ -3042,10 +3042,9 @@ namespace BifrostQL.Core.Model
             {
                 definition = StateMachineConfigCollector.FromTable(table);
             }
-            catch (Exception ex)
+            catch (StateMachineConfigException ex)
             {
-                errors.Add(Problem(table, MetadataKeys.StateMachine.StateColumn,
-                    table.GetMetadataValue(MetadataKeys.StateMachine.StateColumn), ex.Message));
+                errors.Add(Problem(table, ex.Key, ex.Value, ex.Reason));
                 return;
             }
 

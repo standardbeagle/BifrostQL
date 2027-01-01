@@ -594,7 +594,8 @@ namespace BifrostQL.Core.Resolvers
             if (duplicate != null)
                 throw new BifrostExecutionError(
                     $"Pivot of '{request.PivotColumnGraphQlName}' produces two output columns named '{duplicate.Key}' " +
-                    "(two pivot values sharing a label — e.g. a NULL and a literal null label). " +
+                    "(labels are compared ignoring case, so 'a' and 'A' share one, and a NULL takes the label " +
+                    $"'{config.NullLabel}', as does that text). " +
                     "Filter or rename one of the colliding values before pivoting.");
             var rowKeyMatchingAlias = config.GroupByColumns.FirstOrDefault(c =>
                 Enumerable.Range(0, labels.Count).Any(i =>

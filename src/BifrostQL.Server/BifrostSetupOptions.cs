@@ -391,7 +391,8 @@ namespace BifrostQL.Server
                     _operations,
                     BifrostServiceCollectionExtensions.SignInTablesOf(services),
                     provider.GetRequiredService<IFilterTransformers>(),
-                    provider.GetServices<BifrostQL.Server.Auth.EndpointMetadata>()));
+                    provider.GetServices<BifrostQL.Server.Auth.EndpointMetadata>(),
+                    configuration: provider.GetService<Microsoft.Extensions.Configuration.IConfiguration>()));
                 return extensionsLoader;
             });
             var userContextFunctions = new UserContextFunctionDeclarations();

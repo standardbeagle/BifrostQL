@@ -50,7 +50,13 @@ namespace BifrostQL.Server.Pgwire
     internal sealed class PgCatalogResponder : IPgCatalogResponder
     {
         private const string ServerVersion = "PostgreSQL 16.0 (BifrostQL)";
-        private const string DefaultSchema = "public";
+
+        /// <summary>
+        /// Which schema <c>current_schema()</c> names when the visible tables are in several: the
+        /// one a PostgreSQL or a SQL Server database puts its tables in unless told otherwise.
+        /// </summary>
+        private static readonly string[] PreferredSchemas = { "public", "dbo" };
+
         private const string DatabaseName = "bifrost";
 
         // The emulated catalog has no real pg roles; every synthesized relation is
@@ -100,8 +106,13 @@ namespace BifrostQL.Server.Pgwire
 
             // 1. Scalar introspection functions/keywords (version(), current_schema(), …)
             //    are not in the SELECT-FROM grammar, so match them before parsing.
-            var scalar = TryScalar(sql.Text, userContext);
-            if (scalar is not null)
+            var function = NormalizeScalar(sql.Text);
+            if (function is "select current_schema()" or "select current_schema")
+            {
+                var schemaModel = await executor.GetModelAsync(endpoint, userContext);
+                return Scalar("current_schema", CurrentSchema(PgCatalogVisibility.Project(schemaModel, userContext)));
+            }
+            if (TryScalar(function, userContext) is { } scalar)
                 return scalar;
 
             // 2. psql \d / \dt relation-list query: a pg_class ⋈ pg_namespace join with
@@ -159,15 +170,31 @@ namespace BifrostQL.Server.Pgwire
 
         // ---- scalar introspection -------------------------------------------
 
-        private static PgCatalogResponse? TryScalar(string sql, IDictionary<string, object?> userContext)
-        {
-            var normalized = sql.Trim().TrimEnd(';').Trim();
-            var lower = normalized.ToLowerInvariant();
+        private static string NormalizeScalar(string sql) => sql.Trim().TrimEnd(';').Trim().ToLowerInvariant();
 
-            (string Column, object? Value)? answer = lower switch
+        /// <summary>
+        /// A schema the caller's visible tables are really in, so <c>current_schema()</c> agrees
+        /// with the catalog and with the names a query can use. Null when no table is visible, as
+        /// PostgreSQL answers when no schema on the search path exists.
+        /// </summary>
+        private static string? CurrentSchema(IReadOnlyList<PgCatalogTable> visible)
+        {
+            var schemas = visible.Select(t => t.Table.TableSchema)
+                .Where(s => !string.IsNullOrEmpty(s))
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(s => s, StringComparer.Ordinal)
+                .ToList();
+            return PreferredSchemas
+                .Select(preferred => schemas.Find(s => string.Equals(s, preferred, StringComparison.OrdinalIgnoreCase)))
+                .FirstOrDefault(s => s is not null)
+                ?? schemas.FirstOrDefault();
+        }
+
+        private static PgCatalogResponse? TryScalar(string function, IDictionary<string, object?> userContext)
+        {
+            (string Column, object? Value)? answer = function switch
             {
                 "select version()" => ("version", ServerVersion),
-                "select current_schema()" or "select current_schema" => ("current_schema", DefaultSchema),
                 "select current_database()" or "select current_database" => ("current_database", DatabaseName),
                 "select current_catalog" => ("current_catalog", DatabaseName),
                 "select current_user" or "select session_user" or "select user"
@@ -175,11 +202,13 @@ namespace BifrostQL.Server.Pgwire
                 _ => null,
             };
 
-            if (answer is null)
-                return null;
+            return answer is null ? null : Scalar(answer.Value.Column, answer.Value.Value);
+        }
 
-            var columns = new[] { new PgResultColumn(answer.Value.Column, "varchar") };
-            var row = new Dictionary<string, object?> { [answer.Value.Column] = answer.Value.Value };
+        private static PgCatalogResponse Scalar(string column, object? value)
+        {
+            var columns = new[] { new PgResultColumn(column, "varchar") };
+            var row = new Dictionary<string, object?> { [column] = value };
             return new PgCatalogResponse(columns, new[] { (IReadOnlyDictionary<string, object?>)row });
         }
 

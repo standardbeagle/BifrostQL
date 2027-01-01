@@ -1,5 +1,6 @@
 // A person in a table that is both deferrable and purged by a ttl. A purge erases the person: the undo store keeps
-// none of their values, and an undo of an earlier change passes them over, also once somebody else has the key.
+// none of their values, and an undo of an earlier change passes them over, also once somebody else has the key. The same holds
+// for a person whom the database removes with their purged household (ON DELETE CASCADE).
 //
 //   bash tests/statewalk/erased-undo.sh     checks this model and drives BifrostQL through it, on SQLite and on PostgreSQL
 //
@@ -7,7 +8,7 @@
 // tried, so that guard is bound=#true.
 //
 // Not here, in DeferredErasureDialectTests: sets of several rows, held events, keys spelled otherwise, a purge that rolls
-// back, an undo that read its deltas before the purge, and the clean-up of a store written earlier.
+// back, an undo that read its deltas before the purge, cascades over several levels, and the clean-up of a store written earlier.
 model "erased-undo"
 fixture "one-person"    // ann has signed up under the key p1
 actor "oda" role="user"
@@ -38,6 +39,11 @@ machine "Person" {
         case "self is Live and change == 'held'" { to "Erased"; set "change" "'cleared'"; }
         case "self is Live" { to "Erased"; }
     }
+    action "purgeHousehold" environment=#true description="the household's ttl has passed: the database removes the person with it" {
+        roles "user"
+        case "self is Live and change == 'held'" { to "Erased"; set "change" "'cleared'"; }
+        case "self is Live" { to "Erased"; }
+    }
     action "signUp" description="somebody else takes the key" {
         roles "user"
         requires "self is Erased" bound=#true
@@ -59,6 +65,9 @@ variant "purge-leaves-the-store" expect="nothing-kept-of-the-erased" description
 }
 variant "purge-is-recorded" expect="nothing-kept-of-the-erased" description="the purge is a change like any other" {
     add "Person.purge" { case "self is Live" { to "Erased"; set "change" "'held'"; set "kept" #true; } }
+}
+variant "cascade-leaves-the-store" expect="nothing-kept-of-the-erased" description="a person who goes with their household keeps their deltas" {
+    add "Person.purgeHousehold" { case "self is Live and change == 'held'" { to "Erased"; set "kept" #true; } }
 }
 variant "undo-restores-the-erased" expect="the-erased-stay-gone" description="an undo does not look whether the row was erased" {
     add "Person.undo" { case "change == 'cleared'" { to "Live"; set "change" "'undone'"; set "back" #true; } }

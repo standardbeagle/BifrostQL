@@ -194,6 +194,12 @@ apply each breaking or behaviour-change step on the way.
   or `delete`, and a `scheduled` trigger needs `runOnTick: true` or a positive `intervalSeconds`. Without one of
   these the workflow loaded and never ran, and nothing said so. The error detail names the workflow and the key. A
   configuration with such a trigger has to be completed or the workflow removed.
+- **Breaking: a workflow that starts from a row BifrostQL wrote itself runs as the caller.** That row can be the
+  `audit_log` row of a state transition, a new API token or a saved connection. The workflow has the caller's identity,
+  roles and tenant, and each of its steps except `audit` follows the policy of the table it writes, as after a write the
+  caller made. If you have an `on-mutation` workflow on one of these tables, give its callers the actions its steps need
+  in `policy-actions`. A workflow that starts from a re-encrypted row can update another table with `encrypt` columns.
+
 - **Breaking: WordPress and Drupal account data is hidden unless you publish it.** In versions after NuGet
   `0.4.1326`, the columns `user_pass` and `user_activation_key` of `wp_users`, `activation_key` of `wp_signups` and
   `pass` of Drupal's `users_field_data`, and the tables `wp_usermeta` and Drupal's `sessions`, have

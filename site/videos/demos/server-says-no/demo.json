@@ -1,0 +1,78 @@
+{
+  "name": "server-says-no",
+  "posterAt": 38.0,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5461/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5461/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "The server says no, and says why",
+      "sub": "BifrostQL is a .NET library that serves your SQL schema as a GraphQL API and checks its writes against your rules and column limits."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Sam's import script inserts a customer, <#0.2#> and SQL Server's customers table takes it right in, even with name \"x\"."
+      },
+      {
+        "id": "n2",
+        "text": "The sign-up form would've caught it, but the import skips the form. At billing time, the invoice goes to \"none\"."
+      },
+      {
+        "id": "n3",
+        "text": "Sam's import already runs through BifrostQL, a .NET library serving your SQL schema as a GraphQL API, but it had no rules yet. Now appsettings.json sets them once for every client: a name needs at least two characters, and an email has to look like one."
+      },
+      {
+        "id": "n4",
+        "text": "Sam runs the same import again. <#0.25#> BifrostQL refuses it, and that one answer lists both faults so Sam can fix them together.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n5",
+        "text": "Sam sends a valid name and email. SQL Server adds new customer Ana Lind."
+      },
+      {
+        "id": "n6",
+        "text": "Nobody wrote a length rule for names. Sam tries one that's too long, <#0.2#> and it's refused anyway: BifrostQL read the 100-character limit from SQL Server's name column."
+      },
+      {
+        "id": "n7",
+        "text": "A form can fetch these same rules and limits with a single query, then check them before it sends anything."
+      },
+      {
+        "id": "n8",
+        "text": "That \"x\" row is still there, because it arrived before the rules. <#0.15#> They only check new writes through BifrostQL, and a direct SQL insert goes unchecked.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n9",
+        "at": "card-outro+0.35",
+        "text": "No customer like that gets through the import anymore."
+      }
+    ]
+  }
+}

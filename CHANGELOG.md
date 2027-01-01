@@ -260,6 +260,11 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A link request over the rate limit is answered with the headers of every other link answer.** The 429 now carries
+  `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
+- **`link-paths` refuses the GraphQL endpoint's own path.** A prefix such as `/graphql/`, or one under it, loaded without
+  a word and never opened a page. It now keeps the endpoint from loading, and the log names the prefix.
+
 - **PostgreSQL: a `char(n)` value read from a row finds that row again.** A key or filter value on a `character` column is
   compared in the column's type, so the padding PostgreSQL adds to a shorter value no longer matters.
 

@@ -151,6 +151,25 @@ apply each breaking or behaviour-change step on the way.
   needs approval, the row is queued; before, it was refused. A value that such a write stored in an `encrypt` column
   before this version is stored as it was sent: write it again to have it encrypted.
 
+- **`bifrostql_engine_active_connections` moves.** Nothing updated it. It now counts the admitted connections of
+  pgwire, RESP, LDAP (with LDAPS), gRPC and the binary WebSocket, by `adapter` label; `ldap` and `binary` are new
+  values. A door with nobody connected reads 0. Plain HTTP requests are not counted.
+- **`bifrostql_prometheus_last_success_timestamp_seconds` is the time the served series was collected.** It was the
+  time of the scrape, so a cached series looked newer than its data. A stale series now reports it too.
+- **OData `$metadata` declares `Precision` and `Scale` on decimal properties.** With no `Scale`, CSDL reads
+  `Edm.Decimal` as scale 0 although values carry decimals. The column's declared values are written, and
+  `Scale="variable"` where the column declares none and on SQLite, which does not keep to a declared scale.
+- **OData `$metadata` declares `Precision="7"` on date-time properties.** CSDL reads a missing one as whole seconds.
+- **OData responses carry `OData-Version: 4.0`,** on every response, errors included, as OData 4.0 requires.
+- **Each table's feed has its own Atom `<id>` and `rel="self"`.** Every feed used the configured `Link` for both.
+  `rel="self"` is now the feed's URL, built from `Link`'s scheme and host (never the request's `Host`), the
+  mounted path, the table and any `since`/`limit`; a `?token=` value is never included. `Link` is kept as
+  `rel="alternate"`. The feed `<id>` changes once; entry ids do not, so readers do not see old entries again.
+- **A syndication feed's `ETag` changes when the served feed changes.** An edited title, body or link used to keep
+  the old `ETag`, so a reader that revalidated got `304` and never saw the edit. The `ETag` is now computed from the
+  feed document itself. Only `If-None-Match` answers `304`: `If-Modified-Since` alone gets the whole feed, because
+  `Last-Modified` is the newest item timestamp, which an edit need not move. Readers refetch once after the upgrade.
+  Responses to a bearer token say `Cache-Control: private, no-cache`, so a cache asks again before it reuses one.
 - **gRPC write requests keep their field numbers when a column is added or dropped.** With a checked-in manifest, the
   fields of `Insert<Table>Request` and `Update<Table>Request` follow the numbers of `<Table>Row`, and a dropped column's
   number stays unused. A table that never lost a column keeps the numbers it had. A table whose manifest already

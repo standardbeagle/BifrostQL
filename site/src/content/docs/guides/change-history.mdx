@@ -1,0 +1,467 @@
+---
+title: "Record and Query Row Change History"
+description: "Record row changes in BifrostQL, query the trail with filters and tenant scope, or write to your own audit table."
+---
+
+import DemoVideo from '../../../components/DemoVideo.astro';
+
+Yesterday the trail tent in `dbo.products` cost `249.00`, today it costs `219.00`, and the table holds only the current price. BifrostQL's change history writes a trail row in the same transaction as each tracked mutation, so a recorded change and its history row commit together or not at all. An update captures `before` and `after` values, an insert captures the new values, and a delete captures the removed values.
+
+Only writes made through BifrostQL on opted-in tables and columns leave a trail row. That row holds only the tracked columns, including whatever database defaults, computed columns, and triggers on the same table wrote. Changes made directly in SQL, by another program, or by a trigger or cascade in another table leave no trail row. See [Temporal Change History](/BifrostQL/concepts/temporal-history/) for the concept overview and PostgreSQL, MySQL, and SQLite DDL, or [Data Retention and Right to Erasure](/BifrostQL/guides/retention/) for scheduled row expiry and erasure purges.
+
+<DemoVideo
+  scene="price-history"
+  title="Who changed this price? Change history in BifrostQL"
+  description="Tracking price edits on the shop products table in SQL Server, querying the trail for Dana and Sam, and spotting an out-of-band SQL update."
+/>
+
+## Create the history table
+
+This walkthrough starts from a running BifrostQL host on the SQL Server `shop` database from the [Quickstart](/BifrostQL/getting-started/), where `dbo.products` (`id`, `name`, `price`, `stock`) has product `1` (`Trail tent`) at `249.00`. Sign-in is optional for your first run: without authentication (or without `user-audit-key`), the mutations and trail query still work and `actor` stays `null`.
+
+BifrostQL publishes an existing database, so you create the history table yourself. Its nine contract columns are validated when the model loads (when BifrostQL reads your database schema and metadata rules, by default on the first request that needs it). Once you name a table as a history target, BifrostQL treats it as a system table, hiding it from generated queries, mutations, and protocol adapters (see [Limitations and system-table access](#limitations-and-system-table-access)).
+
+On SQL Server, create `dbo.__history` and an index for per-row lookups:
+
+```sql
+CREATE TABLE dbo.__history (
+    id              BIGINT IDENTITY(1,1) PRIMARY KEY,
+    entity          NVARCHAR(256) NOT NULL,
+    entity_id       NVARCHAR(256) NOT NULL,
+    op              NVARCHAR(16) NOT NULL,
+    actor           NVARCHAR(256) NULL,
+    changed_at      DATETIME2 NOT NULL,
+    before          NVARCHAR(MAX) NULL,
+    after           NVARCHAR(MAX) NULL,
+    changed_columns NVARCHAR(MAX) NULL
+);
+CREATE INDEX IX___history_entity ON dbo.__history (entity, entity_id, id DESC);
+```
+
+Using another engine? Copy its `CREATE TABLE` script from [Temporal Change History](/BifrostQL/concepts/temporal-history/#ddl) (`JSONB` on PostgreSQL, `JSON` on MySQL, `TEXT` on SQLite), then swap the schema prefix in the rules below (`dbo.` on SQL Server, `public.` on PostgreSQL, `main.` on SQLite).
+
+## Configure the metadata rules
+
+Add these rules to `BifrostQL:Metadata` in `appsettings.json`, one rule string per entry (see [Configuration](/BifrostQL/reference/configuration/)), and restart the host. They point the built-in `table` writer (the component that stores each recorded change in a database table) at `dbo.__history`, choose the user claim copied into `actor`, and opt `dbo.products` into tracking `name` and `price`:
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      ":root { history-table: dbo.__history; user-audit-key: user_id }",
+      "dbo.products { history: enabled; history-columns: name,price }"
+    ]
+  }
+}
+```
+
+Later rules go into that same `"Metadata"` array. A block shown over several lines is one rule and goes into the array as one string.
+
+- `:root { history-table: ... }` sets the shared history table. Any tracked table can override it (for example, `dbo.orders { history: enabled; history-table: dbo.orders_history }`) when its retention schedule, volume, or read policy differs.
+- `user-audit-key` names the claim from the caller's user context (the claims parsed from their auth token) to copy into `actor`. If your tables stamp `updated_by` columns through BifrostQL, `user-audit-key` reads that same claim. Pick a single-valued claim such as `user_id` or `id` as your [Authentication](/BifrostQL/guides/authentication/) setup writes it: a raw token claim like `sub` can arrive as an array or get renamed by the inbound claim map, and BifrostQL refuses a write when the `user-audit-key` claim holds multiple values.
+- `history` accepts `enabled` (inserts, updates, and deletes) or a comma-separated subset of `insert`, `update`, and `delete` (case-insensitive). Setting `history: update` tracks only field edits.
+- `history-columns` limits which columns appear in `before` and `after`; omit it to track every column. An update that changes no tracked column records nothing.
+- Every tracked table needs a primary key so each trail row can identify the row it describes. Composite primary keys work on updates (stored as JSON such as `{"product_id":1,"tier":"gold"}`), while inserting into a table whose composite key includes a database-generated column is refused.
+
+<a id="6-reading-the-trail"></a>
+## Record changes and read the trail
+
+Product `1` (`Trail tent`) starts at `249.00`. Signed in as `dana` (a caller whose bearer token supplies `user_id: "dana"` via [Authentication](/BifrostQL/guides/authentication/), or unauthenticated if you skipped sign-in), lower its price to `199`:
+
+```graphql
+mutation {
+  products(update: { id: 1, price: 199 })
+}
+```
+
+An update returns the row's key (`{"data":{"products":1}}`). Next, signed in as `sam`, raise the price to `219` with the same mutation.
+
+Every history-enabled table on the built-in `table` writer gets a generated `<table>History` root query field, so `dbo.products` gets `productsHistory`. Read product `1`'s trail by filtering `entity_id` on its canonicalized JSON primary key (`{"id":1}`; see [Temporal Change History](/BifrostQL/concepts/temporal-history/) for multi-column key ordering):
+
+```graphql
+{
+  productsHistory(
+    filter: { entity_id: { _eq: "{\"id\":1}" } }
+    sort: [id_asc]
+  ) {
+    total
+    data {
+      id
+      entity_id
+      op
+      actor
+      changed_at
+      before
+      after
+      changed_columns
+    }
+  }
+}
+```
+
+The query returns `total: 2`. Without sign-in, `actor` is `null` in both rows. The response below is shortened to Dana's row; Sam's row follows in `data` with `"actor": "sam"`, `before` price `199.00`, and `after` price `219.00`:
+
+```json
+{
+  "data": {
+    "productsHistory": {
+      "total": 2,
+      "data": [
+        {
+          "id": "1",
+          "entity_id": "{\"id\":1}",
+          "op": "update",
+          "actor": "dana",
+          "changed_at": "2026-12-31T20:58:34.0581122",
+          "before": "{\"name\":\"Trail tent\",\"price\":249.00}",
+          "after": "{\"name\":\"Trail tent\",\"price\":199.00}",
+          "changed_columns": "[\"price\"]"
+        }
+      ]
+    }
+  }
+}
+```
+
+A few details vary by column type and engine:
+
+- `changed_at` is always stored in UTC, whether or not the serialized text ends in `Z` (SQL Server's `DATETIME2` omits the offset).
+- `id` returns as a JSON string (`"1"`) when declared `BIGINT`, and as a JSON number on SQLite's `INTEGER` primary key.
+- On SQL Server, `entity_id` is `NVARCHAR(256)` and `before`, `after`, and `changed_columns` are `NVARCHAR(MAX)`; all four arrive as serialized JSON strings, as on SQLite (`TEXT`). On PostgreSQL (`JSONB`) and MySQL (`JSON`), they map to the `JSON` scalar and return parsed objects or arrays, such as `"entity_id": {"id": 1}` and `"before": {"name": "Trail tent", "price": 249}`.
+- On PostgreSQL, still pass a JSON string when filtering `entity_id` (`_eq: "{\"id\":1}"`, with or without a space after the colon). Passing an input object like `_eq: { id: 1 }` fails with `Expected type 'JSON', found {id: 1}`.
+
+### Filtering and paging the trail
+
+`<table>History` reuses the history table's filter type, sort enum, and paged type, exposing plain trail columns with no joins or relationships. You can filter on `entity_id`, `op` (`insert`, `update`, `delete`, or `erase`), `actor`, and `changed_at` ranges (`_gt`, `_lt`, `_gte`, `_lte`, `_between`), and page with `sort`, `limit`, `offset`, and `total`:
+
+```graphql
+{
+  productsHistory(
+    filter: {
+      op: { _eq: "update" }
+      actor: { _eq: "dana" }
+      changed_at: { _gte: "2026-01-01T00:00:00Z" }
+    }
+    sort: [id_desc]
+    limit: 50
+  ) {
+    total
+    data { id entity_id op actor changed_at before after changed_columns }
+  }
+}
+```
+
+Pass a full ISO-8601 timestamp such as `"2026-01-01T00:00:00Z"` to `changed_at`. On SQL Server, a date-only string like `"2026-01-01"` fails filter validation with `Expected type 'DateTime', found "2026-01-01".`, while the full timestamp works across all four engines.
+
+### What the trail skips, refuses, or misses
+
+- Updating an untracked column like `stock`, sending the same price again, or updating a missing row such as product `99` (returns `0`) writes no trail row.
+- Trying to forge `actor` in a mutation (`products(update: { id: 1, price: 218, actor: "dana" })`) fails with `In field 'actor': Unknown field.`, because `actor` always comes from the user context.
+- Running `UPDATE products SET price = 1.00 WHERE id = 1` directly in SQL leaves the trail at two rows. When Dana later sets the price back to `249` through BifrostQL, row 3 records `before` price `1.00` and `after` price `249.00`. Because row 2 ended at `219.00`, the gap shows that something changed the row outside the trail, though it can't tell you how or by whom.
+- If the history table breaks (for example, someone renames a column), tracked writes stop because recording shares the write's transaction. The mutation returns `A database error occurred while processing the request.` and rolls back, leaving `products` unchanged.
+
+<details>
+<summary>If configuration fails when the model loads</summary>
+
+When a history rule is invalid, the host stays up, every GraphQL request returns HTTP 200 with `"The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem."`, and the server log names the exact defect.
+
+Model load rejects the configuration when any of these happen:
+
+- A tracked table has no primary key.
+- The history table is missing any of the nine contract columns (the log lists all nine), or no `history-table` is set for the built-in `table` writer.
+- `history-columns` names an unknown or duplicate column.
+- `history` contains an unknown operation, logged as `Unknown history operation 'updates' in 'history'. Valid values: enabled, insert, update, delete.`
+- `history-table`, `history-columns`, or `history-writer` is set on a table without `history`.
+- The history table itself has `history` enabled.
+- A table on a custom writer sets `history-table`.
+- A table on the built-in writer combines `policy-row-scope` with `history`.
+- A tenant-filtered table lacks a matching scope column on the history table, or its tenant column name collides with one of the nine contract columns.
+
+</details>
+
+## What gets recorded
+
+| Write | What gets recorded |
+|-------|--------------------|
+| Insert | The writer records `after` only, using the database-generated key when the client didn't supply one. |
+| Update | The writer records `before` and `after`, with changed tracked columns in `changed_columns`. Nothing is recorded if none changed. |
+| Ordinary delete | A normal delete (including a caller's `_hardDelete`) records `before` only (`op = "delete"`), leaving earlier trail rows intact. |
+| Soft delete | A soft delete is an ordinary update of `deleted_at`. It records an `update` only when `deleted_at` is tracked (when `history-columns` is omitted or includes `deleted_at`), leaving earlier trail rows intact. |
+| Erasure purge (retention) | When BifrostQL's retention service physically deletes a tracked row (`retain` hard-purge, or `ttl` on a table without soft delete), the built-in writer deletes prior trail rows and inserts one payload-free tombstone (`op = "erase"`, `before` and `after` `null`, `changed_columns` `[]`) in the same transaction, even if `history` omits `delete`. |
+| Upsert that inserts | An upsert that creates a new row records an `insert`. |
+| Batch or nested graph save | Each tracked action in a batch or nested graph save that affects a row (and changes a tracked column on update) records its own trail row inside that operation's single transaction. |
+| Write that affects no row | A write matching zero rows, including an out-of-scope tenant or policy no-op, records nothing. |
+
+On a [custom writer plugin](#writing-to-your-own-audit-table), retention purges call `EraseAsync` instead, and throwing refuses the purge.
+
+BifrostQL reads the row back from the database after each write rather than echoing inputs, so database defaults, same-table triggers, and computed columns appear in `after` as stored.
+
+<a id="4-tenant-scoped-tables-add-the-scope-column"></a>
+## Tenant-scoped tables
+
+When a tracked table uses `tenant-filter`, its history table must include a column with the same name as the tracked table's tenant column. Model load fails if that column is missing or collides with any of the nine contract columns above. In this example, `dbo.products` must already have a filled `tenant_id` column; it isn't part of the starting table.
+
+```sql
+ALTER TABLE dbo.__history ADD tenant_id INT NULL;
+```
+
+```text
+:root {
+  history-table: dbo.__history;
+  user-audit-key: user_id;
+  tenant-context-key: org_id
+}
+dbo.products {
+  tenant-filter: tenant_id;
+  history: enabled;
+  history-columns: name,price
+}
+```
+
+Each trail row copies the tracked row's tenant value into `tenant_id` in the write's transaction: the after-image value on insert or update, and the before-image value on delete, even when `history-columns` excludes `tenant_id`.
+
+When a caller queries `productsHistory`, BifrostQL filters `tenant_id` against the caller's `tenant-context-key` claim (`org_id`), the same claim the base table checks. After one edit each, Dana (`org_id = 1`) and Sam (`org_id = 2`) see only their own organization's row. Nora, who has no `org_id` claim, gets `total: 0` from `productsHistory`, whereas the base `products` table refuses her with `ACCESS_DENIED`.
+
+If a shared history table serves tables with different tenant column names, add each column as nullable so each row fills only its own table's column, or give tables separate `history-table` overrides.
+
+:::caution[Backfill before you rely on scoped reads]
+Trail rows written before you added `tenant_id` hold `NULL` scope and stay invisible to scoped readers (before backfilling, Dana sees `total: 0`). The trail fails closed rather than leaking rows whose tenant is unknown.
+
+The backfill below was tested on SQL Server; it joins to the tracked table and checks the remaining `NULL` count. Because this join assigns every old trail row to the tenant the tracked row has today, use it only when rows never changed tenant and primary keys were never reused:
+
+```sql
+UPDATE h
+SET tenant_id = p.tenant_id
+FROM dbo.__history h
+JOIN dbo.products p ON p.id = CAST(JSON_VALUE(h.entity_id, '$.id') AS INT)
+WHERE h.entity = 'dbo.products' AND h.tenant_id IS NULL;
+
+SELECT COUNT(*) FROM dbo.__history
+WHERE entity = 'dbo.products' AND tenant_id IS NULL;
+```
+
+Because both statements filter on `entity = 'dbo.products'`, a wrong schema prefix updates zero rows and also returns `0` remaining `NULL`s. Look at `SELECT DISTINCT entity` on the history table first, then compare the number of updated rows with the trail rows you expect. The remaining `NULL` count catches rows whose product was deleted or has no tenant.
+
+On SQLite, if `tenant_id` was tracked in `before` and `after` at the time, you can backfill from the images instead with `UPDATE __history SET tenant_id = json_extract(COALESCE(after, before), '$.tenant_id') WHERE entity = 'main.products' AND tenant_id IS NULL`.
+:::
+
+## Authorization, policies, and masked columns
+
+A trail read on `<table>History` enforces entity isolation, the tracked table's `read` action, the history table's own policy, tenant scope (when configured), column masking, and (in versions after NuGet `0.4.1326`) row filters. Unlike the base table, `<table>History` also returns trail rows for soft-deleted records, so grant trail read access only to roles allowed to see every row of the table within their scope.
+
+### Entity isolation
+
+On a shared history table, BifrostQL always ANDs `entity = 'dbo.products'` with the caller's filter. A query such as `productsHistory(filter: { entity: { _eq: "dbo.orders" } })` returns `total: 0` and can never cross into another table's rows.
+
+### Policy checks on both tables
+
+If `policy-actions` on `dbo.products` doesn't grant `read` to the caller, `productsHistory` fails with `extensions.code: "ACCESS_DENIED"` and `"Access denied by authorization policy."`
+
+Authorization rules (`policy-default` and `policy-actions`) also run against the history target table. Under `:root { policy-default: deny }`, `dbo.__history` inherits `deny`, so non-admin callers are refused `productsHistory` unless you grant `policy-actions: read` on `dbo.__history`.
+
+Role names in brackets restrict an action to callers holding one of those grants; an action without brackets allows every caller. These rules let Eve (`auditor`) read `productsHistory` while refusing Dana (`manager`, who can read and update `products`) and Sam (`clerk`):
+
+```text
+:root {
+  history-table: dbo.__history;
+  user-audit-key: user_id;
+  policy-default: deny;
+  policy-admin-role: owner
+}
+dbo.products {
+  history: enabled;
+  history-columns: name,price;
+  policy-actions: read[manager,auditor], update[manager]
+}
+dbo.__history { policy-actions: read[auditor] }
+```
+
+### Encrypted and read-gated columns
+
+Recorded values of an [encrypted column](/BifrostQL/concepts/field-encryption/) are stored as ciphertext in `before` and `after`; exclude the column with `history-columns` if you don't want its ciphertext copied into the history table. On `productsHistory`, callers holding the column's `unmask-role` or the model's `policy-admin-role` see plaintext inside `before` and `after`, while every other caller sees the column's configured mask.
+
+Columns gated by `read-requires` or `policy-read-deny` on the tracked table are masked to `null`, or omitted when the column's `deny-mode` is `refuse` (see [Authorization](/BifrostQL/guides/authorization/)). Recorded images stay on disk for admins and database audits.
+
+Adding `read-requires` to any column turns on table-level policy enforcement, which denies every action not listed in `policy-actions`. Pair it with `policy-actions` on the table so callers can still read and update:
+
+```text
+dbo.products { history: enabled; history-columns: name,price; policy-actions: read, update }
+dbo.products.price { read-requires: manager }
+```
+
+In versions after NuGet `0.4.1326`, Sam doesn't see price-only edits in `data` or `total`; if `name` also changed, Sam gets `"price": null` and `"changed_columns": "[\"name\"]"`. Dana (`manager`) sees `249.00` and `199.00`.
+
+Those versions also withhold what the row does:
+
+- Blind-index columns aren't recorded; they and `visibility: hidden` columns are omitted from images and `changed_columns` (older entries too), and hidden or withheld key columns from `entity_id`.
+- A registered `IColumnReadGuard` on the tracked table omits refused columns and returns `null` for masked ones; withheld scope columns read `null`, so make them nullable.
+- `changed_columns` omits withheld columns. Updates with all changed columns withheld aren't in `data` or `total`; `auto-filter-bypass-role` still reads them with empty `changed_columns`.
+- Filtering or sorting on `before`, `after`, or `changed_columns` when any column is encrypted, hidden, or withheld, or on a withheld trail column, answers `ACCESS_DENIED`.
+
+### Row filters
+
+In versions after NuGet `0.4.1326`:
+
+- **`auto-filter`:** Add nullable history columns matching each `auto-filter` column's name, type, and size. Entries record those values (old on delete; profile-only filters on profile writes), and `<table>History` applies the filter, alternatives, bypass role, and missing-claim `ACCESS_DENIED`. Entries with `NULL` scope (older ones too) are read only by the bypass role until backfilled. A history table's own `auto-filter` or `policy-row-scope` wins. Missing columns warn at load without scoping; `:root { history-require-scope: enabled }` fails load. Profiles stopping this filter on the trail need `allowWidening`.
+- **Row filters in code:** A registered `IFilterTransformer` accepting a tracked table without its history table doesn't scope the trail; load warns once per table, or fails under `history-require-scope`. Apply it to a history column too, disable `history`, or use `IHistoryWriter`. Load calls `AppliesTo` with an empty user context and counts exceptions as matches, so decide by table; column-only transformers should return `false`.
+
+## Limitations and system-table access
+
+A table on the built-in `table` writer can't combine `policy-row-scope` with `history`, because the history table has no materialized column to re-apply the row-scoping expression to. Model load fails on that combination; remove the row scope, disable history, or use a [custom writer plugin](#writing-to-your-own-audit-table) that owns its read authorization.
+
+If another table's generated GraphQL field name equals `<table>History`, model load fails and names both tables. Rename one table or disable history.
+
+Every resolved history target (the model default and per-table overrides) is a system table with no root query, aggregate, pivot, or mutation field and no join or link navigation. Querying `{ __history { data { id } } }` fails with `Cannot query field '__history' on type 'database'.`, and non-GraphQL protocol adapters reject direct reads and writes against it with `ACCESS_DENIED`. Because clients query `<table>History` instead of the history table itself, you can give the history table any name, including `__history` (whose `__` prefix GraphQL reserves for introspection).
+
+Updates and deletes on a history-enabled table must target rows by primary key. When a tracked table enables `filtered-update: enabled`, calling `updateWhere` returns: `Filtered update of 'dbo.products' is not available while a mutation hook (approval, history, CDC) applies to this table — they need per-row semantics. Use the batch mutation instead.`
+
+If you enable `_rawQuery` (`raw-sql: enabled`), callers holding `raw-sql-role` (default `bifrost-raw-sql`) run read-only SQL directly under the database connection's permissions. Those queries bypass `<table>History` and skip its entity filter, tenant scope, row filters, and column masking.
+
+:::caution
+Whoever has been granted read rights on the history table in the database (through reporting, direct SQL, backups, or `_rawQuery` when enabled) can read every recorded value of every tracked column. That makes the history table as sensitive as the most sensitive column it tracks. Whoever has write rights on the history table in the database can edit the trail. Grant SQL permissions on the history table and `raw-sql-role` as deliberately as for a credentials table, and narrow `history-columns` to keep sensitive columns out of the trail.
+:::
+
+:::caution[Migrating from direct history-table queries]
+If you previously queried a published history table directly, switch to `<table>History`. Direct queries skipped entity isolation, tenant scope, and encrypted-image masking. Before removing old queries, test `<table>History` as a scoped caller to confirm tenant claims, `policy-actions: read` (under `policy-default: deny`), and backfilled scope columns return the expected rows.
+:::
+
+## Concurrency and statement overhead
+
+The before-image `SELECT` runs immediately before the write inside the same transaction and locks the row, preventing a concurrent transaction from committing in between and leaving a stale `before` image. A concurrent writer waits until this transaction finishes, or gets the engine's lock error or timeout.
+
+| Database | Pre-image lock form |
+|----------|---------------------|
+| SQL Server | The pre-image `SELECT` adds a `WITH (UPDLOCK)` table hint. |
+| PostgreSQL | The pre-image `SELECT` adds a trailing `FOR UPDATE`. |
+| MySQL | The pre-image `SELECT` adds a trailing `FOR UPDATE`. |
+| SQLite | No extra clause is needed, because whole-database write locking already serializes concurrent writers. |
+
+Only the before-image capture read requests an explicit lock; ordinary reads and the after-image read-back don't add one (the write itself already holds the row's lock).
+
+Inside the write's transaction, one recorded insert adds one after-image `SELECT` and one history `INSERT`. One recorded update adds one locked before-image `SELECT`, one after-image `SELECT`, and (when a tracked column changed) one history `INSERT`. One recorded delete adds one locked before-image `SELECT` and one history `INSERT`. Batch mutations group reads and history inserts, so per-row overhead is lower in a batch.
+
+Every tracked change adds a history row, so budget storage and schedule cleanup (see [Retention](#retention)).
+
+## Writing to your own audit table
+
+If your application already has an audit table (such as `app_audit` below), register a custom `IHistoryWriter` plugin and point tables at it. BifrostQL still captures the locked before-image, stored after-image, changed columns, and refusals; your plugin stores each record.
+
+:::caution[Protect an audit table in the same database]
+BifrostQL doesn't know where a plugin writes, so an audit table in the same database is served with CRUD like any other table. Hide it with `dbo.app_audit { visibility: hidden }` (your writer's SQL still reaches it), or use `policy-actions: read` if clients should read it. The built-in history table needs no such rule because it's a system table.
+:::
+
+Put the registration line in `Program.cs` next to `AddBifrostQL`, before any class declarations, and keep `AppAuditWriter` below it or in its own file:
+
+```csharp
+using System.Data.Common;
+using System.Text.Json;
+using BifrostQL.Core.Modules;
+using BifrostQL.Core.Modules.History;
+
+// In Program.cs, next to builder.Services.AddBifrostQL(...)
+builder.Services.AddSingleton<IHistoryWriter, AppAuditWriter>();
+
+public sealed class AppAuditWriter : IHistoryWriter
+{
+    public string Name => "app-audit";
+
+    public async ValueTask WriteAsync(HistoryRecord record, MutationObserverContext context)
+    {
+        await using var cmd = context.Connection!.CreateCommand();
+        cmd.Transaction = context.Transaction; // same transaction as the change
+        cmd.CommandText = """
+            INSERT INTO app_audit
+                (entity, entity_id, op, actor, changed_at, before_json, after_json, changed_columns)
+            VALUES
+                (@entity, @entity_id, @op, @actor, @changed_at, @before, @after, @changed_columns)
+            """;
+
+        AddParam(cmd, "@entity", record.Entity);
+        AddParam(cmd, "@entity_id", JsonSerializer.Serialize(record.Key));
+        AddParam(cmd, "@op", record.Operation.ToString().ToLowerInvariant());
+        AddParam(cmd, "@actor", record.Actor?.ToString());
+        AddParam(cmd, "@changed_at", record.ChangedAt);
+        AddParam(cmd, "@before", record.Before is null ? null : JsonSerializer.Serialize(record.Before));
+        AddParam(cmd, "@after", record.After is null ? null : JsonSerializer.Serialize(record.After));
+        AddParam(cmd, "@changed_columns", JsonSerializer.Serialize(record.ChangedColumns));
+
+        await cmd.ExecuteNonQueryAsync(context.CancellationToken);
+    }
+
+    // Called when a retention purge physically erases a row. An append-only store
+    // should throw, which refuses the purge.
+    public ValueTask EraseAsync(HistoryRecord record, MutationObserverContext context) =>
+        throw new InvalidOperationException("The audit log is append-only.");
+
+    private static void AddParam(DbCommand cmd, string name, object? value)
+    {
+        var p = cmd.CreateParameter();
+        p.ParameterName = name;
+        p.Value = value ?? DBNull.Value;
+        cmd.Parameters.Add(p);
+    }
+}
+```
+
+Point the model at `app-audit`, and override individual tables back to the built-in `table` writer when needed:
+
+```text
+:root { history-writer: app-audit }
+dbo.products { history: enabled }
+dbo.orders { history: enabled; history-writer: table; history-table: dbo.__history }
+```
+
+- `history-writer` works at `:root` and table level, defaulting to `table`.
+- A table on a custom writer can't set `history-table` (refused at model load) and gets no generated `<table>History` field, so reading the audit table is your application's job.
+- Because model load can't inspect dependency injection, an unregistered writer name lets the host start and fails the first recorded write with `"The table's history writer is not registered, so the change was refused."`, rolling back.
+- Exceptions in `WriteAsync` roll the mutation back; exceptions in `EraseAsync` refuse a retention purge and leave the row in place.
+
+<details>
+<summary>IHistoryWriter and HistoryRecord reference</summary>
+
+| Member | Type | Meaning |
+|--------|------|---------|
+| `IHistoryWriter.Name` | `string` | The writer name matched by `history-writer` (case-insensitive, unique; `table` is reserved). |
+| `IHistoryWriter.WriteAsync` | `ValueTask` | Your plugin stores one recorded insert, update, or delete on `context.Connection` and `context.Transaction`. |
+| `IHistoryWriter.EraseAsync` | `ValueTask` | Your plugin handles a physical retention erasure; throwing refuses the purge. |
+| `HistoryRecord.Table` | `IDbTable` | The tracked table metadata object. |
+| `HistoryRecord.Entity` | `string` | The schema-qualified table name (`schema.table`). |
+| `HistoryRecord.Key` | `IReadOnlyDictionary<string, object?>` | The canonicalized primary-key values by database column name (composite-key safe). |
+| `HistoryRecord.Operation` | `MutationType` | The actual write operation (`Insert` when an upsert inserted; `Delete` on `EraseAsync`). |
+| `HistoryRecord.Actor` | `object?` | The audit user from `user-audit-key`, or `null` for system, unauthenticated, or unset-key writes. |
+| `HistoryRecord.ChangedAt` | `DateTime` | The UTC timestamp when the change was recorded. |
+| `HistoryRecord.Before` | `IReadOnlyDictionary<string, object?>?` | The tracked column values before the write, or `null` on insert and erasure. |
+| `HistoryRecord.After` | `IReadOnlyDictionary<string, object?>?` | The tracked column values as stored after the write, or `null` on delete and erasure. |
+| `HistoryRecord.ChangedColumns` | `IReadOnlyList<string>` | The tracked columns that differed (all stored tracked columns on insert and delete; empty on erasure). |
+| `HistoryRecord.TenantScopeColumn` | `string?` | The tracked table's `tenant-filter` column name, or `null` when not tenant-filtered. |
+| `HistoryRecord.TenantScopeValue` | `object?` | The row's tenant value when `TenantScopeColumn` is set. |
+
+</details>
+
+## Retention
+
+BifrostQL doesn't age out trail rows on a time schedule, because dispute windows and regulatory minimums vary by domain. Prune aged rows with a scheduled database job, such as this SQL Server query:
+
+```sql
+-- Keep two years of trail.
+DELETE FROM dbo.__history WHERE changed_at < DATEADD(year, -2, SYSUTCDATETIME());
+```
+
+For how ordinary deletes, soft deletes, and retention erasures affect existing trail rows, see [What gets recorded](#what-gets-recorded) and [Right-to-erasure and the change-history trail](/BifrostQL/guides/retention/#right-to-erasure-and-the-change-history-trail).
+
+## Metadata key reference
+
+| Key | Scope | Default | Behavior |
+|-----|-------|---------|----------|
+| `history-table` | `:root`, table | None | BifrostQL writes trail rows to this `schema.table` when using the built-in `table` writer (required with `table`). |
+| `history` | table | Off | `enabled` records inserts, deletes, and updates that change a tracked column; a comma-separated subset of `insert`, `update`, and `delete` records only those (case-insensitive). |
+| `history-columns` | table | All columns | Only the listed columns appear in `before`, `after`, and `changed_columns`. |
+| `history-writer` | `:root`, table | `table` | BifrostQL routes trail writes to `table` or to a registered custom writer plugin with this name. |
+| `user-audit-key` | `:root` | None | BifrostQL copies this user-context claim into `actor`, or leaves `actor` as `null` when omitted. |
+
+## Related
+
+- [Temporal Change History](/BifrostQL/concepts/temporal-history/): concept overview, DDL for SQL Server, PostgreSQL, MySQL, and SQLite, and key canonicalization rules.
+- [Data Retention and Right to Erasure](/BifrostQL/guides/retention/): scheduled `retain` and `ttl` purges and how erasure tombstones the change-history trail.
+- [Rotating Field-Encryption Keys](/BifrostQL/guides/field-encryption/): online key rotation for encrypted columns recorded in history images.
+- [Row and Column Authorization Policies](/BifrostQL/guides/authorization/): `policy-default: deny`, `policy-actions`, column read masking, and `policy-row-scope`.

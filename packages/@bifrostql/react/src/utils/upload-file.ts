@@ -1,3 +1,4 @@
+import { canAccessUrl } from './dom-env';
 import type { BifrostClient } from '../hooks/use-bifrost-client';
 
 /** Options for {@link uploadFile}. */
@@ -124,10 +125,12 @@ function send(
     };
     // BifrostQL's own route answers a path, which belongs to the endpoint's
     // origin; a store answers a whole address.
-    const page = window.location.href;
+    // React Native has no page; an absolute endpoint needs none.
+    const page = canAccessUrl() ? window.location.href : undefined;
+    const base = endpoint ?? page;
     request.open(
       target.method,
-      new URL(target.uploadUrl, new URL(endpoint ?? page, page)).href,
+      new URL(target.uploadUrl, base && new URL(base, page)).href,
     );
     for (const [name, value] of Object.entries(target.headers)) {
       request.setRequestHeader(name, value);

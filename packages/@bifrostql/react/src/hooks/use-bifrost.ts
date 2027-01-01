@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useContext, useCallback } from 'react';
 import { BifrostContext } from '../components/bifrost-provider';
+import { useRetryUnlessExpired } from '../utils/auth-retry';
 import { executeWithConfig, defaultRetryDelay } from '../utils/graphql-client';
 import { bifrostCacheScope, bifrostQueryKey } from '../utils/invalidation';
 
@@ -18,7 +19,8 @@ export interface UseBifrostOptions {
   refetchOnWindowFocus?: boolean | 'always';
   /**
    * Number of retry attempts, or `false` to disable. When omitted, the
-   * QueryClient's own setting applies (TanStack Query's default is 3).
+   * QueryClient's own setting applies (TanStack Query's default is 3). An
+   * expired session (`BifrostAuthError`) is never retried.
    */
   retry?: number | false;
   /**
@@ -108,17 +110,17 @@ export function useBifrost<T = unknown>(
           : undefined
     : undefined;
 
+  const retryRead = useRetryUnlessExpired(queryKey, retry);
   const result = useQuery<T>({
     queryKey,
     queryFn: ({ signal }) =>
       executeWithConfig<T>(config, query, variables, { signal }),
     enabled,
+    retry: retryRead,
     // Only forward these when the caller set them. Passing a value
     // unconditionally — even `undefined` — overrides whatever the host
-    // configured on its QueryClient: `retry: false`, which a caller cannot
-    // otherwise turn off, and the `staleTime` that keeps server-prefetched
-    // data from refetching on hydration.
-    ...(retry !== undefined ? { retry } : {}),
+    // configured on its QueryClient, such as the `staleTime` that keeps
+    // server-prefetched data from refetching on hydration.
     ...(retryDelay !== undefined
       ? {
           retryDelay: (attempt: number) =>

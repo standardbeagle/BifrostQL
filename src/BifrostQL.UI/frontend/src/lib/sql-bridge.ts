@@ -2,8 +2,8 @@
  * Raw SQL execution over the Photino native bridge.
  *
  * This is a Photino-only channel: it runs SQL against the desktop host's
- * currently-active database connection entirely in-process via the `exec-sql`
- * bridge handler (see `Program.cs`). Nothing here touches the localhost
+ * currently-active database connection entirely in-process via the
+ * `exec-sql-script` bridge handler (`RawSqlBridgeHandler.cs`). Nothing here touches the localhost
  * HTTP/GraphQL surface, so it works even when the GraphQL endpoint has no
  * connection bound, and credentials never cross a socket.
  *
@@ -16,7 +16,6 @@ import {
   isAnyBridgeAvailable,
   probeBridgeAvailability,
   sendBridgeRequest,
-  type BridgeRequestOptions,
 } from "./native-bridge";
 
 export interface SqlColumn {
@@ -41,24 +40,39 @@ export interface SqlResult {
   truncated: boolean;
 }
 
-export interface ExecSqlOptions {
-  /** Named parameters bound as @name. Values: string | number | boolean | null. */
-  params?: Record<string, string | number | boolean | null>;
-  /** Cap on rows returned for result sets. Defaults to the host's value (1000). */
+/** One statement that ran: its result, or the host's error payload. */
+export type SqlScriptOutcome = { elapsedMs: number } & (
+  | { result: SqlResult; error?: undefined }
+  | { error: unknown; result?: undefined }
+);
+
+/**
+ * What became of a transaction the script did not commit: `none` was left open,
+ * it was `rolledBack`, or the connection was gone before the host could ask
+ * (`unknown`; the database undoes what was not committed).
+ */
+export type UncommittedTransaction = "none" | "rolledBack" | "unknown";
+
+export interface SqlScriptResult {
+  /** One per statement that ran. The host stops at the first error, so only the last can be one. */
+  outcomes: SqlScriptOutcome[];
+  transaction: UncommittedTransaction;
+}
+
+export interface ExecSqlScriptOptions {
+  /** Cap on rows returned per result set. Defaults to the host's value (1000). */
   maxRows?: number;
-  /** Command timeout in seconds. Defaults to the host's value (30). */
+  /** Command timeout per statement in seconds. Defaults to the host's value (30). */
   timeout?: number;
-  /**
-   * Bridge request timeout in ms. Defaults higher than the generic bridge
-   * default because a SQL query can legitimately run for many seconds.
-   */
-  bridgeTimeoutMs?: number;
 }
 
 // A long query can outlast the 10s generic bridge default. Pad the bridge-side
 // deadline well past the host command timeout so a slow-but-valid query reports
-// a real DB timeout rather than a premature bridge timeout.
-const DEFAULT_BRIDGE_TIMEOUT_MS = 60_000;
+// a real DB timeout rather than a premature bridge timeout. Per statement: the
+// script is one request.
+const BRIDGE_TIMEOUT_MS_PER_STATEMENT = 60_000;
+// setTimeout fires at once for a longer delay.
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 /**
  * Whether the raw-SQL channel is usable — inside Photino, or against a host
@@ -79,22 +93,15 @@ export function probeSqlBridge(): Promise<boolean> {
 }
 
 /**
- * Executes SQL against the host's active connection. Rejects with a
- * `BridgeError` if the bridge is unavailable, the host has no connection,
- * the query errors, or the request times out.
+ * Runs statements in order on the host's active connection, as one database
+ * session, and stops at the first error. A statement the database refuses is an
+ * outcome; this rejects with a `BridgeError` only when there is no answer at all
+ * (no bridge, no connection chosen, the request timed out).
  */
-export function execSql(
-  sql: string,
-  options?: ExecSqlOptions
-): Promise<SqlResult> {
-  const payload = {
-    sql,
-    params: options?.params,
-    maxRows: options?.maxRows,
-    timeout: options?.timeout,
-  };
-  const bridgeOptions: BridgeRequestOptions = {
-    timeoutMs: options?.bridgeTimeoutMs ?? DEFAULT_BRIDGE_TIMEOUT_MS,
-  };
-  return sendBridgeRequest<SqlResult>("exec-sql", payload, bridgeOptions);
+export function execSqlScript(statements: string[], options?: ExecSqlScriptOptions): Promise<SqlScriptResult> {
+  return sendBridgeRequest<SqlScriptResult>(
+    "exec-sql-script",
+    { statements, maxRows: options?.maxRows, timeout: options?.timeout },
+    { timeoutMs: Math.min(statements.length * BRIDGE_TIMEOUT_MS_PER_STATEMENT, MAX_TIMER_MS) },
+  );
 }

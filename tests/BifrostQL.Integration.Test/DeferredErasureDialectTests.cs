@@ -26,6 +26,7 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
     private const string Erased = "ERASED";
     private static readonly DateTime Now = new(2050, 6, 1, 0, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime LongAgo = new(2000, 1, 1);
+    private static readonly DateTime Later = new(2100, 1, 1);
     private static readonly Dictionary<string, object?> Nobody = new();
 
     private readonly PathCache<Inputs> _endpoints = new();
@@ -44,6 +45,8 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
     protected abstract string Identity { get; }
     /// <summary>Whether a text key finds its row in any letter case.</summary>
     protected virtual bool KeysIgnoreCase => false;
+    /// <summary>Whether a foreign key from a table to itself can cascade.</summary>
+    protected virtual bool SelfReferencesCascade => true;
     /// <summary>Whether a second transaction can write while one is open.</summary>
     protected virtual bool WritersRunTogether => true;
     protected virtual string Quoted(string name) => $"\"{name}\"";
@@ -63,6 +66,21 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
             $"CREATE TABLE sessions (id INT PRIMARY KEY, email {ShortText} NOT NULL, expires_at {Time} NOT NULL, version INT NOT NULL DEFAULT 1)",
             $"CREATE TABLE visits (id INT PRIMARY KEY, email {ShortText} NOT NULL, expires_at {Time} NOT NULL, deleted_at {Time} NULL, version INT NOT NULL DEFAULT 1)",
             $"CREATE TABLE notes (id INT PRIMARY KEY, account_id {ShortText} NOT NULL, email {ShortText} NOT NULL, stage {ShortText} NULL, salary INT NULL, version INT NOT NULL DEFAULT 1)",
+            // A household keeps no history itself. Its rows go with it over two levels, one way through a keyless hidden table.
+            $"CREATE TABLE households (id INT PRIMARY KEY, label {ShortText} NOT NULL, expires_at {Time} NOT NULL)",
+            // An index, not a constraint: a foreign key may reference either.
+            "CREATE UNIQUE INDEX households_label ON households (label)",
+            $"CREATE TABLE residents (id INT PRIMARY KEY, household_id INT NOT NULL, account_id {ShortText} NOT NULL, email {ShortText} NOT NULL, version INT NOT NULL DEFAULT 1, FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE)",
+            $"CREATE TABLE letters (id INT PRIMARY KEY, resident_id INT NOT NULL, body {ShortText} NOT NULL, FOREIGN KEY (resident_id) REFERENCES residents(id) ON DELETE CASCADE)",
+            $"CREATE TABLE flats (household {ShortText} NOT NULL, door INT NOT NULL UNIQUE, FOREIGN KEY (household) REFERENCES households(label) ON DELETE CASCADE)",
+            $"CREATE TABLE pets (id INT PRIMARY KEY, door INT NOT NULL, name {ShortText} NOT NULL, FOREIGN KEY (door) REFERENCES flats(door) ON DELETE CASCADE)",
+            // A fixed-length key: PostgreSQL and SQL Server pad it to the column's length.
+            "CREATE TABLE branches (code CHAR(10) PRIMARY KEY, household_id INT NOT NULL, FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE)",
+            $"CREATE TABLE staff (id INT PRIMARY KEY, branch_code CHAR(10) NOT NULL, name {ShortText} NOT NULL, FOREIGN KEY (branch_code) REFERENCES branches(code) ON DELETE CASCADE)",
+            $"CREATE TABLE badges (member_code {ShortText} NOT NULL, nr INT NOT NULL, email {ShortText} NOT NULL, version INT NOT NULL DEFAULT 1, PRIMARY KEY (member_code, nr), FOREIGN KEY (member_code) REFERENCES members(code) ON DELETE CASCADE)",
+            $"CREATE TABLE orders (id INT PRIMARY KEY, member_code {ShortText} NOT NULL, email {ShortText} NOT NULL, version INT NOT NULL DEFAULT 1, FOREIGN KEY (member_code) REFERENCES members(code) ON DELETE CASCADE)",
+            $"CREATE TABLE parcels (id INT PRIMARY KEY, order_id INT NOT NULL, email {ShortText} NOT NULL, version INT NOT NULL DEFAULT 1, FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE)",
+            $"CREATE TABLE folks (id INT PRIMARY KEY, sponsor_id INT NULL, email {ShortText} NOT NULL, expires_at {Time} NOT NULL, version INT NOT NULL DEFAULT 1{(SelfReferencesCascade ? ", FOREIGN KEY (sponsor_id) REFERENCES folks(id) ON DELETE CASCADE" : "")})",
             $"CREATE TABLE outbox (id {Identity}, aggregate {ShortText} NOT NULL, op {ShortText} NOT NULL, payload {Text} NOT NULL, tenant {ShortText} NULL, created_at {Time} NOT NULL, dispatched_at {Time} NULL, attempts INT NOT NULL DEFAULT 0, dead {Flag} NOT NULL, change_set_id BIGINT NULL, state {ShortText} NULL)",
             $"CREATE TABLE history (id {Identity}, entity {ShortText} NOT NULL, entity_id {ShortText} NOT NULL, op {ShortText} NOT NULL, actor {ShortText} NULL, changed_at {Time} NOT NULL, {Quoted("before")} {Text} NULL, {Quoted("after")} {Text} NULL, changed_columns {Text} NULL, account_id {ShortText} NULL)",
             $"CREATE TABLE change_sets (id {Identity}, state {ShortText} NOT NULL, undo_window_expires_at {Time} NOT NULL, requester {ShortText} NULL, tenant {ShortText} NULL, tables {Text} NOT NULL, created_at {Time} NOT NULL, applied_at {Time} NULL, reversed_at {Time} NULL)",
@@ -81,6 +99,16 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
             $"{Schema}.notes {{ {deferrable}; tenant-filter: account_id; policy-actions: read, create[editor], update[editor], delete[editor] }}",
             $"{Schema}.notes.stage {{ writable-values: open,closed }}",
             $"{Schema}.notes.salary {{ write-requires: payroll }}",
+            $"{Schema}.households {{ ttl: 1d after expires_at }}",
+            $"{Schema}.residents {{ {deferrable}; tenant-filter: account_id }}",
+            $"{Schema}.letters {{ history: enabled }}",
+            $"{Schema}.flats {{ visibility: hidden }}",
+            $"{Schema}.pets {{ visibility: hidden; history: enabled }}",
+            $"{Schema}.staff {{ history: enabled }}",
+            $"{Schema}.badges {{ {deferrable} }}",
+            $"{Schema}.orders {{ {deferrable} }}",
+            $"{Schema}.parcels {{ {deferrable} }}",
+            $"{Schema}.folks {{ {deferrable}; ttl: 1d after expires_at }}",
             $":root {{ history-table: {Schema}.history; outbox-table: {Schema}.outbox }}",
         })).LoadAsync();
         _endpoints.AddLoader(EndpointPath, () => Task.FromResult(new Inputs(new Dictionary<string, object?>
@@ -89,12 +117,13 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
         })));
 
         var history = new HistoryMutationHook();
+        var cascades = new CascadeErasureHook(history);
         _services = new ServiceCollection()
             .AddSingleton(history)
-            .AddSingleton(new BeforeCommitMutationHooks(new IBeforeCommitMutationHook[] { history }))
+            .AddSingleton(new BeforeCommitMutationHooks(new IBeforeCommitMutationHook[] { history, cascades }))
             .AddSingleton(new InTransactionMutationHooks(new IInTransactionMutationHook[]
             {
-                history, new DeferredDeltaMutationHook(), new OutboxMutationHook(), _failing,
+                history, cascades, new DeferredDeltaMutationHook(), new OutboxMutationHook(), _failing,
             }))
             .BuildServiceProvider();
         _mutations = new MutationIntentExecutor(_endpoints, new MutationTransformersWrap
@@ -389,6 +418,196 @@ public abstract class DeferredErasureDialectTestBase : IAsyncLifetime
         (await DeferredErasedRows.ClearRecordedErasuresAsync(_model, _connections)).Should().Be(0);
     }
 
+    [Fact]
+    public async Task APurge_ErasesTheRowsThatGoWithItsRow_AtEveryLevel()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await InsertHouseholdsAsync();
+        (await CountAsync("change_set_deltas", "before_image LIKE '%ann%' OR after_image LIKE '%ann%'")).Should().Be(2, "control: the deltas held the row");
+
+        await PurgeAsync(1);
+
+        foreach (var table in new[] { "households", "residents", "letters", "flats", "pets" })
+            (await CountAsync(table, "1=1")).Should().Be(1, $"{table} keeps the other household's row");
+        (await CountAsync("change_set_deltas", "before_image LIKE '%ann%' OR after_image LIKE '%ann%'")).Should().Be(0);
+        (await CountAsync("change_set_deltas", "inverse_op = 'erased' AND before_image IS NULL AND after_image IS NULL")).Should().Be(2);
+        (await CountAsync("history", $"{Quoted("before")} LIKE '%ann%' OR {Quoted("after")} LIKE '%ann%'")).Should().Be(0);
+        foreach (var (table, id) in new[] { ("residents", 10), ("letters", 100), ("pets", 1000) })
+        {
+            var row = $"entity = '{Schema}.{table}' AND entity_id = '{{\"id\":{id}}}'";
+            (await CountAsync("history", row)).Should().Be(1);
+            (await CountAsync("history", $"{row} AND op = 'erase'")).Should().Be(1);
+        }
+        (await CountAsync("history", "op = 'erase' AND account_id = 'acme'")).Should().Be(1, "the resident's entry keeps its tenant");
+        (await CountAsync("history", "op = 'erase'")).Should().Be(3);
+        (await CountAsync("history", $"{Quoted("after")} LIKE '%bob%'")).Should().Be(3);
+        (await CountAsync("change_set_deltas", "inverse_op = 'delete' AND after_image LIKE '%bob%'")).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task APurge_ErasesRowsOfItsOwnTableThatGoWithItsRow_AlsoInACycle()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        Assert.SkipUnless(SelfReferencesCascade, "the database refuses a cascade from a table to itself");
+        foreach (var (id, sponsor) in new[] { (1, (int?)null), (2, 1), (3, 2), (4, null) })
+            await WriteAsync(MutationIntentAction.Insert, "folks", new()
+            {
+                ["id"] = id, ["sponsor_id"] = sponsor, ["email"] = id == 4 ? "bob@example.com" : "ann@example.com", ["expires_at"] = id == 1 ? LongAgo : Later,
+            });
+        await ExecAsync("UPDATE folks SET sponsor_id = 3 WHERE id = 1");
+
+        await PurgeAsync(1);
+
+        (await CountAsync("folks", "1=1")).Should().Be(1);
+        (await CountAsync("change_set_deltas", "before_image LIKE '%ann%' OR after_image LIKE '%ann%'")).Should().Be(0);
+        (await CountAsync("change_set_deltas", "after_image LIKE '%bob%'")).Should().Be(1);
+        (await CountAsync("history", $"{Quoted("after")} LIKE '%ann%'")).Should().Be(0);
+        (await CountAsync("history", "op = 'erase'")).Should().Be(3);
+    }
+
+    [Fact]
+    public async Task APurge_FollowsAFixedLengthKeyThatIsShorterThanItsColumn()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await ExecAsync("INSERT INTO households (id, label, expires_at) VALUES (1, 'h1', '2000-01-01 00:00:00')");
+        await ExecAsync("INSERT INTO branches (code, household_id) VALUES ('NY', 1)");
+        await WriteAsync(MutationIntentAction.Insert, "staff", new() { ["id"] = 1, ["branch_code"] = "NY", ["name"] = "ann" });
+
+        await PurgeAsync(1);
+
+        (await CountAsync("staff", "1=1")).Should().Be(0, "control: the row went with the branch");
+        (await CountAsync("history", "op = 'erase'")).Should().Be(1);
+        (await CountAsync("history", $"{Quoted("after")} LIKE '%ann%'")).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task APurgeThatRollsBack_LeavesTheRowsThatWouldHaveGoneWithItsRow()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await InsertHouseholdsAsync();
+        _failing.On = true;
+
+        await PurgeAsync(0);
+
+        (await CountAsync("residents", "1=1")).Should().Be(2);
+        (await CountAsync("change_set_deltas", "inverse_op <> 'erased' AND after_image LIKE '%ann%'")).Should().Be(2);
+        (await CountAsync("history", "op = 'erase'")).Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ClearRecordedErasures_AlsoClearsRowsThatWentWithAnErasedRow(bool keyIsUsedAgain)
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        Dictionary<string, object?> Order(int id, string member) => new() { ["id"] = id, ["member_code"] = member, ["email"] = "ann@example.com" };
+        await InsertMemberAsync("M1", "ann@example.com");
+        await InsertMemberAsync("M2", "bob@example.com");
+        foreach (var id in new[] { 1, 2, 3 })
+            await WriteAsync(MutationIntentAction.Insert, "orders", Order(id, KeysIgnoreCase ? "m1" : "M1"));
+        await WriteAsync(MutationIntentAction.Insert, "parcels", new() { ["id"] = 1, ["order_id"] = 1, ["email"] = "ann@example.com" });
+        // Neither of these goes with M1: one is deleted before, the other belongs to M2 by then.
+        await WriteAsync(MutationIntentAction.Delete, "orders", new() { ["id"] = 2 });
+        await WriteAsync(MutationIntentAction.Update, "orders", new() { ["id"] = 3, ["member_code"] = "M2", ["version"] = 1 });
+        await Task.Delay(20);
+        await ExecAsync("DELETE FROM members WHERE code = 'M1'");
+        await ExecAsync("INSERT INTO history (entity, entity_id, op, changed_at) " +
+            $"VALUES ('{Schema}.members', '{{\"code\":\"M1\"}}', 'erase', '{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss.ffffff}')");
+        await Task.Delay(20);
+        (await CountAsync("orders", "id = 1")).Should().Be(0, "control: the order went with its member");
+        if (keyIsUsedAgain)
+            await WriteAsync(MutationIntentAction.Insert, "orders", Order(1, "M2"));
+
+        (await DeferredErasedRows.ClearRecordedErasuresAsync(_model, _connections)).Should().Be(3, "the member, its order and the order's parcel");
+
+        string Of(string table) => $"{Quoted("table")} = '{Schema}.{table}'";
+        (await CountAsync("change_set_deltas", $"{Of("parcels")} AND after_image IS NOT NULL")).Should().Be(0);
+        (await CountAsync("change_set_deltas", $"{Of("orders")} AND inverse_op = 'erased'")).Should().Be(1);
+        (await CountAsync("change_set_deltas", $"{Of("orders")} AND inverse_op <> 'erased'")).Should().Be(keyIsUsedAgain ? 5 : 4);
+        (await DeferredErasedRows.ClearRecordedErasuresAsync(_model, _connections)).Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ClearRecordedErasures_TellsRowsApartWhoseKeysDifferInLetterCaseOnly(bool otherIsErasedLater)
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        Assert.SkipWhen(KeysIgnoreCase, "the two keys are one");
+        foreach (var (code, email) in new[] { ("M1", "ann@example.com"), ("m1", "bob@example.com") })
+        {
+            await InsertMemberAsync(code, email);
+            await WriteAsync(MutationIntentAction.Insert, "badges", new() { ["member_code"] = code, ["nr"] = 1, ["email"] = email });
+        }
+        await EraseAsync("M1");
+        if (otherIsErasedLater)
+        {
+            // The key of the badge that went is used again before the other member goes.
+            await ExecAsync("INSERT INTO members (code, email, version) VALUES ('M1', 'cat@example.com', 1)");
+            await WriteAsync(MutationIntentAction.Insert, "badges", new() { ["member_code"] = "M1", ["nr"] = 1, ["email"] = "cat@example.com" });
+            await Task.Delay(20);
+            await EraseAsync("m1");
+        }
+
+        await DeferredErasedRows.ClearRecordedErasuresAsync(_model, _connections);
+
+        (await CountAsync("change_set_deltas", "after_image LIKE '%ann%'")).Should().Be(0);
+        (await CountAsync("change_set_deltas", "after_image LIKE '%bob%'")).Should().Be(otherIsErasedLater ? 0 : 2);
+        (await CountAsync("change_set_deltas", "after_image LIKE '%cat%'")).Should().Be(otherIsErasedLater ? 1 : 0);
+
+        async Task EraseAsync(string code)
+        {
+            await Task.Delay(20);
+            await ExecAsync($"DELETE FROM members WHERE code = '{code}'");
+            await ExecAsync("INSERT INTO history (entity, entity_id, op, changed_at) " +
+                $"VALUES ('{Schema}.members', '{{\"code\":\"{code}\"}}', 'erase', '{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss.ffffff}')");
+            await Task.Delay(20);
+        }
+    }
+
+    [Fact]
+    public async Task APurgeOfARowWithTenThousandChildren_ErasesThemAll()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        const int children = 10_000;
+        await ExecAsync("INSERT INTO households (id, label, expires_at) VALUES (1, 'h1', '2000-01-01 00:00:00')");
+        foreach (var ids in Enumerable.Range(1, children).Chunk(500))
+        {
+            string Rows(Func<int, string> row) => string.Join(",", ids.Select(id => $"({row(id)})"));
+            await ExecAsync($"INSERT INTO residents (id, household_id, account_id, email) VALUES {Rows(id => $"{id}, 1, 'acme', 'ann@example.com'")}");
+            await ExecAsync($"INSERT INTO change_set_deltas (change_set_id, {Quoted("table")}, pk, op, inverse_op, after_image, created_at) VALUES " +
+                Rows(id => $"1, '{Schema}.residents', '{{\"id\":{id}}}', 'insert', 'delete', '{{\"id\":{id},\"email\":\"ann@example.com\"}}', '2026-01-01 00:00:00'"));
+            await ExecAsync($"INSERT INTO history (entity, entity_id, op, changed_at, {Quoted("after")}, account_id) VALUES " +
+                Rows(id => $"'{Schema}.residents', '{{\"id\":{id}}}', 'insert', '2026-01-01 00:00:00', '{{\"email\":\"ann@example.com\"}}', 'acme'"));
+        }
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        await PurgeAsync(1);
+        TestContext.Current.TestOutputHelper?.WriteLine($"{GetType().Name}: a purge of a row with {children} children took {clock.ElapsedMilliseconds} ms");
+
+        (await CountAsync("residents", "1=1")).Should().Be(0);
+        (await CountAsync("change_set_deltas", "inverse_op = 'erased' AND after_image IS NULL")).Should().Be(children);
+        (await CountAsync("history", "op = 'erase'")).Should().Be(children);
+        (await CountAsync("history", "op <> 'erase'")).Should().Be(0);
+    }
+
+    /// <summary>Two households, ann's expired and bob's not, each with a resident, a letter, a flat and a pet.</summary>
+    private async Task InsertHouseholdsAsync()
+    {
+        var acme = new Dictionary<string, object?> { ["tenant_id"] = "acme" };
+        foreach (var (n, name, expires) in new[] { (1, "ann", "2000-01-01 00:00:00"), (2, "bob", "2100-01-01 00:00:00") })
+        {
+            await ExecAsync($"INSERT INTO households (id, label, expires_at) VALUES ({n}, 'h{n}', '{expires}')");
+            await WriteAsync(MutationIntentAction.Insert, "residents", new() { ["id"] = n * 10, ["household_id"] = n, ["account_id"] = "acme", ["email"] = $"{name}@example.com" }, acme);
+            await WriteAsync(MutationIntentAction.Insert, "letters", new() { ["id"] = n * 100, ["resident_id"] = n * 10, ["body"] = $"Dear {name}" });
+            await ExecAsync($"INSERT INTO flats (household, door) VALUES ('h{n}', {n})");
+            await ExecAsync($"INSERT INTO pets (id, door, name) VALUES ({n * 1000}, {n}, '{name}''s cat')");
+            // A hidden table takes no write here; its history is from before it was hidden.
+            await ExecAsync($"INSERT INTO history (entity, entity_id, op, changed_at, {Quoted("after")}) VALUES ('{Schema}.pets', '{{\"id\":{n * 1000}}}', 'insert', '2026-01-01 00:00:00', '{{\"name\":\"{name}\"}}')");
+        }
+        await WriteAsync(MutationIntentAction.Update, "residents", new() { ["id"] = 10, ["email"] = "ann2@example.com", ["version"] = 1 }, acme);
+    }
+
     /// <summary>MySQL reads a backslash in a string as an escape.</summary>
     protected virtual string Literal(string text) => text;
 
@@ -520,6 +739,7 @@ public sealed class SqlServerDeferredErasureDialectTests : DeferredErasureDialec
     protected override bool Available => TestDatabases.IsConfigured(TestEngine.SqlServer);
     protected override string Schema => "dbo";
     protected override bool KeysIgnoreCase => true;
+    protected override bool SelfReferencesCascade => false;
     protected override string Text => "NVARCHAR(MAX)";
     protected override string ShortText => "NVARCHAR(200)";
     protected override string Time => "DATETIME2";
@@ -570,6 +790,23 @@ public sealed class MySqlDeferredErasureDialectTests : DeferredErasureDialectTes
     protected override string Time => "DATETIME(6)";
     protected override string Identity => "INT AUTO_INCREMENT PRIMARY KEY";
     protected override string Quoted(string name) => $"`{name}`";
+
+    [Fact]
+    public async Task TheSchemaRead_ReturnsACascadeIntoAnotherDatabase()
+    {
+        Assert.SkipUnless(Available, "test database environment variable not set");
+        await using var other = await TestDatabases.CreateAsync(TestEngine.MySql, "deferred_erased_other");
+        await ExecAsync($"CREATE TABLE {other.Name}.notes (id INT PRIMARY KEY, household_id INT NOT NULL, FOREIGN KEY (household_id) REFERENCES {Schema}.households(id) ON DELETE CASCADE)");
+        await ExecAsync($"CREATE TABLE {other.Name}.plain (id INT PRIMARY KEY, household_id INT NOT NULL, FOREIGN KEY (household_id) REFERENCES {Schema}.households(id))");
+        await using var connection = new BifrostQL.MySql.MySqlDbConnFactory(_db!.ConnectionString).GetConnection();
+        await connection.OpenAsync();
+
+        var schema = await new BifrostQL.MySql.MySqlSchemaReader().ReadSchemaAsync(connection);
+        // The two databases are dropped at the same time, which deadlocks while a foreign key links them.
+        await ExecAsync($"DROP TABLE {other.Name}.notes, {other.Name}.plain");
+
+        schema.ForeignKeys.Where(key => key.ChildTableSchema == other.Name).Select(key => key.ChildTableName).Should().Equal("notes");
+    }
 
     protected override async Task<IDbConnFactory> CreateDatabaseAsync()
     {

@@ -53,6 +53,20 @@ describe("KPI card", () => {
     expect(summary.trend).toEqual([1000, 880, 400]);
   });
 
+  // A DATE column's range is date text: its last day compared as text with a date-time read as past.
+  it("counts a date-only period as running until its last day is over", () => {
+    const dated: ChartData = { kind: "cartesian", points: [
+      { category: "Q3 2026", values: { "sum:total": 1000 }, range: ["2026-07-01", "2026-09-30"] },
+      { category: "Q4 2026", values: { "sum:total": 903 }, range: ["2026-10-01", "2026-12-31"] },
+    ] };
+    const lastDay = kpiSummary(dated, revenue, new Date(2026, 11, 31, 14));
+    expect(lastDay.period).toBe("Q3 2026");
+    expect(lastDay.toDate).toEqual({ period: "Q4 2026", value: 903 });
+    const after = kpiSummary(dated, revenue, new Date(2027, 0, 1, 0));
+    expect(after.period).toBe("Q4 2026");
+    expect(after.toDate).toBeUndefined();
+  });
+
   it("compares with nothing across a missing period", () => {
     const gapped: ChartData = { kind: "cartesian", points: [data.points[0], data.points[2]] };
     const summary = kpiSummary(gapped, revenue, new Date(2026, 0, 1));

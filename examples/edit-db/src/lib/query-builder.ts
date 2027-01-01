@@ -11,6 +11,7 @@ import { coerceForGql, gqlTypeOf } from './fk';
 import { resolveChildJoin, childFieldName } from './polymorphic';
 import { anchorJoinFor, isComposite } from './fk';
 import { isBinaryDbType, isDeferredGridColumn } from './content-detect';
+import { columnDateKind } from './format-value';
 import { labelColumnOf } from './row-label';
 
 /**
@@ -163,6 +164,24 @@ function isFilterOperator(value: unknown, paramType: string): value is string {
 export function getFilterOperators(paramType: string): string[] {
     const baseType = paramType.replace("!", "");
     return columnFilterOperators[baseType] ?? columnFilterOperators.String;
+}
+
+/**
+ * The operators a column's filter offers. A date column compares whatever scalar
+ * it travels as: `date` on every engine, and PostgreSQL's timestamps, are String.
+ */
+export function getColumnFilterOperators(column: Pick<Column, "paramType" | "dbType">): string[] {
+    return columnDateKind(column) ? NUMERIC_OPERATORS : getFilterOperators(column.paramType);
+}
+
+/**
+ * The timestamp scalar whose day bounds a date-time column takes, when the
+ * column travels as String: with the local offset if the column keeps a zone.
+ */
+function dayBoundType(column: Column, gqlType: string): string {
+    if (columnDateKind(column) !== "datetime") return gqlType;
+    const zoned = /^(timestamptz$|timestamp with )/i.test(column.dbType ?? "");
+    return zoned || gqlType === "DateTimeOffset" ? "DateTimeOffset" : "DateTime";
 }
 
 function noFilter(): FilterResult {
@@ -438,7 +457,9 @@ export function buildColumnFilters(columnFilters: ColumnFiltersState, table: Tab
             if (tuple) clauses.push(tuple);
             continue;
         }
-        if (!isFilterOperator(filterValue.operator, col.paramType)) {
+        // A String date column also keeps the text operators: a saved link may hold one.
+        if (!isFilterOperator(filterValue.operator, col.paramType)
+            && !getColumnFilterOperators(col).includes(filterValue.operator)) {
             errors.push(`Operator '${String(filterValue.operator)}' is not supported for column '${cf.id}'.`);
             continue;
         }
@@ -452,7 +473,7 @@ export function buildColumnFilters(columnFilters: ColumnFiltersState, table: Tab
 
         // Validated as the UI operator above; emitted as the WIRE operator here,
         // which for a date-only bound on a timestamp column may widen to a range.
-        const wire = toWireFilter(filterValue.operator, filterValue.value, gqlType);
+        const wire = toWireFilter(filterValue.operator, filterValue.value, dayBoundType(col, gqlType));
 
         if (wire.operator === "_between" || wire.operator === "_nbetween") {
             const range = wire.value as [unknown, unknown];
@@ -1120,11 +1141,10 @@ export function buildQueryRequest(
     // claims are active — that query returns rows the user believes are filtered
     // out, and select-all + Delete over it destroys the wrong rows. Same refusal
     // shape as the unresolvable-drill branch: null, and the caller reports it.
-    // A by-id or drill grid applies only its own column filters (the header
-    // filter belongs to the main grid), as before.
-    const scoped = !!id;
+    // On a by-id or drill grid the filters narrow the rows inside its scope;
+    // which grid reads the URL's quick search is the caller's to say.
     if (collectFilterErrors(table, filterString, columnFilters).length > 0) return null;
-    const { filter } = gridFilterInput(table, scoped ? '' : filterString, columnFilters);
+    const { filter } = gridFilterInput(table, filterString, columnFilters);
 
     if (id && (filterColumn || filterTable)) {
         return buildDrillQuery(table, schema, tableSchema, dataColumns, allFields, filter, id, filterTable, filterColumn, forExport);
@@ -1135,6 +1155,33 @@ export function buildQueryRequest(
     }
 
     return buildListQuery(table, filter, allFields);
+}
+
+/**
+ * The scope of a grid opened by key, as a `TableFilter<T>Input` value, for a
+ * reader that takes only a filter (Visualize). Undefined for an unscoped grid;
+ * null when a root filter cannot express the scope (a composite or polymorphic
+ * drill, which traverses the parent).
+ */
+export function scopeFilterInput(
+    table: Table,
+    schema: SchemaContextValue,
+    id?: string,
+    filterTable?: string,
+    filterColumn?: string,
+): Record<string, unknown> | null | undefined {
+    if (!id) return undefined;
+    if (filterTable || filterColumn) {
+        const drill = resolveDrillDown(table, schema, filterTable, filterColumn);
+        if (!drill || !canFlatFilterDrill(drill)) return null;
+        return { [drill.childJoin.destinationColumnNames[0]]: { _eq: buildPkEqVariables(id, drill.parentTable).id } };
+    }
+    const keys = getPkTypes(table);
+    if (keys.length === 0) return null;
+    const variables = buildPkEqVariables(id, table);
+    if (keys.length === 1) return { [keys[0].name]: { _eq: variables.id } };
+    if (keys.some((key) => !(`pk_${key.name}` in variables))) return null;
+    return { and: keys.map((key) => ({ [key.name]: { _eq: variables[`pk_${key.name}`] } })) };
 }
 
 /** The grid document alone; see {@link buildQueryRequest} for its variables. */

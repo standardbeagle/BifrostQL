@@ -131,7 +131,16 @@ namespace BifrostQL.Core.Resolvers
                                 var readable =
                                     Evaluator.IsColumnAllowed(policy, c.DbName, PolicyDirection.Read, identity).Allowed
                                     && Evaluator.GetReadDisposition(policy, c.DbName, identity) == ReadColumnDisposition.Allow;
-                                var writable =
+                                // A column only the server fills: a value sent for it is refused
+                                // or replaced, whatever the policy says of the caller.
+                                var isReadOnly = c.IsIdentity || c.IsComputed ||
+                                             c.CompareMetadata(MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.CreatedOn) ||
+                                             c.CompareMetadata(MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.CreatedBy) ||
+                                             c.CompareMetadata(MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.UpdatedOn) ||
+                                             c.CompareMetadata(MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.UpdatedBy) ||
+                                             c.CompareMetadata(MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.DeletedOn) ||
+                                             c.CompareMetadata(MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.DeletedBy);
+                                var writable = !isReadOnly &&
                                     Evaluator.IsColumnAllowed(policy, c.DbName, PolicyDirection.Write, identity).Allowed;
                                 // Effective declarative validation rules — same derivation the
                                 // server-side validator uses, so clients can mirror enforcement.
@@ -175,13 +184,7 @@ namespace BifrostQL.Core.Resolvers
                                     isPrimaryKey = c.IsPrimaryKey,
                                     isUnique = c.IsUnique,
                                     isIdentity = c.IsIdentity,
-                                    isReadOnly = c.IsIdentity || c.IsComputed ||
-                                                 c.CompareMetadata(MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.CreatedOn) ||
-                                                 c.CompareMetadata(MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.CreatedBy) ||
-                                                 c.CompareMetadata(MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.UpdatedOn) ||
-                                                 c.CompareMetadata(MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.UpdatedBy) ||
-                                                 c.CompareMetadata(MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.DeletedOn) ||
-                                                 c.CompareMetadata(MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.DeletedBy),
+                                    isReadOnly,
                                     isCreatedOnColumn = c.CompareMetadata(MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.CreatedOn),
                                     isCreatedByColumn = c.CompareMetadata(MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.CreatedBy),
                                     isUpdatedOnColumn = c.CompareMetadata(MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.UpdatedOn),

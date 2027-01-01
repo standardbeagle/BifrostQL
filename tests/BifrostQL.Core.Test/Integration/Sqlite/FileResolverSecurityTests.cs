@@ -133,11 +133,13 @@ public sealed class FileResolverSecurityTests : IAsyncLifetime
         IDbModel model,
         IServiceProvider services,
         IDictionary<string, object?> userContext,
-        IDictionary<string, object?> arguments)
+        IDictionary<string, object?> arguments,
+        CancellationToken cancellationToken = default)
     {
         var schema = DbSchema.FromModel(model);
         return new FakeFieldContext
         {
+            CancellationToken = cancellationToken,
             Arguments = arguments,
             UserContext = userContext,
             RequestServices = services,
@@ -341,6 +343,57 @@ public sealed class FileResolverSecurityTests : IAsyncLifetime
         log.Warnings.Should().ContainSingle(l => l.Contains("Could not delete orphaned upload")
             && l.Contains("main.documents.file_data") && l.Contains("it remains in storage"));
     }
+
+    /// <summary>A store that fails answers what <c>insertWithFiles</c> answers, and its own text is only logged.</summary>
+    [Fact]
+    public async Task Upload_WhoseStoreFails_SaysTheFileWasNotStored_AndWritesNothing()
+    {
+        var model = await LoadModelAsync();
+        var services = BuildServices(mutationTransformers: new IMutationTransformer[] { new TenantMutationTransformer() });
+        var providerFactory = new StorageProviderFactory();
+        providerFactory.RegisterProvider(new ExplodingStorageProvider());
+
+        using var log = new BifrostQL.Core.Test.ErrorSinkCapture();
+        var act = async () => await new FileUploadResolver(new FileStorageService(providerFactory)).ResolveAsync(
+            BuildContext(model, services, Tenant(1), UploadToDocumentOne()));
+
+        var error = (await act.Should().ThrowAsync<BifrostExecutionError>()).Which;
+        error.ErrorCode.Should().Be(FileStorageErrors.StorageFailedCode);
+        error.Message.Should().Be("The file could not be stored, so nothing was written.");
+        Errors(log).Should().ContainSingle(l => l.Contains("main.documents.file_data"));
+        GetFileDataColumn(1).Should().BeNull();
+    }
+
+    /// <summary>A caller who went away is not a failing store: the cancellation passes as it is.</summary>
+    [Fact]
+    public async Task Upload_TheCallerAborted_IsACancellation_NotAStorageFailure()
+    {
+        var model = await LoadModelAsync();
+        var services = BuildServices(mutationTransformers: new IMutationTransformer[] { new TenantMutationTransformer() });
+        using var request = new CancellationTokenSource();
+        var providerFactory = new StorageProviderFactory();
+        providerFactory.RegisterProvider(new AbortedStorageProvider(request));
+        var context = BuildContext(model, services, Tenant(1), UploadToDocumentOne(), request.Token);
+
+        using var log = new BifrostQL.Core.Test.ErrorSinkCapture();
+        var act = async () => await new FileUploadResolver(new FileStorageService(providerFactory)).ResolveAsync(context);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        Errors(log).Should().BeEmpty();
+    }
+
+    private static IEnumerable<string> Errors(BifrostQL.Core.Test.ErrorSinkCapture log)
+        => log.Entries.Where(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Error).Select(e => e.Message);
+
+    private static Dictionary<string, object?> UploadToDocumentOne() => new()
+    {
+        ["table"] = "documents",
+        ["column"] = "file_data",
+        ["recordId"] = "1",
+        ["file"] = new byte[] { 1, 2, 3, 4 },
+        ["filename"] = "report.bin",
+        ["contentType"] = "application/octet-stream",
+    };
 
     [Fact]
     public async Task Upload_ToOwnTenantsRow_Succeeds_AndPersistsMetadata()
@@ -569,6 +622,21 @@ public sealed class FileResolverSecurityTests : IAsyncLifetime
         public Task DeleteAsync(StorageBucketConfig c, string k, CancellationToken ct = default) => throw Boom();
         public Task<bool> ExistsAsync(StorageBucketConfig c, string k, CancellationToken ct = default) => throw Boom();
         public Task<string> GetPresignedUrlAsync(StorageBucketConfig c, string k, int e = 15, bool u = false) => throw Boom();
+    }
+
+    /// <summary>A store whose upload ends because the request was aborted.</summary>
+    private sealed class AbortedStorageProvider(CancellationTokenSource request) : IStorageProvider
+    {
+        public string ProviderType => "local";
+        public Task<string> UploadAsync(StorageBucketConfig c, string k, byte[] b, string? t = null, CancellationToken ct = default)
+        {
+            request.Cancel();
+            return Task.FromCanceled<string>(ct);
+        }
+        public Task<byte[]> DownloadAsync(StorageBucketConfig c, string k, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task DeleteAsync(StorageBucketConfig c, string k, CancellationToken ct = default) => Task.CompletedTask;
+        public Task<bool> ExistsAsync(StorageBucketConfig c, string k, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<string> GetPresignedUrlAsync(StorageBucketConfig c, string k, int e = 15, bool u = false) => throw new NotSupportedException();
     }
 
     /// <summary>
@@ -1098,7 +1166,7 @@ public sealed class FileResolverSecurityTests : IAsyncLifetime
         public object Operation => null!;
         public object Variables => null!;
         public IDictionary<string, object?> InputExtensions { get; init; } = new Dictionary<string, object?>();
-        public CancellationToken CancellationToken => CancellationToken.None;
+        public CancellationToken CancellationToken { get; init; }
         public IDictionary<string, object?> Arguments { get; init; } = new Dictionary<string, object?>();
 
         public bool HasArgument(string name) => Arguments.ContainsKey(name);

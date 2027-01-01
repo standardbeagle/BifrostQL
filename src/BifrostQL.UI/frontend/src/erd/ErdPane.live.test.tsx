@@ -142,3 +142,47 @@ describe('ER diagram, wired to the real renderer and the real editor', () => {
     expect(Math.min(...ys)).toBeLessThan(endpointY - 45);
   });
 });
+
+// The exported image is read outside the app: it has to tell the relationship
+// kinds apart the way the diagram on screen does, against the real renderer.
+describe('ER diagram PNG export', () => {
+  const table = (name: string, extra: Partial<ErdSchemaTable> = {}) => ({
+    dbName: `dbo.${name}`, graphQlName: name, labelColumn: 'id', primaryKeys: ['id'],
+    columns: [{ dbName: 'id', graphQlName: 'id', isPrimaryKey: true }], singleJoins: [], multiJoins: [], manyToManyJoins: [], ...extra,
+  }) as ErdSchemaTable;
+  const single = (to: string, relationshipKind: 'foreign-key' | 'name-based') => ({ name: to, fieldName: to, sourceColumnNames: [`${to}_id`], destinationTable: to, destinationColumnNames: ['id'], relationshipKind });
+  const exportSchema = [
+    table('orders', { singleJoins: [single('customers', 'foreign-key')] }),
+    table('customers'),
+    table('notes', { singleJoins: [single('orders', 'name-based')] }),
+    table('products', { manyToManyJoins: [{ name: 'tags', targetTable: 'tags', junctionTable: 'product_tags', junctionTargetField: 'tags', sourceColumnNames: ['id'], junctionSourceColumnNames: ['product_id'], junctionTargetColumnNames: ['tag_id'], targetColumnNames: ['id'], hasPayload: false }] }),
+    table('tags'),
+    table('totals', { primaryKeys: [] }),
+  ];
+
+  it('keeps arrowheads, dashes, edge labels and the no-key wording', async () => {
+    const blobs: Blob[] = [];
+    const originalCreate = URL.createObjectURL;
+    URL.createObjectURL = (blob: Blob) => { blobs.push(blob); return 'blob:erd'; };
+    try {
+      render(<ErdPane fetcher={{ query: vi.fn().mockResolvedValue({ _dbSchema: exportSchema }) } as never} onOpenTable={vi.fn()} />);
+      await screen.findByTitle('Open totals in editor', {}, { timeout: 5000 });
+      await waitFor(() => expect(document.querySelectorAll('.react-flow__edge-path')).toHaveLength(3));
+      fireEvent.click(screen.getByRole('button', { name: 'Export PNG' }));
+      await waitFor(() => expect(blobs).toHaveLength(1));
+      const svg = new DOMParser().parseFromString(await blobs[0].text(), 'image/svg+xml');
+
+      const lines = [...svg.querySelectorAll('svg > path')];
+      const look = lines.map((line) => `${line.getAttribute('stroke-dasharray') ?? 'solid'} ${line.hasAttribute('marker-end') ? 'arrow' : 'plain'}`);
+      expect(look.sort()).toEqual(['5 4 arrow', '8 4 plain', 'solid arrow']);
+      const marker = /url\(#(.+)\)/.exec(lines.find((line) => line.hasAttribute('marker-end'))!.getAttribute('marker-end')!)![1];
+      expect(svg.querySelector(`marker#${marker} path`)).not.toBeNull();
+      const texts = [...svg.querySelectorAll('text')].map((text) => text.textContent);
+      expect(texts).toContain('M2M via Product Tags');
+      expect(texts).toContain('No primary key (read-only)');
+      expect(texts).not.toContain('PK —');
+    } finally {
+      URL.createObjectURL = originalCreate;
+    }
+  });
+});

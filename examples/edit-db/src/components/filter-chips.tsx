@@ -11,9 +11,8 @@ import { useCompositeTableRef } from '@/hooks/useCompositeTableRef';
 import { UnmatchedKey } from '@/components/empty-value';
 import { activeColumnFilters } from '@/lib/filter-chips';
 import { operatorPhrase } from '@/lib/filter-operators';
-import { columnFormatter, DISPLAY_FORMAT_KEY } from '@/lib/format-value';
+import { columnFormatter, columnDateKind, DISPLAY_FORMAT_KEY } from '@/lib/format-value';
 import { FK_TUPLE_OPERATOR, isFkTupleValue, type ColumnFilterValue } from '@/lib/query-builder';
-import { isTimestampScalar } from '@/lib/scalar-types';
 import type { Column } from '@/types/schema';
 
 /**
@@ -106,7 +105,7 @@ const dateOnlyColumns = new WeakMap<Column, Column>();
  */
 function formatFilterValue(column: Column | undefined, value: unknown): ReactNode {
     if (!column) return String(value);
-    if (typeof value === 'string' && DATE_ONLY.test(value) && isTimestampScalar(column.paramType)) {
+    if (typeof value === 'string' && DATE_ONLY.test(value) && columnDateKind(column) === 'datetime') {
         let dateColumn = dateOnlyColumns.get(column);
         if (!dateColumn) {
             dateColumn = { ...column, metadata: { ...column.metadata, [DISPLAY_FORMAT_KEY]: 'date' } };
@@ -179,7 +178,9 @@ function ColumnChip<TData extends RowData>({ filterId, filter, column, onRemove 
     const columnLabel = schemaColumn
         ? (fk?.isSelfReference ? `Parent ${schemaColumn.label}` : schemaColumn.label)
         : filterId;
-    const operator = operatorPhrase(filter.operator, meta?.paramType ?? schemaColumn?.paramType ?? 'String', {
+    // A date column reads with the date words whatever scalar it travels as.
+    const scalar = schemaColumn && columnDateKind(schemaColumn) ? 'DateTime' : meta?.paramType ?? schemaColumn?.paramType ?? 'String';
+    const operator = operatorPhrase(filter.operator, scalar, {
         fk: kind === 'fk' || kind === 'fk-tuple',
         value: filter.value,
     });

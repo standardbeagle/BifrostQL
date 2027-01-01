@@ -106,6 +106,23 @@ export function filterAllowedTables<T extends Pick<Table, 'graphQlName' | 'dbNam
 }
 
 /**
+ * The child side of each shown table's relationships, cut to the shown tables: no child column,
+ * link or read for a table the host did not list. A foreign key on a shown table keeps its link
+ * to the parent (`singleJoins`), which labels its value. `dependentJoins` keeps every incoming
+ * link, so a delete confirmation still says what the database will delete or refuse.
+ * A display filter only; what a caller may read is the server's decision.
+ */
+export function hideUnlistedChildren(tables: Table[]): Table[] {
+    const shown = new Set(tables.map((t) => t.graphQlName));
+    return tables.map((t) => ({
+        ...t,
+        dependentJoins: t.multiJoins,
+        multiJoins: t.multiJoins.filter((j) => shown.has(j.destinationTable)),
+        manyToManyJoins: t.manyToManyJoins?.filter((m) => shown.has(m.junctionTable) && shown.has(m.targetTable)),
+    }));
+}
+
+/**
  * The schema model is `@bifrostql/react`'s `useDbSchema()`: one `_dbSchema` +
  * `_maxQueryRows` read, cached with no expiry and shared with react's
  * `usePolicy(table)` and write validation. This maps it onto the editor's
@@ -127,7 +144,7 @@ function useSchemaLoader(): SchemaContextValue {
         // identical "Customer" rows in the sidebar: a shared label carries its
         // schema ("Customer (sales)"), through react's one table-label rule.
         const labels = tableLabels(wireTables.map((s) => ({ name: s.dbName, schema: s.schema })));
-        const tables = wireTables.map((s: DbSchemaItem, index): Table => ({
+        const mapped = wireTables.map((s: DbSchemaItem, index): Table => ({
             ...s,
             name: s.graphQlName,
             label: labels[index],
@@ -142,6 +159,7 @@ function useSchemaLoader(): SchemaContextValue {
                 inputType: parseInputType(c.inputType),
             }))
         }));
+        const tables = allowedTables?.length ? hideUnlistedChildren(mapped) : mapped;
 
         const findTable = (tableName: string): Table | undefined =>
             tables.find((t: Table) => t.graphQlName === tableName);

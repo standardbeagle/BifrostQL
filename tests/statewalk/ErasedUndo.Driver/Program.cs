@@ -22,6 +22,7 @@ return await DriverHost.RunAsync(new ErasedUndoDriver(postgres: args is ["postgr
 sealed class ErasedUndoDriver(bool postgres) : IDriverHandler
 {
     private const string Endpoint = "/graphql";
+    private const string NewHousehold = "INSERT INTO households (id, expires_at) VALUES (1, '2100-01-01 00:00:00')";
     private static readonly Dictionary<string, object?> Nobody = new();
 
     private readonly PathCache<Inputs> _endpoints = new();
@@ -44,10 +45,11 @@ sealed class ErasedUndoDriver(bool postgres) : IDriverHandler
             return DriverHost.Unsupported($"no fixture '{request.Fixture}'");
         if (_keepAlive is null)
             await StartAsync();
-        foreach (var table in new[] { "people", "history", "change_sets", "change_set_deltas" })
+        foreach (var table in new[] { "people", "households", "history", "change_sets", "change_set_deltas" })
             await ScalarAsync($"DELETE FROM {table}");
         _change = null;
         _erased.Clear();
+        await ScalarAsync(NewHousehold);
         await SignUpAsync();
         return DriverHost.Ok();
     }
@@ -71,18 +73,30 @@ sealed class ErasedUndoDriver(bool postgres) : IDriverHandler
                 _change = await LatestChangeAsync();
                 return DriverHost.Done();
             case "purge":
-                var email = (string?)await ScalarAsync("SELECT email FROM people");
-                var outcome = await _retention.PurgeOnceAsync(_model, _database, Endpoint, ct);
-                if (outcome.RowsPurged != 1)
-                    return Reply.Fault($"the retention pass purged {outcome.RowsPurged} rows");
-                _erased.Add(email!);
-                return DriverHost.Done();
+                return await PurgeAsync(ct);
+            case "purgeHousehold":
+                // The person's own ttl is far off, so that the pass removes the household alone.
+                await ScalarAsync("UPDATE people SET expires_at = '2100-01-01 00:00:00'");
+                await ScalarAsync("UPDATE households SET expires_at = '2000-01-01 00:00:00'");
+                var reply = await PurgeAsync(ct);
+                await ScalarAsync(NewHousehold);
+                return reply;
             case "undo":
                 await new DeferredUndoEngine(_model, _database, _writes).UndoAsync(_change!.Value, Nobody, ct);
                 return DriverHost.Done();
             default:
                 return DriverHost.Unsupported($"no binding for {request.Action}");
         }
+    }
+
+    private async Task<Reply> PurgeAsync(CancellationToken ct)
+    {
+        var email = (string?)await ScalarAsync("SELECT email FROM people");
+        var outcome = await _retention.PurgeOnceAsync(_model, _database, Endpoint, ct);
+        if (outcome.RowsPurged != 1)
+            return Reply.Fault($"the retention pass purged {outcome.RowsPurged} rows");
+        _erased.Add(email!);
+        return DriverHost.Done();
     }
 
     public async Task<Reply> ObserveAsync(Request request, CancellationToken ct)
@@ -122,7 +136,7 @@ sealed class ErasedUndoDriver(bool postgres) : IDriverHandler
 
     private Task SignUpAsync() => WriteAsync(MutationIntentAction.Insert, new()
     {
-        ["code"] = "p1", ["email"] = $"person{++_people}@example.com", ["expires_at"] = new DateTime(2000, 1, 1),
+        ["code"] = "p1", ["email"] = $"person{++_people}@example.com", ["expires_at"] = new DateTime(2000, 1, 1), ["household_id"] = 1,
     });
 
     private async Task WriteAsync(MutationIntentAction action, Dictionary<string, object?> data)
@@ -151,7 +165,8 @@ sealed class ErasedUndoDriver(bool postgres) : IDriverHandler
 
         var id = postgres ? "BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY" : "INTEGER PRIMARY KEY";
         var time = postgres ? "TIMESTAMP" : "DATETIME";
-        await ScalarAsync($"CREATE TABLE people (code TEXT PRIMARY KEY, email TEXT NOT NULL, note TEXT NULL, expires_at {time} NOT NULL, version INT NOT NULL DEFAULT 1)");
+        await ScalarAsync($"CREATE TABLE households (id INT PRIMARY KEY, expires_at {time} NOT NULL)");
+        await ScalarAsync($"CREATE TABLE people (code TEXT PRIMARY KEY, email TEXT NOT NULL, note TEXT NULL, expires_at {time} NOT NULL, version INT NOT NULL DEFAULT 1, household_id INT NOT NULL REFERENCES households(id) ON DELETE CASCADE)");
         await ScalarAsync($"CREATE TABLE history (id {id}, entity TEXT NOT NULL, entity_id TEXT NOT NULL, op TEXT NOT NULL, actor TEXT NULL, changed_at {time} NOT NULL, before TEXT NULL, after TEXT NULL, changed_columns TEXT NULL)");
         await ScalarAsync($"CREATE TABLE change_sets (id {id}, state TEXT NOT NULL, undo_window_expires_at {time} NOT NULL, requester TEXT NULL, tenant TEXT NULL, tables TEXT NOT NULL, created_at {time} NOT NULL, applied_at {time} NULL, reversed_at {time} NULL)");
         await ScalarAsync($"CREATE TABLE change_set_deltas (id {id}, change_set_id BIGINT NOT NULL, \"table\" TEXT NOT NULL, pk TEXT NOT NULL, op TEXT NOT NULL, inverse_op TEXT NOT NULL, before_image TEXT NULL, after_image TEXT NULL, created_at {time} NOT NULL)");
@@ -160,6 +175,7 @@ sealed class ErasedUndoDriver(bool postgres) : IDriverHandler
         _model = await new DbModelLoader(_database, new MetadataLoader(new[]
         {
             $"{schema}.people {{ deferrable: enabled; undo-window: 90d; concurrency-token: version; history: enabled; ttl: 1d after expires_at }}",
+            $"{schema}.households {{ ttl: 1d after expires_at }}",
             $":root {{ history-table: {schema}.history }}",
         })).LoadAsync();
         _endpoints.AddLoader(Endpoint, () => Task.FromResult(new Inputs(new Dictionary<string, object?>
@@ -168,11 +184,12 @@ sealed class ErasedUndoDriver(bool postgres) : IDriverHandler
         })));
 
         var history = new HistoryMutationHook();
+        var cascades = new CascadeErasureHook(history);
         _writes = new MutationIntentExecutor(_endpoints, new MutationTransformersWrap { Transformers = [new ConcurrencyMutationTransformer()] },
             new ServiceCollection()
                 .AddSingleton(history)
-                .AddSingleton(new BeforeCommitMutationHooks(new IBeforeCommitMutationHook[] { history }))
-                .AddSingleton(new InTransactionMutationHooks(new IInTransactionMutationHook[] { history, new DeferredDeltaMutationHook() }))
+                .AddSingleton(new BeforeCommitMutationHooks(new IBeforeCommitMutationHook[] { history, cascades }))
+                .AddSingleton(new InTransactionMutationHooks(new IInTransactionMutationHook[] { history, cascades, new DeferredDeltaMutationHook() }))
                 .BuildServiceProvider());
         _retention = new RetentionPurgeEngine(
             new QueryIntentExecutor(_endpoints, new QueryTransformerService(new FilterTransformersWrap { Transformers = [] })), _writes, _endpoints);

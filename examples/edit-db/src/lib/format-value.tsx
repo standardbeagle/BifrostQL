@@ -104,6 +104,8 @@ export function resolveDisplayFormat(column: Column, formatKey?: string): Displa
 }
 
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+/** A year, or a year and month: typed filter text, not a date yet. */
+const PARTIAL_DATE = /^\d{4}(-\d{2})?$/;
 
 /**
  * A calendar date (`2026-05-11`, what a `date` column sends) names a day, not
@@ -116,6 +118,8 @@ function toDate(value: unknown): Date | null {
     if (value instanceof Date) return isNaN(value.getTime()) ? null : value;
     if (typeof value === 'number') { const d = new Date(value); return isNaN(d.getTime()) ? null : d; }
     if (typeof value === 'string') {
+        // `new Date('2026-12')` is UTC midnight too, and would name a day nobody typed.
+        if (PARTIAL_DATE.test(value)) return null;
         const day = DATE_ONLY.exec(value);
         if (day) {
             const d = new Date(0);

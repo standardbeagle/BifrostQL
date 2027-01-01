@@ -362,8 +362,7 @@ public sealed class HttpConnectorSinkTests : IAsyncLifetime
 
         var first = await DrainAsync(sink);
 
-        first.FailedAttempts.Should().Be(1);
-        first.RetryAfter.Should().Be(TimeSpan.FromSeconds(7), "the 503's Retry-After reaches the dispatcher");
+        first.NextRetry.Should().Be(TimeSpan.FromSeconds(7), "the 503's Retry-After reaches the dispatcher");
         (await ResultsAsync()).Should().BeEmpty("a transient failure with attempts left is not final");
 
         await DrainAsync(sink);
@@ -399,7 +398,7 @@ public sealed class HttpConnectorSinkTests : IAsyncLifetime
 
         var first = await DrainAsync(sink);
 
-        first.FailedAttempts.Should().Be(1);
+        first.NextRetry.Should().Be(TimeSpan.FromSeconds(0.5), "the row is retried as after any first failure");
         (await ScalarAsync("SELECT dispatched_at IS NULL AND attempts = 1 AND NOT dead FROM __outbox")).Should().Be(true);
         (await ResultsAsync()).Should().BeEmpty();
         _log.Collector.GetSnapshot().Should().NotContain(e => e.Message.Contains("result function failed"),

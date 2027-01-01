@@ -38,14 +38,14 @@ namespace BifrostQL.Server.Test
         private const string MountPath = "/graphql";
         private const string ClaimsHeader = "X-Test-Claims";
 
-        private static async Task<IHost> BuildGraphQlHostAsync(string dbPath)
+        private static async Task<IHost> BuildGraphQlHostAsync(string dbPath, long? kestrelBodyLimit = null)
         {
             CreateDatabase(dbPath);
             var jwt = JwtConfig();
 
             var builder = new HostBuilder().ConfigureWebHost(web =>
             {
-                web.UseTestServer();
+                UseServer(web, kestrelBodyLimit);
                 web.ConfigureServices(services =>
                 {
                     services.AddBifrostEndpoints(o =>
@@ -73,14 +73,14 @@ namespace BifrostQL.Server.Test
             return await builder.StartAsync();
         }
 
-        private static async Task<IHost> BuildFrontendHostAsync(string dbPath)
+        private static async Task<IHost> BuildFrontendHostAsync(string dbPath, long? kestrelBodyLimit = null)
         {
             CreateDatabase(dbPath);
             var jwt = JwtConfig();
 
             var builder = new HostBuilder().ConfigureWebHost(web =>
             {
-                web.UseTestServer();
+                UseServer(web, kestrelBodyLimit);
                 web.ConfigureServices(services =>
                 {
                     services.AddBifrostEndpoints(o =>
@@ -107,6 +107,19 @@ namespace BifrostQL.Server.Test
             });
 
             return await builder.StartAsync();
+        }
+
+        // The test server has no body limit, so a limit means Kestrel on a free loopback port.
+        private static void UseServer(IWebHostBuilder web, long? kestrelBodyLimit)
+        {
+            if (kestrelBodyLimit is null)
+                web.UseTestServer();
+            else
+                web.UseKestrel(kestrel =>
+                {
+                    kestrel.Listen(IPAddress.Loopback, 0);
+                    kestrel.Limits.MaxRequestBodySize = kestrelBodyLimit;
+                });
         }
 
         private static void CreateDatabase(string dbPath)
@@ -231,6 +244,47 @@ namespace BifrostQL.Server.Test
                 using var response = await client.SendAsync(Post("{", ValidPrincipal()));
                 await AssertGraphQlShapedError(response, HttpStatusCode.BadRequest);
             });
+        }
+
+        /// <summary>
+        /// A body over the server's limit (an inline upload, as base64) is well-formed JSON the server
+        /// stopped reading: 413 and its own sentence, not the 400 of a body that does not parse.
+        /// </summary>
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public async Task Mount_BodyOverTheServerLimit_Returns413(bool frontend, bool chunked)
+        {
+            var dbPath = Path.Combine(Path.GetTempPath(), $"m13-funnel-{Guid.NewGuid():N}.db");
+            using var host = frontend
+                ? await BuildFrontendHostAsync(dbPath, kestrelBodyLimit: 1024)
+                : await BuildGraphQlHostAsync(dbPath, kestrelBodyLimit: 1024);
+            try
+            {
+                var address = host.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>()
+                    .Features.Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()!.Addresses.Single();
+                using var client = new HttpClient { BaseAddress = new Uri(address) };
+
+                using var small = await client.SendAsync(Post("{", ValidPrincipal()));
+                await AssertGraphQlShapedError(small, HttpStatusCode.BadRequest);
+
+                using var request = Post(
+                    "{\"query\":\"{ widgets { data { id } } }\",\"variables\":{\"f\":\"" + new string('A', 8192) + "\"}}",
+                    ValidPrincipal());
+                request.Headers.TransferEncodingChunked = chunked;
+                using var response = await client.SendAsync(request);
+
+                await AssertGraphQlShapedError(response, HttpStatusCode.RequestEntityTooLarge);
+                (await response.Content.ReadAsStringAsync()).Should().Contain("The request body is too large.");
+            }
+            finally
+            {
+                await host.StopAsync();
+                SqliteConnection.ClearAllPools();
+                if (File.Exists(dbPath)) File.Delete(dbPath);
+            }
         }
 
         [Fact]

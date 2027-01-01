@@ -178,20 +178,35 @@ namespace BifrostQL.Server.Ldap
         public int MaxPasswordLength { get; set; } = 4096;
 
         /// <summary>
-        /// Maximum bind attempts admitted per connection source within
-        /// <see cref="BindRateLimitWindow"/> before further attempts from that source are refused.
-        /// Bounds one client spraying credentials across many accounts. Default 100.
+        /// Failed binds admitted from one address within <see cref="BindRateLimitWindow"/>, over all
+        /// accounts, before further binds from it are refused. A successful bind does not count, nor does
+        /// one the credential store gave no answer for; one still being verified does until it ends.
+        /// Default 100.
+        /// Counted this way in versions after NuGet <c>0.4.1326</c>.
         /// </summary>
         public int MaxBindAttemptsPerSource { get; set; } = 100;
 
         /// <summary>
-        /// Maximum bind attempts admitted per bind DN within <see cref="BindRateLimitWindow"/> before
-        /// further attempts against that account are refused. Bounds a brute-force against one account.
-        /// Default 10.
+        /// Failed binds admitted from one address to one bind DN within
+        /// <see cref="BindRateLimitWindow"/> before that address's further binds to that DN are
+        /// refused. Other addresses keep their own count. A successful bind does not count. Default 10.
+        /// Counted this way in versions after NuGet <c>0.4.1326</c>.
+        /// <para>A bind still being verified counts too, until the address has signed in to the DN; from
+        /// then on only finished failures do, and <see cref="MaxBindAttemptsPerSource"/> bounds how many
+        /// run at once.</para>
         /// </summary>
         public int MaxBindAttemptsPerAccount { get; set; } = 10;
 
-        /// <summary>The fixed window over which the per-source and per-account bind caps are counted. Default 1 minute.</summary>
+        /// <summary>
+        /// Failed binds admitted to one bind DN from all addresses together within
+        /// <see cref="BindRateLimitWindow"/> before binds to that DN are refused. An address that
+        /// signed in to the DN in the last 24 hours is not refused by this limit. That is remembered in
+        /// memory, so after a restart an address has to sign in once more. Default 100.
+        /// In versions after NuGet <c>0.4.1326</c>.
+        /// </summary>
+        public int MaxBindAttemptsPerAccountAcrossSources { get; set; } = 100;
+
+        /// <summary>The fixed window over which the three bind limits are counted. Default 1 minute.</summary>
         public TimeSpan BindRateLimitWindow { get; set; } = TimeSpan.FromMinutes(1);
 
         /// <summary>

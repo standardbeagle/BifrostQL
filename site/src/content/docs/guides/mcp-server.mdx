@@ -582,7 +582,7 @@ server-side only:
 
 | Condition | Wire code | What the agent should do |
 |---|---|---|
-| A table the caller may not READ, named to any read tool | none — the `Unknown table '<name>'` prompt | Pick a table from the list the prompt gives; a denied table and a name that does not exist are deliberately indistinguishable. |
+| A table the caller may not READ, named to any read tool; or a table the caller may neither read nor write with that operation, named to a write tool | none — the `Unknown table '<name>'` prompt | Pick a table from the list the prompt gives; a denied table and a name that does not exist are deliberately indistinguishable. |
 | Authorization refusal reaching the pipeline — a tenant-less identity, a policy-denied column, a denied write | `access_denied` | Try a table it is permitted to read, or ask the user to supply the missing context. |
 | A write to an `operation-id: required` table without an `operation_id` argument ([operation ids](/BifrostQL/guides/mutations/#operation-ids)) | `OPERATION_ID_REQUIRED` | Not retryable as sent; call again with an `operation_id`. The other `OPERATION_ID_*` refusals are named the same way. |
 | A blank or over-long `operation_id`, or a value a column cannot hold | `invalid_value` | Correct the argument and call again. Earlier releases answered `execution_error`. |
@@ -590,8 +590,8 @@ server-side only:
 | Any other server-side execution failure | `execution_error` | Not retryable as-is; the identical call will fail the same way. |
 | Unmapped OIDC issuer | generic authentication error | Re-authenticate; the issuer name is never on the wire. |
 
-A read of a table the caller may not read is the one condition answered by the
-adapter before the pipeline runs. Every read tool — `bifrost_query`,
+A call naming a table outside the caller's access is answered by the adapter
+before the pipeline runs. Every read tool — `bifrost_query`,
 `bifrost_row_context`, `bifrost_aggregate`, `bifrost_search`, and the schema
 tools — resolves the table name against the caller's readable schema, the
 projection the same policy evaluator produces for the data path. A table it may
@@ -599,10 +599,11 @@ not read is therefore answered exactly like one that does not exist, down to the
 list of available tables: a distinguishable refusal would confirm the table
 exists, and confirming existence is the enumeration oracle this surface is built
 to deny. The same rule governs column names, so a read-denied column is
-"unknown" and never appears in a "did you mean" list. The write tools resolve
-against the full schema instead — read visibility is not a write gate — so a
-write to a table the caller cannot read still reaches the pipeline and is
-answered by its decision.
+"unknown" and never appears in a "did you mean" list. The write tools find a
+table by one rule: a table the caller may read or, when there is none, one its
+policy lets it write with that operation. With neither, the answer is the
+unknown-table prompt. A caller who may only read gets `access_denied` on any
+write. A dotted name is read as `schema.name` first, then as a bare table name.
 
 The code is stable and identical across every MCP operation — tool calls,
 `tools/list`, and schema resources alike — so an agent can branch on it.

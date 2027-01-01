@@ -46,6 +46,8 @@ export function desktopTake(d, segmentUrl) {
       must(i >= 0, `line ${id} says "${phrase}"`);
       const left = start + ms * i / text[id].length - 250 - Date.now();
       if (left > 0) await d.sleep(left);
+      // The voice never waits for the screen: a result it names belongs in a line of its own.
+      else if (ms > 1000 && left < -900) console.warn(`  LATE ${id} "${phrase}": the screen is ${(-left / 1000).toFixed(1)}s behind the voice`);
     };
     return {done, at};
   };

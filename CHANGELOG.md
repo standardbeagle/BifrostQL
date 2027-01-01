@@ -95,6 +95,14 @@ apply each breaking or behaviour-change step on the way.
 
 ### Changed
 
+- **A retention purge that follows a cascade may need a new database right.** It locks the rows that go with its row, so the
+  server's login needs more than reading on the purged table and on each table on the way to one with change history or
+  undo records. PostgreSQL: `GRANT SELECT, UPDATE (id) ON parent, child TO bifrost_app;` (any one column is enough).
+  MySQL: `GRANT SELECT, UPDATE (id) ON shop.child TO 'bifrost_app'@'%';` (`DELETE` in place of `UPDATE` also does). Where
+  only the children keep values, the login also needs `SELECT`, `INSERT` and `DELETE` on the history table, or `SELECT` and
+  `UPDATE` on `change_set_deltas`. Without the rights the row stays and the log has, with the database's error,
+  `Retention Ttl purge could not delete a row of 'public.parent'; skipping it this pass.`; the next pass tries again. A
+  purge that follows no cascade needs nothing new.
 - **Breaking: pgwire: `PgWireOptions.ScramIterations` and `ScramSaltLength` declare the SCRAM settings of the credential store.**
   The defaults, 4096 iterations and a 16-byte salt, are those of `PgScramVerifier.Derive`. A login whose verifier has
   other settings is refused with `invalid_password`, and the log names it. If your store derives with its own values, set

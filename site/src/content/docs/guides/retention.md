@@ -237,13 +237,35 @@ Two properties follow when you audit a deployment:
 
 ### Rows removed by a cascade
 
+This section describes versions after NuGet `0.4.1326`. It is not in a release yet.
+
 Rows that the database removes with a purged row through `ON DELETE CASCADE` are erased like the row itself, in the same transaction: a table with change history gets its trail entries replaced by one `erase` entry per row, and a [`deferrable`](/BifrostQL/guides/deferred-effects/#rows-a-purge-erased) table's undo records lose their values. This holds over any number of levels, for a table that refers to itself, for hidden tables, and when the purged table keeps no history of its own. A custom `IHistoryWriter` gets one `EraseAsync` call per row.
 
-Before the delete, the purge reads and locks the keys of those rows, in batches; after it, it erases them a table at a time. It reads only on the way to a table with change history or undo records. To lock rows, a login needs the `UPDATE` right on PostgreSQL, and `UPDATE` or `DELETE` on MySQL, besides reading: grant it on the purged table and on the child tables it follows. Without it the purge of that row fails and is retried. The locks last until the purge of that one parent commits, so for a parent with very many children set a shorter window on the child table, and its rows then go in transactions of their own.
+Before the delete, the purge reads and locks the keys of those rows, in batches; after it, it erases them a table at a time. It reads only on the way to a table with change history or undo records. The locks last until the purge of that one parent commits, so for a parent with very many children set a shorter window on the child table, and its rows then go in transactions of their own.
+
+#### Rights the server's login needs
+
+A purge that follows a cascade locks rows in the purged table and in every table on the way to one with change history or undo records. Locking needs more than reading, and the database itself needs no right of the login to cascade, so a login that could purge before can lack it:
+
+```sql
+-- PostgreSQL: UPDATE on one column is enough, for example the key
+GRANT SELECT, UPDATE (id) ON parent, child TO bifrost_app;
+
+-- MySQL: SELECT with UPDATE or DELETE, one statement a table
+GRANT SELECT, UPDATE (id) ON shop.child TO 'bifrost_app'@'%';
+```
+
+On MySQL the purged table needs nothing new, because the purge already has `DELETE` on it. On every database the login also writes where the erased rows left values: `SELECT`, `INSERT` and `DELETE` on the history table, `SELECT` and `UPDATE` on `change_set_deltas`.
+
+Without these rights the purge of that row rolls back, and the row and everything that hangs on it stay. The server logs a warning with the database's own error, `Retention Ttl purge could not delete a row of 'public.parent'; skipping it this pass.` (or `Retention Retain purge …`), the line at the end of the pass counts the row under `rows failed`, and the next pass tries again.
+
+A purge that follows no cascade runs as before and needs no new right: a table without `ON DELETE CASCADE` children, or whose children, at any depth, have neither change history nor undo records.
+
+#### What is not reached
 
 If such a foreign key names a table or column that the model does not have, for example a table in another MySQL database, model load logs one warning with the purged table, the child table and the key. The purge still runs, and the rows behind that key are not erased from the trail or the undo store.
 
-Out of reach, with no warning:
+Also out of reach, with no warning:
 
 - **Rows deleted by a trigger.** The database does not say which rows a trigger deletes. Give such a table a `ttl` or `retain` of its own, or a foreign key with `ON DELETE CASCADE`.
 - **Rows hidden by the database's row-level security** from the server's login. The cascade removes them all the same.

@@ -405,8 +405,8 @@ when the key has been used again as well: the new row is left alone. The caller 
 the grants to write the erased row's table and columns. `writable-values` is not checked for
 it, because the values are gone.
 
-Rows that the database removes with the purged row through `ON DELETE CASCADE`
-[are erased in the same way](/BifrostQL/guides/retention/#rows-removed-by-a-cascade).
+In versions after NuGet `0.4.1326`, rows that the database removes with the purged row through
+`ON DELETE CASCADE` [are erased in the same way](/BifrostQL/guides/retention/#rows-removed-by-a-cascade).
 
 The primary key stays in the delta, as it does in the history's `erase` entry. Don't use a
 personal value, such as an email address, as the key of a table whose rows must be erased.
@@ -429,8 +429,8 @@ After an upgrade, run it once every server is on the new version. You can run it
 any time, for example on a schedule. A key that was used again after the erasure keeps the
 deltas of its new row. From .NET, call `DeferredErasedRows.ClearRecordedErasuresAsync`.
 
-It also clears rows that went with an erased row through `ON DELETE CASCADE`, level by level. It
-finds them by the undo store itself: the row's last image before the erasure references the
+In versions after NuGet `0.4.1326` it also clears rows that went with an erased row through
+`ON DELETE CASCADE`, level by level. It finds them by the undo store itself: the row's last image before the erasure references the
 erased row's primary key, and the row is gone. It cannot find a row when
 
 - its deltas do not hold the foreign key, or the key references other columns than the primary key;

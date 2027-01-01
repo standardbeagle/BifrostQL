@@ -72,6 +72,10 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **An enum field reads a value stored in another spelling.** Where the column's collation ignores case (or the
+  engine ignores trailing spaces), the foreign key accepts `OPEN` for the lookup value `open`, and the field read
+  nothing; it now reads `OPEN`'s member. An enum member in a relationship filter or in a filtered update's `where`
+  is now translated to the stored value, where it matched nothing or only by luck of the collation.
 - **`_dbSchema.allowedActions` no longer offers writes that cannot happen.** Every view listed `create`, `update`
   and `delete`. A view now lists only the inserts and deletes its database would accept, and `update` is left out of
   any view or table without a primary key (unless filtered updates are enabled on it), where it changed nothing.

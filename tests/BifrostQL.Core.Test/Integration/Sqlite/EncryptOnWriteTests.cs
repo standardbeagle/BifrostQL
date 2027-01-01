@@ -101,6 +101,23 @@ public sealed class EncryptOnWriteTests : IAsyncLifetime
         (await ReadRawAsync(1)).ssn.Should().BeNull("a null is stored as NULL, not encrypted");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Update_ToNull_EmptiesTheBlindIndexToo(bool withKeyManager)
+    {
+        (await ExecuteMutationAsync("mutation { secrets(insert: { ssn: \"123-45-6789\" }) }", NewManager()))
+            .Errors.Should().BeNullOrEmpty();
+        (await ReadRawAsync(1)).bidx.Should().NotBeNull();
+
+        // A null needs no key, so a host without a key manager writes it as well.
+        var result = await ExecuteMutationAsync(
+            "mutation { secrets(update: { id: 1, ssn: null }) }", withKeyManager ? NewManager() : null);
+
+        result.Errors.Should().BeNullOrEmpty();
+        (await ReadRawAsync(1)).Should().Be(((string?)null, (string?)null));
+    }
+
     [Fact]
     public async Task Insert_WithoutKeyManager_FailsClosed_NoPlaintextWritten()
     {

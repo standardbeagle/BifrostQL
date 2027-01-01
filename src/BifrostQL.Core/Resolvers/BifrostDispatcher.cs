@@ -231,13 +231,14 @@ namespace BifrostQL.Core.Resolvers
             {
                 query.FieldFor("_table").Resolver = this;
 
+                // Their sources are the plain result objects, not the row readers this dispatcher reads.
                 var genericResultType = builder.Types.For("GenericTableResult");
                 foreach (var fieldName in new[] { "tableName", "columns", "rows", "totalCount" })
-                    genericResultType.FieldFor(fieldName).Resolver = this;
+                    genericResultType.FieldFor(fieldName).Resolver = NameFieldResolver.Instance;
 
                 var genericColumnType = builder.Types.For("GenericColumnMetadata");
                 foreach (var fieldName in new[] { "name", "dataType", "isNullable", "isPrimaryKey" })
-                    genericColumnType.FieldFor(fieldName).Resolver = this;
+                    genericColumnType.FieldFor(fieldName).Resolver = NameFieldResolver.Instance;
             }
 
             if (FileStorageSchemaExtensions.IsFileStorageEnabled(_model))

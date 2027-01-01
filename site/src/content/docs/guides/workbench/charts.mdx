@@ -8,9 +8,9 @@ import DemoVideo from '../../../../components/DemoVideo.astro';
 The BifrostQL workbench **Charts** panel builds a chart straight from a SQL table, with the database doing the counting and summing so you never export rows to a spreadsheet or total them in the browser. It runs a server-side [aggregate query](/BifrostQL/guides/aggregate-queries/) and plots 15 chart types straight from SQL `GROUP BY`. Use [Pivot UI](/BifrostQL/guides/workbench/pivot-ui/) for a two-axis cross-tab, [Grid grouping](/BifrostQL/guides/workbench/grouping/) for inline group headers inside the grid, or [Dashboards](/BifrostQL/guides/workbench/dashboards/) to arrange saved charts side by side.
 
 <DemoVideo
-  scene="workbench-charts"
-  title="An aggregate chart, saved and placed on a dashboard"
-  description="Table and dimension pick the GROUP BY, single-dimension types redraw the same grouped query while stacked, sankey, and dimensionless types change the grouping, and the saved chart reopens with its configuration intact."
+  scene="query-to-dashboard"
+  title="From query to dashboard"
+  description="This film follows Dana turning Sam's weekly orders question into two charts and an interactive dashboard in the BifrostQL desktop app."
 />
 
 ## Build your first chart
@@ -70,12 +70,6 @@ A sankey chart groups by two columns instead of one. Set **Type** to **Sankey** 
 
 The source and target sides get separate nodes even when a category name appears on both, because collapsing them would draw a cycle a sankey can't lay out. Flow width comes from the first measure, null or non-positive flow values are dropped, and a `NULL` target category renders as the explicit `(null)` node so unconverted flows stay visible.
 
-<DemoVideo
-  scene="workbench-sankey"
-  title="A sankey of search-to-purchase category flow"
-  description="Two categorical dimensions, one grouped aggregate query: each band is a flow from the searched category to the purchased one, with unconverted searches flowing to the null node."
-/>
-
 ## Sort, top N, and derived measures
 
 When the server supports measure sorting, **Sort by** orders categories by a measure (such as **Measure 1, largest first** or smallest first), and **Top** keeps the first N groups (1 to 100, requiring **Sort by**; this page calls this cut **Top N**). The server sorts and slices the result; when more groups remain beyond the cut, the chart displays a notice such as `Showing the top 3 groups; more groups exist.`
@@ -121,12 +115,6 @@ When a chart has no deeper drill level, clicking a bar, combo bar, pie slice, sa
 Line charts (including a combo chart's line), area charts, KPI cards, and gauges have no click target on the drawing; open their matching rows from [the data table](#the-data-table) instead.
 
 Clicking a bar or sankey flow on a foreign-key dimension still filters the grid by the underlying key. A sankey band filters both dimensions at once, and the `(null)` node filters with the grid's `_null` operator because it stands for SQL `NULL` rather than text.
-
-<DemoVideo
-  scene="workbench-visualize"
-  title="A filtered grid becomes a chart with the same filter"
-  description="Filter the posts grid from the column menu, click Visualize, and the chart builder opens pre-populated, carrying the grid's filter so nothing is retyped."
-/>
 
 ## The data table
 

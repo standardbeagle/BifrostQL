@@ -1,181 +1,146 @@
 ---
 title: "Building Database Dashboards in BifrostQL"
-description: "Build a database dashboard in the BifrostQL workbench from chart, count-card and table tiles that each query the server and fail independently."
+description: "Build BifrostQL dashboards with charts, count cards, tables, and slicers that filter related tables from live SQL queries and export to PNG, PDF, or JSON."
 ---
 
 import DemoVideo from '../../../../components/DemoVideo.astro';
 
-A dashboard arranges chart, count-card, and table tiles on a 12-column grid and
-saves as a [saved object](/BifrostQL/concepts/saved-objects/) of
-`type: dashboard`.
+A BifrostQL dashboard puts charts, count cards, tables, and filter slicers on a 12-column grid so related tiles update together from live SQL queries. Your team can check how many orders are open and where they are every morning on one page, without building a custom reporting app.
+
+If you only need a single cross-tab of rows and columns, use the [Pivot UI](/BifrostQL/guides/workbench/pivot-ui/) instead, or open the [Chart panel](/BifrostQL/guides/workbench/charts/) for one standalone chart.
 
 <DemoVideo
-  scene="workbench-sankey-dashboard"
-  title="A saved sankey becomes a dashboard tile"
-  description="Switch the flow's measure from count to revenue, save it, and bind a dashboard tile to the saved chart. Reopen the saved chart and click a band to open the data grid filtered to that category pair."
+  scene="query-to-dashboard"
+  title="From query to dashboard"
+  description="This film follows Dana turning Sam's weekly orders question into two charts and an interactive dashboard in the BifrostQL desktop app."
 />
 
-## Tiles
+## What you need
 
-- **Chart** — renders a [chart](/BifrostQL/guides/workbench/charts/). A click
-  on a bar or slice filters the other tiles (see
-  [Filter the dashboard](#filter-the-dashboard)); a chart with drill levels
-  shows its breadcrumb and a **Drill on click** toggle, and drills within the
-  tile without filtering the others. **Data** shows the chart's numbers with a
-  **Filter** and a **Show rows** button per category. In edit mode each chart tile shows a
-  saved-chart picker: selecting a saved chart points the tile at it by reference
-  and updates the tile title to match the chart name. When the dashboard reloads
-  after that chart is re-saved, the tile renders the updated definition.
-  Selecting **Built-in config** clears the reference and rebuilds the tile's
-  inline configuration and title for its table.
-- **Count card** — displays a single row count computed by a server
-  [aggregate](/BifrostQL/guides/aggregate-queries/) query
-  (`<table>Aggregate { _count }`). A count tile accepts an optional `label` (shown
-  under the number and used as the card's accessible name) and
-  an optional `filter` paired with its schema-derived `filterType` (for example,
-  `TableFilterordersInput`), either in its inline `config` or through a `ref` to
-  a single-table, join-free saved query.
-- **Table** — displays the first N rows of a table (configured with `table`,
-  `columns`, and `limit`, defaulting to 10 rows and capped at 100) or of a
-  single-table, join-free saved query referenced by `ref`. Each table tile
-  renders an **Open full grid** button that opens the backing table in the data
-  grid.
-- **Slicer** — a control that filters every tile it reaches: a **date range**
-  (From and To days, or a **Period**: last 30 days, quarter to date, year to
-  date, last year), a **dropdown** of the column's values, or a **search**
-  (contains, applied after a 300 ms pause). In edit mode choose its column and
-  control. A dropdown lists the values the server groups, most frequent first,
-  each with its row count, a foreign key named by its linked row; past 100
-  values it says so and offers a search box that searches on the server.
-
-In edit mode every tile has a **Table** picker, and a new tile starts on the
-first table in the loaded schema with focus on that picker, so you can choose its
-table straight away. Choosing a table rebuilds the tile's inline configuration
-and title for it, keeping the tile's place on the grid. A count or table tile
-also shows a saved-query picker when single-table, join-free saved queries exist
-on its table: choosing one binds the tile to it by `ref` (its filter, and for a
-table tile its shown columns and row limit, apply), and **All rows** clears the
-binding. Per-tile refresh intervals are loaded from saved dashboard definitions.
-
-Each tile queries the server on its own through the shell's configured
-`GraphQLFetcher` transport (following the active HTTP/JSON or binary WebSocket
-setting), with its own loading and error state and an optional per-tile
-`refreshSeconds` interval.
+Run [shop-two-years.sql](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/pivot/db/shop-two-years.sql) in an empty SQL Server database to load 6 customers, 240 orders across two years, and 480 order items. Open the [data workbench](/BifrostQL/guides/workbench/) (the browser UI in the desktop app or on a hosted server) and connect it to that database using the steps there. You can also use your own database with a table that has a column of up to 100 different values to group and filter by.
 
 ## Build a dashboard
 
-1. Select **Dashboards** in the editor header.
-2. Click **New dashboard** in the sidebar to start with an empty 12-column grid,
-   or select an existing dashboard and click **Edit dashboard**.
-3. Enter a dashboard name in the **Name** field.
-4. Once the schema finishes loading and the add buttons enable, click
-   **Add chart**, **Add count**, or **Add table** to place tiles on the grid.
-5. Choose each tile's table in its **Table for …** picker. For a chart tile,
-   choose a saved chart from the tile's dropdown to bind it by reference, or
-   leave **Built-in config** selected to use the seeded bar chart; for a count or
-   table tile, optionally choose a saved query on its table.
-6. Drag a tile onto another tile to move it to that tile's grid position, click
-   the resize handle (`↘`) to increase width (up to the grid column count) and
-   height by one unit, or click **Remove** to delete a tile.
-7. Click **Save dashboard** to persist the dashboard as a `type: dashboard`
-   saved object. Once saved, **Rename dashboard** and **Delete dashboard** also
-   appear in the toolbar.
-8. Click **View dashboard** to switch to read-only view mode.
-9. To verify persistence, select another dashboard (or **New dashboard**) and
-   reopen your saved dashboard from the **Dashboards** sidebar: it opens in view
-   mode with every tile's `{ x, y, w, h }` coordinates restored and refetches
-   each tile's data.
+First, save one chart so you can bind a chart tile to it. In the [Chart panel](/BifrostQL/guides/workbench/charts/), create a chart on `orders` grouped by `region` with count as the measure, and save it as **Orders by region**. It plots four bars: `west` (96), `east` (72), `north` (48), and `south` (24).
 
-## Filter the dashboard
+1. Select **Dashboards** in the workbench header. If a saved dashboard is already open, click **Edit dashboard** first because **New dashboard** only shows in edit mode. Click **New dashboard** in the sidebar to open an empty 12-column grid, and enter `Shop overview` in the **Name** field. Wait until the schema finishes loading and the add-tile buttons enable.
+   If schema loading fails, the pane shows `Schema failed to load, so new tiles cannot be added: <message>` and the add-tile buttons stay disabled.
+2. Click **Add chart**. New tiles start on the first table in the schema (`customers` here) with focus on the **Table for `<title>`** picker, so switch it to `orders` and pick **Orders by region** from **Saved chart for `<title>`**. The tile renames itself to **Orders by region** and draws the four regional bars.
+3. Click **Add count** and pick `orders` in its **Table for `<title>`** picker. The tile runs a server count query and shows `240` above `Orders rows`.
+4. Click **Add table** and pick `orders`. The tile loads the first 10 rows of `orders` and adds an **Open full grid** button.
+5. Click **Add slicer**, pick `orders`, and choose the `status` column. The slicer lists `All`, `shipped (146)`, `open (73)`, and `cancelled (21)`.
+6. Drag tiles by their handles to arrange the grid, or click `↘` to make a tile bigger and `↖` to make it smaller. Click **Remove** to drop a tile you don't want.
+7. Click **Save dashboard** to save `Shop overview`. Once it's saved, **Rename dashboard** and **Delete dashboard** appear in the toolbar.
+8. Click **View dashboard** to switch to view mode (the read-only mode where you can filter and export without changing the layout).
 
-A dashboard has one set of filters every tile runs under: the slicers' values
-and what you selected by clicking a visual.
+### Try the live filters
 
-- **Click** a bar, slice or sankey band to filter the other tiles by that
-  value. **Ctrl+click** (Cmd+click on macOS) adds a value to the selection
-  (`Region: West or North`); clicking the only selected value again clears it.
-  The tile you clicked keeps showing every value, with a **Selected** chip.
-  From the keyboard, the chart's **Data** table has a **Filter** toggle per
-  category (Ctrl+Enter adds).
-- **Slicers** hold their value until changed or cleared.
-- The **Filters** bar above the grid lists every filter as a chip with where
-  it came from; **×** removes one and **Clear all filters** removes them all.
+1. Click the `west` bar in **Orders by region**. The filter bar shows `Region: west | from Orders by region`, the chart displays `Selected: west`, the `orders` count card drops from `240` to `96`, and the status slicer updates to `shipped (58)`, `open (29)`, and `cancelled (9)`.
+2. Hold `Ctrl` (`Cmd` on macOS) and click the `north` bar. The filter chip changes to `Region: west or north`, and the count card jumps to `144`.
+3. Click **Clear all filters** so the filter bar resets to `None: every tile shows all its rows.` Then select `open` in the status slicer. The filter bar shows `Status: open | from Status slicer`, and the count card reads `73`.
+4. With `open` still selected, click the `west` bar in **Orders by region**. The two filters combine and the count card drops to `29`, matching the film's open orders in `west`.
 
-A filter reaches a tile on its own table directly, and a tile on another table
-through its many-to-one links, up to two links away: a click on a customer's
-region filters an order-items tile as `{ order: { customer: { region: … } } }`.
-Each tile re-queries the server under the filters (aggregates stay on the
-server). A tile no link reaches is left unfiltered and shows
-**Not affected by: Region**. Drill-down inside a chart tile never filters the
-others.
+## Tile types
 
-Turn off **Click filters other tiles** in edit mode and a click on a mark opens
-the rows behind it in the grid instead (with the filters on the chart's own
-table applied). Slicer values are saved with the dashboard; click selections
-are not.
+Each tile tracks its own loading and error state, and setting `refreshSeconds` in the saved definition repeats its query on that interval. When you switch a tile's table in edit mode, BifrostQL rebuilds its inline setup and title for the new table while keeping its spot on the grid.
+
+### Charts
+
+A chart tile plots a [chart](/BifrostQL/guides/workbench/charts/) from a saved chart or an inline setup. Picking a saved chart in **Saved chart for `<title>`** binds the tile to it and updates the tile title to match, while picking **Built-in config** clears the link and falls back to an inline chart for the tile's table. The chart tile here has a **Data** view showing the underlying numbers with a **Filter** button and a **Show rows** button for each category. A chart with drill levels also shows a **Drill on click** toggle so you can drill inside that tile without filtering other tiles.
+
+### Count cards
+
+A count card displays a single row count from a server [aggregate](/BifrostQL/guides/aggregate-queries/) query (`<table>Aggregate { _count }`), with a label underneath that also serves as the card's accessible name. Only [saved queries](/BifrostQL/guides/workbench/saved-queries/) over one table with no joins can be bound to a count or table tile. When the card's table has eligible saved queries, edit mode shows a **Saved query for `<title>`** picker; binding a query applies its filter and sets the card's label to the query's name, while choosing **All rows** clears the binding.
+
+### Table tiles
+
+A table tile displays the first rows of a table (10 by default, clamped between 1 and 100 in the definition) or of an eligible saved query chosen from **Saved query for `<title>`**. Binding a saved query applies its filter, shown columns, and row limit (10 when the query has none), and choosing **All rows** clears the binding. Every table tile includes an **Open full grid** button that opens its backing table in the data grid (such as `/orders`) without carrying active dashboard filters into the grid.
+
+### Slicers
+
+A slicer is a filter control that drives every reachable tile on the dashboard. In edit mode, you pick its table, column, and control type:
+
+- **Date range** offers **From** and **To** date inputs alongside a **Period** picker with presets for **All dates**, **Last 30 days**, **Quarter to date**, **Year to date**, and **Last year**.
+- **Dropdown** lists server-grouped values with row counts, most frequent first. Past 100 distinct values, a text column adds a server-side search box, while other column types show `100+ values: showing the 100 most frequent. Other filters narrow the list.`
+- **Search** runs a contains filter after a 300 ms typing pause.
+
+## Edit and view mode
+
+Opening a saved dashboard from the sidebar always starts in view mode so you can filter and export without bumping tiles out of place. View mode locks dragging, resizing, adding, binding, and removing tiles, and hides the **Name** field along with the **New dashboard**, **Save dashboard**, **Rename dashboard**, and **Delete dashboard** buttons.
+
+Click **Edit dashboard** to unlock those controls, and click **View dashboard** to return to view mode. Tiles never overlap: when you move or resize a tile, neighbors in its way move down, tiles below a gap move up, and each new tile takes the first free spot. A tile shrinks down to `3×4` grid units (columns by rows) for a chart, `3×3` for a table, and `2×2` for a count card or slicer. Clicking **Save dashboard** stores the layout, and if an older saved dashboard contains covered tiles, BifrostQL opens it with every tile visible.
+
+Clicking **Delete dashboard** asks for confirmation with `Delete the saved dashboard "<name>"? Its tiles go with it; saved charts it shows are kept. This cannot be undone.`
+
+## How cross-filtering works
+
+A dashboard keeps one shared filter state combining active slicers with chart clicks, and affected tiles re-query the server for fresh counts and rows instead of aggregating in the browser.
+
+Whether a filter comes from a chart click or a slicer, it reaches another tile when that tile's table can follow many-to-one foreign keys (from the many side to the one side) to the filtered table in at most two steps. On the shop database, `order_items` has a foreign key pointing to `orders`, so filtering by `orders.region` reaches an `order_items` tile in one step. Because `customers` has no foreign key pointing to `orders`, a `customers` tile stays unfiltered and shows **Not affected by: Region**.
+
+- **Chart clicks** filter every reachable tile while the clicked chart keeps showing all of its categories with a **Selected** chip so you can compare values as you switch. Click selections are never saved.
+- **Drill-down inside a chart** stays local to that tile and never filters other tiles.
+- **Slicers** hold their selected value until you change or clear them. Values chosen in edit mode are saved when you click **Save dashboard**, while values picked in view mode only filter your current view because view mode has no save button.
+- **The Filters bar** above the grid lists every active filter as a chip showing where it came from. Click **×** on a chip to drop one filter, or click **Clear all filters** to clear the dashboard's own filters; a filter saved inside a tile's query stays.
+
+If you'd rather have chart clicks open matching rows in the data grid instead of filtering other tiles, uncheck **Click filters other tiles** in edit mode. With that option off, clicking a bar opens the table's grid URL with that table's filters applied, such as `/orders?cf=[["region","_eq","west"]]`.
 
 ## Share, print and export
 
-The toolbar's export actions work in edit and view mode:
+- **Export PNG** saves the tile grid as a single `<name>.png` image (such as `Shop-overview.png`).
+- **Print / PDF** lays the dashboard out for an A4 landscape page and opens the browser's print dialog, where you can choose **Save as PDF**. Only the dashboard title and tiles print, and each tile stays whole.
+- **Export file** downloads `<name>.dashboard.json` (a `bifrost.dashboard-file` bundle, such as `Shop-overview.dashboard.json`) containing the dashboard together with every saved chart and saved query its tiles reference.
+- **Import file** loads a `.dashboard.json` file into the current connection's saved objects. Bundled charts, queries, and the dashboard are saved as new objects, and a name that already exists becomes `<name> (imported)` (such as `Shop overview (imported)` and `Orders by region (imported)`), then `<name> (imported 2)`. Imported tiles point to those new copies so an import never overwrites existing saved objects.
 
-- **Export PNG** saves the tile grid as one image: each chart as drawn, and the
-  count and table tiles' text, in the theme on screen. Tile controls are left
-  out.
-- **Print / PDF** lays the dashboard out for an A4 landscape page and opens the
-  print dialog; choose **Save as PDF** there. Only the title and the tiles
-  print, each tile kept whole.
-- **Export file** saves the dashboard as `<name>.dashboard.json`, with every
-  saved chart and query its tiles are bound to. **Import file** reads such a
-  file into this connection's saved objects: the charts and queries are saved
-  as new objects (a name already taken gets ` (imported)`) and the dashboard's
-  tiles point at them, so an import never overwrites anything. Every chart,
-  query and tile in the file is validated as a saved object is, and a file
-  naming anything that is not a GraphQL name is refused whole.
+Every definition in an imported file is parsed by the same functions that read stored objects. If any definition fails validation, BifrostQL refuses the whole file; if the file is not a dashboard export, it shows `This file is not a dashboard export.`
 
-The file is how a dashboard moves between desktop users; the server has no
-cross-user sharing (see [Ownership and access](#ownership-and-access)).
+## Ownership and access
 
-## Edit vs view mode
+Dashboards are stored as [saved objects](/BifrostQL/concepts/saved-objects/) of `type: dashboard` through `/_saved-objects` and follow its [owner partitions and tenancy](/BifrostQL/concepts/saved-objects/#owner-partitions-and-tenancy) rules.
 
-Opening a saved dashboard from the sidebar starts in view mode. View mode is
-read-only: tiles cannot be dragged, resized, added, bound, or removed, and the
-**Name** input and **New dashboard**, **Save dashboard**, **Rename dashboard**,
-and **Delete dashboard** buttons are hidden.
+The desktop app gives each connected database its own partition, so dashboards from one database don't appear when you open another. On a hosted server, `/_saved-objects` takes the owner of every operation from the signed-in identity (user ID plus the model's tenant claim), never from the request. When authentication isn't required on a mount, all callers share one anonymous partition. Because `/_saved-objects` has no cross-user sharing option, move a dashboard between users or databases by exporting and importing a file ([Share, print and export](#share-print-and-export)).
 
-Click **Edit dashboard** to unlock tile controls and dashboard management
-actions; click **View dashboard** to return to read-only mode. Drag and resize
-update each tile's `{ x, y, w, h }` coordinates in the definition, and saving
-persists those exact coordinates.
+Even when callers share a partition, every tile runs an ordinary GraphQL query as the person viewing it, so the server's row-level filters apply as they do to any other query.
+
+## When a tile fails
+
+Each tile runs on its own, so a failed query or bad tile configuration shows an inline alert inside that tile without breaking the other tiles on the page. Deleting a referenced chart or query doesn't delete dashboards that point to it; the affected tile shows an alert naming the missing ID while every other tile loads normally.
+
+Dashboards are also validated as a whole before the sidebar lists them. If a saved dashboard holds an invalid tile, such as one with neither `ref` nor `config`, BifrostQL omits the whole dashboard from the sidebar instead of rendering it partially.
+
+| Message | Cause and fix |
+| --- | --- |
+| `Missing saved object: <id>` | The tile's `ref` points to a deleted or missing saved object. Rebind the tile to another saved chart or query, or switch it to an inline configuration. |
+| `Saved object <id> is not a chart.` | A chart tile's `ref` points to something other than a `bifrost.chart` object. Pick a saved chart in edit mode or switch to **Built-in config**. |
+| `Saved object <id> cannot be rendered as a <kind> tile.` | A count or table tile's `ref` points to an object (most often a saved chart) that isn't an eligible saved query or an object with its own `table` field. In edit mode, pick an eligible saved query or **All rows**. |
+| `Table failed: Table tile has no columns to show.` | The table tile resolved to an empty `columns` array. Add at least one valid column in the saved definition or rebind the tile. |
+| `Count failed: Count filter is missing its schema-derived type.` | The tile sets `filter` without its matching `filterType`. Fetch the dashboard with `GET` from [`/_saved-objects`](/BifrostQL/concepts/saved-objects/), add the schema's `TableFilter<table>Input` value to `config.filterType`, and `PUT` the changed object back. |
+| `Chart failed: Too many categories (maximum 100). Refine the chart filter.` | The chart's query returned more than 100 categories after its filter ran (the limit counts returned categories, not all values in the column). Narrow the chart filter or pick a lower-cardinality column. |
+| `Chart failed: <message>`, `Count failed: <message>`, or `Table failed: <message>` | The tile hit a GraphQL execution or identifier error, for example `Count failed: Cannot query field 'nothingAggregate' on type 'database'. ...` Check the table, column, and filter names against the loaded schema. |
 
 ## Dashboard definition schema
 
-Persisted dashboards are validated before rendering. The top-level definition
-requires `kind: "bifrost.dashboard"`, `version: 1` or `2`, `grid: { cols }` (positive
-number; defaults to `12` for a new dashboard), and a `tiles` array. Version 2
-adds slicer tiles and `interactions: { crossFilter: boolean }` (default
-`true`); a dashboard that uses neither is saved as version 1, so an older
-build still opens it. A slicer tile's `config` is
-`{ target: { table, column }, control: "date-range" | "dropdown" | "search", default?: { op, values, labels? } }`
-with `op` one of `_eq`, `_in`, `_between` (two values), `_contains`, `_null`.
+Saved dashboards are validated before rendering. The top-level JSON object requires `kind: "bifrost.dashboard"`, `version: 1` or `2`, `grid: { cols }` (a positive column count, `12` by default), and a `tiles` array.
 
-Each tile accepts these fields:
+Version `2` adds slicer tiles and `interactions: { crossFilter: boolean }` (default `true`). When a dashboard uses neither slicers nor a changed click setting, BifrostQL saves it as version `1` so older builds can still open it.
+
+A slicer tile's `config` has the shape `{ target: { table, column }, control: "date-range" | "dropdown" | "search", default?: { op, values, labels? } }`. The `op` field accepts `_eq`, `_in`, `_between` (two values), `_contains`, or `_null`.
+
+Each entry in `tiles` accepts these fields:
 
 | Field | Type | Required | Description |
-|---|---|---|---|
-| `id` | `string` | Yes | Non-empty unique identifier for the tile. |
-| `kind` | `"chart" \| "count" \| "table" \| "slicer"` | Yes | Tile renderer and query mode (`slicer`: version 2 only). |
-| `title` | `string` | Yes | Heading displayed at the top of the tile. |
-| `layout` | `{ x, y, w, h }` | Yes | 0-based grid coordinates (`x`, `y`) and positive spans (`w > 0`, `h > 0`). |
-| `ref` | `string` | Conditional | Saved-object `id` to resolve. Takes precedence over `config`. A tile must provide `ref` or `config`. |
-| `config` | `object` | Conditional | Inline chart (`bifrost.chart`), count (`{ table, label?, filter?, filterType? }`), or table (`{ table, columns, limit?, filter?, filterType? }`) configuration. |
-| `refreshSeconds` | `number` | No | Positive polling interval in seconds. Re-runs the tile query on that timer. |
+| --- | --- | --- | --- |
+| `id` | `string` | Yes | Non-empty identifier, unique within the dashboard |
+| `kind` | `"chart" \| "count" \| "table" \| "slicer"` | Yes | Renderer and query mode (`slicer` requires version `2`) |
+| `title` | `string` | Yes | Heading shown at the top of the tile |
+| `layout` | `{ x, y, w, h }` | Yes | Zero-based grid coordinates (`x`, `y`) and positive spans (`w > 0`, `h > 0`) |
+| `ref` | `string` | Conditional | Saved-object `id`; overrides `config` when both are set (every tile needs `ref` or `config`) |
+| `config` | `object` | Conditional | Inline setup for a chart (`bifrost.chart`), count (`{ table, label?, filter?, filterType? }`), table (`{ table, columns, limit?, filter?, filterType? }`), or slicer |
+| `refreshSeconds` | `number` | No | Positive repeat interval in seconds for the tile's query |
 
-All GraphQL table, column, and filter-type names must match schema-derived
-identifiers (`^[_A-Za-z][_0-9A-Za-z]*$`). Table tiles default `limit` to `10`
-and clamp values to `1`–`100`. The dashboard toolbar does not yet expose inputs
-for `refreshSeconds`, count/table `ref`, or count/table filters; set those
-fields in the saved definition via
-[`/_saved-objects`](/BifrostQL/concepts/saved-objects/).
+Every table, column, and filter-type name must match the GraphQL identifier pattern `^[_A-Za-z][_0-9A-Za-z]*$`. The dashboard toolbar doesn't yet have inputs for `refreshSeconds` or inline count and table filters, so to edit those fields, fetch the dashboard with `GET` and `PUT` the changed object back through [`/_saved-objects`](/BifrostQL/concepts/saved-objects/).
+
+The JSON below is a dashboard definition, not a file you can import; its `chart-orders-by-region` ID stands for a chart you saved yourself.
 
 ```json
 {
@@ -188,8 +153,8 @@ fields in the saved definition via
     {
       "id": "tile-chart-1",
       "kind": "chart",
-      "ref": "chart-revenue-by-region",
-      "title": "Revenue by region",
+      "ref": "chart-orders-by-region",
+      "title": "Orders by region",
       "layout": { "x": 0, "y": 0, "w": 6, "h": 6 },
       "refreshSeconds": 60
     },
@@ -208,7 +173,7 @@ fields in the saved definition via
     {
       "id": "tile-table-1",
       "kind": "table",
-      "title": "Recent orders",
+      "title": "Orders",
       "layout": { "x": 0, "y": 6, "w": 12, "h": 4 },
       "config": {
         "table": "orders",
@@ -220,47 +185,10 @@ fields in the saved definition via
 }
 ```
 
-## When a tile fails
-
-- A tile whose query or request builder throws displays an inline alert inside
-  that tile without unmounting or blanking sibling tiles.
-- Deleting a referenced saved object does not cascade-delete dashboards that
-  reference it. The affected tile renders a tile-level error naming the missing
-  id while every other tile loads normally.
-- If schema introspection fails in edit mode, the pane displays
-  `Schema failed to load, so new tiles cannot be added: <message>` and keeps the
-  add-tile buttons disabled.
-
-Common tile-level error messages:
-
-- `Missing saved object: <id>` — `tile.ref` points to a deleted or absent saved object.
-- `Saved object <id> is not a chart.` — a chart tile's `ref` does not hold a valid `bifrost.chart` definition.
-- `Saved object <id> cannot be rendered as a <kind> tile.` — a count or table tile's `ref` is neither a single-table, join-free saved query nor an object with a string `table` field.
-- `Tile has no configuration.` — neither `ref` nor `config` is set on the tile.
-- `Invalid chart tile configuration.` / `Invalid tile configuration.` — inline `config` failed validation.
-- `Table failed: Table tile has no columns to show.` — a table tile resolved to an empty `columns` array.
-- `Count failed: Count filter is missing its schema-derived type.` / `Table failed: Table filter is missing its schema-derived type.` — `filter` was provided without `filterType`.
-- `Chart failed: <message>`, `Count failed: <message>`, or `Table failed: <message>` — GraphQL request or identifier validation error for that tile.
-
-## Ownership and access
-
-Dashboards are stored through `/_saved-objects` and follow its
-[owner partitions and tenancy](/BifrostQL/concepts/saved-objects/#owner-partitions-and-tenancy)
-rules. When authentication is active, each signed-in user lists and opens only
-the dashboards in their own `(user_id, tenant)` partition; `/_saved-objects` has
-no cross-user sharing parameter. To share one, use **Export file** and
-**Import file** ([Share, print and export](#share-print-and-export)). When authentication is disabled (such as on the
-unauthenticated loopback desktop host), all callers share the single `anon`
-partition. Every tile query still runs against the GraphQL endpoint under the
-active caller's session and row-level filters.
-
 ## Related
 
-- [Saved objects](/BifrostQL/concepts/saved-objects/)
-- [Chart panel](/BifrostQL/guides/workbench/charts/) — the tile that plots a
-  server aggregate.
-- [Pivot UI](/BifrostQL/guides/workbench/pivot-ui/) — cross-tab designer over
-  the same sources.
-- [Saved queries](/BifrostQL/guides/workbench/saved-queries/) — single-table,
-  join-free queries that count and table tiles can reference.
-- [Data workbench overview](/BifrostQL/guides/workbench/)
+- [Saved objects](/BifrostQL/concepts/saved-objects/): how dashboards, charts, and queries are stored, validated, and partitioned.
+- [Chart panel](/BifrostQL/guides/workbench/charts/): create and save the server-aggregated charts that chart tiles plot.
+- [Pivot UI](/BifrostQL/guides/workbench/pivot-ui/): build a cross-tab over the same tables when one summary table fits better.
+- [Saved queries](/BifrostQL/guides/workbench/saved-queries/): save reusable queries that count and table tiles can reference.
+- [Data workbench overview](/BifrostQL/guides/workbench/): tour the rest of the workbench, including the data grid and query tools.

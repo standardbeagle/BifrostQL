@@ -1,3 +1,4 @@
+using BifrostQL.Core.Observers;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
@@ -77,8 +78,12 @@ namespace BifrostQL.Server.Pgwire
             // door on every network the host sits on — a posture decision nobody made. Widening it
             // is now explicit in the host's own startup code.
             services.PostConfigure<KestrelServerOptions>(kestrel =>
+            {
+                kestrel.ApplicationServices.GetRequiredService<PgwireConnectionLimiter>()
+                    .ReportTo(kestrel.ApplicationServices.GetService<EngineMetrics>());
                 kestrel.Listen(options.BindAddress, options.Port, listen =>
-                    listen.UseConnectionHandler<PgConnectionHandler>()));
+                    listen.UseConnectionHandler<PgConnectionHandler>());
+            });
 
             return services;
         }

@@ -272,6 +272,48 @@ namespace BifrostQL.Server.Test.OData
             ((string?)root.Attribute("Version")).Should().Be("4.0");
         }
 
+        /// <summary>
+        /// OData 4.0 Protocol §8.1.5 requires <c>OData-Version</c> on every response, errors included.
+        /// </summary>
+        [Theory]
+        [InlineData("GET", "/", true, 200)]
+        [InlineData("GET", "/$metadata", true, 200)]
+        [InlineData("GET", "/orders", true, 200)]
+        [InlineData("HEAD", "/", true, 200)]
+        [InlineData("GET", "/", false, 401)]
+        [InlineData("GET", "/orders(1)", true, 400)]
+        [InlineData("GET", "/nothing", true, 404)]
+        [InlineData("POST", "/orders", true, 405)]
+        public async Task Every_response_declares_odata_version_4(string method, string path, bool authenticated, int expected)
+        {
+            await using var harness = await ODataRealDbHarness.StartAsync("mw-version", Metadata, Seed);
+            var options = new ODataOptions { Endpoint = ODataRealDbHarness.EndpointPath };
+            var ctx = authenticated ? new DefaultHttpContext { User = ODataTestAuth.Principal() } : new DefaultHttpContext();
+            ctx.Request.Method = method;
+            ctx.Request.Path = path;
+
+            var (status, _, body) = await Run(Build(options: options, reads: harness.Reads), ctx);
+
+            status.Should().Be(expected, body);
+            ctx.Response.Headers["OData-Version"].ToString().Should().Be("4.0");
+        }
+
+        [Fact]
+        public async Task An_internal_error_declares_odata_version_4()
+        {
+            var reads = Substitute.For<IQueryIntentExecutor>();
+            reads.GetModelAsync(Arg.Any<string?>(), Arg.Any<IDictionary<string, object?>?>())
+                .Returns<Task<IDbModel>>(_ => throw new InvalidOperationException("boom"));
+            var ctx = new DefaultHttpContext { User = ODataTestAuth.Principal() };
+            ctx.Request.Method = "GET";
+            ctx.Request.Path = "/orders";
+
+            var (status, _, _) = await Run(Build(reads: reads), ctx);
+
+            status.Should().Be(500);
+            ctx.Response.Headers["OData-Version"].ToString().Should().Be("4.0");
+        }
+
         private static readonly string[] Seed =
         {
             "CREATE TABLE Customers (id INTEGER PRIMARY KEY, name TEXT NOT NULL);",

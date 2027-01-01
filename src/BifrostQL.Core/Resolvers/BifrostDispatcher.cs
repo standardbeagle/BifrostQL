@@ -249,7 +249,7 @@ namespace BifrostQL.Core.Resolvers
                 mut.FieldFor("_fileDelete").Resolver = this;
             }
 
-            if (_model.Tables.Any(table => ApprovalConfig.FromTable(table).RequiresApproval))
+            if (PendingChangeStore.HasGatedTable(_model))
             {
                 mut.FieldFor("approve").Resolver = this;
                 mut.FieldFor("reject").Resolver = this;
@@ -452,7 +452,7 @@ namespace BifrostQL.Core.Resolvers
                 map[(mutationType, "_fileDelete")] = new FileDeleteResolver(fileStorageService);
             }
 
-            if (model.Tables.Any(table => ApprovalConfig.FromTable(table).RequiresApproval))
+            if (PendingChangeStore.HasGatedTable(model))
             {
                 map[(mutationType, "approve")] = new ApprovalDecisionResolver();
                 map[(mutationType, "reject")] = new ApprovalDecisionResolver();

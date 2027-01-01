@@ -152,7 +152,11 @@ namespace BifrostQL.Core.Modules.Approval
                // Compared by name, not instance: a table object from another load of the same
                // model must not slip past the guard.
                && string.Equals(store.TableSchema, table.TableSchema, StringComparison.OrdinalIgnoreCase)
-               && model.Tables.Concat(model.HiddenTables).Any(candidate => ApprovalConfig.FromTable(candidate).RequiresApproval);
+               && HasGatedTable(model);
+
+        /// <summary>True when a table of the model, hidden or not, requires approval, so that its changes need a decision.</summary>
+        internal static bool HasGatedTable(IDbModel model)
+            => model.Tables.Concat(model.HiddenTables).Any(candidate => ApprovalConfig.FromTable(candidate).RequiresApproval);
 
         /// <summary>
         /// The row scope of every read of the queue. Two conditions, ANDed:

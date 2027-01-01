@@ -134,6 +134,10 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A change to a hidden table that requires approval can be decided.** A `ttl` purge of a table with
+  `visibility: hidden` and `approval: enabled` queues its deletes, and `approve` and `reject` answered that the table is
+  unavailable. They now work for a caller with the table's `approver-role`. Any other caller still gets that answer.
+  Both fields are in the schema also when the only table with `approval` is hidden.
 - **The engine metrics count every write.** Only a write that changed a row was counted, always as a success, so a
   failing or refused write did not show, and writes had no durations. Each mutation field and each adapter write is
   now one `write` request with an outcome of `success`, `error` or `denied`, and records its transformer and SQL

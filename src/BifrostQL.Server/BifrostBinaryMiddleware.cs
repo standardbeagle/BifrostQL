@@ -1,3 +1,4 @@
+using BifrostQL.Core.Observers;
 using System.Collections.Concurrent;
 using System.Net.WebSockets;
 using System.Text.Json;
@@ -235,6 +236,7 @@ namespace BifrostQL.Server
             // A cap applied after authentication would bound admitted SESSIONS but not the work
             // an unauthenticated peer can force (each connection costs a 64 KiB receive buffer and
             // a reassembly budget), which is not a cap on the resource.
+            _limiter.ReportTo(context.RequestServices?.GetService<EngineMetrics>());
             if (!_limiter.TryAcquire())
             {
                 _logger.LogWarning(

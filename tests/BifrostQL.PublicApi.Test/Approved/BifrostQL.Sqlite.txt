@@ -49,6 +49,7 @@ namespace BifrostQL.Sqlite
     {
         public static readonly BifrostQL.Sqlite.SqliteTypeMapper Instance;
         public SqliteTypeMapper() { }
+        public bool RoundsToDeclaredScale { get; }
         public string GetFilterInputTypeName(string dataType) { }
         public string GetGraphQlInsertTypeName(string dataType, bool isNullable = false) { }
         public string GetGraphQlType(string dataType) { }

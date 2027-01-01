@@ -141,6 +141,12 @@ apply each breaking or behaviour-change step on the way.
   Each reflection request is answered from the schema as loaded at that moment. A caller who may not see a table's
   whole key is shown `List`, `Stream` and `Insert` for it, not the methods that address a row by key. Export the
   descriptor set again for clients generated from one.
+- **RESP, gRPC and the MCP write tools find the table of a write by one rule.** The name stands for a table the caller
+  may read or, when there is none, one its policy lets it write with that operation. With neither, the answer is the
+  one for an unknown table, whatever else the request holds. `policy-actions: update` without `read` is enough to
+  update. A front door of your own can use `SchemaReadVisibility.AddressableTables`.
+- **A read-only caller's write is refused as a permission error on RESP, gRPC and MCP**: `-NOPERM`,
+  `PERMISSION_DENIED` and `access_denied`.
 - **A trail entry shows each recorded column as the row itself does.** Blind-index and `visibility: hidden` columns
   are in neither image nor in `changed_columns`, for older entries too; blind-index columns are no longer recorded.
   `changed_columns` leaves out a column the caller may not read, and the policy applies to the key in `entity_id` and
@@ -240,6 +246,20 @@ apply each breaking or behaviour-change step on the way.
   durations. A batch or a nested save is one request, not one per row. A write that matched no row, or was queued for
   approval, is a success. A replayed operation id is not counted. The public class `EngineMetricsMutationObserver`
   is removed; `AddBifrostPrometheus` is all a host needs.
+- **An LDAP session over TLS ends cleanly.** When a client dropped a StartTLS connection, or the sign-in time ran out on
+  one, the server logged an unhandled `TaskCanceledException`. An LDAPS client that stopped reading kept its connection
+  slot after `WriteTimeout` had ended the session. LDAPS now also sends the TLS close message (close_notify).
+
+- **A stored time without a zone is published as UTC, whatever zone the host runs in.** On a host outside UTC, LDAP
+  published a `datetime2` of 09:00 in Chicago as `20260301150000Z`, though a filter on `20260301090000Z` found it. Four
+  places read such a value as the host's local time and now read it as UTC, as every filter does:
+  - LDAP attributes. A `datetimeoffset`, a `date` and a time the driver returns as text (PostgreSQL, SQLite) are now
+    published as `yyyyMMddHHmmssZ` too, and a filter matches the time that was published.
+  - A feed's title, link and body text, and the item id of a table whose primary key holds a time. On a host outside
+    UTC those ids change once, so a reader shows the items of such a table again.
+  - `LastModified` in S3 listings and copy results, and the S3 date conditions.
+  - A PostgreSQL-wire `date` or `timestamp` parameter sent as text with a zone: the zone is ignored, as PostgreSQL does.
+
 - **Aggregates over a composite foreign key count only the row's own relations.** A declarative MCP include's
   `aggregate` joined on the first key column alone, so it summed and counted other rows' records. GraphQL `_agg`,
   which refused a composite key, now answers, joining on every column, and both now answer on a table whose primary

@@ -256,6 +256,7 @@ namespace BifrostQL.Core.Auth
     }
     public static class SchemaReadVisibility
     {
+        public static System.Collections.Generic.IReadOnlyList<BifrostQL.Core.Model.IDbTable> AddressableTables(System.Collections.Generic.IEnumerable<BifrostQL.Core.Model.IDbTable> candidates, BifrostQL.Core.Auth.PolicyAction action, System.Collections.Generic.IDictionary<string, object?> userContext) { }
         public static string ClientName(System.Collections.Generic.IReadOnlyCollection<BifrostQL.Core.Auth.VisibleTable> visible, BifrostQL.Core.Model.IDbTable table) { }
         public static BifrostQL.Core.Auth.VisibleTable? Find(System.Collections.Generic.IEnumerable<BifrostQL.Core.Auth.VisibleTable> visible, BifrostQL.Core.Model.IDbTable table) { }
         public static BifrostQL.Core.Auth.VisibleTable? FindByClientName(System.Collections.Generic.IReadOnlyCollection<BifrostQL.Core.Auth.VisibleTable> visible, string clientName) { }

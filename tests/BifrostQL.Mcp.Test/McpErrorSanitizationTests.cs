@@ -101,6 +101,15 @@ namespace BifrostQL.Mcp.Test
         }
 
         [Fact]
+        public async Task AReadOnlyRefusal_IsAnAccessDenial()
+        {
+            await WithClientAsync(BifrostQL.Core.Auth.ReadOnlyCaller.Refusal, async client =>
+                (await CallTextAsync(client, "bifrost_query"))
+                    .Should().Contain(AccessDeniedCode).And.Contain(BifrostQL.Core.Auth.ReadOnlyCaller.Message)
+                    .And.NotContain(ExecutionErrorCode));
+        }
+
+        [Fact]
         public async Task ADenialAndAFault_CarryDistinctCodes_SoAnAgentCanTellRetryableFromNot()
         {
             // Both halves are asserted on each condition: without the Contain, this fact would

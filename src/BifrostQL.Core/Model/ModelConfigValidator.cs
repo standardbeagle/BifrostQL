@@ -2786,7 +2786,7 @@ namespace BifrostQL.Core.Model
         /// invalid or non-unique DN template, a naming/attribute/credential column that does not
         /// exist, an attribute mapped onto a column whose type is incompatible with the
         /// attribute's LDAP syntax, a group-membership relationship that names no relationship,
-        /// is composite (explicitly unsupported in this slice), or points at a non-mapped table,
+        /// is composite (explicitly unsupported), or points at a non-mapped table,
         /// and — the security crux, enforced in the parser — a credential (password-hash) column
         /// exposed as a returned attribute. Reuses <see cref="LdapMappingConfig.FromTable"/> so
         /// validation cannot drift from the runtime parse.
@@ -2907,7 +2907,7 @@ namespace BifrostQL.Core.Model
 
         // The group-membership relationship must name a real to-many relationship (a multi-link
         // or a many-to-many) whose target table is itself LDAP-mapped, so a member DN can be
-        // constructed. A composite-key relationship is explicitly unsupported in this slice —
+        // constructed. A composite-key relationship is explicitly unsupported —
         // rejected by name rather than silently taking the first key column.
         private static void ValidateLdapMembership(IDbTable table, string relationship, List<string> errors)
         {
@@ -2917,7 +2917,7 @@ namespace BifrostQL.Core.Model
                 {
                     errors.Add(Problem(table, MetadataKeys.Ldap.Member, relationship,
                         "names a composite-key relationship; composite group-membership relationships are not " +
-                        "supported in this slice. Use a single-column relationship."));
+                        "supported. Use a single-column relationship."));
                     return;
                 }
                 RequireMappedMemberTarget(table, relationship, multiLink.ChildTable, errors);
@@ -2935,7 +2935,7 @@ namespace BifrostQL.Core.Model
                 {
                     errors.Add(Problem(table, MetadataKeys.Ldap.Member, relationship,
                         "names a composite-key many-to-many relationship; composite group-membership " +
-                        "relationships are not supported in this slice. Use a single-column relationship."));
+                        "relationships are not supported. Use a single-column relationship."));
                     return;
                 }
                 RequireMappedMemberTarget(table, relationship, m2mLink.TargetTable, errors);

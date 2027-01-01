@@ -1882,8 +1882,7 @@ namespace BifrostQL.Core.Model
             var requireScope = false;
             try
             {
-                requireScope = Utils.MetadataSwitch.ParseStrict(
-                    model.GetMetadataValue(MetadataKeys.History.RequireScope), defaultValue: false, MetadataKeys.History.RequireScope);
+                requireScope = RequiresHistoryScope(model);
             }
             catch (InvalidOperationException ex)
             {
@@ -2054,6 +2053,71 @@ namespace BifrostQL.Core.Model
                 .Select(entry => $"{entry.Table.TableSchema}.{entry.Table.DbName} [{MetadataKeys.Security.AutoFilter}] {entry.Reason} " +
                                  $"':root {{ {MetadataKeys.History.RequireScope}: enabled }}' makes this a load error.")
                 .ToList();
+
+        /// <summary>
+        /// The tracked tables that a host's own <see cref="IFilterTransformer"/> applies to while it
+        /// does not apply to the history table: its predicate is code over the tracked table's rows, so
+        /// the trail cannot repeat it. Keyed by the qualified table name.
+        /// <para>Asked without a caller, as there is none at model load: a transformer that throws
+        /// counts as applying to the tracked table and as not applying to the history table.</para>
+        /// </summary>
+        internal static IReadOnlyDictionary<string, string> HistoryRowFilterAdvisories(
+            IDbModel model, IReadOnlyCollection<IFilterTransformer> transformers)
+        {
+            var hostOwned = transformers.Where(IsHostOwned).ToList();
+            var advisories = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (hostOwned.Count == 0)
+                return advisories;
+
+            foreach (var table in model.Tables)
+            {
+                if (Schema.HistorySurface.ResolveReadTarget(model, table) is not { } historyTable)
+                    continue;
+                var unscoped = hostOwned
+                    .Where(t => Applies(t, table, whenItThrows: true) && !Applies(t, historyTable, whenItThrows: false))
+                    .Select(t => $"'{t.GetType().Name}'")
+                    .Distinct()
+                    .ToList();
+                if (unscoped.Count == 0)
+                    continue;
+                advisories[$"{table.TableSchema}.{table.DbName}"] =
+                    $"{table.TableSchema}.{table.DbName} [{MetadataKeys.History.Enabled}] the filter transformer(s) " +
+                    $"{string.Join(", ", unscoped)} apply to this table and not to its history table " +
+                    $"'{historyTable.TableSchema}.{historyTable.DbName}', so they do not scope " +
+                    $"'{Schema.HistorySurface.HistoryFieldName(table)}'. Make each one apply to the history table too, " +
+                    $"turn '{MetadataKeys.History.Enabled}' off on this table, or store its changes with a " +
+                    $"'{MetadataKeys.History.Writer}' plugin.";
+            }
+            return advisories;
+
+            bool Applies(IFilterTransformer transformer, IDbTable table, bool whenItThrows)
+            {
+                try
+                {
+                    return transformer.AppliesTo(table, new QueryTransformContext
+                    {
+                        Model = model,
+                        UserContext = new Dictionary<string, object?>(),
+                        QueryType = QueryModel.QueryType.Standard,
+                        Path = table.GraphQlName,
+                        IsNestedQuery = false,
+                    });
+                }
+                catch (Exception)
+                {
+                    return whenItThrows;
+                }
+            }
+        }
+
+        /// <summary>Whether <paramref name="transformer"/> is the host's own code, not one this library ships.</summary>
+        internal static bool IsHostOwned(IFilterTransformer transformer)
+            => transformer.GetType().Assembly != typeof(IFilterTransformer).Assembly;
+
+        /// <summary>Whether <c>history-require-scope</c> is on. <see cref="Validate"/> reports a value that is not a switch.</summary>
+        internal static bool RequiresHistoryScope(IDbModel model)
+            => MetadataSwitch.ParseStrict(
+                model.GetMetadataValue(MetadataKeys.History.RequireScope), defaultValue: false, MetadataKeys.History.RequireScope);
 
         private static bool HistoryRecords(IDbTable table)
         {

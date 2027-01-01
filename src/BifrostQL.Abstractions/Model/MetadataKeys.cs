@@ -2181,9 +2181,10 @@ namespace BifrostQL.Core.Model
             /// <summary>
             /// Model-level switch: model load refuses a tracked table whose <c>auto-filter</c> cannot
             /// scope its <c>&lt;table&gt;History</c> field, because the history table has no nullable
-            /// column of a filter column's name and type, and no <c>auto-filter</c> or <c>policy-row-scope</c> of its own. Off
-            /// when absent: such a model loads with a warning in the log. A value that is not a switch
-            /// fails model load.
+            /// column of a filter column's name and type, and no <c>auto-filter</c> or <c>policy-row-scope</c> of its own. It
+            /// also refuses a tracked table when a filter transformer the host registers applies to it and
+            /// not to its history table. Off when absent: such a model loads with a warning in the log. A
+            /// value that is not a switch fails model load.
             /// </summary>
             public const string RequireScope = "history-require-scope";
 

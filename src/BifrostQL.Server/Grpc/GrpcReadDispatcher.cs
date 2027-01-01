@@ -30,16 +30,7 @@ namespace BifrostQL.Server.Grpc
             CancellationToken cancellationToken)
         {
             var keyColumns = table.KeyColumns.ToList();
-            var keyValues = new object?[keyColumns.Count];
-            for (var i = 0; i < keyColumns.Count; i++)
-            {
-                if (!requestValues.TryGetValue(keyColumns[i].GraphQlName, out var value))
-                    // The violation names ONLY the request field (its proto/GraphQL name) — never the
-                    // underlying column/table/SQL (invariant 3 / criterion 4).
-                    throw GrpcRequestException.InvalidField(
-                        keyColumns[i].GraphQlName, "Required primary-key field is missing.");
-                keyValues[i] = value;
-            }
+            var keyValues = KeyValues(table, requestValues, userContext);
 
             var query = BuildRowQuery(table, GrpcSchemaVisibility.ReadSelection(table, userContext));
             query.Filter = TableFilter.FromPrimaryKey(keyValues, keyColumns, table);
@@ -47,6 +38,29 @@ namespace BifrostQL.Server.Grpc
 
             var result = await executor.ExecuteAsync(NewIntent(query, userContext, endpoint), cancellationToken);
             return result.Rows.Count > 0 ? result.Rows[0] : null;
+        }
+
+        /// <summary>
+        /// The positional primary-key values of a request, in declared key-column order (composite-PK
+        /// safe), for every RPC that addresses a row. A missing key field is an INVALID_ARGUMENT
+        /// naming only the request field, never a column, table or SQL (invariant 3), and naming
+        /// nothing when the caller may not see that column (invariant 4).
+        /// </summary>
+        internal static object?[] KeyValues(
+            IDbTable table, IReadOnlyDictionary<string, object?> requestValues, IDictionary<string, object?> userContext)
+        {
+            var keyColumns = table.KeyColumns.ToList();
+            var keyValues = new object?[keyColumns.Count];
+            for (var i = 0; i < keyColumns.Count; i++)
+            {
+                if (!requestValues.TryGetValue(keyColumns[i].GraphQlName, out var value))
+                    throw GrpcSchemaVisibility.VisibleReadColumns(table, userContext).Contains(keyColumns[i])
+                        ? GrpcRequestException.InvalidField(
+                            keyColumns[i].GraphQlName, "Required primary-key field is missing.")
+                        : GrpcRequestException.InvalidArgument("A required primary-key field is missing.");
+                keyValues[i] = value;
+            }
+            return keyValues;
         }
 
         /// <summary>

@@ -533,13 +533,37 @@ describe('BifrostTable', () => {
       });
     });
 
+    it('disables Next on a last page that is full', async () => {
+      const fullPage = Array.from({ length: 25 }, (_, i) => ({
+        id: i + 1,
+        name: `User ${i + 1}`,
+        email: `user${i + 1}@test.com`,
+      }));
+      globalThis.fetch = createFetchMock({
+        data: { users: paged(fullPage, 50) },
+      });
+      renderTable({ pagination: { pageSize: 25 } });
+      await screen.findByText('User 1');
+      expect(screen.getByTestId('pagination-next')).toBeEnabled();
+
+      fireEvent.click(screen.getByTestId('pagination-next'));
+      await waitFor(() =>
+        expect(screen.getByTestId('pagination-info')).toHaveTextContent(
+          'Page 2',
+        ),
+      );
+      expect(screen.getByTestId('pagination-next')).toBeDisabled();
+    });
+
     it('enables Next when data fills the page', async () => {
       const fullPage = Array.from({ length: 25 }, (_, i) => ({
         id: i + 1,
         name: `User ${i + 1}`,
         email: `user${i + 1}@test.com`,
       }));
-      globalThis.fetch = createFetchMock({ data: { users: paged(fullPage) } });
+      globalThis.fetch = createFetchMock({
+        data: { users: paged(fullPage, 60) },
+      });
 
       renderTable({ pagination: { pageSize: 25 } });
 
@@ -952,6 +976,82 @@ describe('BifrostTable', () => {
       });
     });
 
+    describe('a refused save', () => {
+      const edit = (cell: HTMLElement, value: string) => {
+        fireEvent.doubleClick(cell);
+        const input = screen.getByTestId('edit-input');
+        fireEvent.change(input, { target: { value } });
+        fireEvent.keyDown(input, { key: 'Enter' });
+      };
+
+      it("shows the server's sentence at the cell, closed and reopened", async () => {
+        globalThis.fetch = createFetchMock({
+          data: { users: paged(mockUsers) },
+        });
+        renderTable({
+          editable: true,
+          onRowUpdate: vi
+            .fn()
+            .mockRejectedValue(new Error('name must be a known name.')),
+        });
+        edit(await screen.findByText('Alice'), 'Mars');
+
+        const alert = await screen.findByTestId('cell-error-1-name');
+        expect(alert).toHaveAttribute('role', 'alert');
+        expect(alert).toHaveTextContent('name must be a known name.');
+        expect(screen.queryByTestId('edit-input')).not.toBeInTheDocument();
+        // The refused cell alone, tied to it for assistive technology.
+        expect(screen.queryByTestId('cell-error-1-email')).toBeNull();
+        expect(
+          screen
+            .getByText('Alice')
+            .closest('td')
+            ?.getAttribute('aria-describedby'),
+        ).toContain(alert.id);
+
+        fireEvent.doubleClick(screen.getByText('Alice'));
+        expect(screen.getByTestId('edit-input')).toHaveValue('Mars');
+        expect(screen.getByTestId('cell-error-1-name')).toHaveTextContent(
+          'name must be a known name.',
+        );
+        fireEvent.keyDown(screen.getByTestId('edit-input'), { key: 'Escape' });
+        expect(screen.queryByTestId('cell-error-1-name')).toBeNull();
+      });
+
+      it('clears once a retry is saved, and another cell saving keeps it', async () => {
+        globalThis.fetch = createFetchMock({
+          data: { users: paged(mockUsers) },
+        });
+        const onRowUpdate = vi.fn(
+          async (_row: unknown, changes: Record<string, unknown>) => {
+            if (changes.name === 'Mars') throw new Error('no such name');
+          },
+        );
+        renderTable({ editable: true, onRowUpdate });
+        edit(await screen.findByText('Alice'), 'Mars');
+        await screen.findByTestId('cell-error-1-name');
+
+        edit(screen.getByText('alice@test.com'), 'a@test.com');
+        await waitFor(() => expect(onRowUpdate).toHaveBeenCalledTimes(2));
+        await waitFor(() =>
+          expect(screen.getByTestId('cell-error-1-name')).toBeInTheDocument(),
+        );
+
+        edit(screen.getByText('Alice'), 'Alicia');
+        await waitFor(() =>
+          expect(screen.queryByTestId('cell-error-1-name')).toBeNull(),
+        );
+      });
+    });
+
+    it('a key column takes no editor, though the policy may write it', async () => {
+      globalThis.fetch = createFetchMock({ data: { users: paged(mockUsers) } });
+      renderTable({ editable: true, onRowUpdate: vi.fn() });
+      await screen.findByText('Alice');
+      fireEvent.doubleClick(screen.getByText('1'));
+      expect(screen.queryByTestId('edit-input')).not.toBeInTheDocument();
+    });
+
     it('refuses an editable table with no write handler', async () => {
       // Arrange
       globalThis.fetch = createFetchMock({ data: { users: paged(mockUsers) } });
@@ -986,6 +1086,37 @@ describe('BifrostTable', () => {
       { label: 'Delete', onClick: vi.fn(), permission: 'delete' as const },
       { label: 'View', onClick: vi.fn() },
     ];
+
+    it('a row action needs the permission, not a write handler', async () => {
+      // The action has its own onClick; the table saves nothing for it.
+      globalThis.fetch = createFetchMock({
+        data: {
+          users: paged([
+            mockUsers[0],
+            { ...mockUsers[1], _can: { update: false } },
+          ]),
+        },
+      });
+      renderTable({ rowActions: gatedActions });
+      await screen.findByText('Alice');
+      await waitFor(() =>
+        expect(screen.getAllByRole('button', { name: 'Edit' })).toHaveLength(1),
+      );
+      fireEvent.doubleClick(screen.getByText('Alice'));
+      expect(screen.queryByTestId('edit-input')).not.toBeInTheDocument();
+    });
+
+    it('a keyless table still offers no update action', async () => {
+      globalThis.fetch = createFetchMock(
+        { data: { users: paged(mockUsers) } },
+        true,
+        200,
+        { ...FULL_ACCESS, primaryKeys: [] },
+      );
+      renderTable({ rowActions: gatedActions });
+      await screen.findByText('Alice');
+      expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+    });
 
     it('member projection: no editors and no gated row actions', async () => {
       // Arrange: the caller may only read; the app wired a write handler anyway.
@@ -2123,6 +2254,73 @@ describe('composable sub-components', () => {
         <FilterBuilder columns={cols} onApply={vi.fn()} />,
       );
       expect(container.innerHTML).toBe('');
+    });
+
+    it.each([
+      ['number', '12', { _eq: 12 }],
+      ['number', '9007199254740993', { _eq: '9007199254740993' }],
+      [
+        'date',
+        '2026-02-01',
+        { _between: ['2026-02-01T00:00:00.000', '2026-02-01T23:59:59.999'] },
+      ],
+      ['text', '12', { _contains: '12' }],
+    ] as const)(
+      'a %s column is filtered by an operator its type has (%s)',
+      (filterType, value, expected) => {
+        const onApply = vi.fn();
+        render(
+          <FilterBuilder
+            columns={[
+              { field: 'total', header: 'Total', filterable: true, filterType },
+            ]}
+            onApply={onApply}
+          />,
+        );
+        fireEvent.change(screen.getByTestId('filter-value-input'), {
+          target: { value },
+        });
+        fireEvent.click(screen.getByTestId('filter-apply-button'));
+        expect(onApply).toHaveBeenCalledWith({ total: expected });
+      },
+    );
+
+    it('a select column offers its options and sends the picked value', () => {
+      const onApply = vi.fn();
+      render(
+        <FilterBuilder
+          columns={[
+            {
+              field: 'level',
+              header: 'Level',
+              filterable: true,
+              filterType: 'select',
+              filterOptions: [
+                { label: 'Low', value: 1 },
+                { label: 'High', value: 2 },
+              ],
+            },
+          ]}
+          onApply={onApply}
+        />,
+      );
+      const input = screen.getByTestId('filter-value-input');
+      expect(input.tagName).toBe('SELECT');
+      fireEvent.change(input, { target: { value: '2' } });
+      fireEvent.click(screen.getByTestId('filter-apply-button'));
+      expect(onApply).toHaveBeenCalledWith({ level: { _eq: 2 } });
+    });
+
+    it('another column starts with an empty value', () => {
+      const onApply = vi.fn();
+      render(<FilterBuilder columns={filterableColumns} onApply={onApply} />);
+      fireEvent.change(screen.getByTestId('filter-value-input'), {
+        target: { value: 'Ann' },
+      });
+      fireEvent.change(screen.getByTestId('filter-field-select'), {
+        target: { value: 'email' },
+      });
+      expect(screen.getByTestId('filter-value-input')).toHaveValue('');
     });
 
     it('renders field select with filterable columns', () => {

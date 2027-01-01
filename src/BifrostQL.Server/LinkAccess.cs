@@ -132,7 +132,7 @@ namespace BifrostQL.Server
             if (!HttpMethods.IsGet(request.Method) && !HttpMethods.IsHead(request.Method))
                 return false;
             var path = (request.PathBase + request.Path).Value;
-            if (string.IsNullOrEmpty(path) || IsUnder(path, endpointPath)
+            if (string.IsNullOrEmpty(path) || LinkRead.IsAtOrUnder(path, endpointPath)
                 || string.Equals(path.TrimEnd('/'), playgroundPath.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
                 return false;
             var model = await LoadModelAsync(context, endpointPath);
@@ -168,19 +168,12 @@ namespace BifrostQL.Server
             var limiter = context.RequestServices.GetService<LinkRateLimiter>();
             if (limiter is null || limiter.TryAcquire(context, out var retryAfter))
                 return true;
+            // The login gate answers here, ahead of the middleware that adds them to other answers.
+            AddResponseHeaders(context);
             context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
             context.Response.Headers.RetryAfter =
                 Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
             return false;
-        }
-
-        private static bool IsUnder(string path, string root)
-        {
-            var trimmed = root.TrimEnd('/');
-            if (trimmed.Length == 0)
-                return true;
-            return path.StartsWith(trimmed, StringComparison.OrdinalIgnoreCase)
-                && (path.Length == trimmed.Length || path[trimmed.Length] == '/');
         }
 
         private static async Task<IDbModel?> LoadModelAsync(HttpContext context, string endpointPath)

@@ -42,9 +42,11 @@ namespace BifrostQL.Core.Resolvers
                 ? TableFilter.FromObject(filterArg, _table)
                 : null;
 
+            var groupColumns = ResolveGroupColumns(context).Concat(ResolveGrainColumns(context)).ToList();
+            RefuseUngroupedSelections(context, groupColumns);
             var grouped = new GroupedAggregate
             {
-                GroupColumns = ResolveGroupColumns(context).Concat(ResolveGrainColumns(context)).ToList(),
+                GroupColumns = groupColumns,
                 IncludeCount = SelectionWalk.SelectedFieldNodes(context).ContainsKey(AggregateSurface.CountField),
                 ValueColumns = ResolveValueColumns(context, typeMapper),
                 OrderBy = ResolveOrder(context, typeMapper),
@@ -69,6 +71,25 @@ namespace BifrostQL.Core.Resolvers
                 Limit = context.GetArgument<int?>("limit"),
                 Offset = context.GetArgument<int?>("offset"),
             };
+        }
+
+        /// <summary>
+        /// A column selected on the group row but not grouped by has no per-group value. That is a
+        /// fault of the request, so it is refused once, before any SQL, rather than by
+        /// <see cref="AggregateFieldResolver"/> once per group row.
+        /// </summary>
+        private static void RefuseUngroupedSelections(IResolveFieldContext context, IReadOnlyList<AggregateGroupColumn> groupColumns)
+        {
+            foreach (var name in SelectionWalk.SelectedFieldNodes(context).Keys)
+            {
+                if (name.StartsWith("__", StringComparison.Ordinal)
+                    || name == AggregateSurface.CountField
+                    || name == AggregateSurface.CountDistinctField
+                    || AggregateSurface.ValueOps.Any(op => op.OpGroup == name)
+                    || groupColumns.Any(c => c.Column.GraphQlName == name))
+                    continue;
+                throw new BifrostExecutionError(AggregateFieldResolver.NotGroupedMessage(name));
+            }
         }
 
         /// <summary>

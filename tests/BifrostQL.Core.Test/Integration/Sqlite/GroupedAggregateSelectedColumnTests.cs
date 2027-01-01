@@ -183,6 +183,21 @@ public sealed class GroupedAggregateSelectedColumnTests : IAsyncLifetime
         sql.Should().BeEmpty();
     }
 
+    // One request fault, so one error: not one per group row, and nothing runs.
+    [Theory]
+    [InlineData("{ ordersAggregate(groupBy: [region]) { region amount _count } }")]
+    [InlineData("{ ordersAggregate(groupBy: [region]) { ...Row } } fragment Row on orders_aggregate { region total: amount }")]
+    [InlineData("{ ordersAggregate { amount _count } }")]
+    public async Task GroupedAggregate_SelectingAColumnNotInGroupBy_IsRefusedOnceBeforeSql(string query)
+    {
+        var sql = new List<string>();
+        var result = await AggregateAsync(query, sql);
+
+        result.Errors.Should().ContainSingle().Which.Message.Should().Be(
+            "Aggregate field 'amount' is not in groupBy; only grouped columns, _count, and selected _sum/_avg/_min/_max/_countDistinct may be read on a group row.");
+        sql.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task GroupedAggregate_MultipleOpGroups_SqlAggregatesOnlySelectedColumns()
     {

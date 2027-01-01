@@ -74,6 +74,15 @@ public sealed class CdcSinkHealthCheckTests
     }
 
     [Fact]
+    public async Task A_sink_whose_last_event_failed_is_degraded()
+    {
+        // The fault was this event's as far as the sink could tell, so nothing is held back; but
+        // no delivery has succeeded since, and the host must not say that its sinks deliver.
+        var result = await CheckAfterAsync(new EventDelivery(EventDeliveryResult.TransientFailure));
+        result.Status.Should().Be(HealthStatus.Degraded);
+    }
+
+    [Fact]
     public async Task A_delivering_sink_is_healthy()
         => (await CheckAfterAsync(new EventDelivery(EventDeliveryResult.Delivered))).Status.Should().Be(HealthStatus.Healthy);
 

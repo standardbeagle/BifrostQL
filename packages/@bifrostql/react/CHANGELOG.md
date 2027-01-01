@@ -18,6 +18,15 @@ the call-site update it requires.
 
 ### Fixed
 
+- An expired session is one event: a read that ends in `BifrostAuthError` is not retried, and the requests of one `BifrostProvider` that fail together share one `refreshToken` call and one `onSessionExpired`.
+- `useBifrostTable` renders where `window` has no `location` (React Native): URL sync is off there. `uploadFile` with an absolute endpoint sends there too.
+- Exports reject where nothing can be written: `exportCsv`, `exportExcel` and `exportJson` with no `document`, `copyToClipboard` with no clipboard. `triggerDownload` throws with no `document`.
+- `BifrostTable` shows a refused save at the cell, with or without `onSaveError`. `RowEditState.refusedCells` carries each refused cell's sentence.
+- A row action's `permission: 'update'` no longer also asks for `onRowUpdate`. `rowCan(row, 'update')` still does: it answers whether this table saves edits.
+- A primary-key column takes no inline editor, and `usePolicy(table).writable` is `false` for a column the database or the server fills (`isReadOnly`).
+- `Pagination` takes `total`, and `BifrostTable` passes it: Next is disabled on a last page that is full.
+- `FilterBuilder` uses each column's `filterType` and `filterOptions`: `_eq` for `number` and `select`, the whole day for `date`, `_contains` for text. It sent `_contains` for every column.
+- `groupBy` through a to-many relation throws for the page (`{ total, data }`) the server answers; `useBifrostDiff` invalidates nothing when nothing changed; `usePolicy` names itself when used outside a provider.
 - `useBifrostInfinite` keys its cache on the first page's variables too: a new filter read through `buildVariables` refetches instead of keeping the previous filter's pages.
 - `useBifrostSubscription` clears `data` and `error` when the subscription or its variables change, so the previous stream's last value no longer shows.
 - `useBifrostTable` inline editing: a commit whose async `validate` answers late closes only the cell it was for, and one answering after unmount updates nothing.

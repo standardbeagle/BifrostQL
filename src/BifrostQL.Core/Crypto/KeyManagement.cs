@@ -228,6 +228,9 @@ namespace BifrostQL.Core.Crypto
         /// <summary>Logs the fault and returns its refusal, without the cause: GraphQL lists the codes of inner exceptions.</summary>
         internal static BifrostExecutionError Fault(string detail, Exception? cause)
             => BifrostErrorSink.ServerFault(WireMessage, detail, nameof(EnvelopeKeyManager), cause);
+
+        /// <summary>Whether <paramref name="error"/> is this refusal: the server's fault, never the caller's.</summary>
+        internal static bool Is(Exception error) => error is BifrostExecutionError { Message: WireMessage };
     }
 
     /// <summary>

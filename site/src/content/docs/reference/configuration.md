@@ -115,7 +115,7 @@ This page covers the core `appsettings.json` keys and the metadata rule syntax. 
 | `Encryption:KeyDirectory` | string | none | Directory the wrapped data keys are kept in (`FileDataEncryptionKeyStore`) |
 | `Hooks:Path` | string | `/hooks` | Where the inbound hook routes are mounted. See [Inbound Hooks](/BifrostQL/guides/inbound-hooks/) |
 | `Hooks:Endpoint` | string | the only endpoint | GraphQL endpoint path whose database the hooks use, when the host serves several |
-| `Hooks:Inbox:Table` | string | none | The inbox table `inbox` routes insert into (PostgreSQL; columns `source`, `received_at`, `delivery_id`, `payload`, `processed_at`, `error`, a unique `(source, delivery_id)`, optional `headers`) |
+| `Hooks:Inbox:Table` | string | none | The inbox table `inbox` routes insert into (PostgreSQL; columns `source`, `received_at`, `delivery_id`, `payload`, `processed_at`, `error`, a unique `(source, delivery_id)`, optional `headers`). In versions after NuGet 0.4.1326 it is closed to API callers until a metadata rule that names it sets `visibility: visible`, and then it is read only |
 | `Hooks:AwaitChannel` | string | `bifrost_await` | `NOTIFY` channel an awaiting `function` route waits on |
 | `Hooks:MaxWaiters` | int | `500` | Most calls waiting on a notification at once; past it, `503` |
 | `Hooks:MaxWaitersPerCaller` | int | `10` | Most waiting calls one caller (a signed-in user, else a client address) holds at once |

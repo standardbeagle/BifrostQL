@@ -3,9 +3,17 @@ title: "Embeddable React Database Editor (edit-db)"
 description: "Embed @standardbeagle/edit-db in a React app for schema-driven tables, generated forms, custom auth fetchers, router sync, and CSS theming."
 ---
 
+import DemoVideo from '../../../components/DemoVideo.astro';
+
 If your React app needs an admin area for browsing and editing SQL tables, `@standardbeagle/edit-db` embeds the same database editor used by the [BifrostQL desktop app](/BifrostQL/guides/desktop-app/) as one React component. It reads `_dbSchema` (BifrostQL's schema metadata field) at runtime to render data grids, edit forms, and foreign-key links without hand-built screens. Use it when you want a full table browser and editor; reach for [`@bifrostql/react` hooks](/BifrostQL/guides/react-hooks/) when you're building custom screens around individual queries and mutations.
 
 These examples were tested against `@standardbeagle/edit-db` `0.4.1326`.
+
+<DemoVideo
+  scene="embed-editor"
+  title="Put the editor in your own app"
+  description="Priya embeds BifrostQL's React table editor on a shop's Admin page so Sam can update prices in SQL Server while the server enforces the price rule."
+/>
 
 ## Quick start
 

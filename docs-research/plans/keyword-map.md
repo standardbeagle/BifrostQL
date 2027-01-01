@@ -136,7 +136,7 @@ The plan's high-value anchor terms are each owned by exactly one page:
 | Page | Primary keyword | Secondary (2–3) | Title | Desc |
 |---|---|---|---|---|
 | `guides/react-hooks.md` | React hooks for a GraphQL database API | typed query and mutation hooks; infinite scroll and subscriptions; TanStack Query headless table | yes (26 ch) | yes (~190 ch) |
-| `guides/embedded-editor.md` | embeddable no-code CRUD editor | drop-in React database editor; automatic schema-driven forms; CSS variable theming | yes (24 ch) | yes (~230 ch) |
+| `guides/embedded-editor.mdx` | embeddable no-code CRUD editor | drop-in React database editor; automatic schema-driven forms; CSS variable theming | yes (24 ch) | yes (~230 ch) |
 | `guides/react-native.md` | React Native client support | mobile GraphQL database client; auth refresh and session failure; known React Native gaps | yes (12 ch) | yes (~120 ch) |
 | `guides/hosted-spa.md` | hosting an SPA and GraphQL API together | single ASP.NET process; local dev proxy; production static hosting | yes (23 ch) | yes (~95 ch) |
 | `guides/desktop-app.md` | desktop database explorer app | native GraphQL playground; Photino desktop shell; local database browsing | yes (26 ch) | yes (63 ch) |

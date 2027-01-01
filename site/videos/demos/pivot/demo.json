@@ -1,0 +1,76 @@
+{
+  "name": "pivot",
+  "posterAt": 35.5,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5391/",
+    "upstreamReadyMs": 420000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5391/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Pivot your SQL tables in BifrostQL",
+      "sub": "BifrostQL serves your SQL database as an API, and its desktop app pivots tables, drills into rows, and exports CSVs."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Dana can spare one packer, so which region has the most open orders? Here's Orders: 240 rows, page after page. <#0.15#> Good luck counting those."
+      },
+      {
+        "id": "n2",
+        "text": "BifrostQL serves your SQL database as an API; this is its desktop app. Dana opens Pivot and picks Orders."
+      },
+      {
+        "id": "n3",
+        "text": "Dana drags Region to Rows, Status to Columns, and I.D. to Values."
+      },
+      {
+        "id": "n3b",
+        "text": "Nobody wrote a query, <#0.2#> and there's the count for every region and status."
+      },
+      {
+        "id": "n4",
+        "text": "Down the open column, east has 22, north 15, south 7, and <#0.25#> west 29, out of 73 open orders.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n6",
+        "text": "To show the packer which orders, Dana clicks 29 in west's row under open."
+      },
+      {
+        "id": "n6b",
+        "text": "The Orders grid opens with exactly those 29 rows, already filtered to west and open."
+      },
+      {
+        "id": "n8",
+        "text": "Back in Pivot, Dana saves \"Orders by region and status\", then exports a CSV. There's west's line right in the file, with the same counts and total."
+      },
+      {
+        "id": "n9",
+        "text": "That settles it. <#0.2#> The packer goes west, with a list of exactly those 29 orders.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n10",
+        "at": "card-outro+0.35",
+        "text": "Next time, the saved pivot answers Dana's question in one click."
+      }
+    ]
+  }
+}

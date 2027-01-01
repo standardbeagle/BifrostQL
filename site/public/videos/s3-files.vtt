@@ -1,0 +1,122 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:01.949
+Priya keeps the west region's books
+
+00:00:01.949 --> 00:00:03.897
+and needs invoice PDFs in a folder,
+
+00:00:03.897 --> 00:00:05.345
+so Sam runs an export job.
+
+00:00:05.645 --> 00:00:08.119
+With BifrostQL in front of SQL Server,
+
+00:00:08.119 --> 00:00:10.398
+an ordinary S3 tool can fetch them.
+
+00:00:11.775 --> 00:00:13.179
+Here's the orders table.
+
+00:00:13.179 --> 00:00:15.636
+Its invoice column names each order's PDF,
+
+00:00:15.636 --> 00:00:18.269
+stored on disk. Order 4 doesn't have one yet.
+
+00:00:19.586 --> 00:00:22.422
+In the host's settings file, the invoice column
+
+00:00:22.422 --> 00:00:24.896
+is marked as holding files, and S3 is on.
+
+00:00:25.411 --> 00:00:27.095
+One rule on orders keeps
+
+00:00:27.095 --> 00:00:29.130
+each login to its own region.
+
+00:00:29.130 --> 00:00:32.428
+Priya's S3 key signs in as west, Leo's as east.
+
+00:00:33.693 --> 00:00:35.351
+Priya points the real AWS
+
+00:00:35.351 --> 00:00:37.076
+command line at BifrostQL,
+
+00:00:37.376 --> 00:00:39.203
+and orders is there as a bucket.
+
+00:00:40.451 --> 00:00:41.905
+With Priya's west key,
+
+00:00:41.905 --> 00:00:44.880
+listing orders shows invoice/1 and invoice/3,
+
+00:00:44.880 --> 00:00:47.062
+named after their column and row.
+
+00:00:47.574 --> 00:00:48.563
+Leo runs east.
+
+00:00:48.563 --> 00:00:49.693
+The same command
+
+00:00:49.693 --> 00:00:51.247
+with Leo's key returns
+
+00:00:51.547 --> 00:00:55.151
+only invoice/2. Nobody wrote a bucket policy.
+
+00:00:57.237 --> 00:00:59.723
+Back on Priya's key, invoice/1 comes down.
+
+00:00:59.723 --> 00:01:01.854
+The server's PDF on disk and Priya's
+
+00:01:01.854 --> 00:01:03.511
+copy have the same checksum.
+
+00:01:04.791 --> 00:01:06.319
+Order 4's invoice arrives.
+
+00:01:06.319 --> 00:01:09.022
+Sam has writes turned on, so Priya uploads it.
+
+00:01:09.322 --> 00:01:10.541
+Now the invoice column
+
+00:01:10.541 --> 00:01:12.147
+in SQL Server names the file.
+
+00:01:14.245 --> 00:01:17.326
+Priya uses rclone with the same address and key.
+
+00:01:17.326 --> 00:01:18.931
+One copy fills the folder
+
+00:01:18.931 --> 00:01:20.600
+with invoices 1, 3, and 4,
+
+00:01:20.900 --> 00:01:22.205
+and no invoice 2.
+
+00:01:23.548 --> 00:01:26.115
+A file always belongs to a row that exists,
+
+00:01:26.115 --> 00:01:27.548
+so there's no invoice 6.
+
+00:01:27.548 --> 00:01:29.757
+Multipart uploads, the kind tools use
+
+00:01:29.757 --> 00:01:32.086
+for very large files, aren't supported.
+
+00:01:32.850 --> 00:01:35.389
+Priya has west's invoices in a folder.
+
+00:01:35.389 --> 00:01:37.127
+Nobody runs an export job.
+

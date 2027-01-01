@@ -27,6 +27,8 @@
 // above it) instead of the JSON, so a page of rows fits; `hit` (a column)
 // marks that cell of the first row. `prior: {label,
 // value, bad}` keeps an earlier outcome in the footer beside this one.
+// `rows: [{path, title, tone}, ...]` prints several such lists side by side; `tone:
+// {column: css colour}` colours that column's cells.
 // `window.consoleLast` is the last parsed answer, for the take to assert on.
 
 import {escapeHtml} from './html.mjs';
@@ -83,6 +85,7 @@ export function consolePage({title = 'Console'} = {}) {
   .res .total{font:600 18px 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--mut);margin:0 0 10px}.res .total b{color:var(--num)}
   .claims{display:none;align-items:baseline;gap:14px;padding:10px 18px;border-bottom:1px solid var(--line);background:#11161d;font:600 18px 'JetBrains Mono','DejaVu Sans Mono',monospace;color:var(--mut)}
   .res td.tint span{padding:2px 10px;border-radius:999px;border:2px solid currentColor;font-weight:700}
+  .lists{display:flex;flex-wrap:wrap;gap:10px 44px}
   .claims.on{display:flex}.claims code{color:var(--ink)}.claims b{color:#e3b341;font-weight:800}
 </style></head><body>
 <header><b id="title">${title}</b><code id="endpoint"></code><span class="who" id="who" data-testid="who"></span><button id="run" type="button">Run ▶</button></header>
@@ -222,6 +225,8 @@ export function consolePage({title = 'Console'} = {}) {
         const hc = cfg.hero && cfg.hero.column;
         $('res').innerHTML = '<table><tr>' + a.columns.map((c) => '<th>' + esc(c) + '</th>').join('') + '</tr>'
           + a.rows.map((row, i) => '<tr>' + a.columns.map((c) => {
+            // A row given as a list has no column names: every cell would read NULL.
+            if (Array.isArray(row)) throw new Error('console: a row must be an object keyed by column, got ' + JSON.stringify(row));
             const tint = cfg.tint && cfg.tint.column === c && cfg.tint.colors[row[c]];
             const v = esc(row[c] ?? 'NULL');
             return tint ? '<td class="tint" style="color:' + tint + '"><span>' + v + '</span></td>'
@@ -236,13 +241,16 @@ export function consolePage({title = 'Console'} = {}) {
         value = cfg.hero && cfg.hero.path && cfg.hero.path.startsWith('errors.') ? at(a, cfg.hero.path) : a.errors[0].message; bad = true;
       } else {
         const hp = cfg.hero && cfg.hero.path;
-        const list = cfg.rows && at(a, cfg.rows.path);
-        if (Array.isArray(list)) {
-          const cols = list.length ? Object.keys(list[0]) : [];
-          const total = cfg.rows.total ? at(a, cfg.rows.total) : null;
-          $('res').innerHTML = (total != null ? '<p class="total">total <b>' + esc(total) + '</b> matched · ' + list.length + ' returned</p>' : '')
-            + '<table><tr>' + cols.map((c) => '<th>' + esc(c) + '</th>').join('') + '</tr>'
-            + list.map((row, i) => '<tr>' + cols.map((c) => '<td class="' + (i === 0 && c === cfg.rows.hit ? 'hit' : '') + '">' + esc(row[c] ?? 'null') + '</td>').join('') + '</tr>').join('') + '</table>';
+        const lists = [].concat(cfg.rows || []).map((r) => ({...r, list: at(a, r.path), n: r.total ? at(a, r.total) : null}));
+        if (lists.length && lists.every((r) => Array.isArray(r.list))) {
+          $('res').innerHTML = '<div class="lists">' + lists.map((r) => {
+            const cols = r.list.length ? Object.keys(r.list[0]) : [];
+            return '<div>' + (r.title ? '<p class="total">' + esc(r.title) + ' <b>' + r.list.length + '</b></p>' : '')
+              + (r.n != null ? '<p class="total">total <b>' + esc(r.n) + '</b> matched · ' + r.list.length + ' returned</p>' : '')
+              + '<table><tr>' + cols.map((c) => '<th>' + esc(c) + '</th>').join('') + '</tr>'
+              + r.list.map((row, i) => '<tr>' + cols.map((c) => '<td data-col="' + esc(c) + '" class="' + (i === 0 && c === r.hit ? 'hit' : '') + '"'
+                + (r.tone && r.tone[c] ? ' style="color:' + r.tone[c] + ';font-weight:700"' : '') + '>' + esc(row[c] ?? 'null') + '</td>').join('') + '</tr>').join('') + '</table></div>';
+          }).join('') + '</div>';
         } else if (cfg.text && typeof a.text === 'string') {
           $('res').innerHTML = '<pre class="term">' + a.text.split('\\n').map((l) => /^\\S+> /.test(l) ? '<b>' + esc(l) + '</b>' : esc(l)).join('\\n') + '</pre>';
         } else if (cfg.compact) $('res').innerHTML = '<pre>' + esc(JSON.stringify(a)) + '</pre>';
@@ -479,13 +487,14 @@ export function beforeAfterPage({before, after}) {
 
 // A terminal in large type. The take prints what it really ran and what came
 // back: window.termSet([{t: 'cmd'|'ok'|'out'|'err', s}]). `title` is the
-// window's; a smaller `size` (px) leaves room for long answers.
-export function terminalPage(title = 'Terminal', {size = 34} = {}) {
+// window's, `prompt` what the client itself shows before a command; a smaller `size`
+// (px) leaves room for long answers.
+export function terminalPage(title = 'Terminal', {prompt = '$', size = 34} = {}) {
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title}</title><style>
   html,body{margin:0;height:100%;background:#010409;color:#e6edf3;overflow:hidden}
   header{padding:10px 18px;background:#161b22;border-bottom:1px solid #2a313c;color:#8b949e;font:600 15px Inter,'Segoe UI',system-ui,sans-serif}
   main{padding:${size < 34 ? 30 : 56}px;font:${size}px/1.6 'JetBrains Mono','DejaVu Sans Mono',ui-monospace,monospace;white-space:pre-wrap;word-break:break-word}
-  .cmd::before{content:'$ ';color:#3fb950}.ok{color:#3fb950}.ok::before{content:'✓ '}.out{color:#8b949e}.err{color:#ff7b72}
+  .cmd::before{content:'${prompt} ';color:#3fb950}.ok{color:#3fb950}.ok::before{content:'✓ '}.out{color:#8b949e}.err{color:#ff7b72}
   .caret{display:inline-block;width:.6em;height:1.1em;background:#e6edf3;vertical-align:text-bottom;animation:b 1s steps(1) infinite}@keyframes b{50%{opacity:0}}
 </style></head><body><header>${title}</header><main id="m"><div class="cmd"><span class="caret"></span></div></main>
 <script>

@@ -203,6 +203,11 @@ async function httpOk(url,{method = 'GET', body, headers = {}, accept = () => tr
   } catch { return false; }
 }
 
+// Whether an anonymous POST is answered with this status.
+async function answers(url, status) {
+  try { return (await fetch(url, {method: 'POST', signal: AbortSignal.timeout(3000)})).status === status; } catch { return false; }
+}
+
 export async function gql(url, query, variables, headers = {}) {
   const res = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json', ...headers},
     body: JSON.stringify({query, variables}), signal: AbortSignal.timeout(30000)});
@@ -243,12 +248,15 @@ export class Stage {
       const r = spawnSync(cmd, args, {cwd: root, stdio: 'inherit', ...opts});
       if (r.status !== 0) throw new Error(`${cmd} ${args.join(' ')} failed (exit ${r.status})`);
     };
-    if (pnpm && !spa) run('pnpm', ['install', '--frozen-lockfile', '--prefer-offline']);
+    // CI: after a change of packages pnpm replaces node_modules, and without a
+    // terminal it refuses to unless told that nobody is there to answer.
+    const unattended = {env: {...process.env, CI: 'true'}};
+    if (pnpm && !spa) run('pnpm', ['install', '--frozen-lockfile', '--prefer-offline'], unattended);
     if (spa) {
       // The repo's one SPA build (skips itself when its inputs are unchanged).
       // A stale bundle records a grid of NULLs. It hashes inputs with git
       // ls-files, so a synced copy needs `git init` once (remote.sh does it).
-      run('bash', ['scripts/build-ui-spa.sh']);
+      run('bash', ['scripts/build-ui-spa.sh'], unattended);
     }
     for (const p of projects) {
       const [proj, tfm] = Array.isArray(p) ? p : [p, 'net10.0'];
@@ -350,8 +358,9 @@ export class Stage {
   // and restarts: what an operator does after editing metadata. A host with
   // auth on (settings.BifrostQL.DisableAuth false plus JwtSettings) answers an
   // anonymous probe with 401: pass `readyHeaders` (a bearer token, devToken).
+  // A host whose callers sign in on camera has no such token: `readyStatus: 401`.
   async startHost(id, {db, port, provider, metadata = [], settings = {}, project = 'src/BifrostQL.Host', tfm = 'net10.0',
-    ports = [], env = {}, environment = 'Development', readyQuery = SCHEMA_PROBE, readyHeaders = {}} = {}) {
+    ports = [], env = {}, environment = 'Development', readyQuery = SCHEMA_PROBE, readyHeaders = {}, readyStatus} = {}) {
     const root = path.join(this.workDir, id);
     fs.mkdirSync(root, {recursive: true});
     const appsettings = {
@@ -369,10 +378,10 @@ export class Stage {
     const url = `http://127.0.0.1:${port}`;
     await this.stopProc(id); // a restart: free our own port first
     for (const p of [port, ...ports]) await portFree(p); // ports: the others its settings open
-    const spec = {db, port, ports, provider, metadata, settings, project, tfm, env, environment, readyQuery, readyHeaders};
+    const spec = {db, port, ports, provider, metadata, settings, project, tfm, env, environment, readyQuery, readyHeaders, readyStatus};
     const {readyMs} = await this.spawn(id, 'dotnet', [dll, '--contentRoot', root, '--urls', url], {
       env: {ASPNETCORE_ENVIRONMENT: environment, DOTNET_NOLOGO: '1', ...env},
-      ready: () => httpOk(`${url}/graphql`, {method: 'POST', headers: {'Content-Type': 'application/json', ...readyHeaders},
+      ready: () => readyStatus ? answers(`${url}/graphql`, readyStatus) : httpOk(`${url}/graphql`, {method: 'POST', headers: {'Content-Type': 'application/json', ...readyHeaders},
         body: JSON.stringify({query: readyQuery}), accept: (t) => t.includes('"data"') && !t.includes('"errors"')}),
     });
     // The command as run, relative to the repo, for a lane to show verbatim.
@@ -381,6 +390,22 @@ export class Stage {
     this.state[id] = {url, graphql: host.graphql, readyMs, appsettings: file, metadata};
     this[`_host_${id}`] = host;
     return host;
+  }
+
+  // A host's appsettings.json as it is on disk, for a settings page: the
+  // password masked, and the lines no film is about left out. Throws when a
+  // secret from the host's environment stands in the file.
+  shownSettings(id) {
+    const h = this[`_host_${id}`];
+    if (!h) throw new Error(`no host ${id}`);
+    const text = fs.readFileSync(h.appsettings, 'utf8');
+    for (const [k, v] of Object.entries(h.spec.env)) {
+      if (/key|secret|password/i.test(k) && String(v).length > 15 && text.includes(v)) throw new Error(`${k} leaked into ${id}'s appsettings.json`);
+    }
+    const a = JSON.parse(text.replace(/((?:Password|Pwd)=)[^;"]*/gi, '$1•••'));
+    delete a.Logging;
+    delete a.BifrostQL.Path; delete a.BifrostQL.Playground;
+    return a;
   }
 
   async restartHost(id, {metadata} = {}) {

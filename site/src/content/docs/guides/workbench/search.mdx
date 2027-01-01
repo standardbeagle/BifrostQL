@@ -1,141 +1,145 @@
 ---
 title: "Search a Whole SQL Database in the BifrostQL Workbench"
-description: "Search every table, view, column, index, key, procedure, trigger and sequence of a SQL Server, PostgreSQL, MySQL or SQLite database, and its row data when the database is small, with table:-style operators and facets."
+description: "Search schema objects, definitions, comments, and row data across SQL Server, PostgreSQL, MySQL, and SQLite in the BifrostQL Workbench."
 ---
 
-The desktop app's search finds anything in the connected database by name: tables,
-views (materialized ones too), columns, indexes, primary keys, unique, foreign-key and
-check constraints, procedures, functions, triggers, sequences and user types. It also
-reads view, procedure and trigger definitions and the comments on tables and columns.
-When the database is small enough, it searches the row data as well.
+Press <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>Cmd</kbd>+<kbd>K</kbd> on macOS), type a word, pick a hit with <kbd>↓</kbd>, and press <kbd>Enter</kbd> to run the hit's first button, such as **Open table**. Database search scans schema object names, SQL definitions, table and column comments, and row data across SQL Server, PostgreSQL, MySQL, and SQLite. Rows are searched in every table while the database is at most 500 MB, and in one table you name above that (see [How row data search works](#how-row-data-search-works)). Use it when you're tracking down a bug or exploring an unfamiliar database and know a column name, a customer name, or a word in a stored procedure without knowing where it lives.
 
-Open it with <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>Cmd</kbd>+<kbd>K</kbd> on macOS) or the
-**Search** button in the top bar. It runs over the desktop bridge, so it is there in the
-desktop window (and under `bifrostui --enable-http-bridge`), on SQL Server, PostgreSQL,
-MySQL and SQLite.
+Search runs over the desktop bridge, the local connection opened by the [Desktop App](/BifrostQL/guides/desktop-app/). A browser gets it with `bifrostui --enable-http-bridge`, which is for your own machine only because it runs SQL without sign-in. If you already have a table open and want to filter its grid by column conditions, use [Filtering the Grid](/BifrostQL/guides/workbench/filtering/) instead; if your application needs search over GraphQL, see [Full-Text Search](/BifrostQL/guides/full-text-search/).
 
-## Type a search
+## Try it on the shop database
 
-Words match names first, then definitions and comments. Results arrive as you type,
-grouped by kind, with the matching text marked. A hit found in a definition or a
-comment shows the text around the match.
+The walkthrough below uses [busy-shop.sql](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/big-table/db/busy-shop.sql), the shop database with 1,200 customers and 5,000 orders. Run it in an empty SQL Server database and connect in the desktop app, or substitute names from your own database.
 
-| You type | It finds |
+1. Press <kbd>Ctrl</kbd>+<kbd>K</kbd>, or click **Search** in the top bar.
+
+   The **Search the database** dialog opens with the prompt: `Type a name, a phrase in quotes, or an operator such as table:, column:, in:orders or kind:procedure.`
+
+   If <kbd>Ctrl</kbd>+<kbd>K</kbd> does nothing and there's no **Search** button in the top bar, the page isn't connected to the desktop bridge.
+
+2. Type `email` to find a schema object.
+
+   Results appear grouped by kind. On the shop database, `email` reports `1 schema object, 0 rows.` and lists column `dbo.customers.email` with **Open table**, **Diagram**, and **View diff**. **Diagram** shows the table in the ER diagram, and **View diff** opens the Performance pane's tab that compares raw table rows with the rows the API returns.
+
+3. Clear the box and type `"ada park"` to search row data for an exact phrase.
+
+   The dialog reports `No schema object matches, 1 row.` and shows `Ada Park` in `dbo.customers.name` (key `1`) with an **Open row** button.
+
+4. Try `"leave at the gate"` and click **Open row** on the result.
+
+   The workbench opens `orders` in the Data pane (the table grid view) at `/orders?cf=[["id","_eq",5]]` and displays `1 row`, filtered straight to order 5.
+
+5. Press <kbd>Ctrl</kbd>+<kbd>K</kbd> again and type `997.5 in:orders`.
+
+   `in:orders` narrows the search to `orders` (see [Operator reference](#operator-reference)), and `997.5` matches numeric columns. It returns 5 rows in `dbo.orders.total` (keys 321, 1311, 2301, 3291, and 4281).
+
+The sample shop script creates only tables (no views, procedures, functions, or triggers), so `kind:procedure` finds nothing there.
+
+## How matching works
+
+A word without an operator searches object names, table and column comments, SQL definitions kept by the engine for views, procedures, functions, triggers, and check constraints, and row data. When a word matches inside a comment or SQL definition rather than an object's name, the result is tagged `in comment` or `in definition` and shows a snippet around the match. Comparisons ignore letter case, every word you type must match (AND), and terms longer than 128 characters are cut, with a note under the box.
+
+| You type | What it finds |
 |---|---|
-| `email` | anything whose name, definition or comment contains `email`, and rows holding it |
-| `"acme corp"` | the phrase as written, spaces included |
-| `cust*` | names that start with `cust` (and words in a definition that do) |
-| `email -backup` | `email`, leaving out anything that also matches `backup` |
-| `email OR phone` | either word (`OR` in capitals, or `\|`) |
-| `table:orders OR column:status` | tables named like `orders`, and columns named like `status` |
+| `email` | Object names, definitions, comments, or rows containing `email`. |
+| `"acme corp"` | The exact phrase as written, spaces included. |
+| `cust*` | Object names starting with `cust`, definitions or comments with a word starting with `cust`, and rows with a value starting with `cust` as a whole (`Customer service`, not `Our customers`). |
+| `email -backup` | Matches for `email`, excluding any that also match `backup`. |
+| `email OR phone` | Anything matching either word (`OR` in capitals, or `\|`). |
+| `table:orders OR column:status` | Tables named like `orders` and columns named like `status` (`2 schema objects.` on the shop database). |
 
-Every word must match (AND). `OR` joins the words on either side of it into one
-alternative. Letters compare without regard to case.
+Each term or operator you type appears as a chip (a removable badge) under the search box. For example, typing `email -backup -content` shows chips for `email`, `not backup`, and `no row data`. Click a chip's **×** to remove that piece while keeping the rest of your query intact.
 
-## Operators
+A scope on its own lists matching schema objects without needing a search word. For example, `in:orders` lists the `orders` table along with its columns, indexes, constraints, and triggers; searching its rows still requires a search term.
 
-An operator narrows a word to one kind of object. Put a `-` in front to exclude
-instead, such as `-column:id`.
+Tables and columns hidden from the GraphQL API with `visibility: hidden` are searched by default and tagged `hidden in API`. Add `-hidden`, or uncheck **Include what the API hides** in **Advanced**, to leave them out.
 
-| Operator | Matches the name of |
-|---|---|
-| `table:` | tables |
-| `view:` | views and materialized views |
-| `column:` (`col:`) | columns |
-| `index:` (`idx:`) | indexes that are not a key constraint |
-| `constraint:` | primary keys, unique, foreign-key and check constraints |
-| `fk:` | foreign keys: their name or the table they point to |
-| `proc:` (`procedure:`) | stored procedures |
-| `function:` (`fn:`) | functions |
-| `trigger:` | triggers |
-| `sequence:` (`seq:`) | sequences |
-| `content:` | row data only, never an object name |
+If you type a word with a colon that isn't a recognized operator, like `foo:bar`, BifrostQL searches it as literal text and shows a note under the box: `"foo:" is not an operator, so "foo:bar" is searched as text.`
 
-Scope operators narrow the whole search:
+The dialog displays up to the first 200 matching schema objects. When more match, the count line adds `Showing the first 200; narrow the search to see the rest.`
 
-| Operator | Narrows to |
-|---|---|
-| `kind:table,view` | these kinds of object (`schema`, `table`, `view`, `column`, `index`, `constraint`, `procedure`, `function`, `trigger`, `sequence`, `type`, and `content` for rows) |
-| `schema:sales` | one schema (`-schema:audit` leaves one out) |
-| `in:orders` or `in:sales.orders` | one table: the table, its columns, indexes, constraints and triggers, and its rows |
-| `type:text` | columns of a type family (`text`, `number`, `date`, `binary`, `bool`, `json`, `uuid`, `other`), or whose type name contains the value (`type:varchar`) |
-| `match:prefix` / `match:exact` | how plain words compare with names (the default is contains) |
-| `-content` | no row data |
-| `-hidden` | leave out what the API hides (hidden tables and columns) |
+## Narrow results with Advanced search and facets
 
-`type:` always means a column's data type. The kind of object is `kind:`.
+If you'd rather click filters than remember operators, click **Advanced**. Say you typed `order` and want only results from the `orders` table: fill in `orders` under **In table**, and the search box becomes `order in:orders`. The form and the search box stay in sync in both directions while keeping the words you already typed, and the form stays open for subsequent searches until you close it.
 
-A scope on its own is a search too: `kind:procedure` lists every procedure, and
-`in:orders` lists everything about the `orders` table.
+Alongside **In table**, the form includes checkboxes for rows and every object kind except `schema`, inputs for **Schema**, **Data type** (`Any` or one of the type families below), and **Match names** (`Contains`, `Starts with`, or `Exact name`), plus toggles for **Search row data** and **Include what the API hides**.
 
-A word with a colon that is not an operator, such as `foo:bar`, is searched as
-the text `foo:bar`, and a note under the box says so. Nothing you type is dropped.
+Next to the results, the **Narrow the search** column shows facet counts (clickable hit totals grouped by **KIND**, **SCHEMA**, **TABLE**, and **DATA TYPE**). Click a count to filter by it, such as clicking a constraint count to add `kind:constraint`. **Rows** isn't a facet; row matches appear in their own **Rows** group in the results. In a narrow window, the facet column moves above the results.
 
-Each operator shows as a chip under the box. Click a chip's **×** to take it out.
+## How row data search works
 
-## Advanced search and facets
-
-**Advanced** opens a form with the same scopes as boxes and checkboxes: kinds,
-schema, table, data type, how names match, whether to search row data, and whether to
-include what the API hides. The form and the search box stay in step: changing one
-rewrites the other, and the words you typed stay where they were.
-
-The **Narrow the search** column counts every match (not only the ones shown) by kind,
-schema, table and data type, and counts row hits under **Rows**. Click a count to
-add its operator to the box.
-
-## Row data
-
-Row data is searched only when the database is small enough: up to **500 MB** as the
-Performance pane's **Space** view measures it, the used size of every table and index
-from the engine's own catalog. The
-measurement is cached for a minute. Over the limit, the results say why, for example:
+Scanning every table's rows on a large database would put heavy load on the server, so whole-database row search runs automatically only when the database's used size is up to 500 MB. Above that, row search turns off and displays:
 
 > Content search is off: 4.2 GB is over the 500 MB limit. Add in:&lt;table&gt; to search one table's rows.
 
-`in:<table>` always searches that table's rows, whatever the database's size.
+That ceiling applies only to whole-database scans, so `in:<table>` searches a named table's rows regardless of database size. BifrostQL caches the used-size check for 60 seconds, so a database that just crossed 500 MB can show the old answer for up to a minute.
 
-How rows are read:
+If you turn row search off with `-content` or with a `kind:` filter that leaves out rows (such as `kind:table`), the dialog shows `Row data is not searched (-content, or a kind: filter leaves it out).` Remove the `no row data` chip or the `kind:` filter to search rows again.
 
-- Words are compared with text columns. A word that reads as a number is also
-  compared with number columns, a date (`2026-12-01`) with date columns, and a UUID
-  with UUID columns. Binary and JSON columns are not searched.
-- Your text is sent only as a query parameter, never as part of the SQL.
-- Each table returns at most 10 matching rows, in key order, and says when it has
-  more. The search stops after 200 rows in all.
-- The row search has 10 seconds in all and each table's query 5 seconds. A table that
-  does not answer in time is listed with a note, and the results say when the time ran
-  out.
-- Columns the API hides are searched only while **Include what the API hides** is on
-  (the default; `-hidden` turns it off).
-- Views are not read for rows, since they repeat their tables' rows. `in:<view>` reads one.
+Plain words compare against text columns. Under the default contains mode and `match:exact`, a word that parses as a number also compares against number columns, a date such as `2026-12-31` compares against date columns, and a UUID compares against UUID columns; `match:exact` matches a row with a value that is exactly the word. Under `match:prefix` (like `cust*`), a row matches only when a value starts with the word as a whole (`Cust` finds `Customer service`, not `Our customers`), and numbers, dates, and UUIDs are then not compared as such. Binary and JSON columns are never searched. To keep queries safe, BifrostQL passes your search text only as a query parameter and never interpolates it into SQL text.
 
-**Open row** opens the table in the Data pane filtered to that row by its whole key,
-so a composite key or a `bigint` key past 2^53 opens the right row. A row of a table
-with no primary key can be found but not opened.
+To keep results fast and readable, each table returns at most 10 matching rows, ordered by its primary key when it has one and by the searched columns when it doesn't. When more rows match, the dialog notes it (such as `10+ rows` for `2026-12-31 in:orders`), and the whole search stops after 200 rows in all.
 
-## Results and keys
+Row search also caps how long it can run: 10 seconds in all, and 5 seconds per table query. A table that doesn't answer in 5 seconds is skipped, with the note `This table did not answer in time; its rows were not searched.` When the overall budget runs out, the dialog reports `Row search stopped at its time limit after N tables of M.` What's listed is real, just incomplete because the remaining tables weren't searched; add `in:<table>` to search a table you need with the full time budget.
 
-Each hit has its actions: **Open table** (Data pane), **Diagram** (the ER diagram),
-**View diff**, and **Definition** for a view, procedure, function, trigger or check
-constraint. The search shows the first 200 objects and says when there are more.
+Whole-database row search skips views. A view's rows are searched only with `in:<view>` and a search term.
 
-| Key | Does |
+## Result actions and keyboard shortcuts
+
+Each hit shows only the actions that apply to its kind and API visibility:
+
+- **Open table** and **Diagram** appear on schema hits whose table is exposed by the GraphQL API.
+- **View diff** appears on table and column hits, including tables hidden from the API (a hidden table hit shows only **View diff**).
+- **Definition** appears on any hit whose SQL definition the search retrieved (views, procedures, functions, triggers, and check constraints); definitions longer than 4,000 characters are cut off.
+- **Open row** appears on row hits from API-exposed tables that have a primary key. It filters the table in the Data pane on every primary key column, so a composite key lands on that exact row. Rows in a table with no primary key, rows in a hidden table, and view rows still appear in search results, just without an **Open row** button.
+
+| Key | Action |
 |---|---|
-| <kbd>↓</kbd> / <kbd>↑</kbd> | move from the box through the results and back |
-| <kbd>Enter</kbd> | the result's first action |
-| <kbd>Esc</kbd> | close, returning to where you were |
+| <kbd>Ctrl</kbd>+<kbd>K</kbd> / <kbd>Cmd</kbd>+<kbd>K</kbd> | Opens the **Search the database** dialog. |
+| <kbd>↓</kbd> / <kbd>↑</kbd> | Moves focus from the search box through the results and back. |
+| <kbd>Enter</kbd> | Runs the focused hit's first button, such as **Open table**. |
+| <kbd>Esc</kbd> | Closes the dialog and returns focus to where you opened search. |
 
-In a narrow window the facet column sits above the results.
+You can also start a column search directly from the [Performance Pane](/BifrostQL/guides/workbench/performance/) by clicking **Find column** or pressing <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>, which pre-fills the search box with `kind:column `. Because the shortcut only fires while keyboard focus is inside the Performance pane's content, click inside the pane (such as on a tab) rather than on its heading if nothing happens.
 
-**Find column** in the Performance pane (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>)
-opens this search with `kind:column` filled in.
+## Operator reference
 
-## Engine notes
+Object operators restrict a single term to one kind of database object. Put `-` in front of any object operator, or in front of `kind:`, `schema:`, `in:`, or `type:`, to exclude matches instead (such as `-column:id`). Negating `match:` doesn't work; BifrostQL ignores it and shows a note.
 
-- **MySQL** has no sequences or user types. Its check constraints are listed when the
-  server lets the user read `information_schema.CHECK_CONSTRAINTS`.
-- **SQLite** has one schema, `main`, and names its keys itself: a primary key shows as
-  `PRIMARY KEY` and a foreign key as `FOREIGN KEY (column) → table`. It has no
-  procedures, functions, sequences or comments.
+| Operator | Matches |
+|---|---|
+| `table:` | Table names |
+| `view:` | View names, including materialized views (PostgreSQL) and indexed views (SQL Server) |
+| `column:` (`col:`) | Column names |
+| `index:` (`idx:`) | Indexes that aren't key constraints |
+| `constraint:` | Primary key, unique, foreign-key, and check constraints |
+| `fk:` | Foreign keys by name or target table |
+| `proc:` (`procedure:`) | Stored procedure names |
+| `function:` (`fn:`) | Function names |
+| `trigger:` | Trigger names |
+| `sequence:` (`seq:`) | Sequence names |
+| `content:` | Row data only (not an object kind): `content:ada` searches only in rows, and the `-content` switch searches no rows at all |
+
+Scope operators narrow the whole search. `type:` always means a column's data type, `kind:` selects the kind of object, and `-content` and `-hidden` are switches.
+
+| Operator | Effect |
+|---|---|
+| `kind:table,view` | Only these kinds: `schema`, `table`, `view`, `column`, `index`, `constraint`, `procedure`, `function`, `trigger`, `sequence`, `type`, or `content` for rows (for example, `kind:procedure` lists stored procedures; `kind:schema` matches schemas by name). |
+| `schema:sales` | Only inside one schema (`-schema:audit` excludes a schema). |
+| `in:orders` or `in:sales.orders` | Only inside one table (with an optional schema name), or one view's rows when paired with a search term. |
+| `type:text` | Only columns in one of eight type families (`text`, `number`, `date`, `binary`, `bool`, `json`, `uuid`, `other`) or matching part of an engine type name like `type:varchar` or `type:nvarchar`. |
+| `match:prefix` / `match:exact` | `match:exact`: an object whose name is exactly the word (comments and definitions are left out), and a row with a value that is exactly the word. `match:prefix` (like `cust*`): object names starting with it, rows with a value starting with it as a whole (`Cust` finds `Customer service`, not `Our customers`), and comments or definitions with any word starting with it; numbers, dates, and UUIDs are then not compared as such. |
+| `-content` | No row search. |
+| `-hidden` | Leaves out API-hidden tables, columns, and rows. |
+
+## Database engine differences
+
 - **PostgreSQL** leaves out objects that belong to an extension.
+- **MySQL** has no sequences or user types. Its check constraints appear when the server lets your login read `information_schema.CHECK_CONSTRAINTS`.
+- **SQLite** has one schema, `main`, and names its keys itself: a primary key shows as `PRIMARY KEY` and a foreign key shows as `FOREIGN KEY (column) → table`. It has no procedures, functions, sequences, or comments.
+
+## Related
+
+- [Desktop App](/BifrostQL/guides/desktop-app/): Installing and running `bifrostui`, including `--enable-http-bridge`.
+- [Performance Pane](/BifrostQL/guides/workbench/performance/): Checking table and index sizes in **Space** and launching **Find column**.
+- [ER Diagram](/BifrostQL/guides/workbench/erd/): Following table relationships from a search hit.

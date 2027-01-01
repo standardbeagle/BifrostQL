@@ -106,11 +106,38 @@ public sealed record ComputedColumnDefinition(
     };
 
     /// <summary>
-    /// The refusal of a raw-SQL column whose text holds a statement separator or a comment, or
-    /// null. <see cref="RenderSqlExpression"/> refuses it on every read; model load reports it.
+    /// <paramref name="text"/> split at each <paramref name="separator"/> that is outside a
+    /// <c>'...'</c> text literal, segments as written (untrimmed, empty ones included).
+    /// <paramref name="unclosed"/> is true when the last literal never closes. A doubled
+    /// <c>''</c> inside a literal closes and reopens it, so it needs no case of its own.
+    /// </summary>
+    internal static List<string> SplitOutsideLiterals(string text, char separator, out bool unclosed)
+    {
+        var segments = new List<string>();
+        var start = 0;
+        unclosed = false;
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '\'')
+                unclosed = !unclosed;
+            else if (text[i] == separator && !unclosed)
+            {
+                segments.Add(text[start..i]);
+                start = i + 1;
+            }
+        }
+        segments.Add(text[start..]);
+        return segments;
+    }
+
+    /// <summary>
+    /// The refusal of a raw-SQL column whose text holds a comment, or a statement separator
+    /// outside a text literal, or null. <see cref="RenderSqlExpression"/> refuses it on every
+    /// read; model load reports it.
     /// </summary>
     internal string? ControlTokenProblem()
-        => ExpressionOrProvider.Contains(';')
+        => SplitOutsideLiterals(ExpressionOrProvider, ';', out var unclosed).Count > 1
+            || unclosed
             || ExpressionOrProvider.Contains("--", StringComparison.Ordinal)
             || ExpressionOrProvider.Contains("/*", StringComparison.Ordinal)
             || ExpressionOrProvider.Contains("*/", StringComparison.Ordinal)

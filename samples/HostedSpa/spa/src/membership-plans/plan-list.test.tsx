@@ -6,6 +6,7 @@ import { AppShellProvider } from '@bifrostql/app-shell';
 import type { AppMetadata } from '@bifrostql/app-shell';
 import { PlanList } from './plan-list';
 import { MEMBERS_FINANCE } from './finance-fields';
+import { answerSchemaQuery } from '../test-support/server-schema';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
@@ -80,6 +81,10 @@ function createFetchMock(
   graphqlRequests = [];
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
+    const schema = answerSchemaQuery(init);
+    if (schema) {
+      return schema;
+    }
 
     if (url.includes('/auth/session')) {
       if (identity === null) {
@@ -131,7 +136,7 @@ function createFetchMock(
       json: () =>
         Promise.resolve({
           data: {
-            main_membership_plans: paged([
+            membership_plans: paged([
               {
                 id: 3,
                 name: 'Annual',

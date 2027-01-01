@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { AppShellProvider } from '@bifrostql/app-shell';
 import type { AppMetadata } from '@bifrostql/app-shell';
 import { HouseholdMembers } from './household-members';
+import { answerSchemaQuery } from '../test-support/server-schema';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
@@ -95,6 +96,10 @@ function createFetchMock(
   graphqlRequests = [];
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
+    const schema = answerSchemaQuery(init);
+    if (schema) {
+      return schema;
+    }
 
     if (url.includes('/auth/session')) {
       if (identity === null) {
@@ -146,15 +151,15 @@ function createFetchMock(
           status: 200,
           statusText: 'OK',
           json: () =>
-            Promise.resolve({ data: { main_household_members: 1 } }),
+            Promise.resolve({ data: { household_members: 1 } }),
         } as Response);
       }
-      if (/main_members/.test(body.query)) {
+      if (/\bmembers\b/.test(body.query)) {
         return Promise.resolve({
           ok: true,
           status: 200,
           statusText: 'OK',
-          json: () => Promise.resolve({ data: { main_members: paged(members) } }),
+          json: () => Promise.resolve({ data: { members: paged(members) } }),
         } as Response);
       }
     }
@@ -164,7 +169,7 @@ function createFetchMock(
       status: 200,
       statusText: 'OK',
       json: () =>
-        Promise.resolve({ data: { main_household_members: paged(links) } }),
+        Promise.resolve({ data: { household_members: paged(links) } }),
     } as Response);
   });
 }

@@ -1,186 +1,188 @@
 ---
 title: "SQL Aggregate Charts in BifrostQL Workbench"
-description: "Build bar, line, area, stacked, combo, pie, sankey, treemap, scatter, funnel, waterfall, KPI and gauge charts from a server GROUP BY query in the BifrostQL workbench, with derived measures, PNG and CSV export, and drill-through."
+description: "Plot 15 chart types from server-side GROUP BY queries in the BifrostQL workbench, with date bucketing, derived measures, drill-down, and CSV or PNG export."
 ---
 
 import DemoVideo from '../../../../components/DemoVideo.astro';
 
+The BifrostQL workbench **Charts** panel builds a chart straight from a SQL table, with the database doing the counting and summing so you never export rows to a spreadsheet or total them in the browser. It runs a server-side [aggregate query](/BifrostQL/guides/aggregate-queries/) and plots 15 chart types straight from SQL `GROUP BY`. Use [Pivot UI](/BifrostQL/guides/workbench/pivot-ui/) for a two-axis cross-tab, [Grid grouping](/BifrostQL/guides/workbench/grouping/) for inline group headers inside the grid, or [Dashboards](/BifrostQL/guides/workbench/dashboards/) to arrange saved charts side by side.
+
 <DemoVideo
-  scene="workbench-charts"
-  title="An aggregate chart, saved and placed on a dashboard"
-  description="Table and dimension pick the GROUP BY, the chart type changes only the drawing, and the saved chart reopens with its configuration intact."
+  scene="query-to-dashboard"
+  title="From query to dashboard"
+  description="This film follows Dana turning Sam's weekly orders question into two charts and an interactive dashboard in the BifrostQL desktop app."
 />
 
-The chart panel plots bar, line, area, stacked and 100% stacked, combo, pie,
-sankey, treemap, scatter, funnel, waterfall, KPI card and gauge charts from a
-table's server-side [aggregate](/BifrostQL/guides/aggregate-queries/)
-(`<table>Aggregate`) query. All plotted values come from that server query; the
-panel performs no client-side summation over fetched grid rows.
+## Build your first chart
 
-The panel is part of the `BifrostQL.UI` frontend and works in both the desktop
-window (`bifrostui`) and browser sessions against `bifrostui --headless` — it
-only calls GraphQL and `/_saved-objects`, with no dependency on the desktop SQL
-bridge. The standalone `samples/HostedSpa` app does not include it.
+Launch `bifrostui`, the BifrostQL desktop app, and connect to your database (see [Desktop App](/BifrostQL/guides/desktop-app/) for starting and connecting it, or open a browser against `bifrostui --headless`). These steps work on your own database too; the examples and numbers below come from [shop-two-years.sql](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/pivot/db/shop-two-years.sql), a sample SQL Server script that loads 6 customers, 6 products, 240 orders, and 480 order items.
 
-A chart configuration saves as a
-[saved object](/BifrostQL/concepts/saved-objects/) of `type: query`. Charts,
-pivots, and saved visual queries share `type: query` and are distinguished by
-their definition's `kind` (`bifrost.chart`, `bifrost.pivot`, or
-`bifrost.visual-query`).
+1. **Open Charts and pick a table.** Select **Charts** in the editor header, then choose **Orders** in **Table**. Pickers display readable labels (**Orders**, **Region**, **Ordered At**) instead of raw database names. Until you pick a dimension (the column you group by), the preview waits and shows `Choose a dimension.`
+2. **Pick a dimension and inspect the counts.** Choose **Region** in **Dimension**, leaving **Measure** (the number you count or sum) on **Count** and **Type** on **Bar**. There's no Run button: the panel queries the server's `ordersAggregate` GraphQL field right away and draws four bars for **east** (72), **north** (48), **south** (24), and **west** (96). Click **Data table** to verify those server counts. If you pick a high-cardinality column like **ID** on 240 orders, the panel draws nothing and shows `Too many categories (maximum 100). Refine the chart filter.` To narrow the groups, filter the table in the data grid and click **Visualize** (see [From the grid to a chart](#from-the-grid-to-a-chart)).
+3. **Save the chart.** Enter `Orders by region` in **Chart name** and click **Save chart**; the panel confirms `Saved "Orders by region".` Re-saving an open chart updates the same saved object instead of creating a duplicate. Click **New chart** to clear the panel (the app asks before discarding unsaved changes), then pick **Orders by region** from **Open saved chart** to confirm the table, dimension, measure, and chart type reload intact.
+4. **Export the result.** Click **Export CSV** to save `Orders-by-region.csv`, or **Export PNG** for an image (see [Export a chart](#export-a-chart)).
+5. **Open the matching rows.** Click the **east** bar to open the data grid filtered to those 72 rows (`/orders?cf=[["region","_eq","east"]]`).
 
-## Create a chart
+### Try it on other columns
 
-1. Select **Charts** in the editor header.
-2. Pick a table in **Table**.
-3. Pick a grouping column in **Dimension**. For a sankey chart, set **Type** to
-   **Sankey** first so the **Flow to** picker appears, then choose a different
-   target column.
-4. Set **Measure** to **Count**, **Sum**, **Average**, **Min**, **Max** or, on
-   a server that supports it, **Distinct count** (pick a column for any
-   operation other than **Count**; **Sum** and **Average** need a numeric one).
-   Click **Add measure** to add more series.
-5. For a date or date-time dimension the server can bucket, **Group dates by**
-   picks the period: **Year**, **Quarter**, **Month**, **Week (Monday)**,
-   **Day** or **Hour**, or **Automatic** to let the chart choose from the
-   data's span. The picker appears only when the server offers
-   `groupByGrain` for that column; against an older server it stays hidden.
-6. Choose **Type** (see [Chart types](#chart-types)). The preview runs
-   `<table>Aggregate` automatically once a table and required dimension(s)
-   are selected.
-7. Enter a **Chart name** and click **Save chart**. Re-saving an opened chart
-   updates the same saved object instead of creating a duplicate; click
-   **New chart** to start over,
-   or pick a chart from **Open saved chart** to verify that it reloads with the
-   same table, dimensions, measures, and chart type.
+Select **Charts** in the editor header to go back to the chart panel, then try two more columns:
+
+- **Sum a numeric column over a foreign key:** Switch **Table** to **Order Items**, pick **Product ID** in **Dimension**, and set **Measure** to **Sum** of **Quantity**. **Sum**, **Average**, **Min**, and **Max** narrow the column picker to numeric columns, **Distinct count** accepts any column on servers that support it, and **Count** needs no column. Because `product_id` is a single-column foreign key, each bar is labeled with the linked product name instead of its numeric ID: **Trail tent** (120), **Camp stove** (120), **Headlamp** (200), **Sleeping bag** (240), **Water filter** (80), and **Trekking poles** (360). Click **Add measure** whenever you want extra series on the same chart.
+- **Bucket a date column on the server:** Switch **Table** back to **Orders**, set **Measure** back to **Count**, pick **Ordered At** in **Dimension**, and set **Group dates by** to **Quarter**. The server groups two years of orders into eight quarters: **Q1 2025** (29), **Q2 2025** (30), **Q3 2025** (31), **Q4 2025** (31), **Q1 2026** (30), **Q2 2026** (30), **Q3 2026** (31), and **Q4 2026** (28). Set it back to **Automatic** and the chart picks the grain (the period dates are grouped into) from the data's span, bucketing those two years into months from **Jan 2025** through **Dec 2026**.
 
 ## Chart types
 
-| Type | Draws | Needs |
+Change **Type** at any time to redraw the chart in another visual. Single-dimension types reuse the same grouped query; stacked, sankey, and dimensionless visuals adjust the grouping to match what they need.
+
+| Type | What it draws | What it needs |
 |---|---|---|
-| **Bar**, **Line**, **Area** | One series per measure over the categories. | A dimension. |
-| **Stacked bar**, **100% stacked bar**, **Stacked area** | Each category split into one segment per value of **Split by**; the 100% form shows each segment's share. | A dimension and a different **Split by** column. The cap of 100 groups counts category and series pairs. |
-| **Combo (bar and line)** | Each measure as **Bars** or a **Line** (**Draw as**), on the **Left** or **Right** axis (**Axis**). A running total line on the right axis over monthly bars is the usual use. | A dimension. |
-| **Pie** | One slice per category, of the first measure. | A dimension. |
-| **Sankey** | Flows from the dimension to **Flow to**, as wide as the first measure. | Two different columns. |
-| **Treemap** | One rectangle per category, its area the first measure's share. Groups with a zero, empty or negative value are listed under the map. | A dimension. |
-| **Scatter / bubble** | One dot per category: the first measure across, the second up, a third (when there is one) the dot's size. | Two measures. |
-| **Funnel** | One centred bar per category, largest first (or in the **Sort by** order), each labelled with its share of the first stage. | A dimension. |
-| **Waterfall** | Each category as a rise or fall from the running total, then a **Total** bar. | A count or sum over every group (no **Top N**). |
-| **KPI card** | The first measure as one number. Over a date dimension it is the last complete period, with **Up 12% vs Q1 2025** or **Down …** against the period before and a sparkline of every period; a period still running by the computer's clock is shown apart as **Q3 2025 to date**. With no dimension, the total. With a **Target**, how far it has come. | A measure; the dimension is optional. |
-| **Gauge** | The first measure's total on a half circle from 0, with a mark at the **Target**. | A measure; the dimension is optional. |
+| **Bar**, **Line**, **Area** | Each measure draws as its own series across the categories. | One dimension |
+| **Stacked bar**, **100% stacked bar**, **Stacked area** | Each category splits into one segment per value of **Split by**; the 100% form shows each segment's share. | One dimension and a different **Split by** column (the 100-group cap counts category and series pairs) |
+| **Combo (bar and line)** | Each measure draws as **Bars** or a **Line** (**Draw as**) on the **Left** or **Right** axis (**Axis**). A running total line on the right axis over monthly bars is a common pairing. | One dimension |
+| **Pie** | Each category draws as one slice sized by the first measure. | One dimension |
+| **Sankey** | Bands flow from **Dimension** to **Flow to**, with band width set by the first measure. | Two different columns |
+| **Treemap** | Each category draws as a rectangle whose area equals the first measure's share. Zero, empty, or negative groups list under the map prefixed with `No area (zero, empty or negative): ...` | One dimension |
+| **Scatter / bubble** | Each category draws as one dot: the first measure sets the horizontal position, the second sets the vertical position, and an optional third sets the bubble size. | One dimension and two measures (a third is optional) |
+| **Funnel** | Each category draws as a centered bar, largest first or in **Sort by** order, labeled with its share of the first stage. | One dimension |
+| **Waterfall** | Each category draws as a rise or fall from the running total, ending with a **Total** bar. | One dimension, a count or sum, and every group (no **Top N** cut) |
+| **KPI card** | The card shows the first measure as one headline number, with period comparison, sparkline, and target progress when configured. | One measure (dimension optional) |
+| **Gauge** | The gauge plots the first measure's value on a half circle starting at 0, with a mark at **Target**. | One measure (dimension optional) |
 
-A KPI card or gauge with no dimension runs one `<table>Aggregate` with no
-`groupBy`. Every number on a KPI card, gauge, funnel and treemap is written
-out as text, so none rests on colour or length alone.
+When a chart type is missing a required input, the panel tells you what to fix before sending a query:
 
-## Sort, top N and derived measures
+- A **stacked chart** without **Split by** displays `Choose a Split by column: a stacked chart splits each bar by its values.`
+- A **scatter chart** with one measure displays `Add a second measure: a scatter plots one measure across and one up (a third sizes the bubbles).`
+- A **waterfall** with **Top N** displays `A waterfall adds up every group, and this chart shows only its top groups. Remove Top N to draw it.`
 
-On a server that orders groups by a measure, **Sort by** orders the
-categories by a measure (largest or smallest first) and **Top** keeps the first
-N. The server sorts and cuts; the chart says **Showing the top 10 groups; more
-groups exist.** when it cut.
+### KPI cards, gauges, and funnels
 
-Each measure's **Show as** turns it into a derived measure, computed from the
-aggregate groups the server returned, never from grid rows:
+A **KPI card** or **Gauge** with no dimension runs one `<table>Aggregate` query with no `groupBy` and shows one number over all matching rows: a count, sum, average, minimum, or maximum. Over a date dimension, a KPI card headlines the last complete period, compares it with the period before it, and draws a sparkline across every period. Any period still underway by your computer's clock, including the last day of a `DATE` column's period, stays out of the headline and appears separately with a `to date` label until that day ends. Setting **Target** adds progress toward that goal.
 
-- **% of total**: each group divided by the grand total, which the chart asks
-  for in the same request (`<table>Aggregate` with no `groupBy`, over the same
-  filter). It stays right under a **Top N** cut, because it never divides by
-  the sum of the groups shown. Count, sum and distinct count only.
-- **Running total**: the total so far, in the drawn order. Count and sum only.
-- **Change vs previous period**: each period against the period right before
-  it, as a percentage. It needs a date dimension in time order; a period whose
-  previous period has no rows shows no change.
-- **Ratio to another measure**: this measure divided by another, per group.
+Every number on a KPI card, gauge, funnel, and treemap is written out as text so none depends on color or length alone. On the shop database's **Orders** table:
 
-A running total or a change needs every group: on a chart cut by **Top N**
-it shows no values and the chart says why. Shares and changes read as
-percentages on the axis, in the tooltip and in the data table.
+- A **KPI card** on **Ordered At** grouped by **Quarter** with **Target** `300` headlines the last complete quarter; for a finished Q4 2026, it displays `Count · Q4 2026`, `28`, `Down 9.7% vs Q3 2026`, and `Target 300 · 9.3% of target`.
+- A **Funnel** on **Region** displays **west** (`96`), **east** (`72 · 75%`), **north** (`48 · 50%`), and **south** (`24 · 25%`).
+- A **Gauge** with no dimension and **Target** `300` displays `240` and `Count of target 300 (80%)`.
 
-## Export a chart
+### Sankey flows
 
-**Export PNG** saves the chart as an image, legend and labels included, in the
-theme on screen. **Export CSV** saves what the chart shows: one row per
-category, named as the chart names it (a foreign key's label, a period's
-name), with the plotted values; a stacked chart has one column per series.
-Both files are named after the chart. In the desktop window they go through
-the save dialog; in a browser they download.
+A sankey chart groups by two columns instead of one. Set **Type** to **Sankey** so the **Flow to** picker appears (you can pick **Dimension** before or after), then choose a different target column. Without a target column, the panel displays `Choose a Flow to column: a sankey draws flows from one column to another.` Picking the same column in both pickers displays `Choose two different columns for a sankey.`
 
-## The data table
+The source and target sides get separate nodes even when a category name appears on both, because collapsing them would draw a cycle a sankey can't lay out. Flow width comes from the first measure, null or non-positive flow values are dropped, and a `NULL` target category renders as the explicit `(null)` node so unconverted flows stay visible.
 
-**Data table** (beside **Refresh**) shows the numbers the chart draws, under
-it: one row per category (or per flow, for a sankey) with a column per
-measure, as the server returned them, nothing recomputed. It is what a screen
-reader reads instead of the drawing, and each row's **Show rows** button opens
-the grid filtered to that category (or flow, or period) from the keyboard,
-including for line and area charts, which have no click target. The button's
-state is announced as pressed while the table is shown.
+## Sort, top N, and derived measures
+
+When the server supports measure sorting, **Sort by** orders categories by a measure (such as **Measure 1, largest first** or smallest first), and **Top** keeps the first N groups (1 to 100, requiring **Sort by**; this page calls this cut **Top N**). The server sorts and slices the result; when more groups remain beyond the cut, the chart displays a notice such as `Showing the top 3 groups; more groups exist.`
+
+A derived measure is a calculation applied to the aggregate groups the server returned, never to grid rows. Choose one from a measure's **Show as** picker:
+
+- **% of total**: Each group's value is divided by the measure's grand total over all matching rows (for a sum, the sum of all matching rows; for a count, their number), which the chart fetches in the same request (`<table>Aggregate` with no `groupBy` over the same filter). Shares stay accurate under a **Top N** cut because the chart divides by that total over all matching rows instead of only the shown groups; under **Top 3** on 240 orders, a 48-order region still reads `20%`. It works with **Count**, **Sum**, and **Distinct count**.
+- **Running total**: Each category adds to the cumulative total in the drawn order. It works with **Count** and **Sum** and requires every group; on a chart cut by **Top N**, it leaves values blank and displays `A running total needs every group, and this chart shows only its top groups.`
+- **Change vs previous period**: Each period displays its percentage change from the period right before it. It requires a date dimension in time order and every group, leaving a period blank when the prior period has no rows. On quarterly **Orders**, **Q1 2025** is blank, **Q2 2025** reads `3.4%`, and **Q4 2026** reads `-9.7%`. Like **Running total**, it needs every group and leaves values blank with a notice under **Top N**.
+- **Ratio to another measure**: One measure is divided by another per group; the choice appears once you add a second measure.
+
+Shares and period changes display as percentages on the axis, in tooltips, and in the data table.
 
 ## Drill down
 
-A chart can drill down through levels: a date by year, then quarter, month and
-day; or a category into the column below it (category, then product, on a
-table or view that holds both).
+A chart can drill down through levels: a date by year, quarter, month, and day, or a category into a child column (such as category then product on a table or view that holds both).
 
-- With a date dimension grouped by a grain, **Drill by calendar** adds the
-  finer calendar levels below it (year → quarter → month → day).
-- **Add drill level** adds any column as the next level; a date column gets
-  its own **date grain** picker. **Remove** takes a level out.
+- **Drill by calendar**: When your dimension is a date grouped by a grain, this button adds the finer calendar levels below it, from year down to quarter, month, and day.
+- **Add drill level**: Any column can be added as the next level, and a date column gets its own **date grain** picker. Click **Remove** to drop a level.
 
-Once a chart has more than one level, a click on a bar or slice drills into
-it: the next level is a fresh `<table>Aggregate` over only that bar's rows
-(`ordered_at` between the period's first and last instant, or the category's
-value). A breadcrumb above the chart shows where you are, for example
-`All years › 2025 › Q2 2025`; each crumb goes back to its level, **Drill up**
-goes up one, and **Next level** shows the next level for every value at once
-(all quarters of every year). At the last level a click opens the rows behind
-the bar, filtered by every level above it. From the keyboard, the
-[data table](#the-data-table) has a **Drill down** button per category.
+Once a chart has more than one level, clicking a bar or slice runs a fresh `<table>Aggregate` over only that item's rows (`ordered_at` between the period's first and last instant, or the category's value). For example, on **Orders** grouped by **Ordered At** (**Year**) with **Drill by calendar**, the breadcrumb starts at `All years`. Clicking the **2025** bar drills into `2025` (`Showing quarter`), and clicking **Drill down** on **Q2 2025** in the data table moves to `All years › 2025 › Q2 2025` showing **Apr 2025**, **May 2025**, and **Jun 2025** (10 orders each).
 
-Drill levels are saved with the chart (`hierarchy` in the definition); where
-the chart is drilled to is not.
+Each breadcrumb jumps back to its level, **Drill up** steps up one level, and **Next level** expands the next level across every value at once (such as `All months` or all quarters of every year). At the last level, clicking opens the grid filtered by every level above it and the clicked value. From the keyboard, the [data table](#the-data-table) provides a **Drill down** button for each category.
 
-## How a chart is built
+Drill levels save with the chart (`hierarchy` in the definition); your current drill position does not.
 
-A chart definition is a versioned JSON document. The panel validates it with
-`parseChartDefinition` and translates it into a grouped aggregate GraphQL query
-against the table's `<table>Aggregate` root field. Identifiers come only from
-schema-derived selections (validated as GraphQL names) and filter values travel
-as GraphQL variables — no user string is interpolated into the query document.
-Dimension values map to the category axis and measures map to series. A
-dimension that is a single-column foreign key is named by each linked row's
-label, as the data grid names it (two rows sharing a label each show their
-key, `Grace (#2)`, and a key no linked row has reads
-`17 (no matching Product row)`); clicking a bar or a sankey flow still filters
-the grid by the key.
+## From the grid to a chart and back
+
+You can jump from a filtered data grid into a chart, and from supported chart types back to the matching rows in the grid (drill-through).
+
+### From the grid to a chart
+
+The **Charts** panel has no filter editor of its own; it takes its filter from the data grid or the [visual query builder](/BifrostQL/concepts/visual-query-builder/), the workbench's drag-and-drop query designer.
+
+In the data grid, click **Visualize** in the toolbar to open **Charts** on the current table with the grid's active column filters carried over, so totals match the grid you just left. For example, filtering **Orders** to `status = open`, clicking **Visualize**, and picking **Region** plots **east** (22), **north** (15), **south** (7), and **west** (29). The panel displays the carried filter and lets you clear it directly; switching **Table** to another table and back to **Orders** also clears it, returning totals to 72, 48, 24, and 96. Saving the chart keeps that filter in its definition, so reopening it runs the same filtered query.
+
+The visual query builder has the same **Visualize** button. It enables after you run a single-table query with no joins and carries the designer's criteria as GraphQL filter variables.
+
+### From a chart to the grid (drill-through)
+
+When a chart has no deeper drill level, clicking a bar, combo bar, pie slice, sankey band, funnel stage, treemap rectangle, scatter dot, or waterfall step (any step except the **Total** bar) opens the data grid at `/<table>?cf=…` filtered to what you clicked. If drill levels are configured, clicking drills down first until you reach the last level. Drill-through uses the same `cf` URL parameter the grid treats as its filter source of truth.
+
+Line charts (including a combo chart's line), area charts, KPI cards, and gauges have no click target on the drawing; open their matching rows from [the data table](#the-data-table) instead.
+
+Clicking a bar or sankey flow on a foreign-key dimension still filters the grid by the underlying key. A sankey band filters both dimensions at once, and the `(null)` node filters with the grid's `_null` operator because it stands for SQL `NULL` rather than text.
+
+## The data table
+
+Click **Data table** (beside **Refresh**) to show an HTML table of the plotted numbers below the chart: one row per category (or per flow for a sankey) with a column per measure. Raw measures come straight from the server response, while derived measures such as **% of total** show the values computed from those returned groups, matching what the chart draws. The toggle button tracks its open state with `aria-pressed`.
+
+Each row includes a **Show rows** button that opens the filtered grid from the keyboard (including for line, area, KPI, and gauge charts that have no click target on the drawing), plus a **Drill down** button when drill levels are configured.
+
+## Export a chart
+
+**Export PNG** saves the chart as an image, including legend and labels, in the active screen theme. **Export CSV** saves what the chart displays: one row per category named as the chart labels it (foreign-key labels or period names) with the plotted values; a stacked chart writes one column per series. For `Orders by region`, **Export CSV** writes:
+
+```csv
+Region,Count
+east,72
+north,48
+south,24
+west,96
+```
+
+Both files take the chart name with spaces turned into hyphens (`Orders-by-region.png` and `Orders-by-region.csv`). The desktop window opens the native save dialog; a browser downloads the file directly.
+
+## Limits and edge behavior
+
+- **100-group cap**: Grouped queries ask for one extra group past the cap (`limit: 101` by default, or `N + 1` with **Top N**) so the panel can tell a complete chart from a truncated one. A chart with no dimension has no groups to cap.
+- **Over-cap errors**: When more than 100 groups return without **Top N**, the panel draws nothing and shows the 100-category message from step 2 on standard charts, `Too many groups: a stacked chart draws at most 100 category and series pairs. Refine the chart filter.` on stacked charts, or `Too many flows (maximum 100). Refine the chart filter.` on sankey charts. Use the grid filter step from step 2 to narrow the groups.
+- **Server date bucketing**: On a date or date-time column, the server buckets rows through [`groupByGrain`](/BifrostQL/guides/aggregate-queries/#grouping-by-a-date-period), so a table with thousands of distinct timestamps still draws. **Group dates by** offers **Year**, **Quarter**, **Month**, **Week (Monday)**, **Day**, **Hour**, and **Automatic**. Text columns holding dates are bucketed on the client within the 100-category cap.
+- **Automatic date grain**: In **Automatic** mode, the chart asks the server for years first, then months, then days, then hours, stopping at the grain that fits the span (two or three queries): hours within one day, days within 62 days, months within three years, and years beyond that.
+- **Clicking a date bucket**: Each bucket is labeled as its period (`Apr 2025`). On clickable chart types with no deeper drill level, clicking it opens the grid filtered to the whole period; charts with drill levels go one level down first, and line or area charts have no click targets on the drawing (open their rows from [the data table](#the-data-table)).
+- **Foreign-key labels**: A single-column foreign-key dimension shows each linked row's label just like the data grid. Two rows sharing a label each show their key (`Grace (#2)`), and a key with no linked row displays `17 (no matching Product row)`.
+- **NULLs, empty strings, and empty results**: `NULL` group keys display as `(null)` and empty strings display as `(empty)`. When no rows match, the panel displays `No data matches this chart.`
+- **Older-server feature checks**: Date grains (`groupByGrain`), `orderBy`, and `countDistinct` require a server whose `<table>Aggregate` field supports them, and the chart checks those capabilities once per connection. On an older server, pickers for unsupported features (such as **Group dates by**) stay hidden. If you open a chart saved elsewhere that uses an unsupported feature, the panel refuses it locally with `This server can't group dates by quarter.`, `This server can't order groups by a measure.`, or `This server can't count distinct values.` instead of sending a query the server would reject.
+
+## Saved format and GraphQL
+
+The chart panel lives in the `BifrostQL.UI` frontend and calls only GraphQL and `/_saved-objects`, with no dependency on the desktop SQL bridge. It works in both the desktop window (`bifrostui`) and browser sessions against `bifrostui --headless`; `samples/HostedSpa` doesn't include it.
+
+A chart saves as a [saved object](/BifrostQL/concepts/saved-objects/) with `type: query` and `kind: "bifrost.chart"`. Charts, pivots (`bifrost.pivot`), and saved visual queries (`bifrost.visual-query`) share `type: query` and are distinguished by their definition's `kind`.
+
+The panel validates the versioned JSON definition and translates it into a `<table>Aggregate` GraphQL query. Identifiers come only from schema-derived selections (validated as GraphQL names) and filter values travel as GraphQL variables, so no user text is interpolated into the query document.
+
+A chart saves in version 1 (`dimensions` and `limit: 100`) only when its type is `bar`, `line`, `pie`, `area`, or `sankey` and it uses no date grain, `countDistinct`, `as`/`axis` choice, derived measure, drill hierarchy, `orderBy`, `topN`, `palette`, or `target`. Any other chart type or feature switches the saved file to version 2 (`dimension`, optional `series`, and the feature fields). Version 1 charts still open in the current workbench: the first entry in `dimensions` becomes `dimension`, and a sankey's second becomes `series`.
+
+Here is a saved version 1 definition for **Orders** filtered to `status = open` and counted by `region`:
 
 ```json
 {
   "kind": "bifrost.chart",
-  "version": 2,
+  "version": 1,
   "source": {
     "kind": "table",
     "table": "orders",
-    "filter": { "status": { "_eq": "paid" } },
+    "filter": { "status": { "_eq": "open" } },
     "filterType": "TableFilterordersInput"
   },
-  "dimension": { "column": "region" },
-  "measures": [{ "op": "sum", "column": "amount" }],
-  "chartType": "bar"
+  "dimensions": ["region"],
+  "measures": [{ "op": "count" }],
+  "chartType": "bar",
+  "limit": 100
 }
 ```
 
-That definition produces the following GraphQL document (formatted here; the
-panel sends it on one line) and variable payload
-(`{"filter": {"status": {"_eq": "paid"}}}`):
+That definition produces the following GraphQL document (formatted here; the panel sends it on one line) and variable payload `{"filter": {"status": {"_eq": "open"}}}`:
 
 ```graphql
 query ChartAggregate($filter: TableFilterordersInput) {
   ordersAggregate(limit: 101, filter: $filter, groupBy: [region]) {
     region
-    _sum {
-      amount
-    }
+    _count
   }
 }
 ```
@@ -191,156 +193,67 @@ Sample server response:
 {
   "data": {
     "ordersAggregate": [
-      { "region": "north", "_sum": { "amount": "12450.00" } },
-      { "region": "south", "_sum": { "amount": "8310.50" } }
+      { "region": "east", "_count": 22 },
+      { "region": "north", "_count": 15 },
+      { "region": "south", "_count": 7 },
+      { "region": "west", "_count": 29 }
     ]
   }
 }
 ```
 
+Adding a date grain, measure sort, or **Top N** switches the saved object to version 2. Here is the quarterly **Orders** chart keeping the top four quarters by count:
+
+```json
+{
+  "kind": "bifrost.chart",
+  "version": 2,
+  "source": { "kind": "table", "table": "orders" },
+  "dimension": { "column": "ordered_at", "grain": "quarter" },
+  "measures": [{ "op": "count" }],
+  "chartType": "bar",
+  "orderBy": { "measure": 0, "direction": "desc" },
+  "topN": 4
+}
+```
+
 ### `ChartDefinition` fields
 
-Charts are saved as version 2. A chart saved as version 1 (`dimensions: [...]`)
-still opens: the first dimension becomes `dimension` and a sankey's second
-becomes `series`. A chart that uses nothing version 1 lacks is still saved in
-the version 1 shape, so an older build of the app can open it.
+The table below covers the version 2 schema. Version 1 definitions store `dimensions` (an array of column names) and `limit` (`100`) instead of `dimension` and `series`.
 
 | Field | Type | Required | Valid values and validation behavior |
 |---|---|---|---|
-| `kind` | `"bifrost.chart"` | Yes | Discriminator separating charts from `bifrost.pivot` and `bifrost.visual-query` under `type: query`. Any other value fails validation (`Invalid chart definition.`). |
-| `version` | `2` (or `1`) | Yes | Any other value fails validation. |
-| `source.kind` | `"table" \| "saved-query"` | Yes | Source kind accepted by the parser. The **Charts** UI sets `"table"` when you pick a table; `"saved-query"` definitions still require `source.table` (and any pre-resolved `filter`/`filterType`) because query generation targets `<table>Aggregate` directly and does not resolve `savedQueryRef`. |
-| `source.table` | `string` | Yes | Schema-derived GraphQL table name (`/^[_A-Za-z][_0-9A-Za-z]*$/`). |
-| `source.filter` | `object` | No | Table filter object passed as the `$filter` variable. |
-| `source.filterType` | `string` | When `filter` is set | Schema-derived filter input type (for example `TableFilterordersInput`). Missing it with a filter set raises `Chart filter is missing its schema-derived type.`. |
-| `source.savedQueryRef` | `string` | No | Optional saved-object id when `source.kind` is `"saved-query"`. |
-| `dimension` | `{ column, grain? }` | To draw | The category axis. `grain` (`year`, `quarter`, `month`, `week`, `day`, `hour`) sends `groupByGrain` for that column. |
-| `series` | `{ column, grain? }` | Sankey, stacked | A sankey's **Flow to** column, or a stacked chart's **Split by** column. Types that do not split by a series ignore it. |
-| `hierarchy` | `Array<{ column, grain? }>` | No | Drill-down levels below `dimension`. |
-| `measures` | `Array<{ op, column?, as?, axis?, derived? }>` | Yes | Each `op` is `"count"`, `"sum"`, `"avg"`, `"min"`, `"max"` or `"countDistinct"`. Any `op` other than `"count"` requires a GraphQL `column` name. In a combo chart `as` is `"bar"` or `"line"` and `axis` is `"left"` or `"right"`. `derived` is `{ kind: "percent-of-total" }`, `{ kind: "running-total" }`, `{ kind: "period-over-period", offset: 1 }` or `{ kind: "ratio", denominator: <index into measures> }`. |
-| `chartType` | `string` | Yes | `"bar"`, `"bar-stacked"`, `"bar-100"`, `"line"`, `"area"`, `"area-stacked"`, `"combo"`, `"pie"`, `"sankey"`, `"treemap"`, `"scatter"`, `"funnel"`, `"waterfall"`, `"kpi"`, `"gauge"`. Pie, sankey, treemap, funnel, waterfall, KPI and gauge charts plot the first measure; a scatter plots the first two (a third sizes the dots). |
-| `orderBy` | `{ measure, direction }` | No | Orders the groups by a measure (`measure` is an index into `measures`, `direction` is `"asc"` or `"desc"`) instead of by their keys; sent as `orderBy`. |
-| `topN` | `number` | No | 1 to 100; keeps the first N groups of `orderBy` (which it requires). The chart asks for N + 1 to know whether more exist. |
-| `palette` | `"categorical" \| "sequential" \| "diverging"` | No | The palette a visual colours by. |
-| `target` | `number` | No | A KPI card's or gauge's goal. |
-
-A grain, `orderBy` and `"countDistinct"` need a server whose `<table>Aggregate`
-has them. The chart asks the server once per connection; against an older
-server it refuses such a chart with `This server can't group dates by quarter.`,
-`This server can't order groups by a measure.` or `This server can't count
-distinct values.` instead of sending a query the server would reject.
-
-### One dimension per chart — two for a sankey
-
-Bar, line, pie, and area charts group by one column (`dimension`; a stored
-`series` is ignored, so a saved sankey switched to a bar chart degrades
-cleanly). `buildChartAggregateQuery` raises `Choose a chart dimension.` when
-there is no `dimension`, and the panel waits until a table and dimension are
-selected before issuing a query (showing `Choose a dimension.`).
-
-A sankey chart is the two-dimension exception: it draws the flow between a
-source and a target category (the builder's **Flow to** picker), and the
-aggregate query groups by both columns. `buildChartAggregateQuery` validates the
-pair and raises:
-
-- `A sankey chart needs a source and a target dimension.` when fewer than two
-  dimensions are supplied.
-- `Choose two different sankey dimensions.` when the source and target columns
-  are the same.
-
-The source and target sides get separate nodes even when a category name appears
-on both — collapsing them would draw a cycle a sankey cannot lay out. Flow width
-comes from the first measure; null or non-positive flow values are dropped, and
-a `NULL` target category renders as the explicit `(null)` node, so unconverted
-flows stay visible.
-
-<DemoVideo
-  scene="workbench-sankey"
-  title="A sankey of search-to-purchase category flow"
-  description="Two categorical dimensions, one grouped aggregate query: each band is a flow from the searched category to the purchased one, with unconverted searches flowing to the null node."
-/>
-
-Each measure selects `_count` or a `_sum` / `_avg` / `_min` / `_max` group over
-one column. The chart query sends `filter`, `groupBy`, and `limit: 101`: one
-group past the 100-category cap, so the client can tell a chart that fits from
-one the server would otherwise cut at its default 100-group window.
-
-## From the grid to a chart — and back
-
-The grid and query builder can open a chart, and supported chart types can
-filter the grid:
-
-- **Grid → chart.** The grid toolbar's **Visualize** button opens the chart
-  panel already pointed at the current table, and the chart's aggregate query
-  carries the grid's active column filters so the totals match the filtered grid
-  you just left. Changing **Table** in the chart panel clears the seeded filter.
-  The visual query builder has the same **Visualize** button; it is enabled
-  once you have run the query and the design has one table with no joins, and
-  it carries the designer's criteria as GraphQL filter variables.
-- **Chart → grid (drill-through).** Click a bar, a pie slice, or a sankey band
-  and the data grid opens at `/<table>?cf=…` filtered to what you clicked — the
-  same `cf` URL parameter the grid already treats as its filter source of truth.
-  Line and area charts have no click target; their data table's **Show rows**
-  buttons drill the same way. A sankey band
-  drills to both dimensions at once; the `(null)` node drills to the grid's
-  `_null` operator, since it is a label for SQL `NULL`, not a text value.
-
-<DemoVideo
-  scene="workbench-visualize"
-  title="A filtered grid becomes a chart with the same filter"
-  description="Filter the posts grid from the column menu, click Visualize, and the chart builder opens pre-populated — the aggregate carries the grid's filter, nothing is retyped."
-/>
-
-## Edge handling
-
-- **High cardinality.** The chart asks for 101 groups. When more than 100 come
-  back, the chart shows `Too many categories (maximum 100). Refine the chart
-  filter.` (or `Too many flows (maximum 100). Refine the chart filter.` for
-  sankey charts) instead of drawing the first 100. A model whose
-  [`max-query-rows`](/BifrostQL/reference/metadata-keys/) ceiling is 100 or
-  lower clamps the request, and the chart then shows at most that many groups
-  without the error.
-- **Date and time dimensions.** A dimension on a date or date-time column
-  charts by period, and the server does the bucketing
-  ([`groupByGrain`](/BifrostQL/guides/aggregate-queries/#grouping-by-a-date-period)),
-  so a table with thousands of distinct timestamps still draws. The chart asks
-  for the coarsest grain first and refines while the data's span allows: hours
-  within one day, days within two months, months within three years, years
-  beyond that. Each point is labelled as its period (`Apr 2025`), and clicking
-  it opens the grid filtered to the whole period. A text column holding dates
-  is bucketed on the client, within the 100-category cap.
-- **NULL dimensions.** `NULL` group keys render with the `(null)` label,
-  distinct from the empty string (`""`).
-- **Empty result.** Displays `No data matches this chart.`
+| `kind` | `"bifrost.chart"` | Yes | The discriminator separates charts from `bifrost.pivot` and `bifrost.visual-query` under `type: query`; any other value fails validation with `Invalid chart definition.` |
+| `version` | `2` (or `1`) | Yes | Accepted values are `1` and `2`; anything else fails validation with `Invalid chart definition.` |
+| `source.kind` | `"table" \| "saved-query"` | Yes | The **Charts** UI writes `"table"` when you pick a table. Definitions using `"saved-query"` still require `source.table` plus any pre-resolved `filter` and `filterType`, because query generation targets `<table>Aggregate` directly and doesn't resolve `savedQueryRef`. |
+| `source.table` | `string` | Yes | The table name must match a schema-derived GraphQL identifier (`/^[_A-Za-z][_0-9A-Za-z]*$/`). |
+| `source.filter` | `object` | No | Any table filter object placed here travels as the `$filter` GraphQL variable. |
+| `source.filterType` | `string` | When `filter` is set | Set the schema-derived filter input type (for example `TableFilterordersInput`); leaving it out when `filter` is set raises `Chart filter is missing its schema-derived type.` |
+| `source.savedQueryRef` | `string` | No | Optional for `"table"` sources; it holds the saved-object ID when `source.kind` is `"saved-query"`. |
+| `dimension` | `{ column, grain? }` | Optional for KPI, gauge | The category axis takes a column and an optional `grain` (`year`, `quarter`, `month`, `week`, `day`, or `hour`), which sends `groupByGrain` for that column. |
+| `series` | `{ column, grain? }` | Sankey, stacked | A sankey reads `series` as its **Flow to** column and a stacked chart reads it as **Split by**. Other chart types ignore it, so a saved sankey still draws if you switch it to a bar chart. |
+| `hierarchy` | `Array<{ column, grain? }>` | No | Each entry adds a drill-down level below `dimension`. |
+| `measures` | `Array<{ op, column?, as?, axis?, derived? }>` | Yes | Each `op` is `"count"`, `"sum"`, `"avg"`, `"min"`, `"max"`, or `"countDistinct"`, and every `op` except `"count"` requires a GraphQL `column` name. On a combo chart, `as` is `"bar"` or `"line"` and `axis` is `"left"` or `"right"`. `derived` accepts `{ kind: "percent-of-total" }`, `{ kind: "running-total" }`, `{ kind: "period-over-period", offset: 1 }`, or `{ kind: "ratio", denominator: <index into measures> }`. |
+| `chartType` | `string` | Yes | Valid values are `"bar"`, `"bar-stacked"`, `"bar-100"`, `"line"`, `"area"`, `"area-stacked"`, `"combo"`, `"pie"`, `"sankey"`, `"treemap"`, `"scatter"`, `"funnel"`, `"waterfall"`, `"kpi"`, and `"gauge"`. Pie, sankey, treemap, funnel, waterfall, KPI, and gauge charts plot the first measure; a scatter plots the first two and sizes bubbles with a third. |
+| `orderBy` | `{ measure, direction }` | No | Supplying `measure` (an index into `measures`) and `direction` (`"asc"` or `"desc"`) sends `orderBy` so groups sort by that measure instead of their keys. |
+| `topN` | `number` | No | Integers from `1` to `100` keep the first N groups of `orderBy`, which must also be set. |
+| `palette` | `"categorical" \| "sequential" \| "diverging"` | No | Valid choices are `"categorical"`, `"sequential"`, and `"diverging"`, picking the visual's color scale. |
+| `target` | `number` | No | KPI cards and gauges display progress against this numeric goal. |
 
 ## Theming
 
-Charts take their colours from the theme's chart palette, so they follow the
-active light or dark theme:
+Charts pull their colors from the theme's chart tokens, so they follow the active light or dark theme:
 
-- **Categorical** (`--chart-cat-1` to `--chart-cat-8`): each measure's series,
-  and each pie slice, takes the next colour in a fixed order. Every colour is
-  at least 3:1 against the chart background in both themes, and neighbouring
-  colours stay distinguishable with red-green or blue-yellow colour blindness.
-  A ninth series or slice and beyond share `--chart-other` rather than reuse a
-  colour; the legend, tooltip and data table still name each one.
-- **Sequential** (`--chart-seq-1` to `--chart-seq-5`, low to high) and
-  **diverging** (`--chart-div-neg-3` to `--chart-div-pos-3` around
-  `--chart-div-mid`) scales for colouring by magnitude. The diverging scale is
-  red below the midpoint and blue above it, and a waterfall's rises and falls
-  use the same two sides, so a gain reads blue and a loss red on every chart
-  and pivot.
+- **Categorical** (`--chart-cat-1` to `--chart-cat-8`): Series and pie slices take these colors in order. Every swatch meets at least 3:1 contrast against the chart background in both themes, and neighboring swatches stay distinguishable under red-green and blue-yellow color blindness. A ninth series or slice and beyond share `--chart-other` instead of repeating a color, while the legend, tooltip, and data table still name each one.
+- **Sequential** (`--chart-seq-1` to `--chart-seq-5`): Values are shaded from low to high by magnitude.
+- **Diverging** (`--chart-div-neg-3` to `--chart-div-pos-3` around `--chart-div-mid`): Colors run red below the midpoint and blue above it. Waterfall rises and falls share those two sides, so gains read blue and losses read red across charts and pivots.
 
-`--ui-border` draws cartesian grid lines and `--text-secondary` the axes and
-sankey labels.
+`--ui-border` draws cartesian grid lines, and `--text-secondary` draws axes and sankey labels.
 
 ## Related
 
-- [Dashboards](/BifrostQL/guides/workbench/dashboards/) — reuse a chart as a
-  read-only dashboard tile.
-- [Pivot UI](/BifrostQL/guides/workbench/pivot-ui/) — cross-tab the same data
-  across two axes instead of one.
-- [Grid grouping](/BifrostQL/guides/workbench/grouping/) — the same server
-  `GROUP BY`, rendered as grid header rows.
-- [Aggregate queries](/BifrostQL/guides/aggregate-queries/)
-- [Data workbench overview](/BifrostQL/guides/workbench/)
+- [Dashboards](/BifrostQL/guides/workbench/dashboards/): reuse a saved chart as a read-only dashboard tile.
+- [Pivot UI](/BifrostQL/guides/workbench/pivot-ui/): cross-tab the same table across two axes instead of one.
+- [Grid grouping](/BifrostQL/guides/workbench/grouping/): run the same server `GROUP BY` rendered as grid header rows.
+- [Aggregate queries](/BifrostQL/guides/aggregate-queries/): write `<table>Aggregate` GraphQL queries directly, including date grains and measure sorting.
+- [Data workbench overview](/BifrostQL/guides/workbench/): see every workbench tool and how they fit together.

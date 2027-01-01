@@ -1,0 +1,96 @@
+{
+  "name": "sql-editor",
+  "posterAt": 81,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5396/",
+    "upstreamReadyMs": 420000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5396/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "An SQL editor that knows your tables",
+      "sub": "BifrostQL serves your SQL database as an API, and its desktop app includes an SQL editor that knows your schema."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Here's the Orders grid of a shop database. Dana does the books and asks Sam who the shop's best customer is. <#0.2#> The answer sits in four tables, and who remembers all those column names?"
+      },
+      {
+        "id": "n2",
+        "text": "BifrostQL serves your SQL database as an API, and this is its desktop app. To pull those totals, Sam opens SQL."
+      },
+      {
+        "id": "n3",
+        "text": "Sam gets as far as JOIN and the first letters. The editor already knows the shop's tables and offers orders, so Sam takes it with Enter."
+      },
+      {
+        "id": "n3b",
+        "text": "Here, o is short for orders. After o dot, <#0.15#> its four columns are listed, so there's nothing to look up."
+      },
+      {
+        "id": "n3c",
+        "text": "Going from memory, Sam types the other two joins. Then the query looks ready."
+      },
+      {
+        "id": "n4",
+        "text": "With all four tables joined, Sam clicks Run."
+      },
+      {
+        "id": "n4b",
+        "text": "Well, almost. <#0.15#> The error says: \"The database has no table or view by that name.\" Under that, it names product."
+      },
+      {
+        "id": "n4c",
+        "text": "Sam typed product, and the table is products. The editor's list would have said so. <#0.2#> Sam adds one s."
+      },
+      {
+        "id": "n5",
+        "text": "After that slip, Sam wants to look at the plan first. The database works out how to run the query without running it, so Sam clicks Explain."
+      },
+      {
+        "id": "n5b",
+        "text": "Here's the plan. It estimates 3 rows, and the shop has three customers. Nothing's run yet."
+      },
+      {
+        "id": "n6",
+        "text": "Now Sam actually runs it."
+      },
+      {
+        "id": "n6b",
+        "text": "Best here means the highest total of all orders: Ben Ortiz 442.50, Ada Park 377.50, and Chloe Webb 32.00.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n7",
+        "text": "Dana wants those totals as a file, so Sam hits Export CSV."
+      },
+      {
+        "id": "n7b",
+        "text": "The CSV holds the same three customers and totals, <#0.15#> to the cent.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n10",
+        "at": "card-outro+0.35",
+        "text": "Dana has the name and the numbers. Sam remembers products now."
+      }
+    ]
+  }
+}

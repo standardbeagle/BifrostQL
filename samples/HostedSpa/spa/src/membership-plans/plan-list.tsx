@@ -2,7 +2,6 @@ import { useMemo } from 'react';
 import { useNavigate } from '@standardbeagle/virtual-router';
 import {
   buildColumns,
-  entityKeyToQueryName,
   useAppMetadata,
   useSession,
 } from '@bifrostql/app-shell';
@@ -14,6 +13,7 @@ import {
 import type { RowAction } from '@bifrostql/react';
 import { canReadFinanceFields, isFinanceField } from './finance-fields';
 import { useWriteFeedback, WriteFeedbackRegion } from '../common/write-feedback';
+import { useQueryNames, withQueryNames } from '../common/query-names';
 
 /** Qualified entity key of the membership_plans entity in the overlay. */
 const PLANS_ENTITY_KEY = 'main.membership_plans';
@@ -40,15 +40,16 @@ const MEMBERS_WRITE = 'main.members.write';
  * Mirrors the `MemberList` screen structure. Must be mounted within an
  * `AppShellProvider`, inside `AppLayout` / `ProtectedRoute`.
  */
-export function PlanList() {
+function PlanListScreen() {
+  const resolveName = useQueryNames();
   const navigate = useNavigate();
   const { entities, isLoading, isError, error } = useAppMetadata();
   const { permissions } = useSession();
 
   const entity = entities[PLANS_ENTITY_KEY];
   const queryName = useMemo(
-    () => entityKeyToQueryName(PLANS_ENTITY_KEY),
-    [],
+    () => resolveName(PLANS_ENTITY_KEY),
+    [resolveName],
   );
 
   // Columns are overlay-driven; `price_cents` is then dropped for non-finance
@@ -145,3 +146,5 @@ export function PlanList() {
     </section>
   );
 }
+
+export const PlanList = withQueryNames(PlanListScreen);

@@ -1,7 +1,6 @@
 import { useMemo } from 'react';
 import {
   buildColumns,
-  entityKeyToQueryName,
   useAppMetadata,
   useSession,
 } from '@bifrostql/app-shell';
@@ -12,6 +11,7 @@ import {
   isFinanceField,
 } from '../membership-plans/finance-fields';
 import { ExportButton } from '../exports/export-button';
+import { useQueryNames, withQueryNames } from '../common/query-names';
 
 /** Props for {@link DuesReport}. */
 export interface DuesReportProps {
@@ -47,14 +47,15 @@ export interface DuesReportProps {
  * Must be mounted within an `AppShellProvider`, inside `AppLayout` /
  * `ProtectedRoute`.
  */
-export function DuesReport({ entityKey, title, testId, filter }: DuesReportProps) {
+function DuesReportScreen({ entityKey, title, testId, filter }: DuesReportProps) {
+  const resolveName = useQueryNames();
   const { entities, isLoading, isError, error } = useAppMetadata();
   const { permissions } = useSession();
 
   const entity = entities[entityKey];
   const queryName = useMemo(
-    () => entityKeyToQueryName(entityKey),
-    [entityKey],
+    () => resolveName(entityKey),
+    [entityKey, resolveName],
   );
 
   // Columns are overlay-driven; finance columns (`amount_cents` on
@@ -113,3 +114,5 @@ export function DuesReport({ entityKey, title, testId, filter }: DuesReportProps
     </section>
   );
 }
+
+export const DuesReport = withQueryNames(DuesReportScreen);

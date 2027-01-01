@@ -1,0 +1,101 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:02.299
+Mia's customer Leo missed the shop's new
+
+00:00:02.299 --> 00:00:04.655
+tent because nobody remembered the email.
+
+00:00:04.655 --> 00:00:06.494
+Leo reads news in a feed reader.
+
+00:00:06.794 --> 00:00:09.620
+BifrostQL turns the products table into a feed.
+
+00:00:10.949 --> 00:00:13.387
+Mia's products table in SQL Server has a name,
+
+00:00:13.387 --> 00:00:15.772
+a description, and the date it was published.
+
+00:00:15.772 --> 00:00:17.520
+A feed reader can't read a table,
+
+00:00:17.520 --> 00:00:20.117
+so usually somebody writes an endpoint that turns
+
+00:00:20.117 --> 00:00:22.343
+those rows into Atom and keeps it running.
+
+00:00:23.622 --> 00:00:26.466
+One rule on dbo.products has four settings.
+
+00:00:26.466 --> 00:00:29.509
+It takes the date from published_at, the title
+
+00:00:29.509 --> 00:00:32.221
+from name, and the text from description,
+
+00:00:32.221 --> 00:00:35.132
+then links each entry to the product's page.
+
+00:00:35.432 --> 00:00:37.073
+There's no endpoint code to write.
+
+00:00:38.369 --> 00:00:40.687
+The feed isn't public, so a reader needs
+
+00:00:40.687 --> 00:00:42.716
+a token Mia hands out. Without one,
+
+00:00:42.966 --> 00:00:44.173
+curl gets a 401.
+
+00:00:44.173 --> 00:00:46.814
+With one, it returns the Atom feed:
+
+00:00:46.814 --> 00:00:50.284
+three products with their links, newest first.
+
+00:00:52.096 --> 00:00:54.437
+In Miniflux, Leo adds the feed's address,
+
+00:00:54.437 --> 00:00:55.865
+and three entries appear.
+
+00:00:55.865 --> 00:00:57.920
+The address carries that same token,
+
+00:00:57.920 --> 00:00:59.519
+so Leo treats it like a key.
+
+00:01:01.102 --> 00:01:03.765
+A feed that hasn't changed isn't sent twice.
+
+00:01:03.765 --> 00:01:04.915
+When Leo refreshes,
+
+00:01:04.915 --> 00:01:07.155
+the reader says which version it has,
+
+00:01:07.455 --> 00:01:10.769
+and the server answers 304, not modified.
+
+00:01:12.365 --> 00:01:14.693
+In SQL Server, Mia adds trekking poles
+
+00:01:14.693 --> 00:01:17.083
+for forty-five dollars with one INSERT.
+
+00:01:18.767 --> 00:01:20.738
+Leo could wait for the next poll,
+
+00:01:20.738 --> 00:01:21.813
+but refreshes now.
+
+00:01:22.163 --> 00:01:25.105
+There it is: a new entry on top, "Trekking poles."
+
+00:01:26.450 --> 00:01:28.869
+This time, nobody had to remember the email.
+

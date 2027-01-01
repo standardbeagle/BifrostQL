@@ -96,14 +96,15 @@ public sealed class ComputedColumnHardeningTests
     [InlineData("ok:Float")]                 // too few parts
     [InlineData("ok::({subtotal})")]         // empty type
     [InlineData("ok:Float:   ")]             // empty expression
-    public void ParseSql_SkipsMalformedEntries(string raw)
+    public void ParseSql_RefusesMalformedEntries(string raw)
     {
         var model = BuildModel(raw);
         var table = model.GetTableFromDbName("Orders");
 
-        ComputedColumnConfigCollector.FromTable(table)
-            .Where(c => c.Kind == ComputedColumnKind.Sql)
-            .Should().BeEmpty();
+        var act = () => ComputedColumnConfigCollector.FromTable(table);
+
+        act.Should().Throw<BifrostQL.Core.Resolvers.BifrostExecutionError>()
+            .WithMessage($"Computed column entry '{raw.Trim()}' is not 'name:Type:expression'*");
     }
 
     [Fact]

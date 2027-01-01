@@ -355,13 +355,14 @@ namespace BifrostQL.Server.Test.Hooks
         }
 
         [Theory]
-        [InlineData("\\u0000")]
-        [InlineData("\\ud800")]
-        public async Task A_retry_of_json_that_jsonb_refuses_is_stored_once_under_its_delivery_id(string escape)
+        [InlineData("\"note\":\"\\u0000\"")]
+        [InlineData("\"note\":\"\\ud800\"")]
+        [InlineData("\"\\ud800\":1")]
+        public async Task A_retry_of_json_that_jsonb_refuses_is_stored_once_under_its_delivery_id(string member)
         {
             SkipUnlessConfigured();
             var id = Unique("nul-id");
-            var body = $"{{\"id\":\"{id}\",\"note\":\"{escape}\"}}";
+            var body = $"{{\"id\":\"{id}\",{member}}}";
             var answers = new List<string>();
             for (var i = 0; i < 2; i++)
             {

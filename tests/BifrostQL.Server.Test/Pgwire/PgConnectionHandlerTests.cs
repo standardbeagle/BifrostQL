@@ -770,13 +770,17 @@ namespace BifrostQL.Server.Test.Pgwire
             for (var i = 0; i < 120; i++)
                 (await SignsInAsync(handler, $"198.51.100.{i}", "wrong")).Should().BeFalse();
 
+            (await SignsInAsync(handler, "203.0.113.41", "s3cret")).Should().BeFalse(
+                "the failures fill the login's window for an address that has not signed in");
             (await SignsInAsync(handler, "203.0.113.40", "s3cret")).Should().BeTrue();
         }
 
-        [Fact]
-        public async Task AnUnreachableCredentialStore_UsesUpNoWindow()
+        [Theory]
+        [InlineData(typeof(TimeoutException))]
+        [InlineData(typeof(OperationCanceledException))]
+        public async Task AnUnreachableCredentialStore_UsesUpNoWindow(Type fault)
         {
-            var store = new FaultingStore(AliceStore()) { Down = true };
+            var store = new FaultingStore(AliceStore()) { Fault = (Exception)Activator.CreateInstance(fault)! };
             var handler = ThrottledHandler(store, new PgWireOptions { MaxAuthAttemptsPerAccount = 2, MaxAuthAttemptsPerSource = 2 });
             for (var i = 0; i < 5; i++)
             {
@@ -786,7 +790,7 @@ namespace BifrostQL.Server.Test.Pgwire
             }
             store.Lookups.Should().Be(5);
 
-            store.Down = false;
+            store.Fault = null;
 
             (await SignsInAsync(handler, "203.0.113.40", "s3cret")).Should().BeTrue();
         }
@@ -819,13 +823,13 @@ namespace BifrostQL.Server.Test.Pgwire
 
         private sealed class FaultingStore(IPgCredentialStore inner) : IPgCredentialStore
         {
-            public bool Down { get; set; }
+            public Exception? Fault { get; set; }
             public int Lookups { get; private set; }
 
             public Task<PgLogin?> FindAsync(string username, CancellationToken cancellationToken)
             {
                 Lookups++;
-                return Down ? throw new TimeoutException("the store is down") : inner.FindAsync(username, cancellationToken);
+                return Fault is { } fault ? throw fault : inner.FindAsync(username, cancellationToken);
             }
         }
 

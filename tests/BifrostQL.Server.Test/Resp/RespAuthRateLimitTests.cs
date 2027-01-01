@@ -179,19 +179,30 @@ namespace BifrostQL.Server.Test.Resp
             for (var i = 0; i < 120; i++)
                 await AuthOnceAsync(handler, $"10.1.0.{i}", "wrong");
 
+            (await AuthOnceAsync(handler, "10.2.0.1", "s3cret")).Should().Contain("too many authentication attempts",
+                "the failures fill the account's window for an address that has not signed in");
             (await AuthOnceAsync(handler, "10.0.0.1", "s3cret")).Should().Be("+OK\r\n");
         }
 
-        [Fact]
-        public async Task An_unreachable_credential_store_uses_up_no_window()
+        [Theory]
+        [InlineData(typeof(TimeoutException))]
+        [InlineData(typeof(OperationCanceledException))]
+        public async Task An_unreachable_credential_store_uses_up_no_window(Type fault)
         {
-            var store = new FaultingStore(AliceStore()) { Down = true };
+            var store = new FaultingStore(AliceStore()) { Fault = (Exception)Activator.CreateInstance(fault)! };
             var handler = Handler(store, new RespWireOptions { MaxAuthAttemptsPerAccount = 2, MaxAuthAttemptsPerSource = 2 });
             for (var i = 0; i < 5; i++)
-                await FluentActions.Awaiting(() => AuthOnceAsync(handler, "10.0.0.1", "s3cret"))
-                    .Should().ThrowAsync<TimeoutException>();
+            {
+                // No reply: the session ends, with the store's exception or, when cancelled, quietly.
+                var transport = new StalledReaderTransport();
+                var session = handler.HandleConnectionAsync(transport.ServerStream, CancellationToken.None, source: "10.0.0.1");
+                await transport.SendAsync("*3\r\n$4\r\nAUTH\r\n$5\r\nalice\r\n$6\r\ns3cret\r\n"u8.ToArray());
+                (await Task.WhenAny(session, Task.Delay(TimeSpan.FromSeconds(10)))).Should().BeSameAs(session);
+                _ = session.Exception;
+            }
+            store.Lookups.Should().Be(5);
 
-            store.Down = false;
+            store.Fault = null;
 
             (await AuthOnceAsync(handler, "10.0.0.1", "s3cret")).Should().Be("+OK\r\n");
         }
@@ -255,10 +266,14 @@ namespace BifrostQL.Server.Test.Resp
 
         private sealed class FaultingStore(IRespCredentialStore inner) : IRespCredentialStore
         {
-            public bool Down { get; set; }
+            public Exception? Fault { get; set; }
+            public int Lookups { get; private set; }
 
-            public Task<RespLogin?> FindAsync(string username, CancellationToken cancellationToken) =>
-                Down ? throw new TimeoutException("the store is down") : inner.FindAsync(username, cancellationToken);
+            public Task<RespLogin?> FindAsync(string username, CancellationToken cancellationToken)
+            {
+                Lookups++;
+                return Fault is { } fault ? throw fault : inner.FindAsync(username, cancellationToken);
+            }
         }
 
         private static string Message(RespValue? reply) =>

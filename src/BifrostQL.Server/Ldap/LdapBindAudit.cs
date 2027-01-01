@@ -29,7 +29,7 @@ namespace BifrostQL.Server.Ldap
         AnonymousDisabled,
 
         /// <summary>Refused because the credential store gave no answer. No password was checked, so a
-        /// lockout policy does not count it.</summary>
+        /// lockout policy should not count it.</summary>
         StoreUnavailable,
     }
 

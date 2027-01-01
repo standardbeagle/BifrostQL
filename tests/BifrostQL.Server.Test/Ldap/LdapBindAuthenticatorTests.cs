@@ -386,6 +386,11 @@ namespace BifrostQL.Server.Test.Ldap
 
             observer.Records.Select(r => r.Outcome).Should().HaveCount(5).And.OnlyContain(o => o == LdapBindOutcome.StoreUnavailable);
             store.Throw = false;
+            store.Gate = new TaskCompletionSource();
+            store.Gate.SetCanceled();
+            for (var i = 0; i < 5; i++)
+                (await auth.AuthenticateAsync(SimpleBind("uid=svc", Pw("s3cret")), "10.0.0.1", default)).Succeeded.Should().BeFalse();
+            store.Gate = null;
 
             (await auth.AuthenticateAsync(SimpleBind("uid=svc", Pw("s3cret")), "10.0.0.1", default)).Succeeded.Should().BeTrue();
         }

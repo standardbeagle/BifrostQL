@@ -152,7 +152,7 @@ export async function consoleTake(d, {colors = {}} = {}) {
     },
     // The same with two consoles side by side: the film opens on one and pans to the other when the
     // story goes there. A lit word is too small a change for the strict lint's moving opening.
-    openOn: function (pane, ms = 1500) { return this.open(pane === 'side' ? 560 : 0, 0, 720, ms); },
+    openOn: function (pane, ms = 3200) { return this.open(pane === 'side' ? 560 : 0, 0, 720, ms); },
     lookAt: function (pane, ms) { return this.look(pane === 'side' ? 560 : 0, 0, 720, ms); },
     // A real request the picture doesn't show, for a claim the voice makes in passing.
     unseen: (who, query) => stage.act(`graphql-${who}`, {query}),

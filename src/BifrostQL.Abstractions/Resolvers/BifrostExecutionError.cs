@@ -43,6 +43,14 @@ namespace BifrostQL.Core.Resolvers
         public bool IsDeclaredRefusal { get; init; }
 
         /// <summary>
+        /// True when the write was refused because of a value the caller sent: a model validation
+        /// rule, or a null for a column that takes none. Such a refusal may carry no
+        /// <see cref="ErrorCode"/>, so a protocol that cannot send the message asks this to tell
+        /// the caller the value was at fault and not the server.
+        /// </summary>
+        public bool IsValueRefusal { get; init; }
+
+        /// <summary>
         /// The name of the database constraint that refused the write, for a
         /// <see cref="ConflictCode"/>, <see cref="ExclusionViolationCode"/>,
         /// <see cref="ForeignKeyViolationCode"/> or <see cref="CheckViolationCode"/> error whose

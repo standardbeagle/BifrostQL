@@ -51,7 +51,7 @@ namespace BifrostQL.Server.Resp
             // Also the caller's value, though its code does not say so: a model rule refused it
             // (validation gives that no code), or the database found a required column with none
             // (DATABASE_ERROR).
-            if (ex is ValueRefusedError
+            if (ex is BifrostExecutionError { IsValueRefusal: true }
                 || (ex is BifrostExecutionError { ErrorCode: BifrostExecutionError.DatabaseErrorCode }
                     && BifrostExecutionError.IsMissingRequiredValue(ex)))
                 return RespProtocol.InvalidValueError;

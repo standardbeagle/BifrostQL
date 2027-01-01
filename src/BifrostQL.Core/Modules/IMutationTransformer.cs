@@ -124,19 +124,17 @@ public sealed class MutationTransformResult
     {
         if (Errors.Length == 0)
             return;
-        var message = string.Join("; ", Errors);
-        if (RefusesValue)
-            throw new Resolvers.ValueRefusedError(message) { ErrorCode = ErrorCode, IsDeclaredRefusal = DeclaredRefusal };
-        throw new Resolvers.BifrostExecutionError(message)
+        throw new Resolvers.BifrostExecutionError(string.Join("; ", Errors))
         {
             ErrorCode = ErrorCode,
             IsDeclaredRefusal = DeclaredRefusal,
+            IsValueRefusal = RefusesValue,
         };
     }
 
     /// <summary>
-    /// True when the refusal is of a value the caller sent, so it is thrown as a
-    /// <see cref="Resolvers.ValueRefusedError"/>. Only the engine sets it.
+    /// True when the refusal is of a value the caller sent
+    /// (<see cref="Resolvers.BifrostExecutionError.IsValueRefusal"/>). Only the engine sets it.
     /// </summary>
     internal bool RefusesValue { get; init; }
 

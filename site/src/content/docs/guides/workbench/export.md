@@ -38,7 +38,7 @@ CSV quoting and the formula guard work the same across every workbench surface, 
 | Data grid | **Export** dropdown in the grid toolbar | CSV, JSON | 100,000 rows | The grid exports every filtered and sorted row across all pages, including long-text and hidden columns. It leaves out binary columns unless they're part of the primary key. |
 | Table sidebar | **Actions for `<Table>`** button, then **Download CSV** or **Download JSON** | CSV, JSON | 100,000 rows | The sidebar exports the whole unfiltered table without opening the grid. A full download shows a notice such as `Orders exported (5,000 rows)`. |
 | [SQL console](/BifrostQL/guides/workbench/sql-editor/) and visual query builder | **Export CSV** or **Export JSON** above the result grid | CSV, JSON | First 1,000 rows | Both share the same result grid and export the rows returned by the statement as `query-result-export.csv` or `query-result-export.json`. |
-| [Report runner](/BifrostQL/guides/workbench/printable-tables/) | **Export CSV** beside **Print** | CSV | 100,000 rows | The runner exports every page of the report's columns with column labels as headers, and names the file after the report (for example, `orders.csv`). |
+| [Report runner](/BifrostQL/guides/workbench/printable-tables/) | **Export CSV** beside **Print** | CSV | 100,000 rows | The one file holds all the report's rows, with the column labels as headers, and is named after the report (for example, `orders.csv`). |
 | [Charts](/BifrostQL/guides/workbench/charts/) | **Export CSV** or **Export PNG** beside the chart | CSV, PNG | — | The CSV holds the plotted points shown in the chart instead of the underlying table rows, named after the chart (for example, `Orders-by-region.csv` and `Orders-by-region.png`). |
 | [Pivots](/BifrostQL/guides/workbench/pivot-ui/) | **Export CSV** | CSV | — | The export writes the pivot table as shown, totals included, named after the pivot (for example, `Orders by region and status-export.csv`). |
 
@@ -189,7 +189,7 @@ The export helpers behind the workbench are exported directly from `@standardbea
 
 | Export | What it does |
 | --- | --- |
-| `buildCsv(headers, rows, options?)` | RFC 4180 CSV serializer; `options.bom` defaults to `false`, so pass `{ bom: true }` for Excel. |
+| `buildCsv(headers, rows, options?)` | RFC 4180 CSV serializer; the workbench turns `options.bom` on for its own files, while in your own code it is off unless you pass `{ bom: true }`, which Excel needs. |
 | `buildJson(headers, rows, options?)` | BigInt-safe JSON serializer; `options.mode` defaults to `'array'`, and `'lines'` switches to NDJSON. |
 | `formatCsvCell(value)` | Single-cell CSV formatter with RFC 4180 quoting and the formula guard. |
 | `exportAllRows(options)` | Paged runner taking `headers`, `format`, `fetchPage(offset, limit, signal)`, and optional `pageSize`, `rowCap`, `signal`, and `onProgress`, returning `{ content, rowCount, total, truncated }`. |

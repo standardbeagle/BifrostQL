@@ -118,6 +118,12 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **The engine metrics count every write.** Only a write that changed a row was counted, always as a success, so a
+  failing or refused write did not show, and writes had no durations. Each mutation field and each adapter write is
+  now one `write` request with an outcome of `success`, `error` or `denied`, and records its transformer and SQL
+  durations. A batch or a nested save is one request, not one per row. A write that matched no row, or was queued for
+  approval, is a success. A replayed operation id is not counted. The public class `EngineMetricsMutationObserver`
+  is removed; `AddBifrostPrometheus` is all a host needs.
 - **Aggregates over a composite foreign key count only the row's own relations.** A declarative MCP include's
   `aggregate` joined on the first key column alone, so it summed and counted other rows' records. GraphQL `_agg`,
   which refused a composite key, now answers, joining on every column, and both now answer on a table whose primary
@@ -313,6 +319,29 @@ apply each breaking or behaviour-change step on the way.
   reject it, or approve it again once the row can be written. An insert that a trigger drops on
   PostgreSQL or SQLite is refused the same way. An update that sets the values the row already holds is still
   approved. A client's own write that matches no row is the no-op it was.
+
+- **Approving a queued update no longer overwrites somebody else's edit.** On a table with `approval` and
+  `concurrency-token`, the queue kept the raised token, not the one the requester had read. So an update of a row
+  nobody had touched answered `CONFLICT` and could never be approved, and an update of a row somebody had edited
+  once since the request was written over that edit. A date-time token always answered `CONFLICT`, and a SQL Server
+  `rowversion` was refused as missing. The queue now keeps the version the requester read: `approve` writes the row
+  if it is still at that version and raises the token once, and otherwise answers `CONFLICT` and leaves the change
+  `pending`.
+  **Updates of such a table that were queued before this version can't be approved.** They don't say which version
+  the requester read. `approve` answers `CONFLICT` for them: reject them and have them sent again.
+
+- **Approving a queued delete asks its condition.** A delete that sent more than the key, such as
+  `orders(delete: { id: 1, status: "draft" })`, was approved by key alone, so the row went even when its status had
+  changed since the request. `approve` now applies the condition the requester sent. When it no longer holds, `approve`
+  answers `CONFLICT`, the row stays, and the change stays `pending`. This includes deletes that are already queued.
+
+- **More queued changes can be approved.** A change to an enum column was refused as not a valid value. A change
+  to a table whose policy closes a column that BifrostQL fills itself, such as `policy-write-deny: updated_by`, was
+  refused with `ACCESS_DENIED`. A change of either kind that is already queued must be rejected and sent again.
+  A change that writes an infinity or a NaN to a floating-point column could not be queued at all.
+  A time that server code or a typed protocol sends is now written as the same write without the gate writes it, in
+  every date-time column and not only the concurrency token. MySQL refused such a UTC time with `INVALID_VALUE` at
+  `approve`, and SQLite stored the time in another spelling.
 
 - **A `pattern`, `minlength` or `maxlength` the server cannot use is refused at startup.** A pattern with a
   backreference or a lookaround loaded, and then every write with a value in that column answered `DATABASE_ERROR`; a

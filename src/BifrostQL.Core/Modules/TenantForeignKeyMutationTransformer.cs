@@ -85,7 +85,7 @@ public sealed class TenantForeignKeyMutationTransformer : IMutationTransformer, 
 
     /// <summary>The same predicate the body checks: the table has a tenant-scoped FK, or one with <c>fk-requires</c>.</summary>
     public bool RequiresWriteTransaction(IDbTable table)
-        => table.SingleLinks.Values.Any(link => IsTenantScopedForeignKey(link) || FkRequires.AppliesTo(link));
+        => ReferencesOf(table).Any(link => IsTenantScopedForeignKey(link) || FkRequires.AppliesTo(link));
 
     /// <summary>
     /// A batch's rows may all be checked before the first is written, unless an earlier row can
@@ -95,7 +95,7 @@ public sealed class TenantForeignKeyMutationTransformer : IMutationTransformer, 
     /// closes the product).
     /// </summary>
     public bool ChecksBatchBeforeWriting(IDbTable table)
-        => !table.SingleLinks.Values.Any(link => FkRequires.AppliesTo(link)
+        => !ReferencesOf(table).Any(link => FkRequires.AppliesTo(link)
             || IsTenantScopedForeignKey(link)
             && string.Equals(link.ParentTable.TableSchema, table.TableSchema, StringComparison.OrdinalIgnoreCase)
             && string.Equals(link.ParentTable.DbName, table.DbName, StringComparison.OrdinalIgnoreCase));
@@ -111,7 +111,7 @@ public sealed class TenantForeignKeyMutationTransformer : IMutationTransformer, 
         // orders.
         var probes = new List<ParentProbe>();
         var noStoredRow = false;
-        foreach (var link in table.SingleLinks.Values)
+        foreach (var link in ReferencesOf(table))
         {
             var tenantScoped = IsTenantScopedForeignKey(link);
             var rule = FkRequires.AppliesTo(link) && MakesReference(table, link, context.RequestedAction ?? mutationType, data)
@@ -294,9 +294,19 @@ public sealed class TenantForeignKeyMutationTransformer : IMutationTransformer, 
     private static bool TenantIsKey(IDbTable parent, string tenantColumn)
         => parent.KeyColumns.Any(column => string.Equals(column.ColumnName, tenantColumn, StringComparison.OrdinalIgnoreCase));
 
+    // Every foreign key the write may set, one no field follows included.
+    private static IEnumerable<TableLinkDto> ReferencesOf(IDbTable table)
+        => table is DbTable { WriteOnlyLinks.Count: > 0 } withHidden
+            ? table.SingleLinks.Values.Concat(withHidden.WriteOnlyLinks)
+            : table.SingleLinks.Values;
+
     private static bool IsTenantScopedForeignKey(TableLinkDto link)
         => link.RelationshipKind == TableLinkRelationshipKind.ForeignKey
-           && !string.IsNullOrWhiteSpace(link.ParentTable.GetMetadataValue(MetadataKeys.Security.TenantFilter));
+           && link.ParentTable.GetMetadataValue(MetadataKeys.Security.TenantFilter) is { } tenantColumn
+           && !string.IsNullOrWhiteSpace(tenantColumn)
+           // A hidden table may take the rule from a wildcard without having the column (model load
+           // refuses that on a published one), so there is no tenant to compare; the load logs it.
+           && link.ParentTable.ColumnLookup.ContainsKey(tenantColumn);
 
     /// <summary>
     /// The parent key <paramref name="link"/> makes the write reference. <c>Allowed = false</c>

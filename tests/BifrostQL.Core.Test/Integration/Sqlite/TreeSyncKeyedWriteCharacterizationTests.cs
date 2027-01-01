@@ -120,7 +120,7 @@ public sealed class TreeSyncKeyedWriteCharacterizationTests : IDisposable
 
     /// <summary>
     /// A reconciled child UPDATE: the WHERE is the WHOLE composite primary key and
-    /// nothing else, the transformer's row scope is ANDed on as a parenthesised suffix,
+    /// nothing else, the parent link and the transformer's row scope are ANDed on as a parenthesised suffix,
     /// and everything else — the tenant column the chain pinned, the audit stamp it
     /// added — lands in SET. This is the split every keyed-write seam already agrees on
     /// (CHAR-1 pins it for per-row and batch).
@@ -153,8 +153,8 @@ public sealed class TreeSyncKeyedWriteCharacterizationTests : IDisposable
             "a chain-stamped value in the WHERE would match no row (invariant 8(c))");
         update.KeyColumns.Should().NotContain("tenant_id",
             "tenant scope arrives as the ANDed suffix, never as a key column");
-        update.Suffix.Should().Be(" AND (\"tenant_id\" = @p0)");
-        update.ParameterNames.Should().Contain("@p0").And.OnlyHaveUniqueItems();
+        update.Suffix.Should().Be(" AND ((\"order_id\" = @p0) AND (\"tenant_id\" = @p1))");
+        update.ParameterNames.Should().Contain("@p0").And.Contain("@p1").And.OnlyHaveUniqueItems();
 
         (await ScalarAsync("SELECT note FROM lines WHERE order_id = 1 AND line_no = 0")).Should().Be("edited");
 
@@ -269,8 +269,8 @@ public sealed class TreeSyncKeyedWriteCharacterizationTests : IDisposable
     /// <para>Asserted as a throw AND a rollback — the sibling root update is undone and
     /// the target is still present with <c>deleted_at</c> NULL. A fact that only checked
     /// the throw could not tell an abort from a partial commit, which is the outcome
-    /// this policy exists to prevent. The tolerant counterpart, an EXPLICIT save-tree
-    /// delete of the same row, is pinned by
+    /// this policy exists to prevent. The tolerant counterpart, an EXPLICIT
+    /// delete of the same row with no parent, is pinned by
     /// <see cref="TreeSync_ExplicitSoftDelete_ScopedAway_ReturnsTolerantly"/>: together
     /// they prove the policy turns on provenance, not on the verb.</para>
     /// </summary>
@@ -315,8 +315,8 @@ public sealed class TreeSyncKeyedWriteCharacterizationTests : IDisposable
     /// <summary>
     /// The complement of the inferred facts above, and the half that keeps this slice
     /// from being a narrowing that breaks working callers
-    /// (<c>.claude/rules/regression-test-non-vacuous.md</c>): an EXPLICIT save-tree
-    /// <c>_op: delete</c> is client-ADDRESSED, so a scoped-away target is an ordinary
+    /// (<c>.claude/rules/regression-test-non-vacuous.md</c>): an EXPLICIT delete that
+    /// names no parent (<see cref="ExecuteOpsAsync"/>) is client-ADDRESSED, so a scoped-away target is an ordinary
     /// no-op — the same tolerance the per-row delete seam gives
     /// (<c>PerRow_Update_ScopedAway_ReturnsAffectedRowsZero_NoThrow</c>).
     ///
@@ -366,7 +366,7 @@ public sealed class TreeSyncKeyedWriteCharacterizationTests : IDisposable
 
     /// <summary>
     /// Same provenance question on the HARD-delete table, pinning the decision: an
-    /// EXPLICIT save-tree delete of a scoped-away row is TOLERANT, exactly like its
+    /// EXPLICIT delete, with no parent, of a scoped-away row is TOLERANT, exactly like its
     /// soft-delete sibling above and unlike
     /// <see cref="TreeSync_InferredHardDelete_ScopedAway_Throws_AndRollsBack"/>.
     ///
@@ -404,7 +404,7 @@ public sealed class TreeSyncKeyedWriteCharacterizationTests : IDisposable
 
     /// <summary>
     /// The third client-addressed shape, and the one the task's own Risk section names:
-    /// a tree UPDATE of an out-of-tenant row carrying NO concurrency token stays
+    /// a tree UPDATE, with no parent, of an out-of-tenant row carrying NO concurrency token stays
     /// tolerant. Nothing about this slice may turn a scoped-away client update into a
     /// hard failure — <c>conflictOnNoRows</c> is false here, and with
     /// <c>inferredTarget</c> false too, zero rows must fall through both arms of the
@@ -506,9 +506,10 @@ public sealed class TreeSyncKeyedWriteCharacterizationTests : IDisposable
     /// <summary>
     /// Drives the executor over ops the test supplies directly, bypassing
     /// <see cref="TreeSyncEngine"/>. That is the point: the engine is the only thing
-    /// that stamps <c>Inferred</c>, so ops built here carry the false default and stand
-    /// for the EXPLICIT save-tree shape <c>SaveTreeBuilder</c> produces from
-    /// <c>_op: delete</c>. Everything downstream — transformer chain, connection
+    /// that stamps <c>Inferred</c>, so ops built here carry the false default. They also carry
+    /// no parent: a nested row a client's <c>save</c> or <c>sync</c> names does, and is refused
+    /// when it is not found (<c>NestedRowTests</c>). So these facts pin the zero-row policy of
+    /// an op that only a caller of the executor itself can build. Everything downstream — transformer chain, connection
     /// factory, user context — is identical to <see cref="SyncAsync"/>, so a fact pair
     /// differing only in provenance differs only in <c>Inferred</c>.
     /// </summary>

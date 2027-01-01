@@ -592,16 +592,18 @@ Each literal is coerced to the column type at model load; a literal that
 cannot be coerced (`false` on an integer column) fails load naming the key,
 the column and the literal.
 
-## Worked example: seven application guards as metadata
+## Worked example: application guards as metadata
 
-A membership-manager application typically hand-writes seven authorization checks
+A membership-manager application typically hand-writes its authorization checks
 in endpoint code. The HostedSpa sample (`samples/HostedSpa/appsettings.json`)
 expresses each one as a metadata line:
 
 | Rule | Metadata line |
 |---|---|
 | Closed application baseline | `policy-default: deny` on `:root` |
-| Operational tables for every signed-in caller | `main.members, main.member_memberships, main.membership_plans, main.dues_invoices, main.dues_payments, main.event_attendance { policy-actions: read[signed-in],create[signed-in],update[signed-in],delete[signed-in] }` |
+| Rows of the login's own club only | `main.app_users, main.audit_log, main.members, main.member_memberships, main.membership_plans, main.dues_invoices, main.dues_payments, main.events, main.event_attendance { tenant-filter: tenant_id }` |
+| Operational tables for every signed-in caller | `main.members, main.member_memberships, main.membership_plans, main.event_attendance { policy-actions: read[signed-in],create[signed-in],update[signed-in],delete[signed-in] }` |
+| Finance-only deletion of invoices and payments | `main.dues_invoices, main.dues_payments { policy-actions: read[signed-in],create[signed-in],update[signed-in],delete[dues.manage] }` |
 | Officer-only content deletion | `main.events { policy-actions: read[signed-in],create[signed-in],update[signed-in],delete[events.manage] }` |
 | Finance-only money writes | `main.dues_payments.amount_cents { write-requires: dues.manage }` |
 | Masked salary-like reads | `main.app_users.roles { read-requires: members.manage; deny-mode: null }` |

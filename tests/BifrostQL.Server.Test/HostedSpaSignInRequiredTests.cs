@@ -111,12 +111,12 @@ public sealed class HostedSpaSignInRequiredTests
 
     /// <summary>What each signed-in caller may do, table by table; the same with and without a role.</summary>
     [Theory]
-    [InlineData("", false, false)]
-    [InlineData("member", false, false)]
-    [InlineData("finance", false, false)]
-    [InlineData("officer", true, true)]
-    [InlineData("admin", true, true)]
-    public async Task SignedInCaller_HasTheOperationalTables(string role, bool deletesEvents, bool updatesUsers)
+    [InlineData("", false, false, false)]
+    [InlineData("member", false, false, false)]
+    [InlineData("finance", false, false, true)]
+    [InlineData("officer", true, true, false)]
+    [InlineData("admin", true, true, true)]
+    public async Task SignedInCaller_HasTheOperationalTables(string role, bool deletesEvents, bool updatesUsers, bool deletesDues)
     {
         await using var factory = new HostedSpaPolicyTests.PolicyFactory();
         var client = factory.CreateClient();
@@ -134,8 +134,8 @@ public sealed class HostedSpaSignInRequiredTests
         {
             ["app_users"] = updatesUsers ? "read,update" : "read",
             ["audit_log"] = "read,create",
-            ["dues_invoices"] = all,
-            ["dues_payments"] = all,
+            ["dues_invoices"] = deletesDues ? all : "read,create,update",
+            ["dues_payments"] = deletesDues ? all : "read,create,update",
             ["event_attendance"] = all,
             ["events"] = deletesEvents ? all : "read,create,update",
             ["member_memberships"] = all,
@@ -164,6 +164,67 @@ public sealed class HostedSpaSignInRequiredTests
             "mutation { dues_invoices(update: { invoice_id: 1, status: \"void\" }) membership_plans(delete: { plan_id: 2 }) }");
         update.TryGetProperty("errors", out _).Should().BeFalse();
         factory.Dump().Should().Contain("|void|");
+    }
+
+    /// <summary>A second club's rows are not read, changed or deleted, and a write cannot name its tenant.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("officer")]
+    [InlineData("admin")]
+    public async Task SignedInCaller_KeepsToItsOwnClub(string role)
+    {
+        await using var factory = new HostedSpaPolicyTests.PolicyFactory();
+        var client = factory.CreateClient();
+        factory.Run(
+            """
+            INSERT INTO tenants (tenant_id, name, slug) VALUES (2, 'Hilltop Tennis Club', 'hilltop-tennis');
+            INSERT INTO app_users (user_id, tenant_id, email, display_name) VALUES (90, 2, 'pat@hilltop.example', 'Pat');
+            INSERT INTO members (member_id, tenant_id, first_name, last_name) VALUES (90, 2, 'Pat', 'Hill');
+            INSERT INTO membership_plans (plan_id, tenant_id, name) VALUES (90, 2, 'Hilltop');
+            INSERT INTO member_memberships (member_membership_id, tenant_id, member_id, plan_id, start_date) VALUES (90, 2, 90, 90, '2025-01-01');
+            INSERT INTO dues_invoices (invoice_id, tenant_id, member_id, amount_cents, issued_on, due_on) VALUES (90, 2, 90, 100, '2025-01-01', '2025-02-01');
+            INSERT INTO dues_payments (payment_id, tenant_id, invoice_id, amount_cents, paid_on, method) VALUES (90, 2, 90, 100, '2025-01-01', 'cash');
+            INSERT INTO events (event_id, tenant_id, title, starts_at) VALUES (90, 2, 'Hilltop Day', '2025-01-01');
+            INSERT INTO event_attendance (attendance_id, tenant_id, event_id, member_id) VALUES (90, 2, 90, 90);
+            INSERT INTO audit_log (audit_id, tenant_id, action, entity_type, entity_id) VALUES (90, 2, 'note', 'member', '90');
+            """);
+        await HostedSpaLogins.SignInAsync(client, HostedSpaLogins.ByRole(role));
+
+        foreach (var row in ClosedTables)
+        {
+            var (table, key) = row.Data;
+            if (table == "tenants")
+                continue;
+            var read = await GraphQlAsync(client, $"{{ {table}(filter: {{ {key}: {{ _eq: 90 }} }}) {{ total data {{ {key} }} }} }}");
+            read.GetProperty("data").GetProperty(table).GetProperty("data").GetArrayLength()
+                .Should().Be(0, $"{table} row 90 belongs to the other club");
+        }
+
+        var club = OtherClub(factory);
+        await GraphQlAsync(client, "mutation { membership_plans(update: { plan_id: 90, name: \"Changed\" }) }");
+        await GraphQlAsync(client, "mutation { membership_plans(delete: { plan_id: 90 }) }");
+        await GraphQlAsync(client, "mutation { membership_plans(insert: { tenant_id: 2, name: \"Planted\", billing_period: \"annual\", price_cents: 1, is_active: 1 }) }");
+        OtherClub(factory).Should().Equal(club);
+
+        static string[] OtherClub(HostedSpaPolicyTests.PolicyFactory factory) => factory.Dump().Split('\n')
+            .Where(line => line.StartsWith("membership_plans|", StringComparison.Ordinal) && line.Split('|')[2] == "2")
+            .ToArray();
+    }
+
+    [Fact]
+    public async Task NewMember_WithoutAStatus_StartsPending()
+    {
+        await using var factory = new HostedSpaPolicyTests.PolicyFactory();
+        var client = factory.CreateClient();
+        await HostedSpaLogins.SignInAsync(client, HostedSpaLogins.Officer);
+
+        var insert = await GraphQlAsync(client,
+            "mutation { members(insert: { tenant_id: 1, first_name: \"New\", last_name: \"Member\", joined_on: \"2025-01-01\" }) }");
+        insert.TryGetProperty("errors", out var errors).Should().BeFalse($"{errors}");
+
+        var read = await GraphQlAsync(client, "{ members(filter: { first_name: { _eq: \"New\" } }) { data { status } } }");
+        read.GetProperty("data").GetProperty("members").GetProperty("data")[0].GetProperty("status").GetString()
+            .Should().Be("pending");
     }
 
     private static async Task AssertNoWriteAsync(

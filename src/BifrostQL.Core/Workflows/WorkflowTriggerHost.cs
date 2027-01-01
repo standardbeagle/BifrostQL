@@ -141,6 +141,10 @@ public sealed class WorkflowTriggerHost : IStateTransitionObserver, IMutationObs
         if (!payload.TryGetProperty("table", out var configured) || configured.GetString() is not { } name)
             return false;
 
+        // A table BifrostQL writes itself is hidden until a rule opens it, and a write to it starts its workflows either way.
+        if (model.HiddenTables.Contains(table) && EngineTables.KindOf(model, table) is not null)
+            return ReferenceEquals(ModelTableReference.Find(((DbModel)model).EngineTables.Keys, name), table);
+
         var dot = name.IndexOf('.');
         if (dot > 0)
             return model.TryGetTableFromDbName(name[..dot], name[(dot + 1)..], out var qualified)

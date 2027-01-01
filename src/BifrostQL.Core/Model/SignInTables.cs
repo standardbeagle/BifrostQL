@@ -111,22 +111,27 @@ namespace BifrostQL.Core.Model
             string.Equals(visibility, MetadataKeys.Ui.Visible, StringComparison.OrdinalIgnoreCase)
             || string.Equals(visibility, MetadataKeys.Ui.Hidden, StringComparison.OrdinalIgnoreCase);
 
+        /// <summary>The <c>visibility</c> the metadata gives the table by name (<see cref="NamedValue"/>).</summary>
+        public static string? NamedVisibility(
+            MetadataLoader rules, IDictionary<string, IDictionary<string, object?>>? additionalMetadata,
+            string? schema, string table) => NamedValue(rules, additionalMetadata, schema, table, MetadataKeys.Ui.Visibility);
+
         /// <summary>
-        /// The <c>visibility</c> the metadata gives the table by name, or null when no rule names it
+        /// The value of <paramref name="key"/> the metadata gives the table by name, or null when no rule names it
         /// with that key. A null <paramref name="schema"/> asks for the table in any schema.
         /// A metadata source's entry wins over the rule strings, as in the model.
         /// </summary>
-        public static string? NamedVisibility(
+        public static string? NamedValue(
             MetadataLoader rules, IDictionary<string, IDictionary<string, object?>>? additionalMetadata,
-            string? schema, string table)
+            string? schema, string table, string key)
         {
             if (additionalMetadata is not null)
                 foreach (var (name, metadata) in additionalMetadata)
                     if (MetadataLoader.IsNameOf(name, schema, table)
                         && metadata.FirstOrDefault(kv => string.Equals(
-                            kv.Key, MetadataKeys.Ui.Visibility, StringComparison.OrdinalIgnoreCase)).Value?.ToString() is { } value)
+                            kv.Key, key, StringComparison.OrdinalIgnoreCase)).Value?.ToString() is { } value)
                         return value.Trim();
-            return rules.NamedTableValue(schema, table, MetadataKeys.Ui.Visibility);
+            return rules.NamedTableValue(schema, table, key);
         }
     }
 }

@@ -251,15 +251,25 @@ apply each breaking or behaviour-change step on the way.
   dispatcher write the table, and your own SQL, triggers and functions queue rows as before. Add the rule where a screen or
   an adapter reads the outbox through BifrostQL; `OutboxRequeue.RequeueAsync` and `retain`/`ttl` on the table
   need none. `visibility: hidden` on the outbox no longer stops the model from loading.
-- **Breaking: an endpoint without undo no longer serves the undo store.** Where no table is `deferrable`, `change_sets`
-  and `change_set_deltas` follow the rule of the outbox: they are not served, over GraphQL or any other protocol, until
-  the endpoint's base metadata names the table without a wildcard and sets it visible:
-  `dbo.change_sets { visibility: visible; tenant-filter: tenant; policy-actions: read }`. They are then read only, and a
-  profile cannot open them. Add the rule where a screen or an adapter reads one of them on such an endpoint.
-  `change_set_deltas` has no tenant column and holds whole rows, so name it only where every caller may read all of them. The
-  rule looks at the metadata a request runs under: if only a profile marks a table `deferrable`, requests without that
-  profile need the rule too. An endpoint with a `deferrable` table works as before, and so does a table with one of these names
-  that lacks the store's columns.
+- **Breaking: the undo store is closed to API callers, and `change_sets` opens for reading.** `change_sets` is not
+  served, over GraphQL or any other protocol, until the endpoint's base metadata names it without a wildcard and lists
+  `read`: `dbo.change_sets { tenant-filter: tenant; policy-actions: read }` (or sets `visibility: visible`). It is then
+  read only, and a profile cannot open it. Add the rule where a screen or an adapter looks up change set ids;
+  `undo`, the review queue and the release pass need none. `change_set_deltas` has no tenant column and holds whole rows:
+  an endpoint with a `deferrable` table refuses every read of it, and another endpoint serves it only when its base
+  metadata names it with `visibility: visible`. A table with one of these names that lacks the store's columns is not affected.
+- **Breaking: audit tables are closed to API callers, and open for `read` and `create` by name.** In versions after NuGet
+  0.4.1326 this covers every table `state-audit-table` names, and `audit_log` on a host where a table has a `state-column`.
+  No endpoint and no profile serves one until the endpoint's base metadata names it without a wildcard and lists the
+  action: `main.audit_log { tenant-filter: tenant_id; policy-actions: read, create[workflow.audit] }`. Updates and deletes
+  are refused with `ACCESS_DENIED` in every case. Add `read` where a screen shows the trail, and `create` where your own
+  endpoint inserts rows through `IBifrostWorkflowExecutor` with the caller's context. Audit rows BifrostQL
+  writes itself, the retention purge and key rotation need no rule.
+- **Breaking: history, operation-id and upload tables are closed on every endpoint of the host.** In versions after NuGet
+  0.4.1326 a table that `history-table`, `operation-id-store` or `file-upload-store` names in one endpoint's metadata is not
+  served by another endpoint either, when it has that table's columns. To read one there, name it in that endpoint's base metadata
+  without a wildcard: `dbo.__history { visibility: visible; policy-actions: read[operator] }`. Writes stay refused.
+  `<table>History` works as before.
 - **Breaking: a `blind-index` column belongs to one encrypted column.** Model load refuses two encrypted columns of a
   table that name the same `blind-index` column, and names both: give each its own index column. A
   `Connectors:ConnectionsTable` with a `blind-index` on `access_token`, `refresh_token` or `token_expires_at` is refused
@@ -373,6 +383,20 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **The HostedSpa sample's screens read and write the sample's own data.** They asked for an `id` column no table
+  has, sent numbers as text, left `tenant_id` out of inserts and offered writes only to permission names no login
+  holds, so the dashboard cards failed and members, plans, events and payments could not be opened or saved. Each
+  screen now takes table keys, column types and permitted writes from `_dbSchema` and `_grants`, Email Segments lists
+  the segments of the overlay file, and a sign-in returns to the page first asked for. The household and RSVP
+  screens, for tables the sample does not create, are removed.
+- **`AppNav` from `@bifrostql/app-shell` lists entities for a cookie (local-auth) session.** It filtered on the
+  session's `permissions`, which such a session does not carry, so the menu was empty. It now lists every entity
+  `/_app-metadata` serves the caller; with `permissionFor`, the entries whose permission `_grants` reports.
+  `NavItem.permission` is now optional.
+- **The checkbox control of `@bifrostql/app-shell` shows a stored `1` as checked.** SQLite keeps a boolean in an
+  `INTEGER` column, so an active row read as unchecked.
+- **`FieldControl` shows the value of a `select` or `fk-lookup` field it has no options for.** It drew a select with
+  nothing to choose, which read as empty. Without `enumOptions` or `fkOptions` the field is now a text input.
 - **Several reasons for one refusal read as sentences.** A write refused for more than one reason answered `name must be at
   least 2 characters.; email must be a valid email address.` The reasons are now separated by a space after a full stop
   and by `; ` otherwise, in the server's message and in the ones the React, editor and binary clients put together. A
@@ -423,7 +447,7 @@ apply each breaking or behaviour-change step on the way.
 - **The HostedSpa sample keeps each login to its own club.** In versions after NuGet `0.4.1326`, its tables declare
   `tenant-filter: tenant_id`, deleting an invoice or a payment asks for `dues.manage`, and a member added without a
   status starts as `pending`, the state machine's first state. A database file made by an earlier version of the sample
-  keeps its old default; delete it and the sample makes a new one.
+  keeps its old default; delete it and the sample makes a new one. The table `tenants` is hidden from the API.
 - **The app-metadata overlay follows the caller's read rules in all its parts.** In versions after NuGet `0.4.1326`,
   `GET /_app-metadata` keeps saved views, the columns a relationship shows, and sorts and filters that follow a path
   (`teams.name`) to the tables and columns the caller may read, as it does the grid's default columns. `workflows` is

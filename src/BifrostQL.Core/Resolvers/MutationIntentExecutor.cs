@@ -355,6 +355,9 @@ public sealed class MutationIntentExecutor : IMutationIntentExecutor
         if (intent.HiddenColumnWrite is null && intent.HiddenTableAccess is null)
             HiddenColumnWrite.Refuse(table, intent.Data.Keys, intent.Endpoint, nameof(MutationIntentExecutor));
 
+        // A write in a workflow transaction belongs to it, as on the GraphQL path (DbTableMutateResolver).
+        var ambient = OperationWriteScope.Ambient(intent.UserContext);
+
         MutationPipelineContext Context(OperationWriteScope? writeScope) => new()
         {
             Model = model,
@@ -375,7 +378,7 @@ public sealed class MutationIntentExecutor : IMutationIntentExecutor
             EnginePredicate = intent.HiddenColumnWrite is not null || intent.HiddenTableAccess is not null,
             InitialMutationState = intent.ApprovedReplay?.ToMutationState(),
             WriteScope = writeScope,
-            RecordsOperationId = writeScope is not null,
+            RecordsOperationId = writeScope is not null && !ReferenceEquals(writeScope, ambient),
             CancellationToken = cancellationToken,
         };
 
@@ -384,7 +387,7 @@ public sealed class MutationIntentExecutor : IMutationIntentExecutor
         // ANONYMOUS and the deadlock/claim-race handling are theirs, not a copy.
         var operationId = OperationIdExecution.ResolveForIntent(table, intent.OperationId);
         if (operationId is null)
-            return await RunAsync(table, intent, Context(null), restore);
+            return await RunAsync(table, intent, Context(ambient), restore);
 
         if (restore is not null)
             throw new BifrostExecutionError("This mutation cannot record an operation id.")

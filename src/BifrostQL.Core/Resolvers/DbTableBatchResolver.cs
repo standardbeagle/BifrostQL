@@ -29,8 +29,9 @@ namespace BifrostQL.Core.Resolvers
             var bifrost = new BifrostContextAdapter(context);
             // Unreachable through the generated schema (no batch field is emitted for a
             // history target), but guarded at the execution seam too — before argument
-            // parsing, so even an empty forged batch is refused. The pipeline re-guards.
-            TableMutationPipeline.GuardNotHistoryTarget(_table, bifrost.Model);
+            // parsing, so even an empty forged batch is refused. The pipeline re-guards
+            // with what the actions write.
+            TableMutationPipeline.GuardNotHistoryTarget(_table, bifrost.Model, MutationType.Insert);
             // An operation id covers the whole batch: one record, written in the batch's own
             // transaction, so the batch and its record commit together or not at all.
             var operationId = OperationIdExecution.Resolve(context, _table);

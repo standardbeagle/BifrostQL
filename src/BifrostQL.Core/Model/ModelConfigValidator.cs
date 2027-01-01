@@ -1505,7 +1505,8 @@ namespace BifrostQL.Core.Model
         private static void ValidateOperationIdStore(IDbModel model, List<string> errors)
         {
             var optedIn = new List<IDbTable>();
-            foreach (var table in model.HiddenTables.Where(t => EngineTables.KindOf(model, t) is null))
+            foreach (var table in model.HiddenTables.Where(t =>
+                         EngineTables.AccessOf(model, t) is null or { Kind.IsHiddenStore: true, HiddenByRule: true }))
             {
                 // 'none' is how a hidden table leaves a wildcard rule; any other value opts it in.
                 OperationIdMode hiddenMode;
@@ -1573,7 +1574,7 @@ namespace BifrostQL.Core.Model
                     $"  :root [{MetadataKeys.OperationId.Store}]: '{storeName}' does not name an existing table.");
                 return;
             }
-            if (!OperationIdConfig.IsHidden(model, store))
+            if (!EngineTables.IsHiddenByRule(model, store))
                 errors.Add(
                     $"  :root [{MetadataKeys.OperationId.Store}]: store table '{storeName}' must be " +
                     $"'{MetadataKeys.Ui.Visibility}: {MetadataKeys.Ui.Hidden}'; it holds every tenant's write results.");
@@ -1635,7 +1636,7 @@ namespace BifrostQL.Core.Model
                 errors.Add($"  :root [{key}]: '{storeName}' does not name an existing table.");
                 return;
             }
-            if (!model.HiddenTables.Contains(store))
+            if (!EngineTables.IsHiddenByRule(model, store))
                 errors.Add($"  :root [{key}]: store table '{storeName}' must be " +
                     $"'{MetadataKeys.Ui.Visibility}: {MetadataKeys.Ui.Hidden}'; it names every tenant's pending files.");
             var missing = MetadataKeys.FileStorage.UploadColumns.Where(c => !DbColumnExists(store, c)).ToArray();

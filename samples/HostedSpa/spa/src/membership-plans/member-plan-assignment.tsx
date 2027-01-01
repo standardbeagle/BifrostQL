@@ -10,7 +10,9 @@ import {
   buildInsertMutation,
 } from '@bifrostql/react';
 import { useWriteFeedback, WriteFeedbackRegion } from '../common/write-feedback';
-import { useQueryNames, withQueryNames } from '../common/query-names';
+import { useTable, withTables } from '../common/tables';
+import { insertDetail, rowId } from '../common/rows';
+import type { Row } from '../common/rows';
 
 /** Qualified entity key of the member_memberships link entity in the overlay. */
 const MEMBER_MEMBERSHIPS_ENTITY_KEY = 'main.member_memberships';
@@ -22,28 +24,11 @@ const MEMBERS_ENTITY_KEY = 'main.members';
 const PLANS_ENTITY_KEY = 'main.membership_plans';
 
 /**
- * Permission required to assign a member to a plan. Read-only sessions still
- * see the assignment list but get no assigning controls.
- */
-const MEMBERS_WRITE = 'main.members.write';
-
-/**
  * Status vocabulary for the membership `status` select. The overlay declares
- * the field as a `select` but carries no enum option set (the same pattern as
- * `household_members.relationship`), so the vocabulary is supplied here. New
- * assignments default to `active`.
+ * the field as a `select` but carries no enum option set, so the vocabulary is
+ * supplied here. New assignments default to `active`.
  */
 const MEMBERSHIP_STATUSES = ['active', 'lapsed', 'cancelled'];
-
-/** Shape of a member_memberships row as loaded from GraphQL. */
-interface MembershipRow {
-  id: number | string;
-  member_id: number | string;
-  plan_id: number | string;
-  start_date: string | null;
-  end_date: string | null;
-  status: string | null;
-}
 
 /**
  * Member-to-plan assignment screen.
@@ -54,54 +39,43 @@ interface MembershipRow {
  * {@link FieldControl} `fk-lookup` `<select>`s over candidate members and
  * active plans, plus a `start_date` datepicker (the initial renewal date) and a
  * `status` select, so a new membership is created entirely by selection.
- * Writing routes through an insert mutation on `member_memberships`. All
- * assigning controls are gated on `main.members.write`.
+ * Writing routes through an insert mutation on `member_memberships`. The
+ * assigning controls are shown when the server lets the caller create one.
  *
- * Mirrors the `HouseholdMembers` FK-free relationship-editor pattern. Must be
- * mounted within an `AppShellProvider`, inside `AppLayout` / `ProtectedRoute`.
+ * Must be mounted within an `AppShellProvider`, inside `AppLayout` / `ProtectedRoute`.
  */
 function MemberPlanAssignmentScreen() {
-  const resolveName = useQueryNames();
   const { entities, isLoading: metadataLoading, isError, error } =
     useAppMetadata();
-  const { permissions } = useSession();
+  const tenantId = useSession().identity?.tenantId;
 
-  const canWrite = permissions.includes(MEMBERS_WRITE);
+
 
   const membershipEntity = entities[MEMBER_MEMBERSHIPS_ENTITY_KEY];
-  const membershipQueryName = useMemo(
-    () => resolveName(MEMBER_MEMBERSHIPS_ENTITY_KEY),
-    [resolveName],
-  );
-  const membersQueryName = useMemo(
-    () => resolveName(MEMBERS_ENTITY_KEY),
-    [resolveName],
-  );
-  const plansQueryName = useMemo(
-    () => resolveName(PLANS_ENTITY_KEY),
-    [resolveName],
-  );
+  const assignments = useTable(MEMBER_MEMBERSHIPS_ENTITY_KEY);
+  const membershipQueryName = assignments.name;
+  const memberTable = useTable(MEMBERS_ENTITY_KEY);
+  const membersQueryName = memberTable.name;
+  const planTable = useTable(PLANS_ENTITY_KEY);
+  const plansQueryName = planTable.name;
 
   // Existing assignments.
-  const membershipsQuery = useBifrostQuery<MembershipRow[]>(
-    membershipQueryName,
-    {
-      fields: [
-        'id',
-        'member_id',
-        'plan_id',
-        'start_date',
-        'end_date',
-        'status',
-      ],
-    },
-  );
+  const membershipsQuery = useBifrostQuery<Row[]>(membershipQueryName, {
+    fields: [
+      ...assignments.keys,
+      'member_id',
+      'plan_id',
+      'start_date',
+      'end_date',
+      'status',
+    ],
+  });
   const memberships = membershipsQuery.data ?? [];
 
   // Candidate members for the fk-lookup select.
   const membersQuery = useBifrostQuery<Array<Record<string, unknown>>>(
     membersQueryName,
-    { fields: ['id', 'first_name', 'last_name'] },
+    { fields: [...memberTable.keys, 'first_name', 'last_name'] },
   );
   const members = useMemo(
     () => membersQuery.data ?? [],
@@ -112,12 +86,17 @@ function MemberPlanAssignmentScreen() {
   // assigned, mirroring the overlay's `is_active = 1` default grid filter.
   const plansQuery = useBifrostQuery<Array<Record<string, unknown>>>(
     plansQueryName,
-    { fields: ['id', 'name', 'is_active'], filter: { is_active: { _eq: true } } },
+    {
+      fields: [...planTable.keys, 'name'],
+      filter: { is_active: { _eq: planTable.value('is_active', true) } },
+    },
   );
   const plans = useMemo(() => plansQuery.data ?? [], [plansQuery.data]);
 
-  const memberLabel = (memberId: number | string | null | undefined) => {
-    const member = members.find((m) => String(m.id) === String(memberId));
+  const memberLabel = (memberId: unknown) => {
+    const member = members.find(
+      (m) => rowId(memberTable, m) === String(memberId),
+    );
     if (!member) {
       return String(memberId ?? '');
     }
@@ -126,22 +105,26 @@ function MemberPlanAssignmentScreen() {
       .join(' ');
   };
 
-  const planLabel = (planId: number | string | null | undefined) => {
-    const plan = plans.find((p) => String(p.id) === String(planId));
+  const planLabel = (planId: unknown) => {
+    const plan = plans.find((p) => rowId(planTable, p) === String(planId));
     return plan ? String(plan.name) : String(planId ?? '');
   };
 
   const memberOptions = useMemo(
     () =>
       members.map((m) => ({
-        key: String(m.id),
+        key: rowId(memberTable, m),
         label: [m.first_name, m.last_name].filter((v) => v != null).join(' '),
       })),
-    [members],
+    [members, memberTable],
   );
   const planOptions = useMemo(
-    () => plans.map((p) => ({ key: String(p.id), label: String(p.name) })),
-    [plans],
+    () =>
+      plans.map((p) => ({
+        key: rowId(planTable, p),
+        label: String(p.name),
+      })),
+    [plans, planTable],
   );
 
   const insert = useBifrostMutation(
@@ -156,21 +139,30 @@ function MemberPlanAssignmentScreen() {
   const [newStatus, setNewStatus] = useState<unknown>('active');
 
   const feedback = useWriteFeedback();
+  const canAssign = assignments.can('create');
 
   const handleAssign = async () => {
-    if (!canWrite || !newMemberId || !newPlanId) {
+    if (!canAssign) {
       return;
     }
     const assigned = await feedback.run(
-      () =>
-        insert.mutateAsync({
-          detail: {
-            member_id: newMemberId,
-            plan_id: newPlanId,
-            start_date: newStartDate || null,
-            status: newStatus || null,
-          },
-        }),
+      async () => {
+        if (!newMemberId || !newPlanId || !newStartDate) {
+          throw new Error('Choose a member, a plan and a start date.');
+        }
+        return insert.mutateAsync({
+          detail: insertDetail(
+            assignments,
+            {
+              member_id: newMemberId,
+              plan_id: newPlanId,
+              start_date: newStartDate,
+              status: newStatus,
+            },
+            tenantId,
+          ),
+        });
+      },
       'Plan assigned.',
     );
     // A rejected insert leaves the selection in place so it can be retried.
@@ -214,23 +206,23 @@ function MemberPlanAssignmentScreen() {
       />
 
       <ul data-testid="member-plan-assignment-list">
-        {memberships.map((membership) => (
-          <li
-            key={String(membership.id)}
-            data-testid={`member-plan-assignment-${membership.id}`}
-          >
-            <span>{memberLabel(membership.member_id)}</span>
-            {' — '}
-            <span>{planLabel(membership.plan_id)}</span>
-            {' — '}
-            <span>{membership.start_date}</span>
-            {' — '}
-            <span>{membership.status}</span>
-          </li>
-        ))}
+        {memberships.map((membership) => {
+          const id = rowId(assignments, membership);
+          return (
+            <li key={id} data-testid={`member-plan-assignment-${id}`}>
+              <span>{memberLabel(membership.member_id)}</span>
+              {' — '}
+              <span>{planLabel(membership.plan_id)}</span>
+              {' — '}
+              <span>{String(membership.start_date ?? '')}</span>
+              {' — '}
+              <span>{String(membership.status ?? '')}</span>
+            </li>
+          );
+        })}
       </ul>
 
-      {canWrite ? (
+      {canAssign ? (
         <div data-testid="member-plan-assignment-add">
           <FieldControl
             name="member_id"
@@ -279,4 +271,4 @@ function MemberPlanAssignmentScreen() {
   );
 }
 
-export const MemberPlanAssignment = withQueryNames(MemberPlanAssignmentScreen);
+export const MemberPlanAssignment = withTables(MemberPlanAssignmentScreen);

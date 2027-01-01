@@ -1,8 +1,6 @@
-import { useSession } from '@bifrostql/app-shell';
 import { useBifrost, useBifrostQuery } from '@bifrostql/react';
-import { canReadFinanceFields } from '../membership-plans/finance-fields';
 import { ReportCard } from './report-card';
-import { useQueryNames, withQueryNames } from '../common/query-names';
+import { useTable, withTables } from '../common/tables';
 
 /**
  * Active-member status flag. `MemberList`'s deactivate action sets a member's
@@ -38,11 +36,6 @@ function renewalWindowEnd(): string {
   return end.toISOString().slice(0, 10);
 }
 
-/** A row carrying only its `id` — the cheapest selection a count query needs. */
-interface IdRow {
-  id: number | string;
-}
-
 /**
  * Row window for a count-only query. The paged envelope's `total` is the
  * server's unpaged `COUNT(*)` under the same tenant/policy filters, computed
@@ -53,8 +46,8 @@ const COUNT_ONLY = { limit: 0 } as const;
 /**
  * Open-invoice amount total, summed server-side by `<t>Aggregate` over EVERY
  * open invoice. The table name is the server's own and the filter value a
- * constant, never user input. Issued only for finance sessions:
- * `_sum { amount_cents }` reads a finance column.
+ * constant, never user input. Issued only when the server lets the caller read
+ * `amount_cents`.
  */
 function openDuesSumQuery(invoices: string): string {
   return `{ ${invoices}Aggregate(filter: { status: { _eq: "${OPEN_INVOICE_STATUS}" } }) { _sum { amount_cents } } }`;
@@ -81,59 +74,56 @@ function formatCents(cents: number): string {
  * `limit` is named), so `data.length` would cap every card at 100. Counts read
  * the paged envelope's `total` from a zero-row query; the finance-only dues
  * amount comes from `dues_invoicesAggregate { _sum { amount_cents } }`.
- * Both go through the GraphQL door, so the host's `tenant-filter` scopes each
- * metric to the caller's tenant exactly as the report screens are scoped.
- *
- * `canReadFinanceFields` gates whether the dues sum is queried at all and
- * whether it is rendered, consistent with `dues-report.tsx`: a non-finance
- * session never names `amount_cents`, so the host's `policy-read-deny` is
- * never tripped.
+ * The dues amount is queried and shown only when the server answers that the
+ * caller may read `amount_cents`.
  *
  * Must be mounted within an `AppShellProvider`, inside `AppLayout` /
  * `ProtectedRoute`.
  */
 function DashboardScreen() {
-  const resolveName = useQueryNames();
-  const invoicesName = resolveName('main.dues_invoices');
-  const { permissions } = useSession();
-  const canReadFinance = canReadFinanceFields(permissions);
+  const members = useTable('main.members');
+  const invoices = useTable('main.dues_invoices');
+  const memberships = useTable('main.member_memberships');
+  const attendance = useTable('main.event_attendance');
+  const invoicesName = invoices.name;
+  const canReadAmount = invoices.readable('amount_cents');
 
   // Active members — count only.
-  const membersQuery = useBifrostQuery<IdRow[]>(resolveName('main.members'), {
-    fields: ['id'],
+  const membersQuery = useBifrostQuery(members.name, {
+    fields: [...members.keys],
     filter: { status: { _eq: ACTIVE_MEMBER_STATUS } },
     pagination: COUNT_ONLY,
   });
 
   // Open dues invoices — count for every session.
-  const duesQuery = useBifrostQuery<IdRow[]>(invoicesName, {
-    fields: ['id'],
+  const duesQuery = useBifrostQuery(invoicesName, {
+    fields: [...invoices.keys],
     filter: { status: { _eq: OPEN_INVOICE_STATUS } },
     pagination: COUNT_ONLY,
   });
 
-  // Open dues amount — finance sessions only.
+  // Open dues amount, for a caller who may read it.
   const duesSumQuery = useBifrost<OpenDuesSumResponse>(
     openDuesSumQuery(invoicesName),
     undefined,
-    { enabled: canReadFinance },
+    { enabled: canReadAmount },
   );
 
   // Memberships whose renewal date falls within the near-term window.
-  const renewalsQuery = useBifrostQuery<IdRow[]>(
-    resolveName('main.member_memberships'),
+  const renewalsQuery = useBifrostQuery(
+    memberships.name,
     {
-      fields: ['id'],
+      fields: [...memberships.keys],
       filter: { end_date: { _gte: today(), _lte: renewalWindowEnd() } },
       pagination: COUNT_ONLY,
     },
   );
 
   // Recent attendance — count of all attendance rows (tenant-scoped server-side).
-  const attendanceQuery = useBifrostQuery<IdRow[]>(
-    resolveName('main.event_attendance'),
+  const attendanceQuery = useBifrostQuery(
+    attendance.name,
     {
-      fields: ['id'],
+      fields: [...attendance.keys],
       pagination: COUNT_ONLY,
     },
   );
@@ -147,12 +137,12 @@ function DashboardScreen() {
   const renewalCount = renewalsQuery.total;
   const attendanceCount = attendanceQuery.total;
 
-  // The dues card's value: for a finance session, the count followed by the
-  // server-summed amount; for a non-finance session, just the count. An
+  // The dues card's value: the count, followed by the server-summed amount for
+  // a caller who may read it. An
   // aggregate over zero open invoices sums to null, which is $0.00 owed.
   const duesSumRow = duesSumQuery.data?.[`${invoicesName}Aggregate`]?.[0];
   const duesTotalCents =
-    canReadFinance && duesSumRow !== undefined
+    canReadAmount && duesSumRow !== undefined
       ? (duesSumRow._sum?.amount_cents ?? 0)
       : null;
   const duesValue =
@@ -206,4 +196,4 @@ function DashboardScreen() {
   );
 }
 
-export const Dashboard = withQueryNames(DashboardScreen);
+export const Dashboard = withTables(DashboardScreen);

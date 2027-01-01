@@ -100,6 +100,46 @@ public sealed class DbSchemaProjectionTests
         Column(members, "name").GetProperty("readable").GetBoolean().Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData("member")]
+    [InlineData("admin")]
+    public void A_column_only_the_server_fills_is_not_writable(string role)
+    {
+        // Clients decide from `writable` alone whether a cell takes an editor. A value sent for
+        // one of these columns is refused or replaced, whoever sends it.
+        var model = DbModelTestFixture.Create()
+            .WithModelMetadata(MetadataKeys.Policy.AdminRole, "admin")
+            .WithTable("orders", t => t
+                .WithSchema("dbo")
+                .WithPrimaryKey("id")
+                .WithColumn("status")
+                .WithColumn("created_on", "datetime")
+                .WithColumn("created_by")
+                .WithColumn("updated_on", "datetime")
+                .WithColumn("updated_by")
+                .WithColumn("deleted_on", "datetime")
+                .WithColumn("deleted_by")
+                .WithColumnMetadata("created_on", MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.CreatedOn)
+                .WithColumnMetadata("created_by", MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.CreatedBy)
+                .WithColumnMetadata("updated_on", MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.UpdatedOn)
+                .WithColumnMetadata("updated_by", MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.UpdatedBy)
+                .WithColumnMetadata("deleted_on", MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.DeletedOn)
+                .WithColumnMetadata("deleted_by", MetadataKeys.AutoPopulate.Marker, MetadataKeys.AutoPopulate.DeletedBy)
+                .WithMetadata(MetadataKeys.Policy.Actions, "read, create, update"))
+            .Build();
+
+        var columns = Table(Resolve(model, Ctx("u1", new[] { role })), "orders").GetProperty("columns").EnumerateArray().ToList();
+
+        columns.Where(c => c.GetProperty("writable").GetBoolean())
+            .Select(c => c.GetProperty("graphQlName").GetString())
+            .Should().Equal(columns.Where(c => !c.GetProperty("isReadOnly").GetBoolean())
+                .Select(c => c.GetProperty("graphQlName").GetString()));
+        Column(Table(Resolve(model, Ctx("u1", new[] { role })), "orders"), "updated_by")
+            .GetProperty("writable").GetBoolean().Should().BeFalse();
+        Column(Table(Resolve(model, Ctx("u1", new[] { role })), "orders"), "status")
+            .GetProperty("writable").GetBoolean().Should().BeTrue("control: an ordinary column stays writable");
+    }
+
     [Fact]
     public void Manager_gets_all_actions_and_reads_the_gated_column()
     {

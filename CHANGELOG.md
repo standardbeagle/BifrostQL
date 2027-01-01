@@ -163,6 +163,13 @@ apply each breaking or behaviour-change step on the way.
 
 ### Changed
 
+- **Breaking: WordPress and Drupal account data is hidden unless you publish it.** In versions after NuGet
+  `0.4.1326`, the columns `user_pass` and `user_activation_key` of `wp_users`, `activation_key` of `wp_signups` and
+  `pass` of Drupal's `users_field_data`, and the tables `wp_usermeta` and Drupal's `sessions`, have
+  `visibility: hidden` by default. `wp_users` has no `_meta` field then, and queries and writes that name any of these
+  are refused. A rule of your own wins: `"*.wp_usermeta { visibility: visible; }"` publishes the table and brings
+  `_meta` back. With `auto-detect-app: disabled` nothing is hidden.
+
 - **Breaking: the hook inbox is closed to API callers, and an operator can open it for reading.** In versions after
   NuGet 0.4.1326 the table `Hooks:Inbox:Table` names follows the rule of the outbox: no endpoint and no profile of the
   host serves it until the endpoint's base metadata names it, without a wildcard, and sets `visibility: visible`:
@@ -290,6 +297,9 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **`_dbSchema` no longer calls a column writable that only the server fills.** `writable` is now `false` on identity,
+  computed and `populate` columns, where `isReadOnly` is `true`, for every caller. `BifrostTable`, `useBifrostTable`,
+  `FieldControl` and `usePolicy().writable()` follow it, so they no longer offer an editor whose value is not kept.
 - **`@bifrostql/react`: an expired session is one event.** A read refused with an expired session was sent four times, and `onSessionExpired` ran each time; reads that failed together each called `refreshToken`. The refused read is now sent once (after its one refresh), and the requests of one `BifrostProvider` that fail together share one `refreshToken` call and one `onSessionExpired`. Other failures are retried as before.
 - **`@bifrostql/react`: `useBifrostTable` runs under React Native with its defaults.** It crashed on the missing `window.location`; URL sync is now off where there is no page address. `exportCsv`, `exportExcel`, `exportJson`, `triggerDownload` and `copyToClipboard` reported success where there is no document or clipboard, and now reject (`triggerDownload` throws). `fetchAll` gives the rows there.
 - **`@bifrostql/react`: `BifrostTable` shows a refused save at the cell.** The server's sentence stands under the cell, closed and reopened, until the cell is saved, sent again or discarded. Without `onSaveError` the edit used to vanish with no word. `editing.dirtyRows` carries it as `refusedCells`.

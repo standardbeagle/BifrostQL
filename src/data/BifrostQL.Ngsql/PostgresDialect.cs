@@ -537,8 +537,12 @@ public sealed class PostgresDialect : StandardConcatDialectBase
     /// <inheritdoc />
     /// <remarks>
     /// PostgreSQL has no single <c>DATEDIFF</c> primitive. For the epoch-computable units
-    /// (day/hour/minute/second) the difference is <c>FLOOR(EXTRACT(EPOCH FROM (end - start)) /
-    /// &lt;seconds&gt;)</c>. Whole months/years are NOT epoch-computable — a fixed seconds divisor
+    /// (day/hour/minute/second) the difference is <c>FLOOR(EXTRACT(EPOCH FROM (end - (start +
+    /// INTERVAL '0'))) / &lt;seconds&gt;)</c>. <c>date - date</c> is an integer, which has no epoch;
+    /// adding a zero interval makes a <c>date</c> start a <c>timestamp</c>, so the subtraction is
+    /// always an interval, and leaves <c>timestamp</c>, <c>timestamptz</c> and <c>time</c> as they
+    /// are. Taking the epoch of each operand instead would read a <c>date</c> or <c>timestamp</c>
+    /// beside a <c>timestamptz</c> as UTC, not as the session's zone. Whole months/years are NOT epoch-computable — a fixed seconds divisor
     /// cannot count calendar boundaries — so they fail fast with
     /// <see cref="SqlExprLoweringNotSupportedException"/> rather than emit a silently-wrong
     /// approximation.
@@ -559,15 +563,17 @@ public sealed class PostgresDialect : StandardConcatDialectBase
 
         var start = lowerOperand(node.Start);
         var end = lowerOperand(node.End);
-        return $"FLOOR(EXTRACT(EPOCH FROM ({end} - {start})) / {secondsPerUnit})";
+        return $"FLOOR(EXTRACT(EPOCH FROM ({end} - ({start} + INTERVAL '0'))) / {secondsPerUnit})";
     }
 
     /// <inheritdoc />
-    /// <remarks><c>EXTRACT(YEAR FROM &lt;source&gt;)</c>.</remarks>
+    /// <remarks><c>EXTRACT(YEAR FROM &lt;source&gt;)</c>. Seconds are floored: PostgreSQL's
+    /// <c>EXTRACT(SECOND ...)</c> keeps the fraction, and the node answers an integer.</remarks>
     protected override string LowerDatePart(SqlExpr.DatePart node, Func<SqlExpr, string> lowerOperand)
     {
         var source = lowerOperand(node.Source);
-        return $"EXTRACT({ExtractField(node.Unit)} FROM {source})";
+        var field = $"EXTRACT({ExtractField(node.Unit)} FROM {source})";
+        return node.Unit == DateUnit.Second ? $"FLOOR({field})" : field;
     }
 
     /// <inheritdoc />

@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules.Retention;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Schema;
 using BifrostQL.MySql;
@@ -20,7 +21,7 @@ namespace BifrostQL.Integration.Test;
 /// MySQL's zero date (<c>0000-00-00</c>), which WordPress stores in a NOT NULL column for a draft
 /// with no publication time, and a date with a zero month or day. No .NET date holds either, so
 /// the driver refused the cell and every read of a page with one draft failed. Such a cell reads
-/// as null.
+/// as null, and filters, aggregates and retention treat it as no date.
 /// </summary>
 public sealed class MySqlZeroDateTests : IAsyncLifetime
 {
@@ -150,6 +151,23 @@ public sealed class MySqlZeroDateTests : IAsyncLifetime
         (await RowsAsync("undeclared", "{ undeclared { data { id } } }")).Should().HaveCount(2);
     }
 
+    [Theory]
+    [InlineData("{ _eq: null }", "1")]
+    [InlineData("{ _null: true }", "1")]
+    [InlineData("{ _neq: null }", "2,3")]
+    [InlineData("{ _null: false }", "2,3")]
+    [InlineData("{ _lt: \"2026-02-01T00:00:00\" }", "2")]
+    [InlineData("{ _neq: \"2026-07-01T00:00:00\" }", "2,3")]
+    [InlineData("{ _gt: \"2026-02-01T00:00:00\" }", "3")]
+    public async Task A_filter_agrees_with_what_the_row_reads(string filter, string expected)
+    {
+        Assert.SkipWhen(_host is null, SkipReason);
+
+        foreach (var column in new[] { "posted", "day", "stamped" })
+            (await IdsAsync($"{{ posts(filter: {{ {column}: {filter} }}, sort: [id_asc]) {{ data {{ id }} }} }}"))
+                .Should().Be(expected, column);
+    }
+
     [Fact]
     public async Task A_sort_puts_no_date_where_null_sorts()
     {
@@ -195,6 +213,61 @@ public sealed class MySqlZeroDateTests : IAsyncLifetime
             mutation { posts(insert: { id: 9, title: "new", posted: "2026-01-02T00:00:00", day: "2026-01-02T00:00:00", stamped: "2026-01-02T00:00:00" }) }
             """));
     }
+
+    [Theory]
+    [InlineData("year")]
+    [InlineData("month")]
+    [InlineData("week")]
+    public async Task A_date_grain_groups_the_zero_date_as_no_date(string grain)
+    {
+        Assert.SkipWhen(_host is null, SkipReason);
+
+        // MAKEDATE(YEAR('0000-00-00'), 1) is 2000-01-01.
+        foreach (var column in new[] { "posted", "day", "stamped" })
+        {
+            var groups = (await PostAsync($"{{ postsAggregate(groupByGrain: [{{ column: {column}, grain: {grain} }}]) {{ {column} _count }} }}"))
+                .RootElement.GetProperty("data").GetProperty("postsAggregate").EnumerateArray().ToList();
+
+            groups.Single(g => g.GetProperty(column).ValueKind == JsonValueKind.Null).GetProperty("_count").GetInt32().Should().Be(1);
+            groups.Where(g => g.GetProperty(column).ValueKind != JsonValueKind.Null)
+                .Should().OnlyContain(g => !g.GetProperty(column).GetString()!.StartsWith("2000"));
+        }
+    }
+
+    [Fact]
+    public async Task A_pivot_counts_the_zero_date_as_null_and_takes_no_minimum_from_it()
+    {
+        Assert.SkipWhen(_host is null, SkipReason);
+
+        foreach (var column in new[] { "posted", "stamped" })
+        {
+            var byDate = await PivotAsync($"rowKeys: [kind], pivotColumn: {column}, valueColumn: id, aggregate: count");
+            byDate.GetProperty("columns").GetArrayLength().Should().Be(3);
+            byDate.GetProperty("rows")[0].GetProperty("cells").GetProperty(byDate.GetProperty("nullColumn").GetString()!).GetInt32().Should().Be(1);
+
+            var lowest = await PivotAsync($"rowKeys: [kind], pivotColumn: lang, valueColumn: {column}, aggregate: min");
+            lowest.GetProperty("rows")[0].GetProperty("cells").EnumerateObject().First().Value.GetString().Should().StartWith("2026-01-02");
+
+            var keyed = await PivotAsync($"rowKeys: [{column}], pivotColumn: kind, valueColumn: id, aggregate: count");
+            keyed.GetProperty("rows").EnumerateArray().Count(r => r.GetProperty(column).ValueKind == JsonValueKind.Null).Should().Be(1);
+            keyed.GetProperty("rows").GetArrayLength().Should().Be(3);
+        }
+    }
+
+    [Fact]
+    public async Task Retention_does_not_expire_a_row_with_no_date()
+    {
+        Assert.SkipWhen(_host is null, SkipReason);
+
+        // A sweep covers the endpoints the host has loaded.
+        NoErrors(await PostAsync("{ sessions { data { id } } }"));
+        await _host!.Services.GetRequiredService<RetentionPurgeEngine>().PurgeEndpointsOnceAsync(CancellationToken.None);
+
+        (await ScalarAsync("SELECT GROUP_CONCAT(id) FROM sessions")).Should().Be("1", "the expired row went, the row with no date stayed");
+    }
+
+    private async Task<JsonElement> PivotAsync(string arguments)
+        => NoErrors(await PostAsync($"{{ postsPivot({arguments}) }}")).GetProperty("data").GetProperty("postsPivot");
 
     private async Task<string> IdsAsync(string query)
         => string.Join(",", (await RowsAsync("posts", query)).Select(r => r.GetProperty("id").GetInt32()));

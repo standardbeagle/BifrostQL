@@ -43,6 +43,20 @@ public sealed class MySqlDialect : LimitOffsetDialectBase
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Year zero. Written for a <c>date</c> and <c>datetime</c> as a comparison an index answers.
+    /// A <c>timestamp</c> takes no such literal: MySQL 8 compares it out of range and finds the
+    /// zero value above it.
+    /// </remarks>
+    public override string? ZeroDatePredicate(string columnReference, string dataType)
+        => StringNormalizer.NormalizeType(dataType) switch
+        {
+            "date" or "datetime" => $"{columnReference} < '0001-01-01'",
+            "timestamp" => $"YEAR({columnReference}) = 0",
+            _ => null,
+        };
+
+    /// <inheritdoc />
     /// <remarks>The driver matches rows by default; <c>UseAffectedRows=true</c> in the connection
     /// string counts only changed ones.</remarks>
     public override bool UpdateCountMayOmitUnchangedRows => true;

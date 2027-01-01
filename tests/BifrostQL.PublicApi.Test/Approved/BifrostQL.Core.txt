@@ -3952,6 +3952,7 @@ namespace BifrostQL.Core.QueryModel
         string? UnfilteredCountSql(string? schema, string tableName);
         string UtcNowPlusSecondsSql(int seconds);
         BifrostQL.Core.Resolvers.RawSqlValidationResult ValidateReadOnlySql(string sql);
+        string? ZeroDatePredicate(string columnReference, string dataType);
     }
     public sealed class IdentityInsertSyntax
     {
@@ -4275,6 +4276,7 @@ namespace BifrostQL.Core.QueryModel
         public virtual string? UnfilteredCountSql(string? schema, string tableName) { }
         public virtual string UtcNowPlusSecondsSql(int seconds) { }
         public abstract BifrostQL.Core.Resolvers.RawSqlValidationResult ValidateReadOnlySql(string sql);
+        public virtual string? ZeroDatePredicate(string columnReference, string dataType) { }
         protected static BifrostQL.Core.QueryModel.SqlDialectBase.KeySegmentText ClrDecimalText(BifrostQL.Core.QueryModel.ObjectKeySegmentColumn segment, string sql) { }
         protected static string IsUnreservedKeyByte(string byteExpression) { }
         protected static string KeyTypeName(BifrostQL.Core.QueryModel.ObjectKeySegmentColumn segment) { }

@@ -195,13 +195,24 @@ namespace BifrostQL.Core.QueryModel.VisualQuery
 
         private static string BuildCriterion(BuildContext ctx, VisualCriterion crit)
         {
-            var plainRef = ctx.ColumnRef(crit.Table, crit.Column);
+            var columnRef = ctx.ColumnRef(crit.Table, crit.Column);
+            var column = ctx.Column(crit.Table, crit.Column);
+            if (crit.Operator != FilterOperators.Null)
+                return NoDate.Compared(ctx.Dialect, column, columnRef, BuildComparison(ctx, crit, columnRef));
+            // value == true  -> IS NULL ; otherwise IS NOT NULL
+            return crit.Value is not bool wantNull || wantNull
+                ? NoDate.IsNull(ctx.Dialect, column, columnRef)
+                : NoDate.IsNotNull(ctx.Dialect, column, columnRef);
+        }
+
+        private static string BuildComparison(BuildContext ctx, VisualCriterion crit, string plainRef)
+        {
             var op = crit.Operator;
 
             // A character the column's collation gives no weight compares as absent (SQL Server's
             // default collation ignores emoji). The dialect names the collation to compare under
             // and the characters that must occur as given, as it does for TableFilter.
-            var texts = op == FilterOperators.Null ? Array.Empty<string>() : crit.Value switch
+            var texts = crit.Value switch
             {
                 string single => new[] { single },
                 IEnumerable many => many.OfType<string>().ToArray(),
@@ -220,11 +231,6 @@ namespace BifrostQL.Core.QueryModel.VisualQuery
 
             switch (op)
             {
-                case FilterOperators.Null:
-                    // value == true  -> IS NULL ; otherwise IS NOT NULL
-                    var wantNull = crit.Value is bool b ? b : true;
-                    return wantNull ? $"{plainRef} IS NULL" : $"{plainRef} IS NOT NULL";
-
                 case FilterOperators.In:
                 {
                     var values = AsEnumerable(crit.Value, op);

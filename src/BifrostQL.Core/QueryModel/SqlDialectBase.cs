@@ -307,6 +307,9 @@ public abstract class SqlDialectBase : ISqlDialect
     public virtual bool IsRowVersion(string dataType) => false;
 
     /// <inheritdoc />
+    public virtual string? ZeroDatePredicate(string columnReference, string dataType) => null;
+
+    /// <inheritdoc />
     public virtual bool UpdateCountMayOmitUnchangedRows => false;
 
     /// <inheritdoc />

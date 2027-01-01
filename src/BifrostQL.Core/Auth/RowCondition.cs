@@ -121,16 +121,17 @@ internal static class RowCondition
             switch (term.Operator)
             {
                 case RowConditionOperator.IsNull:
-                    return $"{column} IS NULL";
+                    return NoDate.IsNull(dialect, term.Column, column);
                 case RowConditionOperator.IsNotNull:
-                    return $"{column} IS NOT NULL";
+                    return NoDate.IsNotNull(dialect, term.Column, column);
                 default:
                     var parameter = parameters.AddParameter(term.Value);
                     var placeholder = DbParameterBinder.ComparisonPlaceholder(
                         dialect, parameter.Name, term.Column.ParameterDataType, term.Value);
                     // Both sides in one form: SQLite stores a timestamp as text in any spelling.
                     var compared = DbParameterBinder.ComparisonColumn(dialect, column, term.Column.ParameterDataType, term.Value);
-                    return $"{compared} {(term.Operator == RowConditionOperator.Equal ? "=" : "<>")} {placeholder}";
+                    return NoDate.Compared(dialect, term.Column, column,
+                        $"{compared} {(term.Operator == RowConditionOperator.Equal ? "=" : "<>")} {placeholder}");
             }
         }));
     }

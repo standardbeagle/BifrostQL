@@ -124,7 +124,7 @@ namespace BifrostQL.Core.QueryModel
         /// </summary>
         private static string GroupKeySql(ISqlDialect dialect, AggregateGroupColumn group)
         {
-            var column = dialect.EscapeIdentifier(group.Column.DbName);
+            var column = NoDate.Value(dialect, group.Column, dialect.EscapeIdentifier(group.Column.DbName));
             if (group.Grain is not { } grain)
                 return column;
             return dialect.DateBucket(column, group.Column.EffectiveDataType, grain)
@@ -183,7 +183,7 @@ namespace BifrostQL.Core.QueryModel
                 return "COUNT(*)";
             if (column is null)
                 throw new BifrostExecutionError($"Aggregate operation '{operation}' needs a column.");
-            var escaped = dialect.EscapeIdentifier(column.DbName);
+            var escaped = NoDate.Value(dialect, column, dialect.EscapeIdentifier(column.DbName));
             return operation switch
             {
                 AggregateOperationType.Count when distinct => $"COUNT(DISTINCT {escaped})",

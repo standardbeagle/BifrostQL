@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { PathProvider } from '@standardbeagle/virtual-router';
 import { AppShellProvider } from '@bifrostql/app-shell';
 import { Login } from './login';
+import loginRequest from './login-request.json';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
@@ -60,7 +61,7 @@ function createFetchMock(options: {
         ok: true,
         status: 200,
         statusText: 'OK',
-        json: () => Promise.resolve(identityWith(['main.members.read'])),
+        json: () => Promise.resolve(identityWith([])),
       } as Response);
     }
 
@@ -68,13 +69,23 @@ function createFetchMock(options: {
       if (init?.method !== 'POST') {
         return Promise.reject(new Error(`unexpected method for ${url}`));
       }
+      // The host reads `login` and `password` and answers 400 without both.
+      const body = JSON.parse(init.body as string) as Record<string, unknown>;
+      if (!body.login || !body.password) {
+        return Promise.resolve({
+          ok: false,
+          status: 400,
+          statusText: 'Bad Request',
+          json: () => Promise.resolve(null),
+        } as Response);
+      }
       if (options.loginSucceeds) {
         state.authenticated = options.sessionOpens !== false;
         return Promise.resolve({
           ok: true,
-          status: 200,
-          statusText: 'OK',
-          json: () => Promise.resolve(identityWith(['main.members.read'])),
+          status: 204,
+          statusText: 'No Content',
+          json: () => Promise.reject(new Error('204 has no body')),
         } as Response);
       }
       return Promise.resolve({
@@ -123,7 +134,7 @@ describe('Login', () => {
     await waitFor(() =>
       expect(screen.getByTestId('login-screen')).toBeInTheDocument(),
     );
-    expect(screen.getByLabelText(/username/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/email/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/password/i)).toBeInTheDocument();
     expect(screen.getByTestId('onboarding')).toBeInTheDocument();
   });
@@ -137,7 +148,7 @@ describe('Login', () => {
     );
 
     // Act
-    await userEvent.type(screen.getByLabelText(/username/i), 'admin');
+    await userEvent.type(screen.getByLabelText(/email/i), 'admin@example.com');
     await userEvent.type(screen.getByLabelText(/password/i), 'wrong');
     await userEvent.click(screen.getByRole('button', { name: /sign in/i }));
 
@@ -157,8 +168,11 @@ describe('Login', () => {
     );
 
     // Act
-    await userEvent.type(screen.getByLabelText(/username/i), 'admin');
-    await userEvent.type(screen.getByLabelText(/password/i), 'secret');
+    await userEvent.type(screen.getByLabelText(/email/i), loginRequest.login);
+    await userEvent.type(
+      screen.getByLabelText(/password/i),
+      loginRequest.password,
+    );
     await userEvent.click(screen.getByRole('button', { name: /sign in/i }));
 
     // Assert: a POST reached /auth/login carrying the typed credentials.
@@ -170,10 +184,8 @@ describe('Login', () => {
       const init = loginCall?.[1] as RequestInit;
       expect(init.method).toBe('POST');
       expect(init.credentials).toBe('include');
-      expect(JSON.parse(init.body as string)).toEqual({
-        username: 'admin',
-        password: 'secret',
-      });
+      // The same file HostedSpaLocalAuthTests posts to the real host.
+      expect(JSON.parse(init.body as string)).toEqual(loginRequest);
     });
   });
 
@@ -190,7 +202,7 @@ describe('Login', () => {
     );
 
     // Act
-    await userEvent.type(screen.getByLabelText(/username/i), 'admin');
+    await userEvent.type(screen.getByLabelText(/email/i), 'admin@example.com');
     await userEvent.type(screen.getByLabelText(/password/i), 'secret');
     await userEvent.click(screen.getByRole('button', { name: /sign in/i }));
 
@@ -213,7 +225,7 @@ describe('Login', () => {
     );
 
     // Act
-    await userEvent.type(screen.getByLabelText(/username/i), 'admin');
+    await userEvent.type(screen.getByLabelText(/email/i), 'admin@example.com');
     await userEvent.type(screen.getByLabelText(/password/i), 'secret');
     await userEvent.click(screen.getByRole('button', { name: /sign in/i }));
 

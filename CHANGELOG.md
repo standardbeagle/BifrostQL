@@ -72,6 +72,8 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+- **`bifrost test` and `bifrost doctor` check PostgreSQL, MySQL and SQLite databases** too. They opened every
+  connection string with the SQL Server driver.
 - **`bifrost watch` works, on every engine.** On SQL Server every check failed with `Invalid column name
   'TABLE_TYPE'`, and it opened a PostgreSQL, MySQL or SQLite connection string with the SQL Server driver. It now
   reads the schema as the server does, and also notices changes to views and indexes.

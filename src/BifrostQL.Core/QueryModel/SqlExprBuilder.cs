@@ -64,22 +64,25 @@ public static class SqlExprFunctions
     /// </summary>
     public static void ValidateCall(string name, int argCount)
     {
-        if (UnknownProblem(name) is { } unknown)
-            throw new SqlExprBuildException(unknown);
+        if ((UnknownProblem(name) ?? ArityProblem(name, argCount)) is { } problem)
+            throw new SqlExprBuildException(problem);
+    }
 
+    /// <summary>The refusal of <paramref name="argCount"/> arguments to the known function <paramref name="name"/>, or null when it takes that many.</summary>
+    internal static string? ArityProblem(string name, int argCount)
+    {
         var arity = _arities[name];
         var tooFew = argCount < arity.Min;
         var tooMany = arity.Max is int max && argCount > max;
-        if (tooFew || tooMany)
-        {
-            var expected = arity.Max is null
-                ? $"at least {arity.Min}"
-                : arity.Min == arity.Max
-                    ? $"exactly {arity.Min}"
-                    : $"{arity.Min} to {arity.Max}";
-            throw new SqlExprBuildException(
-                $"SQL function '{name}' expects {expected} argument(s) but was called with {argCount}.");
-        }
+        if (!tooFew && !tooMany)
+            return null;
+
+        var expected = arity.Max is null
+            ? $"at least {arity.Min}"
+            : arity.Min == arity.Max
+                ? $"exactly {arity.Min}"
+                : $"{arity.Min} to {arity.Max}";
+        return $"SQL function '{name}' expects {expected} argument(s) but was called with {argCount}.";
     }
 }
 

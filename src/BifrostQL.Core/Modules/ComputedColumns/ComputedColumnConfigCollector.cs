@@ -228,17 +228,7 @@ public static class ComputedColumnConfigCollector
             var name = parts[0];
             var type = parts[1];
             var exprText = parts[2];
-            SqlExpr expression;
-            IReadOnlyList<string> dependencies;
-            try
-            {
-                (expression, dependencies) = ComputedExpressionParser.Parse(exprText);
-            }
-            catch (SqlExprBuildException ex)
-            {
-                // A wrong argument count, refused by the builder's own check.
-                throw new BifrostExecutionError($"Computed column entry '{entry}': {ex.Message}");
-            }
+            var (expression, dependencies) = ComputedExpressionParser.Parse(entry, exprText);
             yield return new ComputedColumnDefinition(
                 name,
                 type,
@@ -352,14 +342,14 @@ public static class ComputedColumnConfigCollector
         /// </summary>
         private const int MaxNestingDepth = 32;
 
-        public static (SqlExpr Expression, IReadOnlyList<string> Dependencies) Parse(string text)
+        public static (SqlExpr Expression, IReadOnlyList<string> Dependencies) Parse(string entry, string text)
         {
             var tokens = Tokenize(text);
             var position = 0;
             var dependencies = new List<string>();
             // Depth starts at the top-level frame and is threaded (never reset) through the
             // recursive descent below.
-            var expression = ParseConcat(tokens, ref position, dependencies, depth: 1);
+            var expression = ParseConcat(entry, tokens, ref position, dependencies, depth: 1);
             if (position != tokens.Count)
                 throw new BifrostExecutionError(
                     $"Computed expression '{text}' has unexpected trailing input near token '{tokens[position].Text}'.");
@@ -368,7 +358,7 @@ public static class ComputedColumnConfigCollector
             return (expression, distinct);
         }
 
-        private static SqlExpr ParseConcat(IReadOnlyList<Token> tokens, ref int position, List<string> dependencies, int depth)
+        private static SqlExpr ParseConcat(string entry, IReadOnlyList<Token> tokens, ref int position, List<string> dependencies, int depth)
         {
             // Checked at the recursive entry (each parenthesis/function-arg descent lands here one
             // level deeper) BEFORE any further descent, so an over-nested expression is rejected
@@ -378,16 +368,16 @@ public static class ComputedColumnConfigCollector
                     $"Computed expression exceeds the maximum nesting depth of {MaxNestingDepth}; " +
                     "flatten the parentheses/function nesting in the 'computed-expr' configuration.");
 
-            var parts = new List<SqlExpr> { ParsePrimary(tokens, ref position, dependencies, depth) };
+            var parts = new List<SqlExpr> { ParsePrimary(entry, tokens, ref position, dependencies, depth) };
             while (position < tokens.Count && tokens[position].Kind == TokenKind.Concat)
             {
                 position++;
-                parts.Add(ParsePrimary(tokens, ref position, dependencies, depth));
+                parts.Add(ParsePrimary(entry, tokens, ref position, dependencies, depth));
             }
             return parts.Count == 1 ? parts[0] : new SqlExpr.Concat(parts);
         }
 
-        private static SqlExpr ParsePrimary(IReadOnlyList<Token> tokens, ref int position, List<string> dependencies, int depth)
+        private static SqlExpr ParsePrimary(string entry, IReadOnlyList<Token> tokens, ref int position, List<string> dependencies, int depth)
         {
             if (position >= tokens.Count)
                 throw new BifrostExecutionError("Computed expression ended unexpectedly; an operand was required.");
@@ -405,7 +395,7 @@ public static class ComputedColumnConfigCollector
 
                 case TokenKind.LParen:
                     position++;
-                    var inner = ParseConcat(tokens, ref position, dependencies, depth + 1);
+                    var inner = ParseConcat(entry, tokens, ref position, dependencies, depth + 1);
                     Expect(tokens, ref position, TokenKind.RParen);
                     return inner;
 
@@ -422,15 +412,16 @@ public static class ComputedColumnConfigCollector
                         var args = new List<SqlExpr>();
                         if (position < tokens.Count && tokens[position].Kind != TokenKind.RParen)
                         {
-                            args.Add(ParseConcat(tokens, ref position, dependencies, depth + 1));
+                            args.Add(ParseConcat(entry, tokens, ref position, dependencies, depth + 1));
                             while (position < tokens.Count && tokens[position].Kind == TokenKind.Comma)
                             {
                                 position++;
-                                args.Add(ParseConcat(tokens, ref position, dependencies, depth + 1));
+                                args.Add(ParseConcat(entry, tokens, ref position, dependencies, depth + 1));
                             }
                         }
                         Expect(tokens, ref position, TokenKind.RParen);
-                        SqlExprFunctions.ValidateCall(function, args.Count);
+                        if (SqlExprFunctions.ArityProblem(function, args.Count) is { } arity)
+                            throw new BifrostExecutionError($"Computed column entry '{entry}': {arity}");
                         return new SqlExpr.Fn(function, args);
                     }
 

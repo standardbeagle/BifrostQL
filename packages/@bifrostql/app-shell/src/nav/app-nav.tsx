@@ -69,15 +69,13 @@ function buildNavItems(
   const granted = new Set(grants);
 
   return Object.entries(entities)
-    .map(
-      ([key, entity]): NavItem => ({
-        key,
-        label: entity.label ?? key,
-        icon: entity.icon,
-        navPlacement: entity.navPlacement,
-        permission: permissionFor?.(key, entity),
-      }),
-    )
+    .map(([key, entity]): NavItem => ({
+      key,
+      label: entity.label ?? key,
+      icon: entity.icon,
+      navPlacement: entity.navPlacement,
+      permission: permissionFor?.(key, entity),
+    }))
     .filter(
       (item) => item.permission === undefined || granted.has(item.permission),
     )

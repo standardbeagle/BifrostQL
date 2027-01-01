@@ -70,7 +70,10 @@ namespace BifrostQL.Server
             if (userContext is null) throw new ArgumentNullException(nameof(userContext));
 
             var dbTable = await ResolveTableAsync(table);
-            var columns = dbTable.Columns.Select(c => c.GraphQlName);
+            // The schema has no field for a hidden column, so naming one would fail the document.
+            var columns = dbTable.Columns
+                .Where(c => !c.CompareMetadata(MetadataKeys.Ui.Visibility, MetadataKeys.Ui.Hidden))
+                .Select(c => c.GraphQlName);
             var query =
                 $"query {{ {dbTable.GraphQlName}(_primaryKey: [{ToGraphQlString(id.ToString())}]) " +
                 $"{{ data {{ {string.Join(' ', columns)} }} }} }}";

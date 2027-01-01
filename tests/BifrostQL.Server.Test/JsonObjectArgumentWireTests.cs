@@ -279,6 +279,28 @@ public sealed class JsonObjectArgumentWireTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData(TestEngine.Postgres)]
+    [InlineData(TestEngine.SqlServer)]
+    [InlineData(TestEngine.MySql)]
+    public async Task Table_ReadsAndFilters_OnEveryServer(TestEngine engine)
+    {
+        await StartAsync(engine);
+
+        foreach (var (filter, ids) in new[]
+                 {
+                     ("null", new[] { 1, 2, 3 }),
+                     ("{\"name\":{\"_in\":[\"a\",\"c\"]},\"price\":{\"_gt\":1.25}}", new[] { 3 }),
+                 })
+        {
+            var body = await PostAsync(TableQuery, $"{{\"filter\":{filter}}}");
+
+            body.TryGetProperty("errors", out _).Should().BeFalse(body.GetRawText());
+            body.GetProperty("data").GetProperty("_table").GetProperty("rows").EnumerateArray()
+                .Select(r => r.GetProperty("id").GetInt32()).Should().Equal(ids);
+        }
+    }
+
+    [Theory]
     [InlineData("[1]", "filter must be a JSON object")]
     [InlineData("{\"name\":\"b\"}", "must be an object of operators")]
     [InlineData("{\"nope\":{\"_eq\":1}}", "unknown column")]

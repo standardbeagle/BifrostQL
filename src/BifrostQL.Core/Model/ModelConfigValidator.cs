@@ -894,6 +894,15 @@ namespace BifrostQL.Core.Model
                     $"requires '{MetadataKeys.SoftDelete.HardDeleteRole}': retain hard-deletes soft-deleted rows, and " +
                     "hard delete is refused on a table that names no hard-delete role, so nothing would ever be purged"));
             }
+
+            // An approved delete is replayed as a plain one, which finds no live row to soft-delete.
+            bool requiresApproval;
+            try { requiresApproval = ApprovalConfig.FromTable(table).RequiresApproval; }
+            catch (InvalidOperationException) { return; } // Reported by the approval validation.
+            if (requiresApproval && config.PurgesSoftDeleted)
+                errors.Add(Problem(table, MetadataKeys.Retention.Retain, table.GetMetadataValue(MetadataKeys.Retention.Retain),
+                    $"cannot be combined with '{MetadataKeys.Approval.Marker}': an approved delete is a soft delete, and " +
+                    "the rows retain purges are already soft-deleted, so nothing would ever be purged"));
         }
 
         /// <summary>

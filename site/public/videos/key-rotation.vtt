@@ -1,128 +1,131 @@
 WEBVTT
 
-00:00:00.020 --> 00:00:02.776
-Someone who knew the shop's data key left,
+00:00:00.013 --> 00:00:02.957
+Dana answers customer mail for a small web shop,
 
-00:00:02.776 --> 00:00:04.286
-and the customers table
+00:00:02.957 --> 00:00:04.429
+seeing Ada Park's email.
 
-00:00:04.286 --> 00:00:06.189
-holds 1,200 encrypted emails.
+00:00:04.729 --> 00:00:06.723
+But the person who ran its servers left,
 
-00:00:06.489 --> 00:00:08.874
-Can we change that key while the shop stays open?
+00:00:06.723 --> 00:00:08.019
+and nobody knows if a copy
 
-00:00:09.373 --> 00:00:12.166
-This shop uses BifrostQL, a .NET library
+00:00:08.019 --> 00:00:09.564
+of the encryption key left too.
 
-00:00:12.166 --> 00:00:14.680
-that serves SQL tables over GraphQL.
+00:00:10.093 --> 00:00:13.123
+In SQL Server, that email column's unreadable:
 
-00:00:14.680 --> 00:00:17.753
-Each encrypted email carries its key number,
+00:00:13.123 --> 00:00:16.284
+a leaked backup doesn't give the addresses away.
 
-00:00:17.753 --> 00:00:20.546
-and this count shows all 1,200 on key 1.
+00:00:16.284 --> 00:00:19.050
+BifrostQL sits between Dana and the table,
 
-00:00:21.088 --> 00:00:22.741
-We leave live traffic running,
+00:00:19.050 --> 00:00:21.751
+locking and unlocking.It's a .NET library
 
-00:00:22.741 --> 00:00:24.339
-because quiet demos are easy.
+00:00:21.751 --> 00:00:24.122
+serving SQL tables as a GraphQL API.
 
-00:00:24.339 --> 00:00:26.268
-Encrypted emails can't be compared,
+00:00:24.644 --> 00:00:27.080
+When someone leaves, you change the door code,
 
-00:00:26.268 --> 00:00:28.638
-so two readers search the keyed fingerprint
+00:00:27.080 --> 00:00:28.881
+even if nobody did anything wrong.
 
-00:00:28.638 --> 00:00:31.228
-beside each one, while a writer changes emails.
+00:00:28.881 --> 00:00:30.364
+So the shop wants a new key.
 
-00:00:31.742 --> 00:00:33.859
-BifrostQL ships the rotate call,
+00:00:30.364 --> 00:00:32.218
+This file's the current one, key 1.
 
-00:00:33.859 --> 00:00:35.778
-and the host's own rule gives
+00:00:32.742 --> 00:00:34.681
+But it's harder than a door:
 
-00:00:35.778 --> 00:00:37.366
-Dana from support a 403.
+00:00:34.681 --> 00:00:37.382
+1,200 addresses were locked with key 1,
 
-00:00:37.366 --> 00:00:38.689
-Kim's the key admin,
+00:00:37.382 --> 00:00:39.945
+so each needs unlocking and relocking
 
-00:00:38.989 --> 00:00:42.036
-so key 2 goes live without a restart.
+00:00:40.245 --> 00:00:41.851
+while people keep changing them.
 
-00:00:43.037 --> 00:00:46.423
-Writes use key 2 now. Dev Shah, a new customer,
+00:00:42.367 --> 00:00:43.995
+Still, we don't close the shop.
 
-00:00:46.423 --> 00:00:49.160
-gets key 2 while Ada's still on key 1,
+00:00:43.995 --> 00:00:46.201
+Two readers and a writer keep going, while
 
-00:00:49.510 --> 00:00:51.256
-and one query reads both.
+00:00:46.201 --> 00:00:48.722
+a counter checks each returned address is right.
 
-00:00:51.781 --> 00:00:52.883
-Kim calls the sweep,
+00:00:49.238 --> 00:00:50.847
+Kim looks after the keys.
 
-00:00:52.883 --> 00:00:54.811
-sending an update for each old row.
+00:00:50.847 --> 00:00:53.873
+BifrostQL has two operations, rotate and sweep.
 
-00:00:54.811 --> 00:00:57.070
-Where our writer already edited an email,
+00:00:53.873 --> 00:00:56.963
+The shop sets who can run them. She runs rotate,
 
-00:00:57.070 --> 00:00:58.612
-that update changes nothing,
+00:00:57.263 --> 00:00:59.648
+and key 2 is live without restarting.
 
-00:00:58.912 --> 00:01:00.679
-so fewer rows are affected
+00:01:00.642 --> 00:01:02.307
+So Dev Shah joins on key 2,
 
-00:01:00.679 --> 00:01:02.446
-and the newer email stays.
+00:01:02.307 --> 00:01:03.849
+while Ada stays on key 1.
 
-00:01:02.977 --> 00:01:04.691
-Back in the table,
+00:01:03.849 --> 00:01:06.254
+Because each address remembers its key,
 
-00:01:04.691 --> 00:01:08.025
-all 1,201 customers show key 2 now,
+00:01:06.554 --> 00:01:07.708
+both stay readable.
 
-00:01:08.025 --> 00:01:11.168
-our original 1,200 plus Dev Shah.
+00:01:08.232 --> 00:01:10.136
+Then sweep goes through the old rows.
 
-00:01:11.168 --> 00:01:14.406
-A second sweep rewrites zero rows.
+00:01:10.136 --> 00:01:12.245
+If someone changes an address right then,
 
-00:01:14.926 --> 00:01:16.204
-Did the shop notice?
+00:01:12.245 --> 00:01:13.171
+their change wins.
 
-00:01:16.204 --> 00:01:18.058
-Every lookup came back right,
+00:01:13.471 --> 00:01:17.968
+All 1,201, Dev's included, are on key 2.
 
-00:01:18.058 --> 00:01:19.528
-and zero writes failed.
+00:01:18.487 --> 00:01:21.197
+Look at the counter: thousands of reads,
 
-00:01:19.828 --> 00:01:22.351
-The sweep re-encrypted Ada's email and left her
+00:01:21.497 --> 00:01:23.703
+not one wrong, and no change failed.
 
-00:01:22.351 --> 00:01:24.767
-fingerprint untouched, so search still works.
+00:01:23.703 --> 00:01:25.541
+Dana just kept answering mail.
 
-00:01:25.289 --> 00:01:26.683
-What someone already copied
+00:01:26.044 --> 00:01:27.503
+Key 1 stays on file, though,
 
-00:01:26.683 --> 00:01:28.335
-stays readable with the old key.
+00:01:27.503 --> 00:01:30.003
+because old backups are locked with it and email
 
-00:01:28.635 --> 00:01:30.621
-Backups and the lookup fingerprint still
+00:01:30.003 --> 00:01:32.087
+search was built with it. So if somebody
 
-00:01:30.621 --> 00:01:32.459
-need the old key files, so keep them.
+00:01:32.087 --> 00:01:34.431
+took it and a copy, that copy stays readable.
 
-00:01:33.116 --> 00:01:34.454
-Kim changed the data key,
+00:01:34.731 --> 00:01:36.663
+What the shop has now is on key 2.
 
-00:01:34.454 --> 00:01:35.791
+00:01:37.350 --> 00:01:39.235
+Someone left, the lock's changed,
+
+00:01:39.235 --> 00:01:40.663
 and the shop stayed open.
 

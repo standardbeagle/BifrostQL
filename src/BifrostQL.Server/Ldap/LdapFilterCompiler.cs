@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.QueryModel;
+using BifrostQL.Core.Utils;
 
 namespace BifrostQL.Server.Ldap
 {
@@ -399,6 +400,33 @@ namespace BifrostQL.Server.Ldap
                 DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out value);
         }
 
+        /// <summary>
+        /// Reads a stored date/time value as UTC, by the same rule a filter's assertion is read: a
+        /// value with no zone is UTC, and a value with one is converted. Publishing and matching both
+        /// go through here, so a client can search for exactly the time it was given. The dialects
+        /// that read temporal columns as text (PostgreSQL, SQLite) hand over a string.
+        /// </summary>
+        public static bool TryReadStoredTime(object value, out DateTime utc)
+        {
+            switch (value)
+            {
+                case DateTime time:
+                    utc = UtcInstant.Of(time);
+                    return true;
+                case DateTimeOffset time:
+                    utc = time.UtcDateTime;
+                    return true;
+                case DateOnly date:
+                    utc = date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+                    return true;
+                case string text:
+                    return TryParseGeneralizedTime(text, out utc);
+                default:
+                    utc = default;
+                    return false;
+            }
+        }
+
         /// <summary>Renders a column value in the LDAP wire form its syntax declares.</summary>
         public static string RenderValue(ColumnDto column, object value) =>
             LdapMappingConfig.ColumnSyntax(column.DataType) switch
@@ -406,8 +434,8 @@ namespace BifrostQL.Server.Ldap
                 LdapSyntax.Boolean => value is bool b
                     ? (b ? "TRUE" : "FALSE")
                     : (Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty),
-                LdapSyntax.GeneralizedTime => value is DateTime time
-                    ? time.ToUniversalTime().ToString("yyyyMMddHHmmss'Z'", CultureInfo.InvariantCulture)
+                LdapSyntax.GeneralizedTime => TryReadStoredTime(value, out var time)
+                    ? time.ToString("yyyyMMddHHmmss'Z'", CultureInfo.InvariantCulture)
                     : (Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty),
                 LdapSyntax.OctetString => value is byte[] bytes
                     ? Convert.ToBase64String(bytes)

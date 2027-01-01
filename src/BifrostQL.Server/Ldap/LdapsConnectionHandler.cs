@@ -56,7 +56,12 @@ namespace BifrostQL.Server.Ldap
             }
             try
             {
-                await using var transport = new DuplexPipeStream(connection.Transport);
+                await using var pipe = new DuplexPipeStream(connection.Transport);
+                // The TLS stream writes on its own account too (the handshake, close_notify, the flush
+                // at dispose), below the session's write bound. Without a limit here a peer that stops
+                // reading held the slot at close, after the session itself had been cut.
+                await using var transport = new ProtocolWriteDeadlineStream(
+                    pipe, deadline: null, _options.WriteTimeout, _session.TimeProvider);
                 // Keyed on the CLIENT, not the connection: an IPEndPoint's ToString() is
                 // "ip:port" with an ephemeral port, which would make the per-source bind cap
                 // per-connection — inert against the reconnect loop it exists to stop.
@@ -80,12 +85,18 @@ namespace BifrostQL.Server.Ldap
                     return;
                 }
 
-                await using (ssl)
+                try
+                {
                     // The slot is already held (taken above, before the handshake); the shared
                     // session host still arms this connection's pre-auth deadline.
                     await _session.RunAdmittedSessionAsync(
                         ssl, connection.ConnectionClosed, source, tlsEstablished: true,
                         closeRequested: ProtocolConnectionClose.Requested(connection));
+                }
+                finally
+                {
+                    await LdapTlsProvider.CloseAsync(ssl);
+                }
             }
             finally
             {

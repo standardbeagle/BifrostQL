@@ -77,42 +77,7 @@ namespace BifrostQL.Core.Modules.Approval
                 ? type
                 : context.MutationType;
 
-        /// <summary>Internal marker used only when an already-approved intent is replayed.</summary>
-        internal const string ReplayMarkerKey = "bifrost.approval.replay";
-        private static readonly object ApprovedReplayToken = new();
-
-        /// <summary>
-        /// Replay user-context keys (ordinal, code-owned) carrying the pending-change id and the
-        /// approver identity, so the SAME before-commit phase that lets an approved replay through
-        /// the gate ALSO stamps the pending row's <c>pending -&gt; approved</c> transition on the
-        /// replay's OWN transaction — the state transition and the replayed data write therefore
-        /// commit atomically or roll back together (a failed replay leaves the row pending; a
-        /// pending row that was already decided fails the guarded UPDATE and rolls the replay
-        /// back). TRUST BOUNDARY: as with <see cref="ReplayMarkerKey"/>, these are set ONLY by
-        /// <see cref="ApprovalDecisionService"/> after full authorization; the auth-context factory
-        /// must never project client input into a <c>bifrost.approval.*</c> key.
-        /// </summary>
-        internal const string ReplayPendingIdKey = "bifrost.approval.replay.pending-id";
-
-        /// <inheritdoc cref="ReplayPendingIdKey"/>
-        internal const string ReplayApproverKey = "bifrost.approval.replay.approver";
-
-        /// <summary>
-        /// Adds the non-serializable, identity-checked replay capability after approval
-        /// authorization. A wire caller cannot forge this private token through UserContext.
-        /// </summary>
-        internal static void MarkApprovedReplay(IDictionary<string, object?> context, long pendingChangeId, string approver)
-        {
-            context[ReplayMarkerKey] = ApprovedReplayToken;
-            context[ReplayPendingIdKey] = pendingChangeId;
-            context[ReplayApproverKey] = approver;
-        }
-
-        internal static bool IsApprovedReplay(IDictionary<string, object?> context)
-            => context.TryGetValue(ReplayMarkerKey, out var replay) && ReferenceEquals(replay, ApprovedReplayToken);
-
-        // Per write (MutationState), never read off the user context: what an approved replay sets
-        // off after its commit runs under a copy of that context and decides no pending change.
+        // Set once the stamp is on the write's transaction (ApprovedReplay alone says only that it will be).
         private const string StampedReplayKey = "bifrost.approval.replay.stamped";
 
         /// <summary>
@@ -200,8 +165,8 @@ namespace BifrostQL.Core.Modules.Approval
         }
 
         /// <summary>False on a replay whose payload may hold a raised concurrency token (<see cref="ReplayWithoutTokenMessage"/>).</summary>
-        internal static bool HoldsTokenAsRead(IDictionary<string, object?> context)
-            => !IsApprovedReplay(context) || context.TryGetValue(TokenAsReadKey, out var kept) && kept is true;
+        internal static bool HoldsTokenAsRead(MutationTransformContext context)
+            => ApprovedReplay.Of(context.MutationState) is null || context.UserContext.TryGetValue(TokenAsReadKey, out var kept) && kept is true;
 
         /// <summary>
         /// Turns the columns that held a <see cref="DateTime"/> when the change was queued back into one, so
@@ -250,8 +215,8 @@ namespace BifrostQL.Core.Modules.Approval
         /// approved replay carries because a transformer stamped them when the change was queued.
         /// </summary>
         internal static IEnumerable<string> ColumnsSentByCaller(
-            Dictionary<string, object?> data, IDictionary<string, object?> userContext)
-            => IsApprovedReplay(userContext) && RecordedColumns(userContext, StampedColumnsKey) is { } stamped
+            Dictionary<string, object?> data, IDictionary<string, object?> userContext, IDictionary<string, object?>? mutationState)
+            => mutationState is not null && ApprovedReplay.Of(mutationState) is not null && RecordedColumns(userContext, StampedColumnsKey) is { } stamped
                 ? data.Keys.Where(key => !stamped.Contains(key))
                 : data.Keys;
 
@@ -302,9 +267,9 @@ namespace BifrostQL.Core.Modules.Approval
             // pending row's pending -> approved transition on the replay's OWN transaction, so
             // the state transition and the replayed data write commit atomically, then let the
             // write proceed.
-            if (IsApprovedReplay(context.UserContext))
+            if (ApprovedReplay.Of(context.MutationState) is { } replay)
             {
-                await StampApprovedTransitionAsync(context);
+                await StampApprovedTransitionAsync(context, replay);
                 context.MutationState[StampedReplayKey] = true;
                 return Array.Empty<string>();
             }
@@ -354,26 +319,21 @@ namespace BifrostQL.Core.Modules.Approval
         // machine's pending -> approved legal-transition guard: a row already decided (or
         // removed) matches zero rows, so the UPDATE affects nothing and we throw — which rolls
         // the whole replay back (no applied-but-still-pending, no re-decide of a terminal row).
-        private static async ValueTask StampApprovedTransitionAsync(MutationObserverContext context)
+        private static async ValueTask StampApprovedTransitionAsync(MutationObserverContext context, ApprovedReplay replay)
         {
             if (context.Connection is null || context.Dialect is null || context.Model is null)
                 throw new BifrostExecutionError(
                     "The approval replay was invoked without an open transaction; the pending change " +
                     "could not be transitioned and the approval is refused.");
 
-            if (!context.UserContext.TryGetValue(ReplayPendingIdKey, out var idValue) || idValue is null)
-                throw new BifrostExecutionError(
-                    "The approval replay is missing the pending-change id; the approval is refused.");
-
             var store = PendingChangeStore.Find(context.Model)
                 ?? throw new BifrostExecutionError(
                     $"The pending-changes store table '{PendingChangeStore.TableName}' is not present in " +
                     "the model; the approval cannot be recorded and is refused.");
 
-            var approver = context.UserContext.TryGetValue(ReplayApproverKey, out var a) ? a?.ToString() : null;
             var affected = await PendingChangeStore.TransitionFromPendingAsync(
-                context.Connection, context.Transaction, context.Dialect, store, idValue,
-                PendingChangeStore.StateApproved, approver, reason: null);
+                context.Connection, context.Transaction, context.Dialect, store, replay.PendingChangeId,
+                PendingChangeStore.StateApproved, replay.Approver, reason: null);
             if (affected != 1)
                 throw new BifrostExecutionError(
                     "The pending change could not be transitioned to approved (it was already decided or " +

@@ -1,5 +1,6 @@
 using System.Globalization;
 using BifrostQL.Core.Resolvers;
+using BifrostQL.Core.Utils;
 
 namespace BifrostQL.Core.Modules.Deferred;
 
@@ -16,8 +17,7 @@ internal static class DeferredTimestamp
     public static DateTimeOffset ReadUtc(object value) => value switch
     {
         DateTimeOffset offset => offset,
-        DateTime { Kind: DateTimeKind.Local } local => new DateTimeOffset(local.ToUniversalTime()),
-        DateTime unmarked => new DateTimeOffset(DateTime.SpecifyKind(unmarked, DateTimeKind.Utc)),
+        DateTime stored => new DateTimeOffset(UtcInstant.Of(stored)),
         string text => DateTimeOffset.Parse(text, CultureInfo.InvariantCulture,
             DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal),
         _ => throw new BifrostExecutionError("A deferred change set timestamp has an unsupported type."),

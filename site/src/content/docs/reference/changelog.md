@@ -23,6 +23,13 @@ their fixes are in the full changelog.
 
 ## Unreleased
 
+- **Breaking: the hook inbox is closed to API callers, and an operator can open it for reading.** In versions after
+  NuGet 0.4.1326 the table `Hooks:Inbox:Table` names follows the rule of the outbox: no endpoint and no profile of the
+  host serves it until the endpoint's base metadata names it, without a wildcard, and sets `visibility: visible`:
+  `public.webhook_inbox { visibility: visible; policy-actions: read[operator] }`. Inserts, updates and deletes through
+  the API are refused with `ACCESS_DENIED` in every case. Another endpoint of the host closes the table too when it
+  has the inbox columns. The hook routes, triggers, functions, other SQL and the retention purge work as before, and
+  a `visibility: hidden` rule on the table may stay.
 ### Changed
 
 - **Breaking: the table `outbox-table` names is closed to API callers, and opens for reading only.** No endpoint and no

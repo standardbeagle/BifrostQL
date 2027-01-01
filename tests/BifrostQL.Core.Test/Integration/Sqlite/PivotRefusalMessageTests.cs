@@ -60,4 +60,13 @@ public sealed class PivotRefusalMessageTests : IAsyncLifetime
         result.Errors.Should().ContainSingle().Which.Message
             .Should().Be("Pivot column 'ship_mode' must not appear in group-by columns.");
     }
+
+    [Fact]
+    public async Task Values_that_differ_only_in_case_are_refused_for_that_reason()
+    {
+        var result = await RunAsync("{ ordersPivot(rowKeys: [region], pivotColumn: ship_mode, valueColumn: id) }");
+
+        result.Errors.Should().ContainSingle().Which.Message
+            .Should().Contain("two output columns named").And.Contain("ignoring case").And.Contain("NULL");
+    }
 }

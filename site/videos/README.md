@@ -403,7 +403,7 @@ Renders on a runner use the voice cache only, so the key never goes there.
 ### Render
 
 Recording needs Playwright's Chromium, which the hub does not have. Render on
-build3, one at a time (`remote.sh` takes a lock and books 8 cores / 5 GB, about 1.5x the measured peak; override with RENDER_CORES / RENDER_MEM):
+build3, one at a time (`remote.sh` waits for its turn, then books 3 cores / 3 GB; override with RENDER_CORES / RENDER_MEM):
 
 ```bash
 beaglectl secret run MINIMAX_AUTH_TOKEN -- site/videos/remote.sh render <name>

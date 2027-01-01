@@ -119,8 +119,8 @@ builder.Services.AddAuthorization();
 
 var app = builder.Build();
 app.UseAuthentication();
-app.UseAuthorization();
 app.UseBifrostQL();
+app.UseAuthorization(); // after UseBifrostQL, before your routes
 
 string Page(BifrostFormBuilder forms, IDbTable table, IAntiforgery antiforgery, HttpContext http,
     IReadOnlyDictionary<string, string?>? values = null, IReadOnlyList<ValidationError>? errors = null)

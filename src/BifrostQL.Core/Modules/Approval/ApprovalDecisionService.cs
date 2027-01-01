@@ -93,7 +93,10 @@ public sealed class ApprovalDecisionService
             && requesterContext.TryGetValue(ApprovalInterceptMutationHook.PurgeKey, out var mark) && mark is true;
         if (purges)
         {
-            var reader = Reader ?? throw new BifrostExecutionError("Approving a retention purge requires the query intent executor.");
+            var reader = Reader ?? throw BifrostErrorSink.ServerFault(
+                "The server cannot check whether this row is still due for its purge, so the change was not applied and is still pending.",
+                $"The purge of a row of '{target.TableSchema}.{target.DbName}' cannot be approved: {nameof(ApprovalDecisionService)}.{nameof(Reader)} is not set.",
+                nameof(ApprovalDecisionService));
             var due = key is not { Count: > 0 } ? null : await RetentionPurgeEngine.FindExpiredByTtlAsync(
                 reader, _model, target, key,
                 requesterContext.TryGetValue(TenantFilterTransformer.ResolveTenantContextKey(_model), out var tenant) ? tenant : null,

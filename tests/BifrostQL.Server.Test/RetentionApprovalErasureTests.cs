@@ -160,6 +160,8 @@ public sealed class RetentionApprovalErasureTests : IAsyncLifetime
     [InlineData("pending_changes(update: { id: 1, requester_context: \"{}\" })")]
     [InlineData("pending_changes(upsert: { id: 1, requester_context: \"{}\" })")]
     [InlineData("pending_changes(delete: { id: 1 })")]
+    [InlineData("pending_changes(sync: { id: 1, requester_context: \"{}\" })")]
+    [InlineData("pending_changes(save: { _op: update, id: 1, requester_context: \"{}\" })")]
     [InlineData("pending_changes(delta: { updated: [{ id: 1, requester_context: \"{}\" }] })")]
     [InlineData("pending_changes_batch(actions: [{ update: { id: 1, requester_context: \"{}\" } }])")]
     public async Task ACaller_CannotWriteTheQueue(string field)

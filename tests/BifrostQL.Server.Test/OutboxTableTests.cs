@@ -112,6 +112,8 @@ public sealed class OutboxTableTests : IAsyncLifetime
     [InlineData(TestEngine.SqlServer, "dbo.* { visibility: visible }")]
     [InlineData(TestEngine.SqlServer, "dbo.event_outbox { label: op; policy-actions: read,create }")]
     [InlineData(TestEngine.SqlServer, "dbo.event_outbox { visibility: hidden }")]
+    [InlineData(TestEngine.SqlServer, "dbo.event_outbox { policy-default: deny }")]
+    [InlineData(TestEngine.Postgres, "public.event_outbox { policy-default: deny }")]
     [InlineData(TestEngine.Postgres, "*.*|has(payload) { visibility: visible }")]
     [InlineData(TestEngine.Postgres, "public.* { visibility: visible; policy-actions: read,create }")]
     public async Task OnlyARuleThatNamesTheTable_OpensIt(TestEngine engine, string rule)

@@ -75,6 +75,7 @@ public sealed class OutboxTablesTests
     [InlineData("dbo.events { policy-actions: read }", "is not served")]
     [InlineData("dbo.events { policy-actions: read; visibility: hidden }", null)]
     [InlineData("dbo.* { policy-actions: read }", null)]
+    [InlineData("dbo.events { policy-default: deny }", null)]
     [InlineData("dbo.events { visibility: visible }", "served without a tenant-filter")]
     [InlineData("dbo.events { visibility: visible; tenant-filter: tenant }", null)]
     public void RulesThatDoNotDoWhatTheySay_AreReported(string rule, string? reported)
@@ -84,7 +85,8 @@ public sealed class OutboxTablesTests
         var model = DbModel.FromTables(
             [Table("dbo", "orders", "id", "org"), Table("dbo", "events", Contract)], rules, Array.Empty<DbForeignKey>(), null, SignInTables.None, outboxes);
 
-        var advisories = outboxes.Advisories(model, null).ToList();
+        var advisories = outboxes.Advisories(model, null).Concat(ModelConfigValidator.PolicyAdvisories(model)
+            .Where(a => a.Contains("dbo.events"))).ToList();
 
         if (reported is null)
             advisories.Should().BeEmpty();

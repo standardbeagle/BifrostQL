@@ -26,6 +26,7 @@ export interface WaterfallStep {
  */
 export function waterfallSteps(data: ChartData, measure: ChartMeasure): { steps: WaterfallStep[] } | { refused: string } {
   if (data.kind !== "cartesian") return { steps: [] };
+  if (data.incomplete) return { refused: "A waterfall adds up every group, and the server did not return them all." };
   if (data.truncated) return { refused: "A waterfall adds up every group, and this chart shows only its top groups. Remove Top N to draw it." };
   if (measure.derived || (measure.op !== "count" && measure.op !== "sum")) return { refused: "A waterfall adds its steps up, so its measure must be a count or a sum." };
   const key = plotKey(measure);

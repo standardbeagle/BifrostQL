@@ -115,8 +115,9 @@ public static class CoveringAdvisor
         {
             // No seek. A covering index that hands back the order skips the sort: an ordered scan
             // of the (narrower) index instead of a scan and a sort of the table.
-            if (covering && p.Order.Count > 0 && keys.Count > 0 && keys[0].Column == p.Order[0].Column && !wholeRow)
-                return rows * width / 8192d;
+            // The table's own b-tree in that order does the same at the price of a plain scan.
+            if (covering && p.Order.Count > 0 && keys.Count > 0 && keys[0].Column == p.Order[0].Column)
+                return wholeRow ? t.Pages : rows * width / 8192d;
             return double.PositiveInfinity;
         }
         var matched = Math.Max(1, rows * sel);
@@ -150,6 +151,12 @@ public static class CoveringAdvisor
         var after = AccessPages(p, keys, includes, false, rules);
         return Math.Max(0, before - after) * p.Executions;
     }
+
+    /// <summary>Whether reading an index with these keys, forwards or backwards, gives the rows in <paramref name="order"/>.</summary>
+    private static bool Returns(IReadOnlyList<DbaIndexKeyColumn> keys, IReadOnlyList<DbaIndexKeyColumn> order) =>
+        order.Count <= keys.Count
+        && order.Zip(keys).All(x => x.First.Column == x.Second.Column)
+        && order.Zip(keys).Select(x => x.First.Desc == x.Second.Desc).Distinct().Count() == 1;
 
     // ---- level 2: one candidate per family ---------------------------------------------------
 
@@ -189,6 +196,13 @@ public static class CoveringAdvisor
         }
         else if (order.Count > 0)
         {
+            // Nothing to seek and no sort to skip: an index would only be a narrower copy to scan,
+            // which no other scan is offered either.
+            if (eq.Count == 0 && p.Basis != "engine" && t.Indexes.Any(ix => ix.Clustered && Returns(ix.Keys, order)))
+            {
+                alreadyServed = true;
+                return null;
+            }
             keys.AddRange(order);
             rationale.Add(eq.Count > 0
                 ? $"Rows come back already sorted by {string.Join(", ", order.Select(o => o.Column))}, so the sort is skipped."

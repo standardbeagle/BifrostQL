@@ -53,6 +53,34 @@ namespace BifrostQL.Core.Resolvers
         }
 
         /// <summary>
+        /// <see cref="ExecuteAsync"/> on <paramref name="connection"/>, which is open and stays open,
+        /// so several statements share one session (a transaction, a temp table, a SET option).
+        /// </summary>
+        /// <param name="connection">The open connection to run on.</param>
+        /// <param name="dialect">The dialect of the connection's engine.</param>
+        /// <param name="sql">The statement, run as written.</param>
+        /// <param name="parameters">Named parameters bound as <c>@name</c>, or null.</param>
+        /// <param name="timeoutSeconds">The command timeout.</param>
+        /// <param name="maxRows">The most rows returned.</param>
+        /// <param name="cancelAtCap">
+        /// Whether the statement is cancelled once it returned <paramref name="maxRows"/> rows and has
+        /// more. False reads the rest and drops it: a cancel also undoes what the statement wrote, and
+        /// it aborts an open PostgreSQL transaction (whose COMMIT then rolls back without an error) or a
+        /// SQL Server one under <c>XACT_ABORT</c>.
+        /// </param>
+        /// <param name="ct">Cancels the statement.</param>
+        public static Task<RawSqlResult> ExecuteOnConnectionAsync(
+            DbConnection connection,
+            QueryModel.ISqlDialect dialect,
+            string sql,
+            IReadOnlyDictionary<string, object?>? parameters,
+            int timeoutSeconds,
+            int maxRows,
+            bool cancelAtCap,
+            CancellationToken ct)
+            => RunAsync(connection, null, dialect, sql, parameters, timeoutSeconds, maxRows, ct, logger: null, cancelAtCap);
+
+        /// <summary>
         /// Runs client-authored SQL: the dialect's <see cref="QueryModel.ISqlDialect.ValidateReadOnlySql"/>
         /// must accept it, and it executes inside <see cref="QueryModel.ISqlDialect.BeginReadOnlyScopeAsync"/>,
         /// whose transaction is read-only where the engine has one and is always rolled back.
@@ -121,7 +149,8 @@ namespace BifrostQL.Core.Resolvers
             int timeoutSeconds,
             int maxRows,
             CancellationToken ct,
-            ILogger? logger)
+            ILogger? logger,
+            bool cancelAtCap = true)
         {
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = transaction;
@@ -167,7 +196,10 @@ namespace BifrostQL.Core.Resolvers
                     // remaining TDS packet), so without Cancel the cap bounds memory only,
                     // not server time or network traffic.
                     truncated = true;
-                    cmd.Cancel();
+                    if (cancelAtCap)
+                        cmd.Cancel();
+                    else
+                        while (await reader.ReadAsync(ct)) { }
                     break;
                 }
 

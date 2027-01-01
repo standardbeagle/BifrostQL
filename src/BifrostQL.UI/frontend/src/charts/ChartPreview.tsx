@@ -29,5 +29,7 @@ export const CHART_VISUALS: Record<ChartType, ComponentType<ChartVisualProps>> =
 /** One chart, drawn by its type's visual: the Charts pane's preview and a dashboard tile's body. */
 export function ChartPreview({ type, data, measures, dimensions, definition, onDrill, fill }: { type: ChartType; data: ChartData; measures: ChartMeasure[]; dimensions?: string[]; definition?: ChartDefinitionV2; onDrill?: (filters: ChartDrillFilter[]) => void; fill?: boolean }) {
   const Visual = CHART_VISUALS[type] ?? Pending;
-  return <Visual type={type} data={data} measures={measures} dimensions={dimensions ?? []} definition={definition} onDrill={onDrill} fill={fill} />;
+  const visual = <Visual type={type} data={data} measures={measures} dimensions={dimensions ?? []} definition={definition} onDrill={onDrill} fill={fill} />;
+  // Said here, so the pane, a dashboard tile and an Assistant card all say it.
+  return data.incomplete ? <><p role="status" className="bifrost-pane-hint">{data.incomplete}</p>{visual}</> : visual;
 }

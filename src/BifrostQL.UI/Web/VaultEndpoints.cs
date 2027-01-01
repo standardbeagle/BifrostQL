@@ -191,6 +191,8 @@ namespace BifrostQL.UI.Web
                         app.Services.GetRequiredService<ILogger<Program>>().LogWarning(
                             "Vault connect to '{ServerName}' refused before binding: {Reason}",
                             server.Name, BifrostQL.Server.Logging.LogText.Escape(unreachable));
+                        if (unreachable == ConnectionProbe.CertificateRefused)
+                            unreachable += " " + CertificateRemedy(server);
                         return Results.BadRequest(new
                         {
                             success = false,
@@ -242,12 +244,7 @@ namespace BifrostQL.UI.Web
                         && IsCertificateValidationFailure(ex))
                     {
                         scrubbedMessage +=
-                            $" — the server's TLS certificate could not be validated. If you trust "
-                            + $"'{attempted.Host}' and its certificate is self-signed or internally issued, "
-                            + $"enable \"Trust Server Certificate\" on this connection "
-                            + $"(CLI: bifrostui vault add {attempted.Name} ... --trust-server-certificate). "
-                            + "That accepts any certificate the server presents, so only do it on a "
-                            + "network path you trust.";
+                            $" — the server's TLS certificate could not be validated. {CertificateRemedy(attempted)}";
                     }
 
                     var scrubbedDetailsBuilder = new StringBuilder();
@@ -283,6 +280,12 @@ namespace BifrostQL.UI.Web
                 }
             });
         }
+
+        private static string CertificateRemedy(VaultServer server) =>
+            $"If you trust '{server.Host}' and its certificate is self-signed or internally issued, "
+            + "enable \"Trust Server Certificate\" on this connection "
+            + $"(CLI: bifrostui vault add {server.Name} ... --trust-server-certificate). "
+            + "That accepts any certificate the server presents, so only do it on a network path you trust.";
 
         /// <summary>
         /// Whether a connect failure was the TLS certificate being rejected. Drivers surface

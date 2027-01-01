@@ -17,7 +17,8 @@ import {
 import { HoverCard, HoverCardTrigger, HoverCardContent } from '@/components/ui/hover-card';
 import { ColumnFilterEditor, columnFilterKind, getFkMeta, type FkMeta } from '@/components/filters/column-filter-editor';
 import type { Column as ColumnSchema } from '@/types/schema';
-import { isNumericScalar, isTimestampScalar } from '@/lib/scalar-types';
+import { isNumericScalar } from '@/lib/scalar-types';
+import { columnDateKind } from '@/lib/format-value';
 import type { DataTableFeatures } from '@/lib/table-features';
 import { cycleGridSort } from '@/lib/grid-sort';
 import { isPresent } from '@/lib/presence';
@@ -54,7 +55,7 @@ function getTypeIcon(col: ColumnSchema) {
     
     if (col.isPrimaryKey) return <Key className="size-3.5" />;
     if (isNumericScalar(baseType)) return <Hash className="size-3.5" />;
-    if (isTimestampScalar(baseType)) return <Calendar className="size-3.5" />;
+    if (columnDateKind(col)) return <Calendar className="size-3.5" />;
     if (baseType === 'Boolean') return <ToggleLeft className="size-3.5" />;
     return <Type className="size-3.5" />;
 }

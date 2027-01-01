@@ -15,7 +15,7 @@ const session = vi.hoisted(() => ({
   saveSession: vi.fn(),
 }));
 // Every `uiPath` an editor mount was given, in mount order.
-const editorMounts = vi.hoisted(() => ({ uiPaths: [] as Array<string | undefined>, onLocate: null as ((location: string) => void) | null }));
+const editorMounts = vi.hoisted(() => ({ uiPaths: [] as Array<string | undefined>, navigate: null as ((location: string) => void) | null }));
 vi.mock('./connection/session', () => session);
 
 
@@ -28,10 +28,11 @@ vi.mock('./connection/session', () => session);
 // app imports from the package is kept real.
 vi.mock('@standardbeagle/edit-db', async (importOriginal) => {
   const React = await import('react');
+  const { useNavigate } = await import('@standardbeagle/virtual-router');
   return {
     ...(await importOriginal<Record<string, unknown>>()),
-    default: ({ fetcher, uiPath, onLocate }: { fetcher?: { query: (q: string) => Promise<unknown> }; uiPath?: string; onLocate?: (location: string) => void }) => {
-      editorMounts.onLocate = onLocate ?? null;
+    default: ({ fetcher, uiPath }: { fetcher?: { query: (q: string) => Promise<unknown> }; uiPath?: string }) => {
+      editorMounts.navigate = useNavigate();
       React.useEffect(() => {
         editorMounts.uiPaths.push(uiPath);
         void fetcher?.query('{ _dbSchema { dbName } }').catch(() => undefined);
@@ -90,7 +91,7 @@ function installFetch(): string[] {
 
 beforeEach(() => {
   editorMounts.uiPaths.length = 0;
-  editorMounts.onLocate = null;
+  editorMounts.navigate = null;
   window.history.replaceState(null, '', '/');
   session.loadSession.mockClear();
   session.loadSession.mockReturnValue(null);
@@ -120,7 +121,7 @@ describe('App session restore', () => {
 
 /**
  * The editor's route was seeded with a literal '/', so a window opened on a
- * table's URL (a deep link, or a reload after `onLocate` had written the route
+ * table's URL (a deep link, or a reload after a move in the editor had written the route
  * to the address bar) landed on the start page of the restored session instead.
  * The control pins the start page for a bare origin, so the deep-link fact
  * cannot pass by the editor receiving the same path either way.
@@ -147,8 +148,8 @@ describe('App deep links', () => {
 
     render(<App />);
     await screen.findByRole('option', { name: 'Reporting' });
-    await waitFor(() => expect(editorMounts.onLocate).not.toBeNull());
-    act(() => editorMounts.onLocate!('/tblStock?cf=xyz'));
+    await waitFor(() => expect(editorMounts.navigate).not.toBeNull());
+    act(() => editorMounts.navigate!('/tblStock?cf=xyz'));
     const before = editorMounts.uiPaths.length;
 
     fireEvent.change(screen.getByLabelText('Profile'), { target: { value: 'reporting' } });
@@ -256,8 +257,8 @@ describe('App window title', () => {
     render(<App />);
     await waitFor(() => expect(document.title).toBe('Order Lines · Test connection · BifrostQL'));
 
-    await waitFor(() => expect(editorMounts.onLocate).not.toBeNull());
-    act(() => editorMounts.onLocate!('/customers'));
+    await waitFor(() => expect(editorMounts.navigate).not.toBeNull());
+    act(() => editorMounts.navigate!('/customers'));
     await waitFor(() => expect(document.title).toBe('Customers · Test connection · BifrostQL'));
 
     fireEvent.click(screen.getByRole('button', { name: 'Reports' }));

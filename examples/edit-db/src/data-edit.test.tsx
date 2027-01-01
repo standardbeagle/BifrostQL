@@ -21,6 +21,7 @@ vi.mock('./common/fetcher', async (importOriginal) => ({
 }));
 import { FetcherProvider, type GraphQLFetcher } from './common/fetcher';
 
+import { UnsavedEditsProvider } from './hooks/useUnsavedEdits';
 import { selectControlValue, NONE_VALUE, DataEditDialog, isFkOrEnumColumn, isContentColumn } from './data-edit';
 
 // Mock the UI components
@@ -667,7 +668,7 @@ describe('DataEditDialog unresolvable-record guards', () => {
     expect(screen.queryByText('Cannot edit record')).not.toBeInTheDocument();
   });
 
-  async function openLoaded(onClose: () => void) {
+  async function openLoaded(onClose: () => void, onUnsavedChange?: (dirty: boolean) => void) {
     fetcherQuery.mockResolvedValue({ value: { data: [{ order_id: '7', line_id: '3', note: 'hello' }] } });
     const table = compositeTable();
     schemaMock.schema.data = [table];
@@ -675,7 +676,9 @@ describe('DataEditDialog unresolvable-record guards', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}><FetcherProvider value={{ query: fetcherQuery } as unknown as GraphQLFetcher}>
-        <DataEditDialog table="order_lines" editId="7::3" onClose={onClose} />
+        <UnsavedEditsProvider onChange={onUnsavedChange}>
+          <DataEditDialog table="order_lines" editId="7::3" onClose={onClose} />
+        </UnsavedEditsProvider>
       </FetcherProvider></QueryClientProvider>,
     );
     return waitFor(() => {
@@ -684,6 +687,17 @@ describe('DataEditDialog unresolvable-record guards', () => {
       return input as HTMLInputElement;
     });
   }
+
+  // A host's move (its Back button) unmounts the form without the dialog's own question.
+  it('tells the host while the form holds an edited value', async () => {
+    const onUnsavedChange = vi.fn();
+    const note = await openLoaded(() => {}, onUnsavedChange);
+    expect(onUnsavedChange).not.toHaveBeenCalled();
+    fireEvent.change(note, { target: { value: 'hello world' } });
+    await waitFor(() => expect(onUnsavedChange).toHaveBeenLastCalledWith(true));
+    fireEvent.change(note, { target: { value: 'hello' } });
+    await waitFor(() => expect(onUnsavedChange).toHaveBeenLastCalledWith(false));
+  });
 
   it('asks before discarding an edited value', async () => {
     const onClose = vi.fn();

@@ -1,6 +1,6 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
-import { binaryDataUrl, detectContentKind, formatBinaryPreview, isBinaryDbType, isLongTextDbType, sniffBinaryContent } from '@/lib/content-detect';
-import { reformatJsonText } from '@/lib/json-text';
+import { binaryDataUrl, detectContentKind, formatBinaryPreview, isBinaryDbType, isJsonDbType, isLongTextDbType, sniffBinaryContent } from '@/lib/content-detect';
+import { jsonTextProblem, reformatJsonText } from '@/lib/json-text';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -29,7 +29,13 @@ export function ContentEditor({
 }: ContentEditorProps) {
     const isBinary = isBinaryDbType(dbType);
     const isLong = isLongTextDbType(dbType);
-    const kind = detectContentKind(value, dbType);
+    const detected = detectContentKind(value, dbType);
+    // A value that was JSON stays JSON to this editor while it is being broken,
+    // so Format stays and the note below can say what is wrong.
+    const [wasJson, setWasJson] = useState(detected === 'json');
+    if (detected === 'json' && !wasJson) setWasJson(true);
+    const kind = wasJson && (detected === 'text' || detected === 'longtext') ? 'json' : detected;
+    const jsonReason = kind === 'json' && value.trim() !== '' ? jsonTextProblem(value) : null;
     const [formatError, setFormatError] = useState<string | null>(null);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -55,9 +61,9 @@ export function ContentEditor({
     const handleFormat = () => {
         setFormatError(null);
         if (kind === 'json') {
+            // Text that does not parse is left alone; the note below says why.
             const formatted = reformatJsonText(value, 2);
-            if (formatted === null) setFormatError('Invalid JSON');
-            else onChange(formatted);
+            if (formatted !== null) onChange(formatted);
         } else if (kind === 'xml') {
             // Simple XML formatting: add newlines after closing tags
             try {
@@ -76,8 +82,7 @@ export function ContentEditor({
         setFormatError(null);
         if (kind === 'json') {
             const minified = reformatJsonText(value, 0);
-            if (minified === null) setFormatError('Invalid JSON');
-            else onChange(minified);
+            if (minified !== null) onChange(minified);
         } else if (kind === 'xml') {
             onChange(value.replace(/\n\s*/g, '').trim());
         }
@@ -127,6 +132,11 @@ export function ContentEditor({
                     invalid && 'border-destructive',
                 )}
             />
+            {jsonReason !== null && (
+                <p role="status" className="text-xs text-destructive">
+                    {`Not valid JSON: ${jsonReason}. ${isJsonDbType(dbType) ? 'This column holds JSON only.' : 'Save stores it as plain text.'}`}
+                </p>
+            )}
             {formatError && (
                 <p className="text-xs text-destructive">{formatError}</p>
             )}

@@ -46,4 +46,12 @@ describe('chartFilter', () => {
       { placed: { _gte: '2024-02-01T00:00:00.000', _lte: '2024-02-01T23:59:59.999' } },
     ] });
   });
+
+  // A chart of a drill or by-key grid is a chart of its rows, not of the table.
+  it('keeps the grid scope ANDed with the grid filters', () => {
+    const scope = { status: { _eq: 'open' } };
+    expect(chartFilter([], table, '', scope)).toEqual(scope);
+    expect(chartFilter([{ id: 'amount', value: { operator: '_gt', value: '5' } }], table, '', scope))
+      .toEqual({ and: [scope, { amount: { _gt: '5' } }] });
+  });
 });

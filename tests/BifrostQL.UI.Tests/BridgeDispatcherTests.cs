@@ -219,7 +219,7 @@ public sealed class BridgeDispatcherTests
     /// <summary>
     /// The failure message can quote the caller's text (a driver error echoes the SQL it
     /// refused). Raw, a CR/LF in it ended the log line and started a forged one (CodeQL
-    /// cs/log-forging on LogFailure). It goes through LogText.Escape once, above both the
+    /// cs/log-forging on BridgeFailure.Log). It goes through LogText.Escape once, above both the
     /// Debug (client-caused) and Error lines.
     /// </summary>
     [Fact]

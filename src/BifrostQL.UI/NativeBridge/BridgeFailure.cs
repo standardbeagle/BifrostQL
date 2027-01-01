@@ -4,6 +4,7 @@ using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Utils;
 using Microsoft.Data.SqlClient;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging;
 using MySqlConnector;
 using Npgsql;
 
@@ -27,6 +28,23 @@ namespace BifrostQL.UI.NativeBridge
         {
             var (clientCaused, position, line) = Classify(ex);
             return new BridgeFailure(ScrubbedMessage(ex), clientCaused, position, line, clientCaused ? Summarize(ex) : null);
+        }
+
+        /// <summary>
+        /// One log line per failure. A statement the database refused is the console
+        /// user's own error, logged at Debug so typing bad SQL does not fill the log with
+        /// <c>fail</c> lines; anything else is a server fault, at Error. No exception object:
+        /// the default formatter would call ex.ToString(), bypassing the scrubber and leaking
+        /// driver text into the log. The message can quote the caller's SQL, so it is escaped.
+        /// </summary>
+        internal void Log(ILogger? logger, string request, Exception ex)
+        {
+            var from = BifrostQL.Server.Logging.LogText.Escape(request);
+            var message = BifrostQL.Server.Logging.LogText.Escape(Message);
+            if (ClientCaused)
+                logger?.LogDebug("NativeBridge: handler for {Request} refused the request ({Type}): {Message}", from, ex.GetType().Name, message);
+            else
+                logger?.LogError("NativeBridge: handler for {Request} threw {Type}: {Message}", from, ex.GetType().Name, message);
         }
 
         /// <summary>

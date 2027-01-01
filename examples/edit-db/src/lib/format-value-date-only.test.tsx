@@ -32,6 +32,12 @@ describe('date-only values west of UTC', () => {
         expect(shown('2026-05-11')).toBe(expected);
     });
 
+    // Typed filter text reaches the formatter: `new Date('2026-12')` is UTC midnight.
+    it('shows a year or a year and month as written, not as a day', () => {
+        expect(shown('2026-12')).toBe('2026-12');
+        expect(shown('2026')).toBe('2026');
+    });
+
     // H-29: a real 0001-01-01 or 1970-01-01 read "unset", hiding stored data.
     it('shows the epoch and year-0001 days as the dates they are', () => {
         const day = (y: number, m: number, d: number) => {

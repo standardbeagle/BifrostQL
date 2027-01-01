@@ -15,6 +15,7 @@ import { formatColumnValue } from '../lib/format-value';
 import { FormRunnerView } from './form-runner';
 import { ConfirmDialog } from './confirm-dialog';
 import { UnmatchedKey } from './empty-value';
+import { UnsavedEditsProvider, useDiscardGuard, useReportUnsavedEdits } from '../hooks/useUnsavedEdits';
 
 interface Props { parent: Table; child: Table; subform: FormSubform; row: Record<string, unknown>; }
 
@@ -45,6 +46,10 @@ export function FormSubformPanel({ parent, child, subform, row }: Props) {
   // Delete asks first, and a refusal or server error is shown, never dropped.
   const [pendingDelete, setPendingDelete] = useState<Record<string, unknown> | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  // The open child form's unsaved values, passed on to the parent form.
+  const [childDirty, setChildDirty] = useState(false);
+  useReportUnsavedEdits(childDirty);
+  const { ask, dialog: discardDialog } = useDiscardGuard(childDirty);
   const join = useMemo<Join>(() => ({ name: subform.relationship, fieldName: subform.relationship, sourceColumnNames: subform.parentColumns, destinationTable: child.name, destinationColumnNames: subform.childColumns }), [subform, child.name]);
   const plan = useMemo(() => childFilterPlan(parent, child, join, row), [parent, child, join, row]);
   const schema = useSchema();
@@ -90,8 +95,9 @@ export function FormSubformPanel({ parent, child, subform, row }: Props) {
   const definition = useMemo(() => childFormDefinition(child), [child]);
   const prefill = useMemo(() => childPrefill(join, row), [join, row]);
   if (!plan) return <p className={classes.notice}>Related records unavailable: this relationship is incomplete.</p>;
-  if (isLoading) return <p className={classes.notice}>Loading {subform.label}…</p>;
-  if (error) return <p role="alert" className={classes.error}>Failed to load {subform.label}: {(error as Error).message}</p>;
+  // An open child form stays through a re-read of the list, failed or not.
+  if (isLoading && !activeForm) return <p className={classes.notice}>Loading {subform.label}…</p>;
+  if (error && !activeForm) return <p role="alert" className={classes.error}>Failed to load {subform.label}: {(error as Error).message}</p>;
   const rows = data?.[child.name]?.data ?? [];
   const deleteRow = async (childRow: Record<string, unknown>) => {
     setDeleteError(null);
@@ -114,9 +120,15 @@ export function FormSubformPanel({ parent, child, subform, row }: Props) {
   };
   return <section className={classes.root} aria-label={subform.label}>
     <h3 className={classes.title}>{subform.label}</h3>
-    <button type="button" className={classes.addBtn} onClick={() => setActiveForm({ kind: 'create' })}>Add {subform.label}</button>
+    <button type="button" className={classes.addBtn} onClick={() => {
+      const add = () => setActiveForm({ kind: 'create' });
+      // Over an open new record this keeps that form, so nothing is lost.
+      if (activeForm?.kind === 'edit') ask(add);
+      else add();
+    }}>Add {subform.label}</button>
     {deleteError && <p role="alert" className={classes.error}>{deleteError}</p>}
     {activeForm ? <div className={classes.childForm}>
+      <UnsavedEditsProvider onChange={setChildDirty}>
       <FormRunnerView
         key={activeForm.kind === 'create' ? 'create' : rowIdOf(activeForm.row!, child, activeForm.index ?? 0)}
         table={child}
@@ -129,9 +141,11 @@ export function FormSubformPanel({ parent, child, subform, row }: Props) {
         initialPkRoute={activeForm.kind === 'edit' ? rowIdOf(activeForm.row!, child, activeForm.index ?? 0) : undefined}
         onClose={() => { void closeChildForm(); }}
       />
+      </UnsavedEditsProvider>
     </div> : rows.length === 0 ? <p className={classes.notice}>No related records.</p> : subform.mode === 'grid' ? (
       <table className={classes.table}><thead><tr>{shownColumns.map((c) => <th key={c.name} className={classes.cell}>{c.label}</th>)}<th className={classes.cell}><span className="sr-only">Actions</span></th></tr></thead><tbody>{rows.map((r, index) => <tr key={rowIdOf(r, child, index)}>{shownColumns.map((c) => <td key={c.name} className={classes.cell}>{cellText(r, c)}</td>)}<td className={classes.cell}><span className={classes.actions}><button type="button" className={classes.rowBtn} onClick={() => setActiveForm({ kind: 'edit', row: r, index })}>Edit</button><button type="button" className={classes.rowBtn} onClick={() => setPendingDelete(r)} disabled={remove.isPending}>Delete</button></span></td></tr>)}</tbody></table>
     ) : <div>{rows.map((r, index) => <article key={rowIdOf(r, child, index)} className={classes.card}>{shownColumns.map((c) => <div key={c.name}><strong>{c.label}: </strong>{cellText(r, c)}</div>)}<span className={classes.actions}><button type="button" className={classes.rowBtn} onClick={() => setActiveForm({ kind: 'edit', row: r, index })}>Edit</button><button type="button" className={classes.rowBtn} onClick={() => setPendingDelete(r)} disabled={remove.isPending}>Delete</button></span></article>)}</div>}
+    {discardDialog}
     <ConfirmDialog
       open={pendingDelete !== null}
       onOpenChange={(open) => { if (!open) setPendingDelete(null); }}

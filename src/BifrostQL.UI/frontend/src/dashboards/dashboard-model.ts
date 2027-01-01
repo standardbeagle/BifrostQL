@@ -1,4 +1,5 @@
 import type { ChartDefinition } from "../charts/chart-model";
+import { arrangeTiles } from "./dashboard-layout";
 import { FILTER_OPS, type FilterTarget, type FilterValue } from "./filter-context";
 
 export type DashboardTileKind = "chart" | "count" | "table" | "slicer";
@@ -72,7 +73,8 @@ export function parseDashboardDefinition(value: unknown): DashboardDefinition | 
     if (tile.kind === "slicer" && (tile.ref !== undefined || !validSlicer(tile.config))) return null;
     tiles.push(tile as DashboardTile);
   }
-  return candidate as DashboardDefinition;
+  // A dashboard saved with tiles on top of one another opens with each in sight.
+  return { ...(candidate as DashboardDefinition), tiles: arrangeTiles(tiles, candidate.grid.cols) };
 }
 
 /** The definition as it is saved: version 1 while it uses nothing version 2 added. */

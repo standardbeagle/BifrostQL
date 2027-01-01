@@ -162,7 +162,7 @@ describe('runReport', () => {
       ] : [{ region: 'west', owner: 'c', amount: 3 }] } };
     });
     const csv = await buildReportCsv({ query } as GraphQLFetcher, definition, 2);
-    expect(csv.split('\r\n')).toEqual(['region,owner,amount', 'east,a,1', 'east,b,2', 'west,c,3']);
+    expect(csv.split('\r\n')).toEqual(['\uFEFFregion,owner,amount', 'east,a,1', 'east,b,2', 'west,c,3']);
   });
 
   it('stops at the row cap and reports the result as truncated', async () => {
@@ -275,6 +275,8 @@ describe('runReport', () => {
       render(<ReportRunner definition={definition} fetcher={{ query } as GraphQLFetcher} />);
       fireEvent.click(await screen.findByRole('button', { name: 'Export CSV' }));
       await waitFor(() => expect(blobs).toHaveLength(1));
+      // Excel reads the file as UTF-8 by its byte-order mark, which text() strips.
+      expect([...new Uint8Array(await blobs[0].arrayBuffer()).slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
       // The headers the report shows, not the GraphQL names.
       expect((await blobs[0].text()).split('\r\n')).toEqual(['Region,Owner,Amount', 'east,a,3']);
       expect(names).toEqual(['Orders.csv']);

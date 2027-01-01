@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DbaIndexHealthResponse, DbaRow, DbaValue } from '../types';
 import {
+  actionLabel,
   filterRows,
   densityHeatmap,
   formatValue,
@@ -32,6 +33,10 @@ const health = (physical: DbaRow[], usage: DbaRow[]): DbaIndexHealthResponse => 
 });
 
 describe('index health model', () => {
+  it('names an action in words', () => {
+    expect(['rebuild', 'update-statistics', 'drop-index'].map(actionLabel)).toEqual(['Rebuild', 'Update statistics', 'Drop index']);
+  });
+
   it('joins each index usage onto its physical rows and keeps usage-only indexes', () => {
     const joined = joinRows(health(
       [

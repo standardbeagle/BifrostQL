@@ -3,16 +3,9 @@ using System.Net;
 namespace BifrostQL.Server.Grpc
 {
     /// <summary>
-    /// Configuration for the opt-in gRPC HTTP/2 front door (slice 3). The adapter is only
-    /// registered when the host calls <c>AddBifrostGrpc</c>, so it is off by default; this type
-    /// carries the runtime knobs and is validated fail-fast at startup by
-    /// <see cref="GrpcWireAdapter"/>.
-    ///
-    /// <para><b>Fail-closed identity.</b> Bearer identity extraction is a later slice (4). Until
-    /// then an unauthenticated call resolves to an empty user context through the shared
-    /// <see cref="IBifrostAuthContextFactory"/>, which the transformer pipeline treats as
-    /// fail-closed (tenant/policy scope narrows to nothing) — never full unfiltered data. There is
-    /// no "allow anonymous" opt-in here by design.</para>
+    /// Settings for the gRPC front door, which stays off until the host calls <c>AddBifrostGrpc</c>.
+    /// Every call requires a valid bearer token or is rejected with <c>UNAUTHENTICATED</c>, and no
+    /// setting allows anonymous calls. Invalid settings stop the server from starting.
     /// </summary>
     public sealed class GrpcWireOptions
     {

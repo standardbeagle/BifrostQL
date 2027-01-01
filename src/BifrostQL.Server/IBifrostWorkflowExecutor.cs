@@ -39,14 +39,18 @@ namespace BifrostQL.Server
         private readonly BifrostDocumentExecutor _executor;
         private readonly PathCache<Inputs> _extensionsLoader;
         private readonly IServiceProvider _services;
-        private readonly string? _endpoint;
+        private readonly WorkflowCall _call;
 
         /// <param name="documentExecuter">Runs the GraphQL documents.</param>
         /// <param name="extensionsLoader">The registered GraphQL endpoints.</param>
         /// <param name="services">The services the pipeline runs with.</param>
         /// <param name="endpoint">
-        /// The path of the endpoint that calls made outside an HTTP request use; null selects the only
-        /// registered one. A call within a request uses the request's endpoint.
+        /// The host's <c>Workflows:Endpoint</c>: the path of the endpoint used by a call made outside an
+        /// HTTP request, or within a request whose path names no endpoint (a route of the host's own).
+        /// A request whose path names an endpoint uses that one. Null selects the only registered
+        /// endpoint; a host with several then refuses such a call. Neither this nor the request decides
+        /// for a run that a write started, or for a transition's audit row: those run on the endpoint
+        /// of the write.
         /// </param>
         public BifrostWorkflowExecutor(
             IDocumentExecuter documentExecuter,
@@ -54,10 +58,10 @@ namespace BifrostQL.Server
             IServiceProvider services,
             string? endpoint = null)
         {
-            _endpoint = endpoint;
+            _call = new WorkflowCall(endpoint);
             _executor = new BifrostDocumentExecutor(
                 documentExecuter ?? throw new ArgumentNullException(nameof(documentExecuter)))
-            { EndpointWithoutRequest = endpoint };
+            { Workflow = _call };
             _extensionsLoader = extensionsLoader ?? throw new ArgumentNullException(nameof(extensionsLoader));
             _services = services ?? throw new ArgumentNullException(nameof(services));
         }
@@ -321,23 +325,26 @@ namespace BifrostQL.Server
         }
 
         /// <summary>
-        /// Resolves a database table name to its model definition through the SAME endpoint
-        /// resolution the document executor runs for this call. A first-endpoint pick here
-        /// resolved tables against endpoint one while the document ran against the request's
-        /// endpoint; on a multi-endpoint host with no matching path both now refuse
-        /// (<see cref="UnknownBifrostEndpointException"/>) instead of guessing.
+        /// Resolves a table name, <c>schema.name</c> or a bare name that only one schema defines, to
+        /// its model definition through the SAME endpoint resolution the document executor runs for
+        /// this call. A first-endpoint pick here resolved tables against endpoint one while the
+        /// document ran against the request's endpoint.
         /// </summary>
         private async Task<IDbTable> ResolveTableAsync(string table)
         {
             var model = (IDbModel)((await ResolveEndpointAsync())["model"]
                 ?? throw new InvalidDataException("model not configured"));
-            return model.GetTableFromDbName(table);
+            // A miss falls to the throwing lookup, which keeps the exception a C# caller sees and
+            // says in the log whether the name is unknown or defined by more than one schema.
+            return model.TryGetTableFromClientName(table, out var dbTable)
+                ? dbTable
+                : model.GetTableFromDbName(table);
         }
 
         private async Task<Inputs> ResolveEndpointAsync()
         {
             var httpContext = _services.GetService<Microsoft.AspNetCore.Http.IHttpContextAccessor>()?.HttpContext;
-            return await BifrostDocumentExecutor.ResolveExtensionsAsync(_extensionsLoader, httpContext, _endpoint);
+            return await BifrostDocumentExecutor.ResolveExtensionsAsync(_extensionsLoader, httpContext, _call);
         }
 
         private static Dictionary<string, object?> ToFieldMap(object values, IDbTable table)

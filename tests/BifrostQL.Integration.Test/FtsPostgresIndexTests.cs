@@ -45,8 +45,10 @@ ANALYZE articles;", conn);
             await _db.DisposeAsync();
     }
 
-    [Fact]
-    public async Task Search_with_a_language_uses_the_documented_gin_index()
+    [Theory]
+    [InlineData("fox")]
+    [InlineData("the \"quick brown\" fox")]
+    public async Task Search_with_a_language_uses_the_documented_gin_index(string search)
     {
         Assert.SkipWhen(_connectionString == null, "BIFROST_TEST_POSTGRES environment variable not set");
 
@@ -57,7 +59,7 @@ ANALYZE articles;", conn);
             TableName: "articles",
             ColumnNames: new[] { "title", "body" },
             KeyColumnNames: new[] { "id" },
-            Terms: FtsQueryParser.Parse("fox"),
+            Terms: FtsQueryParser.Parse(search),
             Language: "english",
             Parameters: parameters));
 

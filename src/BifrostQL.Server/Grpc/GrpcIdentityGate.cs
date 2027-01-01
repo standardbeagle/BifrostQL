@@ -36,10 +36,9 @@ namespace BifrostQL.Server.Grpc
             => ResolveIdentityAsync(context.GetHttpContext(), authFactory, logger);
 
         /// <summary>
-        /// The same gate for a request that has no <see cref="ServerCallContext"/> yet: the host's
-        /// catch-all endpoint for a method or service that is not registered. Authenticating there
-        /// too keeps an anonymous caller from telling a registered table RPC (UNAUTHENTICATED) from
-        /// an unregistered one (UNIMPLEMENTED) — an existence oracle that needs no credential.
+        /// The same gate for a request that has no <see cref="ServerCallContext"/> yet: a table method,
+        /// whose caller <see cref="GrpcListenerIsolation"/> settles before the message is read, and the
+        /// host's catch-all endpoint for a method or service that is not registered.
         /// </summary>
         public static async Task<IDictionary<string, object?>> ResolveIdentityAsync(
             HttpContext http, IBifrostAuthContextFactory authFactory, ILogger logger)

@@ -123,6 +123,7 @@ public sealed class ApprovalDecisionService
             Data = values,
             PrimaryKey = key,
             UserContext = requesterContext,
+            HiddenTableAccess = HiddenTableAccess.Granted,
             ApprovedReplay = new ApprovedReplay(pendingChangeId, approver, erasesRow: purges),
             // Replays the queued payload, which holds the columns the pipeline stamped (tenant,
             // audit), hidden or not; the replay re-runs every transformer.
@@ -178,6 +179,10 @@ public sealed class ApprovalDecisionService
         var table = FindTable(row.Table);
         var config = ApprovalConfig.FromTable(table);
         var identity = PolicyIdentity.FromUserContext(context);
+        var isApprover = identity.Roles.Any(role => string.Equals(role, config.ApproverRole, StringComparison.OrdinalIgnoreCase));
+        // First, so that only an approver of a hidden table can tell it from a table that is not there.
+        if (!isApprover && _model.HiddenTables.Contains(table))
+            throw TargetUnavailable();
         // row.Requester is the requester's PolicyIdentity.Id (ApprovalInterceptMutationHook), so
         // both sides of the four-eyes compare come from the same projection.
         var selfApproval = string.Equals(row.Requester, identity.Id, StringComparison.Ordinal);
@@ -185,7 +190,7 @@ public sealed class ApprovalDecisionService
         // branch hidden behind requester existence or another authorization result.
         if (!config.SelfApprove && selfApproval)
             throw new BifrostExecutionError("The requester cannot approve their own change.");
-        if (!identity.Roles.Any(role => string.Equals(role, config.ApproverRole, StringComparison.OrdinalIgnoreCase)))
+        if (!isApprover)
             throw new BifrostExecutionError("The caller is not an approval-role holder.");
         try
         {
@@ -198,13 +203,11 @@ public sealed class ApprovalDecisionService
         }
     }
 
+    // Hidden tables too: the retention purge queues their deletes, and somebody has to decide those.
     private IDbTable FindTable(string qualifiedName)
-    {
-        var table = _model.Tables.FirstOrDefault(candidate =>
-            string.Equals($"{candidate.TableSchema}.{candidate.DbName}", qualifiedName, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(candidate.DbName, qualifiedName, StringComparison.OrdinalIgnoreCase));
-        return table ?? throw new BifrostExecutionError("The approval target table is unavailable.");
-    }
+        => _model.TryGetTableIncludingHidden(qualifiedName, out var table) ? table : throw TargetUnavailable();
+
+    private static BifrostExecutionError TargetUnavailable() => new("The approval target table is unavailable.");
 
     /// <summary>
     /// Loads the pending change the decider may see. A change in another tenant answers

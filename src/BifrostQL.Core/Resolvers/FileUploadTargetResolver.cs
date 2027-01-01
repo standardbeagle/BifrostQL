@@ -44,11 +44,26 @@ namespace BifrostQL.Core.Resolvers
             if (size <= 0)
                 throw new BifrostExecutionError("size must be the file's length in bytes, at least 1.");
 
-            if (!model.TryGetTableFromClientName(tableName, out var table))
+            if (!UnlistedTable.TryResolve(model, tableName, context.UserContext, out var table))
                 throw BifrostErrorSink.LookupMiss(
-                    "The requested table was not found.",
+                    UnlistedTable.NotFoundMessage,
                     $"Upload target table miss: '{tableName}'.",
                     nameof(FileUploadTargetResolver));
+
+            try
+            {
+                return await IssueAsync(context, bifrost, table, columnName, recordId, fileName, contentType, size);
+            }
+            catch (Exception ex) when (UnlistedTable.Hides(ex, table, context.UserContext))
+            {
+                throw UnlistedTable.NotFound(table, ex.Message, nameof(FileUploadTargetResolver));
+            }
+        }
+
+        private async Task<FileUploadTargetResult> IssueAsync(
+            IBifrostFieldContext context, BifrostContextAdapter bifrost, IDbTable table, string columnName,
+            string? recordId, string? fileName, string contentType, int size)
+        {
             await AuthorizeTableAsync(context, bifrost, table, creating: recordId is null);
             if (!table.ColumnLookup.TryGetValue(columnName, out var column))
                 throw BifrostErrorSink.LookupMiss(
@@ -61,7 +76,7 @@ namespace BifrostQL.Core.Resolvers
             await AuthorizeColumnAsync(context, bifrost, table, column, recordId);
 
             var target = await TokenUploads.For(_storageService, context.RequestServices).IssueAsync(
-                model, bifrost.ConnFactory, context.UserContext, context.RequestServices?.GetService<ITransferRoutes>(),
+                bifrost.Model, bifrost.ConnFactory, context.UserContext, context.RequestServices?.GetService<ITransferRoutes>(),
                 table, column, fileName, contentType, size, context.CancellationToken);
             return new FileUploadTargetResult
             {

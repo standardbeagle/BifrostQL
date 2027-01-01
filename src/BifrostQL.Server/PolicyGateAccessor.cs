@@ -183,7 +183,7 @@ namespace BifrostQL.Server
                 profile = BifrostProfile.FromUserContext(projected);
             }
             http.RequestAborted.ThrowIfCancellationRequested();
-            var inputs = await ResolveModelInputsAsync(_models, http);
+            var inputs = await ResolveModelInputsAsync(http);
             // The caller's profile model (IntentEndpointResolver.ResolveModel, the intent
             // executors' own rule): a profile's policy and hidden tables bind the gate as they
             // bind the data path; an unservable profile refuses rather than answer from the base.
@@ -194,32 +194,24 @@ namespace BifrostQL.Server
         }
 
         /// <summary>
-        /// The mount's own schema-resolution rule (BifrostHttpMiddleware.ResolveExtensionsAsync),
-        /// applied to the request an app endpoint is answering: a registered GraphQL path in
-        /// PathBase or Path picks that database; otherwise the single registered endpoint is the
-        /// answer, and with more than one the gate refuses rather than guess — the mount throws
-        /// UnknownBifrostEndpointException there, so an app endpoint must not be answered from
-        /// whichever database happened to register first.
+        /// The database a manual workflow run on this request would write, by the one rule
+        /// (<see cref="BifrostDocumentExecutor.ResolveExtensionsAsync"/>): the endpoint the
+        /// request's path names, else <c>Workflows:Endpoint</c>, else the only one registered.
+        /// With several and neither, the gate refuses rather than judge whichever database
+        /// happened to register first.
         /// </summary>
-        private static async Task<Inputs> ResolveModelInputsAsync(PathCache<Inputs> cache, HttpContext http)
+        private async Task<Inputs> ResolveModelInputsAsync(HttpContext http)
         {
-            var pathBase = http.Request.PathBase.Value?.ToLowerInvariant();
-            if (!string.IsNullOrEmpty(pathBase) && cache.HasPath(pathBase))
-                return await cache.GetValueAsync(pathBase);
-
-            var path = http.Request.Path.Value?.ToLowerInvariant();
-            if (!string.IsNullOrEmpty(path) && cache.HasPath(path))
-                return await cache.GetValueAsync(path);
-
-            if (cache.Count > 1)
+            try
+            {
+                return await BifrostDocumentExecutor.ResolveExtensionsAsync(_models, http, WorkflowCall.From(_scope));
+            }
+            catch (UnknownBifrostEndpointException ex)
+            {
                 throw new InvalidOperationException(
-                    "IPolicyGate could not resolve a database model: more than one GraphQL endpoint is " +
-                    $"registered and the request path '{http.Request.PathBase}{http.Request.Path}' is not one " +
-                    "of them. Mount the endpoint under a registered GraphQL path so the gate resolves that " +
-                    "endpoint's model, as the GraphQL mount does.");
-
-            return await cache.GetFirstValueAsync()
-                ?? throw new InvalidOperationException("IPolicyGate model is unavailable.");
+                    "IPolicyGate could not resolve a database model, with more than one GraphQL endpoint or a " +
+                    $"configured one that is not registered. {ex.Message}", ex);
+            }
         }
     }
 

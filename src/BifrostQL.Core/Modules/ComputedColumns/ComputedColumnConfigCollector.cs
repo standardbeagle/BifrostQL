@@ -200,18 +200,12 @@ public static class ComputedColumnConfigCollector
 
     private static IEnumerable<ComputedColumnDefinition> ParseSql(string? raw)
     {
-        foreach (var entry in SplitEntries(raw))
+        foreach (var entry in SplitSqlEntries(raw))
         {
-            var parts = entry.Split(':', 3, StringSplitOptions.TrimEntries);
-            if (parts.Length != 3)
-                continue;
-
+            var parts = ExpressionEntryParts(entry);
             var name = parts[0];
             var type = parts[1];
             var expression = parts[2];
-            if (!ComputedColumnDefinition.IsValidGraphQlName(name) || string.IsNullOrWhiteSpace(type) || string.IsNullOrWhiteSpace(expression))
-                continue;
-
             // CS0618: parsing the deprecated 'computed-sql' metadata into its Sql-kind definition
             // is the legitimate producer of the admin-gated raw-SQL path; suppress the deprecation
             // warning at this intentional reference.
@@ -228,19 +222,13 @@ public static class ComputedColumnConfigCollector
 
     private static IEnumerable<ComputedColumnDefinition> ParseExpression(string? raw)
     {
-        foreach (var entry in SplitEntries(raw))
+        foreach (var entry in SplitSqlEntries(raw))
         {
-            var parts = entry.Split(':', 3, StringSplitOptions.TrimEntries);
-            if (parts.Length != 3)
-                continue;
-
+            var parts = ExpressionEntryParts(entry);
             var name = parts[0];
             var type = parts[1];
             var exprText = parts[2];
-            if (!ComputedColumnDefinition.IsValidGraphQlName(name) || string.IsNullOrWhiteSpace(type) || string.IsNullOrWhiteSpace(exprText))
-                continue;
-
-            var (expression, dependencies) = ComputedExpressionParser.Parse(exprText);
+            var (expression, dependencies) = ComputedExpressionParser.Parse(entry, exprText);
             yield return new ComputedColumnDefinition(
                 name,
                 type,
@@ -255,21 +243,23 @@ public static class ComputedColumnConfigCollector
 
     private static IEnumerable<ComputedColumnDefinition> ParseProvider(string? raw)
     {
+        const string shape = "name:Type:provider[:depends=column,column]";
+        // Provider entries hold names only, never a text literal, so a quote in one (a column
+        // called owner's) does not protect a ';'.
         foreach (var entry in SplitEntries(raw))
         {
             var parts = entry.Split(':', 4, StringSplitOptions.TrimEntries);
-            if (parts.Length < 3)
-                continue;
+            if (parts.Length < 3
+                || !ComputedColumnDefinition.IsValidGraphQlName(parts[0])
+                || parts[1].Length == 0
+                || parts[2].Length == 0
+                || (parts.Length == 4 && parts[3].Length > 0 && !parts[3].StartsWith("depends=", StringComparison.OrdinalIgnoreCase)))
+                throw MalformedEntry(entry, shape);
 
             var name = parts[0];
             var type = parts[1];
             var provider = parts[2];
-            if (!ComputedColumnDefinition.IsValidGraphQlName(name)
-                || string.IsNullOrWhiteSpace(type)
-                || string.IsNullOrWhiteSpace(provider))
-                continue;
-
-            var dependencies = parts.Length == 4 && parts[3].StartsWith("depends=", StringComparison.OrdinalIgnoreCase)
+            var dependencies = parts.Length == 4 && parts[3].Length > 0
                 ? SplitList(parts[3]["depends=".Length..])
                 : Array.Empty<string>();
 
@@ -297,6 +287,40 @@ public static class ComputedColumnConfigCollector
             : raw.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     /// <summary>
+    /// The entries of a key whose expressions hold text literals: a <c>;</c> inside <c>'...'</c>
+    /// is part of the literal. A literal that never closes is refused.
+    /// </summary>
+    private static IEnumerable<string> SplitSqlEntries(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return Array.Empty<string>();
+
+        var segments = ComputedColumnDefinition.SplitOutsideLiterals(raw, ';', out var unclosed);
+        if (unclosed)
+            throw new BifrostExecutionError(
+                $"Computed column entry '{segments[^1].Trim()}' has an unclosed '...' text literal; " +
+                "close it with a single quote, and write a quote inside the text as ''.");
+
+        return segments.Select(e => e.Trim()).Where(e => e.Length > 0);
+    }
+
+    private static string[] ExpressionEntryParts(string entry)
+    {
+        var parts = entry.Split(':', 3, StringSplitOptions.TrimEntries);
+        if (parts.Length != 3
+            || !ComputedColumnDefinition.IsValidGraphQlName(parts[0])
+            || parts[1].Length == 0
+            || parts[2].Length == 0)
+            throw MalformedEntry(entry, "name:Type:expression");
+        return parts;
+    }
+
+    /// <summary>The refusal of an entry that would otherwise declare no column.</summary>
+    internal static BifrostExecutionError MalformedEntry(string entry, string shape)
+        => new($"Computed column entry '{entry}' is not '{shape}'; the name must be a GraphQL name " +
+            "and the other parts must not be empty.");
+
+    /// <summary>
     /// Recursive-descent parser for the <see cref="MetadataKeys.Computed.Expression"/> grammar
     /// into an immutable <see cref="SqlExpr"/> tree. The grammar is deliberately small — column
     /// references, string/numeric literals, allow-listed function calls, and <c>||</c>
@@ -318,14 +342,14 @@ public static class ComputedColumnConfigCollector
         /// </summary>
         private const int MaxNestingDepth = 32;
 
-        public static (SqlExpr Expression, IReadOnlyList<string> Dependencies) Parse(string text)
+        public static (SqlExpr Expression, IReadOnlyList<string> Dependencies) Parse(string entry, string text)
         {
             var tokens = Tokenize(text);
             var position = 0;
             var dependencies = new List<string>();
             // Depth starts at the top-level frame and is threaded (never reset) through the
             // recursive descent below.
-            var expression = ParseConcat(tokens, ref position, dependencies, depth: 1);
+            var expression = ParseConcat(entry, tokens, ref position, dependencies, depth: 1);
             if (position != tokens.Count)
                 throw new BifrostExecutionError(
                     $"Computed expression '{text}' has unexpected trailing input near token '{tokens[position].Text}'.");
@@ -334,7 +358,7 @@ public static class ComputedColumnConfigCollector
             return (expression, distinct);
         }
 
-        private static SqlExpr ParseConcat(IReadOnlyList<Token> tokens, ref int position, List<string> dependencies, int depth)
+        private static SqlExpr ParseConcat(string entry, IReadOnlyList<Token> tokens, ref int position, List<string> dependencies, int depth)
         {
             // Checked at the recursive entry (each parenthesis/function-arg descent lands here one
             // level deeper) BEFORE any further descent, so an over-nested expression is rejected
@@ -344,16 +368,16 @@ public static class ComputedColumnConfigCollector
                     $"Computed expression exceeds the maximum nesting depth of {MaxNestingDepth}; " +
                     "flatten the parentheses/function nesting in the 'computed-expr' configuration.");
 
-            var parts = new List<SqlExpr> { ParsePrimary(tokens, ref position, dependencies, depth) };
+            var parts = new List<SqlExpr> { ParsePrimary(entry, tokens, ref position, dependencies, depth) };
             while (position < tokens.Count && tokens[position].Kind == TokenKind.Concat)
             {
                 position++;
-                parts.Add(ParsePrimary(tokens, ref position, dependencies, depth));
+                parts.Add(ParsePrimary(entry, tokens, ref position, dependencies, depth));
             }
             return parts.Count == 1 ? parts[0] : new SqlExpr.Concat(parts);
         }
 
-        private static SqlExpr ParsePrimary(IReadOnlyList<Token> tokens, ref int position, List<string> dependencies, int depth)
+        private static SqlExpr ParsePrimary(string entry, IReadOnlyList<Token> tokens, ref int position, List<string> dependencies, int depth)
         {
             if (position >= tokens.Count)
                 throw new BifrostExecutionError("Computed expression ended unexpectedly; an operand was required.");
@@ -371,7 +395,7 @@ public static class ComputedColumnConfigCollector
 
                 case TokenKind.LParen:
                     position++;
-                    var inner = ParseConcat(tokens, ref position, dependencies, depth + 1);
+                    var inner = ParseConcat(entry, tokens, ref position, dependencies, depth + 1);
                     Expect(tokens, ref position, TokenKind.RParen);
                     return inner;
 
@@ -388,14 +412,16 @@ public static class ComputedColumnConfigCollector
                         var args = new List<SqlExpr>();
                         if (position < tokens.Count && tokens[position].Kind != TokenKind.RParen)
                         {
-                            args.Add(ParseConcat(tokens, ref position, dependencies, depth + 1));
+                            args.Add(ParseConcat(entry, tokens, ref position, dependencies, depth + 1));
                             while (position < tokens.Count && tokens[position].Kind == TokenKind.Comma)
                             {
                                 position++;
-                                args.Add(ParseConcat(tokens, ref position, dependencies, depth + 1));
+                                args.Add(ParseConcat(entry, tokens, ref position, dependencies, depth + 1));
                             }
                         }
                         Expect(tokens, ref position, TokenKind.RParen);
+                        if (SqlExprFunctions.ArityProblem(function, args.Count) is { } arity)
+                            throw new BifrostExecutionError($"Computed column entry '{entry}': {arity}");
                         return new SqlExpr.Fn(function, args);
                     }
 
@@ -412,8 +438,10 @@ public static class ComputedColumnConfigCollector
         {
             try
             {
+                // The cast keeps a whole number a long: a conditional of decimal and long is a
+                // decimal, which SQLite binds as text.
                 return text.Contains('.', StringComparison.Ordinal)
-                    ? decimal.Parse(text, System.Globalization.CultureInfo.InvariantCulture)
+                    ? (object)decimal.Parse(text, System.Globalization.CultureInfo.InvariantCulture)
                     : long.Parse(text, System.Globalization.CultureInfo.InvariantCulture);
             }
             catch (Exception ex) when (ex is FormatException or OverflowException)

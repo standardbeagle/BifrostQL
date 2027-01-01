@@ -228,6 +228,11 @@ public sealed class SqlServerDialect : SqlDialectBase
     };
 
     /// <inheritdoc />
+    /// <remarks>T-SQL's <c>ROUND</c> has no one-argument form.</remarks>
+    private protected override string RenderCall(string name, SqlExpr.Fn fn, IDbTable table, IReadOnlyList<string> args)
+        => base.RenderCall(name, fn, table, fn.Name == "ROUND" && args.Count == 1 ? new[] { args[0], "0" } : args);
+
+    /// <inheritdoc />
     /// <remarks>SQL Server CAST targets: <c>NVARCHAR(MAX)</c> for text, <c>INT</c> for integer
     /// (the ANSI <c>TEXT</c>/<c>INTEGER</c> the base emits are not T-SQL CAST types).</remarks>
     protected override string RenderCastType(SqlExprType type) => type switch

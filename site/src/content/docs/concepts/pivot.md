@@ -225,7 +225,7 @@ truncating, because a truncated pivot would silently drop columns and
 misrepresent the data:
 
 ```text
-Pivot column '<pivotColumn>' has 101 distinct values in scope, exceeding the limit of 100. Add a filter to narrow the pivot column, or pivot on a lower-cardinality column.
+Pivot column '<pivotColumn>' has more than 100 distinct values in scope, the most one pivot can have. Add a filter to narrow the pivot column, or pivot on a lower-cardinality column.
 ```
 
 Add a `filter` to narrow the pivot column, or choose a lower-cardinality column.

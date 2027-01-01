@@ -1,0 +1,95 @@
+{
+  "name": "json-attachments",
+  "posterAt": 47.2,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5416/",
+    "upstreamReadyMs": 420000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5416/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "JSON and attachments you can read",
+      "sub": "BifrostQL is a .NET library that serves your SQL database as an API, with a desktop app for editing JSON and viewing binary attachments."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Ada Park calls: how many does the Trail tent sleep, what does it look like, and what does the camp stove burn? <#0.2#> Ben's query gives squashed JSON and \"395 bytes\"."
+      },
+      {
+        "id": "n2",
+        "text": "BifrostQL is a .NET library that serves your SQL database as an API, with this desktop app included. Ben opens the same product_docs table."
+      },
+      {
+        "id": "n3",
+        "text": "First, how many does the Trail tent sleep? Ben checks its Specs."
+      },
+      {
+        "id": "n3b",
+        "text": "That's much easier to read. <#0.15#> The panel lays it out: sleeps 2, weighs 2.4 kilos, green and orange.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n4",
+        "text": "Turns out the supplier just told Ben it sleeps three. Ben hits Edit, bumps 2 to 3, and saves."
+      },
+      {
+        "id": "n4b",
+        "text": "Right away, the panel shows 3."
+      },
+      {
+        "id": "n5",
+        "text": "To see what it looks like, Ben pulls up Content."
+      },
+      {
+        "id": "n5b",
+        "text": "There's the whole tent right on screen. <#0.15#> That beats staring at \"395 bytes\".",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n6",
+        "text": "How does BifrostQL know it's a picture? In Hex view, <#0.2#> the three bytes after the first, 50 4E 47, are the letters P, N, G."
+      },
+      {
+        "id": "n7",
+        "text": "That leaves Ada's question about what the camp stove burns. Its manual is a PDF, sitting one row down."
+      },
+      {
+        "id": "n7b",
+        "text": "It renders right in the panel. Ben flips to Next page, <#0.15#> and page two answers it: gas, from a screw-on canister."
+      },
+      {
+        "id": "n8",
+        "text": "Ben runs the first query again. <#0.2#> The raw line now says sleeps 3: the edit went into the table itself.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n9",
+        "text": "Your own app can show the same picture too. It lives at /_blob/product_docs/content with the row's I.D."
+      },
+      {
+        "id": "n10",
+        "at": "card-outro+0.35",
+        "text": "Ada gets all three answers, and nobody reads raw bytes aloud."
+      }
+    ]
+  }
+}

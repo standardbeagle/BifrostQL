@@ -1,161 +1,168 @@
 ---
 title: "JSON Documents and SQL Blob Attachments in BifrostQL"
-description: "View and edit JSON cells in the BifrostQL grid, preview blob images inline, and stream Range-capable downloads over /_blob with GraphQL auth."
+description: "View and edit JSON, XML, and long text in the BifrostQL workbench, preview blob images and PDFs, and stream byte-range downloads over /_blob."
 ---
 
 import DemoVideo from '../../../../components/DemoVideo.astro';
 
-The grid detects JSON, XML, long text, and binary files in a cell and opens
-each in its own viewer and editor without leaving the table.
-
-## JSON documents
-
-A cell is treated as JSON when its column is a native `json`/`jsonb` type, maps
-to the `JSON` GraphQL scalar, or when text in an ordinary string column (such
-as a SQLite or PostgreSQL `TEXT` column) parses as a JSON object (`{...}`) or
-array (`[...]`).
+Suppose your SQL database stores JSON spec sheets, XML care instructions, long notes, and binary files right inside table columns. The BifrostQL workbench detects each format and opens it in an inline viewer or editor, and the `/_blob` endpoint serves binary columns over direct HTTP links under the same security rules as GraphQL. If you'd rather keep large files on local disk or in object storage instead of inside SQL rows, use [File storage](/BifrostQL/guides/file-storage/), which can still serve those file columns through `/_blob`.
 
 <DemoVideo
-  scene="workbench-json"
-  title="JSON in the grid: hover preview, side panel, format, save"
-  description="JSON cells pretty-print in a hover card, expand into a side panel or full screen, and edit in place — Format re-indents and Save writes back through the ordinary mutation pipeline."
+  scene="json-attachments"
+  title="JSON and attachments you can read"
+  description="BifrostQL's desktop app formats and edits JSON columns and renders PNG images and PDF manuals from their bytes, and BifrostQL serves each attachment at its own URL."
 />
 
-- **Hover** a JSON cell and the document pretty-prints in a preview card.
-- **Expand** opens the side panel (480px), with a full-screen dialog toggle for
-  large documents; Up/Down arrow keys walk the same column across rows while
-  viewing.
-- **Edit** in place: **Format** re-indents without altering numeric literals,
-  and **Save** writes back through the table's GraphQL update mutation — no
-  separate JSON endpoint.
+## Try it on product_docs
 
-## XML and long text
+The walkthrough below uses SQL Server so the exact row labels and byte counts match the video. Run [shop.sql](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/quickstart/db/shop.sql) first, then run [product-docs.sql](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/json-attachments/db/product-docs.sql) in the same database to add `product_docs` with three rows:
 
-- **XML** is detected from the value: a string that starts with `<?xml`, or
-  that starts with `<`, ends with `>`, and contains `</`. In an ordinary string
-  column the cell truncates at 80 characters with a hover preview card.
-  Expanding opens the 480px side panel with line breaks between tags (`>\n<`),
-  and **Edit** offers **Format** (the record form editor also offers
-  **Minify**).
-- **Long text.** Columns the server flags as large values are omitted from the
-  grid page query, display a `content` placeholder, and load on demand when
-  expanded into the 480px side panel for reading, copying, and editing. The
-  server decides the flag per database: PostgreSQL and SQLite `text` is an
-  ordinary string type and renders inline in the grid.
+- Row `1` (`Trail tent`) stores JSON starting with `"sleeps": 2` in `specs`, XML in `care_xml`, long plain text in `notes`, `tent.png` in `file_name`, and a 395-byte PNG in `content`.
+- Row `2` (`Camp stove`) stores JSON in `specs`, `stove-manual.pdf` in `file_name`, and a 1,094-byte, two-page PDF in `content`.
+- Row `3` (`Headlamp`) stores `[1,2,3]` in `specs`, `NULL` in `file_name`, and five unknown bytes in `content`.
 
-## Images and documents stored in the database
+Start the BifrostQL desktop app, follow [connect to the shop database](/BifrostQL/guides/desktop-app/#connect-to-the-shop-database), and open the `Product Docs` table.
 
-Blob columns (`binary`, `varbinary`, `image`, `blob`, `tinyblob`, `mediumblob`,
-`longblob`, and `bytea`) are excluded from the grid page query and fetched on
-demand when expanded. An expanded binary value is sniffed by its magic bytes —
-never by a column name or a stored MIME string — so a blob that is not a
-supported image renders as a size card:
+If you want to try the viewer without running SQL scripts, open the **IoT Sensors** Quick Start SQLite sample in the BifrostQL desktop app, which ships with JSON in its `specifications`, `metadata`, and `configuration` columns plus PNG photos and PDF documents in `attachments`. Open `attachments`, then click **Expand content** on a binary cell.
 
-- PNG, JPEG, GIF, and WebP render inline in the content panel and in the record
-  form's binary field.
-- PDFs and unknown blobs show a typed size card.
-- Binary columns cannot be edited in the content panel or the record form.
-- Every binary value has a **Download** button in the content panel that saves
-  the file with the extension its magic bytes indicate (`.png`, `.jpg`, `.gif`,
-  `.webp`, `.pdf`, or `.bin`).
+You can also use any table of your own that has a primary key and a JSON or binary column, substituting your table, column, and key names in the steps below.
 
-<DemoVideo
-  scene="workbench-attachments"
-  title="Images and PDFs stored as blobs, previewed and downloaded"
-  description="The attachments table keeps files in a blob column: expanding a row previews photos inline, row navigation walks to a PDF, and Download saves it as a real file."
-/>
+### View and edit JSON and long text
 
-## Binary links — the second encoding
+In `Product Docs`, the `Specs` cells and row `1`'s `Care XML` and `Notes` cells show expand buttons because their values are formatted or cut off by the column width. The `Content` column displays an italic `content` placeholder because large binary values aren't fetched with the grid page; they load on demand when you expand a cell.
 
-Blob content is available two ways, and both share one read path and one
-security model:
+1. Hover the `Specs` cell on row `1` (`Trail tent`). A preview card appears showing `JSON`, `99 chars`, and the pretty-printed object with `2.40` preserved.
+2. Click **Expand content** to open the 480px side panel. The panel header shows the column label, detected format, size, and the row's file name: `Specs`, `JSON`, `99 chars`, and `· tent.png`.
+3. Click **Edit**, change the `2` after `"sleeps"` to `3`, click **Format** to re-indent, and click **Save**. BifrostQL saves the edit through the same GraphQL update as any other cell.
+4. Click **Expand content** on row `1`'s `Notes` cell to open long plain text in the same side panel.
 
-- **Base64 through GraphQL** — what the grid and content panel consume. Every
-  read path materializes blob columns as base64 at a single conversion point.
-- **Direct binary links** — `GET` and `HEAD` requests to
-  `/_blob/{table}/{column}?k.<graphQlName>=…` stream the raw bytes (or response
-  headers only for `HEAD`). The endpoint applies the same authentication,
-  tenant filter, soft-delete filter, and row or column authorization policy as
-  a GraphQL read of that row; a pipeline denial answers the same `404` as a
-  missing row. Pass every primary-key column using its GraphQL name
-  (`k.<graphQlName>`) — a database column name that differs from its GraphQL
-  name, a missing composite-key column, or a duplicated key parameter returns
-  `404`.
+### Preview and download binary files
 
-A [file column](/BifrostQL/guides/file-storage/) is served at the same address:
-the endpoint reads the row's file pointer through the same pipeline
-`_fileDownload` uses, then streams the object it names from the column's storage
-bucket, so a file kept in local storage has an address a browser can load. See
-[Serve files to the browser](/BifrostQL/guides/file-storage/#serve-files-to-the-browser).
+1. Click **Expand content** on the `Content` cell for row `1` (`Trail tent`). The side panel renders the image inline with the header `PNG image`, `395 bytes`, and `· tent.png`.
+2. Click **Download**. Your browser saves `tent.png` (395 bytes).
+3. Click **Next row** (or press the Down arrow key; **Previous row** and Up step back) to move to row `2` in the same column. The side panel shows `PDF document` (`1.1 KB`) with page thumbnails and `Page 1 of 2` navigation.
+4. Click **Next row** again for row `3`. Because those five bytes match no image or PDF format, the side panel shows a size card with `Binary content · 5 bytes` and the message `Use Download to save and open the file.`
+
+### Fetch the same file over HTTP
+
+The desktop workbench mounts `/_blob` by default with `RequireAuth = false` on loopback, so you can download row `1`'s PNG straight from a terminal. Port `5000` is the desktop app's default; use your own if you started it with `--port`:
+
+```bash
+curl -f -o tent.png 'http://127.0.0.1:5000/_blob/product_docs/content?k.id=1'
+```
+
+The `-f` flag tells `curl` to exit with an error on HTTP failures instead of saving an error response into `tent.png`. When the request succeeds, you get the same 395-byte PNG. If `curl` fails with `404`, check that the table name, column name, and `k.id=1` key parameter match your GraphQL schema and that the cell isn't `NULL`.
+
+## How the workbench handles each format
+
+Expanded JSON, XML, long plain text, and binary cells all open in the same side panel. From the panel header, **Full screen** widens the view into a full-screen dialog, and **Copy** copies the value. In ordinary string columns, JSON and XML cells truncate at 80 characters in the grid and show a hover preview card.
+
+### JSON documents
+
+BifrostQL treats a cell as JSON when its column uses a native `json` or `jsonb` type, maps to the `JSON` GraphQL scalar, or holds text in an ordinary string column (such as SQL Server `NVARCHAR(MAX)` or PostgreSQL and SQLite `TEXT`) that parses as a JSON object (`{...}`) or array (`[...]`).
+
+In **Edit** mode, **Format** re-indents without altering numeric literals such as `2.40` or large integers such as `12345678901234567890`. For a native JSON column, BifrostQL sends the exact text you type to the database so a quoted `"123"` stays a string and large integers aren't rounded on the way, though the database itself may normalize how it stores the value (PostgreSQL `jsonb` does).
+
+When you open a long JSON column in the record form (the row's **Edit** dialog), the editor also offers **Minify** alongside **Format**.
+
+#### When the JSON doesn't parse
+
+If an edit leaves the document invalid, the workbench tells you why instead of silently reformatting or failing:
+
+- **Format in the side panel:** leaves your text unchanged and displays `Can't format: not valid JSON. <reason>.`
+- **Save in a text column (side panel):** displays `Not valid JSON: <reason>. Fix it, or save it as it is.` alongside a **Save as is** button that stores the value anyway.
+- **Save in a native JSON column (side panel):** refuses the update and displays `Not saved: not valid JSON. <reason>. This column holds JSON only.`
+- **Text column in the record form:** displays `Not valid JSON: <reason>. Save stores it as plain text.`
+
+### XML documents
+
+BifrostQL detects XML from the cell value when a string starts with `<?xml`, or when it starts with `<`, ends with `>`, and contains `</`. Expanding an XML cell opens the side panel with line breaks placed between tags, and **Edit** offers **Format**, **Cancel**, and **Save**. Short string columns such as `care_xml` (`NVARCHAR(400)`) open as a single-line input in the record form.
+
+### Long plain text
+
+Plain text columns, including `NVARCHAR(MAX)` (like `notes`) and PostgreSQL or SQLite `TEXT`, load with the grid page and render inline without a hover preview card. Whenever a column's width cuts off a cell's text, the cell gets an expand button that opens in the side panel so you can read, copy, or edit it without leaving the table. You can also edit long plain text in the record form.
+
+### Binary blobs
+
+SQL engines name binary columns differently, so BifrostQL recognizes `binary`, `varbinary`, `image`, `blob`, `tinyblob`, `mediumblob`, `longblob`, and `bytea`. Small fixed-length binary columns still load with the grid page, while large binary columns (non-text columns the server marks as large, such as `VARBINARY(MAX)`) show `Loading content…` in the side panel while a large value is fetched.
+
+BifrostQL reads a binary value's magic bytes (the opening bytes that identify a file format) to decide how to display it, whatever the column is called. PNG, JPEG, GIF, and WebP images render inline in the side panel, and PDF documents open with page thumbnails plus **Previous page**, `Page 1 of N`, and **Next page** controls. Any other binary format, or a PDF the viewer can't display, shows a size card with the byte count prompting you to download the file.
+
+Every binary value in the side panel includes **Preview** and **Hex view** tabs so you can inspect byte offsets, hex bytes, and ASCII text, and **Find in loaded bytes** searches the bytes the panel has loaded for that value. Binary columns are read-only in both the side panel and the record form; the record form shows `Binary fields are read-only in this editor.` alongside the value's real byte size (395 bytes for the tent photo).
+
+Clicking **Download** in the side panel names the saved file from the row's `file_name`, `filename`, `fileName`, or `original_filename` column when one has a value (such as `tent.png` or `stove-manual.pdf`). When the row has no file name (row `3`'s `file_name` is `NULL`), BifrostQL builds `<row label>-<column><ext>` from the key column's label and value (such as `ID 3`) plus the extension from magic-byte detection (`.png`, `.jpg`, `.gif`, `.webp`, `.pdf`, or `.bin`), so row `3` downloads as `ID 3-content.bin`.
+
+## Download blobs directly over /_blob
+
+When you want a direct URL that a browser, an `<img>` tag, or `curl` can load without base64 decoding, send `GET` or `HEAD` to `/_blob/{table}/{column}?k.<graphQlName>=…` to stream the raw bytes (or headers only for `HEAD`). GraphQL queries still return binary columns as base64 strings (for example, a binary column named `scan` on a table of your own returns `"scan": "JVBERi0="`), which is how the workbench side panel loads them.
+
+Pass every primary-key column using its GraphQL name (`k.<graphQlName>`), including every part of a composite key. A column's GraphQL name is its name in the API, which you see in GraphiQL or a GraphQL query; for the shop tables, it's the database name.
+
+Every `/_blob` request runs the same security checks as a GraphQL read: authentication, tenant filtering that limits rows to the caller's tenant, soft-delete filtering that hides rows marked deleted, and row or column access rules. Requests return `401 Unauthorized` when sign-in is required and the caller isn't signed in, or when the credentials sent can't be matched to a user. Any other refusal or missing target returns `404 Not Found` (see [HTTP status codes](#http-status-codes)).
+
+When `ServeFileColumns` is enabled, `/_blob` also serves [file columns](/BifrostQL/guides/file-storage/) at the same address. It reads the row's file pointer under the same access checks and streams the object from its storage bucket so browsers can load files stored on local disk or in object storage directly. See [Serve files to the browser](/BifrostQL/guides/file-storage/#serve-files-to-the-browser).
 
 ### Range requests
 
-The endpoint advertises `Accept-Ranges: bytes` and answers single-range
-requests (`bytes=a-b`, `bytes=a-`, `bytes=-n`) with `206 Partial Content` and a
-`Content-Range` header for resumable downloads. A malformed or multi-range
-`Range` header serves the full `200 OK` body; a syntactically valid range
-outside the blob's length returns `416 Range Not Satisfiable` with
-`Content-Range: bytes */<total>`. `HEAD` requests run the same auth, size-cap,
-sniffing, and range checks and return headers without a body.
+The endpoint advertises `Accept-Ranges: bytes` so clients can fetch a byte slice (a range request) or resume a download. A single range (`bytes=a-b`, `bytes=a-`, or `bytes=-n`) inside the value returns `206 Partial Content` with a `Content-Range` header; one outside the value returns `416 Range Not Satisfiable` (see [HTTP status codes](#http-status-codes)). A malformed `Range` header (such as `Range: nonsense`) or a multi-range header returns the full `200 OK` body.
+
+`HEAD` takes the same path as `GET` up to the body, including authentication, size-cap, magic-byte, and range checks, and returns headers without a body. Any method other than `GET` or `HEAD` returns `405 Method Not Allowed` with `Allow: GET, HEAD`.
 
 ```bash
-# Download row 1's photo to a file:
-curl -o photo.png 'http://127.0.0.1:5000/_blob/attachments/content?k.attachment_id=1'
+# Inspect headers for row 1's PNG without transferring the body:
+curl -I 'http://127.0.0.1:5000/_blob/product_docs/content?k.id=1'
 
-# Inspect headers without transferring the body:
-curl -I 'http://127.0.0.1:5000/_blob/attachments/content?k.attachment_id=1'
+# Fetch the first 10 bytes of row 1's PNG:
+curl -D - -o chunk.bin -H 'Range: bytes=0-9' \
+  'http://127.0.0.1:5000/_blob/product_docs/content?k.id=1'
 
-# Resume a large download from byte 1048576 and write the range to a file:
-curl -D - -o chunk.bin -H 'Range: bytes=1048576-' \
-  'http://127.0.0.1:5000/_blob/attachments/content?k.attachment_id=1'
+# Resume from byte 10, or fetch only the last 5 bytes (bytes 390-394/395):
+curl -D - -o rest.bin -H 'Range: bytes=10-' \
+  'http://127.0.0.1:5000/_blob/product_docs/content?k.id=1'
+curl -D - -o tail.bin -H 'Range: bytes=-5' \
+  'http://127.0.0.1:5000/_blob/product_docs/content?k.id=1'
 
-# Address a composite primary key (every key column by GraphQL name):
-curl -o attachment.bin \
-  'http://127.0.0.1:5000/_blob/order_attachments/content?k.order_id=7&k.line_no=2'
+# Pattern for a table of your own with a composite primary key (order_scans isn't in product-docs.sql):
+curl -f -o scan.bin \
+  'http://127.0.0.1:5000/_blob/order_scans/scan?k.order_id=1&k.line_no=2'
 ```
 
-Expected response headers for a satisfiable range request on a 2 MiB PNG:
+The `bytes=0-9` request on row `1`'s 395-byte PNG returns these headers:
 
 ```text
 HTTP/1.1 206 Partial Content
 Accept-Ranges: bytes
 Cache-Control: private, no-store
-Content-Disposition: inline; filename="attachments-content.png"
-Content-Length: 1048576
-Content-Range: bytes 1048576-2097151/2097152
+Content-Disposition: inline; filename="product_docs-content.png"
+Content-Length: 10
+Content-Range: bytes 0-9/395
 Content-Type: image/png
 X-Content-Type-Options: nosniff
 ```
 
-### Inline vs attachment
+### Inline vs attachment headers
 
-Content types and dispositions come only from magic-byte sniffing, never from a
-column name or stored MIME value. Every response sets
-`X-Content-Type-Options: nosniff` and `Cache-Control: private, no-store`.
+`/_blob` sets `Content-Type` and `Content-Disposition` from the same magic-byte check, along with `X-Content-Type-Options: nosniff` and `Cache-Control: private, no-store`. Unlike the workbench's **Download** button, `/_blob` always builds the filename as `{table}-{column}{ext}` instead of reading a filename column on the row.
 
-- PNG (`image/png`, `.png`), JPEG (`image/jpeg`, `.jpg`), GIF (`image/gif`,
-  `.gif`), and WebP (`image/webp`, `.webp`) render inline with
-  `Content-Disposition: inline; filename="{table}-{column}{ext}"`.
-- PDFs are served as `application/pdf` (`.pdf`) and all other blobs as
-  `application/octet-stream` (`.bin`), both with
-  `Content-Disposition: attachment; filename="{table}-{column}{ext}"` so stored
-  markup can never execute on the app origin.
+| Format | `Content-Type` and extension | `Content-Disposition` | Behavior |
+|---|---|---|---|
+| PNG, JPEG, GIF, WebP | `image/png` (`.png`), `image/jpeg` (`.jpg`), `image/gif` (`.gif`), `image/webp` (`.webp`) | `inline` | Shown in the browser |
+| PDF | `application/pdf` (`.pdf`) | `attachment` | Downloaded |
+| Everything else | `application/octet-stream` (`.bin`) | `attachment` | Downloaded |
+
+A PDF the side panel shows inline still downloads from `/_blob`. Everything else downloads as an attachment because an uploaded HTML or SVG file shouldn't open as a page of your site.
 
 ### Size cap
 
-Responses are capped by `MaxBlobBytes` (default `33554432`, 32 MiB). Values
-over the cap return `413 Payload Too Large`, never a truncated body. The stored
-byte length is measured in the database first (`DATALENGTH` on SQL Server,
-`LENGTH` on PostgreSQL, MySQL, and SQLite), so an oversized value is refused
-without being read into server memory. A second check verifies the decoded byte
-length before base64 decoding in case the row changed between the probe and the
-read.
+`MaxBlobBytes` caps `/_blob` responses at `33554432` bytes (32 MiB) by default. When a value exceeds the cap, `GET` returns `413 Payload Too Large` with the body `The value exceeds the 33554432-byte blob limit.` and `HEAD` returns `413` with no body. File columns served through `/_blob` are held to the same cap.
 
-### Mount the endpoint
+BifrostQL checks the stored size in the database first so an oversized value is refused without being read into memory, then checks the size again on what was read.
 
-Mount the endpoint with `app.UseBifrostBlobs(...)` after `UseBifrostQL()` or
-`UseBifrostEndpoints()` so the authentication middleware runs before it. The
-workbench desktop host serves it by default.
+This cap applies to `/_blob` only. GraphQL queries and the workbench side panel aren't capped by `MaxBlobBytes` and fetch larger blobs as base64; a 34 MB blob can take several seconds while the side panel shows `Loading content…` before opening.
+
+### Mount the endpoint in ASP.NET Core
+
+To serve `/_blob` from your own ASP.NET Core host, call `app.UseBifrostBlobs(...)` after `UseBifrostQL()` or `UseBifrostEndpoints()`:
 
 ```csharp
 using BifrostQL.Server;
@@ -167,48 +174,43 @@ app.UseBifrostBlobs(options =>
 });
 ```
 
-- **Auth inheritance:** When `RequireAuth` is `null` (default), `UseBifrostBlobs`
-  inherits the auth requirement of the GraphQL endpoint it reads from
-  (`Endpoint`, or the single registered endpoint). When no endpoint options are
-  registered, it requires authentication. Setting `RequireAuth` overrides the
-  inherited value, though an unprojectable credential is still refused with
-  `401`.
-- **Multi-endpoint startup check:** When multiple GraphQL endpoints are
-  registered and `Endpoint` is unset, or when `Endpoint` names a path no
-  endpoint is registered under, `UseBifrostBlobs` throws
-  `InvalidOperationException` at startup rather than starting and failing every
-  request.
+By default `RequireAuth` is `null`, so `UseBifrostBlobs` inherits the authentication requirement of `Endpoint`, or of the single registered GraphQL endpoint when `Endpoint` is unset. When no endpoint options are registered, it fails closed and requires a signed-in user BifrostQL recognizes so blobs aren't exposed by accident. Setting `RequireAuth` overrides that inherited setting.
+
+To catch a misconfigured host early instead of failing every request at runtime, `UseBifrostBlobs` throws `InvalidOperationException` at startup when multiple GraphQL endpoints are registered and `Endpoint` is unset, or when `Endpoint` names a path with no registered endpoint.
+
+## Reference
 
 ### BifrostBlobOptions
 
 | Option | Type | Default | Behavior |
 |---|---|---|---|
-| `Path` | `string` | `"/_blob"` | Base URL path prefix intercepted by the middleware. |
-| `RequireAuth` | `bool?` | `null` | Overrides whether callers must present a projected Bifrost user context. `null` inherits from the served GraphQL endpoint and fails closed when no endpoint options are registered. |
-| `Endpoint` | `string?` | `null` | Registered GraphQL endpoint path used to resolve the model and connection. `null` selects the single registered endpoint; required when multiple endpoints are registered. |
-| `MaxBlobBytes` | `int` | `33554432` (32 MiB) | Maximum decoded blob size in bytes. Values above this limit return `413 Payload Too Large`. |
-| `ServeFileColumns` | `bool` | `true` | Also serve file columns: the object the row's file pointer names, from its storage bucket. `false` serves binary columns only. |
+| `Path` | `string` | `"/_blob"` | Base URL path prefix for blob requests. |
+| `RequireAuth` | `bool?` | `null` | Override authentication (`true` or `false`); `null` inherits from the target GraphQL endpoint. |
+| `Endpoint` | `string?` | `null` | Registered GraphQL endpoint path for the model and connection; `null` selects the sole endpoint. |
+| `MaxBlobBytes` | `int` | `33554432` (32 MiB) | Maximum byte size for a served blob or file column. |
+| `ServeFileColumns` | `bool` | `true` | Stream file-column objects from storage alongside binary columns when `true`. |
 
 ### HTTP status codes
 
 | Status | Cause |
 |---|---|
-| `200 OK` | Full blob response (or headers only for `HEAD`). Also returned when a `Range` header is malformed or requests multiple ranges. |
-| `206 Partial Content` | Satisfiable single-range request; includes `Content-Range: bytes <start>-<end>/<total>`. |
-| `401 Unauthorized` | Caller lacks a projected identity when auth is required, or presented an unprojectable credential (even when `RequireAuth` is `false`). |
-| `404 Not Found` | Wrong URL path shape, unknown or read-denied table or column, a column that is neither binary nor a file column, a file pointer that is `NULL`, corrupt, or names an object the bucket no longer holds, table without a primary key, missing/duplicated/unparseable `k.<graphQlName>` parameter (including a DB column name that differs from the GraphQL name), absent row, `NULL` or masked value, invalid base64, or pipeline denial. |
-| `405 Method Not Allowed` | HTTP method is not `GET` or `HEAD`; sets `Allow: GET, HEAD`. |
-| `413 Payload Too Large` | Stored or decoded blob exceeds `MaxBlobBytes`. |
-| `416 Range Not Satisfiable` | Syntactically valid `Range` header falls outside the blob's byte length; sets `Content-Range: bytes */<total>`. |
-| `500 Internal Server Error` | Unexpected failure while reading the blob (for example, a database fault mid-read). |
-| `503 Service Unavailable` | `IQueryIntentExecutor` is not registered, or the target endpoint's model failed to load. |
+| `200 OK` | Full blob body (headers only for `HEAD`), including malformed or multi-range `Range` headers. |
+| `206 Partial Content` | Requested single byte range with `Content-Range: bytes <start>-<end>/<total>`. |
+| `401 Unauthorized` | When sign-in is required and the caller isn't signed in, or when the credentials sent can't be matched to a user. |
+| `404 Not Found` | Unresolved or denied URL, key, column, or row (see cases below). |
+| `405 Method Not Allowed` | HTTP method other than `GET` or `HEAD`; sets `Allow: GET, HEAD`. |
+| `413 Payload Too Large` | Stored or read value exceeds `MaxBlobBytes`; `GET` returns the limit message, `HEAD` has no body. |
+| `416 Range Not Satisfiable` | Valid `Range` header outside the blob's length; sets `Content-Range: bytes */<total>` (for example, `bytes=999999-` on row `1`'s 395-byte PNG returns `Content-Range: bytes */395`). |
+| `500 Internal Server Error` | The database failed while the value was read. |
+| `503 Service Unavailable` | Database model couldn't be loaded for the target endpoint. |
 
-The **IoT Sensors** Quick Start schema ships with both: JSON documents in its
-`specifications`, `metadata`, and `configuration` columns, and PNG photos and
-PDF documents in its `attachments` table.
+Missing targets and access denials share the same `404 Not Found` response (`GET` returns the body `Not found.`; `HEAD` has no body) so callers can't tell a missing row from a hidden one. You get `404` in three cases:
+
+- **Wrong address or column:** the URL doesn't match `/_blob/{table}/{column}`, the table or column is unknown or read-denied, the column isn't a binary or file column, or the table has no primary key.
+- **Wrong key:** a `k.<graphQlName>` parameter is missing, duplicated, or unreadable, or part of a composite key is omitted.
+- **Nothing to show or no access:** the row doesn't exist or is hidden by a tenant, soft-delete, or authorization filter, the cell is `NULL`, or a file column has no stored file.
 
 ## Related
 
-- [Data workbench overview](/BifrostQL/guides/workbench/)
-- [File storage](/BifrostQL/guides/file-storage/) — the server-side upload /
-  download surface over file-tagged columns.
+- [Data workbench overview](/BifrostQL/guides/workbench/): Grid navigation, filtering, saved queries, and the rest of the desktop workbench.
+- [File storage](/BifrostQL/guides/file-storage/): Storing uploads on local disk or in object storage instead of SQL rows and serving them through `_fileDownload` or `/_blob`.

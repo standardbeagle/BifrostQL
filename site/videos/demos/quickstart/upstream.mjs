@@ -18,7 +18,7 @@ import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {gql, portFree, runUpstream} from '../../stage/stage.mjs';
 import {consolePage, settingsPage, sourcePage, terminalPage} from '../../stage/console-page.mjs';
-import {queriesPage} from './queries-page.mjs';
+import {countQueries, queriesPage} from '../../stage/queries.mjs';
 import {schemaPage, sqlServerSchema} from '../../stage/schema-page.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -113,27 +113,10 @@ await runUpstream('quickstart', WORK, async (stage) => {
   // tables read, in order, with the rows each query returned.
   const measured = [];
   const measure = async (title, orders) => {
-    db.sql('ALTER DATABASE SCOPED CONFIGURATION CLEAR PROCEDURE_CACHE;\nGO\n');
-    const answer = await gql(`${URL_}/graphql`, `{ orders(limit: ${orders}) { data { id status customers { name } order_items { data { quantity products { name price } } } } } }`);
-    if (answer.orders.data.length !== orders) throw new Error(`asked for ${orders} orders, got ${answer.orders.data.length}`);
-    const ran = db.sql(`SET NOCOUNT ON;
-SELECT CONVERT(varchar(100), s.sql_handle, 1), s.execution_count, s.last_rows, s.last_elapsed_time,
-  LEFT(SUBSTRING(q.tail, 1, 200), CHARINDEX(']', q.tail) - 1), REPLACE(REPLACE(LEFT(q.text, 200), CHAR(10), ' '), CHAR(13), ' ')
-FROM sys.dm_exec_query_stats s CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) t CROSS APPLY sys.dm_exec_plan_attributes(s.plan_handle) a
-CROSS APPLY (SELECT SUBSTRING(t.text, s.statement_start_offset / 2 + 1, (IIF(s.statement_end_offset = -1, DATALENGTH(t.text), s.statement_end_offset) - s.statement_start_offset) / 2 + 1)) p(text)
-CROSS APPLY (SELECT p.text, RIGHT(p.text, CHARINDEX(REVERSE('[dbo].['), REVERSE(p.text)) - 1)) q(text, tail) -- from the last table it names, the one it reads
-WHERE a.attribute = 'dbid' AND a.value = DB_ID() AND t.text LIKE '%[[]orders]%' AND t.text NOT LIKE '%dm_exec_query_stats%'
-ORDER BY s.sql_handle, s.statement_start_offset;
-GO
-`).split('\n').filter((l) => l.startsWith('0x')).map((l) => {
-      const [batch, times, rows, us, table, sql] = l.split('\t');
-      return {batch, times: Number(times), rows: Number(rows), us: Number(us), sql, table};
-    });
-    const run = {title, limit: orders, batches: new Set(ran.map((q) => q.batch)).size, times: ran.map((q) => q.times), tables: ran.map((q) => q.table), us: ran.map((q) => q.us),
-      rows: Object.fromEntries(ran.map((q) => [q.table, q.rows]))};
-    console.log('queries', JSON.stringify(run), JSON.stringify(ran.map((q) => q.sql)));
-    measured.push(run);
-    return run;
+    measured.push(await countQueries(db, {title, limit: orders, table: 'orders'}, async () => {
+      const answer = await gql(`${URL_}/graphql`, `{ orders(limit: ${orders}) { data { id status customers { name } order_items { data { quantity products { name price } } } } } }`);
+      if (answer.orders.data.length !== orders) throw new Error(`asked for ${orders} orders, got ${answer.orders.data.length}`);
+    }));
   };
   // The same request on the shop's five orders, then after 4,995 more
   // orders, removed again: the rest of the film goes on with the five.

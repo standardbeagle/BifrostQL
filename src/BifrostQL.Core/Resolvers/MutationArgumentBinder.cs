@@ -124,7 +124,7 @@ namespace BifrostQL.Core.Resolvers
         public const string PartialPrimaryKeyCode = "PARTIAL_PRIMARY_KEY";
 
         /// <summary>
-        /// <see cref="BifrostExecutionError.ErrorCode"/> for an update that supplies no non-key column.
+        /// <see cref="BifrostExecutionError.ErrorCode"/> for an update that supplies nothing the caller may set.
         /// </summary>
         public const string NoUpdateColumnsCode = "NO_UPDATE_COLUMNS";
 

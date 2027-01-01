@@ -197,6 +197,13 @@ namespace BifrostQL.Core.Model
         public string DefaultSchema { get; init; } = SchemaPrefixOptions.Disabled.DefaultSchema;
 
         /// <summary>
+        /// The path of the endpoint whose <see cref="Schema.ProfileModelCache"/> built this model;
+        /// null for a model built any other way. Read for what a write starts
+        /// (<see cref="Workflows.WriteEndpoint"/>).
+        /// </summary>
+        internal string? EndpointPath { get; set; }
+
+        /// <summary>
         /// GraphQL name → table. Every table's own <see cref="IDbTable.GraphQlName"/> (the
         /// field name the schema emits, unique after <see cref="DeduplicateTableGraphQlNames"/>)
         /// is registered first and always wins. A table outside <see cref="DefaultSchema"/> is
@@ -305,7 +312,8 @@ namespace BifrostQL.Core.Model
             if (index.Ambiguous.Contains(tableName))
                 throw new Resolvers.BifrostExecutionError(
                     $"Table name '{tableName}' is ambiguous: more than one schema defines a table named " +
-                    $"'{tableName}'. Resolve it with the schema-qualified lookup (schema, name) rather than a bare name.");
+                    $"'{tableName}'. Resolve it with the schema-qualified lookup (schema, name) rather than a bare name. " +
+                    "A name in config or a workflow step is written as schema.name.");
             return index.ByBare.TryGetValue(tableName, out var table)
                 ? table
                 : throw new ArgumentOutOfRangeException(nameof(tableName), tableName, $"failed table lookup on db name: {tableName}");
@@ -1074,12 +1082,10 @@ namespace BifrostQL.Core.Model
         /// what every consumer joins on — so on a composite bridge the join is broader than
         /// the relationship: it matches every row agreeing on the first column while ignoring
         /// the rest of the key (a tenant discriminator, typically). Auto-detection never
-        /// produces such a link (it filters composite FKs out); only an explicit
-        /// <c>many-to-many:</c> metadata declaration can, because it resolves its legs through
-        /// <c>SingleLink.ChildId</c>/<c>ParentId</c>. The flag exists so a consumer whose
-        /// correctness depends on the join being EXACT — LDAP group membership, where a
-        /// too-broad join publishes foreign entries' DNs — can refuse the link at model load
-        /// instead of silently joining on a partial key.</para>
+        /// produces such a link (it filters composite FKs out), and model load refuses a
+        /// <c>many-to-many:</c> metadata declaration that does. The flag is what that refusal, the
+        /// LDAP group-membership check and the query-time guard read, so no path ever joins on a
+        /// partial key.</para>
         /// </summary>
         public bool IsComposite { get; init; }
 

@@ -402,7 +402,7 @@ Every request to `/_blob/{table}/{column}` and every `_fileDownload` query enfor
 
 On `_fileDownload`, `expirationMinutes` defaults to 15, must be positive, and is clamped to `maxurlexpiry` (default 60 minutes) and never beyond seven days. Keep it short because the URL grants access without a session.
 
-Set `BifrostBlobOptions.ServeFileColumns = false` to serve binary SQL columns only; see [Binary links](/BifrostQL/guides/workbench/content-and-attachments/#binary-links--the-second-encoding) for options and status codes.
+Set `BifrostBlobOptions.ServeFileColumns = false` to serve binary SQL columns only; see [Binary links](/BifrostQL/guides/workbench/content-and-attachments/#download-blobs-directly-over-_blob) for options and status codes.
 
 ### Serve files from your own ASP.NET Core route
 

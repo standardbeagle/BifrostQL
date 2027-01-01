@@ -1,0 +1,89 @@
+WEBVTT
+
+00:00:00.011 --> 00:00:02.592
+In the Returns table, Dana sees return 1:
+
+00:00:02.592 --> 00:00:04.354
+"The burner arrived dented,"
+
+00:00:04.354 --> 00:00:06.180
+order item 3, and no address.
+
+00:00:06.480 --> 00:00:08.041
+Where does the new stove go?
+
+00:00:08.665 --> 00:00:11.147
+The camping shop has fifteen tables,
+
+00:00:11.147 --> 00:00:13.767
+and nobody remembers how they connect.
+
+00:00:13.767 --> 00:00:16.457
+BifrostQL, an open source .NET library,
+
+00:00:16.457 --> 00:00:18.870
+serves your SQL database as an API.
+
+00:00:18.870 --> 00:00:21.766
+In its desktop app, Dana opens ER diagram.
+
+00:00:22.266 --> 00:00:23.893
+It drew the tables and lines
+
+00:00:23.893 --> 00:00:25.986
+from the database, so nobody had to.
+
+00:00:26.507 --> 00:00:29.454
+That's too many lines for one parcel, so Dana sets
+
+00:00:29.454 --> 00:00:32.224
+Table to Returns and N-hop to 1, one step away.
+
+00:00:32.726 --> 00:00:34.658
+Only Order Items stays beside it.
+
+00:00:36.298 --> 00:00:38.044
+Two steps bring Orders.
+
+00:00:39.337 --> 00:00:40.828
+Three bring Customers.
+
+00:00:42.176 --> 00:00:43.225
+And four bring
+
+00:00:43.525 --> 00:00:44.424
+Addresses.
+
+00:00:44.947 --> 00:00:47.159
+There's Dana's route: from the return,
+
+00:00:47.159 --> 00:00:49.021
+to the order item, to the order,
+
+00:00:49.021 --> 00:00:50.884
+to the customer, to the address.
+
+00:00:51.459 --> 00:00:53.273
+Every line on that route is solid.
+
+00:00:53.273 --> 00:00:55.301
+Solid means a foreign key the database
+
+00:00:55.301 --> 00:00:56.955
+declares, so they can trust it.
+
+00:00:58.314 --> 00:01:00.644
+In the SQL editor, Dana writes the query,
+
+00:01:00.644 --> 00:01:02.405
+one join per step, and runs it.
+
+00:01:02.912 --> 00:01:03.543
+It's
+
+00:01:03.793 --> 00:01:06.282
+Ben Ortiz, 9 Harbor Street, Boston.
+
+00:01:07.150 --> 00:01:09.535
+The new stove goes to Ben, in Boston.
+

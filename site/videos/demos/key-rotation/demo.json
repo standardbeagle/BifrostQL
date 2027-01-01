@@ -1,0 +1,79 @@
+{
+  "name": "key-rotation",
+  "posterAt": 60.0,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5561/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5561/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Rotate data keys without stopping the shop",
+      "sub": "BifrostQL reads your SQL database as a GraphQL API and lets your host rotate data encryption keys while it runs."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Here's the customers table with encrypted emails. BifrostQL reads the shop's SQL database and serves it as a GraphQL API. Someone who knew the data key left, <#0.2#> so normally you'd stop the app and rewrite every row."
+      },
+      {
+        "id": "n2",
+        "text": "In SQL, each email starts with its key number. All 1,200 rows start with AgEA, key 1, while key 2 is AgIA."
+      },
+      {
+        "id": "n3",
+        "text": "We leave traffic running. Two readers check and look up every address while a writer updates rows."
+      },
+      {
+        "id": "n4",
+        "text": "Rotation isn't automatic, so our host adds two admin endpoints. Dana reads addresses in support and gets a 403. Kim, the key administrator, rotates from 1 to 2. <#0.2#> Nobody restarts the app."
+      },
+      {
+        "id": "n5",
+        "text": "New writes take key 2 at once, so adding new customer Dev Shah puts AgIA beside AgEA in SQL. One query reads existing customer Ada on key 1 and Dev on key 2, <#0.2#> both readable.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n6",
+        "text": "Old rows stay on key 1 until a write or Kim's sweep moves them. Fewer rows are affected than re-encrypted, <#0.2#> because the sweep skips rows our writer changed."
+      },
+      {
+        "id": "n7",
+        "text": "In SQL, every customer row now starts with AgIA. Kim runs the sweep again, and nothing's left."
+      },
+      {
+        "id": "n8",
+        "text": "Did anyone notice? Every read was right, and no write failed. <#0.2#> Ada's ciphertext changed, while her email_bidx lookup column stayed the same.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n9",
+        "text": "The lookup key comes from key 1 and old backups need it, so keep the old key files. <#0.15#> This only swaps the data key. A root key change still needs a restart.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n10",
+        "at": "card-outro+0.35",
+        "text": "Kim moved every customer to key 2 without stopping the shop."
+      }
+    ]
+  }
+}

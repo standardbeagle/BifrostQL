@@ -430,7 +430,7 @@ public abstract class SqlDialectBase : ISqlDialect
             SqlExpr.Col col => LowerColumn(col, table, tableAlias),
             SqlExpr.Param p => parameters.AddParameter(p.Value, p.DbType).Name,
             SqlExpr.Lit lit => parameters.AddParameter(lit.Value).Name,
-            SqlExpr.Fn fn => LowerFunction(fn, Lower),
+            SqlExpr.Fn fn => LowerFunction(fn, table, Lower),
             SqlExpr.Cast cast => $"CAST({Lower(cast.Operand)} AS {RenderCastType(cast.TargetType)})",
             SqlExpr.Concat concat => LowerConcat(concat.Parts.Select(Lower).ToList()),
             SqlExpr.Case @case => LowerCase(@case, Lower),
@@ -455,14 +455,21 @@ public abstract class SqlDialectBase : ISqlDialect
         return string.IsNullOrWhiteSpace(tableAlias) ? escaped : $"{EscapeIdentifier(tableAlias)}.{escaped}";
     }
 
-    private string LowerFunction(SqlExpr.Fn fn, Func<SqlExpr, string> lowerOperand)
+    private string LowerFunction(SqlExpr.Fn fn, IDbTable table, Func<SqlExpr, string> lowerOperand)
     {
         // Resolve the dialect name FIRST so an unknown function fails fast (naming the
         // symbol) before any argument is lowered — there is no pass-through path.
         var name = MapFunctionName(fn.Name);
-        var args = fn.Args.Select(lowerOperand);
-        return $"{name}({string.Join(", ", args)})";
+        return RenderCall(name, fn, table, fn.Args.Select(lowerOperand).ToList());
     }
+
+    /// <summary>
+    /// The call of the portable function <paramref name="fn"/> in this dialect's spelling:
+    /// <paramref name="name"/> is the mapped function name, <paramref name="args"/> the lowered
+    /// arguments, and <paramref name="table"/> gives the types of the columns they read.
+    /// </summary>
+    private protected virtual string RenderCall(string name, SqlExpr.Fn fn, IDbTable table, IReadOnlyList<string> args)
+        => $"{name}({string.Join(", ", args)})";
 
     private static string LowerCase(SqlExpr.Case node, Func<SqlExpr, string> lowerOperand)
     {

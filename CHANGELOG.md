@@ -163,6 +163,13 @@ apply each breaking or behaviour-change step on the way.
 
 ### Changed
 
+- **Behavior change: only the approval engine writes `pending_changes`, on every endpoint.** The rule held on an endpoint
+  whose own metadata sets `approval: enabled`. It now holds on every endpoint that serves the table, also where no table
+  requires approval: inserts, updates and deletes through BifrostQL are refused with `ACCESS_DENIED`, a `retain` or `ttl`
+  purge of that table included, and a read returns the changes the caller may see there. `approve` and `reject` work as
+  before, and so does your own SQL. A table named `pending_changes` without all of the queue's columns is not affected
+  on an endpoint without `approval`.
+
 - **Breaking: WordPress and Drupal account data is hidden unless you publish it.** In versions after NuGet
   `0.4.1326`, the columns `user_pass` and `user_activation_key` of `wp_users`, `activation_key` of `wp_signups` and
   `pass` of Drupal's `users_field_data`, and the tables `wp_usermeta` and Drupal's `sessions`, have

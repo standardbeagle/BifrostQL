@@ -1894,8 +1894,8 @@ namespace BifrostQL.Core.Model
             /// database sends it: add a trigger on the outbox that runs
             /// <c>pg_notify('&lt;channel&gt;', '')</c> after insert. A lowercase plain identifier;
             /// model load refuses another value, and the key on a database without notifications.
-            /// A notification only ends an idle wait: a dispatcher backing off after a failure keeps
-            /// its back-off.
+            /// A notification starts a pass at once, even while a failed event waits for its
+            /// retry. Only that event keeps its back-off.
             /// <para>Parsed by <c>OutboxWakeChannel.Parse</c> (model load and the dispatcher).</para>
             /// </summary>
             public const string OutboxWakeChannel = "outbox-wake-channel";

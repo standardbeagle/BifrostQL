@@ -90,6 +90,41 @@ public class WorkflowDefinitionTests
         workflows["publish-event"].Trigger.Type.Should().Be("on-state-transition");
     }
 
+    private static string Triggered(string trigger)
+        => $$"""{ "workflows": [ { "name": "stamp", "trigger": {{trigger}}, "steps": [ { "name": "a", "type": "query", "payload": { "table": "orders" } } ] } ] }""";
+
+    // Each of these loaded, and then never started: nothing was logged or refused.
+    [Theory]
+    [InlineData("""{ "type": "on-state-transition", "payload": { "table": "orders", "to": "paid" } }""", "'from'")]
+    [InlineData("""{ "type": "on-state-transition", "payload": { "table": "orders", "from": "open" } }""", "'to'")]
+    [InlineData("""{ "type": "on-state-transition", "payload": { "from": "open", "to": "paid" } }""", "'table'")]
+    [InlineData("""{ "type": "on-state-transition", "payload": { "table": "orders", "from": "", "to": "paid" } }""", "'from'")]
+    [InlineData("""{ "type": "on-state-transition", "payload": { "table": "orders", "from": "open", "to": 2 } }""", "'to'")]
+    [InlineData("""{ "type": "on-mutation", "payload": { "table": "orders" } }""", "'action'")]
+    [InlineData("""{ "type": "on-mutation", "payload": { "action": "insert" } }""", "'table'")]
+    [InlineData("""{ "type": "on-mutation", "payload": { "table": "orders", "action": "updated" } }""", "'action'")]
+    [InlineData("""{ "type": "on-mutation" }""", "'table'")]
+    [InlineData("""{ "type": "scheduled" }""", "'intervalSeconds'")]
+    [InlineData("""{ "type": "scheduled", "payload": { "runOnTick": false } }""", "'intervalSeconds'")]
+    [InlineData("""{ "type": "scheduled", "payload": { "intervalSeconds": 0 } }""", "'intervalSeconds'")]
+    [InlineData("""{ "type": "scheduled", "payload": { "intervalSeconds": "60" } }""", "'intervalSeconds'")]
+    public void Collector_RejectsATriggerThatCanNeverStart(string trigger, string key)
+    {
+        var act = () => WorkflowConfigCollector.FromJson(Triggered(trigger));
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("Invalid workflow metadata.")
+            .Which.InnerException!.Message.Should().Contain("workflow 'stamp'").And.Contain(key);
+    }
+
+    [Theory]
+    [InlineData("""{ "type": "manual" }""")]
+    [InlineData("""{ "type": "On-Mutation", "payload": { "table": "orders", "action": "DELETE" } }""")]
+    [InlineData("""{ "type": "on-state-transition", "payload": { "table": "orders", "from": "open", "to": "paid" } }""")]
+    [InlineData("""{ "type": "scheduled", "payload": { "runOnTick": true } }""")]
+    [InlineData("""{ "type": "scheduled", "payload": { "intervalSeconds": 60 } }""")]
+    public void Collector_AcceptsACompleteTrigger(string trigger)
+        => WorkflowConfigCollector.FromJson(Triggered(trigger)).Should().ContainKey("stamp");
+
     [Theory]
     [InlineData("""{ "workflows": [ { "name": "bad", "trigger": { "type": "manual" }, "steps": [ { "name": "broken", "type": "query", "payload": { "filter": {} } } ] } ] }""")]
     [InlineData("""{ "workflows": [ { "name": "bad", "trigger": { "type": "manual" }, "steps": [ { "name": "broken", "type": "not-real", "payload": {} } ] } ] }""")]

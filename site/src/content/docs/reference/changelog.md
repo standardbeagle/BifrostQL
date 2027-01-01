@@ -25,6 +25,9 @@ their fixes are in the full changelog.
 
 ### Changed
 
+- **WordPress and Drupal tables have their names under `title`.** Detection set them under `label`, which names a column
+  on a table, so in versions up to NuGet `0.4.1326` they had no effect. A client that read the table's `label` pair from
+  `_dbSchema` reads `title`.
 - **Breaking: the sign-in limits of the Redis and PostgreSQL doors count failures, as the LDAP door's do.** A sign-in
   does not count. `MaxAuthAttemptsPerAccount` is per address and account, with a default of 10 at both doors. The new `MaxAuthAttemptsPerAccountAcrossSources` (100) limits one account over all addresses, and
   an address that signed in to the account in the last 24 hours is not refused by it. Raise `MaxAuthAttemptsPerAccount` for

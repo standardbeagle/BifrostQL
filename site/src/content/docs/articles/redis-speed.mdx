@@ -12,7 +12,7 @@ hero:
 <h1 class="hero-headline">Read and update SQL tables over the Redis protocol</h1>
 
 <p class="hero-sub">
-Suppose an older service speaks only Redis and reads one order at a time by number, thousands of times an hour. Those orders sit in SQL Server, which normally means running Redis and a sync job. BifrostQL answers Redis commands straight from SQL, serving live rows with no cache.
+You have an older service that speaks only Redis. It looks up one order at a time by number, thousands of times an hour. Those orders live in SQL Server, which normally means running Redis and keeping a sync job alive. BifrostQL skips the cache and answers those Redis commands straight from live SQL rows.
 </p>
 
 <div class="bridge-visual">
@@ -25,9 +25,11 @@ Suppose an older service speaks only Redis and reads one order at a time by numb
 
 <hr class="prismatic-line" />
 
-These examples use `orders` and `products` from the [shop database](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/quickstart/db/shop.sql), where each order's `region` is `west` or `east`. Put `dbo.orders { tenant-filter: region }` in the `BifrostQL:Metadata` list in `appsettings.json` (table, then rule in braces; [metadata keys](/BifrostQL/reference/metadata-keys/)). The rule doesn't know logins: the host's own `IRespCredentialStore` says login `west` belongs to region `west`, as in the [RESP guide](/BifrostQL/guides/resp/).
+Let's walk through a session on the [shop database](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/quickstart/db/shop.sql) using `orders` and `products`, where each order's `region` is `west` or `east`.
 
-Pass the secret in `REDISCLI_AUTH`, because a password given with `--pass` shows up in shell history and the process list. For a certificate of your own, `redis-cli` needs `--cacert`, shown below:
+First, we scope `orders` by region with `dbo.orders { tenant-filter: region }` in the `BifrostQL:Metadata` list in `appsettings.json`. That puts the table name first and the rule in braces; see [metadata keys](/BifrostQL/reference/metadata-keys/). The rule doesn't know logins on its own. Your host's `IRespCredentialStore` maps login `west` to region `west`, as shown in the [RESP guide](/BifrostQL/guides/resp/).
+
+Now let's connect as `west` and pull a few rows. We pass the secret in `REDISCLI_AUTH` instead of `--pass`, because `--pass` shows up in shell history and the process list. If you're using a certificate of your own, `redis-cli` also needs `--cacert`, which we'll show below:
 
 ```bash
 $ REDISCLI_AUTH=west-secret redis-cli -h 127.0.0.1 -p 6379 --tls --user west
@@ -52,13 +54,15 @@ $ REDISCLI_AUTH=west-secret redis-cli -h 127.0.0.1 -p 6379 --tls --user west
 (nil)
 ```
 
-Keys use `table:pk` or `table:pk1:pk2` for composite keys. `GET` returns a row as JSON in column order: decimals keep their stored scale, dates become ISO-8601 strings, bytes become base64, and SQL `NULL` becomes `null`. `HGET` returns one visible column as a string, or `(nil)` when missing, `NULL`, or hidden.
+Look at what came back. `west` got orders 1 and 3 and product 1, while east's order 2 answered `(nil)`, the same as missing `products:999`. Redis reads go through the same tenant, row, and soft-delete rules as GraphQL reads, so a blocked row never leaks existence.
 
-A Redis read goes through the same tenant, row, and soft-delete rules as a GraphQL read, so east's order 2 answers `(nil)` like `products:999` and never leaks existence. `MGET` runs one SQL query per table, counting different keys per table against `max-query-rows` (default 10,000; [Queries](/BifrostQL/guides/queries/)). Past that limit, it returns an error instead of a short list, such as `ERR too many keys for one table: 4 requested, at most 3 per command` at limit 3.
+Keys follow `table:pk`, or `table:pk1:pk2` for composite keys. `GET` returns a row as JSON in column order: decimals keep their stored scale, dates become ISO-8601 strings, bytes become base64, and SQL `NULL` becomes `null`. `HGET` returns one visible column as a string, or `(nil)` when missing, `NULL`, or hidden.
+
+`MGET` runs one SQL query per table, counting different keys per table against `max-query-rows` (default 10,000; [Queries](/BifrostQL/guides/queries/)). Go past that limit and it returns an error instead of a short list, such as `ERR too many keys for one table: 4 requested, at most 3 per command` at limit 3.
 
 ## Opt-in updates
 
-Writes stay off until `EnableWrites = true`. `SET` accepts a JSON object with just the columns to change and leaves others untouched; `SET` and `MSET` never create rows:
+What if your service also needs to update a row? Writes stay off until you set `EnableWrites = true`. Once on, `SET` accepts a JSON object with only the columns to change and leaves others untouched; `SET` and `MSET` never create rows. Let's update order 1 as `west`, then try east's order 2:
 
 ```bash
 127.0.0.1:6379> SET orders:1 '{"status":"shipped"}'
@@ -77,13 +81,15 @@ OK
 (integer) 0
 ```
 
-For east's order, `SET` answers `(nil)` and `HSET` answers `0`, and nothing changes. `HSET` and `HMSET` don't create rows either: only existing rows change. Writes run the mutation pipeline, where tenant rules also hold: `west` can't edit east's order 2 or move its rows to `east`.
+Order 1 flips to `shipped` and right back to `open`. On east's order 2, `SET` answers `(nil)`, `HSET` answers `0`, and nothing changes. `HSET` and `HMSET` don't create rows either: only existing rows change. Writes run the mutation pipeline where tenant rules also hold, so `west` can't edit east's order 2 or move its rows to `east`.
 
 ## Enable the RESP listener
 
-Add RESP to a BifrostQL host ([Quickstart](/BifrostQL/getting-started/)) with `AddBifrostResp` and an `IRespCredentialStore`; no default store ships. The listener defaults to `127.0.0.1:6379`, requires `AUTH`, and answers `ERR write commands are disabled` on writes; `EnableWrites = true` logs a startup warning. Startup needs `ServerCertificate` for TLS unless you set `AllowCleartextAuth = true` for local dev or loopback behind a TLS proxy. With `AllowCleartextAuth`, the password crosses the network readable.
+Ready to add RESP to a BifrostQL host ([Quickstart](/BifrostQL/getting-started/))? Register `AddBifrostResp` alongside an `IRespCredentialStore`. No default store ships, so you bring your own.
 
-Limits default to 100 connections, 30 seconds to sign in, 10 minutes idle, and 1 MiB per value or frame.
+By default, the listener binds `127.0.0.1:6379`, requires `AUTH`, and answers `ERR write commands are disabled` on writes. Setting `EnableWrites = true` logs a startup warning so it won't surprise you later. Limits default to 100 connections, 30 seconds to sign in, 10 minutes idle, and 1 MiB per value or frame.
+
+Startup also needs `ServerCertificate` for TLS unless you set `AllowCleartextAuth = true` for local dev or loopback behind a TLS proxy. Keep in mind that with `AllowCleartextAuth`, the password crosses the network readable.
 
 ```csharp
 using BifrostQL.Server.Resp;
@@ -100,16 +106,16 @@ builder.Services.AddBifrostResp(o =>
 builder.Services.AddSingleton<IRespCredentialStore, MyCredentialStore>();
 ```
 
-You supply `tlsCert` and `MyCredentialStore`; see the [RESP guide](/BifrostQL/guides/resp/) for credential stores, TLS, and all options.
+You supply `tlsCert` and `MyCredentialStore`. The [RESP guide](/BifrostQL/guides/resp/) covers credential stores, TLS, and all options.
 
-Verify the listener, login, and database with a lookup (drop `--tls` only with `AllowCleartextAuth`):
+Once the host starts, run a single lookup to check the listener, login, and database (drop `--tls` only with `AllowCleartextAuth`):
 
 ```bash
 REDISCLI_AUTH=west-secret redis-cli -h 127.0.0.1 -p 6379 --tls --user west GET orders:1
 # "{\"id\":1,\"customer_id\":1,\"region\":\"west\",\"status\":\"open\"}"
 ```
 
-Pass `--cacert /path/to/ca.crt` to verify a local self-signed certificate, or `--insecure` only for a quick try. If startup stops, check the log for a missing `IRespCredentialStore` or TLS setup.
+Using a local self-signed certificate? Pass `--cacert /path/to/ca.crt` to verify it, or `--insecure` only for a quick try. If startup stops, check the log for a missing `IRespCredentialStore` or TLS setup.
 
 ## Supported commands
 
@@ -121,9 +127,11 @@ Pass `--cacert /path/to/ca.crt` to verify a local self-signed certificate, or `-
 
 Connections default to RESP2 and switch to RESP3 after `HELLO 3`, or `redis-cli -3`. Both `redis-cli` and `StackExchange.Redis` connect directly; `StackExchange.Redis` uses `HMGET` and `HMSET` (answering `OK`) for multi-field hash calls.
 
-Unsupported commands answer `ERR unknown command` and keep the connection open: `EXPIRE`, `TTL`, `SUBSCRIBE`, `PUBLISH`, `EVAL`, `MULTI`/`EXEC`, `LPUSH`, sets, sorted sets, and streams.
+Send an unsupported command and the listener answers `ERR unknown command` and keeps the connection open. That covers `EXPIRE`, `TTL`, `SUBSCRIBE`, `PUBLISH`, `EVAL`, `MULTI`/`EXEC`, `LPUSH`, sets, sorted sets, and streams.
 
 ## When to use it
+
+Pick the door that fits what the client needs:
 
 - **BifrostQL over RESP** fits clients that speak Redis, look rows up by primary key, and need live SQL rows with no cache.
 - **[GraphQL](/BifrostQL/guides/queries/)** fits joins, filters, sorting, paging, aggregates, and inserts.
@@ -131,9 +139,11 @@ Unsupported commands answer `ERR unknown command` and keep the connection open: 
 
 ## Speed compared to GraphQL
 
-These times come from the benchmark's own bare TCP loop around BifrostQL's Redis code, not from the shipped listener, without TLS or `AUTH`. Nobody measured what those add. On August 22, 2026 (commit `1b880430a`), a BenchmarkDotNet `ShortRun` compared that loop with GraphQL HTTP POST on `/graphql` with sign-in off. One unrecorded machine measured elapsed time over loopback at 200 operations per invoke on shared-cache in-memory SQLite holding 1,000 `users` and 100 `pairs` rows.
+So how fast is RESP next to HTTP GraphQL? Take this early benchmark with its caveats upfront.
 
-RESP ran 3 to 4 times faster on reads and 4.4 times faster on the update. Numbers come from the commit message with no result file checked in and haven't been re-measured. Parsing and transport both differed, nobody isolated the cause, and your database and hardware change the ratio.
+These times come from the benchmark's own bare TCP loop around BifrostQL's Redis code rather than the shipped listener, without TLS or `AUTH`. Nobody measured what those add. On August 22, 2026 (commit `1b880430a`), a BenchmarkDotNet `ShortRun` compared that loop with GraphQL HTTP POST on `/graphql` with sign-in off. One unrecorded machine measured elapsed time over loopback at 200 operations per invoke on shared-cache in-memory SQLite holding 1,000 `users` and 100 `pairs` rows.
+
+RESP ran 3 to 4 times faster on reads and 4.4 times faster on the update. Those numbers come from the commit message with no result file checked in and haven't been re-measured. Parsing and transport both differed, nobody isolated the cause, and your database and hardware change the ratio.
 
 | Operation | RESP | GraphQL (HTTP POST) |
 |---|---|---|
@@ -141,9 +151,9 @@ RESP ran 3 to 4 times faster on reads and 4.4 times faster on the update. Number
 | 20 rows, one round trip | **653 μs** (~33 μs/row) | 2,012 μs |
 | Update one column | **286 μs** | 1,263 μs¹ |
 
-¹ Measured when GraphQL updates required every non-nullable column. Partial updates now take just the key and changed columns like `SET` and `HSET`, though the harness still sends full rows and hasn't been re-measured.
+¹ Measured when GraphQL updates required every non-nullable column. Partial updates now take only the key and changed columns like `SET` and `HSET`, though the harness still sends full rows and hasn't been re-measured.
 
-Run the benchmark project ([`RespVsGraphQLBenchmarks.cs`](https://github.com/standardbeagle/BifrostQL/blob/main/benchmarks/BifrostQL.Benchmarks/RespVsGraphQLBenchmarks.cs)) from the repository root:
+To measure on your own hardware, run the benchmark project ([`RespVsGraphQLBenchmarks.cs`](https://github.com/standardbeagle/BifrostQL/blob/main/benchmarks/BifrostQL.Benchmarks/RespVsGraphQLBenchmarks.cs)) from the repository root:
 
 ```bash
 dotnet run --project benchmarks/BifrostQL.Benchmarks -c Release -- --filter '*RespVsGraphQLBenchmarks*'
@@ -155,9 +165,9 @@ dotnet run --project benchmarks/BifrostQL.Benchmarks -c Release -- --filter '*Re
 
 | Guide | Covers |
 |---|---|
-| [RESP Smoke Runbook](/BifrostQL/guides/resp-smoke/) | Live checks with `redis-cli` and `StackExchange.Redis`. |
-| [Protocol Adapters](/BifrostQL/concepts/protocol-adapters/) | Shared query, mutation, and identity pipeline across protocols. |
-| [Binary Transport](/BifrostQL/guides/binary-transport/) | WebSocket transport over `/bifrost-ws`, also in the benchmark harness. |
-| [Authentication](/BifrostQL/guides/authentication/) | Login identity and permission mapping across GraphQL and RESP. |
+| [RESP Smoke Runbook](/BifrostQL/guides/resp-smoke/) | This runbook walks through live checks with `redis-cli` and `StackExchange.Redis`. |
+| [Protocol Adapters](/BifrostQL/concepts/protocol-adapters/) | All protocols share one query, mutation, and identity pipeline. |
+| [Binary Transport](/BifrostQL/guides/binary-transport/) | WebSocket transport runs over `/bifrost-ws` and appears in the benchmark harness too. |
+| [Authentication](/BifrostQL/guides/authentication/) | Login identity and permissions map across GraphQL and RESP. |
 
 </div>

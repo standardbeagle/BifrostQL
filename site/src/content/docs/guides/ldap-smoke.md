@@ -3,11 +3,11 @@ title: "Test the LDAP Endpoint with ldapsearch and Grafana"
 description: "Verify a live BifrostQL LDAP endpoint with ldapsearch and Grafana: StartTLS, LDAPS, cleartext refusal, paging, groups, rate limits, and isolation."
 ---
 
-You wired up a BifrostQL [LDAP endpoint](/BifrostQL/guides/ldap/). Before you point Grafana or an internal tool at it, you want proof from real LDAP clients. Will they trust your certificate, refuse passwords over an open connection, and keep tenants apart?
+You wired up a BifrostQL [LDAP endpoint](/BifrostQL/guides/ldap/). Before you point Grafana or an internal tool at it, you want proof from real LDAP clients. Will they trust your certificate, and will the server refuse passwords over an unencrypted connection and keep tenants apart?
 
 Let's walk through eight live checks, each with its command and the exact answer to look for. To follow along from scratch, start with [Set up the test host](#set-up-the-test-host).
 
-Already have a live endpoint? Jump to [Shell variables and helper](#shell-variables-and-helper) and swap in your own names. These checks expect the sample's people, two tenants, and 122 entries in tenant 1, so compare the meaning rather than the counts. Step 8 blocks the login it uses for a minute, so pick a test login you don't mind waiting on.
+Already have a live endpoint? Jump to [Shell variables and helper](#shell-variables-and-helper) and swap in your own names. These checks expect the sample's logins, two tenants, and 122 people in tenant 1 (plus the `admins` group), so compare the meaning rather than the counts. Step 8 blocks the login it uses from your test address for a minute (other addresses can still sign in), so pick a test login you don't mind waiting on.
 
 ## Prerequisites
 
@@ -497,7 +497,7 @@ ask ada -z 1 -b "dc=example,dc=com" "(objectClass=*)" dn
 
 Expect `dn: cn=admins,ou=groups,dc=example,dc=com` and `Size limit exceeded (4)`. The returned entries are real and partial; page when you need more.
 
-We kept rate limiting for last because it locks `ada` out for a minute. In versions after NuGet `0.4.1326`, sign-ins that succeed don't count (up to `0.4.1326`, they count too); the refusal in Step 2 doesn't count either, because it happens before the password is checked.
+We kept rate limiting for last because it locks `ada` out from your address for a minute (other addresses can still sign in). In versions after NuGet `0.4.1326`, sign-ins that succeed don't count (up to `0.4.1326`, they count too); the refusal in Step 2 doesn't count either, because it happens before the password is checked.
 
 Send ten wrong passwords for `ada` to hit `MaxBindAttemptsPerAccount` (default `10` per 1-minute `BindRateLimitWindow`), then send the real password right after:
 

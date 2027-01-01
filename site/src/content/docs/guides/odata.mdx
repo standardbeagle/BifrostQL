@@ -3,9 +3,13 @@ title: "OData v4 Endpoint for SQL Tables (Excel & Power BI)"
 description: "Expose SQL tables as a read-only OData v4 feed for Excel and Power BI with $metadata, $filter, $expand, Basic or Bearer auth, and signed nextLink paging."
 ---
 
+import DemoVideo from '../../../components/DemoVideo.astro';
+
 Your bookkeeper lives in Excel and gets the shop's orders by email every Monday. BifrostQL's **OData v4** (Open Data Protocol) endpoint serves your SQL tables as a read-only feed, so Excel can load them from an address instead of from Monday's email.
 
 OData uses the same [protocol adapter](/BifrostQL/concepts/protocol-adapters/) pipeline as GraphQL, so the same rules apply: each caller sees only their own region's rows, deleted rows stay hidden, and columns you've closed stay closed. It only reads, so `POST`, `PATCH`, and `DELETE` aren't supported. It doesn't have `$batch`, functions, actions, delta links, or OData v2/v3. For SQL tools, use [Postgres Wire Protocol Emulation](/BifrostQL/guides/pgwire/).
+
+<DemoVideo scene="odata-live" title="Fresh orders in Excel" description="Sign in to the OData feed from Excel as west to load orders 1, 3, and 4, insert a west order with SQL, and press Refresh to see order 6; east gets orders 2 and 5." />
 
 ## Enabling the endpoint by configuration
 
@@ -144,9 +148,9 @@ app.Run();
 
 BifrostQL accepts **Basic** and **Bearer** only, with no OAuth sign-in or consent screen. Microsoft's OData connector lists Anonymous, Windows, Basic, Web API, and Organizational Account; Anonymous always gets `401`, and Organizational Account needs OAuth, which the feed doesn't offer. Always serve over HTTPS because credentials ride in headers.
 
-These steps follow Microsoft's dialogs; we checked the feed with Microsoft's own OData library. In Microsoft's connector, **Basic** names two things: the **Basic** address form, for a single URL rather than **Advanced**, and the **Basic** sign-in type, for a username and password.
+We ran the Excel steps in Excel for Windows (Microsoft 365) against a feed on the same machine over HTTP. We haven't run the Power BI steps; those follow Microsoft's dialogs, and we checked the feed with Microsoft's own OData library. In Microsoft's connector, **Basic** names two things: the **Basic** address form, for a single URL rather than **Advanced**, and the **Basic** sign-in type, for a username and password.
 
-- **Excel**: Open **Data** > **Get Data** > **From Other Sources** > **From OData Feed**, keep the **Basic** address form selected, and enter `https://bifrost.example.com/odata/`. On the sign-in prompt, pick the **Basic** sign-in type, enter your credentials, choose `orders`, and select **Load** or **Transform Data**.
+- **Excel**: Open **Data** > **Get Data** > **From Other Sources** > **From OData Feed**, keep the **Basic** address form selected, and enter `https://bifrost.example.com/odata/`. On the sign-in prompt, pick the **Basic** sign-in type, enter your credentials, choose `orders`, and select **Load** or **Transform Data**. Excel tries without a login first, so expect the sign-in page to open with "We couldn't authenticate with the credentials provided" before you pick **Basic**, and press **Refresh All** to load new rows because Excel doesn't update by itself.
 - **Power BI**: Open **Home** > **Get Data** > **OData feed**, keep the **Basic** address form selected, and enter `https://bifrost.example.com/odata/`. On the sign-in prompt, pick the **Basic** sign-in type at the feed root URL, choose entity sets in Navigator, and select **Load** or **Transform Data**.
 
 ## Routes and discovery

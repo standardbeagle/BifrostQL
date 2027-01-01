@@ -222,7 +222,7 @@ down on SIGTERM (processes killed, databases dropped).
   frame. `settingsPage()` and `sourcePage()` show a settings section or
   chosen source lines read from disk when the page loads; `window.mark(i)`
   highlights a marked line, so no tag covers the code beside it.
-  `clipPage(src, {chip})` plays a recording of a real program (paused until
+  `clipPage(src, {chip, chipAt})` plays a recording of a real program (paused until
   `window.clipPlay()`, `window.clipTime()` for cues), `rulePage()` shows one
   settings line in display type, and `diagramPage(state, db)` draws one
   database feeding the desktop UI and a host from the stage's state
@@ -237,6 +237,12 @@ down on SIGTERM (processes killed, databases dropped).
   container holds it (build3, not the agent hub): loopback to loopback, so no
   listener widens. The clip goes in `demos/<name>/out/clips/` (gitignored;
   `remote.sh sync` carries it).
+- A program that needs the owner's own account (Excel) is recorded on the
+  owner's Windows desktop, with their yes: `demos/odata-live/excel/` has the
+  host it reads (`host.mjs`, through `ssh -R` to the machine's loopback), the
+  UI Automation helpers and takes (`lib.ps1`, `take.ps1`, which record below the
+  title bar because it shows the account's name) and `cut.sh`. The take asks the
+  live feed for the orders each clip shows, so a stale clip stops the film.
 - `dblclick(d, target)` double-clicks with the visible cursor (the desktop
   grid edits a cell on double-click; `Save all` writes the staged edits).
 

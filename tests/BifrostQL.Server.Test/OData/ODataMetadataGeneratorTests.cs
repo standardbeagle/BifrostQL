@@ -272,7 +272,13 @@ namespace BifrostQL.Server.Test.OData
             table.MultiLinks.Returns(new Dictionary<string, TableLinkDto>());
             table.GetMetadataValue(MetadataKeys.Policy.Actions).Returns(policyActions);
             return table;
-    
+        }
+
+        private static XElement MetadataEntityType(string xml, string entityTypeName)
+            => XDocument.Parse(xml).Root!
+                .Descendants(Edm + "EntityType")
+                .Single(e => (string?)e.Attribute("Name") == entityTypeName);
+
         /// <summary>SQLite's own type names, on a database that rounds to the declared scale as the others do.</summary>
         private sealed class RoundingTypeMapper(ITypeMapper inner) : ITypeMapper
         {
@@ -282,11 +288,5 @@ namespace BifrostQL.Server.Test.OData
 
             public bool IsSupported(string dataType) => inner.IsSupported(dataType);
         }
-    }
-
-        private static XElement MetadataEntityType(string xml, string entityTypeName)
-            => XDocument.Parse(xml).Root!
-                .Descendants(Edm + "EntityType")
-                .Single(e => (string?)e.Attribute("Name") == entityTypeName);
     }
 }

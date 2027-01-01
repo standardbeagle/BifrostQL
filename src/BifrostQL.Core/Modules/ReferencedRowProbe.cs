@@ -46,7 +46,7 @@ internal static class ReferencedRowProbe
         if (!await reader.ReadAsync(context.CancellationToken))
             return null;
         return new Row(
-            await reader.IsDBNullAsync(1, context.CancellationToken) ? null : DbCell.Read(reader, 1),
+            DbCell.ReadOrNull(reader, 1),
             Convert.ToInt64(reader.GetValue(0), System.Globalization.CultureInfo.InvariantCulture) == 1);
     }
 }

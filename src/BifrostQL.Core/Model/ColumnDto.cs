@@ -148,6 +148,21 @@ namespace BifrostQL.Core.Model
         public int? NumericScale { get; init; }
 
         public bool IsNullable { get; init; }
+
+        /// <summary>
+        /// True for a MySQL date column whose declared default is the zero date
+        /// (<c>'0000-00-00 00:00:00'</c>), so its rows hold that value where there is no date. Such
+        /// a cell reads as null, even when the column is NOT NULL. Read from the optional
+        /// <c>ZERO_DATE_DEFAULT</c> column.
+        /// </summary>
+        public bool MayHoldZeroDate { get; init; }
+
+        /// <summary>
+        /// Whether a read of this column can return null: it is nullable, or it may hold a zero
+        /// date. Describes a value read; <see cref="IsNullable"/> says whether null can be written.
+        /// </summary>
+        public bool ReadsNull => IsNullable || MayHoldZeroDate;
+
         public int OrdinalPosition { get; init; }
         public bool IsIdentity { get; init; } = false;
         /// <summary>
@@ -227,6 +242,7 @@ namespace BifrostQL.Core.Model
                 NumericScale = IsExactNumeric((string)reader["DATA_TYPE"])
                     ? ReadBoundedInt(reader, "NUMERIC_SCALE", minimum: 0) : null,
                 IsNullable = ((string)reader["IS_NULLABLE"]) == "YES",
+                MayHoldZeroDate = ReadOptionalString(reader, "ZERO_DATE_DEFAULT") == "1",
                 OrdinalPosition = Convert.ToInt32(reader["ORDINAL_POSITION"]),
                 IsIdentity = Convert.ToInt32(reader["IS_IDENTITY"]) == 1,
                 // Each reader derives these two flags in SQL from its own

@@ -237,7 +237,7 @@ namespace BifrostQL.Server.OData
                 // database stores, and what the values are written with.
                 else if (type == "Edm.DateTimeOffset")
                     writer.WriteAttributeString("Precision", "7");
-                writer.WriteAttributeString("Nullable", column.IsNullable ? "true" : "false");
+                writer.WriteAttributeString("Nullable", column.ReadsNull ? "true" : "false");
                 writer.WriteEndElement(); // Property
             }
 

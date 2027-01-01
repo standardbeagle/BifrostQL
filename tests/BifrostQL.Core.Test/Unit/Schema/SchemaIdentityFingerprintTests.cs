@@ -40,6 +40,29 @@ public sealed class SchemaIdentityFingerprintTests
         return new DbModel { Tables = new[] { table } };
     }
 
+    /// <summary>The served type of a NOT NULL date turns nullable when its default is MySQL's zero date, as for a nullable column.</summary>
+    [Fact]
+    public void A_zero_date_default_changes_the_fingerprint_as_nullability_does()
+    {
+        static string Of(bool nullable, bool zeroDate)
+        {
+            var model = Model();
+            var table = (DbTable)model.Tables.Single();
+            var posted = new ColumnDto
+            {
+                ColumnName = "posted", GraphQlName = "posted", DataType = "datetime", OrdinalPosition = 3,
+                IsNullable = nullable, MayHoldZeroDate = zeroDate,
+            };
+            table.ColumnLookup["posted"] = posted;
+            table.GraphQlLookup["posted"] = posted;
+            return SchemaIdentity.Of(model);
+        }
+
+        Of(nullable: false, zeroDate: true).Should().NotBe(Of(nullable: false, zeroDate: false));
+        Of(nullable: false, zeroDate: true).Should().Be(Of(nullable: true, zeroDate: false));
+        Of(nullable: true, zeroDate: true).Should().Be(Of(nullable: true, zeroDate: false));
+    }
+
     [Fact]
     public void Identical_models_have_the_same_fingerprint()
     {

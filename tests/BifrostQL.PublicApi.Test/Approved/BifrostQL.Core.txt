@@ -639,6 +639,7 @@ namespace BifrostQL.Core.Model
         public bool IsNullable { get; init; }
         public bool IsPrimaryKey { get; init; }
         public bool IsUnique { get; init; }
+        public bool MayHoldZeroDate { get; init; }
         public System.Collections.Generic.IDictionary<string, object?> Metadata { get; init; }
         public string NameWithoutPrefix { get; }
         public string? NativeDataType { get; init; }
@@ -648,6 +649,7 @@ namespace BifrostQL.Core.Model
         public int? NumericScale { get; init; }
         public int OrdinalPosition { get; init; }
         public string ParameterDataType { get; }
+        public bool ReadsNull { get; }
         public bool RequiresInsertValue { get; }
         public string TableCatalog { get; init; }
         public string TableName { get; init; }
@@ -4760,6 +4762,7 @@ namespace BifrostQL.Core.Resolvers
         public static object? ReadOrNull(System.Data.Common.DbDataReader reader, int ordinal) { }
         public static void ReadRow(System.Data.Common.DbDataReader reader, object?[] row) { }
         public static void RegisterExactNumberReader(System.Type readerType, System.Func<System.Data.Common.DbDataReader, int, string?> read) { }
+        public static void RegisterNoDateTest(System.Type readerType, System.Func<System.Data.Common.DbDataReader, int, System.Exception, bool> isNoDate) { }
     }
     public sealed class DbJoinFieldResolver : BifrostQL.Core.Resolvers.IBifrostResolver, GraphQL.Resolvers.IFieldResolver
     {

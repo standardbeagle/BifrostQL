@@ -1,0 +1,225 @@
+using System.Text;
+using System.Text.Json;
+using BifrostQL.Core.Model;
+using BifrostQL.Core.Resolvers;
+using BifrostQL.Core.Schema;
+using BifrostQL.MySql;
+using BifrostQL.Server;
+using FluentAssertions;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using MySqlConnector;
+
+namespace BifrostQL.Integration.Test;
+
+/// <summary>
+/// MySQL's zero date (<c>0000-00-00</c>), which WordPress stores in a NOT NULL column for a draft
+/// with no publication time, and a date with a zero month or day. No .NET date holds either, so
+/// the driver refused the cell and every read of a page with one draft failed. Such a cell reads
+/// as null.
+/// </summary>
+public sealed class MySqlZeroDateTests : IAsyncLifetime
+{
+    private const string SkipReason = "BIFROST_TEST_MYSQL environment variable not set";
+    private const string Zero = "0000-00-00 00:00:00";
+
+    private TestDatabase? _db;
+    private IHost? _host;
+    private HttpClient _client = null!;
+
+    public async ValueTask InitializeAsync()
+    {
+        if (!TestDatabases.IsConfigured(TestEngine.MySql)) return;
+        _db = await TestDatabases.CreateAsync(TestEngine.MySql, "zero date");
+        // One command, one session: the permissive mode is the one WordPress sets on its own connection.
+        await _db.ExecuteAsync($"""
+            SET SESSION sql_mode='';
+            CREATE TABLE posts (id INT PRIMARY KEY, title VARCHAR(50) NOT NULL, kind VARCHAR(20) NOT NULL DEFAULT 'post', lang VARCHAR(5) NOT NULL DEFAULT 'en',
+                posted DATETIME NOT NULL DEFAULT '{Zero}', day DATE NOT NULL DEFAULT '0000-00-00',
+                stamped TIMESTAMP NOT NULL DEFAULT '{Zero}', created DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                INDEX (posted));
+            INSERT INTO posts (id, title) VALUES (1, 'draft');
+            INSERT INTO posts (id, title, posted, day, stamped) VALUES
+                (2, 'older', '2026-01-02 03:04:05', '2026-01-02', '2026-01-02 03:04:05'),
+                (3, 'newer', '2026-03-02 03:04:05', '2026-03-02', '2026-03-02 03:04:05');
+            CREATE TABLE partials (id INT PRIMARY KEY, day DATE NULL, at DATETIME NULL);
+            INSERT INTO partials VALUES (1, '2026-00-00', '2026-05-00 00:00:00'), (2, '2026-05-06', '2026-05-06 07:08:09');
+            CREATE TABLE undeclared (id INT PRIMARY KEY, seen DATETIME NOT NULL);
+            INSERT INTO undeclared VALUES (1, '{Zero}'), (2, '2026-01-02 03:04:05');
+            CREATE TABLE sessions (id INT PRIMARY KEY, expires DATETIME NOT NULL DEFAULT '{Zero}');
+            INSERT INTO sessions VALUES (1, '{Zero}'), (2, '2020-01-01 00:00:00');
+            SET SESSION sql_mode=DEFAULT;
+            """);
+
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Bifrost:DisableAuth"] = "true",
+            ["Bifrost:Path"] = "/graphql",
+            ["Bifrost:Metadata:0"] = $"{_db.Name}.sessions {{ ttl: 1d after expires }}",
+        }).Build();
+        DbConnFactoryResolver.Register(BifrostDbProvider.MySql, cs => new MySqlDbConnFactory(cs));
+        _host = await new HostBuilder().ConfigureWebHost(web =>
+        {
+            web.UseTestServer();
+            web.ConfigureServices(services =>
+            {
+                services.AddRouting();
+                services.AddBifrostQL(o => o
+                    .BindConfiguration(config.GetSection("Bifrost"))
+                    .BindConnectionString(_db.ConnectionString)
+                    .BindProvider("mysql"));
+            });
+            web.Configure(app => app.UseBifrostQL());
+        }).StartAsync();
+        _client = _host.GetTestClient();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_host is not null)
+        {
+            _client.Dispose();
+            await _host.StopAsync();
+            _host.Dispose();
+            MySqlConnection.ClearAllPools();
+        }
+        if (_db is not null) await _db.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task A_page_with_a_draft_reads_and_the_draft_has_no_date()
+    {
+        Assert.SkipWhen(_host is null, SkipReason);
+
+        var rows = await RowsAsync("posts", "{ posts(sort: [id_asc]) { data { id posted day stamped } } }");
+
+        rows.Should().HaveCount(3);
+        foreach (var column in new[] { "posted", "day", "stamped" })
+        {
+            rows[0].GetProperty(column).ValueKind.Should().Be(JsonValueKind.Null, column);
+            rows[1].GetProperty(column).GetString().Should().StartWith("2026-01-02", column);
+        }
+    }
+
+    [Fact]
+    public async Task A_date_with_a_zero_month_or_day_reads_as_no_date()
+    {
+        Assert.SkipWhen(_host is null, SkipReason);
+
+        var rows = await RowsAsync("partials", "{ partials(sort: [id_asc]) { data { id day at } } }");
+
+        rows[0].GetProperty("day").ValueKind.Should().Be(JsonValueKind.Null);
+        rows[0].GetProperty("at").ValueKind.Should().Be(JsonValueKind.Null);
+        rows[1].GetProperty("at").GetString().Should().StartWith("2026-05-06T07:08:09");
+    }
+
+    [Fact]
+    public async Task Only_a_column_that_defaults_to_the_zero_date_loses_its_non_null_type()
+    {
+        Assert.SkipWhen(_host is null, SkipReason);
+
+        var reply = await PostAsync("""{ __type(name: "posts") { fields { name type { kind } } } }""");
+
+        var kinds = reply.RootElement.GetProperty("data").GetProperty("__type").GetProperty("fields").EnumerateArray()
+            .ToDictionary(f => f.GetProperty("name").GetString()!, f => f.GetProperty("type").GetProperty("kind").GetString());
+        kinds["posted"].Should().Be("SCALAR");
+        kinds["day"].Should().Be("SCALAR");
+        kinds["stamped"].Should().Be("SCALAR");
+        kinds["created"].Should().Be("NON_NULL");
+        kinds["title"].Should().Be("NON_NULL");
+    }
+
+    [Fact]
+    public async Task A_zero_date_the_schema_does_not_declare_costs_its_own_row_not_the_page()
+    {
+        Assert.SkipWhen(_host is null, SkipReason);
+
+        var reply = await PostAsync("{ undeclared(sort: [id_asc]) { data { id seen } } }");
+
+        var rows = reply.RootElement.GetProperty("data").GetProperty("undeclared").GetProperty("data");
+        rows[0].ValueKind.Should().Be(JsonValueKind.Null);
+        rows[1].GetProperty("seen").GetString().Should().StartWith("2026-01-02");
+        reply.RootElement.GetProperty("errors").GetArrayLength().Should().Be(1);
+        reply.RootElement.GetProperty("errors")[0].GetProperty("path")[3].GetString().Should().Be("seen");
+
+        // Asked for without that column, the row is there.
+        (await RowsAsync("undeclared", "{ undeclared { data { id } } }")).Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task A_sort_puts_no_date_where_null_sorts()
+    {
+        Assert.SkipWhen(_host is null, SkipReason);
+
+        (await IdsAsync("{ posts(sort: [posted_asc]) { data { id } } }")).Should().Be("1,2,3");
+        (await IdsAsync("{ posts(sort: [posted_desc]) { data { id } } }")).Should().Be("3,2,1");
+    }
+
+    [Fact]
+    public async Task An_update_of_another_column_leaves_the_zero_date()
+    {
+        Assert.SkipWhen(_host is null, SkipReason);
+
+        NoErrors(await PostAsync("""mutation { posts(update: { id: 1, title: "edited" }) }"""));
+
+        (await ScalarAsync("SELECT CONCAT(title, '|', CAST(posted AS CHAR), '|', CAST(stamped AS CHAR)) FROM posts WHERE id = 1"))
+            .Should().Be($"edited|{Zero}|{Zero}");
+    }
+
+    [Fact]
+    public async Task The_null_a_row_reads_is_refused_when_it_is_written_back()
+    {
+        Assert.SkipWhen(_host is null, SkipReason);
+
+        var reply = await PostAsync("""mutation { posts(update: { id: 1, title: "edited", posted: null }) }""");
+
+        reply.RootElement.GetProperty("errors")[0].GetProperty("message").GetString().Should().Contain("posted is required.");
+        (await ScalarAsync("SELECT CONCAT(title, '|', CAST(posted AS CHAR)) FROM posts WHERE id = 1")).Should().Be($"draft|{Zero}");
+    }
+
+    /// <summary>MySQL's own refusal under its default sql_mode (error 1292), which also takes no zero date as a column's default.</summary>
+    [Fact]
+    public async Task An_insert_that_leaves_the_column_out_is_the_servers_to_refuse_in_strict_mode()
+    {
+        Assert.SkipWhen(_host is null, SkipReason);
+
+        var refused = await PostAsync("""mutation { posts(insert: { id: 9, title: "new" }) }""");
+
+        refused.RootElement.GetProperty("errors")[0].GetProperty("extensions").GetProperty("code").GetString().Should().Be("INVALID_VALUE");
+        (await ScalarAsync("SELECT COUNT(*) FROM posts WHERE id = 9")).Should().Be("0");
+        NoErrors(await PostAsync("""
+            mutation { posts(insert: { id: 9, title: "new", posted: "2026-01-02T00:00:00", day: "2026-01-02T00:00:00", stamped: "2026-01-02T00:00:00" }) }
+            """));
+    }
+
+    private async Task<string> IdsAsync(string query)
+        => string.Join(",", (await RowsAsync("posts", query)).Select(r => r.GetProperty("id").GetInt32()));
+
+    private async Task<List<JsonElement>> RowsAsync(string table, string query)
+        => NoErrors(await PostAsync(query)).GetProperty("data").GetProperty(table).GetProperty("data").EnumerateArray().ToList();
+
+    private static JsonElement NoErrors(JsonDocument reply)
+    {
+        reply.RootElement.TryGetProperty("errors", out _).Should().BeFalse(reply.RootElement.GetRawText());
+        return reply.RootElement;
+    }
+
+    private async Task<JsonDocument> PostAsync(string query)
+    {
+        using var content = new StringContent(JsonSerializer.Serialize(new { query }), Encoding.UTF8, "application/json");
+        using var response = await _client.PostAsync("/graphql", content);
+        return JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+    }
+
+    private async Task<string?> ScalarAsync(string sql)
+    {
+        await using var connection = new MySqlConnection(_db!.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new MySqlCommand(sql, connection);
+        return Convert.ToString(await command.ExecuteScalarAsync());
+    }
+}

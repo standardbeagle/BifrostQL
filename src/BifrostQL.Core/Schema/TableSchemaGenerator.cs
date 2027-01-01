@@ -379,7 +379,8 @@ namespace BifrostQL.Core.Schema
                 // for it, and a non-null GraphQL type would turn that mask into
                 // an execution error.
                 // A history table's copy of a withheld tracked column is masked the same way.
-                var nullable = column.IsNullable || MayBeMasked(column)
+                // A MySQL zero date reads as null in a NOT NULL column too.
+                var nullable = column.ReadsNull || MayBeMasked(column)
                     || Modules.History.HistoryTrailReader.MayBeWithheld(model, _table, column);
                 var fieldType = ResolveFieldType(column, nullable, FieldTypeKind.Type);
                 builder.AppendLine($"\t{column.GraphQlName} : {fieldType}");

@@ -37,7 +37,7 @@ namespace BifrostQL.Core.Schema
                 {
                     text.Append("c|").Append(column.DbName)
                         .Append('|').Append(column.DataType)
-                        .Append('|').Append(column.IsNullable ? '1' : '0')
+                        .Append('|').Append(column.ReadsNull ? '1' : '0')
                         .Append('|').Append(column.IsPrimaryKey ? '1' : '0')
                         .Append('\n');
                     AppendMetadata(text, "cm|", column.Metadata);

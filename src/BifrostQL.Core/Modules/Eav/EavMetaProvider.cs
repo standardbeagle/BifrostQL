@@ -104,11 +104,11 @@ public sealed class EavMetaProvider : IBatchComputedColumnProvider
                     continue;
                 // Both cells are raw meta-table column values, so both go through the
                 // read chain's crypto projection before they reach the _meta JSON.
-                var rawKey = reader.IsDBNull(1) ? null : reader.GetValue(1);
+                var rawKey = DbCell.ReadOrNull(reader, 1);
                 var key = read.ReadChain.ProjectValue(config.KeyColumn, rawKey)?.ToString();
                 if (string.IsNullOrEmpty(key))
                     continue;
-                var rawValue = reader.IsDBNull(2) ? null : reader.GetValue(2);
+                var rawValue = DbCell.ReadOrNull(reader, 2);
                 var parentKey = ParentKey.Of(reader.GetValue(0));
                 if (!attributesByParent.TryGetValue(parentKey, out var attributes))
                     attributesByParent[parentKey] = attributes = new SortedList<long, KeyValuePair<string, object?>>();

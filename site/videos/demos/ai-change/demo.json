@@ -1,0 +1,68 @@
+{
+  "name": "ai-change",
+  "posterAt": 60,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5475/",
+    "upstreamReadyMs": 240000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5475/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Approve AI changes first",
+      "sub": "BifrostQL is a .NET library that lets AI assistants propose changes to your SQL database for human approval."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "In the shop's web app, Wes tells Claude, \"Order 4 just went out. Mark it as shipped.\" <#0.2#> That lets an AI change a database row. Who checks it?"
+      },
+      {
+        "id": "n2",
+        "text": "If Claude can only read, Wes types the change by hand. Give it a login that can write, <#0.2#> and it changes the row with nobody looking."
+      },
+      {
+        "id": "n3",
+        "text": "BifrostQL is a .NET library that serves your SQL database as an API, with chat for your tables. One setting on orders lets Claude propose changes. <#0.2#> Another setting allows only updates, so no inserts and no deletes."
+      },
+      {
+        "id": "n4",
+        "text": "Back in the chat, Claude can only propose. The server holds the change until someone answers. If nobody does, it never runs. Your own app draws the card showing order 4, status shipped. <#0.2#> Nothing's changed yet. The list beside it still says open."
+      },
+      {
+        "id": "n5",
+        "text": "Wes presses Approve, <#0.2#> and order 4 is shipped. Wes saw the exact change first, and didn't retype a thing.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n6",
+        "text": "Next, Wes asks for order 1 too. The card appears, and the app lists a trail tent. <#0.2#> Wes remembers that tent isn't packed yet, declines, and types why. Claude gets the reason, and order 1 stays open."
+      },
+      {
+        "id": "n7",
+        "text": "SQL Server shows all five rows, <#0.2#> and only order 4 is different. The table's region rule kept Wes's own list to the three west orders.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n8",
+        "at": "card-outro+0.35",
+        "text": "Order 4 is shipped, and Wes decides which changes run."
+      }
+    ]
+  }
+}

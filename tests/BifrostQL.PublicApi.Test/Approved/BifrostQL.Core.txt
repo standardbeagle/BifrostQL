@@ -1555,6 +1555,7 @@ namespace BifrostQL.Core.Modules.Approval
     public sealed class ApprovalDecisionService
     {
         public ApprovalDecisionService(BifrostQL.Core.Model.IDbModel model, BifrostQL.Core.Model.IDbConnFactory connections, BifrostQL.Core.Resolvers.IMutationIntentExecutor mutations, BifrostQL.Core.Auth.PolicyEvaluator? policy = null, string? endpoint = null) { }
+        public BifrostQL.Core.Resolvers.IQueryIntentExecutor? Reader { get; init; }
         public System.Threading.Tasks.Task ApproveAsync(long pendingChangeId, System.Collections.Generic.IDictionary<string, object?> approverContext, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.Task ExpireAsync(long pendingChangeId, string reason, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.Task RejectAsync(long pendingChangeId, string reason, System.Collections.Generic.IDictionary<string, object?> approverContext, System.Threading.CancellationToken cancellationToken = default) { }
@@ -5051,6 +5052,7 @@ namespace BifrostQL.Core.Resolvers
     public static class RawSqlExecutor
     {
         public static System.Threading.Tasks.Task<BifrostQL.Core.Resolvers.RawSqlResult> ExecuteAsync(BifrostQL.Core.Model.IDbConnFactory connFactory, string sql, System.Collections.Generic.IReadOnlyDictionary<string, object?>? parameters, int timeoutSeconds, int maxRows, System.Threading.CancellationToken ct = default, Microsoft.Extensions.Logging.ILogger? logger = null) { }
+        public static System.Threading.Tasks.Task<BifrostQL.Core.Resolvers.RawSqlResult> ExecuteOnConnectionAsync(System.Data.Common.DbConnection connection, BifrostQL.Core.QueryModel.ISqlDialect dialect, string sql, System.Collections.Generic.IReadOnlyDictionary<string, object?>? parameters, int timeoutSeconds, int maxRows, bool cancelAtCap, System.Threading.CancellationToken ct) { }
         public static System.Threading.Tasks.Task<BifrostQL.Core.Resolvers.RawSqlResult> ExecuteReadOnlyAsync(BifrostQL.Core.Model.IDbConnFactory connFactory, string sql, System.Collections.Generic.IReadOnlyDictionary<string, object?>? parameters, int timeoutSeconds, int maxRows, System.Threading.CancellationToken ct, Microsoft.Extensions.Logging.ILogger? logger = null) { }
     }
     public enum RawSqlLexicon

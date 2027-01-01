@@ -8,7 +8,7 @@ vi.mock('./lib/router', () => ({
     useParams: () => params,
     Link: ({ to, children, className }: { to: string; children: React.ReactNode; className?: string }) => <a href={to} className={className}>{children}</a>,
 }));
-vi.mock('./table-view', () => ({ TableView: () => <div data-testid="grid" /> }));
+vi.mock('./table-view', () => ({ TableView: ({ routeGrid }: { routeGrid?: boolean }) => <div data-testid="grid" data-route-grid={String(!!routeGrid)} /> }));
 
 const table = (name: string, label: string, primaryKeys: string[]): Table => ({
     dbName: name, graphQlName: name, name, label, labelColumn: '', primaryKeys, isEditable: true, metadata: {},
@@ -33,6 +33,13 @@ describe('DataPanel drill scope', () => {
         params = { table: 'tags', filterTable: 'enrollment', id: '7::2' };
         render(<DataPanel />);
         expect(screen.getByTestId('drill-scope')).toHaveTextContent('Tags linked to Enrollment #7, 2');
+    });
+
+    // The header's quick search belongs to the grid the route opened.
+    it('tells the grid it is the one the route opened', () => {
+        params = { table: 'tags', filterTable: 'products', id: '3' };
+        render(<DataPanel />);
+        expect(screen.getByTestId('grid')).toHaveAttribute('data-route-grid', 'true');
     });
 
     it('shows no scope on the whole table', () => {

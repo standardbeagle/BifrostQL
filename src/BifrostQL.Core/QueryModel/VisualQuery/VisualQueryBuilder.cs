@@ -96,27 +96,36 @@ namespace BifrostQL.Core.QueryModel.VisualQuery
             var joined = new HashSet<TableEntry> { baseEntry };
             var joins = ctx.Spec.Joins ?? [];
 
-            // Greedily attach each remaining table via a join whose other side is
-            // already joined. Spec order of Tables drives which table we try next,
-            // so an explicit, valid ordering is honored; a disconnected table errors.
-            for (var i = 1; i < ctx.Entries.Count; i++)
+            // Attach, each time, the first remaining table in spec order that a join connects
+            // to the ones already in. A table may be listed before the one that bridges to it
+            // (the many-to-many junction is placed after its target); what never connects errors.
+            var pending = ctx.Entries.Skip(1).ToList();
+            while (pending.Count > 0)
             {
-                var target = ctx.Entries[i];
-
-                var join = joins.FirstOrDefault(j =>
+                TableEntry? target = null;
+                VisualJoin? join = null;
+                foreach (var candidate in pending)
                 {
-                    var left = ctx.Lookup(j.LeftTable);
-                    var right = ctx.Lookup(j.RightTable);
-                    return (left == target && joined.Contains(right))
-                        || (right == target && joined.Contains(left));
-                });
+                    join = joins.FirstOrDefault(j =>
+                    {
+                        var left = ctx.Lookup(j.LeftTable);
+                        var right = ctx.Lookup(j.RightTable);
+                        return (left == candidate && joined.Contains(right))
+                            || (right == candidate && joined.Contains(left));
+                    });
+                    if (join is null)
+                        continue;
+                    target = candidate;
+                    break;
+                }
 
-                if (join is null)
+                if (target is null || join is null)
                     throw new BifrostExecutionError(
-                        $"Table '{DescribeEntry(target)}' is not connected to the query by any join.");
+                        $"Table '{DescribeEntry(pending[0])}' is not connected to the query by any join.");
 
                 sb.Append(' ').Append(BuildJoin(ctx, join, target));
                 joined.Add(target);
+                pending.Remove(target);
             }
 
             return sb.ToString();

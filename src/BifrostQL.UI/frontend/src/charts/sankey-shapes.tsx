@@ -9,6 +9,13 @@ import type { GroupKey } from "../lib/group-key";
 /** A node bar's colour: the Charts pane palette's first entry. */
 export const SANKEY_NODE_FILL = "var(--accent-action)";
 
+/**
+ * The space around a sankey. The labels sit inside the outer bars, so the sides
+ * need no room for them. Margins wider than the box leave Recharts a negative
+ * width, and it then draws the flow from right to left.
+ */
+export const SANKEY_MARGIN = { top: 16, right: 8, bottom: 16, left: 8 };
+
 // Recharts draws sankey node RECTANGLES only; the label is the custom shape's
 // job. Labels sit INWARD (source column labels right of its bar, target column
 // labels left of its bar) — the conventional sankey look, verified against the

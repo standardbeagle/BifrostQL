@@ -341,7 +341,7 @@ export function DataTable<TData extends RowData>({
     // Toasts stack above the pager instead of covering it (R2-18).
     const pagerRef = useRef<HTMLDivElement>(null);
     useToastClearance(pagerRef);
-    const { fitMode, setFitMode, computeFitSize } = useFitMode(scrollRef, onPageSizeChange);
+    const { fitMode, setFitMode, computeFitSize } = useFitMode(scrollRef, onPageSizeChange, !grouping);
     // Focus lands on the grid's one Tab stop (its active cell) when the last filter chip goes.
     const focusGrid = useCallback(() => {
         const gridEl = scrollRef.current?.querySelector<HTMLElement>('table[role="grid"]');

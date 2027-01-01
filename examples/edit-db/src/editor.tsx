@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider } from '@tanstack/react-query'
+import { useEditorQueryClient } from './lib/editor-clients'
 import { MainFrame } from './main-frame';
 import { PathProvider } from './lib/router';
 import { NavigationGuard } from './components/navigation-guard';
@@ -145,14 +146,7 @@ export function Editor({
         [showStats, tables, defaultColumns, trailingColumns, defaultSort, defaultSearchColumns, tableActions, saveFile, skipLink, sqlDialect],
     );
 
-    const queryClient = useMemo(() => new QueryClient({
-        defaultOptions: {
-            queries: {
-                staleTime: 5 * 60 * 1000,
-                retry: 1,
-            },
-        },
-    }), []);
+    const queryClient = useEditorQueryClient();
 
     if (!fetcher && !uri) {
         throw new Error(

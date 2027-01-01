@@ -281,7 +281,7 @@ curl -u west 'http://localhost:5000/odata/orders?$select=id,status&$expand=custo
 }
 ```
 
-`GET /odata/customers?$expand=orders` as `west` returns `"orders": []` for Ben Ortiz because his orders are `east`. An `$expand` can load up to 1,000 related rows (`MaxExpandFanout`), or fewer if the table's `max-query-rows` is lower. One more and the request answers `400`; rows are never cut off silently.
+`GET /odata/customers?$expand=orders` as `west` returns `"orders": []` for Ben Ortiz because Ben's orders are `east`. An `$expand` can load up to 1,000 related rows (`MaxExpandFanout`), or fewer if the table's `max-query-rows` is lower. One more and the request answers `400`; rows are never cut off silently.
 
 <details>
 <summary>Rejected $expand shapes (400)</summary>

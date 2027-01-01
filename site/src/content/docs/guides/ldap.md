@@ -7,7 +7,7 @@ Suppose your shop's staff and teams live in SQL Server, and Grafana wants an LDA
 
 If you need directory writes, Active Directory features, SASL/Kerberos, or replication, run OpenLDAP or Active Directory instead. If your client speaks SQL, use [PostgreSQL Wire Protocol (pgwire)](/BifrostQL/guides/pgwire/).
 
-Once wired up, `ldapsearch` binds (LDAP's word for signing in) as Mia over LDAPS and reads her row and team straight from SQL Server:
+Once wired up, `ldapsearch` binds (LDAP's word for signing in) as Mia over LDAPS and reads Mia's row and team straight from SQL Server:
 
 ```bash
 ldapsearch -x -LLL -H ldaps://127.0.0.1:1636 \
@@ -128,7 +128,7 @@ BifrostQL publishes nothing over LDAP until you declare a base DN (Distinguished
 
 Here `inetOrgPerson` and `groupOfNames` are the standard LDAP names for a person and a group. Each entry's DN joins three parts, so Mia becomes `uid=mia,ou=people,dc=shop,dc=example`:
 
-- `uid=mia` is the RDN (Relative Distinguished Name), built from `uid={username}` and her row.
+- `uid=mia` is the RDN (Relative Distinguished Name), built from `uid={username}` and Mia's row.
 - `ou=people` is the container from `ldap-dn-template`.
 - `dc=shop,dc=example` is the root from `ldap-base-dn`.
 
@@ -240,7 +240,7 @@ export LDAPTLS_CACERT="$PWD/ca.crt"
 
 Always pass `-x` for simple bind so `ldapsearch` skips SASL, and use `127.0.0.1` or the server's real hostname rather than `localhost`, because OpenLDAP checks `localhost` against the machine's own name and rejects a `localhost` certificate.
 
-Run this `ldapsearch` command and enter Mia's password to see her entry with `memberOf`:
+Run this `ldapsearch` command and enter Mia's password to see the entry with `memberOf`:
 
 ```bash
 ldapsearch -x -LLL -H ldaps://127.0.0.1:1636 \
@@ -359,7 +359,7 @@ group_dn = "*"
 org_role = "Viewer"
 ```
 
-Set `GRAFANA_LDAP_BIND_PASSWORD` in Grafana's service environment to the password you chose for `grafana`, then restart Grafana. Mia signs in as `Admin` and Leo as `Viewer`. Moving Leo to `managers` in `team_members` makes him `Admin` on his next sign-in, and setting `active = 0` on Priya refuses her next sign-in with `Invalid username or password`.
+Set `GRAFANA_LDAP_BIND_PASSWORD` in Grafana's service environment to the password you chose for `grafana`, then restart Grafana. Mia signs in as `Admin` and Leo as `Viewer`. Moving Leo to `managers` in `team_members` makes Leo `Admin` on the next sign-in, and setting `active = 0` on Priya refuses Priya's next sign-in with `Invalid username or password`.
 
 This `ldap.toml` needs both `member_of = "memberOf"` and `MemberOfEnabled = true` on BifrostQL for group roles. Because `member` and `memberOf` are computed after rows are fetched, `(member=...)` and `(memberOf=...)` filters match nothing; without `member_of`, Grafana falls through to this file's `*` mapping and signs Mia in as `Viewer`. `memberOf` also requires a many-to-many relationship, covered in [Attributes, members, and the subschema](#attributes-members-and-the-subschema), and `uid=grafana` finds only users its own read rules allow.
 

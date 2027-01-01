@@ -14,6 +14,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Xunit;
 
@@ -25,9 +26,7 @@ namespace BifrostQL.Server.Test;
 /// </summary>
 public sealed class RetentionApprovalTests : IAsyncLifetime
 {
-    // The rows expire only for the engine under test: the host's own purge loop runs on the real clock.
-    private static readonly DateTime Now = new(2200, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-    private const string Seen = "'2100-01-01 00:00:00'";
+    private const string Seen = "'2000-01-01 00:00:00'";
 
     private string _dbPath = null!;
     private IHost _host = null!;
@@ -67,6 +66,8 @@ public sealed class RetentionApprovalTests : IAsyncLifetime
                     .BindConfiguration(config.GetSection("Bifrost"))
                     .BindConnectionString($"Data Source={_dbPath}")
                     .BindProvider("sqlite"));
+                // The host's own purge loop would race the sweeps of the test.
+                services.RemoveAll<IHostedService>();
             });
             web.Configure(app =>
             {
@@ -169,7 +170,7 @@ public sealed class RetentionApprovalTests : IAsyncLifetime
         _host.Services.GetRequiredService<IQueryIntentExecutor>(),
         _host.Services.GetRequiredService<IMutationIntentExecutor>(),
         _host.Services.GetRequiredService<PathCache<Inputs>>(),
-        clock: () => Now, batchSize: 2, maxRowsPerPass: maxRowsPerPass);
+        batchSize: 2, maxRowsPerPass: maxRowsPerPass);
 
     private async Task DecideAsync(string decision, string arguments)
     {

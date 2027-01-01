@@ -166,7 +166,7 @@ namespace BifrostQL.Core.Modules.Approval
         /// tenant-context key, compared in the string form the gate stores), or, for a caller
         /// with no tenant claim, changes queued without one.</item>
         /// <item>Audience: the caller's own changes (<c>requester</c> equals their policy subject),
-        /// or changes to a gated table the caller could review: they hold its
+        /// or changes to a gated table, hidden or not, the caller could review: they hold its
         /// <c>approver-role</c> and its policy lets them read it.</item>
         /// </list>
         /// The queue holds each change's intended payload and requester identity, which bypass
@@ -201,14 +201,14 @@ namespace BifrostQL.Core.Modules.Approval
             return new TableFilter { FilterType = FilterType.And, And = new List<TableFilter> { tenantScope, audienceScope } };
         }
 
-        // The gated tables whose changes the caller could review: the same role and policy
+        // The gated tables, hidden ones too, whose changes the caller could review: the same role and policy
         // grant a decision checks (ApprovalDecisionService.Authorize), with the read action
         // standing in for the change's own verb. An unevaluable policy hides the table.
         private static List<object?> ReviewableTables(IDbModel model, AppIdentity identity)
         {
             var policy = new PolicyEvaluator();
             var result = new List<object?>();
-            foreach (var table in model.Tables)
+            foreach (var table in model.Tables.Concat(model.HiddenTables))
             {
                 var config = ApprovalConfig.FromTable(table);
                 if (!config.RequiresApproval

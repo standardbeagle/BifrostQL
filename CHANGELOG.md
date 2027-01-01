@@ -72,8 +72,21 @@ apply each breaking or behaviour-change step on the way.
 
 ## Unreleased
 
+### Added
+
+- **`bifrost undo-scrub` clears erased rows from the undo store.** It reads the `erase` entries of the history tables
+  and clears the stored values of the deltas written before each one. Run it once after upgrading if retention purges
+  a `deferrable` table, and after restoring the undo store from a backup. From .NET it is `DeferredErasedRows.ClearRecordedErasuresAsync`.
+
 ### Changed
 
+- **A retention purge of a `deferrable` table erases the row from the undo store too.** `retain`, and `ttl` on a table
+  without `soft-delete`, record no change set for the purge, and clear the values in the row's older deltas in the same
+  transaction. `undo` and `rejectDeferredChangeSet` pass such a row over, report it in `conflicts` with the new reason
+  `ERASED`, and reverse the rest of the set. The purge's `delete` event is not held by `hold-events`. A purge reads the
+  keys of the table's deltas, so add the index on `change_set_deltas."table"` shown in the deferred effects guide.
+  A delta now names its row by the key as stored, also where the caller spelled it in another letter case. A dialect of
+  your own can override the new `ISqlDialect.CommittedRowsTableHint`.
 - **Breaking: a profile overlay may set only the keys BifrostQL names; any other key keeps its base value.** An
   overlay may set labels, descriptions, display formats and refusal wording, declare chat tables and connectors
   the base does not, add `polymorphic-*` links to a table without a policy, add a `concurrency-token`, and
@@ -96,6 +109,8 @@ apply each breaking or behaviour-change step on the way.
   `Tool 'create_order' does not take the argument 'region'. It takes: customerId. Nothing was run.` Unknown properties
   inside `page`, `groupByGrain`, `measures` and `orderBy` are refused the same way. So are a `page` that is not an
   object and a declarative tool's `detail` that is not a string.
+
+- **An identity with more than one tenant value is refused.** The same value twice is still one value.
 
 ### Fixed
 

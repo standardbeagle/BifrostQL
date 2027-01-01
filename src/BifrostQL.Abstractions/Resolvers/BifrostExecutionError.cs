@@ -163,6 +163,12 @@ namespace BifrostQL.Core.Resolvers
         public const string InvalidValueCode = "INVALID_VALUE";
 
         /// <summary>
+        /// The code of a row an undo passes over because the row was erased (a retention purge
+        /// removed it for good): the undo store holds none of its values.
+        /// </summary>
+        public const string ErasedCode = "ERASED";
+
+        /// <summary>
         /// <see cref="ErrorCode"/> for a statement the database cancelled at its own time limit
         /// (<see cref="IsStatementTimeout"/>). Every front door answers with this code, which the
         /// caller may retry; the GraphQL HTTP mount throws it to the host as

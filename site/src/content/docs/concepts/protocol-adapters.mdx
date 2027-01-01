@@ -3,9 +3,13 @@ title: "Protocol Adapters: One Shared Query Pipeline"
 description: "How BifrostQL front doors and protocol adapters (pgwire, RESP, LDAP, gRPC, OData, S3, MCP) share one pipeline so tenant and policy rules always apply."
 ---
 
+import DemoVideo from '../../../components/DemoVideo.astro';
+
 Picture one SQL Server shop database ([`shop.sql`](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/quickstart/db/shop.sql)) with `customers`, `products`, `orders`, and `order_items`, where orders belong to `west` or `east`. Four tools query it over four protocols: shop owner Mia's web app speaks GraphQL, an analyst's tool the Postgres protocol, an old service the Redis protocol, and the bookkeeper's Excel OData.
 
 BifrostQL puts all four front doors over one database and one rule set, so you don't rebuild permissions per tool. Jump to [Shipped front doors](#shipped-front-doors) for built-in doors, or [Building your own adapter](#building-your-own-adapter) to build one.
+
+<DemoVideo scene="many-doors-one-lock" title="Many doors, one lock" description="Follow Priya testing GraphQL, psql, redis-cli, and grpcurl against two BifrostQL lines that block customer emails and email sorts, return nil for east's order 2, and answer zero when Priya tries to delete it." />
 
 ## One rule across every door
 

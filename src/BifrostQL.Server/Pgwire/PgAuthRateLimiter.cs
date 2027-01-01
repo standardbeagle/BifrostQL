@@ -3,7 +3,7 @@ namespace BifrostQL.Server.Pgwire
     /// <summary>
     /// The pgwire per-adapter subtype of <see cref="ProtocolAuthAttemptLimiter"/> for
     /// authentication attempts (SCRAM and cleartext alike), bounded per connection source (client
-    /// IP) and per login name. Either method costs PBKDF2(4096) of CPU, so without a per-source
+    /// IP) and per login name. Either method costs PBKDF2 of CPU, so without a per-source
     /// bound a single unauthenticated peer can open connections in a loop and burn CPU at will;
     /// without a per-account bound many peers can guess one login without limit, because each
     /// connection carries one attempt and reconnecting is free. The refusal happens BEFORE any

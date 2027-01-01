@@ -49,6 +49,13 @@ namespace BifrostQL.Server.Pgwire
                 throw new ArgumentOutOfRangeException(nameof(_options.MaxSessionPortalBytes), _options.MaxSessionPortalBytes,
                     "pgwire MaxSessionPortalBytes must be positive.");
 
+            if (_options.ScramIterations < 1)
+                throw new ArgumentOutOfRangeException(nameof(_options.ScramIterations), _options.ScramIterations,
+                    "pgwire ScramIterations must be at least 1: it is the iteration count of the credential store's verifiers.");
+            if (_options.ScramSaltLength is < 1 or > PgScramVerifier.MaxSaltLength)
+                throw new ArgumentOutOfRangeException(nameof(_options.ScramSaltLength), _options.ScramSaltLength,
+                    $"pgwire ScramSaltLength must be 1..{PgScramVerifier.MaxSaltLength}: it is the salt length of the credential store's verifiers.");
+
             if (_options.AuthMethod == PgAuthMethod.Cleartext && _options.AllowCleartextPasswordWithoutTls)
                 _logger.LogWarning(
                     "pgwire: AllowCleartextPasswordWithoutTls is ON — passwords may cross the wire in the " +

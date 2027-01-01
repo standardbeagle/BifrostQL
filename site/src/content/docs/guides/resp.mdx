@@ -7,7 +7,7 @@ import DemoVideo from '../../../components/DemoVideo.astro';
 
 An old label printer service, a cache-warming script, or a colleague using `redis-cli` (the Redis command-line client) all want to look up a SQL row by its number. Running a Redis server and a sync job to copy rows out of SQL works until a label prints last week's price because the job lagged. BifrostQL serves your SQL tables over RESP, the protocol Redis clients speak in versions 2 and 3, through the same [protocol adapter](/BifrostQL/concepts/protocol-adapters/) pipeline as GraphQL. The rules that decide who sees which rows and columns apply here too. A key like `orders:1` is the row of the `orders` table whose primary key is `1`; see [How keys are written](#how-keys-are-written).
 
-Use this port when `redis-cli` or `StackExchange.Redis` needs live SQL rows by primary key. Keep a real Redis server for key expiry, pub/sub, queues, counters, Lua scripts, or native lists, sets, sorted sets, and streams; unsupported commands fail, and writes stay off unless you opt in (see [Optional writes](#optional-writes)).
+Use this port when `redis-cli` or `StackExchange.Redis` needs live SQL rows by primary key. Keep a real Redis server for key expiry, pub/sub, queues, counters, Lua scripts, or native lists, sets, sorted sets, and streams; unsupported commands fail, and writes stay off unless you opt in (see [Optional writes](#optional-writes)). If you want measured RESP read and write numbers, they're in the [RESP speed article](/BifrostQL/articles/redis-speed/).
 
 > Already running an endpoint and want to verify `redis-cli` or `StackExchange.Redis` end to end? Jump to the [RESP Smoke Runbook](/BifrostQL/guides/resp-smoke/).
 

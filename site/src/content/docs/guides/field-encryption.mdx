@@ -1,0 +1,494 @@
+---
+title: "Field Encryption: Key Rotation and Blind Indexes"
+description: "Rotate BifrostQL AES-256-GCM data-encryption keys online, re-encrypt older rows with CryptoReEncryptionSweep, and search encrypted columns by blind index."
+---
+
+import DemoVideo from '../../../components/DemoVideo.astro';
+
+Rotate a data-encryption key (DEK, named by `key-ref`) without downtime, sweep older rows in batches, and search encrypted columns with a blind index. Rotation protects new writes and swept live rows, while an old key still reads old backups. Start with [Field-Level Encryption](/BifrostQL/concepts/field-encryption/) for initial setup, or jump to [blind-index lookups](#search-encrypted-columns-with-a-blind-index) or [root-key rotation](#root-key-rotation).
+
+<DemoVideo
+  scene="key-rotation"
+  title="Rotate a data-encryption key while the app runs"
+  description="Kim rotates config:pii on the shop database, Dana reads customers Ada and Dev side by side across key versions, and a sweep moves older customer emails without stopping traffic."
+/>
+
+## Rotate a DEK on the shop database
+
+In the shop database, `dbo.customers.email` is encrypted under `key-ref: config:pii`, paired with a blind-index column `email_bidx` and `mask: email`:
+
+```text
+dbo.customers.email {
+  encrypt: aes-256-gcm;
+  key-ref: config:pii;
+  mask: email;
+  unmask-role: support;
+  blind-index: email_bidx
+}
+```
+
+Each `key-ref` names its own key series in your store, so rotating `config:pii` won't affect a column under another name; prefixes such as `kms:` are only names and never connect to an external KMS.
+
+Ada Park and Dev Shah are customer rows, Kim holds the `key-admin` role to run rotation and sweeps, and Dana holds `unmask-role: support`. A role listed in `unmask-role` reads plaintext unless `policy-read-deny` is on the column. A role listed in `policy-admin-role` reads plaintext and passes `policy-read-deny`.
+
+### 1. Confirm durable key storage
+
+Every DEK version must survive restarts, and every host process serving the same database must read the same key store. When you call `BindStandardConfig` in `Program.cs`, setting `Encryption:RootKey` and `Encryption:KeyDirectory` in configuration wires up `ConfigRootKeyProvider` and `FileDataEncryptionKeyStore` automatically:
+
+```json
+{
+  "Encryption": {
+    "RootKey": "<base64-encoded-32-byte-root-key>",
+    "KeyDirectory": "/var/lib/bifrost/keys"
+  }
+}
+```
+
+Keep `Encryption:RootKey` in environment variables or a secret store rather than a committed `appsettings.json` file (see [Field-Level Encryption](/BifrostQL/concepts/field-encryption/) for root-key setup).
+
+Register `IRootKeyProvider` and `IDataEncryptionKeyStore` by hand in `Program.cs` only when you supply your own root-key source or key store, or when your host doesn't call `BindStandardConfig`. `AddBifrostQL` resolves `EnvelopeKeyManager` lazily from dependency injection (DI) using those two services:
+
+```csharp
+using BifrostQL.Core.Crypto;
+
+builder.Services.AddSingleton<IRootKeyProvider>(
+    ConfigRootKeyProvider.FromBase64(builder.Configuration["Encryption:RootKey"]!));
+builder.Services.AddSingleton<IDataEncryptionKeyStore>(
+    new FileDataEncryptionKeyStore("/var/lib/bifrost/keys"));
+```
+
+BifrostQL never creates a fallback root key or an in-memory key store. If either service is missing, `EnvelopeKeyManager` resolves as `null` and every surface fails closed:
+
+- Writes to an encrypted column fail with `BifrostExecutionError` so plaintext is never stored by mistake (see [Exceptions and error behavior](#exceptions-and-error-behavior) for the exact message).
+- Reads return `••••••` for encrypted columns and never leak raw ciphertext.
+- Blind-index `_eq` and `_in` filters throw `BifrostExecutionError` with error code `ACCESS_DENIED`.
+
+### 2. Check which key version your rows use
+
+Each encrypted value is stored as a base64 ciphertext envelope (a binary wrapper carrying the format byte, key version, random nonce, authentication tag, and ciphertext). For current format-2 envelopes, the first four base64 characters give you a quick look at the key version in plain SQL: `AgEA` marks version 1, `AgIA` marks version 2, and `AgMA` marks version 3.
+
+Treat this query as a quick visual check rather than a proof. Those four characters hold only the format byte and the low two bytes of the four-byte key version, and legacy format-1 rows (written before key versioning) start with a different prefix followed by a random nonce. On SQLite, use `SUBSTR(email, 1, 4)` instead of `LEFT(email, 4)`:
+
+```sql
+SELECT LEFT(email, 4) AS envelope_start, COUNT(*) AS customers
+FROM customers
+GROUP BY LEFT(email, 4);
+```
+
+In one lab run with 1,200 encrypted customers before rotation, this query returned `AgEA` with a count of `1200`.
+
+### 3. Add an admin endpoint and mint version 2
+
+BifrostQL ships no CLI command or built-in HTTP route for rotation, so call `EnvelopeKeyManager.RotateAsync` behind an operator-only role. `RequireRole("key-admin")` assumes authentication with role claims is already configured (see [Authentication](/BifrostQL/guides/authentication/)). Put `app.UseAuthentication()` before `app.UseBifrostQL()`, then wire authorization and your admin endpoint:
+
+```csharp
+builder.Services.AddAuthorization(options =>
+    options.AddPolicy("key-admin", policy => policy.RequireRole("key-admin")));
+
+var app = builder.Build();
+app.UseAuthentication();
+app.UseBifrostQL();
+app.UseAuthorization();
+
+app.MapPost("/admin/keys/rotate", async (EnvelopeKeyManager keys) =>
+{
+    var before = await keys.GetCurrentVersionAsync("config:pii");
+    var version = await keys.RotateAsync("config:pii");
+    return Results.Ok(new { before, now = version });
+}).RequireAuthorization("key-admin");
+```
+
+```bash
+curl -X POST http://localhost:5000/admin/keys/rotate \
+  -H "Authorization: Bearer $KEY_ADMIN_TOKEN"
+```
+
+When Kim (`key-admin`) posts to `/admin/keys/rotate`, the host returns `{"before":1,"now":2}` with no restart. When an authenticated caller without `key-admin` (such as Dana in `support`) calls it, ASP.NET Core returns HTTP `403`.
+
+Across processes sharing that key directory, writes ask the key store for the newest version each time, so every process uses version 2 at once. When another process reads a version it doesn't know yet, it looks it up in the store at most about once a second (`VersionProbeInterval`); until then, reads log once per column per read and return `••••••` (including for masked roles that normally see `a••••@example.com`), then decrypt or mask normally.
+
+In the lab run, starting from 1,200 customers on version 1, inserting Dev Shah added one row on version 2 and a concurrent writer updated one existing row from version 1 to version 2, changing the SQL prefix counts to `AgEA` at `1199` and `AgIA` at `2`. Ada Park stayed on version 1 while Dev Shah used version 2, and Dana read both decrypted in a single GraphQL query because each envelope carries its own key version.
+
+### 4. Sweep older rows onto the new key
+
+Older rows stay readable on version 1 until updated. `CryptoReEncryptionSweep` is library code with no hosted service, so you call it from an admin endpoint or background job.
+
+Each swept row goes through `IMutationIntentExecutor`, which runs a write intent (an in-process write routed through the normal mutation pipeline). Whatever write rules the table has configured are applied per row: tenant scoping, soft-delete filters, concurrency checks, `updated-on` timestamps, change history, and webhooks. The sweep ANDs the original ciphertext onto the pipeline's predicate, so it can only narrow updates and never widen them. When a row's update changes nothing, `updated-on`, change history, and webhooks don't fire for that row.
+
+Fetch input rows directly from SQL through `IDbConnFactory.GetConnection()` or your own connection, never through GraphQL or `IQueryIntentExecutor`. Those paths decrypt or mask the column, causing `FieldCipher.PeekKeyVersion` to throw `CryptographicException` on plaintext.
+
+Each stale row updates in its own transaction, so `batchSize` sets how many rows sit in memory per SQL page and how long a row sits between your `SELECT` and its update. Larger batches widen the window for concurrent writes to change a row before the sweep reaches it, while smaller batches run more `SELECT` queries.
+
+```csharp
+using BifrostQL.Core.Crypto;
+using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules.Crypto;
+using BifrostQL.Core.Resolvers;
+using BifrostQL.Core.Schema;
+using GraphQL;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+static async Task SweepCustomersAsync(
+    IServiceProvider services,
+    ILogger logger,
+    string? tenantId = null,
+    string? tenantContextKey = null,
+    IReadOnlyDictionary<string, object?>? extraClaims = null,
+    string? endpoint = null,
+    int batchSize = 500,
+    CancellationToken ct = default)
+{
+    var keyManager = services.GetService<EnvelopeKeyManager>()
+        ?? throw new InvalidOperationException(
+            "Register IRootKeyProvider and IDataEncryptionKeyStore before running the sweep.");
+    var writer = services.GetRequiredService<IMutationIntentExecutor>();
+    // PathCache<Inputs> holds each registered endpoint's cached schema (IDbModel) and connection factory (IDbConnFactory).
+    var endpoints = services.GetRequiredService<PathCache<Inputs>>();
+
+    var inputs = endpoint is null
+        ? await endpoints.GetFirstValueAsync()
+            ?? throw new InvalidOperationException("No BifrostQL endpoints are registered.")
+        : await endpoints.GetValueAsync(endpoint.ToLowerInvariant());
+
+    var model = (IDbModel)inputs["model"]!;
+    var connFactory = (IDbConnFactory)inputs["connFactory"]!;
+    var dialect = connFactory.Dialect;
+    var table = model.GetTableFromDbName("dbo", "customers");
+
+    // Populate userContext with what the table's rules ask for: tenant (matching tenant-context-key if customized), and the role if the table has a policy.
+    var userContext = extraClaims is not null
+        ? new Dictionary<string, object?>(extraClaims, StringComparer.OrdinalIgnoreCase)
+        : new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+    if (tenantId is not null)
+        userContext[tenantContextKey ?? MetadataKeys.Auth.DefaultTenantContextKey] = tenantId;
+
+    var sweep = new CryptoReEncryptionSweep(writer, keyManager);
+    var tableRef = dialect.TableReference(table.TableSchema, table.DbName);
+    var idCol = dialect.EscapeIdentifier("id");
+    var emailCol = dialect.EscapeIdentifier("email");
+    var pageSuffix = dialect.Pagination(new[] { idCol }, offset: null, limit: batchSize);
+
+    object? afterId = null;
+    int totalScanned = 0, totalReEncrypted = 0, totalAffected = 0;
+
+    await using var conn = connFactory.GetConnection();
+    await conn.OpenAsync(ct);
+
+    while (true)
+    {
+        var batch = new List<IReadOnlyDictionary<string, object?>>(batchSize);
+        await using (var cmd = conn.CreateCommand())
+        {
+            var conditions = new List<string>();
+            // Adjust "tenant_id" if your tenant column has another name.
+            if (tenantId is not null)
+                conditions.Add($"{dialect.EscapeIdentifier("tenant_id")} = @tenantId");
+            if (afterId is not null)
+                conditions.Add($"{idCol} > @afterId");
+
+            var where = conditions.Count > 0 ? " WHERE " + string.Join(" AND ", conditions) : string.Empty;
+            cmd.CommandText = $"SELECT {idCol}, {emailCol} FROM {tableRef}{where}{pageSuffix}";
+
+            if (tenantId is not null)
+            {
+                var p = cmd.CreateParameter();
+                p.ParameterName = "@tenantId";
+                p.Value = tenantId;
+                cmd.Parameters.Add(p);
+            }
+            if (afterId is not null)
+            {
+                var p = cmd.CreateParameter();
+                p.ParameterName = "@afterId";
+                p.Value = afterId;
+                cmd.Parameters.Add(p);
+            }
+
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                batch.Add(new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["id"] = reader.GetValue(0),
+                    ["email"] = await reader.IsDBNullAsync(1, ct) ? null : reader.GetString(1),
+                });
+            }
+        }
+
+        if (batch.Count == 0)
+            break;
+
+        afterId = batch[^1]["id"];
+
+        CryptoSweepResult result = await sweep.ReEncryptRowsAsync(
+            table,
+            batch,
+            userContext,
+            endpoint: endpoint,
+            cancellationToken: ct);
+
+        totalScanned += result.RowsScanned;
+        totalReEncrypted += result.RowsReEncrypted;
+        totalAffected += result.RowsAffected;
+
+        logger.LogInformation(
+            "Batch complete: scanned={Scanned} reEncrypted={ReEncrypted} affected={Affected}",
+            result.RowsScanned, result.RowsReEncrypted, result.RowsAffected);
+
+        if (batch.Count < batchSize)
+            break;
+    }
+
+    logger.LogInformation(
+        "Sweep finished: scanned={Scanned} reEncrypted={ReEncrypted} affected={Affected}",
+        totalScanned, totalReEncrypted, totalAffected);
+}
+```
+
+Call the helper from a `key-admin` endpoint in `Program.cs` (pass `tenantId`, `tenantContextKey`, `extraClaims`, or `endpoint` when your table rules or host need them):
+
+```csharp
+app.MapPost("/admin/keys/sweep", async (IServiceProvider services, ILogger<Program> logger, CancellationToken ct) =>
+    await SweepCustomersAsync(services, logger, ct: ct)).RequireAuthorization("key-admin");
+```
+
+```bash
+curl -X POST http://localhost:5000/admin/keys/sweep \
+  -H "Authorization: Bearer $KEY_ADMIN_TOKEN"
+```
+
+In a background job, rotate once in a step of its own and keep the sweep in a separate repeatable step. Only the sweep is safe to repeat: repeating `RotateAsync` makes another version.
+
+```csharp
+async Task RotateOnceAsync(EnvelopeKeyManager keyManager, ILogger logger)
+{
+    int newVersion = await keyManager.RotateAsync("config:pii");
+    logger.LogInformation("Rotated config:pii to version {Version}.", newVersion);
+}
+
+async Task RunSweepAsync(IServiceProvider services, ILogger logger, CancellationToken ct)
+{
+    await SweepCustomersAsync(services, logger, ct: ct);
+}
+```
+
+One lab run over 1,201 customers during concurrent writes logged these three batches (your counts depend on table size and write concurrency):
+
+```text
+Batch complete: scanned=500 reEncrypted=500 affected=475
+Batch complete: scanned=500 reEncrypted=446 affected=426
+Batch complete: scanned=201 reEncrypted=166 affected=164
+```
+
+Across those three batches, 1,201 rows were scanned: 89 needed nothing because concurrent writers had already moved them onto version 2 (the sweep skips current-version rows and `NULL` values), and 1,112 were sent. Of those 1,112 rows, 1,065 were written and 47 were not, because another writer had changed those rows between the SQL read and the sweep's update, so the ciphertext check left the newer version-2 values intact.
+
+Before re-running when `affected` is lower than `reEncrypted`, check whether a tenant scope or write policy in `userContext` blocked rows in the batch from matching: re-running with the same `userContext` won't move them, so run the sweep under a caller context permitted to write them. On a tenant-filtered table, sweep one tenant at a time using your model's `tenant-context-key` (`MetadataKeys.Auth.DefaultTenantContextKey` is `"tenant_id"`, while a custom key like `tenant` expects that name); omitting the tenant claim throws an error naming the expected key.
+
+<details>
+<summary>Mid-batch failures, paging, and concurrent rotation calls</summary>
+
+- The sweep skips `NULL` values and current-version rows, so re-running over a half-swept table is safe. Your caller owns paging and checkpointing because the sweep keeps no cursor.
+- Each stale row runs in its own transaction, and `ReEncryptRowsAsync` lets per-row exceptions propagate. If a missing primary key, malformed ciphertext, database error, or cancellation stops a batch, earlier rows stay committed and the failing row rolls back. Fix the issue and re-run to skip completed rows.
+- Two simultaneous `RotateAsync` calls computing the same next version converge on one stored DEK (first-writer-wins in the store), so both calls may advance the version by only one.
+
+</details>
+
+### 5. Verify no rows remain on an older version
+
+Re-run the sweep over a fresh read until every batch reports `reEncrypted=0 affected=0`, or scan the column directly from SQL and confirm `FieldCipher.PeekKeyVersion(envelope) == currentVersion` for every non-null value.
+
+That check proves completion only for the tables, tenants, and encrypted columns your sweep covered. If the same `key-ref` protects multiple tables or columns, or if a table is tenant-filtered, sweep every table, tenant, and column. If a table has two encrypted columns and your SQL `SELECT` leaves one out, `CryptoReEncryptionSweep` treats the missing column as `NULL` and skips it silently.
+
+In the lab run above, all `1,201` rows showed `AgIA` after the sweep.
+
+## Search encrypted columns with a blind index
+
+A blind index stores a keyed HMAC-SHA-256 hash of the plaintext (64 hex characters) in a sibling column on the same table for exact-match queries. Once `email` is configured for encryption (see [Field-Level Encryption](/BifrostQL/concepts/field-encryption/)), add a nullable `CHAR(64)` sibling column (conventionally `<column>_bidx`) and index it:
+
+```sql
+ALTER TABLE dbo.customers ADD email_bidx CHAR(64) NULL;
+CREATE INDEX IX_customers_email_bidx ON dbo.customers (email_bidx);
+```
+
+Model loading rejects a missing column, and rejects a `NOT NULL` blind-index column on a nullable encrypted column because `NULL` computes no token.
+
+Then declare `blind-index` next to the encrypted column:
+
+```text
+dbo.customers.email {
+  encrypt: aes-256-gcm;
+  key-ref: config:pii;
+  mask: email;
+  unmask-role: support;
+  blind-index: email_bidx
+}
+```
+
+Existing rows need an update of their `email` through a mutation first to populate `email_bidx`. That applies both to plaintext rows (which `CryptoReEncryptionSweep` doesn't handle) and to rows already encrypted under the current key version (which the sweep skips).
+
+Writes store ciphertext in `email` and the HMAC-SHA-256 token in `email_bidx`. Reads rewrite `_eq` and `_in` filters on `email` onto `email_bidx`, keeping ciphertext out of the SQL `WHERE` clause:
+
+```graphql
+{
+  customers(filter: { email: { _eq: "ada@example.com" } }) {
+    data { id email }
+  }
+}
+```
+
+Dana holds `unmask-role: support`, so she receives Ada's decrypted address:
+
+```json
+{
+  "data": {
+    "customers": {
+      "data": [
+        { "id": 1, "email": "ada@example.com" }
+      ]
+    }
+  }
+}
+```
+
+A caller without `support` still matches the row, masked under `mask: email`:
+
+```json
+{
+  "data": {
+    "customers": {
+      "data": [
+        { "id": 1, "email": "a••••@example.com" }
+      ]
+    }
+  }
+}
+```
+
+Lookup permissions:
+
+- A caller without `unmask-role` (and not `policy-admin-role`) who can read the table gets masked output (`redact`, `last4`, or `email`) and never plaintext or ciphertext.
+- That caller can still test a guessed value with `_eq` or `_in`: a right guess returns the masked row, and a wrong guess returns nothing.
+- Adding `policy-read-deny` on the encrypted column blocks `_eq` and `_in` lookups for everyone except `policy-admin-role`, because the rewrite preserves the original column's read guards.
+
+BifrostQL derives the blind-index key from DEK version 1 using HKDF (a standard key derivation function) with its own label, keeping it separate from the encryption key. Because it stays pinned to version 1, rotating the DEK never invalidates `email_bidx`: Ada's token stays identical across rotation and sweep, and rows on different DEK versions match the same lookup. As a limit, rotating the DEK doesn't change a leaked blind-index key, and BifrostQL ships no way to renew it.
+
+Two schema and data rules apply to blind-index columns (see [Blind-index queries and operators](#blind-index-queries-and-operators) for query behavior):
+
+- BifrostQL hides the blind-index column on both writes and reads: it is omitted from mutation inputs, GraphQL types, filters, sort enums, and every protocol adapter catalog (pgwire, MCP, and others share one projection). Direct writes, selections, filters, sorts, or aggregations on it fail, preventing callers from desyncing, forging, or correlating hidden tokens. Leave the column nullable and let BifrostQL maintain it.
+- BifrostQL hashes values as written with no case or whitespace normalization, so normalize both what you write and what you search if you need case-insensitive lookups.
+
+## Keep every DEK version in the store
+
+Never delete older DEKs from `IDataEncryptionKeyStore`, and back up the key files.
+
+When a DEK version is missing while a higher version exists:
+
+- Writes and rotation are refused with the unavailable-keys error (see [Exceptions and error behavior](#exceptions-and-error-behavior)).
+- Blind-index lookups are refused with the same unavailable-keys error when version 1 is missing.
+- Ordinary reads keep running: rows on present versions decrypt normally, while values written under the lost version read as `••••••`.
+- Putting the missing key file back restores normal operation without restarting the host.
+
+Two cases aren't detected as a missing-version gap, so backups remain essential. If version 1 is deleted when no later version exists, the store looks unused, so the next operation creates a new random key under that name and strands existing rows and lookup tokens. If the newest version is deleted, no higher version exists to reveal a gap, so BifrostQL treats the previous version as current.
+
+A custom `IDataEncryptionKeyStore` can implement `ListAsync(prefix)` so BifrostQL inspects every stored version and catches any gap. Without `ListAsync`, `GetCurrentVersionAsync` counts upward from version 1 and probes only up to three versions past the first missing slot to trigger the unavailable-keys refusal; if four or more consecutive versions are missing, no refusal fires and BifrostQL treats the last version before the gap as current.
+
+## Root-key rotation
+
+| Rotation | What moves | Re-encrypt rows? | Online with shipped provider? |
+| --- | --- | --- | --- |
+| **Root key** | Your tool re-wraps each stored DEK under the new root key. | No; table ciphertext stays untouched. | No; `ConfigRootKeyProvider` loads one key and requires a restart. |
+| **DEK** | `RotateAsync` mints a new DEK version for one `key-ref`. | Yes; `CryptoReEncryptionSweep` moves older rows. | Yes; reads and writes continue during rotation and sweep. |
+
+BifrostQL ships no API for root-key rotation (see [compliance gaps](/BifrostQL/guides/compliance-controls/#gaps)). If the host runs with a mismatched root key, tables without encrypted columns still serve traffic, while any query or write touching a table with a column under that key (whichever columns it requests, including through joins) fails with the unavailable-keys error.
+
+With `ConfigRootKeyProvider`, stop the host, re-wrap every key file with your own tool, and restart with the new `Encryption:RootKey`.
+
+<details>
+<summary>Key file format for a root-key re-wrap tool</summary>
+
+`FileDataEncryptionKeyStore` keeps one file per DEK version in `Encryption:KeyDirectory`:
+
+- Each file name is the lowercase hex encoding of the UTF-8 stored key name: `636f6e6669673a706969` for `config:pii` (version 1) and `636f6e6669673a7069697632` for `config:piiv2` (version 2).
+- Each file holds `[nonce (12 bytes)][tag (16 bytes)][ciphertext (32 bytes)]`, encrypted with AES-256-GCM using the stored key name's UTF-8 bytes as AAD (additional authenticated data).
+
+Your tool unwraps each file with the old root key and re-wraps the 32-byte DEK under the new root key with a fresh 12-byte nonce per file and the same AAD. Write the re-wrapped files into a new folder and switch `Encryption:KeyDirectory` and `Encryption:RootKey` once all files are there, so stopping halfway harms nothing.
+
+</details>
+
+<details>
+<summary>Ciphertext envelope layout and supported column types</summary>
+
+BifrostQL stamps the envelope format and key version into the stored bytes so pre-rotation rows stay readable:
+
+```text
+Legacy format (pre-rotation writes):
+  [format=1 (1 byte)][nonce (12 bytes)][tag (16 bytes)][ciphertext (n bytes)]
+
+Versioned format (current writes):
+  [format=2 (1 byte)][keyVersion (4 bytes, little-endian)][nonce (12 bytes)][tag (16 bytes)][ciphertext (n bytes)]
+```
+
+Format `1` envelopes carry no key version and decrypt under version 1. `FieldCipher.PeekKeyVersion(envelope)` inspects a stored base64 value, returning `null` for format `1` or the integer version for format `2`. Reads look up only the envelope's named version and never try candidate keys.
+
+Because envelopes are stored as base64 text, use a sized text column as shown in [Field-Level Encryption](/BifrostQL/concepts/field-encryption/): SQL Server `NVARCHAR`, PostgreSQL `TEXT`, MySQL `VARCHAR`, or SQLite `TEXT`. Binary types (`VARBINARY`, `BYTEA`, `BLOB`) aren't supported. Column `pattern` and `min-length` validators run on plaintext before encryption.
+
+</details>
+
+## Reference
+
+### Sweep signature and counters
+
+```csharp
+public Task<CryptoSweepResult> ReEncryptRowsAsync(
+    IDbTable table,
+    IEnumerable<IReadOnlyDictionary<string, object?>> rows,
+    IDictionary<string, object?>? userContext = null,
+    string? endpoint = null,
+    CancellationToken cancellationToken = default)
+```
+
+On a single-endpoint host, `endpoint` can be `null`. On a multi-endpoint host, pass the registered endpoint path (for example `"/graphql"`).
+
+| `CryptoSweepResult` property | Meaning |
+| --- | --- |
+| `RowsScanned` | The sweep counts every row it examines from `rows`. |
+| `RowsReEncrypted` | The sweep counts rows with at least one stale encrypted value that it sent to `IMutationIntentExecutor`. |
+| `RowsAffected` | The database updated this many rows, summed from `MutationIntentResult.AffectedRows` (not the scalar primary key returned by a single-key update). |
+
+### Blind-index queries and operators
+
+| Operation on an encrypted column | Behavior |
+| --- | --- |
+| `_eq` with a value | BifrostQL hashes the value and rewrites the predicate onto the blind-index column. Without a `blind-index`, `_eq` fails, and a missing key manager or `key-ref` refuses the query instead of emitting a raw predicate. |
+| `_in` | BifrostQL hashes every element and rewrites the predicate onto the blind-index column. |
+| `_eq: null` | The query fails with `ACCESS_DENIED`, because null checks aren't rewritten onto the blind index and the encrypted-column guard rejects them. |
+| Other filters (`_neq`, `_gt`, `_lt`, `_contains`, `_between`, and the rest), sorting, or aggregating | The query fails, because encrypted columns permit only exact-match lookups through a blind index. |
+
+### Exceptions and error behavior
+
+| Error | When it happens |
+| --- | --- |
+| `ArgumentOutOfRangeException` | `GetDataKeyAsync` receives a version below `1` (`"DEK version must be >= 1."`). |
+| `ArgumentException` | `keyRef` is blank or matches a version slot like `config:piiv2`. |
+| `CryptographicException` | A wrapped DEK is corrupt, unpersisted, or won't unwrap under `IRootKeyProvider`; or `FieldCipher.Decrypt` receives a wrong key, tampered ciphertext or AAD, or unencrypted plaintext. |
+| `CryptographicException` | `FieldCipher.PeekKeyVersion` receives plaintext or invalid base64 (`"Ciphertext envelope is not valid base64."`); it reads only the version number without a key and can't detect a wrong key or tampered AAD. |
+| `InvalidOperationException` | `GetCachedBlindIndexKey` runs before `WarmAsync` or `PrepareAsync`. |
+| `BifrostExecutionError` | Encryption keys are unavailable (`BIFROST_EXECUTION_ERROR`: `"The server's encryption keys are unavailable; an operator must correct them. The server log names the key."`). This error fires on reads, lookups, or writes touching a table under a mismatched root key (including through joins), on writes or rotation when a key version is missing, and on blind-index lookups when version 1 is missing. |
+| `BifrostExecutionError` | No key manager is configured: a write hits an encrypted column (`"Column '<schema>.<table>.<column>' is marked for encryption but no encryption key manager is configured; the write is refused to avoid storing plaintext."`), or a blind-index filter runs (`ACCESS_DENIED`). |
+| `BifrostExecutionError` | `ReEncryptRowsAsync` receives `endpoint: null` on a multi-endpoint host (`"Multiple BifrostQL endpoints are registered; the intent's Endpoint is required."`). |
+
+`ReEncryptRowsAsync` also fails with these messages when table preconditions aren't met:
+
+- `"Tenant context required but not found. Expected '<key>' in user context for table '<schema>.<table>'."` when sweeping a tenant-filtered table without that key in `userContext`.
+- `"Table '<schema>.<table>' has no encrypted columns to re-encrypt."` when the table has no encrypted columns.
+- `"Table '<schema>.<table>' has no primary key; a keyless table cannot be swept."` when the table has no primary key.
+
+## Related
+
+- [Field-Level Encryption](/BifrostQL/concepts/field-encryption/): Set up root keys, masking modes, cell binding (AAD), and plaintext migration.
+- [Authentication](/BifrostQL/guides/authentication/): Configure JWT sign-in and role claims before protecting operator routes like `/admin/keys/rotate`.
+- [Compliance Controls](/BifrostQL/guides/compliance-controls/): Review HIPAA, SOX, and PCI DSS control mappings and open gaps, including root-key rotation.
+- [Data Retention and Right to Erasure](/BifrostQL/guides/retention/): See per-tenant background sweeps and history tombstoning on the same pipeline.
+- [Metadata Key Reference](/BifrostQL/reference/metadata-keys/): Look up every column, table, and model metadata key accepted at model load.
+- [Extending the Pipeline with C# Hooks](/BifrostQL/guides/extensibility/): Write custom filter transformers, mutation transformers, and query observers.

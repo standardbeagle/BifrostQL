@@ -806,6 +806,25 @@ public sealed class ApprovalInterceptHookTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task GraphQlApprove_OfAQueuedNull_EmptiesTheBlindIndexToo()
+    {
+        await Exec("UPDATE orders SET secret = 'stored', secret_bidx = 'stored-index' WHERE id = 10");
+        Func<Task> enqueue = async () => await BuildExecutor().ExecuteAsync(new MutationIntent
+        {
+            Table = "orders", Action = MutationIntentAction.Update, Data = new Dictionary<string, object?> { ["secret"] = null },
+            PrimaryKey = new object?[] { 10 }, UserContext = RequesterContext(), Endpoint = EndpointPath,
+        });
+        await enqueue.Should().ThrowAsync<BifrostExecutionError>();
+        // The replay derives the index column itself, so a payload that names only the source is enough.
+        await Exec("UPDATE pending_changes SET intended_payload = json_remove(intended_payload, '$.secret_bidx')");
+
+        (await ExecuteGraphQlAsync("mutation { approve(pendingChangeId: \"1\") }", ApproverContext("bob", "manager")))
+            .Errors.Should().BeNullOrEmpty();
+
+        (await ReadSecretAsync("seed-order")).Should().Be(((string?)null, (string?)null));
+    }
+
+    [Fact]
     public async Task GraphQlApprove_ReplaysEncryptionAndSoftDeleteTransformers()
     {
         var executor = BuildExecutor();
@@ -987,6 +1006,19 @@ public sealed class ApprovalInterceptHookTests : IAsyncLifetime
     }
 
     // ---- the store is written only by the approval module, never through a mutation path ----
+
+    [Fact]
+    public async Task TheStore_IsTheApprovalQueue_WhenEveryGatedTableIsHidden()
+    {
+        var rules = Rules.Append(
+            "main.orders, main.scoped_orders, main.blogs, main.posts, main.gated_posts { visibility: hidden }").ToArray();
+        var model = await new DbModelLoader(new SqliteDbConnFactory(ConnString), new MetadataLoader(rules)).LoadAsync();
+        var store = model.Tables.Single(t => t.DbName == PendingChangeStore.TableName);
+
+        PendingChangeStore.IsApprovalQueue(model, store).Should().BeTrue();
+        var write = () => TableMutationPipeline.GuardNotHistoryTarget(store, model);
+        write.Should().Throw<BifrostExecutionError>().Which.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
+    }
 
     [Fact]
     public async Task StoreWrites_ThroughGraphQlOrTheIntentSeam_AreRefused_AndChangeNothing()

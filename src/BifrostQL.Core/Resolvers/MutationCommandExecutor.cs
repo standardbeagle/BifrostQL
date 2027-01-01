@@ -113,6 +113,8 @@ namespace BifrostQL.Core.Resolvers
         /// 8(c). Otherwise the caller supplied the predicate, so zero rows is a legitimate
         /// no-op (an out-of-scope tenant/policy write) and only raises CONFLICT when
         /// <paramref name="conflictOnNoRows"/> says a concurrency token guarded the write.
+        /// A tree asks first whether a nested row is there at all, and refuses it when it is not
+        /// (<see cref="TreeSyncExecutor.RowNotFoundMessage"/>).
         /// <paramref name="tableName"/> is model-derived (<c>schema.table</c>) and is
         /// retained only in the server-side diagnostic; it never reaches the wire.
         /// </summary>
@@ -646,7 +648,8 @@ namespace BifrostQL.Core.Resolvers
             if (definition is null || keyData.Count == 0)
                 return null;
 
-            var scope = await RenderRowScopeAsync(table, keyData, transformers, scopeContext, dialect);
+            var scope = RenderAdditionalFilter(
+                (await RowScopeAsync(table, MutationType.Update, keyData, transformers, scopeContext)).AdditionalFilter, dialect);
 
             var sql = BuildStateMachineLoadSql(dialect, table, definition.StateColumn, keyData, scope.WhereSuffix);
 
@@ -680,7 +683,7 @@ namespace BifrostQL.Core.Resolvers
         /// <summary>
         /// Asks the mutation transformer chain — the SAME chain the write runs, never a
         /// second hand-rolled construction of tenant/policy scope (invariant 4) — which
-        /// rows this caller may update on this table, and renders it as a WHERE suffix.
+        /// rows this caller may write on this table: the answer's <c>AdditionalFilter</c>.
         ///
         /// <para>The probe payload is the PRIMARY KEY ONLY, deliberately: row scope is a
         /// property of the caller and the table, so the key is all a scope-contributing
@@ -691,24 +694,22 @@ namespace BifrostQL.Core.Resolvers
         /// also keeps the state-machine transformer itself a no-op here, so the probe
         /// cannot deny on the very question it exists to answer.</para>
         ///
-        /// <para>Only the filter is kept. Rewritten data, errors and flags are discarded:
-        /// the real chain run that follows produces them against the loaded state, and
-        /// this probe must never be the thing that aborts a mutation.</para>
+        /// <para>The state load keeps only the filter. Rewritten data, errors and flags are
+        /// discarded: the real chain run that follows produces them against the loaded state, and
+        /// that probe must never be the thing that aborts a mutation.</para>
         /// </summary>
-        private static async Task<(string WhereSuffix, IReadOnlyList<SqlParameterInfo> Parameters)> RenderRowScopeAsync(
+        internal static ValueTask<MutationTransformResult> RowScopeAsync(
             IDbTable table,
+            MutationType mutationType,
             Dictionary<string, object?> keyData,
             IMutationTransformers transformers,
             MutationTransformContext scopeContext,
-            ISqlDialect dialect)
-        {
-            var probe = await transformers.TransformAsync(
+            bool skipApplicationBand = false)
+            => transformers.TransformAsync(
                 table,
-                MutationType.Update,
+                mutationType,
                 new Dictionary<string, object?>(keyData, StringComparer.OrdinalIgnoreCase),
-                scopeContext);
-            return RenderAdditionalFilter(probe.AdditionalFilter, dialect);
-        }
+                scopeContext.ForRowScope(skipApplicationBand));
 
         /// <summary>
         /// Reads the named columns of one keyed row inside the caller's transaction, for a

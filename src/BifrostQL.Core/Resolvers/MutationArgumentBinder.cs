@@ -92,6 +92,32 @@ namespace BifrostQL.Core.Resolvers
                 .ToDictionary(x => x.ColumnName, x => x.Value);
         }
 
+        internal const string DisagreeingKeyMessage =
+            "The key in _primaryKey and the key fields in the input name different rows, so nothing was changed. " +
+            "Send the key once, or the same values in both.";
+
+        /// <summary>
+        /// Refuses an update or delete whose <c>_primaryKey</c> and key fields name two rows. A key field
+        /// left out, or null, says nothing; the values are compared as the column's type reads them
+        /// (<c>"05"</c> is 5). An upsert does not call this: there <c>_primaryKey</c> wins.
+        /// </summary>
+        internal static void RequireAgreeingKey(
+            IDbTable table, ITypeMapper typeMapper, IReadOnlyDictionary<string, object?> input,
+            IReadOnlyDictionary<string, object?>? primaryKey)
+        {
+            if (primaryKey is null)
+                return;
+            foreach (var (columnName, value) in SplitKeyAndSet(table, input).keyData)
+            {
+                var column = table.ColumnLookup[columnName];
+                if (value is not null
+                    && primaryKey[column.ColumnName] is { } named
+                    && !Equals(KeyValueCanonicalizer.Canonicalize(typeMapper, column, value),
+                               KeyValueCanonicalizer.Canonicalize(typeMapper, column, named)))
+                    throw new BifrostExecutionError(DisagreeingKeyMessage) { ErrorCode = BifrostExecutionError.InvalidValueCode };
+            }
+        }
+
         /// <summary>
         /// <see cref="BifrostExecutionError.ErrorCode"/> for a write whose primary key is incomplete.
         /// </summary>

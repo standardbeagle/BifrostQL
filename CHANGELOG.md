@@ -137,6 +137,12 @@ apply each breaking or behaviour-change step on the way.
 
 - **An identity with more than one tenant value is refused.** The same value twice is still one value.
 
+- **`_hardDelete` on a table with `approval: enabled` is refused.** The change was queued as a plain delete, so an
+  approved one only marked the row deleted. The request now answers `ACCESS_DENIED`, "Hard delete on 'dbo.orders' is not
+  available: deletes of this table wait for approval, and an approved delete is a soft delete. Send the delete without
+  '_hardDelete'.", and nothing is queued. This holds for `_batch`, `delta` and mutation intents too. A change that is
+  already queued is still approved as a soft delete.
+
 ### Fixed
 
 - **An LDAP session over TLS ends cleanly.** When a client dropped a StartTLS connection, or the sign-in time ran out on
@@ -152,6 +158,21 @@ apply each breaking or behaviour-change step on the way.
     UTC those ids change once, so a reader shows the items of such a table again.
   - `LastModified` in S3 listings and copy results, and the S3 date conditions.
   - A PostgreSQL-wire `date` or `timestamp` parameter sent as text with a zone: the zone is ignored, as PostgreSQL does.
+- **A host that calls `UseBifrostQL()` answers a refused gRPC call in gRPC.** A call with no credential, or with one the host
+  does not accept, got an HTTP 401, a 403, or a redirect to the browser login from `UseBifrostQL()`'s login gate. It now
+  gets the gRPC status `UNAUTHENTICATED` with `The request could not be authenticated.`, as on a host without
+  `UseBifrostQL()`. The gate still refuses the same calls, and every other route keeps its answer.
+
+- **The gRPC front door no longer logs at startup that authentication and writes are unavailable.** Both work. The two
+  `ldap-member` errors for a composite-key relationship no longer say "in this slice".
+
+- **The gRPC front door's descriptors carry proto3 JSON names.** A client that works from reflection or from the exported
+  descriptor set, `grpcurl` for example, now prints and accepts `nextPageToken`, `affectedRows` and `customerId`; it
+  printed `next_page_token`, `affected_rows` and `customer_id`. The original field names are still accepted in requests.
+  Two columns whose JSON names would be the same (`customer_id` and `customerId`) keep their own names. Field numbers,
+  the field-number manifest and the binary messages do not change. A client generated from the exported descriptor set
+  keeps its classes and members; only the descriptor embedded in it (and Java's doc comments) carries the JSON names. A
+  script that reads `grpcurl`'s output by the old names needs the new ones.
 
 - **A SQLite table whose column names differ only in characters GraphQL does not allow loads.** `first-name` and
   `first_name` become `first_name` and `first_name_1`, as on the other engines.
@@ -189,6 +210,13 @@ apply each breaking or behaviour-change step on the way.
   `?legal-hold`, `?versionId`, the multipart parameters and any other query parameter that selects an operation the
   S3 endpoint does not have are refused for every method, and the object stays as it is. Reading `?partNumber=1` still
   returns the object, which has one part.
+- **An S3 download tells a browser how to show it.** Every object carries `X-Content-Type-Options: nosniff` and a
+  `Content-Disposition`: PNG, JPEG, GIF, WebP and PDF are `inline`, every other type is an `attachment`. A
+  `response-content-disposition` in the request can name the file and ask for an `attachment`. The stored
+  `Content-Type` is unchanged.
+- **An S3 upload the column or its bucket refuses answers `400`,** which an SDK does not retry:
+  `InvalidArgument` for a missing or unaccepted content type, `EntityTooLarge` for a file above the size limit, and
+  `InvalidRequest` for a column that takes its files through upload addresses (`upload`).
 - **A stdio MCP server ends when its client does.** When the client closed stdin, the process kept running. The host
   now stops, with exit code 0. If the session failed, the error is logged and the process ends with a non-zero exit
   code. A host that registers `BifrostMcpAdapter` and also serves HTTP stops too, so do not register it on a server

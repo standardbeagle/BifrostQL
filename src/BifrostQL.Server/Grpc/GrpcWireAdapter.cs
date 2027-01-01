@@ -42,12 +42,6 @@ namespace BifrostQL.Server.Grpc
             // MapBifrostGrpcAsync normally built it already; this await is then a no-op.
             await _contracts.EnsureBuiltAsync(cancellationToken);
 
-            _logger.LogWarning(
-                "gRPC front door on port {Port} started WITHOUT bearer identity extraction (slice 4) — an " +
-                "unauthenticated call resolves to an empty, fail-closed identity (scoped to nothing), never " +
-                "unfiltered data. Writes and auth remain unavailable until later slices.",
-                _options.Port);
-
             // Writes are OFF by default; enabling them is a posture change worth surfacing at startup.
             if (_options.EnableWrites)
                 _logger.LogWarning(

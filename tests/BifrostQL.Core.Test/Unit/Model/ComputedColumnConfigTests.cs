@@ -159,8 +159,8 @@ public sealed class ComputedColumnConfigTests
     }
 
     [Theory]
-    [InlineData("x:Float:ROUND(Total)", "ROUND", "exactly 2", 1)]
-    [InlineData("x:Float:round(Total, 2, 3)", "ROUND", "exactly 2", 3)]
+    [InlineData("x:Float:ROUND()", "ROUND", "1 to 2", 0)]
+    [InlineData("x:Float:round(Total, 2, 3)", "ROUND", "1 to 2", 3)]
     [InlineData("x:String:UPPER(Name, Name)", "UPPER", "exactly 1", 2)]
     [InlineData("x:Int:LEN()", "LEN", "exactly 1", 0)]
     [InlineData("x:String:COALESCE(Name)", "COALESCE", "at least 2", 1)]
@@ -178,6 +178,7 @@ public sealed class ComputedColumnConfigTests
     [InlineData("x:String:COALESCE(Name, Name, 'none')")]
     [InlineData("x:String:COALESCE(Name, 'none')")]
     [InlineData("x:Float:ROUND(Total, 2)")]
+    [InlineData("x:Float:ROUND(Total)")]
     public void Validate_FunctionWithAnAllowedArgumentCount_Loads(string entry)
         => Problems((MetadataKeys.Computed.Expression, entry)).Should().BeEmpty();
 

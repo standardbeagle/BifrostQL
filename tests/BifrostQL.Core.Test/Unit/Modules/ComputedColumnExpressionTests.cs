@@ -177,6 +177,33 @@ public sealed class ComputedColumnExpressionTests
         parameters.Parameters.Should().ContainSingle().Which.Value.Should().Be(2L);
     }
 
+    /// <summary>
+    /// <c>ROUND(x)</c> is the only ROUND a PostgreSQL float column has; SQL Server needs the
+    /// digit count and gets it from its dialect.
+    /// </summary>
+    [Theory]
+    [InlineData("sqlserver", "ROUND([first_name], 0)")]
+    [InlineData("postgres", "ROUND(\"first_name\")")]
+    [InlineData("mysql", "ROUND(`first_name`)")]
+    [InlineData("sqlite", "ROUND(\"first_name\")")]
+    public void Collector_OneArgumentRound_RendersForEveryDialect(string engine, string expected)
+    {
+        ISqlDialect dialect = engine switch
+        {
+            "sqlserver" => SqlServerDialect.Instance,
+            "postgres" => PostgresDialect.Instance,
+            "mysql" => MySqlDialect.Instance,
+            _ => SqliteDialect.Instance,
+        };
+        var table = BuildModelWithExprMetadata("rounded:Float:ROUND(firstName)").GetTableFromDbName("People");
+        var parameters = new SqlParameterCollection();
+
+        var sql = ComputedColumnConfigCollector.Find(table, "rounded")!.RenderExpression(table, dialect, parameters);
+
+        sql.Should().Be(expected);
+        parameters.Parameters.Should().BeEmpty();
+    }
+
     [Fact]
     public void Collector_ExpressionMetadata_UnknownFunction_FailsFastNamingSymbol()
     {

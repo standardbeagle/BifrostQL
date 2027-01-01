@@ -3,6 +3,8 @@ title: "S3-Compatible Object Storage Endpoint"
 description: "Serve files attached to SQL file columns over an S3-compatible SigV4 API in BifrostQL. Configure S3Options, connect AWS CLI or rclone, and opt into writes."
 ---
 
+import DemoVideo from '../../../components/DemoVideo.astro';
+
 Your shop hangs invoices off `orders`, photos off `products`, and guides off `product_manuals`. A backup job, an accountant's sync, and an internal script each want plain files, so somebody builds an export service. BifrostQL's S3-compatible endpoint is a [protocol adapter](/BifrostQL/concepts/protocol-adapters/) that exposes tables with file columns as S3 buckets under the same row and tenant rules as GraphQL:
 
 ```text
@@ -13,6 +15,8 @@ $ aws --endpoint-url http://localhost:5000/s3 s3 ls
 ```
 
 Each file column appears as a folder inside its table's bucket, so order 1's `invoice` column is `s3://orders/invoice/1`. A file column holds a JSON pointer in SQL while the bytes live in its storage provider; for outbound storage or GraphQL uploads, see [Storing Files in Database Columns](/BifrostQL/guides/file-storage/).
+
+<DemoVideo scene="s3-files" title="Invoices from SQL Server in your S3 tool" description="Point the AWS CLI and rclone at BifrostQL with S3 enabled as Priya's west key lists only invoice/1 and invoice/3, uploads order 4's invoice, and copies those three PDFs into a folder without invoice/2." />
 
 ## Set up the shop database and endpoint
 

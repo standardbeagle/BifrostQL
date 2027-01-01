@@ -168,7 +168,7 @@ const annualRow = {
   description: 'Full year membership',
   billing_period: 'annual',
   price_cents: 5000,
-  is_active: true,
+  is_active: 1,
   tenant_id: 1,
 };
 
@@ -349,7 +349,7 @@ describe('PlanForm', () => {
     });
   });
 
-  it('deactivates the plan via an update mutation setting is_active false', async () => {
+  it('deactivates the plan via an update mutation setting is_active 0', async () => {
     // Arrange
     const user = userEvent.setup();
     globalThis.fetch = createFetchMock(
@@ -361,6 +361,7 @@ describe('PlanForm', () => {
     await waitFor(() =>
       expect(screen.getByDisplayValue('Annual')).toBeInTheDocument(),
     );
+    expect(screen.getByLabelText('is_active')).toBeChecked();
 
     // Act
     await user.click(screen.getByRole('button', { name: 'Deactivate' }));
@@ -371,7 +372,7 @@ describe('PlanForm', () => {
         (r) =>
           /\bupdate\b/.test(r.query) &&
           (r.variables as { detail: Record<string, unknown> }).detail
-            .is_active === false,
+            .is_active === 0,
       );
       expect(mutation).toBeDefined();
       expect(

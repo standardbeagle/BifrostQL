@@ -42,7 +42,7 @@ const CREATE_PARAM = 'new';
  * Saving routes through {@link useBifrostMutation}: an insert mutation in
  * create mode, an update mutation (carrying the row's key and the changed fields) in edit mode. The
  * Deactivate action — offered in edit mode when the server allows that write, mirroring the list
- * screen's row action — is an update mutation setting `is_active` to `false`.
+ * screen's row action — is an update mutation clearing `is_active`.
  *
  * Mirrors the `MemberForm` screen. Must be mounted within an
  * `AppShellProvider`, inside `AppLayout` / `ProtectedRoute`.

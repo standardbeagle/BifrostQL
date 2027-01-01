@@ -1555,6 +1555,7 @@ namespace BifrostQL.Core.Modules.Approval
     public sealed class ApprovalDecisionService
     {
         public ApprovalDecisionService(BifrostQL.Core.Model.IDbModel model, BifrostQL.Core.Model.IDbConnFactory connections, BifrostQL.Core.Resolvers.IMutationIntentExecutor mutations, BifrostQL.Core.Auth.PolicyEvaluator? policy = null, string? endpoint = null) { }
+        public BifrostQL.Core.Resolvers.IQueryIntentExecutor? Reader { get; init; }
         public System.Threading.Tasks.Task ApproveAsync(long pendingChangeId, System.Collections.Generic.IDictionary<string, object?> approverContext, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.Task ExpireAsync(long pendingChangeId, string reason, System.Threading.CancellationToken cancellationToken = default) { }
         public System.Threading.Tasks.Task RejectAsync(long pendingChangeId, string reason, System.Collections.Generic.IDictionary<string, object?> approverContext, System.Threading.CancellationToken cancellationToken = default) { }

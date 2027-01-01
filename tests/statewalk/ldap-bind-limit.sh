@@ -16,7 +16,8 @@ statewalk check "$model.kdl" --variants --out "$out/check"
     echo "Written from [\`ldap-bind-limit.kdl\`](ldap-bind-limit.kdl). Change the model, not this page."
     echo
     echo '```mermaid'
-    cat "$out/check/ldap_bind_limit.mmd"
+    # One diagram per machine, each in its own block.
+    awk '/^stateDiagram/ && seen++ { print "```\n\n```mermaid" } NF' "$out/check/ldap_bind_limit.mmd"
     echo '```'
     echo
     echo '```text'

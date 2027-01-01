@@ -3,9 +3,13 @@ title: "Publish SQL Tables as RSS 2.0 and Atom 1.0 Feeds"
 description: "Publish SQL tables as RSS 2.0 and Atom 1.0 feeds in BifrostQL with feed metadata, scoped tokens or Bearer JWTs, ETag caching, and tenant isolation."
 ---
 
+import DemoVideo from '../../../components/DemoVideo.astro';
+
 Suppose Mia runs the shop and adds products every few days, while customers, partners, and a news page want updates. Writing an RSS or Atom endpoint by hand means maintaining another route that can forget who may see which rows. BifrostQL publishes an opted-in SQL table as an authenticated RSS 2.0 and Atom 1.0 feed with the same row rules as GraphQL. You add one metadata line on the table and a few lines in `Program.cs`. Readers sign in with a scoped token or your JWT login.
 
 Feeds are read-only, pull-only (no WebSub or PubSubHubbub), and map one table per feed with no cross-table aggregation. Use GraphQL for multi-table reads or writes ([Queries](/BifrostQL/guides/queries/) and [Mutations](/BifrostQL/guides/mutations/)), or see [Authoring a Protocol Adapter](/BifrostQL/guides/protocol-adapters/) to build a custom endpoint.
+
+<DemoVideo scene="table-feeds" title="Any table as a news feed" description="Turn SQL Server's products table into an Atom feed with BifrostQL metadata so unauthenticated curl gets 401, Miniflux loads three entries with 304 on unchanged refreshes, and a $45 Trekking poles insert appears on top." />
 
 ## Publish a table as a feed
 

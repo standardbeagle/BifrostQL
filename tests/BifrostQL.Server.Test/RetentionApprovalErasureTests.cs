@@ -38,6 +38,7 @@ public sealed class RetentionApprovalErasureTests : IAsyncLifetime
         const string row = "(id INTEGER PRIMARY KEY, email TEXT NOT NULL, seen DATETIME NOT NULL, version INTEGER NOT NULL DEFAULT 1);";
         await ExecAsync(
             $"CREATE TABLE sessions {row} CREATE TABLE visits {row} CREATE TABLE members {row}" +
+            "CREATE TABLE logins (id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, email TEXT NOT NULL);" +
             "CREATE TABLE history (id INTEGER PRIMARY KEY, entity TEXT NOT NULL, entity_id TEXT NOT NULL, op TEXT NOT NULL, actor TEXT NULL, " +
             "changed_at TEXT NOT NULL, \"before\" TEXT NULL, \"after\" TEXT NULL, changed_columns TEXT NULL);" +
             "CREATE TABLE change_sets (id INTEGER PRIMARY KEY, state TEXT NOT NULL, undo_window_expires_at DATETIME NOT NULL, requester TEXT NULL, " +
@@ -56,7 +57,8 @@ public sealed class RetentionApprovalErasureTests : IAsyncLifetime
             ["Bifrost:Metadata:0"] = $"main.sessions {{ {gate}; ttl: 1d after seen }}",
             ["Bifrost:Metadata:1"] = $"main.visits {{ {gate}; ttl: 1d after seen; deferrable: enabled; undo-window: 90d }}",
             ["Bifrost:Metadata:2"] = $"main.members {{ {gate} }}",
-            ["Bifrost:Metadata:3"] = ":root { history-table: main.history }",
+            ["Bifrost:Metadata:3"] = "main.logins { history: enabled }",
+            ["Bifrost:Metadata:4"] = ":root { history-table: main.history }",
         }).Build();
 
         _host = await new HostBuilder().ConfigureWebHost(web =>
@@ -114,6 +116,22 @@ public sealed class RetentionApprovalErasureTests : IAsyncLifetime
         (await KeptInUndoAsync()).Should().Be(0);
         (await CountAsync("history", "op = 'erase'")).Should().Be(1);
         (await CountAsync("change_sets", "1=1")).Should().Be(changeSets, "a purge cannot be undone");
+    }
+
+    [Fact]
+    public async Task AnApprovedPurge_ErasesTheRowsThatGoWithItsRow()
+    {
+        await AddRowWithATrailAsync("sessions");
+        (await MutateAsync("logins(insert: { session_id: 1, email: \"ann@login\" })")).Should().Be((null, null));
+        (await KeptInHistoryAsync()).Should().Be(2, "control: history holds the login's values too");
+        await SweepAsync();
+        (await CountAsync("logins", "1=1")).Should().Be(1, "nothing goes before the approval");
+
+        (await DecideAsync("approve")).Should().Be((null, null));
+
+        (await CountAsync("logins", "1=1")).Should().Be(0);
+        (await KeptInHistoryAsync()).Should().Be(0);
+        (await CountAsync("history", "op = 'erase'")).Should().Be(2);
     }
 
     [Fact]

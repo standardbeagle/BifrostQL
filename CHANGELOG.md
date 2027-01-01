@@ -84,6 +84,8 @@ apply each breaking or behaviour-change step on the way.
 - **A stopword no longer empties a `_search` on PostgreSQL and MySQL.** `_search: "the fox"` returned no rows, because
   the index leaves "the" out. Such a word is now ignored beside another term; a search of stopwords alone still finds
   nothing. On MySQL this covers InnoDB's built-in stopword list, not one you configured yourself.
+- **A `_search` phrase on PostgreSQL stays within one column.** `"fox lazy"` matched a row whose title ends in "fox" and
+  whose body starts with "lazy".
 - **Lookup-table enum values that differ only in spaces, hyphens, case or punctuation are all published.** With `on hold`
   and `on-hold` in the table, only one became `ON_HOLD`; rows with the other read as null or failed, and no filter
   matched them. They are now `ON_HOLD` and `ON_HOLD_2`, in the sort order of the stored values, and the server log names

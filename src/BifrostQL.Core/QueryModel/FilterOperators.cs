@@ -76,7 +76,7 @@ namespace BifrostQL.Core.QueryModel
         ///
         ///   • The query string is tokenized on unquoted whitespace into TERMS.
         ///   • A double-quoted run (<c>"foo bar"</c>) is a single PHRASE term matched as a
-        ///     contiguous substring (spaces inside the quotes are literal, not separators).
+        ///     contiguous substring of one column (spaces inside the quotes are literal, not separators).
         ///   • MULTI-TERM is AND-of-terms: a row matches only when EVERY term matches at
         ///     least one of the table's searchable columns (conjunctive — the intuitive
         ///     "narrow as I type" behavior, and the safe default because widening the

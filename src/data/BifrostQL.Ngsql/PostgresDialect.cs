@@ -611,7 +611,9 @@ public sealed class PostgresDialect : StandardConcatDialectBase
     /// <c>websearch_to_tsquery</c>, whose operator handling differs). A stopword parses to an
     /// empty tsquery: <c>&amp;&amp;</c> leaves it out, where a <c>@@</c> of its own is false for
     /// every row. A search of stopwords alone still matches nothing. A phrase term uses
-    /// <c>phraseto_tsquery</c> so its words must be adjacent. The optional language is written as a <c>regconfig</c> constant, so
+    /// <c>phraseto_tsquery</c> so its words must be adjacent, and is checked against each column
+    /// too: in the concatenated document the end of one column is adjacent to the start of the
+    /// next. The optional language is written as a <c>regconfig</c> constant, so
     /// the planner can match an index on <c>to_tsvector('english', ...)</c>; when
     /// absent the server's default text-search config applies. to_tsvector lower-cases via
     /// the config, so matching is case-insensitive.
@@ -636,20 +638,28 @@ public sealed class PostgresDialect : StandardConcatDialectBase
         if (!string.IsNullOrWhiteSpace(request.Language))
             langRef = $"'{request.Language.Trim().Replace("'", "''")}'::regconfig";
 
-        var tsvector = langRef == null ? $"to_tsvector({doc})" : $"to_tsvector({langRef}, {doc})";
+        string TsVector(string text) => langRef == null ? $"to_tsvector({text})" : $"to_tsvector({langRef}, {text})";
 
+        var tsvector = TsVector(doc);
         var queries = request.Terms.Select(term =>
         {
             var p = request.Parameters.AddParameter(term.Text).Name;
             var fn = term.IsPhrase ? "phraseto_tsquery" : "plainto_tsquery";
-            return langRef == null ? $"{fn}({p})" : $"{fn}({langRef}, {p})";
+            return (Sql: langRef == null ? $"{fn}({p})" : $"{fn}({langRef}, {p})", term.IsPhrase);
         }).ToList();
 
-        var combined = string.Join(" && ", queries);
-        var sql = $"({tsvector}) @@ {(queries.Count == 1 ? combined : $"({combined})")}";
+        // The concatenated document stays the first condition: it is the one an index covers.
+        var combined = string.Join(" && ", queries.Select(q => q.Sql));
+        var predicates = new List<string> { $"({tsvector}) @@ {(queries.Count == 1 ? combined : $"({combined})")}" };
+        if (request.ColumnNames.Count > 1)
+        {
+            predicates.AddRange(queries.Where(q => q.IsPhrase).Select(q =>
+                $"(numnode({q.Sql}) = 0 OR " + string.Join(" OR ", request.ColumnNames.Select(c =>
+                    $"{TsVector($"coalesce({SearchColumnRef(request, c)}, '')")} @@ {q.Sql}")) + ")"));
+        }
 
         return new ParameterizedSql(
-            sql,
+            string.Join(" AND ", predicates),
             request.Parameters.Parameters.Skip(start).ToList());
     }
 }

@@ -93,7 +93,6 @@ const LOGOUT_PATH = '/auth/logout';
 function AppHeader() {
   const config = useContext(BifrostContext);
   const { isAuthenticated, refresh } = useSession();
-  const navigate = useNavigate();
 
   const handleLogout = async () => {
     if (!config) {
@@ -107,9 +106,9 @@ function AppHeader() {
       method: 'POST',
       credentials: 'include',
     }).catch(() => undefined);
-    // Leave the gated screen first: signing out is not asking for it again.
+    // The gate leads to the sign-in once the session reads as closed. Going there
+    // before that would meet a session still open, which leaves the screen again.
     forgetReturnPath();
-    navigate('/login');
     refresh();
   };
 

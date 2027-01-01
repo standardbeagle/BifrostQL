@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { PathProvider } from '@standardbeagle/virtual-router';
 import App from './App';
@@ -124,6 +124,7 @@ describe('App auth gating', () => {
   let originalFetch: typeof globalThis.fetch;
 
   beforeEach(() => {
+    window.location.hash = '';
     originalFetch = globalThis.fetch;
   });
 
@@ -288,6 +289,47 @@ describe('App auth gating', () => {
     await waitFor(() =>
       expect(screen.getByTestId('dashboard')).toBeInTheDocument(),
     );
+  });
+
+  it('keeps the screen until the sign-out is known, then asks to sign in', async () => {
+    window.location.hash = '#/members';
+    const answer = createFetchMock(identityWith(), identityWith(), {
+      'main.members': { label: 'Members', fields: {} },
+    });
+    // The session read after the sign-out waits until the test lets it through.
+    let signedOut = false;
+    let letThrough = () => {};
+    const held = new Promise<void>((resolve) => {
+      letThrough = resolve;
+    });
+    const heldRead = vi.fn();
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      signedOut ||= url.includes('/auth/logout');
+      if (signedOut && url.includes('/auth/session')) {
+        heldRead();
+        return held.then(() => answer(input, init));
+      }
+      return answer(input, init);
+    });
+    render(
+      <HashPathProvider>
+        <App />
+      </HashPathProvider>,
+    );
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: /log out/i }),
+    );
+    await waitFor(() => expect(heldRead).toHaveBeenCalled());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
+    // Neither the sign-in, which would not stay, nor a screen nobody asked for.
+    expect(screen.queryByTestId('login-screen')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('dashboard')).not.toBeInTheDocument();
+
+    letThrough();
+    expect(await screen.findByTestId('login-screen')).toBeInTheDocument();
   });
 
   it('posts to /auth/logout when the logout control is used', async () => {

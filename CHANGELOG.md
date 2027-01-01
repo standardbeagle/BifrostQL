@@ -181,6 +181,22 @@ apply each breaking or behaviour-change step on the way.
   number stays unused. A table that never lost a column keeps the numbers it had. A table whose manifest already
   lists reserved numbers gets new ones once: generate the clients that write to it again. Changing a primary key
   still renumbers the key fields.
+- **A gRPC write its caller caused to be refused no longer answers `INTERNAL`.** A foreign key, a check or exclusion
+  constraint, a refused state transition and a refusal the model declares (`policy-write-when-code`, for example) answer `FAILED_PRECONDITION`,
+  `The write breaks a rule the stored data must meet.` A column that is read-only (an identity column) answers
+  `INVALID_ARGUMENT`, `The request sets a column that is read-only.`, and an incomplete primary key
+  `INVALID_ARGUMENT`, `The request does not carry the whole primary key.` A value a model rule refuses, a required
+  column without one and text too long for its column answer `INVALID_ARGUMENT`, `A value in the request is not valid.`
+  The texts name no table, column, constraint or
+  value. These refusals are logged at Debug, not as unhandled errors.
+
+- **A refused state transition carries a code.** `State transition is not permitted.` had no `extensions.code` of its own
+  (`BIFROST_EXECUTION_ERROR`), and the gRPC, RESP and MCP front doors took it for a server fault. It is now
+  `VALIDATION_FAILED`; the message is the same. An update that writes only a `transition-actors` column is
+  `COLUMN_READ_ONLY`, and a transition reason that is missing or too long is `INVALID_VALUE`. So is a concurrency token that
+  is missing, unreadable or too large to advance, and a name outside an `enum:` table's names. A deferred undo that meets
+  such a refusal records that row as a conflict and goes on. A concurrency token that is not a number is now refused with
+  a sentence; it ended in an unhandled error on the front doors that carry it as text.
 - **A host that calls `UseBifrostQL()` answers a refused gRPC call in gRPC.** A call with no credential, or with one the host
   does not accept, got an HTTP 401, a 403, or a redirect to the browser login from `UseBifrostQL()`'s login gate. It now
   gets the gRPC status `UNAUTHENTICATED` with `The request could not be authenticated.`, as on a host without

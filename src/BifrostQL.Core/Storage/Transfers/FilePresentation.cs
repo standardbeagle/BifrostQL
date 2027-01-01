@@ -19,8 +19,9 @@ namespace BifrostQL.Core.Storage.Transfers
 
         /// <summary>
         /// The <c>Content-Disposition</c> and <c>Content-Type</c> to serve a file with.
-        /// <paramref name="inline"/> is honoured only for a type in the safe list; a type outside it is
-        /// served as opaque bytes, so nothing depends on the browser honouring the disposition.
+        /// <paramref name="inline"/> is honoured only for a type in the safe list. A caller that serves
+        /// the returned type sends every other one as opaque bytes, and does not depend on the browser
+        /// honouring the disposition; the S3 endpoint keeps the stored type and does.
         /// </summary>
         public static (string Disposition, string ContentType, bool Inline) For(string? contentType, string? name, bool inline)
         {

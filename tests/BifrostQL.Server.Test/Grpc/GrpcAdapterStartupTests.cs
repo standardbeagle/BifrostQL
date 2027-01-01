@@ -120,6 +120,23 @@ namespace BifrostQL.Server.Test.Grpc
             logger.Collector.GetSnapshot().Should().Contain(r => r.Level == LogLevel.Warning && r.Message.Contains("WRITES ARE ENABLED"));
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task Startup_log_never_says_that_authentication_or_writes_are_missing(bool enableWrites)
+        {
+            // Both work. The log said they were "unavailable until later slices" on every start.
+            var logger = new FakeLogger<GrpcWireAdapter>();
+            var adapter = new GrpcWireAdapter(
+                new GrpcWireOptions { EnableWrites = enableWrites }, AnyProvider(), logger);
+
+            await adapter.StartAsync(default);
+
+            var messages = logger.Collector.GetSnapshot().Select(r => r.Message).ToList();
+            messages.Should().Contain(m => m.Contains("gRPC front door ready"));
+            messages.Should().NotContain(m => m.Contains("WITHOUT bearer identity") || m.Contains("unavailable") || m.Contains("slice"));
+        }
+
         [Fact]
         public async Task Start_with_writes_disabled_logs_no_write_warning()
         {

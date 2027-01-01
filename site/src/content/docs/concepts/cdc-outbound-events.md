@@ -80,7 +80,7 @@ configuration.
 - **`outbox-table`** — qualified name of the transactional outbox table (e.g.
   `dbo.__outbox`). **Required** once any table sets `emit-events`. The table must
   already exist in the database and carry the [outbox column contract](#outbox-table-schema).
-  API callers cannot read or write it unless you
+  In versions after NuGet 0.4.1326, API callers cannot read or write it unless you
   [open it for reading](/BifrostQL/guides/cdc-events/#1-create-the-outbox-table).
 - **`webhook-secret`** — comma-separated signing secret(s) the webhook sink uses
   to HMAC-sign deliveries. Multiple values enable zero-downtime

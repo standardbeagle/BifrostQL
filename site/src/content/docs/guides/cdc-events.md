@@ -49,6 +49,9 @@ to operators and not to every user. A profile may hide an opened outbox and cann
 Inserts, updates and deletes through the API are refused even when `policy-actions` lists them. Queue a
 row with SQL, a trigger or a database function instead.
 
+On NuGet 0.4.1326 and earlier, keep `main.__outbox { policy-default: deny }` in the metadata, and grant no
+`policy-actions` on the table.
+
 ## 2. Point the model at the outbox
 
 Add a model-level (`:root`) rule naming the outbox table. SQLite places tables
@@ -95,6 +98,7 @@ In `appsettings.json`, place these rules in `BifrostQL:Metadata`:
     "Provider": "sqlite",
     "Metadata": [
       ":root { outbox-table: main.__outbox }",
+      "main.__outbox { policy-default: deny }",
       "main.orders { emit-events: insert,update,delete; event-payload: changed }"
     ]
   }

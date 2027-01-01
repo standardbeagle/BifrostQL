@@ -187,7 +187,7 @@ Run `dotnet run -- grpc-manifest` so `qty` gets `7`, commit the file, and regene
 
 `AddBifrostGrpc` and `await app.MapBifrostGrpcAsync()` build the `bifrostql.BifrostQuery` service at startup from the database model BifrostQL has loaded, so there are no `.proto` files to write. It uses the model from [Schema Generation](/BifrostQL/concepts/schema-generation/) and runs on [Protocol Adapters](/BifrostQL/concepts/protocol-adapters/). Names match GraphQL names (`dbo.orders` gives `ordersRow`, `Getorders`, `Listorders`, `Streamorders`).
 
-Every visible table has `List` and `Stream`; `Get`, `Update`, and `Delete` appear only for callers who can read the whole primary key. A caller who can't read the whole primary key still gets `Insert` where writes are enabled. Writes need `GrpcWireOptions.EnableWrites = true` and `dbo.orders { grpc-write: enabled }` (table, then rule in braces); see [the gRPC guide](/BifrostQL/guides/grpc/) and [Metadata Key Reference](/BifrostQL/reference/metadata-keys/). Writes return `int64 affected_rows = 1` and `string returned_key = 2`, set by `Insert` on generated keys.
+Every visible table has `List` and `Stream`; `Get`, `Update`, and `Delete` appear only for callers who can read the whole primary key. A caller who can't read the whole primary key still gets `Insert` where writes are enabled. Writes need `GrpcWireOptions.EnableWrites = true` and `dbo.orders { grpc-write: enabled }` (table, then rule in braces); see [the gRPC guide](/BifrostQL/guides/grpc/) and [Metadata Key Reference](/BifrostQL/reference/metadata-keys/). In versions after NuGet `0.4.1326`, a caller whose [profile](/BifrostQL/guides/profiles/) gives the table another `grpc-write` value sees none of the three write methods, and calling one returns `UNIMPLEMENTED`. Writes return `int64 affected_rows = 1` and `string returned_key = 2`, set by `Insert` on generated keys.
 
 Request messages follow fixed field-numbering rules. `Get` and `Delete` requests number primary-key columns from `1`. The `Get` response puts `row` at field `1`. `Insert` requests use `{Table}Row`'s numbers. `Update` requests put primary-key columns first, then other columns in row order. With a manifest, adds and drops move no other fields, leaving gaps for drops; key changes renumber keys.
 
@@ -198,6 +198,8 @@ gRPC schema generation failed: table 'auditLog' (dbo.AuditLog) has no primary ke
 ```
 
 **Reflection and visibility.** Server reflection (runtime schema discovery) lists only what the caller's [request profile](/BifrostQL/guides/profiles/) and read policy allow, leaving gaps for hidden columns. A profile applies a schema overlay to the request, and a read policy controls which tables and columns the caller can read. Reflection reads the loaded schema live, even while a reflection call stays open: hiding tables or columns applies immediately, while additions need a restart. Hidden tables return `UNIMPLEMENTED`.
+
+To export the descriptors one caller can see without going through reflection, pass the server's manifest to `GrpcSchemaGenerator.Generate(model, manifest, userContext)`. In versions after NuGet `0.4.1326`, it numbers the whole model as the server does and returns the caller's part, so every field keeps the same number it has on the server. Its `Manifest` names only what that caller can see, reserving each withheld column's number without a name. Don't load that manifest into the server.
 
 <details>
 <summary>Full generated .proto for dbo.orders</summary>

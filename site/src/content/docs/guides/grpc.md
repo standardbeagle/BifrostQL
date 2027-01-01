@@ -341,6 +341,8 @@ bifrost-truncated: true
 
 Writes are off by default. Exposing `Insert`, `Update`, and `Delete` on a table requires both `grpc.EnableWrites = true` in `AddBifrostGrpc` (which logs a startup warning) and `grpc-write: enabled` on the table in `BifrostQL:Metadata`. Without both, those RPCs aren't registered. When a method isn't there, `grpcurl` itself reports that the service doesn't include the method because it asks reflection first, while other clients get `UNIMPLEMENTED`.
 
+In versions after NuGet `0.4.1326`, BifrostQL reads the `grpc-write` opt-in on each call from the endpoint's metadata and the caller's [profile](/BifrostQL/guides/profiles/). Both must have it. A profile with `dbo.orders { grpc-write: disabled }` closes the three write methods to callers on that profile, both when they call and in reflection. A profile can't open writes that the endpoint's metadata doesn't.
+
 First, add a decimal `total` column on `orders` and a soft-delete column on `customers`:
 
 ```sql

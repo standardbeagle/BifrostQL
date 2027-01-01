@@ -371,30 +371,38 @@ namespace BifrostQL.Server
             // even when the registry started empty. An empty registry resolves to the
             // raw default profile, preserving existing behavior.
             var profileRegistry = _profileRegistry;
-            var extensionsLoader = new PathCache<Inputs>();
             // Register under a case-normalized key. app.Map matches paths case-insensitively,
             // so a request to /GraphQL reaches this middleware with that casing; the PathCache
             // is ordinal-keyed, so the lookup side normalizes to the same lowercase form.
             var endpointPath = path.ToLowerInvariant();
-            extensionsLoader.AddLoader(endpointPath, () => ProfileCacheBootstrapper.BuildInputsAsync(
-                endpointPath,
-                _connectionString ?? throw new ConnectionNotConfiguredException(),
-                _provider,
-                configMetadataRules,
-                metadataSources,
-                profileRegistry,
-                _operations,
-                BifrostServiceCollectionExtensions.SignInTablesOf(services)));
-
             services.AddSingleton(this);
-            services.AddSingleton(extensionsLoader);
+            // Built by the provider, because a load checks the host's filter transformers; those are
+            // resolved at the first load.
+            services.AddSingleton(provider =>
+            {
+                var extensionsLoader = new PathCache<Inputs>();
+                extensionsLoader.AddLoader(endpointPath, () => ProfileCacheBootstrapper.BuildInputsAsync(
+                    endpointPath,
+                    _connectionString ?? throw new ConnectionNotConfiguredException(),
+                    _provider,
+                    configMetadataRules,
+                    metadataSources,
+                    profileRegistry,
+                    _operations,
+                    BifrostServiceCollectionExtensions.SignInTablesOf(services),
+                    provider.GetRequiredService<IFilterTransformers>()));
+                return extensionsLoader;
+            });
             var userContextFunctions = new UserContextFunctionDeclarations();
             userContextFunctions.Add(endpointPath, configMetadataRules, metadataSources);
             services.AddSingleton(userContextFunctions);
             services.AddSingleton(new BifrostQL.Server.Auth.EndpointMetadata(endpointPath, configMetadataRules, metadataSources));
-            var linkReads = new LinkReadDeclarations(extensionsLoader, profileRegistry);
-            linkReads.Add(endpointPath, configMetadataRules, metadataSources);
-            services.AddSingleton(linkReads);
+            services.AddSingleton(provider =>
+            {
+                var linkReads = new LinkReadDeclarations(provider.GetRequiredService<PathCache<Inputs>>(), profileRegistry);
+                linkReads.Add(endpointPath, configMetadataRules, metadataSources);
+                return linkReads;
+            });
             services.AddSingleton<IHttpContextAccessor, HttpContextAccessor>();
 
             // The workflow executor runs sidecar workflow endpoints through the

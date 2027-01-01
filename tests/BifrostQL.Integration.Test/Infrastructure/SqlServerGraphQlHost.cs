@@ -82,13 +82,17 @@ public sealed class SqlServerGraphQlHost : IAsyncDisposable
                 if (!noCount)
                     return;
                 // The endpoint as it was built, with its connection factory replaced.
-                var built = (PathCache<Inputs>)collection.Last(d => d.ServiceType == typeof(PathCache<Inputs>)).ImplementationInstance!;
-                var replaced = new PathCache<Inputs>();
-                replaced.AddLoader("/graphql", async () => new Inputs(new Dictionary<string, object?>(await built.GetValueAsync("/graphql"))
+                var registered = collection.Last(d => d.ServiceType == typeof(PathCache<Inputs>));
+                collection.AddSingleton(provider =>
                 {
-                    ["connFactory"] = new NoCountSqlServerFactory(database.ConnectionString),
-                }));
-                collection.AddSingleton(replaced);
+                    var built = (PathCache<Inputs>)registered.ImplementationFactory!(provider);
+                    var replaced = new PathCache<Inputs>();
+                    replaced.AddLoader("/graphql", async () => new Inputs(new Dictionary<string, object?>(await built.GetValueAsync("/graphql"))
+                    {
+                        ["connFactory"] = new NoCountSqlServerFactory(database.ConnectionString),
+                    }));
+                    return replaced;
+                });
             });
             web.Configure(app =>
             {

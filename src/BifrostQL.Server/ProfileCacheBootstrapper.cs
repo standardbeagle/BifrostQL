@@ -24,7 +24,8 @@ namespace BifrostQL.Server
             IReadOnlyList<IMetadataSource> metadataSources,
             BifrostProfileRegistry registry,
             IReadOnlyList<BifrostQL.Core.Operations.IBifrostOperation>? operations = null,
-            IReadOnlyList<SignInTable>? signInTables = null)
+            IReadOnlyList<SignInTable>? signInTables = null,
+            IFilterTransformers? filterTransformers = null)
         {
             IDictionary<string, IDictionary<string, object?>>? additionalMetadata = null;
             if (metadataSources.Count > 0)
@@ -54,13 +55,17 @@ namespace BifrostQL.Server
             await loader.VerifyCatalogAsync(baseModel);
             var enumValues = await loader.LoadEnumValuesAsync(baseModel);
             var profileCache = new ProfileModelCache(
-                loader, read, metadataRules, additionalMetadata, registry, enumValues, operations);
+                loader, read, metadataRules, additionalMetadata, registry, enumValues, operations)
+            {
+                FilterTransformers = filterTransformers,
+            };
             var (model, schema) = EndpointConfigurationException.From(() =>
             {
                 // Default/base build (null → empty default profile) for back-compat extensions.
                 var built = profileCache.GetFor(null);
                 // A profile whose overlay widens a base tenant, soft-delete, visibility or policy
-                // rule (without allowWidening) refuses the endpoint's load.
+                // rule (without allowWidening) refuses the endpoint's load, and so does a host row
+                // filter that history-require-scope finds missing from a trail.
                 profileCache.ValidateOverlays();
                 return built;
             });

@@ -3,7 +3,15 @@ title: "Chat Connectors: Expose SQL Tables as Chat Tools"
 description: "Expose SQL tables as read, media, view, and human-confirmed write tools for the chat endpoint in BifrostQL, or add a custom IChatConnector."
 ---
 
+import DemoVideo from '../../../components/DemoVideo.astro';
+
 Suppose you already have the [LLM chat endpoint](/BifrostQL/guides/llm-chat/) running on the `shop` database, and you want the model to look up `orders`, show product photos, or draft support `tickets` without hand-writing a tool wrapper for each table. Adding one `chat-connector` metadata line per table turns that table into built-in tools that run under the caller's own permissions, while every other table stays off limits.
+
+<DemoVideo
+  scene="claude-tools"
+  title="Your tables as Claude tools"
+  description="See how BifrostQL turns chosen SQL Server tables into Claude tools for counting orders and showing product pictures, while tenant filters hold and unconfigured tables stay out of reach."
+/>
 
 Read [Chat over Your Tables](/BifrostQL/concepts/chat/#chat-connectors) for the architecture, or use the [MCP Server guide](/BifrostQL/guides/mcp-server/) if you'd rather let an external AI client like Claude Desktop query your database directly. A runnable demo with all three connector types lives in `examples/chat`.
 

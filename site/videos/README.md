@@ -85,7 +85,6 @@ start.
 | `workbench-erd` | `BifrostQL.UI` headless | ER diagram: foreign keys, collapsed junction, column expand, N-hop filter, click-to-open |
 | `mcp-tools` | `BifrostQL.Host` + MCP HTTP | Live MCP session in a rendered console: initialize, tools/list, real query/aggregate/search calls |
 | `mcp-opencode` | `BifrostQL.Host` + MCP HTTP + OpenCode | A real coding agent (DeepSeek v4 Flash via OpenRouter) answers a data question through the bifrost tools; closes with an on-camera sqlite verification (needs OPENROUTER_KEY) |
-| `chat-connectors` | `BifrostQL.Host` (ChatDemo) + chat SPA | Chat over the database: explore tool chips, media grid from blobs, plan proposal approved (needs an API key, below) |
 
 The workbench scenes use Quick Start's **full** blog dataset (500 posts), so
 grouping and pivoting have something to show.
@@ -107,16 +106,6 @@ terminal would have been fake). The Streamable HTTP transport now gives a
 driveable surface: the `mcp-tools` scene renders a console page and performs
 the REAL JSON-RPC session against the running host while recording — every
 displayed response is the live server's answer, so the no-staging rule holds.
-
-**The chat scene calls a real model.** `chat-connectors` refuses to run without
-a key: `ANTHROPIC_API_KEY` (direct Anthropic), or `OPENROUTER_KEY` (routed
-through OpenRouter's Anthropic-compatible endpoint via the chat module's
-`BaseUrl` override). Keys come from the environment or a git-ignored repo-root
-`.env.local`; they flow into child process environments only and are never
-logged. Its
-narration deliberately never quotes model output — it describes the mechanics
-(tool chips, the media route, the proposal card), which are on screen whatever
-the model happens to say.
 
 The ER diagram used to be listed here: the pane could not load because the
 `singleJoins` projection in `src/BifrostQL.Core/Resolvers/MetaSchemaResolver.cs`

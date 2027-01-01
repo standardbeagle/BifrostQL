@@ -129,7 +129,7 @@ The plan's high-value anchor terms are each owned by exactly one page:
 | `guides/mcp-server.md` | database MCP server for AI agents | Model Context Protocol over SQL; Claude Code database tools; stdio and HTTP bearer hosting | yes (44 ch) | yes (~460 ch) |
 | `guides/mcp-tool-authoring.md` | designing MCP tools for a database | tool budget and consolidation; includes and folded reads; off-by-default write tools | yes (21 ch) | yes (~250 ch) |
 | `guides/llm-chat.md` | streaming LLM chat endpoints | server-sent events chat; fail-closed chat tenancy; typed terminal contracts | yes (19 ch) | yes (~105 ch) |
-| `guides/chat-connectors.md` | chat connectors for your tables | tables as Claude tools; human-gated plan writes; custom connector registration | yes (16 ch) | yes (~185 ch) |
+| `guides/chat-connectors.mdx` | chat connectors for your tables | tables as Claude tools; human-gated plan writes; custom connector registration | yes (16 ch) | yes (~185 ch) |
 
 ## Guides — clients and hosting
 

@@ -1,45 +1,229 @@
 ---
-title: "Prometheus Metrics from SQL Tables in BifrostQL"
-description: "Export SQL table aggregates and BifrostQL engine health at /metrics in Prometheus 0.0.4 format with Bearer auth, cardinality caps, and tenant scoping."
+title: "Prometheus Metrics from SQL Tables"
+description: "Export SQL table counts, sums, and BifrostQL engine metrics at /metrics in Prometheus 0.0.4 format with bearer auth, cardinality caps, and tenant scoping."
 ---
 
-BifrostQL can expose your tables as Prometheus metrics over an opt-in
-`/metrics` scrape endpoint. You mark a table with metric metadata — a name, a
-count and/or sum source, an optional label set — and each scrape runs a grouped
-aggregate over that table and renders the result as Prometheus `0.0.4` text.
+Suppose your shop wants order counts and sales totals by region on the same Prometheus dashboard as its server metrics, without maintaining another exporter. BifrostQL's opt-in `/metrics` [protocol adapter](/BifrostQL/concepts/protocol-adapters/) runs grouped SQL aggregates through the GraphQL security pipeline and serves Prometheus `0.0.4` text. For ad-hoc filters, individual rows, or per-user dashboards, use [Queries](/BifrostQL/guides/queries/).
 
-It is a [protocol adapter](/BifrostQL/concepts/protocol-adapters/): the wire is
-the Prometheus exposition format, but every aggregate still executes through the
-same transformer pipeline as GraphQL, so tenant isolation, soft-delete
-invisibility, and policy read guards scope the numbers a scrape can see — the
-adapter builds no predicate of its own.
+## Export your first metric
 
-A Prometheus scrape carries no per-user identity, so business metrics are off by
-default, a shared credential gates the endpoint, and a row-scoped table must
-declare how its partition dimension is exposed before any series is emitted.
+This walkthrough uses `dbo.orders` (orders belong to the `west` or `east` region and carry a `status`) from the [Quickstart](/BifrostQL/getting-started/) `shop` database in [shop.sql](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/quickstart/db/shop.sql). Prometheus scrapes `/metrics` with a bearer token because scrapes have no signed-in user. You'll export order counts first, then add sales totals from `order_items` and `products`.
 
-## Enabling the endpoint
+### Declare the count metric
 
-Register the surface with `AddBifrostPrometheus`, then mount it with
-`UseBifrostPrometheus`. Both are opt-in and inert when not configured (mirroring
-the OData, gRPC, pgwire, RESP, and S3 adapters), so a host may call
-`UseBifrostPrometheus` unconditionally.
+Rules under `BifrostQL:Metadata` in `appsettings.json` name a table followed by semicolon-separated key-value pairs in braces ([Configuration Reference](/BifrostQL/reference/configuration/#metadata-rule-syntax), [Metadata Key Reference](/BifrostQL/reference/metadata-keys/)). Keep the settings already in `appsettings.json` and set `metric-name` to opt `dbo.orders` in:
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      "dbo.orders { metric-name: shop_orders; metric-help: Orders in the shop; metric-count: enabled; metric-labels: region, status }"
+    ]
+  }
+}
+```
+
+`shop_orders` exports as a Prometheus gauge (a snapshot that moves up or down with the table), counting rows by `region` and `status`.
+
+### Enable `/metrics` in `Program.cs`
+
+Scrapes carry no user identity, so business metrics stay off until enabled with a bearer token. Keep that token in user secrets or an environment variable, and use HTTPS outside local development.
+
+Register `AddBifrostPrometheus`, call `UseBifrostPrometheus` before `UseBifrostQL`, and bind port `5433`:
+
+```csharp
+using BifrostQL.Server;
+using BifrostQL.Server.Prometheus;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddBifrostQL(o => o.BindStandardConfig(builder.Configuration));
+
+builder.Services.AddBifrostPrometheus(p =>
+{
+    p.Security = new PrometheusScrapeSecurityOptions
+    {
+        BusinessMetricsEnabled = true,
+        ScrapeCredential = builder.Configuration["Prometheus:ScrapeCredential"],
+    };
+});
+
+var app = builder.Build();
+
+app.UseBifrostPrometheus();
+app.UseBifrostQL();
+app.Run("http://127.0.0.1:5433");
+```
+
+Both calls are opt-in; `UseBifrostPrometheus` does nothing alone. When GraphQL isn't registered at `/graphql`, such as on a multi-database host using `AddBifrostEndpoints` and `UseBifrostEndpoints` ([Host Options Reference](/BifrostQL/reference/host-options/)), set `Exposition.Endpoint` to a registered GraphQL path, or `UseBifrostPrometheus` throws `InvalidOperationException` at startup. Enabling business metrics logs this warning:
+
+```text
+Prometheus business metrics ENABLED: a scrape credential is configured and business-metric series will be exported to any scraper presenting it. This is an explicit cross-tenant / service-identity exposure posture change.
+```
+
+### Scrape the counts
+
+User secrets load only in Development; elsewhere, use an environment variable. Save a long random token in user secrets (run `dotnet user-secrets init` first if needed) and start the host:
+
+```bash
+dotnet user-secrets set "Prometheus:ScrapeCredential" "<a long random value>"
+dotnet run
+```
+
+Run a GraphQL read such as `{ orders(limit: 1) { data { id } } }` in GraphiQL to populate engine counters. Set `SCRAPE_TOKEN` to that same token value, then scrape `/metrics` without `curl`'s `-f` flag so error bodies stay visible:
+
+```bash
+export SCRAPE_TOKEN="<a long random value>"
+curl -sS -H "Authorization: Bearer $SCRAPE_TOKEN" http://127.0.0.1:5433/metrics
+```
+
+The endpoint returns `Content-Type: text/plain; version=0.0.4; charset=utf-8` with health gauges, four `shop_orders` counts, and engine metrics (trimmed to one counter):
+
+```text
+# HELP bifrostql_prometheus_last_success_timestamp_seconds Unix timestamp (seconds) of the metric's most recent successful collection.
+# TYPE bifrostql_prometheus_last_success_timestamp_seconds gauge
+bifrostql_prometheus_last_success_timestamp_seconds{metric="shop_orders"} 1798756183
+# HELP bifrostql_prometheus_scrape_success 1 if this scrape serves a current series, collected now or within its cache time, else 0.
+# TYPE bifrostql_prometheus_scrape_success gauge
+bifrostql_prometheus_scrape_success{metric="shop_orders"} 1
+# HELP shop_orders Orders in the shop
+# TYPE shop_orders gauge
+shop_orders{region="east",status="open"} 1
+shop_orders{region="east",status="shipped"} 1
+shop_orders{region="west",status="open"} 2
+shop_orders{region="west",status="shipped"} 1
+# HELP bifrostql_engine_requests_total Total engine requests by operation and outcome.
+# TYPE bifrostql_engine_requests_total counter
+bifrostql_engine_requests_total{operation="read",outcome="success"} 1
+```
+
+If a scrape fails, add `-i` to `curl` to inspect the status and headers:
+
+- **Connection refused:** Check the terminal; the host may have stopped or bound another port.
+- **`401 Unauthorized`:** Missing tokens, wrong tokens, and an inactive endpoint return `401` with `WWW-Authenticate: Bearer` and `# unauthorized`. Confirm `BusinessMetricsEnabled` and `ScrapeCredential` are set.
+- **`405` or `413`:** Only `GET` and `HEAD` work (`405 Method Not Allowed` otherwise). Requests with `Content-Length` above `MaxRequestBodyBytes` get `413 Payload Too Large`.
+
+A bad metric rule doesn't stop the host from starting, though the whole database model fails to load on first use. Every GraphQL request on that endpoint then gets HTTP 200 with `The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem.` Check the server log for the table, key, and reason.
+
+<details>
+<summary>Common metric validation errors in the server log</summary>
+
+```text
+# Tenant-filtered table without metric-security-mode:
+table is tenant-filtered ('tenant-filter') but declares a metric without an explicit 'metric-security-mode' (aggregate, per-tenant); a row-scoped metric with no chosen mode would export an ambient cross-tenant aggregate.
+
+# metric-count set to anything other than enabled:
+metric-count supports only 'enabled' (COUNT(*)); counting the non-null values of one column is not supported. Use 'metric-count: enabled'.
+
+# Non-numeric metric-sum column:
+column 'status' has type 'nvarchar'; a 'metric-sum' source must be numeric.
+
+# Neither metric-count nor metric-sum declared:
+metric 'shop_orders' declares neither a 'metric-count' nor a 'metric-sum' source; a metric must count and/or sum something.
+
+# Duplicate metric name and label set:
+produces the same metric series (name + label set) as ...; duplicate series would collide on the exposition wire.
+```
+
+</details>
+
+### Add sales totals
+
+To chart sales alongside counts, add a numeric `total` column to `dbo.orders` and fill it from `order_items` and `products` in two SQL Server batches (`GO` separates them so `UPDATE` sees the new column):
+
+```sql
+ALTER TABLE orders ADD total DECIMAL(10,2) NOT NULL DEFAULT 0;
+GO
+UPDATE o
+SET total = (
+    SELECT SUM(i.quantity * p.price)
+    FROM order_items i
+    JOIN products p ON p.id = i.product_id
+    WHERE i.order_id = o.id
+)
+FROM orders o;
+```
+
+This SQL fills `total` once; later changes to `order_items` or `products` don't update it.
+
+Add `metric-sum: total` to the rule:
+
+```json
+"dbo.orders { metric-name: shop_orders; metric-help: Orders in the shop; metric-count: enabled; metric-sum: total; metric-labels: region, status }"
+```
+
+Restart the host to reload the schema, then scrape again. Sums export under `<metric-name>_sum`:
+
+```text
+# HELP shop_orders_sum Orders in the shop
+# TYPE shop_orders_sum gauge
+shop_orders_sum{region="east",status="open"} 378
+shop_orders_sum{region="east",status="shipped"} 64.5
+shop_orders_sum{region="west",status="open"} 377.5
+shop_orders_sum{region="west",status="shipped"} 32
+```
+
+### Connect Prometheus and watch a new order
+
+Save the token to `/etc/prometheus/scrape.token` so it stays out of `prometheus.yml`. Keep `scrape_timeout` at or below `scrape_interval`, as Prometheus requires, and above the 10-second `QueryTimeout` default so Prometheus doesn't cancel before BifrostQL reports a timeout:
+
+```yaml
+global:
+  scrape_interval: 15s
+  scrape_timeout: 12s
+scrape_configs:
+  - job_name: bifrostql
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/scrape.token
+    static_configs:
+      - targets: ["127.0.0.1:5433"]
+```
+
+Start Prometheus with `prometheus --config.file=prometheus.yml`, or reload it, then query `GET /api/v1/query` using PromQL (Prometheus's query language). `sum(shop_orders_sum)` returns `"852"`, and `sum by (region) (shop_orders)` returns `"2"` for `east` and `"3"` for `west`.
+
+Insert an order through GraphQL to check freshness:
+
+```graphql
+mutation {
+  orders(insert: { customer_id: 3, region: "east", status: "open", total: 100 })
+}
+```
+
+That returns `{"data":{"orders":6}}`. Direct scrapes keep old counts until the 10-second `CacheTtl` expires. Our run with a 5-second `scrape_interval` and the default 10-second `CacheTtl` showed the new order in PromQL after 6.6 to 15 seconds; with the 15-second `scrape_interval` used here, it takes longer.
+
+## Authentication and row scoping
+
+The bearer check runs before method, body, model, collection, or cache checks and never logs the secret. Past it, aggregates use the GraphQL pipeline, applying tenant filters, soft-delete rules, and read policies with bound SQL parameters so identity values never enter SQL text. Soft-deleted rows never count.
+
+Tables without `tenant-filter` or `policy-row-scope` run with no user identity, so no tenant or policy row scope applies. Row-scoped tables require `metric-security-mode`. They fail closed, meaning you see a `200` scrape without that metric's series if scoping can't run. Choose one of two modes:
+
+- **`aggregate`:** The query runs under `Security.ServiceIdentity`, exporting what that identity can see.
+- **`per-tenant`:** The query uses the same `ServiceIdentity` and exports only its own tenant, never every tenant. The table must declare `tenant-filter` and list that column in `metric-labels` so series carry their tenant. Policy-only tables have no tenant column and are excluded; use `aggregate` instead.
+
+To scope `dbo.orders` by `region` under a west-region identity, update the rule while keeping `metric-sum: total`:
+
+```json
+"dbo.orders { tenant-filter: region; metric-name: shop_orders; metric-help: Orders in the shop; metric-count: enabled; metric-sum: total; metric-labels: region, status; metric-security-mode: aggregate }"
+```
+
+Assign a `ClaimsPrincipal` wrapping an authenticated `ClaimsIdentity` with a non-empty `authenticationType` to `Security.ServiceIdentity`, with the claims your rules need:
+
+- **Subject (who the caller is):** Set `ClaimTypes.NameIdentifier`, `sub`, or `Identity.Name`.
+- **Tenant claim:** Set `LocalAuthClaims.Tenant` (`bifrost:tenant`) for `tenant-filter`.
+- **Role claim:** Set `ClaimTypes.Role` for role-based `policy-row-scope`.
 
 ```csharp
 using System.Security.Claims;
-using BifrostQL.Server;
 using BifrostQL.Server.Auth;
 using BifrostQL.Server.Prometheus;
-
-builder.Services.AddBifrostQL(o => o
-    // ... your database + module setup ...
-);
 
 var serviceIdentity = new ClaimsPrincipal(new ClaimsIdentity(
     new[]
     {
         new Claim(ClaimTypes.NameIdentifier, "prometheus-service"),
-        new Claim(LocalAuthClaims.Tenant, "tenant-a"),
+        new Claim(LocalAuthClaims.Tenant, "west"),
     },
     authenticationType: "prometheus-service"));
 
@@ -48,10 +232,81 @@ builder.Services.AddBifrostPrometheus(p =>
     p.Security = new PrometheusScrapeSecurityOptions
     {
         BusinessMetricsEnabled = true,
-        ScrapeCredential = "<shared-secret>",
+        ScrapeCredential = builder.Configuration["Prometheus:ScrapeCredential"],
         ServiceIdentity = serviceIdentity,
     };
+});
+```
 
+Scrapes now return only `region="west"` series.
+
+<details>
+<summary>When a scoped metric disappears or errors</summary>
+
+A row-scoped metric vanishes from a `200` scrape with no health gauges when `ServiceIdentity` is missing, unauthenticated, or lacks a subject claim, or when `per-tenant` lacks a labeled tenant column. Check `Information` logs for `Prometheus metric '<name>' excluded from scrape: <reason>` (hosts at `Warning` hide it).
+
+Read denials on the table, or on a label or sum column via `policy-actions: read; policy-read-deny: ...`, return `200` with no series, `bifrostql_prometheus_scrape_error` `1`, and `bifrostql_prometheus_scrape_success` `0`. Omitting `policy-actions: read` closes the whole table with the same result.
+
+</details>
+
+## Caching, cardinality caps, and timeouts
+
+### Caching
+
+Collected series stay fresh for `CacheTtl` (10 seconds by default), and concurrent scrapes share one query per metric. Cached series stay separate by security mode and service identity, so one identity's numbers never leak to another.
+
+### Cardinality caps
+
+Cardinality is the count of distinct label-value combinations. Suppose a model sets `max-query-rows` to `3` and a metric groups into three combinations. Because BifrostQL reads one extra group to detect overflow, the effective cap is `max-query-rows` minus one (`2`), so those three groups are dropped.
+
+In general, a metric caps at the smaller of `metric-max-cardinality` (or `GlobalMaxCardinality`, default `1000`) and `max-query-rows` minus one, where `max-query-rows` defaults to `10000` in [Metadata Key Reference](/BifrostQL/reference/metadata-keys/). Overflow drops the whole series without partial counts, sets `bifrostql_prometheus_metric_capped` to `1` and `bifrostql_prometheus_scrape_success` to `0`, and logs `Prometheus metric '<name>' exceeded its cardinality cap (<actual> > <cap>); capped.` Raise the cap and `max-query-rows` if lower, or drop high-cardinality labels. Unbounded labeled metrics with `GlobalMaxCardinality = null` and no per-metric cap fail as a scrape error.
+
+### Timeouts and failures
+
+Queries past `QueryTimeout` cancel with `bifrostql_prometheus_scrape_error` `1` and no partial series. Per-metric failures log server-side only, never fail the rest of the scrape, and retry next scrape; a prior cached series serves stale with `bifrostql_prometheus_metric_stale` `1`. Check the log for timeouts, database errors, read denials, or unbounded labels.
+
+## Engine self-metrics
+
+An enabled `/metrics` endpoint also exports `bifrostql_engine_` metrics behind the same bearer gate. Only bounded enum labels reach the wire, and scrape queries are excluded so `/metrics` never measures itself.
+
+| Metric | Type | Labels |
+|--------|------|--------|
+| `bifrostql_engine_requests_total` | counter | `operation` (`read`, `write`), `outcome` (`success`, `error`, `denied`) |
+| `bifrostql_engine_sql_duration_seconds` | histogram | `operation` (`read`, `write`) |
+| `bifrostql_engine_transformer_duration_seconds` | histogram | `operation` (`read`, `write`) |
+| `bifrostql_engine_active_connections` | gauge | `adapter` (`pgwire`, `resp`, `ldap`, `grpc`, `binary`) |
+
+Every read and write counts once in `bifrostql_engine_requests_total` as `success`, `error`, or `denied` (a write matching no row counts as `success`) and records SQL and transformer durations. Histograms use cumulative `le` buckets in seconds: `0.001`, `0.005`, `0.01`, `0.025`, `0.05`, `0.1`, `0.25`, `0.5`, `1`, `2.5`, `5`, `10`, and `+Inf`.
+
+`bifrostql_engine_active_connections` counts admitted connections on those five adapters (`binary` is the binary WebSocket), reporting `0` when a configured adapter has no open connections; plain HTTP requests aren't counted.
+
+## What this endpoint doesn't do
+
+`/metrics` serves pull scrapes in Prometheus `0.0.4` text format only. It doesn't push to Pushgateway, remote-write, evaluate alert or recording rules (define those in Prometheus), serve per-user endpoints, or negotiate OpenMetrics.
+
+## Reference
+
+### Metadata keys
+
+Every metric needs `metric-count`, `metric-sum`, or both.
+
+| Key | Description |
+|-----|-------------|
+| `metric-name` | Series name that opts a table in; must match `[a-zA-Z_:][a-zA-Z0-9_:]*`. |
+| `metric-help` | Optional `HELP` text; empty values fail model load. |
+| `metric-count` | Row count (`COUNT(*)`); only `enabled` is valid. |
+| `metric-sum` | Numeric column summed with `SUM(column)` into `<metric-name>_sum`. |
+| `metric-labels` | Comma-separated label columns; each must exist and stay unencrypted. |
+| `metric-max-cardinality` | Positive integer cap on distinct label-value series for this metric. |
+| `metric-security-mode` | Scoping mode (`aggregate` or `per-tenant`), required with `tenant-filter` or `policy-row-scope`. |
+
+### Server options
+
+Option properties are `init`-only, so assign new option instances inside `AddBifrostPrometheus`. Set `p.Exposition` and `p.Collection` alongside `p.Security` when overriding defaults:
+
+```csharp
+builder.Services.AddBifrostPrometheus(p =>
+{
     p.Exposition = new PrometheusExpositionOptions
     {
         RoutePath = "/metrics",
@@ -66,306 +321,37 @@ builder.Services.AddBifrostPrometheus(p =>
         QueryTimeout = TimeSpan.FromSeconds(10),
     };
 });
-
-var app = builder.Build();
-
-app.UseBifrostPrometheus();
-app.UseBifrostQL();
-app.Run();
 ```
 
-`AddBifrostQL` pairs with `app.UseBifrostQL()`. On a multi-database host using
-`AddBifrostEndpoints` and `UseBifrostEndpoints`, set `Exposition.Endpoint` to
-the path of the single registered GraphQL endpoint that backs the metrics
-surface; `UseBifrostPrometheus` throws `InvalidOperationException` at startup if
-`Endpoint` names no registered endpoint.
+| Options class | Option | Type | Default | Description |
+|---------------|--------|------|---------|-------------|
+| `PrometheusScrapeSecurityOptions` | `BusinessMetricsEnabled` | `bool` | `false` | Master opt-in; stays off until `ScrapeCredential` is also set. |
+| `PrometheusScrapeSecurityOptions` | `ScrapeCredential` | `string?` | `null` | Shared bearer token required from scrapers; null or empty keeps `/metrics` off. |
+| `PrometheusScrapeSecurityOptions` | `ServiceIdentity` | `ClaimsPrincipal?` | `null` | Authenticated principal that row-scoped metrics run under. |
+| `PrometheusExpositionOptions` | `RoutePath` | `string` | `"/metrics"` | HTTP path where the scrape middleware listens. |
+| `PrometheusExpositionOptions` | `Endpoint` | `string` | `"/graphql"` | Registered GraphQL path whose database model backs `/metrics`. |
+| `PrometheusExpositionOptions` | `CacheTtl` | `TimeSpan` | `10s` | Freshness window for collected series. |
+| `PrometheusExpositionOptions` | `GlobalMaxCardinality` | `int?` | `1000` | Default label-series cap per metric; `null` removes the default cap. |
+| `PrometheusExpositionOptions` | `MaxRequestBodyBytes` | `long` | `0` | Largest accepted `Content-Length` on scrape requests before returning `413`; the default `0` refuses a scrape with any body. |
+| `PrometheusCollectionOptions` | `QueryTimeout` | `TimeSpan` | `10s` | Wall-clock timeout for each grouped aggregate query. |
 
-For row-scoped tables, `ServiceIdentity` must carry an authenticated
-`ClaimsIdentity` (a non-empty `authenticationType`) and a subject claim
-(`ClaimTypes.NameIdentifier`, `sub`, or `Identity.Name`). Add
-`LocalAuthClaims.Tenant` (`bifrost:tenant`) when scoping `tenant-filter` tables,
-and `ClaimTypes.Role` claims when scoping `policy-row-scope` tables that narrow
-by role. A registered `IGrantResolver` runs for the service identity on every scrape,
-and its grants join the identity's permissions as on any other front door.
+### Scrape health metrics
 
-Arming the surface (both `BusinessMetricsEnabled` and a `ScrapeCredential`
-set — the `IsArmed` condition) logs a startup posture warning, since it is a
-deployment-visible change. A surface that is enabled but has no credential (or
-vice versa) is disarmed: the gate denies every scrape uniformly.
+Each gauge carries `metric="<name>"` for included metrics (excluded metrics emit none). `scrape_success` always appears, `last_success_timestamp_seconds` appears on healthy and stale scrapes, and the other three appear only when triggered.
 
-### Options reference
-
-Properties on `PrometheusScrapeSecurityOptions`, `PrometheusExpositionOptions`,
-and `PrometheusCollectionOptions` are `init`-only, so assign new instances on
-`PrometheusServerOptions` inside `AddBifrostPrometheus`.
-
-| Options class | Option | Type | Default | Meaning |
-|---------------|--------|------|---------|---------|
-| `PrometheusScrapeSecurityOptions` | `BusinessMetricsEnabled` | `bool` | `false` | Master opt-in for the scrape surface. Stays disarmed until `ScrapeCredential` is also set. |
-| `PrometheusScrapeSecurityOptions` | `ScrapeCredential` | `string?` | `null` | Shared bearer secret a scraper presents. Null or empty leaves the surface disarmed. |
-| `PrometheusScrapeSecurityOptions` | `ServiceIdentity` | `ClaimsPrincipal?` | `null` | Fixed authenticated principal row-scoped metrics run under, projected through `IBifrostAuthContextFactory`. |
-| `PrometheusExpositionOptions` | `RoutePath` | `string` | `"/metrics"` | Route path the scrape middleware mounts on. |
-| `PrometheusExpositionOptions` | `Endpoint` | `string` | `"/graphql"` | Registered GraphQL endpoint path whose cached model backs the metrics. |
-| `PrometheusExpositionOptions` | `CacheTtl` | `TimeSpan` | `10s` | Single-flight cache freshness window per series and identity partition. |
-| `PrometheusExpositionOptions` | `GlobalMaxCardinality` | `int?` | `1000` | Default cap on distinct label-value series per metric when `metric-max-cardinality` is unset; `null` disables the backstop. |
-| `PrometheusExpositionOptions` | `MaxRequestBodyBytes` | `long` | `0` | Maximum accepted `Content-Length` on a scrape request; larger bodies receive `413 Payload Too Large`. |
-| `PrometheusCollectionOptions` | `QueryTimeout` | `TimeSpan` | `10s` | Per-metric wall-clock cap on the grouped-aggregate query. |
-
-## Declaring a metric
-
-A table opts into the metric surface by carrying `metric-name`. Add a rule to
-`BifrostQL:Metadata` ([Configuration Reference](/BifrostQL/reference/configuration/#metadata-rule-syntax)):
-
-```json
-{
-  "BifrostQL": {
-    "Metadata": [
-      "dbo.orders { tenant-filter: tenant_id; metric-name: orders_total; metric-help: Orders placed; metric-count: enabled; metric-sum: Total; metric-labels: tenant_id, Status; metric-security-mode: per-tenant }"
-    ]
-  }
-}
-```
-
-The recognized keys (all in `MetadataKeys.Metrics`):
-
-| Key | Meaning |
-|-----|---------|
-| `metric-name` | The exported series name. Its presence is what opts a table in. Must match the Prometheus metric-name grammar `[a-zA-Z_:][a-zA-Z0-9_:]*`. |
-| `metric-help` | Human-readable `HELP` text. Optional, but a present-but-empty value is rejected. |
-| `metric-count` | Count source. Use the token `enabled`, which counts every row (`COUNT(*)`). Any other value, including a column name, fails model load: a per-column count is not supported. |
-| `metric-sum` | Names a numeric column summed into the metric (`SUM(column)`). |
-| `metric-labels` | Comma-separated label columns. Each must exist and must not be field-encrypted (a label is cleartext on the wire). Names that normalize to the same exported label are a rejected collision. |
-| `metric-max-cardinality` | Optional positive-integer cap on the distinct label-value series this metric may emit before collection caps it. |
-| `metric-security-mode` | Explicit scrape-security mode, required when the table also carries `tenant-filter` or `policy-row-scope`. One of `aggregate` or `per-tenant`. |
-
-A metric must declare a count and/or a sum source. The count is exported
-under the metric name; the sum is exported under a `<name>_sum`-suffixed series,
-so the two projections never collide. Both are rendered as Prometheus gauges
-— a scrape-time aggregate snapshot, not a monotonic process counter.
-
-Validation is fail-fast at model load: a non-numeric sum column, an encrypted
-label, a colliding label, a non-positive cardinality, or a tenant-scoped or
-policy row-scoped table with no `metric-security-mode` is rejected before the
-endpoint ever serves.
-
-## Credential and security modes
-
-The credential gate is the first check in the middleware — before any method
-or body parsing, model lookup, collection, or cache read. A denied scrape builds
-zero intent and receives one uniform 401 (`WWW-Authenticate: Bearer`, a
-sanitized `# unauthorized` body). A missing credential, a wrong one, and a
-disarmed surface all get the same 401. The scraper presents the secret as
-`Authorization: Bearer <ScrapeCredential>`.
-
-After authorization, the middleware enforces request bounds and error
-sanitization:
-
-- Non-`GET` and non-`HEAD` requests receive `405 Method Not Allowed`.
-- Requests with `Content-Length` above `Exposition.MaxRequestBodyBytes` (default
-  `0`) receive `413 Payload Too Large`.
-- Unhandled server errors are logged server-side and answered with
-  `500 Internal Server Error` and a `# internal error` body.
-
-Once past the gate, each metric's aggregate is scoped by its
-`metric-security-mode`, resolved fail-closed:
-
-- **Unscoped table** (no `tenant-filter` and no `policy-row-scope`) — no
-  identity-derived row scope to apply. The aggregate runs under an empty
-  context, exactly as an unscoped row read does. A table whose authorization
-  policy cannot be parsed is treated as row-scoped fail-closed.
-- **`aggregate`** — the aggregate runs under the fixed
-  `PrometheusScrapeSecurityOptions.ServiceIdentity`, projected through the shared
-  [`IBifrostAuthContextFactory`](/BifrostQL/concepts/protocol-adapters/). That
-  identity is the scoping authority: whatever *it* can see (its tenant, its
-  policy grants) is what the metric exposes. Use this mode for tables scoped by
-  `tenant-filter` (exporting a single-tenant slice under a service principal) or
-  by `policy-row-scope`.
-- **`per-tenant`** — same fixed service identity, but the table must declare
-  `tenant-filter` and list that tenant column in `metric-labels`. The tenant
-  column being a label is what makes every emitted series carry its tenant
-  dimension, so a scraper can never read one tenant's aggregate as an
-  un-partitioned global total. A table row-scoped only by `policy-row-scope`
-  (without `tenant-filter`) has no tenant column to partition by, so `per-tenant`
-  excludes it at scrape time; use `aggregate` instead.
-
-Every one of these is fail-closed: a row-scoped metric with no configured
-service identity, no declared mode, or (`per-tenant`) a table without a
-labeled `tenant-filter` column is excluded — the aggregate never runs under an
-anonymous/global context. Exclusions are logged server-side and never surface
-their reason on the wire.
-
-Because each aggregate crosses `IQueryIntentExecutor`, the tenant-filter,
-soft-delete, and policy transformers scope it exactly as they scope a row read,
-and the aggregate SQL is parameterized — the identity value is bound, never
-concatenated into SQL.
-
-## Cache, cardinality, and timeout behavior
-
-### Cache
-
-A successfully collected series stays fresh for `Exposition.CacheTtl` (default
-10s). Within the TTL, concurrent scrapes are served the cached series and
-collapse to one aggregate query per series — a scrape storm cannot fan out to N
-queries. The cache key partitions by endpoint, model version, series identity,
-security mode, and an identity-partition fingerprint, so one identity's cached
-series is never served to another.
-
-### Cardinality
-
-A metric emitting more label-value series than its effective cap — its own
-`metric-max-cardinality`, else `Exposition.GlobalMaxCardinality` (default
-1000) — is capped: the series is not emitted and the operator sees a
-`bifrostql_prometheus_metric_capped` health metric. The grouped aggregate
-fetches one group past the cap to detect overflow, and that probe has to fit
-under the model's `max-query-rows` ceiling (default 10000), so the effective cap
-is the smaller of the metric's cap and `max-query-rows` minus one. A metric past
-the effective cap is capped the same way; it is never emitted as a partial
-series set. A labeled metric with no per-metric cap and
-`GlobalMaxCardinality = null` is an unbounded configuration, rejected as a
-scrape-error rather than emitted.
-
-### Timeout
-
-A collection that exceeds `Collection.QueryTimeout` (default 10s) is cancelled
-and reported as `bifrostql_prometheus_scrape_error`; no partial series is
-emitted.
-
-### Failures
-
-A per-metric collection failure is sanitized (logged server-side only, never
-forwarded verbatim onto the wire) and surfaced as
-`bifrostql_prometheus_scrape_error`; it never fails the whole scrape. A failure
-is not cached as fresh, so a subsequent scrape re-collects and recovers. If a
-prior success is still cached it is served stale and flagged with
-`bifrostql_prometheus_metric_stale`.
-
-### Scrape health self-metrics
-
-These operator-facing gauges, each labeled `metric="<name>"`, report collection
-health independent of business-series success. `scrape_success` is emitted for
-every metric included in the scrape; the others appear only when they apply, so a
-healthy scrape carries no `scrape_error`, `metric_capped`, or `metric_stale` series.
-A metric excluded by its scope emits none of them:
-
-| Metric | Meaning |
-|--------|---------|
-| `bifrostql_prometheus_scrape_success` | 1 if the metric's series was collected on this scrape, else 0. |
-| `bifrostql_prometheus_scrape_error` | 1 if the metric's collection failed on this scrape. |
-| `bifrostql_prometheus_metric_capped` | 1 if the metric was rejected for exceeding its cardinality cap. |
-| `bifrostql_prometheus_metric_stale` | 1 if a cached (stale) series was served because this scrape's collection failed. |
-| `bifrostql_prometheus_last_success_timestamp_seconds` | Unix seconds of this scrape, emitted only when the metric's series was served from a successful collection (fresh, or cached within its TTL); absent when collection failed or was capped. |
-
-## Engine self-metrics
-
-When the scrape surface is configured, BifrostQL also exports its own engine
-health, rendered separately from the database-derived business series and
-carrying the `bifrostql_engine_` prefix. Engine self-metrics are served on the
-same `/metrics` route behind the same credential gate, so
-`BusinessMetricsEnabled = true` and `ScrapeCredential` must both be set to
-scrape them. Only bounded enum labels ever reach the wire (`operation`,
-`outcome`, `adapter`). The scrape's own collection queries are excluded from
-these instruments, so serving a scrape never measures itself.
-
-| Metric | Type | Labels |
-|--------|------|--------|
-| `bifrostql_engine_requests_total` | counter | `operation` (`read`, `write`), `outcome` (`success`, `error`, `denied`) |
-| `bifrostql_engine_sql_duration_seconds` | histogram | `operation` (`read`, `write`) |
-| `bifrostql_engine_transformer_duration_seconds` | histogram | `operation` (`read`, `write`) |
-| `bifrostql_engine_active_connections` | gauge | `adapter` (`graphql`, `odata`, `grpc`, `prometheus`, `pgwire`, `resp`, `mcp`, `s3`, `other`) |
-
-Both duration histograms use fixed cumulative `le` bucket boundaries in seconds:
-`0.001`, `0.005`, `0.01`, `0.025`, `0.05`, `0.1`, `0.25`, `0.5`, `1`, `2.5`,
-`5`, `10`, plus `+Inf`.
-
-## Scraping it
-
-Point Prometheus at the endpoint with a bearer credential. The endpoint answers
-`text/plain; version=0.0.4; charset=utf-8`.
-
-```yaml
-scrape_configs:
-  - job_name: bifrostql
-    metrics_path: /metrics
-    scheme: https
-    authorization:
-      type: Bearer
-      credentials: "<scrape-credential>"
-    static_configs:
-      - targets: ["bifrostql.internal:443"]
-```
-
-Verify the endpoint directly with `curl`:
-
-```bash
-curl -fsS -H "Authorization: Bearer <scrape-credential>" https://bifrostql.internal/metrics
-```
-
-For the `dbo.orders` example above, a successful scrape returns `0.0.4` text
-with health gauges, business count and `_sum` families (label names normalized
-to lowercase and sorted), and engine self-metrics (shortened here to one family):
-
-```text
-# HELP bifrostql_prometheus_last_success_timestamp_seconds Unix timestamp (seconds) of the metric's most recent successful collection.
-# TYPE bifrostql_prometheus_last_success_timestamp_seconds gauge
-bifrostql_prometheus_last_success_timestamp_seconds{metric="orders_total"} 1735689600
-# HELP bifrostql_prometheus_scrape_success 1 if the metric's series was collected on this scrape, else 0.
-# TYPE bifrostql_prometheus_scrape_success gauge
-bifrostql_prometheus_scrape_success{metric="orders_total"} 1
-# HELP orders_total Orders placed
-# TYPE orders_total gauge
-orders_total{status="closed",tenant_id="tenant-a"} 12
-orders_total{status="open",tenant_id="tenant-a"} 34
-# HELP orders_total_sum Orders placed
-# TYPE orders_total_sum gauge
-orders_total_sum{status="closed",tenant_id="tenant-a"} 1840.5
-orders_total_sum{status="open",tenant_id="tenant-a"} 4290
-# HELP bifrostql_engine_requests_total Total engine requests by operation and outcome.
-# TYPE bifrostql_engine_requests_total counter
-bifrostql_engine_requests_total{operation="read",outcome="success"} 128
-```
-
-## Troubleshooting
-
-- **Metric missing from the scrape:** Check the server log for
-  `Prometheus metric '<name>' excluded from scrape: <reason>`. A metric is
-  excluded when:
-  1. A row-scoped table (`tenant-filter` or `policy-row-scope`) declares no `metric-security-mode`.
-  2. `Security.ServiceIdentity` is not configured, is not authenticated, lacks a subject claim, or fails projection in `IBifrostAuthContextFactory`.
-  3. `metric-security-mode: per-tenant` is set on a table with no `tenant-filter` column (such as a policy-only table).
-  4. `metric-security-mode: per-tenant` is set without listing the table's `tenant-filter` column in `metric-labels`.
-- **Every scrape returns 401:** Confirm both `Security.BusinessMetricsEnabled`
-  is `true` and `Security.ScrapeCredential` is non-empty, and that the scraper
-  sends `Authorization: Bearer <ScrapeCredential>`.
-- **`bifrostql_prometheus_metric_capped{metric="<name>"} 1`:** The grouped
-  aggregate returned more label-value combinations than the effective cap
-  (`metric-max-cardinality`, `Exposition.GlobalMaxCardinality`, or
-  `max-query-rows - 1`). Raise the cap (and `max-query-rows` if lower) or remove
-  high-cardinality columns from `metric-labels`.
-- **`bifrostql_prometheus_scrape_error{metric="<name>"} 1`:** Check the server
-  log for a query timeout (`Collection.QueryTimeout`), a database error, or an
-  unbounded labeled metric (no `metric-max-cardinality` with
-  `Exposition.GlobalMaxCardinality = null`).
-- **HTTP 405 or 413:** `405` means the request method was not `GET` or `HEAD`;
-  `413` means `Content-Length` exceeded `Exposition.MaxRequestBodyBytes`.
-
-## Non-goals
-
-The `/metrics` endpoint serves pull scrapes in Prometheus `0.0.4` text format
-only. It does not provide:
-
-- Pushgateway or push-based delivery — scrape-only, pull-based.
-- Remote-write — BifrostQL exposes `/metrics`; it does not write to a remote
-  Prometheus.
-- Alert rules or recording rules — define those in Prometheus itself.
-- Per-user metrics endpoints — a scrape carries no per-user identity;
-  row-scoped exposure is an explicit `aggregate` or `per-tenant` decision.
-- OpenMetrics negotiation — the endpoint emits the `0.0.4` text format only.
+| Metric | Description |
+|--------|-------------|
+| `bifrostql_prometheus_scrape_success` | `1` when serving a current series (fresh or within `CacheTtl`), else `0`. |
+| `bifrostql_prometheus_scrape_error` | `1` when collection failed on this scrape. |
+| `bifrostql_prometheus_metric_capped` | `1` when dropped for exceeding the cardinality cap. |
+| `bifrostql_prometheus_metric_stale` | `1` when serving a cached series stale after a failure. |
+| `bifrostql_prometheus_last_success_timestamp_seconds` | Collection time in Unix seconds for fresh, cached, or stale series; absent on cap or uncached failure. |
 
 ## Related
 
-- [Protocol Adapters: One Secure Query Pipeline](/BifrostQL/concepts/protocol-adapters/)
-- [Cross-Cutting Modules and Transformers](/BifrostQL/guides/modules/)
-- [Row and Column Authorization Policies](/BifrostQL/guides/authorization/)
-- [BifrostQL Configuration Reference](/BifrostQL/reference/configuration/)
-- [Metadata Key Reference](/BifrostQL/reference/metadata-keys/)
-- [Host Options Reference](/BifrostQL/reference/host-options/)
+- [Protocol Adapters: One Secure Query Pipeline](/BifrostQL/concepts/protocol-adapters/): How non-GraphQL surfaces share the query and security pipeline.
+- [Cross-Cutting Modules and Transformers](/BifrostQL/guides/modules/): How tenant filters and soft-delete rules scope reads.
+- [Row and Column Authorization Policies](/BifrostQL/guides/authorization/): How `policy-row-scope` and read policies restrict service identities.
+- [BifrostQL Configuration Reference](/BifrostQL/reference/configuration/): Metadata rule syntax and host settings.
+- [Metadata Key Reference](/BifrostQL/reference/metadata-keys/): Every metadata key, including `max-query-rows`.
+- [Host Options Reference](/BifrostQL/reference/host-options/): Full server and endpoint options.

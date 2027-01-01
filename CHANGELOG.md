@@ -163,6 +163,13 @@ apply each breaking or behaviour-change step on the way.
 
 ### Changed
 
+- **Breaking: WordPress and Drupal account data is hidden unless you publish it.** In versions after NuGet
+  `0.4.1326`, the columns `user_pass` and `user_activation_key` of `wp_users`, `activation_key` of `wp_signups` and
+  `pass` of Drupal's `users_field_data`, and the tables `wp_usermeta` and Drupal's `sessions`, have
+  `visibility: hidden` by default. `wp_users` has no `_meta` field then, and queries and writes that name any of these
+  are refused. A rule of your own wins: `"*.wp_usermeta { visibility: visible; }"` publishes the table and brings
+  `_meta` back. With `auto-detect-app: disabled` nothing is hidden.
+
 - **Breaking: the hook inbox is closed to API callers, and an operator can open it for reading.** In versions after
   NuGet 0.4.1326 the table `Hooks:Inbox:Table` names follows the rule of the outbox: no endpoint and no profile of the
   host serves it until the endpoint's base metadata names it, without a wildcard, and sets `visibility: visible`:

@@ -316,6 +316,13 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **A change to a hidden table that requires approval can be found and decided.** A `ttl` purge of a table with
+  `visibility: hidden` and `approval: enabled` queues its deletes, and `approve` and `reject` answered that the table is
+  unavailable. They now work for a caller with the table's `approver-role`, and `pending_changes` lists the table's
+  changes for that caller, with their values, as it does for a published table. Any other caller still gets that answer
+  and sees no more changes than before. The table itself stays out of the schema. Both fields are in the schema also
+  when the only table with `approval` is hidden.
+
 - **`_dbSchema` no longer calls a column writable that only the server fills.** `writable` is now `false` on identity,
   computed and `populate` columns, where `isReadOnly` is `true`, for every caller. `BifrostTable`, `useBifrostTable`,
   `FieldControl` and `usePolicy().writable()` follow it, so they no longer offer an editor whose value is not kept.

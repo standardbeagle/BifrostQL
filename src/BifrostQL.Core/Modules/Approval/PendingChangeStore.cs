@@ -160,7 +160,11 @@ namespace BifrostQL.Core.Modules.Approval
                // Compared by name, not instance: a table object from another load of the same
                // model must not slip past the guard.
                && string.Equals(store.TableSchema, table.TableSchema, StringComparison.OrdinalIgnoreCase)
-               && model.Tables.Concat(model.HiddenTables).Any(candidate => ApprovalConfig.FromTable(candidate).RequiresApproval);
+               && HasGatedTable(model);
+
+        /// <summary>True when a table of the model, hidden or not, requires approval, so that its changes need a decision.</summary>
+        internal static bool HasGatedTable(IDbModel model)
+            => model.Tables.Concat(model.HiddenTables).Any(candidate => ApprovalConfig.FromTable(candidate).RequiresApproval);
 
         /// <summary>
         /// The row scope of every read of the queue. Two conditions, ANDed:
@@ -169,7 +173,7 @@ namespace BifrostQL.Core.Modules.Approval
         /// tenant-context key, compared in the string form the gate stores), or, for a caller
         /// with no tenant claim, changes queued without one.</item>
         /// <item>Audience: the caller's own changes (<c>requester</c> equals their policy subject),
-        /// or changes to a gated table the caller could review: they hold its
+        /// or changes to a gated table, hidden or not, the caller could review: they hold its
         /// <c>approver-role</c> and its policy lets them read it.</item>
         /// </list>
         /// The queue holds each change's intended payload and requester identity, which bypass
@@ -204,14 +208,14 @@ namespace BifrostQL.Core.Modules.Approval
             return new TableFilter { FilterType = FilterType.And, And = new List<TableFilter> { tenantScope, audienceScope } };
         }
 
-        // The gated tables whose changes the caller could review: the same role and policy
+        // The gated tables, hidden ones too, whose changes the caller could review: the same role and policy
         // grant a decision checks (ApprovalDecisionService.Authorize), with the read action
         // standing in for the change's own verb. An unevaluable policy hides the table.
         private static List<object?> ReviewableTables(IDbModel model, AppIdentity identity)
         {
             var policy = new PolicyEvaluator();
             var result = new List<object?>();
-            foreach (var table in model.Tables)
+            foreach (var table in model.Tables.Concat(model.HiddenTables))
             {
                 var config = ApprovalConfig.FromTable(table);
                 if (!config.RequiresApproval

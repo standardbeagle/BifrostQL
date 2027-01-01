@@ -155,12 +155,11 @@ namespace BifrostQL.Mcp
             // ArgumentOutOfRangeException — outside the funnel's mapped condition set, so it
             // reached the wire in a shape no read tool produces for the same condition
             // (invariants 9/10). ResolveTable answers it with the read tools' own prompt, listing
-            // only tables this caller may read, and — unlike ResolveVisibleTable — still resolves
-            // a read-denied table so the write reaches the pipeline for the AUTHORITATIVE
-            // decision: read visibility is not a write gate.
+            // only tables this caller may read. A table it may write but not read still resolves:
+            // read visibility is not a write gate. One closed to it both ways is an unknown table.
             var userContext = await userContextProvider(cancellationToken).ConfigureAwait(false);
             var model = await executor.GetModelAsync(endpoint, userContext);
-            var table = ResolveTable(model, userContext, requestedTable);
+            var table = ResolveTable(model, userContext, requestedTable, ActionOf(parameters.Name));
             var tableName = table.DbName;
             // The intent names the resolved table schema-qualified: a bare DbName that another
             // schema shares is ambiguous to the executor, so such a table could never be written.
@@ -195,6 +194,14 @@ namespace BifrostQL.Mcp
                 ["result"] = ToJsonNode(resultValue),
             };
         }
+
+        private static PolicyAction ActionOf(string tool) => tool switch
+        {
+            InsertToolName => PolicyAction.Create,
+            UpdateToolName => PolicyAction.Update,
+            DeleteToolName => PolicyAction.Delete,
+            _ => throw new ToolPromptException($"Unknown write tool '{tool}'."),
+        };
 
         private static MutationIntent BuildInsert(
             string table, IDictionary<string, JsonElement>? args, string? endpoint,

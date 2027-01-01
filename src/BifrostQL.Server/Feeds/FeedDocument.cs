@@ -12,8 +12,27 @@ namespace BifrostQL.Server.Feeds
         /// <summary>Channel/feed title. Operator-supplied.</summary>
         public required string Title { get; init; }
 
-        /// <summary>The feed's self/site link. Operator-supplied.</summary>
+        /// <summary>The configured site link. Operator-supplied.</summary>
         public required string Link { get; init; }
+
+        /// <summary>
+        /// This feed's own URL (Atom <c>rel="self"</c>), set by the HTTP endpoint from the request's
+        /// route. Null for a document built without one, which the Atom writer links to
+        /// <see cref="Link"/> alone.
+        /// </summary>
+        internal string? SelfLink { get; init; }
+
+        internal FeedDocument WithSelfLink(string selfLink) => new()
+        {
+            Title = Title,
+            Link = Link,
+            SelfLink = selfLink,
+            Author = Author,
+            Description = Description,
+            FeedId = FeedId,
+            Updated = Updated,
+            Items = Items,
+        };
 
         /// <summary>
         /// The feed-level author name (Atom <c>&lt;author&gt;&lt;name&gt;</c>). RFC 4287 §4.1.1 requires
@@ -26,8 +45,8 @@ namespace BifrostQL.Server.Feeds
         public string? Description { get; init; }
 
         /// <summary>
-        /// The stable feed identity (Atom <c>&lt;id&gt;</c>). Derived from <see cref="Link"/> so it is
-        /// constant for a given surface across scrapes.
+        /// The stable feed identity (Atom <c>&lt;id&gt;</c>). Derived from <see cref="Link"/> and the
+        /// table, so each table's feed has its own and it is constant across requests.
         /// </summary>
         public required string FeedId { get; init; }
 

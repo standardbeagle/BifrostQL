@@ -38,6 +38,7 @@ namespace BifrostQL.Server.Test.Resp
             new RespSetCommandHandler(),
             new RespHSetCommandHandler(),
             new RespDelCommandHandler(),
+            new RespMSetCommandHandler(),
         };
     }
 

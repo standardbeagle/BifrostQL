@@ -65,8 +65,23 @@ namespace BifrostQL.Server.Grpc
             if (await CallerAuthenticatesAsync(http))
                 await inner(http);
             else
-                await WriteTrailersOnlyStatusAsync(http, GrpcRequestException.Unauthenticated());
+                await RefuseUnauthenticatedAsync(http);
         }
+
+        /// <summary>
+        /// Whether the dedicated gRPC listener accepted this request. Every path outside the gRPC
+        /// services was already answered 404 there by <see cref="StartupFilter"/>. A host middleware
+        /// that refuses a request uses this to answer in gRPC; it never admits one.
+        /// </summary>
+        internal static bool IsGrpcCall(HttpContext http)
+            => http.RequestServices.GetService<GrpcWireOptions>() is { } options && ArrivedOnGrpcListener(http, options);
+
+        /// <summary>
+        /// Refuses a gRPC call the way <see cref="GrpcIdentityGate"/> does: UNAUTHENTICATED with the
+        /// one fixed message, whatever was wrong with the credential.
+        /// </summary>
+        internal static Task RefuseUnauthenticatedAsync(HttpContext http)
+            => WriteTrailersOnlyStatusAsync(http, GrpcRequestException.Unauthenticated());
 
         private static async Task<bool> CallerAuthenticatesAsync(HttpContext http)
         {

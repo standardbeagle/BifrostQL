@@ -269,6 +269,7 @@ To invoke a manual workflow from an ASP.NET endpoint, resolve `IWorkflowRunner`,
 using BifrostQL.Core.Workflows;
 using BifrostQL.Server;
 
+app.UseAuthorization(); // after app.UseBifrostQL(...), before your routes
 app.MapPost("/workflows/record-payment", async (
     RecordPaymentRequest request,
     HttpContext http,
@@ -308,7 +309,7 @@ app.MapPost("/workflows/record-payment", async (
 record RecordPaymentRequest(int InvoiceId, long AmountCents);
 ```
 
-`GetBifrostUserContextAsync` returns an empty dictionary for an unauthenticated caller, so gate the route with `RequireAuthorization()` (or an explicit authentication check) when the workflow must require a signed-in user.
+`GetBifrostUserContextAsync` returns an empty dictionary for an unauthenticated caller, so gate the route with `RequireAuthorization()` (or an explicit authentication check) when the workflow must require a signed-in user. Register `builder.Services.AddAuthorization();` before `builder.Build()`, and call `app.UseAuthorization();` after `app.UseBifrostQL(...)` and before your routes. Without both lines, `.RequireAuthorization()` answers 500 or 401 even for a signed-in caller.
 
 ### Verifying results and error codes
 

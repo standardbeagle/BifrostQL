@@ -1,0 +1,505 @@
+---
+title: "Provider Connections: OAuth2 and Pasted Credentials"
+description: "Connect accounts or people to OAuth2 and API-key providers like QuickBooks, Slack, Google Calendar, and PayPal, with secrets sealed in encrypted columns."
+---
+
+import DemoVideo from '../../../components/DemoVideo.astro';
+
+Suppose your app has a **Connect** button for QuickBooks or Slack. Normally you'd write OAuth2 redirects, state checks, code exchange, encrypted token storage, and revocation for every provider. With BifrostQL, you describe each provider in configuration and get a row in a table you own, with its tokens encrypted and out of GraphQL's reach.
+
+Pair this page with the [HTTP connector sink](/BifrostQL/guides/cdc-events/) (the part of BifrostQL that makes outbound HTTP calls and refreshes tokens) when you want to call external APIs with saved connections. If you only need encrypted columns without a connect flow, see [Field Encryption](/BifrostQL/concepts/field-encryption/). If you only need [pasted credentials](#pasted-credentials-api-keys) like PayPal, keep the tables, sign-in setup, and encryption keys from the walkthrough below, and leave out `/stand-in`, the two OAuth providers, and their client secrets. Put the PayPal entry from that section in place of the OAuth providers, start the host, and sign in as Dana. Then go on with the `credentials` call there.
+
+<DemoVideo
+  scene="provider-connect"
+  title="Connect QuickBooks and Slack with sealed tokens"
+  description="Signing in as Dana, connecting QuickBooks and Slack through local stand-in providers, verifying hidden encrypted tokens, and disconnecting."
+/>
+
+In the local walkthrough below, Dana signs in and connects QuickBooks and Slack, leaving two `connected` rows in PostgreSQL with sealed tokens. Over GraphQL, Dana reads both rows and gets refused on `access_token` even with the `admin` role. Sam, a clerk without the connect grant, is refused before anything is written.
+
+## Try it locally
+
+Before you start, you need:
+- The .NET SDK and an ASP.NET Core project with `BifrostQL.Server` and `BifrostQL.Ngsql`, set up as in the [quickstart](/BifrostQL/getting-started/).
+- PostgreSQL 15 or later with an empty database, or the quickstart shop database (this walkthrough doesn't touch its four tables).
+- A SQL client such as `psql`, plus `bash`, `curl`, and `openssl`.
+
+You don't need an Intuit or Slack account yet. The host plays both providers locally through `/stand-in` until you switch to real accounts.
+
+### Create the tables
+
+Create `app_users` for local sign-in and `integration_connections` for saved connections. Here `integrations.manage` is a role name you choose for Dana, while Sam holds `clerk`.
+
+```sql
+CREATE TABLE app_users (
+  id int PRIMARY KEY,
+  email text NOT NULL UNIQUE,
+  display_name text,
+  password_hash text NOT NULL,
+  tenant_id text,
+  roles text
+);
+INSERT INTO app_users (id, email, display_name, password_hash, roles) VALUES
+  (1, 'dana@example.com', 'Dana Reyes', 'AQAAAAIAAzRQAAAAEPSW9vIfm65OL2egbKrsy0+gHlWVCLy9g1cWBH1eMH6yycKrP0qRhlAMvFp0PRzeJw==', 'admin,integrations.manage'),
+  (2, 'sam@example.com', 'Sam Cole', 'AQAAAAIAAzRQAAAAEA3jj/LL60DA2ahL35vG7O+uGiJeFNRk2wMJO0wGMq2efD0TXX7E6FW82V5O2/FimA==', 'clerk');
+CREATE TABLE integration_connections (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  provider text NOT NULL,
+  person_id int,
+  status text NOT NULL DEFAULT 'connecting'
+    CHECK (status IN ('connecting', 'connected', 'error', 'disconnected')),
+  external_account_id text,
+  external_account_name text,
+  error text,
+  connected_at timestamptz,
+  token_expires_at timestamptz,
+  access_token text,   -- encrypted
+  refresh_token text,  -- encrypted
+  CONSTRAINT one_connection_per_provider UNIQUE NULLS NOT DISTINCT (provider, person_id)
+);
+```
+
+Those `password_hash` values are ASP.NET Core `PasswordHasher` hashes of `Trail-Tent-2026` (Dana) and `Camp-Stove-2026` (Sam), created with `new PasswordHasher<object>().HashPassword(null!, "...")` from `Microsoft.AspNetCore.Identity`; use them locally only. An account connection leaves `person_id` as `NULL`. The `UNIQUE NULLS NOT DISTINCT` clause makes those `NULL` values count as equal, so there's one account connection per provider. It needs PostgreSQL 15 or later.
+
+### Wire up the host
+
+Replace `Program.cs` with a PostgreSQL host using local cookie sign-in and a `/stand-in` route that approves requests immediately:
+
+```csharp
+using BifrostQL.Core.Model;
+using BifrostQL.Ngsql;
+using BifrostQL.Server;
+using BifrostQL.Server.Auth;
+
+DbConnFactoryResolver.Register(BifrostDbProvider.PostgreSql, cs => new PostgresDbConnFactory(cs));
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddBifrostLocalAuth(
+    builder.Configuration.GetConnectionString("bifrost")!,
+    options => options.RequireMfa = false);
+builder.Services.AddBifrostQL(options => options.BindStandardConfig(builder.Configuration));
+
+var app = builder.Build();
+app.UseAuthentication();
+app.UseBifrostLocalAuth();   // /auth/login, /auth/logout, /auth/session
+
+// A pretend provider for local runs. It approves at once and hands out made-up tokens.
+app.Map("/stand-in", provider => provider.Run(async context =>
+{
+    var query = context.Request.Query;
+    if (context.Request.Path == "/authorize")
+        context.Response.Redirect($"{query["redirect_uri"]}?code=local&realmId=9130357766&state={Uri.EscapeDataString(query["state"]!)}");
+    else if (context.Request.Path == "/token")
+        await context.Response.WriteAsJsonAsync(new
+        {
+            access_token = "made-up-access-token",
+            refresh_token = "made-up-refresh-token",
+            expires_in = 3600,
+            team = new { id = "T024SHOP", name = "Trail Shop" }
+        });
+}));
+
+app.UseBifrostQL();          // the login gate, /connect and /graphql
+app.MapGet("/settings/integrations", () => "integrations page");
+await app.RunAsync();
+```
+
+An `app.Map(...)` branch placed above `UseBifrostQL()` sits ahead of the login gate (the middleware that requires a signed-in session), which is why `/stand-in` works without a session. An endpoint registered with `MapGet`, like `/settings/integrations`, runs behind the gate wherever its line stands and answers `401` to anonymous browsers. Use `127.0.0.1` everywhere so cookies travel with every redirect.
+
+### Configure appsettings.json
+
+Replace `appsettings.json` with this local configuration and update `ConnectionStrings:bifrost` for your database:
+
+```json
+{
+  "ConnectionStrings": { "bifrost": "Host=127.0.0.1;Database=shop;Username=postgres;Password=xxx" },
+  "BifrostQL": {
+    "DisableAuth": false,
+    "Metadata": [
+      "public.app_users { visibility: hidden }",
+      "public.integration_connections { policy-actions: read[integrations.manage]; policy-write-deny: provider,person_id,status,error,connected_at,external_account_id,external_account_name,token_expires_at }",
+      "public.integration_connections.access_token, public.integration_connections.refresh_token { visibility: hidden; encrypt: aes-256-gcm; key-ref: config:connectors }"
+    ]
+  },
+  "JwtSettings": { "Bearer": { "Issuer": "shop-local", "Audience": "shop-local" } },
+  "Connectors": {
+    "PublicBaseUrl": "http://127.0.0.1:5000",
+    "ConnectionsTable": "public.integration_connections",
+    "ConnectRequires": "integrations.manage",
+    "Providers": {
+      "quickbooks": { "Scope": "account", "OAuth": {
+        "AuthorizeUrl": "http://127.0.0.1:5000/stand-in/authorize",
+        "TokenUrl": "http://127.0.0.1:5000/stand-in/token",
+        "RevokeUrl": "http://127.0.0.1:5000/stand-in/revoke",
+        "ClientId": "shop-bookkeeping", "ClientAuth": "basic",
+        "Scopes": "com.intuit.quickbooks.accounting", "AccountIdParam": "realmId"
+      }},
+      "slack": { "Scope": "account", "OAuth": {
+        "AuthorizeUrl": "http://127.0.0.1:5000/stand-in/authorize",
+        "TokenUrl": "http://127.0.0.1:5000/stand-in/token",
+        "RevokeUrl": "http://127.0.0.1:5000/stand-in/revoke",
+        "ClientId": "shop-chat", "Scopes": "commands,chat:write",
+        "AccountIdField": "team.id", "AccountNameField": "team.name"
+      }}
+    }
+  }
+}
+```
+
+- `visibility: hidden` keeps a table or column out of GraphQL; `app_users` is hidden because it holds people and roles.
+- `policy-actions: read[integrations.manage]` lets only holders of the `integrations.manage` role read `integration_connections` over GraphQL.
+- `policy-write-deny` makes endpoint-owned columns read-only over GraphQL, including `token_expires_at` (a plain timestamp, so it isn't encrypted). If you later add `update[integrations.manage]` for custom columns, `policy-write-deny` stops callers from rewriting `person_id`, `provider`, or `token_expires_at`.
+- `key-ref` names a key slot (`config:connectors`) for the data encryption key that seals a column. Every secret column needs both `encrypt` and `visibility: hidden`.
+- `ConnectRequires` names the role or permission needed to connect a provider for the whole shop; Dana holds `integrations.manage`, and Sam doesn't.
+- `Scope: account` creates one connection for the whole shop, while `person` creates one connection per signed-in caller.
+
+The table needs no `create` action and secret columns need no write grant, because the connect endpoints check permissions themselves. They write through BifrostQL's internal write path, so the table's other rules and history apply to these writes too. Enabling sign-in (`DisableAuth: false`) also requires `JwtSettings`; see [Authentication](/BifrostQL/guides/authentication/) for production sign-in.
+
+### Encryption keys
+
+Secret columns use [field encryption](/BifrostQL/concepts/field-encryption/): BifrostQL seals values with AES-256-GCM under a data key per `key-ref`, wrapping each data key with your root key. `Encryption:RootKey` (32 random bytes, base64-encoded) and `Encryption:KeyDirectory` (where wrapped data keys live) are required together, because losing either makes every sealed value unreadable.
+
+Generate the root key once and save it outside your repository so you can reuse it with the same key directory on every restart. Skip this step if `$HOME/.bifrost-local.key` already exists, because overwriting it makes existing sealed values unreadable; the `set -C` subshell refuses to overwrite an existing file:
+
+```bash
+(set -C; openssl rand -base64 32 > "$HOME/.bifrost-local.key") && chmod 600 "$HOME/.bifrost-local.key"
+```
+
+If you start the host with a new root key over an existing key directory, the host still starts, but connecting redirects back with `?error=The server's encryption keys are unavailable; an operator must correct them. The server log names the key.` and the log reports `The root key does not open data-encryption key 'config:connectors' version 1: the configured root key is not the one that wrapped it, or the stored key was changed.` In a new terminal, load the saved file instead of generating a fresh key. If you lose a root key on a throwaway local database whose key directory holds no other encrypted columns, deleting that directory and the rows in `integration_connections` lets you start over and connect again (we haven't run this recovery step). Deleting a shared key directory also destroys access to every other encrypted column whose data key lies in it.
+
+### Start the host
+
+Load the saved root key, point `Encryption__KeyDirectory` at a local folder, set a local JWT signing key (32 bytes or more) and stand-in client secrets, and run the host:
+
+```bash
+export Encryption__RootKey="$(cat "$HOME/.bifrost-local.key")"
+export Encryption__KeyDirectory="$PWD/keys"
+export JwtSettings__Bearer__SigningKey="$(openssl rand -base64 32)"
+export Connectors__Providers__quickbooks__OAuth__ClientSecret="local-qb-secret"
+export Connectors__Providers__slack__OAuth__ClientSecret="local-slack-secret"
+dotnet run --urls http://127.0.0.1:5000
+```
+
+Whenever you open a new terminal to restart the host, run this same block so it reuses `$HOME/.bifrost-local.key` and `$PWD/keys`. Add `keys/` to `.gitignore` so `$PWD/keys` stays out of git.
+
+### Sign in and connect
+
+In another terminal, sign in as Dana and connect both providers. Passing `-L` makes `curl` follow the same redirects a browser follows: `start`, `/stand-in/authorize`, `callback`, and `/settings/integrations`.
+
+```bash
+curl -i -c dana.cookies http://127.0.0.1:5000/auth/login -H 'Content-Type: application/json' --data '{"login":"dana@example.com","password":"Trail-Tent-2026"}'
+curl -sL -o /dev/null -w '%{http_code} %{url_effective}\n' -b dana.cookies -c dana.cookies 'http://127.0.0.1:5000/connect/quickbooks/start?return=/settings/integrations'
+curl -sL -o /dev/null -w '%{http_code} %{url_effective}\n' -b dana.cookies -c dana.cookies 'http://127.0.0.1:5000/connect/slack/start?return=/settings/integrations'
+```
+
+Login answers `204` and saves `.AspNetCore.Cookies` in `dana.cookies`, where `GET /auth/session` returns `200` with Dana's name and roles and `GET /connect/providers` lists the configured providers. The two connect calls print `200 http://127.0.0.1:5000/settings/integrations?connected=quickbooks` and `200 http://127.0.0.1:5000/settings/integrations?connected=slack`.
+
+### Inspect the rows in SQL and GraphQL
+
+Check the saved rows and sealed tokens in PostgreSQL:
+
+```sql
+SELECT provider, status, external_account_id, external_account_name FROM integration_connections ORDER BY provider;
+SELECT provider, left(access_token, 12) AS access_token, left(refresh_token, 12) AS refresh_token FROM integration_connections ORDER BY provider;
+```
+
+The first query returns `quickbooks | connected | 9130357766 |` (with an empty `external_account_name` field, because `psql` prints `NULL` as blank) and `slack | connected | T024SHOP | Trail Shop`. The second returns `AgEAAA` ciphertext such as `quickbooks | AgEAAAAAUKNy | AgEAAACawppd` and `slack | AgEAAAAeYpgo | AgEAAABVI26I`; the encrypted bytes differ on every run.
+
+Query `integration_connections` over GraphQL as Dana. Your app reads each row's `id` here to disconnect later, because `GET /connect/providers` never lists connections:
+
+```bash
+curl -s -b dana.cookies http://127.0.0.1:5000/graphql -H 'Content-Type: application/json' --data '{"query":"{ integration_connections(sort: [provider_asc]) { data { id provider status external_account_id external_account_name } } }"}'
+```
+
+Dana gets both rows with their `id` values. Add `access_token` to that query and run it again as Dana: even with the `admin` role, BifrostQL answers HTTP 200 with `Cannot query field 'access_token' on type 'integration_connections'.` Hidden columns are also omitted from `_dbSchema` and refused in filters and mutations for every caller.
+
+### Confirm Sam is refused
+
+Sign in as Sam (`clerk`) using a separate cookie file (`sam.cookies`) so Dana stays signed in, then try connecting Slack:
+
+```bash
+curl -i -c sam.cookies http://127.0.0.1:5000/auth/login -H 'Content-Type: application/json' --data '{"login":"sam@example.com","password":"Camp-Stove-2026"}'
+curl -s -o /dev/null -w '%{redirect_url}\n' -b sam.cookies 'http://127.0.0.1:5000/connect/slack/start?return=/settings/integrations'
+```
+
+BifrostQL writes no row and redirects to `http://127.0.0.1:5000/settings/integrations?error=You%20don%27t%20have%20permission%20to%20connect%20this%20for%20the%20account.` Querying `integration_connections` over GraphQL as Sam returns `Access denied by authorization policy.`
+
+### Disconnect, cancel, and reconnect
+
+Copy the `quickbooks` row's `id` from Dana's GraphQL response and disconnect it:
+
+```bash
+curl -s -b dana.cookies -X POST http://127.0.0.1:5000/connect/<id>/disconnect -H 'Content-Type: application/json' --data '{}'
+```
+
+BifrostQL answers `{"id":"<id>","status":"disconnected"}`. When `RevokeUrl` is set, it decrypts the stored token and sends one RFC 7009 revocation request (the standard way to revoke a token), using the refresh token when present and otherwise the access token. It then clears every secret column and `token_expires_at` while keeping the row, its history, `external_account_id`, and `external_account_name`. If the provider doesn't confirm the revocation, BifrostQL clears the secrets anyway and logs `the provider did not confirm the revocation; the secrets are cleared anyway.` When the key that sealed the stored token can't be used, disconnect answers `500` with `{"error":"The server's encryption keys are unavailable; an operator must correct them. The server log names the key."}` and changes nothing, because clearing the token would lose the only way to revoke it; restore the key and disconnect again.
+
+With a real provider, clicking **Cancel** makes the callback set the row to `status = 'error'` and redirect to `return` with `?error=`; `/stand-in` approves immediately, so you can't try cancel here. You can try reconnecting now: running the same QuickBooks `start` command as before prints `200 http://127.0.0.1:5000/settings/integrations?connected=quickbooks` and keeps the row's `id`. Starting the flow again when a row is `connecting`, `error`, or `disconnected` reuses that same row and sets it back to `connected` once approved; trying again while a row is already `connected` redirects with an already-connected error.
+
+## Other ways to connect
+
+You can try both patterns below on the same running local host before switching to real providers.
+
+### Person connections and PKCE
+
+To let individuals connect their own accounts without needing `ConnectRequires`, add a `google_calendar` provider with `Scope: "person"` under `Connectors:Providers`. `Pkce: true` sends an S256 Proof Key for Code Exchange challenge on `start`, and `Extra` appends authorize parameters without overriding BifrostQL's own parameters such as `client_id`:
+
+```json
+"google_calendar": { "Scope": "person", "OAuth": {
+  "AuthorizeUrl": "http://127.0.0.1:5000/stand-in/authorize",
+  "TokenUrl": "http://127.0.0.1:5000/stand-in/token",
+  "RevokeUrl": "http://127.0.0.1:5000/stand-in/revoke",
+  "ClientId": "shop-calendar",
+  "Scopes": "https://www.googleapis.com/auth/calendar.events.readonly",
+  "Pkce": true,
+  "Extra": { "access_type": "offline", "prompt": "consent" }
+}}
+```
+
+Export its stand-in client secret in the host terminal:
+
+```bash
+export Connectors__Providers__google_calendar__OAuth__ClientSecret="local-google-secret"
+```
+
+BifrostQL reads the caller's ID from `PersonContextKey` (default `person_id`). Create a SQL function that supplies `person_id` alongside the caller's existing roles:
+
+```sql
+CREATE FUNCTION public.sign_in_context(p_subject text, p_email text) RETURNS TABLE (person_id int)
+LANGUAGE sql STABLE AS $$ SELECT id FROM app_users WHERE id::text = p_subject $$;
+```
+
+In `BifrostQL:Metadata`, add the `:root` line and replace the existing `public.integration_connections` rule so each person can read and disconnect their own rows while `integrations.manage` still sees every row:
+
+```text
+":root { user-context-function: public.sign_in_context }",
+"public.integration_connections { policy-actions: read; policy-row-scope: person_id = {person_id}; policy-row-scope-exempt: integrations.manage; policy-write-deny: provider,person_id,status,error,connected_at,external_account_id,external_account_name,token_expires_at }"
+```
+
+`sign_in_context` must return a row for everybody who signs in, because any signed-in caller it returns no row for is refused everywhere (see [loading the user context from a SQL function](/BifrostQL/guides/authentication/#loading-the-user-context-from-a-sql-function-user-context-function)). You still need `&scope=person` even though `google_calendar` allows only person connections, because without it `start` asks for an account connection and redirects with `This provider connects for one person; connect it from your profile.` Restart the host, then connect as Sam:
+
+```bash
+curl -sL -o /dev/null -w '%{http_code} %{url_effective}\n' -b sam.cookies -c sam.cookies 'http://127.0.0.1:5000/connect/google_calendar/start?return=/settings/integrations&scope=person'
+```
+
+That prints `200 http://127.0.0.1:5000/settings/integrations?connected=google_calendar` and inserts a row with `person_id = 2`. Over GraphQL, Sam now sees only that one row and can disconnect it, while Dana sees all three rows.
+
+When you switch to Google, replace the three stand-in addresses with Google's real addresses and supply your Google client ID and secret:
+
+```json
+"AuthorizeUrl": "https://accounts.google.com/o/oauth2/v2/auth",
+"TokenUrl": "https://oauth2.googleapis.com/token",
+"RevokeUrl": "https://oauth2.googleapis.com/revoke"
+```
+
+### Pasted credentials (API keys)
+
+For providers where a customer pastes keys once and never sees them again, add two columns to `integration_connections` (add `webhook_secret` too if needed):
+
+```sql
+ALTER TABLE integration_connections ADD COLUMN api_key text, ADD COLUMN api_secret text;
+```
+
+Add one metadata line to `BifrostQL:Metadata` to hide and seal both columns:
+
+```text
+"public.integration_connections.api_key, public.integration_connections.api_secret { visibility: hidden; encrypt: aes-256-gcm; key-ref: config:connectors }"
+```
+
+Add `"paypal": { "Credentials": [ "api_key", "api_secret" ] }` under `Connectors:Providers`, restart the host, and post the keys as Dana:
+
+```bash
+curl -s -b dana.cookies http://127.0.0.1:5000/connect/paypal/credentials -H 'Content-Type: application/json' --data '{"fields":{"api_key":"test-key","api_secret":"test-secret"}}'
+```
+
+BifrostQL answers `{"id":"b5dc291f-4841-488a-9f4b-15553df3ba99","status":"connected","error":null}` (with your row's UUID) and never echoes a key back, and both columns start with `AgEAAA` in PostgreSQL. Running the same command with `sam.cookies` answers `403` with `{"error":"You don't have permission to connect this for the account.","code":"ACCESS_DENIED"}`.
+
+Here `connected` means BifrostQL saved the keys. It doesn't mean PayPal accepted them, unless you configure an `OnConnectedFunction` to check them. Add `"scope": "person"` next to `"fields"` when the provider allows person connections and the caller is connecting their own account. Every column listed in `Credentials` is required, and any other field is refused. The request body is capped at 16 KiB, and each value is trimmed and capped at 4,096 characters.
+
+### Post-connect checks with OnConnectedFunction
+
+Set `OnConnectedFunction` (under `Connectors` or per provider) to a `schema.function(connection_id)` SQL function that BifrostQL runs in its own transaction as the system right after saving secrets, for example to queue a test call through the HTTP connector sink or update `status` and `error`:
+
+```json
+"Connectors": {
+  "OnConnectedFunction": "public.connection_connected"
+}
+```
+
+```sql
+CREATE FUNCTION public.connection_connected(p_connection uuid) RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE integration_connections SET status = 'connected', connected_at = now()
+   WHERE id = p_connection AND status = 'connecting';
+END $$;
+```
+
+This example checks nothing on its own and accepts every pasted key; replace its body with your own check when you want to verify credentials. For pasted credentials, the row is still `connecting` when `OnConnectedFunction` runs, so `WHERE status = 'connecting'` promotes it to `connected` and the endpoint answers with whatever `status` and `error` the row holds afterward. For OAuth callbacks, BifrostQL has already set `status = 'connected'` before calling the function, so a function that rejects an OAuth connection must update `status = 'error'` and `error` directly without filtering on `status = 'connecting'`. If the function throws, BifrostQL sets the row to `status = 'error'` with `The connection could not be checked. Try again.` and leaves the sealed secret in the row.
+
+## Use real providers
+
+We haven't run the real Intuit, Slack, Google, PayPal, or Xero providers. The walkthrough and checks on this page ran against local stand-ins with HTTP clients, and the QuickBooks and Slack connect flow, the refusal, disconnect, and reconnect have also run in a Chromium browser against local stand-ins.
+
+Register a developer app at Intuit or Slack with the redirect address `{PublicBaseUrl}/connect/<provider>/callback`, then swap in the real provider addresses below:
+
+| Provider | `AuthorizeUrl` | `TokenUrl` | `RevokeUrl` |
+|---|---|---|---|
+| `quickbooks` | `https://appcenter.intuit.com/connect/oauth2` | `https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer` | `https://developer.api.intuit.com/v2/oauth2/tokens/revoke` |
+| `slack` | `https://slack.com/oauth/v2/authorize` | `https://slack.com/api/oauth.v2.access` | None |
+
+Put your real `ClientId` and `ClientSecret` values in place of the stand-in ones, and remove `/stand-in` from `Program.cs`. Slack has no `RevokeUrl` here: disconnect clears your database's copy, and the token stays valid at Slack until it's revoked there.
+
+QuickBooks passes the company ID in the callback query parameter (`realmId`) and Intuit's token response carries no company name, so `external_account_name` stays `null` on real QuickBooks while Slack returns both `team.id` and `team.name`. Because `realmId` comes through the browser, a user can edit it. Don't route another tenant's webhooks or data by `external_account_id` before you've confirmed it with Intuit using the new token; BifrostQL doesn't do that check. Other providers can avoid callback query parameters with `AccountIdFrom`, which calls one fixed URL with the new access token; QuickBooks can't use `AccountIdFrom` because Intuit's company endpoint puts `realmId` in the URL path.
+
+## Before you ship
+
+Startup doesn't check whether the connections table exists, whether every secret column is sealed and hidden, or whether an `Encryption` section is missing. If any of those are absent, the host still starts, and BifrostQL refuses the first request before sending anyone to the provider: OAuth `start` redirects back with `Not set up on this installation.`, pasted credentials and disconnect answer `500`, and the log names the missing column or setting. Run one connect flow before you ship.
+
+A half-configured or invalid settings section does stop the host at startup. BifrostQL refuses to start when `Encryption` sets only one of `RootKey` and `KeyDirectory`, when `RootKey` isn't 32 base64-encoded bytes, when `DisableAuth: true` is paired with `Connectors`, when an OAuth provider has a missing or disallowed `PublicBaseUrl`, or when `Credentials` names a token column. An invalid metadata rule doesn't stop startup (GraphQL answers HTTP 200 with a config error and logs the rule), and a misspelled table or column name in metadata is dropped quietly, so verify your rules with a query.
+
+Only a host built with `AddBifrostQL` and `UseBifrostQL` serves `/connect` and reads the `Encryption` section. Putting connect settings on a multi-database `AddBifrostEndpoints` host stops startup, though providers used only by the HTTP connector sink still start.
+
+If you bring your own connections table, it must have `provider`, `person_id`, `status`, `error`, `connected_at`, `external_account_id`, `external_account_name`, and a single-column primary key (name it `id` for the HTTP connector sink). OAuth requires `access_token`, while `refresh_token` and `token_expires_at` are optional, and extra columns like `kind` or `settings` are left to your defaults and triggers. If you tie person connections to a `people` table, reference it from `person_id`.
+
+For multi-tenant apps, add an `account_id` column using whatever type your tenant ID has (for example `account_id uuid NOT NULL`) to `integration_connections` and include `account_id` in the unique constraint (`UNIQUE NULLS NOT DISTINCT (account_id, provider, person_id)`). Add `tenant-filter: account_id` (the metadata rule that isolates every query and write to the caller's tenant) to the table's metadata rule.
+
+Set `PublicBaseUrl` to your production `https` origin. Plain `http` is allowed only on loopback hosts such as `127.0.0.1` or `localhost` for local runs.
+
+In production, point `Encryption:KeyDirectory` at a durable directory such as `/var/lib/bifrost/keys` and supply `Encryption__RootKey` and provider `ClientSecret` values from your secret store, never from a committed file. A host that registers its own `IRootKeyProvider` or `IDataEncryptionKeyStore` in code keeps those registrations.
+
+BifrostQL seals OAuth `state` and the sign-in cookie with ASP.NET Core Data Protection, so several host instances behind a load balancer must share one Data Protection key ring.
+
+In a real app using local auth, serve your sign-in page from an `app.Map(...)` branch ahead of `UseBifrostQL()` so anonymous browsers can reach it; a `MapGet` endpoint runs behind the login gate even above `UseBifrostQL()`. Because `/auth/login` expects JSON, submit the sign-in form from a short script instead of a plain HTML form post.
+
+## Security rules and edge cases
+
+Every connect endpoint requires a signed-in browser session cookie and sends `Cache-Control: no-store`. Any request carrying an `Authorization` header (an API token, bearer token, or Basic credentials) is refused with `401`, so an API caller can never connect an account or mint itself a new credential.
+
+Every `POST` endpoint requires `Content-Type: application/json`, checked before the session. A cross-site HTML form cannot send that content type, which blocks form-based cross-site requests.
+
+A [read-only caller](/BifrostQL/guides/authentication/#read-only-callers) may call `GET /connect/providers` to see configured providers, while connect and disconnect endpoints refuse them with `403` so a read-only sign-in cannot change connections.
+
+Account connections check `ConnectRequires` against a role or permission the caller holds. Holding the [policy admin](/BifrostQL/guides/authorization/#the-admin-role) role (the role named by `policy-admin-role` that bypasses table policy grants) isn't enough on its own, and when neither `Connectors` nor the provider sets `ConnectRequires`, nobody can make an account connection.
+
+On `start`, `return` must be a relative path on this origin such as `/settings/integrations`, never a full URL or `//host`, so the flow can't act as an open redirect. Requests that a browser marks `Sec-Fetch-Site: cross-site` are refused so another site can't start a flow for your visitor.
+
+BifrostQL seals `state` with ASP.NET Core Data Protection (authenticated encryption, 10-minute lifetime) and binds it to the browser's `bifrost_connect` cookie, the signed-in person, and the connection row (which must still be `connecting`). The `bifrost_connect` cookie is `HttpOnly` and `SameSite=Lax` on path `/connect`, lasts 10 minutes, sets `Secure` on HTTPS, and is cleared on the first callback. Any forged, expired, replayed, or cross-user callback writes nothing.
+
+If saving tokens fails during an OAuth callback, BifrostQL revokes the new tokens at `RevokeUrl` when set, marks the row `error`, and redirects with a save error. The server log records the reason (such as a SQLSTATE) without logging the database's message.
+
+On disconnect, a missing connection ID, another tenant's connection, a row without the caller's grant, or someone else's person connection all answer `404`. Returning one status stops callers from probing IDs.
+
+Three internal components touch plaintext secrets: the connect endpoints write them during onboarding, the HTTP connector sink reads them to call providers and writes refreshed tokens back, and disconnect decrypts a token to revoke it before clearing the columns. No endpoint response ever carries access tokens, refresh tokens, pasted keys, or client secrets.
+
+BifrostQL's connect code logs only the provider name, an HTTP status or SQLSTATE, and a reason naming a column or setting; it never logs an authorization code, token, pasted key, client secret, `state`, or provider response body. Your reverse proxy and ASP.NET Core's request logging are yours to check, since the callback address carries `code` and `state`.
+
+We didn't run a `state` older than ten minutes, two host instances sharing a key ring, or the HTTP connector sink refreshing a token.
+
+## Reference
+
+### Endpoints
+
+All paths use `PathPrefix` (default `/connect`).
+
+| Endpoint | Behavior |
+|---|---|
+| `GET /connect/providers` | The response lists each configured provider's `name`, `connect` flow (`oauth` or `credentials`), `credentials` fields, `scope`, `set_up` flag, and `message`. |
+| `GET /connect/<provider>/start?return=<path>[&scope=person]` | A `start` request checks authorization and setup, creates or reuses a `connecting` row, sets `bifrost_connect`, and redirects to `AuthorizeUrl`. |
+| `GET /connect/<provider>/callback` | The callback verifies `state` and the flow cookie, exchanges the code at `TokenUrl`, seals the tokens, runs `OnConnectedFunction`, and redirects to `return` with `?connected=<provider>` or `?error=<sentence>`. |
+| `POST /connect/<provider>/credentials` | This endpoint validates and seals pasted fields from `{"fields": {...}, "scope": "person"?}`, runs `OnConnectedFunction`, and answers `{"id", "status", "error"}`. |
+| `POST /connect/<connection id>/disconnect` | A disconnect call revokes the token when `RevokeUrl` is set, clears every secret column and `token_expires_at`, sets `status = 'disconnected'`, and answers `{"id", "status"}`. |
+
+### Connectors settings
+
+Other keys inside a provider entry (`BaseUrl`, `Auth`, `PlatformKey`) belong to the [HTTP connector sink](/BifrostQL/guides/cdc-events/) and are ignored here.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `PublicBaseUrl` | Required with OAuth | Your site's public origin. The redirect URI is built as `{PublicBaseUrl}{PathPrefix}/<provider>/callback` and never read from the request's `Host` header. |
+| `ConnectionsTable` | `Cdc:Http:ConnectionsTable` | The schema-qualified connections table. With neither setting present, no connect endpoints are mounted and the host still starts. |
+| `PathPrefix` | `/connect` | The route prefix where the connect endpoints are mounted. Changing it moves every endpoint and the OAuth redirect URI. |
+| `ConnectRequires` | None | The role or permission required for an account connection. With none set here or on the provider, nobody can create an account connection. |
+| `PersonContextKey` | `person_id` | The user-context key holding the caller's person ID, which is written into `person_id` for a person connection. |
+| `OnConnectedFunction` | None | A `schema.function(connection_id)` SQL function that runs in its own transaction after secrets are saved. |
+| `Providers:<name>:OAuth:AuthorizeUrl` | Required for OAuth | The provider's authorization URL that `start` redirects the browser to. Missing any required OAuth key leaves the provider marked not set up. |
+| `Providers:<name>:OAuth:TokenUrl` | Required for OAuth | The provider's token exchange URL. It may instead sit on `Providers:<name>` so the HTTP connector sink shares it for token refresh. |
+| `Providers:<name>:OAuth:ClientId`, `ClientSecret` | Required for OAuth | The OAuth client credentials. Both may instead sit on `Providers:<name>` for sharing with the HTTP connector sink; supply `ClientSecret` from the environment or a secret store. |
+| `Providers:<name>:OAuth:Scopes` | None | The scope string appended to the authorize redirect. |
+| `Providers:<name>:OAuth:RevokeUrl` | None | The provider's token revocation URL, called on disconnect and on a failed callback save. |
+| `Providers:<name>:OAuth:Pkce` | `false` | When `true`, `start` sends an S256 PKCE code challenge and the token exchange sends the verifier. |
+| `Providers:<name>:OAuth:ClientAuth` | `body` | How client credentials are sent to `TokenUrl`: `body` sends form fields, and `basic` sends HTTP Basic (as Intuit and Xero require). |
+| `Providers:<name>:OAuth:Extra` | None | Extra query parameters appended to the authorize redirect. Keys here can't override BifrostQL's own parameters such as `client_id`. |
+| `Providers:<name>:OAuth:AccountIdField`, `AccountNameField` | `id`, `name` | Dotted JSON paths into the token response (or the `AccountIdFrom` response) that populate `external_account_id` and `external_account_name`. |
+| `Providers:<name>:OAuth:AccountIdParam` | None | A callback query parameter name carrying `external_account_id` (such as QuickBooks' `realmId`). |
+| `Providers:<name>:OAuth:AccountIdFrom` | None | A URL called with the new access token to fetch account metadata. When it answers a JSON array (such as Xero's `https://api.xero.com/connections` with `ClientAuth: "basic"`, `AccountIdField: "tenantId"`, and `AccountNameField: "tenantName"`), the first element is used. |
+| `Providers:<name>:Credentials` | None | The encrypted, hidden columns `POST /connect/<provider>/credentials` accepts. It may not name `access_token`, `refresh_token`, or `token_expires_at`. |
+| `Providers:<name>:Scope` | `any` | Which connection scope the provider allows: `account`, `person`, or `any`. |
+| `Providers:<name>:ConnectRequires`, `OnConnectedFunction` | Section's values | Per-provider overrides for the account grant and post-connect SQL function. |
+
+### The host doesn't start
+
+| Cause | Startup message |
+|---|---|
+| `Connectors` is configured with `BifrostQL:DisableAuth: true` | `Connectors is configured but BifrostQL:DisableAuth is true: connecting a provider needs a signed-in session.` |
+| Auth is enabled without `JwtSettings` | `GraphQL auth is enabled and JwtSettings is missing from config` |
+| `Encryption` sets only one of `RootKey` or `KeyDirectory` | `Encryption needs both RootKey (base64, 32 bytes) and KeyDirectory (where the wrapped data keys are kept).` |
+| `Encryption:RootKey` is not 32 base64-encoded bytes | `Encryption:RootKey must be 32 bytes, base64-encoded (openssl rand -base64 32).` |
+| An `AddBifrostEndpoints` host sets any connect setting (`Endpoint`, `PublicBaseUrl`, `PathPrefix`, `ConnectRequires`, `PersonContextKey`, `OnConnectedFunction`, `OAuth:AuthorizeUrl`, or `Credentials`) | `Connectors:Endpoint is set, but a host built with AddBifrostEndpoints does not serve the connect endpoints. Connect providers from a host built with AddBifrostQL and UseBifrostQL, or remove the connect settings here.` |
+| An OAuth provider is configured without `Connectors:PublicBaseUrl` | `Connectors:PublicBaseUrl is required for an OAuth provider: the redirect URI is built on it, never on the request's Host header.` |
+| `Connectors:PublicBaseUrl` uses plain `http` on a non-loopback host | `... must be an absolute https URL (http only for a loopback host), not 'http://shop.example.com'.` |
+| `Providers:<name>:Credentials` names `access_token`, `refresh_token`, or `token_expires_at` | `Connectors:Providers:<name>:Credentials may not name 'access_token': the OAuth flow writes it.` |
+
+### Back to your app with ?error=
+
+Every row below redirects with `302` to `return`. Refusals on `start` and stale-cookie replays leave the database unchanged; callback failures move the row to `status = 'error'` with the same sentence in `error`.
+
+| Cause | `?error=` text |
+|---|---|
+| Caller lacks `ConnectRequires` for an account connection | `You don't have permission to connect this for the account.` |
+| Neither `Connectors` nor the provider sets `ConnectRequires` | `Connecting this for the account is not allowed on this installation.` |
+| Account scope requested on a `person`-only provider | `This provider connects for one person; connect it from your profile.` |
+| Person scope requested on an `account`-only provider | `This provider connects for the whole account, not one person.` |
+| Caller's sign-in has no `PersonContextKey` value for a person connection | `Your sign-in is not linked to a person, so it cannot connect this.` |
+| Incomplete OAuth config, which `GET /connect/providers` also reports as `"set_up": false` | `Not set up on this installation.` |
+| Missing connections table, unsealed secret column, or missing `Encryption` section; only `start` finds these, so `GET /connect/providers` isn't a readiness check | `Not set up on this installation.` |
+| Provider is not configured for OAuth on `start` | `This provider cannot be connected here.` |
+| Provider already has a `connected` row for this account or person | `This is already connected. Disconnect it first to connect another account.` |
+| Configured root key cannot open the stored data key in `KeyDirectory` | `The server's encryption keys are unavailable; an operator must correct them. The server log names the key.` |
+| Caller clicked **Cancel** at the provider (row moves to `error`) | `The connection was cancelled.` |
+| Provider rejected the authorization code on callback (row moves to `error`) | `The provider did not accept the connection. Try again.` |
+| Provider returned another error on callback (row moves to `error`) | `The provider did not complete the connection. Try again.` |
+| Saving tokens failed on callback (new tokens revoked when `RevokeUrl` is set; row moves to `error`) | `The connection could not be saved. Try again.` |
+| `OnConnectedFunction` threw an exception on callback (row moves to `error`; sealed secrets stay in the row) | `The connection could not be checked. Try again.` |
+| Replayed callback with the `bifrost_connect` flow cookie still attached (nothing is written) | `This connection was changed meanwhile. Start the connection again.` |
+
+### Answers to fetch calls
+
+These responses return directly as HTTP status codes or GraphQL errors rather than redirecting to `return`.
+
+| Cause | Response |
+|---|---|
+| Missing browser session cookie, or any `Authorization` header | `401` `{"error":"Sign in to do this."}` |
+| `POST` without `Content-Type: application/json` (checked before the session) | `415` `{"error":"Send the request as application/json."}` |
+| Unsupported HTTP method on a connect endpoint | `405` |
+| Read-only caller on connect or disconnect | `403` `{"error":"Your sign-in can only read, so it cannot do this.","code":"TOKEN_READ_ONLY"}` |
+| Invalid `return` path on `start` (not a relative path on this origin) | `400` (`VALIDATION_FAILED`) `The return address must be a path in this app, such as /settings/integrations.` |
+| Cross-site `start` request (`Sec-Fetch-Site: cross-site`) | `403` `Start the connection from the app.` |
+| Forged, expired, another person's, or cookie-less replayed `state` on callback (nothing is written) | `400` `This connection link has expired or was already used. Start the connection again.` |
+| Missing required field on `POST /connect/<provider>/credentials` | `400` `Enter <field>.` |
+| Unlisted field sent to `POST /connect/<provider>/credentials` | `400` `'<field>' is not a credential this provider takes.` |
+| Provider does not accept pasted credentials | `404` `This provider does not take pasted credentials.` |
+| Caller lacks `ConnectRequires` on `POST /connect/<provider>/credentials` | `403` `{"error":"You don't have permission to connect this for the account.","code":"ACCESS_DENIED"}` |
+| Provider already has a `connected` row on `POST /connect/<provider>/credentials` | `409` (`CONFLICT`) `This is already connected. Disconnect it first to connect another account.` |
+| `OnConnectedFunction` threw an exception on `POST /connect/<provider>/credentials` (row moves to `error`; sealed secrets stay in the row) | `{"id":"...","status":"error","error":"The connection could not be checked. Try again."}` |
+| Missing connections table, unsealed secret column, or missing encryption key on pasted credentials or disconnect (the server log names the column or setting) | `500` `{"error":"Not set up on this installation."}` |
+| Configured root key cannot open a stored data key in `KeyDirectory`, or a key file is missing, on pasted credentials or disconnect (disconnect leaves the row unchanged) | `500` `{"error":"The server's encryption keys are unavailable; an operator must correct them. The server log names the key."}` |
+| Disconnect target missing, another tenant's, no grant, or someone else's person connection | `404` (`NOT_FOUND`) `No such connection.` |
+| GraphQL mutation naming a `policy-write-deny` column | HTTP `200` GraphQL error (`COLUMN_READ_ONLY`): `Column 'status' on 'integration_connections' is read-only.` |
+| GraphQL request when a metadata rule is invalid (the server log names the rule) | HTTP `200` GraphQL error: `The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem.` |
+
+## Related
+
+- [CDC Events and the HTTP Connector Sink](/BifrostQL/guides/cdc-events/): Outbound HTTP requests and OAuth token refresh using saved connections.
+- [Field Encryption](/BifrostQL/concepts/field-encryption/): AES-256-GCM column sealing, `key-ref` slots, and root key management.
+- [Authentication](/BifrostQL/guides/authentication/): Production sign-in, `JwtSettings`, `user-context-function`, roles, and read-only callers.

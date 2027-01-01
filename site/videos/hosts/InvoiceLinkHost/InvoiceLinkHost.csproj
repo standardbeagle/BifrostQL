@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- The invoice-link film's host: BifrostHost's shape (Program.cs is the
+       whole app, shown on camera) plus UseBifrostSpa, which serves
+       wwwroot/i/index.html, the page Ada's link opens. Built against this
+       repo's projects. The stage writes appsettings.json per take and copies
+       wwwroot into the take's content root; the bearer signing key reaches the
+       host only as an environment variable. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../../src/BifrostQL.Server/BifrostQL.Server.csproj" />
+    <ProjectReference Include="../../../../src/data/BifrostQL.SqlServer/BifrostQL.SqlServer.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -151,12 +151,20 @@ export function createDatabase(engine, purpose, {name: fixed} = {}) {
     : engine === 'postgres'
       ? `Host=127.0.0.1;Port=${e.port};Database=${name};Username=${e.user};Password=${e.password}`
       : `Server=127.0.0.1;Port=${e.port};Database=${name};User Id=${e.user};Password=${e.password};AllowPublicKeyRetrieval=True;SslMode=Preferred`;
+  // Which database this take made: a fixed name may belong to the next take by
+  // the time this one's teardown runs, and that one must stay.
+  const mine = !fixed ? '' : engine === 'sqlserver'
+    ? `name = '${name}' AND CONVERT(varchar(23), create_date, 126) = '${/\d{4}-\d\d-\d\dT[\d:.]+/.exec(runSql(engine, `SELECT CONVERT(varchar(23), create_date, 126) FROM sys.databases WHERE name = '${name}';\nGO\n`))[0]}'`
+    : `oid = ${/\b\d+\b/.exec(runSql(engine, `SELECT 'oid ' || oid FROM pg_database WHERE datname = '${name}';`))[0]}`;
+  const stillMine = () => !fixed || /\bstill-mine\b/.test(runSql(engine, engine === 'sqlserver'
+    ? `SELECT 'still-mine' FROM sys.databases WHERE ${mine};\nGO\n` : `SELECT 'still-mine' FROM pg_database WHERE ${mine};`));
   const db = {
     engine, name, conn,
     display: conn.replace(/(Password=)[^;]*/i, '$1•••'),
     sql: (text) => runSql(engine, text, {db: name}),
     drop: () => {
       try {
+        if (!stillMine()) return log('not dropped, a later take made its own:', name);
         if (engine === 'sqlserver') runSql(engine, `ALTER DATABASE [${name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;\nGO\nDROP DATABASE [${name}];\nGO\n`);
         else if (engine === 'postgres') runSql(engine, `DROP DATABASE IF EXISTS "${name}" WITH (FORCE);`);
         else runSql(engine, `DROP DATABASE IF EXISTS \`${name}\`;`);

@@ -599,10 +599,12 @@ namespace BifrostQL.Core.Model
             /// Model-level comma-separated path prefixes (<c>/i/, /e/</c>) the login gate lets
             /// through without sign-in for a <c>GET</c> or <c>HEAD</c>, so a hosted single-page app
             /// can serve its shell to someone who opened a link. Each prefix starts and ends with
-            /// <c>/</c>; <c>/</c> alone, and a prefix covering the GraphQL endpoint or playground,
-            /// are refused. Responses under a prefix carry <c>Cache-Control: no-store</c> and
+            /// <c>/</c>; <c>/</c> alone, and a prefix that is the GraphQL endpoint's path or lies under
+            /// it, are refused. A prefix above the endpoint or the playground is accepted and never
+            /// opens either of them. Responses under a prefix carry <c>Cache-Control: no-store</c> and
             /// <c>Referrer-Policy: no-referrer</c>.
-            /// <para>Parsed by <c>LinkRead.ParsePaths</c> (model load and the login gate).</para>
+            /// <para>Parsed by <c>LinkRead.ParsePaths</c> (model load and the login gate); the endpoint's
+            /// own path is refused by the endpoint's load, the login gate skips the playground.</para>
             /// </summary>
             public const string LinkPaths = "link-paths";
         }

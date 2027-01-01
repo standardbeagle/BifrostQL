@@ -1,0 +1,92 @@
+{
+  "name": "provider-connect",
+  "posterAt": 48,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5591/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5591/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Try BifrostQL Connectors",
+      "sub": "BifrostQL is a .NET library that serves your SQL database as a GraphQL API and runs the OAuth connect flow from settings.",
+      "dur": 3.7
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Dana's shop needs QuickBooks and Slack connected. Can we do that without writing OAuth code and keep tokens out of our API?"
+      },
+      {
+        "id": "n2",
+        "text": "Normally you'd build redirects, state checks, code exchange, and token storage. One leaked QuickBooks token <#0.2#> exposes Dana's books."
+      },
+      {
+        "id": "n3",
+        "text": "BifrostQL is a .NET library serving a SQL database as GraphQL. It runs the connect flow from settings, with the secret in the environment."
+      },
+      {
+        "id": "n4",
+        "text": "One setting says who has permission to connect for the whole shop. Sam's a clerk, so BifrostQL refuses and writes no row.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n5",
+        "text": "Dana has that permission and clicks Connect. That opens a local stand-in approval page, since a real one needs a developer account."
+      },
+      {
+        "id": "n6",
+        "text": "After Dana approves, BifrostQL swaps the code and we're back. <#0.2#> QuickBooks shows connected, with the company ID.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n7",
+        "text": "This metadata line names a key and encrypts both token columns, so SQL shows only sealed text. The same line hides them from GraphQL."
+      },
+      {
+        "id": "n8",
+        "text": "Dana's permission also lets them read the connection. Add access_token, <#0.2#> and it isn't a field even Dana can ask for.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n9",
+        "text": "Slack has its own settings and secret. Dana approves it the same way. Slack shows connected, with the workspace name Trail Shop on its card.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n10",
+        "text": "When Dana disconnects, BifrostQL asks the stand-in to revoke the refresh token and clears both tokens. Dana reconnects, and BifrostQL reuses the same row."
+      },
+      {
+        "id": "n11",
+        "text": "Both stand-ins are connected with no OAuth code of ours."
+      }
+    ]
+  }
+}

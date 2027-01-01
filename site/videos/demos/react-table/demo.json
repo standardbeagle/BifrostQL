@@ -1,0 +1,86 @@
+{
+  "name": "react-table",
+  "posterAt": 62,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5641/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5641/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Try BifrostQL with React",
+      "sub": "BifrostQL is a .NET library that reads your SQL database and turns it into an API, with a React component for your tables.",
+      "dur": 2.7
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Here's an empty React page beside 5,000 sample SQL orders. Sam needs an orders screen."
+      },
+      {
+        "id": "n2",
+        "text": "Usually that's an endpoint and paging SQL. Sam uses one BifrostQL component; search and saving add nine lines."
+      },
+      {
+        "id": "n3",
+        "text": "BifrostQL is a .NET library that turns the shop's SQL database into a GraphQL API. The host is up. Sam installs the React package, adds two providers, and points the dev server at it."
+      },
+      {
+        "id": "n4",
+        "text": "Sam adds BifrostTable for orders with four columns, including the customer's name. <#0.2#> That's 15 lines."
+      },
+      {
+        "id": "n5",
+        "text": "It opens with 25 of 5,000 orders, <#0.2#> already pulling names from the customers table.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n6",
+        "text": "Sam clicks Status. The server sorts, and open comes first. Next loads 25 more. The page and sort stay in the address, so reloading keeps them."
+      },
+      {
+        "id": "n7",
+        "text": "To find orders, Sam adds searchFields for status and customer name. Sam types \"ada\" <#0.8#> and there are Ada Park's 1,667 orders."
+      },
+      {
+        "id": "n8",
+        "text": "Sam adds a mutation that sends the change, and onRowUpdate calls it when a cell is saved. Then Sam double-clicks the cell, types paid, and presses Enter. <#0.2#> Order 1 is paid on the page and in SQL."
+      },
+      {
+        "id": "n9",
+        "text": "Sam tries a region the shop doesn't ship to, mars. The cell goes back to west, and <#0.2#> \"We ship to west, east and north only.\" appears under it. The rule's in SQL, the wording's a BifrostQL setting, and Sam wrote no rule in React.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n10",
+        "text": "After setup, 15 lines sort and page. With customer number, search, and saving, it's 24, none for that refusal."
+      },
+      {
+        "id": "n11",
+        "text": "Sam's got their orders screen, with order 1 paid."
+      }
+    ]
+  }
+}

@@ -91,7 +91,8 @@ var app = builder.Build();
 app.UseAuthentication();
 app.UseBifrostLocalAuth();
 // With BifrostQL:DisableAuth = true, UseBifrostQL() installs no login gate. Gate /graphql
-// as shown in "Register local auth", or set `:root { policy-default: deny }` in metadata.
+// as shown in "Register local auth", or set `:root { policy-default: deny }` in metadata
+// and name a grant on every action, such as `read[member]`.
 app.UseBifrostQL();
 await app.RunAsync();
 ```

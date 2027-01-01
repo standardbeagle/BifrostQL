@@ -1,0 +1,3 @@
+/* Zoomed as a reader's browser would be, so a small player can read the table. */
+html { zoom: 1.6; }
+body { margin: 0; font-family: system-ui, 'Segoe UI', sans-serif; }

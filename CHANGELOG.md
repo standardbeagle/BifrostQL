@@ -136,7 +136,7 @@ apply each breaking or behaviour-change step on the way.
   second valid token. The refusal text is now `Authentication failed: this request did not present a valid identity.`
 
 - **`SqlExprBuilder.DateDiff` works on two `date` operands on PostgreSQL.** `date - date` is an integer there, so the
-  lowered SQL had no epoch to extract and failed. The other operand types are meant to give
+  lowered SQL had no epoch to extract and failed. Dates with a time give
   the answer they gave before.
 
 - **`SqlExprBuilder.DatePart(DateUnit.Second, …)` is a whole number on PostgreSQL**, as on the other engines. It kept

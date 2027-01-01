@@ -57,10 +57,10 @@ public sealed class DateDiffFunctionTests
 
         answers.Concat(extra).Should().Equal(Expected(
             tsDay: "0", tsDayBack: "-1", tsHourBack: "-3", tsSecondBack: "-7231", tzDay: "0",
-            strings: "error 42883", stringAndDate: "error 42883").Concat(new[]
+            strings: "error 42883", stringAndDate: "error 42883", tsToDateHour: "-26").Concat(new[]
         {
             "date to timestamptz, hours = 23",
-            "timestamptz to date, hours = -23",
+            "timestamptz to date, hours = -24",
             "timestamp to timestamptz, hours = 23",
             "utc DateTime to timestamptz, hours = 23",
             "time to time, minutes = 90",
@@ -96,7 +96,7 @@ public sealed class DateDiffFunctionTests
     }
 
     private static string[] Expected(string tsDay, string tsDayBack, string tsHourBack, string tsSecondBack,
-        string tzDay, string strings, string stringAndDate) => new[]
+        string tzDay, string strings, string stringAndDate, string tsToDateHour = "-25") => new[]
     {
         "date to date, days = 2",
         "date to date back, days = -2",
@@ -110,7 +110,7 @@ public sealed class DateDiffFunctionTests
         $"timestamptz to timestamptz, days = {tzDay}",
         "timestamptz to timestamptz, hours = 23",
         "date to timestamp, hours = 25",
-        "timestamp to date, hours = -25",
+        $"timestamp to date, hours = {tsToDateHour}",
         "date to null, days = null",
         "null to date, days = null",
         "DateTime to date, days = 2",

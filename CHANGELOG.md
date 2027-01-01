@@ -102,7 +102,11 @@ apply each breaking or behaviour-change step on the way.
   an include `sort` or `filter` that does not compile (unknown column or operator, `_between` without two bounds); an
   include with neither `fields` nor an `aggregate` measure, or with an empty `fields`; two results under one name (two
   includes with the same `as`, or an `as` that is a root field's name); a `detail` parameter defaulting to anything
-  but `summary` or `full`. Over MCP on HTTP, a duplicate tool name, a built-in tool's name or more tools than the hard
+  but `summary` or `full`; a parameter that is declared and never used; a `default` that is not of the parameter's
+  type, or one on the `byId` parameter (it was advertised and ignored); an `aggregate` `sum` or `avg` of a column that
+  is not numeric; an include `limit` below 1 (it meant the 200-row cap); `$name` of a declared parameter inside an
+  include `filter` (it was matched as written); an include through a many-to-many link over a composite key. Over MCP
+  on HTTP, a duplicate tool name, a built-in tool's name or more tools than the hard
   cap stop the host too; before, every `initialize` answered HTTP 500.
 
 - **Every MCP tool refuses an argument it does not declare**, built-in and declarative, instead of ignoring it:
@@ -120,6 +124,15 @@ apply each breaking or behaviour-change step on the way.
   durations. A batch or a nested save is one request, not one per row. A write that matched no row, or was queued for
   approval, is a success. A replayed operation id is not counted. The public class `EngineMetricsMutationObserver`
   is removed; `AddBifrostPrometheus` is all a host needs.
+- **Aggregates over a composite foreign key count only the row's own relations.** A declarative MCP include's
+  `aggregate` joined on the first key column alone, so it summed and counted other rows' records. GraphQL `_agg`,
+  which refused a composite key, now answers, joining on every column, and both now answer on a table whose primary
+  key is composite. `GqlAggregateColumn.ParentKeyColumnDbName` is
+  now `ParentKeyColumnDbNames`.
+- **A declarative include of a self-referencing to-one relation returns the referenced row.** It returned the rows
+  that reference it.
+- **A form no longer offers a list of values for one column of a composite foreign key.**
+
 - **Grafana's "Save & test" works on a pgwire data source.** It sends a query that holds only a comment (`-- ping`),
   which was refused with `42601`. A query with no statement (nothing, `;` or `--` comments) now gets PostgreSQL's
   empty answer. A comment beside a statement is still refused.

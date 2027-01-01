@@ -135,7 +135,8 @@ describe('App auth gating', () => {
 
   it('renders the login screen for an unauthenticated session', async () => {
     // Arrange
-    globalThis.fetch = createFetchMock(null);
+    const fetchMock = createFetchMock(null);
+    globalThis.fetch = fetchMock;
 
     // Act
     render(
@@ -148,6 +149,13 @@ describe('App auth gating', () => {
     await waitFor(() =>
       expect(screen.getByTestId('login-screen')).toBeInTheDocument(),
     );
+    // Nothing the server would refuse: no links to gated screens, no overlay read.
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.filter(([url]) =>
+        String(url).includes('/_app-metadata'),
+      ),
+    ).toEqual([]);
   });
 
   it('renders the app and exposes logout for an authenticated session', async () => {

@@ -56,6 +56,11 @@ const SCREEN_NAV_ITEMS = [
  * links it by entity key, which is no route here.
  */
 function MembershipNav() {
+  // The overlay and every screen ask for a sign-in, so there is nothing to list before it.
+  return useSession().isAuthenticated ? <SignedInNav /> : null;
+}
+
+function SignedInNav() {
   const { entities } = useAppMetadata();
   const entityItems = ENTITY_NAV_ITEMS.flatMap(({ key, path }) => {
     const entity = entities[key];

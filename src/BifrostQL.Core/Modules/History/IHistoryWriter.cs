@@ -49,8 +49,8 @@ namespace BifrostQL.Core.Modules.History
     /// Delete on <see cref="IHistoryWriter.EraseAsync"/>.</param>
     /// <param name="Actor">The audit user (<c>user-audit-key</c>), or null for system writes.</param>
     /// <param name="ChangedAt">The UTC time the change was recorded.</param>
-    /// <param name="Before">Tracked columns before the write; null on insert and erasure.</param>
-    /// <param name="After">Tracked columns as stored after the write; null on delete and erasure.</param>
+    /// <param name="Before">Tracked columns before the write, without blind-index columns; null on insert and erasure.</param>
+    /// <param name="After">Tracked columns as stored after the write, without blind-index columns; null on delete and erasure.</param>
     /// <param name="ChangedColumns">Tracked columns that moved (all stored ones on insert/delete; empty on erasure).</param>
     /// <param name="TenantScopeColumn">The table's tenant column, or null when not tenant-filtered.</param>
     /// <param name="TenantScopeValue">The row's tenant value when <paramref name="TenantScopeColumn"/> is set.</param>
@@ -68,5 +68,14 @@ namespace BifrostQL.Core.Modules.History
     {
         /// <summary>The tracked table as <c>schema.table</c>.</summary>
         public string Entity => $"{Table.TableSchema}.{Table.DbName}";
+
+        /// <summary>
+        /// The row's <c>auto-filter</c> values by history-table column
+        /// (<see cref="HistoryAutoFilterScope.ValuesOf"/>), which the built-in writer stores beside
+        /// the contract. Empty on erasure: a tombstone keeps none of the row's values.
+        /// </summary>
+        internal IReadOnlyDictionary<string, object?> AutoFilterValues { get; init; } = NoValues;
+
+        private static readonly IReadOnlyDictionary<string, object?> NoValues = new Dictionary<string, object?>();
     }
 }

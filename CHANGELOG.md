@@ -74,11 +74,27 @@ apply each breaking or behaviour-change step on the way.
 
 ### Added
 
+- **`<table>History` follows the table's `auto-filter`.** Give the history table a nullable column with the name, type
+  and size of each column the filter scopes reads on, and every entry records the row's value there (the old value for
+  a delete; a filter only a profile sets is recorded by writes through that profile). The trail then applies the
+  table's own filter: the same alternatives, the same bypass role, and `ACCESS_DENIED` for a missing claim. Entries
+  without a value in those columns, such as older ones, are read only by the bypass role until you fill the columns
+  in. A history table with an `auto-filter` or `policy-row-scope` of its own keeps that one. When the columns are not
+  there, model load logs a warning and the trail reads as before; `:root { history-require-scope: enabled }` makes it
+  a load error. A profile that stops the trail from following the filter needs `allowWidening`.
+
 - **`bifrost undo-scrub` clears erased rows from the undo store.** It reads the `erase` entries of the history tables
   and clears the stored values of the deltas written before each one. Run it once after upgrading if retention purges
   a `deferrable` table, and after restoring the undo store from a backup. From .NET it is `DeferredErasedRows.ClearRecordedErasuresAsync`.
 
 ### Changed
+
+- **A trail entry shows each recorded column as the row itself does.** Blind-index and `visibility: hidden` columns
+  are in neither image nor in `changed_columns`, for older entries too; blind-index columns are no longer recorded.
+  `changed_columns` leaves out a column the caller may not read, and the policy applies to the key in `entity_id` and
+  to the scope columns, whose fields are nullable when some caller may not read them. `before`, `after` and
+  `changed_columns` cannot be used in `filter` or `sort` when the table has a column that is encrypted, hidden or
+  withheld from the caller: that answers `ACCESS_DENIED`.
 
 - **A retention purge of a `deferrable` table erases the row from the undo store too.** `retain`, and `ttl` on a table
   without `soft-delete`, record no change set for the purge, and clear the values in the row's older deltas in the same

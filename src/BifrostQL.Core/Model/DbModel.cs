@@ -263,7 +263,7 @@ namespace BifrostQL.Core.Model
         public IReadOnlyCollection<IDbTable> HiddenTables { get; init; } = Array.Empty<IDbTable>();
 
         /// <summary>
-        /// The tables this model's own settings name (<see cref="EngineTable.Settings"/>), hidden or served, by the
+        /// The outbox and the audit tables this model's own metadata names, hidden or served, by the
         /// name the setting gives. Their writers reach them through <see cref="ModelTableReference.Find(IDbModel, string)"/>.
         /// </summary>
         internal IReadOnlyDictionary<string, IDbTable> OwnEngineTables { get; init; } = new Dictionary<string, IDbTable>();
@@ -620,8 +620,14 @@ namespace BifrostQL.Core.Model
                 t.CompareMetadata(MetadataKeys.Ui.Visibility, MetadataKeys.Ui.Hidden)
                 || BifrostSystemTables.IsAlwaysHidden(t.DbName)
                 || excludedSchemas.Contains(t.TableSchema);
+            var before = new DbModel
+            {
+                Tables = prefixedTables.Where(t => !IsHiddenTable(t)).ToList(),
+                HiddenTables = prefixedTables.Where(IsHiddenTable).ToList(),
+                Metadata = dbMetadata,
+            };
             var (ownEngineTables, allEngineTables) = (engineTables ?? Model.EngineTables.Of(metadataLoader))
-                .Apply(prefixedTables, dbMetadata, additionalMetadata, IsHiddenTable);
+                .Apply(prefixedTables, dbMetadata, additionalMetadata, before);
 
             var model =
                 new DbModel()

@@ -202,11 +202,11 @@ namespace BifrostQL.Core.Resolvers
         /// approval queue, which only the approval gate and its decisions write, and
         /// for the <see cref="EngineTables"/>, which take the <paramref name="write"/> only where the base rules open it. A caller that
         /// does not say what it writes is judged as an update.
-        /// <paramref name="enginePurge"/> is the retention sweep, which may trim one.
+        /// <paramref name="byEngine"/> is a write of BifrostQL's own, such as the retention sweep that trims one.
         /// </summary>
-        internal static void GuardNotHistoryTarget(IDbTable table, IDbModel model, MutationType write = MutationType.Update, bool enginePurge = false)
+        internal static void GuardNotHistoryTarget(IDbTable table, IDbModel model, MutationType write = MutationType.Update, bool byEngine = false)
         {
-            if (!enginePurge && EngineTables.AccessOf(model, table) is var (kind, opened) && !opened.Contains(ActionOf(write)))
+            if (!byEngine && EngineTables.AccessOf(model, table) is var (kind, opened) && !opened.Contains(ActionOf(write)))
                 throw new BifrostExecutionError(
                     $"Table '{table.TableSchema}.{table.DbName}' is {kind.Name} and is not writable. " +
                     $"Its rows are written only by {kind.Writers} and the database itself.")
@@ -228,6 +228,9 @@ namespace BifrostQL.Core.Resolvers
                 throw new BifrostExecutionError(Modules.Approval.PendingChangeStore.DirectWriteRefusal)
                 { ErrorCode = BifrostExecutionError.AccessDeniedCode };
         }
+
+        /// <summary>Whether BifrostQL writes this itself: it holds a capability or the mark no API caller can.</summary>
+        private static bool IsByEngine(MutationPipelineContext ctx) => ctx.EnginePredicate || PolicyIdentity.IsEngineWrite(ctx.UserContext);
 
         private static PolicyAction ActionOf(MutationType write) => write switch
         {
@@ -362,7 +365,7 @@ namespace BifrostQL.Core.Resolvers
         public static async Task<(object? Value, int AffectedRows)> InsertWithAffectedRowsAsync(
             IDbTable table, Dictionary<string, object?> data, MutationPipelineContext ctx)
         {
-            GuardNotHistoryTarget(table, ctx.Model, MutationType.Insert);
+            GuardNotHistoryTarget(table, ctx.Model, MutationType.Insert, IsByEngine(ctx));
             var dialect = ctx.ConnFactory.Dialect;
 
             // The transformer chain, before-commit hooks and the insert (with its identity
@@ -472,7 +475,7 @@ namespace BifrostQL.Core.Resolvers
             (Dictionary<string, object?> data, Dictionary<string, object?> keyData, Dictionary<string, object?> standardData) propertyInfo,
             MutationPipelineContext ctx)
         {
-            GuardNotHistoryTarget(table, ctx.Model);
+            GuardNotHistoryTarget(table, ctx.Model, MutationType.Update, IsByEngine(ctx));
 
             var dialect = ctx.ConnFactory.Dialect;
 
@@ -619,7 +622,7 @@ namespace BifrostQL.Core.Resolvers
         public static async Task<object?> DeleteAsync(
             IDbTable table, Dictionary<string, object?> data, MutationPipelineContext ctx)
         {
-            GuardNotHistoryTarget(table, ctx.Model, MutationType.Delete, enginePurge: ctx.EnginePredicate);
+            GuardNotHistoryTarget(table, ctx.Model, MutationType.Delete, byEngine: IsByEngine(ctx));
 
             var dialect = ctx.ConnFactory.Dialect;
 

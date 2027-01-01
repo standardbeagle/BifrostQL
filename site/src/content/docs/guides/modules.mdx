@@ -179,13 +179,14 @@ Update `appsettings.json` and restart the host:
   "BifrostQL": {
     "Metadata": [
       ":root { user-audit-key: user_id; history-table: dbo.__history }",
-      "dbo.products { soft-delete: deleted_at; soft-delete-by: deleted_by; history: enabled; deferrable: enabled; undo-window: 7d; concurrency-token: version }"
+      "dbo.products { soft-delete: deleted_at; soft-delete-by: deleted_by; history: enabled; deferrable: enabled; undo-window: 7d; concurrency-token: version }",
+      "dbo.change_sets { policy-actions: read }"
     ]
   }
 }
 ```
 
-Because `concurrency-token` is now active, every update and delete on `products` must include `version`. Delete product 2 (`Camp stove`) as `dana`:
+The last rule lets callers read `change_sets`; in versions after NuGet `0.4.1326`, the table is closed to them without it. Because `concurrency-token` is now active, every update and delete on `products` must include `version`. Delete product 2 (`Camp stove`) as `dana`:
 
 ```graphql
 mutation {

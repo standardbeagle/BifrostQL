@@ -249,6 +249,9 @@ tracked table's decrypt/mask projection:
   masked to `null`, or omitted from the image when their effective `deny-mode` is
   `refuse`. Complete images remain stored on disk for audit and admins.
 
+Another endpoint of the same host, in versions after NuGet `0.4.1326`, does not serve the history table
+unless its own base metadata names it without a wildcard and sets `visibility: visible`; it is then read only.
+
 In versions after NuGet `0.4.1326`, the trail also withholds what the row itself does:
 
 - `visibility: hidden` columns are omitted for every caller, in `entity_id` too when the

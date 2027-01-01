@@ -58,6 +58,35 @@ public sealed class StateAuditConfig
     public IDbTable? FindTarget(IDbModel model)
         => ModelTableReference.Find(model, _targetName) ?? ModelTableReference.Find(model.HiddenTables, _targetName);
 
+    /// <summary>
+    /// The audit tables some metadata names, each with the columns a table of that name must have to be one:
+    /// every <c>state-audit-table</c>, and <c>audit_log</c> where there is a state machine, because a transition
+    /// audited after its commit is written there. <paramref name="valuesOf"/> gives every value of a key.
+    /// </summary>
+    internal static IEnumerable<(string Table, IReadOnlyCollection<string> Columns)> AuditTablesIn(Func<string, IEnumerable<string>> valuesOf)
+    {
+        var tables = valuesOf(MetadataKeys.StateMachine.AuditTable);
+        if (valuesOf(MetadataKeys.StateMachine.StateColumn).Any())
+            tables = tables.Append(MetadataKeys.StateMachine.DefaultAuditTable);
+        var columnSets = valuesOf(MetadataKeys.StateMachine.AuditColumns).Select(ReadableColumns).OfType<IReadOnlyCollection<string>>()
+            .Append(EngineTable.Audit.Columns).ToList();
+        return tables.Distinct(StringComparer.OrdinalIgnoreCase)
+            .SelectMany(table => columnSets.Select(columns => (table.Trim(), columns)));
+    }
+
+    /// <summary>Whether <paramref name="table"/> audits into itself in the transaction, which model load refuses.</summary>
+    internal static bool NamesItself(IDbTable table, Func<string, IDbTable?> find)
+        => table.GetMetadataValue(MetadataKeys.StateMachine.StateColumn) is not null
+           && string.Equals(table.GetMetadataValue(MetadataKeys.StateMachine.Audit)?.Trim(),
+               MetadataKeys.StateMachine.AuditInTransaction, StringComparison.OrdinalIgnoreCase)
+           && ReferenceEquals(table, find(table.GetMetadataValue(MetadataKeys.StateMachine.AuditTable)?.Trim() ?? MetadataKeys.StateMachine.DefaultAuditTable));
+
+    private static IReadOnlyCollection<string>? ReadableColumns(string raw)
+    {
+        try { return ParseColumns(raw).Values.ToList(); }
+        catch (InvalidOperationException) { return null; } // Refused where it is used.
+    }
+
     /// <summary>Reads a <c>state-audit</c> value: true for <c>in-transaction</c>. Absent means after commit.</summary>
     public static bool ParseMode(string? raw) => raw?.Trim().ToLowerInvariant() switch
     {

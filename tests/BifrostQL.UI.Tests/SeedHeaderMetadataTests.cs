@@ -140,7 +140,8 @@ public sealed class SeedHeaderMetadataTests
                 break;
             var match = HeaderRule.Match(line);
             if (match.Success)
-                rules.Add(match.Groups["rule"].Value);
+                // The PostgreSQL headers name public; the facts load them over SQLite, whose schema is main.
+                rules.Add(Regex.Replace(match.Groups["rule"].Value, @"^public\.", "main."));
         }
         return rules;
     }

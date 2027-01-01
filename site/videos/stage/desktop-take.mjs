@@ -29,7 +29,9 @@ export async function openOn(d, target, ms = 3600) {
   await d.stage();
   const b = await d.box(target);
   const w = 1140, h = 641, clamp = (v, max) => Math.max(0, Math.min(v, max));
-  const from = {x: clamp(b.x + b.width / 2 - w / 2, 1920 - w), y: clamp(b.y + b.height / 2 - h / 2, 1080 - h), width: w, height: h};
+  // A target wider than the frame opens at its left edge, where its text starts.
+  const left = b.width > w ? b.x - 24 : b.x + b.width / 2 - w / 2;
+  const from = {x: clamp(left, 1920 - w), y: clamp(b.y + b.height / 2 - h / 2, 1080 - h), width: w, height: h};
   return {done: d.push({x: 0, y: 0, width: 1920, height: 1080}, {from, ms, scale: 1})};
 }
 

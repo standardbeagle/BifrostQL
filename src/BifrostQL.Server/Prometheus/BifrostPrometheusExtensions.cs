@@ -33,7 +33,7 @@ namespace BifrostQL.Server.Prometheus
     /// <summary>
     /// Registration + pipeline wiring for the opt-in Prometheus <c>/metrics</c> exposition endpoint.
     /// <see cref="AddBifrostPrometheus"/> registers the scrape gate, scope resolver, series collector,
-    /// scrape service, and the engine self-metrics registry + its read/write observers;
+    /// scrape service, and the engine self-metrics registry + its read observer;
     /// <see cref="UseBifrostPrometheus"/> mounts the middleware on its own branch. Both are opt-in and
     /// inert when not configured (mirroring <c>AddBifrostGrpc</c>/<c>MapBifrostGrpcAsync</c> and
     /// <c>UseBifrostOData</c>): a host may call <see cref="UseBifrostPrometheus"/> unconditionally.
@@ -83,14 +83,12 @@ namespace BifrostQL.Server.Prometheus
             // every engine record site (observers + SqlExecutionManager) no-ops (fully inert).
             services.TryAddSingleton(new EngineMetrics(enabled: true));
 
-            // Register the slice-5 read/write observers as IQueryObserver / IMutationObserver
-            // singletons. The observer-collection factories in BifrostServiceRegistrar compose
-            // DI-registered observers in additively, so these feed the live query/mutation pipeline
-            // regardless of whether AddBifrostPrometheus runs before or after AddBifrostQL.
+            // Register the slice-5 read observer as an IQueryObserver singleton. The observer-collection
+            // factory in BifrostServiceRegistrar composes DI-registered observers in additively, so it
+            // feeds the live query pipeline regardless of whether AddBifrostPrometheus runs before or
+            // after AddBifrostQL. Writes need no registration: they record into EngineMetrics.
             services.AddSingleton<BifrostQL.Core.Modules.IQueryObserver>(sp =>
                 new EngineMetricsQueryObserver(sp.GetRequiredService<EngineMetrics>()));
-            services.AddSingleton<BifrostQL.Core.Modules.IMutationObserver>(sp =>
-                new EngineMetricsMutationObserver(sp.GetRequiredService<EngineMetrics>()));
 
             services.TryAddSingleton(sp => new PrometheusScrapeService(
                 sp.GetRequiredService<IQueryIntentExecutor>(),

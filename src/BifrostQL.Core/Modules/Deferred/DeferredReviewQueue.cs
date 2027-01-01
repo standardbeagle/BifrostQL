@@ -68,7 +68,7 @@ public sealed class DeferredReviewQueue
             {
                 var names = JsonSerializer.Deserialize<string[]>(reader.GetString(3)) ?? Array.Empty<string>();
                 var tables = names.Select(RequireTable).ToArray();
-                if (tables.Length == 0 || tables.Any(t => DeferredConfig.FromTable(t).EventHold != DeferredEventHold.UntilApproved)) continue;
+                if (!DeferredConfig.AwaitsReview(tables)) continue;
                 if (tables.Any(t => !_policies.CanAct(PolicyConfigCollector.FromTable(t), PolicyAction.Read, identity).Allowed)) continue;
                 result.Add(new(id, reader.IsDBNull(1) ? null : reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2), names, DeferredTimestamp.ReadUtc(reader.GetValue(4))));
             }
@@ -89,7 +89,9 @@ public sealed class DeferredReviewQueue
         foreach (var name in item.Tables)
         {
             var table = RequireTable(name);
-            if (DeferredConfig.FromTable(table).Review is not { } review) return null;
+            // A set can also name tables no reviewer is asked about; ReadVisibleAsync made sure
+            // that at least one is until-approved.
+            if (DeferredConfig.FromTable(table).Review is not { } review) continue;
             if (!_policies.CanAct(PolicyConfigCollector.FromTable(table), PolicyAction.Update, identity, review.ApproverRole).Allowed) return null;
             if (!review.SelfApprove && string.Equals(item.Requester, identity.Id, StringComparison.Ordinal)) return null;
         }

@@ -105,6 +105,63 @@ namespace BifrostQL.Server.Test.Grpc
         }
 
         [Fact]
+        public void Every_served_field_carries_the_json_name_protoc_would_fill_in()
+        {
+            // protoc always writes json_name into the descriptors it emits. Without it a
+            // descriptor-driven client (grpcurl) printed next_page_token where proto3 JSON says
+            // nextPageToken.
+            var model = Model(Table("Orders",
+                Col("id", "int", pk: true),
+                Col("customer_id", "int"),
+                Col("line2_no", "int"),
+                Col("double__gap", "int"),
+                Col("Name", "varchar"),
+                Col("placed_at", "datetime")));
+
+            var artifacts = GrpcSchemaGenerator.Generate(model, GrpcFieldNumberManifest.Empty(), Admin());
+            var set = FileDescriptorSet.Parser.ParseFrom(artifacts.DescriptorSet);
+
+            var fields = set.File.SelectMany(f => f.MessageType).SelectMany(m => m.Field).ToList();
+            fields.Should().NotBeEmpty();
+            fields.Should().OnlyContain(f => f.HasJsonName);
+
+            var file = set.File.Single(f => f.Name == "bifrostql.proto");
+            string JsonNameOf(string message, string field) =>
+                file.MessageType.Single(m => m.Name == message).Field.Single(f => f.Name == field).JsonName;
+            JsonNameOf("ListOrdersResponse", "next_page_token").Should().Be("nextPageToken");
+            JsonNameOf("ListOrdersRequest", "page_size").Should().Be("pageSize");
+            JsonNameOf("OrdersRow", "customer_id").Should().Be("customerId");
+            JsonNameOf("OrdersRow", "line2_no").Should().Be("line2No");
+            JsonNameOf("OrdersRow", "double__gap").Should().Be("doubleGap");
+            JsonNameOf("OrdersRow", "placed_at").Should().Be("placedAt");
+            // Only an underscore changes a letter: the first letter keeps its case.
+            JsonNameOf("OrdersRow", "Name").Should().Be("Name");
+
+            // The names and numbers a generated client is built from are the contract's own.
+            foreach (var message in artifacts.Contract.Messages)
+                file.MessageType.Single(m => m.Name == message.Name).Field.Select(f => (f.Name, f.Number))
+                    .Should().Equal(message.Fields.Select(f => (f.Name, f.Number)));
+        }
+
+        [Fact]
+        public void Columns_whose_json_names_collide_keep_their_own_names()
+        {
+            // customer_id and customerId both become customerId. One JSON object cannot hold both, so
+            // each keeps its field name and no value hides another.
+            var model = Model(Table("Orders",
+                Col("id", "int", pk: true), Col("customer_id", "int"), Col("customerId", "int"), Col("placed_by", "varchar")));
+
+            var artifacts = GrpcSchemaGenerator.Generate(model, GrpcFieldNumberManifest.Empty(), Admin());
+
+            var row = FileDescriptorSet.Parser.ParseFrom(artifacts.DescriptorSet).File
+                .Single(f => f.Name == "bifrostql.proto").MessageType.Single(m => m.Name == "OrdersRow");
+            row.Field.ToDictionary(f => f.Name, f => f.JsonName).Should().Equal(new Dictionary<string, string>
+            {
+                ["id"] = "id", ["customer_id"] = "customer_id", ["customerId"] = "customerId", ["placed_by"] = "placedBy",
+            });
+        }
+
+        [Fact]
         public void Descriptor_set_round_trips_with_service_and_row_message()
         {
             var model = Model(Table("Users", Col("id", "int", pk: true), Col("name", "varchar")));

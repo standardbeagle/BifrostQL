@@ -604,6 +604,7 @@ public sealed class DeferredDeltaMutationHookTests : IAsyncLifetime
     [InlineData(BifrostExecutionError.ValidationFailedCode)]
     [InlineData(BifrostExecutionError.AccessDeniedCode)]
     [InlineData(BifrostExecutionError.InvalidValueCode)]
+    [InlineData(BifrostExecutionError.ErasedCode)]
     public async Task Undo_ARefusedStep_IsAConflictWithItsReason_AndTheUndoGoesOn(string code)
     {
         await SeedTwoRowChangeSetAsync();

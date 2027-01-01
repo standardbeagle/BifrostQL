@@ -1058,18 +1058,43 @@ namespace BifrostQL.Core.Model
         /// table that reads as approval-managed in config either impossible to approve or
         /// ungated, invisible until the write-interception slice runs. Reuses
         /// <see cref="Modules.Approval.ApprovalConfig.FromTable"/> so validation cannot drift
-        /// from the runtime parse.
+        /// from the runtime parse. The two reviewer keys are also read by an
+        /// <c>until-approved</c> hold (<see cref="ValidateDeferred"/> checks them there); on a
+        /// table with neither they are refused, since its author believes it is reviewed.
         /// </summary>
         private static void ValidateApproval(IDbTable table, List<string> errors)
         {
             try
             {
-                Modules.Approval.ApprovalConfig.FromTable(table);
+                if (ApprovalConfig.FromTable(table).RequiresApproval)
+                    return;
             }
             catch (Exception ex)
             {
                 errors.Add(Problem(table, MetadataKeys.Approval.Marker,
                     table.GetMetadataValue(MetadataKeys.Approval.Marker), ex.Message));
+                return;
+            }
+
+            try
+            {
+                if (DeferredConfig.FromTable(table).EventHold == DeferredEventHold.UntilApproved)
+                    return;
+            }
+            catch (InvalidOperationException)
+            {
+                return; // Reported by ValidateDeferred.
+            }
+
+            foreach (var key in new[] { MetadataKeys.Approval.ApproverRole, MetadataKeys.Approval.SelfApprove })
+            {
+                var value = table.GetMetadataValue(key);
+                if (!string.IsNullOrWhiteSpace(value))
+                    errors.Add(Problem(table, key, value,
+                        $"set without '{MetadataKeys.Approval.Marker}: {MetadataKeys.Approval.Enabled}', or " +
+                        $"'{MetadataKeys.Deferred.HoldEvents}: {MetadataKeys.Deferred.HoldUntilApproved}' on a " +
+                        $"'{MetadataKeys.Deferred.Deferrable}' table; nothing on this table waits for an approver, " +
+                        "so this key has no effect."));
             }
         }
 
@@ -1106,6 +1131,34 @@ namespace BifrostQL.Core.Model
         }
 
         /// <summary>
+        /// Reports every <c>deny-mode</c> on the table and its columns that the policy collector's own
+        /// parser refuses, under that key; false when there is none.
+        /// </summary>
+        private static bool ReportDenyModes(IDbTable table, List<string> errors)
+        {
+            var reported = false;
+            Check(table.GetMetadataValue(MetadataKeys.Policy.DenyMode), column: null);
+            foreach (var column in table.Columns)
+                Check(column.GetMetadataValue(MetadataKeys.Policy.DenyMode), column.ColumnName);
+            return reported;
+
+            void Check(string? raw, string? column)
+            {
+                if (string.IsNullOrWhiteSpace(raw))
+                    return;
+                try
+                {
+                    Auth.PolicyConfigCollector.NormalizeDenyMode(raw);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    reported = true;
+                    errors.Add(Problem(table, MetadataKeys.Policy.DenyMode, column is null ? raw : $"{column}: {raw}", ex.Message));
+                }
+            }
+        }
+
+        /// <summary>
         /// Fail-fast validation for the authorization policy (<c>policy-*</c>). Every
         /// column named in <c>policy-read-deny</c> / <c>policy-write-deny</c> /
         /// <c>policy-row-scope</c> must exist on the table. The evaluator matches deny
@@ -1123,8 +1176,9 @@ namespace BifrostQL.Core.Model
             }
             catch (Exception ex)
             {
-                errors.Add(Problem(table, MetadataKeys.Policy.Actions,
-                    table.GetMetadataValue(MetadataKeys.Policy.Actions), ex.Message));
+                if (!ReportDenyModes(table, errors))
+                    errors.Add(Problem(table, MetadataKeys.Policy.Actions,
+                        table.GetMetadataValue(MetadataKeys.Policy.Actions), ex.Message));
                 return;
             }
 

@@ -54,9 +54,9 @@ public static class RowScopeCompiler
         var term = Parse(expression);
 
         if (!userContext.TryGetValue(term.ContextKey, out var value))
-            throw new BifrostExecutionError(MissingContextMessage);
+            throw new BifrostExecutionError(MissingContextMessage) { ErrorCode = BifrostExecutionError.AccessDeniedCode };
         if (value is null)
-            throw new BifrostExecutionError(MissingContextMessage);
+            throw new BifrostExecutionError(MissingContextMessage) { ErrorCode = BifrostExecutionError.AccessDeniedCode };
 
         return TableFilterFactory.Equals(table, term.Column,
             ContextValueCoercer.Coerce(typeMapper, table, term.Column, value));
@@ -118,7 +118,8 @@ public static class RowScopeCompiler
             return false;
 
         var contextKey = rhs[1..^1].Trim();
-        if (contextKey.Length == 0)
+        // A brace inside is a second term ("a = {x} OR b = {y}"), which the grammar does not have.
+        if (contextKey.Length == 0 || contextKey.AsSpan().ContainsAny('{', '}'))
             return false;
 
         term = new RowScopeTerm(column, contextKey);

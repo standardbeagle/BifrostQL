@@ -109,19 +109,20 @@ public sealed class TreeSyncStateLoader
                 continue;
 
             var childTable = link.ChildTable;
-            var childColumns = link.ChildIds.Select(c => c.ColumnName).ToList();
-            if (childColumns.Count == 0)
+            var pairs = TreeSyncEngine.LinkColumnPairs(link).ToList();
+            if (pairs.Count == 0)
                 continue;
 
-            // The parent row's values of the columns the link references, every one of them:
+            // The parent row's values of the columns the link references, every one of them. They
+            // need not be its key: a foreign key may name another unique column. And
             // matching a composite key on its first column loads (and then orphan-deletes)
             // other parents' children. A null value references nothing.
             var parents = new List<(Dictionary<string, object?> Row, object?[] Key)>(rows.Count);
             foreach (var row in rows)
             {
-                var key = new object?[childColumns.Count];
+                var key = new object?[pairs.Count];
                 for (var i = 0; i < key.Length; i++)
-                    if (!row.TryGetValue(link.ParentIds[i].ColumnName, out key[i]))
+                    if (!row.TryGetValue(pairs[i].Parent, out key[i]))
                         throw new BifrostExecutionError(
                             $"Tree sync cannot reconcile '{linkKey}': a column that keys it is not readable.");
                 if (key.All(value => value is not null))
@@ -131,7 +132,7 @@ public sealed class TreeSyncStateLoader
                 continue;
 
             var childrenByParent = await LoadChildrenAsync(
-                childTable, childColumns, parents.Select(p => p.Key).ToList(), link.TypePredicate, conn, cancellationToken);
+                childTable, pairs.Select(p => p.Child).ToList(), parents.Select(p => p.Key).ToList(), link.TypePredicate, conn, cancellationToken);
 
             // Descend into every one of the child table's own collections (bounded
             // by maxDepth). Freshly loaded child rows carry no nested collections

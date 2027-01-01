@@ -96,7 +96,7 @@ builder.Services.AddCors();
 // MCP over Streamable HTTP (opt-in): BifrostQL:Mcp:Http:Enabled = true. The front
 // door carries the host's own auth posture: with auth on it runs in bearer mode and
 // the endpoint below requires an authenticated caller, so an anonymous request never
-// reaches the MCP session at all. Writes stay off.
+// reaches the MCP server at all. Writes stay off.
 var mcpHttpEnabled = builder.Configuration.GetValue("BifrostQL:Mcp:Http:Enabled", false);
 IServiceProvider? hostServices = null;
 if (mcpHttpEnabled)

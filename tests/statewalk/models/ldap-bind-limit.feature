@@ -30,7 +30,7 @@ Scenario: sign-ins one after another do not add up
   Do beginRight on home as client
   Do knownSignsIn on home as client
 
-Scenario: a known address has more binds in progress than its window with the account
+Scenario: a known address has more sign-ins in progress than its window with the account
   Do beginRight on home as client
   Do heldSignsIn on home as client
   Do beginRight on home as client
@@ -47,3 +47,13 @@ Scenario: a day without a sign-in makes a known address new
   Do beginRight on home as client
   Do beginRight on home as client
   Expect refused rate-limited
+
+Scenario: a store that gives no answer uses up no window
+  Do beginWrong on home as client
+  Do beginWrong on home as client
+  Do heldLosesTheStore on home as client
+  Do heldLosesTheStore on home as client
+  Do beginRight on home as client
+  Do heldSignsIn on home as client
+  Do beginWrong on home as client
+  Do knownLosesTheStore on home as client

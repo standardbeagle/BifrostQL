@@ -91,7 +91,7 @@ tier "ui-hook-models" {
   reports "junit"
 }
 
-// The limits on failed LDAP binds, driven through the bind code.
+// The limits on failed sign-ins, driven through the code of the LDAP, Redis and pgwire doors.
 tier "ldap-bind-limit-model" {
   named-only
   run "bash" "tests/statewalk/ldap-bind-limit.sh"

@@ -260,13 +260,16 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
-- **A hook finds a table or function that is created after the host started.** A route whose inbox table, function or
-  resume function was missing answered 503 until a restart. Now a later call checks the database again, at most once a
-  second however many calls arrive, and the route answers 503 until the check passes.
-- **A webhook keeps its delivery id when its JSON holds text PostgreSQL's `jsonb` cannot store.** Such a body (an escaped
-  `\u0000`, or half of a surrogate pair) is stored as a JSON string, but it lost its delivery id, so every retry by the
-  provider was stored as a new row. A member name with half of a surrogate pair failed each delivery with a 500; it is
-  now stored like the others.
+- **In a WordPress network, a second site's rows link to that site.** `wp_2_postmeta.post_id` led to `wp_posts`, the
+  main site's posts, so a query showed another site's post and gave no error. It now leads to `wp_2_posts`, and the
+  further sites get the links, labels and `_meta` the main site has, with authors from the shared `wp_users`. The
+  same holds for any table prefix inside another: a name is looked up under the longest prefix first, then under the
+  shorter one. Such a schema can gain or lose link fields. A table's own key, such as `wp_terms.term_id`, no longer
+  makes a link from the table to itself.
+
+- **Hiding a WordPress table no longer stops the endpoint.** With `visibility: hidden` on `wp_users` or `wp_posts`,
+  every request was answered "The server's BifrostQL configuration is invalid". The detector now leaves out the
+  `_meta` setup of a table that is hidden. A profile may hide such a table too.
 
 - **PostgreSQL: a `char(n)` value read from a row finds that row again.** A key or filter value on a `character` column is
   compared in the column's type, so the padding PostgreSQL adds to a shorter value no longer matters.
@@ -418,6 +421,14 @@ apply each breaking or behaviour-change step on the way.
   returns a number that names it. A cursor works only on the connection that was given it, for the same table, pattern
   and identity, until `ScanCursorTtl`; a connection holds 64 positions and drops the oldest. `ScanCursorSecret` is
   obsolete and ignored, so a cursor no longer works after a restart or on another instance.
+
+- **A hook finds a table or function that is created after the host started.** A route whose inbox table, function or
+  resume function was missing answered 503 until a restart. Now a later call checks the database again, at most once a
+  second however many calls arrive, and the route answers 503 until the check passes.
+- **A webhook keeps its delivery id when its JSON holds text PostgreSQL's `jsonb` cannot store.** Such a body (an escaped
+  `\u0000`, or half of a surrogate pair) is stored as a JSON string, but it lost its delivery id, so every retry by the
+  provider was stored as a new row. A member name with half of a surrogate pair failed each delivery with a 500; it is
+  now stored like the others.
 
 - **An S3 request for an object's sub-resource answers `501 NotImplemented`.** `?tagging`, `?acl`, `?retention`,
   `?legal-hold`, `?versionId`, the multipart parameters and any other query parameter that selects an operation the

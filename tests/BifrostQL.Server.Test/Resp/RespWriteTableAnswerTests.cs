@@ -35,7 +35,10 @@ namespace BifrostQL.Server.Test.Resp
             new(new ClaimsIdentity(new[] { new Claim(ClaimTypes.NameIdentifier, "u1") }, authenticationType: "resp"));
 
         private static Task<RespEngineDbHarness> StartAsync(TestEngine engine)
-            => RespEngineDbHarness.StartAsync(engine, "resp-write-answers", SeedSql, MetadataRules, enableWrites: true);
+        {
+            Assert.SkipUnless(TestDatabases.IsConfigured(engine), TestDatabases.NotConfiguredReason(engine));
+            return RespEngineDbHarness.StartAsync(engine, "resp-write-answers", SeedSql, MetadataRules, enableWrites: true);
+        }
 
         private static async Task<string> SendAsync(RespTestClient client, params string[] command)
         {

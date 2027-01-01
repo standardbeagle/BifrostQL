@@ -102,7 +102,11 @@ apply each breaking or behaviour-change step on the way.
   an include `sort` or `filter` that does not compile (unknown column or operator, `_between` without two bounds); an
   include with neither `fields` nor an `aggregate` measure, or with an empty `fields`; two results under one name (two
   includes with the same `as`, or an `as` that is a root field's name); a `detail` parameter defaulting to anything
-  but `summary` or `full`. Over MCP on HTTP, a duplicate tool name, a built-in tool's name or more tools than the hard
+  but `summary` or `full`; a parameter that is declared and never used; a `default` that is not of the parameter's
+  type, or one on the `byId` parameter (it was advertised and ignored); an `aggregate` `sum` or `avg` of a column that
+  is not numeric; an include `limit` below 1 (it meant the 200-row cap); `$name` of a declared parameter inside an
+  include `filter` (it was matched as written); an include through a many-to-many link over a composite key. Over MCP
+  on HTTP, a duplicate tool name, a built-in tool's name or more tools than the hard
   cap stop the host too; before, every `initialize` answered HTTP 500.
 
 - **Every MCP tool refuses an argument it does not declare**, built-in and declarative, instead of ignoring it:
@@ -114,11 +118,30 @@ apply each breaking or behaviour-change step on the way.
 
 ### Fixed
 
+- **Aggregates over a composite foreign key count only the row's own relations.** A declarative MCP include's
+  `aggregate` joined on the first key column alone, so it summed and counted other rows' records. GraphQL `_agg`,
+  which refused a composite key, now answers, joining on every column, and both now answer on a table whose primary
+  key is composite. `GqlAggregateColumn.ParentKeyColumnDbName` is
+  now `ParentKeyColumnDbNames`.
+- **A declarative include of a self-referencing to-one relation returns the referenced row.** It returned the rows
+  that reference it.
+- **A form no longer offers a list of values for one column of a composite foreign key.**
+
 - **Grafana's "Save & test" works on a pgwire data source.** It sends a query that holds only a comment (`-- ping`),
   which was refused with `42601`. A query with no statement (nothing, `;` or `--` comments) now gets PostgreSQL's
   empty answer. A comment beside a statement is still refused.
 - **A `DATE` column arrives over pgwire as a date.** On SQL Server and MySQL it carried a time part
   (`2026-12-01 00:00:00`), which Grafana's driver refused.
+- **An `INNER JOIN` over pgwire drops the rows that have no match.** A row whose joined row is missing, or hidden from
+  the caller by the joined table's row filter, came back with NULLs. It is now left out, and `LIMIT`, `OFFSET` and
+  `max-query-rows` count the joined rows.
+- **`current_schema()` over pgwire names a schema that is there.** It answered `public` whatever the database. It now
+  names the schema the caller's tables are in (`dbo` on SQL Server), the same one `information_schema` and `\dt` list.
+  With tables in several schemas it is `public`, else `dbo`, else the first by name; with no visible table it is NULL.
+- **A value its column cannot hold is the caller's mistake on SQL Server and MySQL too.** Text where a number, date or
+  uniqueidentifier belongs, or a number out of range, answered `DATABASE_ERROR` on SQL Server, and some bad dates did on
+  MySQL. Both now answer `INVALID_VALUE`, as PostgreSQL did: SQLSTATE `22000` over pgwire, where it was `HV000`. The
+  database's own text stays in the server log.
 - **An S3 request for an object's sub-resource answers `501 NotImplemented`.** `?tagging`, `?acl`, `?retention`,
   `?legal-hold`, `?versionId`, the multipart parameters and any other query parameter that selects an operation the
   S3 endpoint does not have are refused for every method, and the object stays as it is. Reading `?partNumber=1` still
@@ -141,6 +164,13 @@ apply each breaking or behaviour-change step on the way.
   revoked one is refused. `AddBifrostMcpHttp` now sets the mode itself. A host that chooses sessions
   (`HttpServerTransportOptions`, after `AddBifrostMcpHttp`) gets the same identity rule; a session no longer refuses a
   second valid token. The refusal text is now `Authentication failed: this request did not present a valid identity.`
+
+- **`SqlExprBuilder.DateDiff` works on two `date` operands on PostgreSQL.** `date - date` is an integer there, so the
+  lowered SQL had no epoch to extract and failed. Dates with a time give
+  the answer they gave before.
+
+- **`SqlExprBuilder.DatePart(DateUnit.Second, …)` is a whole number on PostgreSQL**, as on the other engines. It kept
+  the fraction (`30.750000`); it is now floored (`30`).
 
 - **The document is checked against what the MCP front door serves.** Declarative tools now work on a host with
   several GraphQL endpoints (the host failed to start), the pinned `McpAuthOptions.Profile`'s model is checked too,
@@ -224,6 +254,12 @@ apply each breaking or behaviour-change step on the way.
   `PERMISSION_DENIED` and can be tried again once it is granted. A dialect of your own can override the new
   `ISqlDialect.IdentityInsert`.
 
+- **The server sets the columns that say who deleted a row and when.** The columns `soft-delete` and `soft-delete-by`
+  name, and those marked `populate: deleted-on` or `deleted-by`, are written by a delete or a restore only. An
+  insert or update may still carry them, so a whole row can be sent back: the values are ignored, as for `created-by`.
+  An update that carries nothing else answers `NO_UPDATE_COLUMNS`; an upsert of an existing row or a `save`/`sync`
+  node like that writes nothing.
+
 - **A delete that names a SQL Server `rowversion` works.** It failed with `DATABASE_ERROR`, and so did the undo of an
   insert into a table whose concurrency token is one.
 
@@ -245,6 +281,8 @@ apply each breaking or behaviour-change step on the way.
   written under an old key. Both now answer "The server's encryption keys are unavailable; …" and the log names the
   key and the version. The first use of a new `key-ref` still makes its key. A key store of your own can implement the
   new `IDataEncryptionKeyStore.ListAsync`; without it, a gap of up to three versions is noticed.
+- **A raw query's `timeout` stays within `raw-sql-timeout`.** A query may ask for less. A larger value, 0 or a negative
+  one means the configured limit, which is 30 seconds when `raw-sql-timeout` is not set.
 - **A wrong root key no longer stops every read.** Tables without encrypted columns are served. Reads and writes of
   the others answer "The server's encryption keys are unavailable; …", where they showed
   `AUTHENTICATION_TAG_MISMATCH` and `DATABASE_ERROR`, and the log names the key the root key does not open.
@@ -305,6 +343,40 @@ apply each breaking or behaviour-change step on the way.
 
 - **`LEN` in a computed expression counts characters on MySQL.** It counted bytes, so `LEN` of `José` answered 5 where
   the other engines answer 4. `BYTE_LEN` still counts the bytes of a binary value.
+
+- **Workflow definitions that cannot be loaded refuse every request before it writes.** With two workflows of one
+  name the host answered reads, and every write answered `INVALID_OPERATION` although its row was stored. Reads and
+  writes now answer `The server's BifrostQL configuration is invalid; an operator must correct it. The server log
+  names the problem.`, and the log names the workflow. `IWorkflowRunner.RunAsync` returns a failed run with that
+  message and the code `invalid_configuration`. An observer of a committed write that cannot be built is logged and no
+  longer turns the write's answer into an error.
+
+- **A state transition made by a triggered workflow starts no other workflow.** That was documented, and held for
+  `on-mutation` triggers only, so two workflows could move a row back and forth without end. The transition is still
+  audited. If you chained `on-state-transition` workflows, put the later steps in the first one. Transitions made by a
+  client or by a manual workflow start workflows as before.
+
+- **The trace of a workflow's `parallel` step lists its inner steps.** They were missing, so a failed run did not say
+  which one failed. They come before the `parallel` entry, in the order you wrote them. A step that never ran because
+  another one had failed says `Workflow step did not run, because another step failed.`
+
+- **A workflow's insert step hands on the key of the row it wrote.** Its output held only the values sent, so
+  `{{ steps.order.id }}` was null. It now has the key columns too, by GraphQL field name, for a number the database
+  gave (0 included), also as part of a composite key. A key that a column default or a trigger fills is known only for
+  a single-column key on PostgreSQL.
+
+- **A broken state machine names the key that is wrong.** Model load logged a state-machine mistake as
+  `[state-column]: 'status' - Invalid state-machine metadata.` The line now names the key, its value and the reason,
+  such as `[transitions]: 'draft->sendt' - 'sendt' is not in 'states'`. Clients still get the generic
+  configuration-invalid sentence.
+
+- **A state-machine column stores the spelling `states` declares.** States are compared ignoring case, and a write
+  stored the caller's spelling: an update to `"PAID"` on a `paid` row succeeded with no grant and left `PAID` in the
+  column, and an insert of `"DRAFT"` stored `DRAFT`, so a case-sensitive filter, CHECK constraint or application code
+  stopped matching the row. Every write that sends the state now stores the declared spelling, and transition events
+  and `audit_log` rows name both states that way. Which writes are allowed, and to whom, is unchanged. A row already
+  stored in another casing stays updatable, and takes the declared spelling the next time a write sends its state.
+  A state column that is a lookup enum still stores the lookup row's value.
 
 - **`_rawQuery(params:)` takes an object.** Every request that sent one failed with `INVALID_OPERATION`. Each member
   binds under its name as text, a number, a boolean or null; an object or array inside it binds as its JSON text. A

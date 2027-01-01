@@ -13,6 +13,12 @@ namespace BifrostQL.Core.Forms
     public sealed class ForeignKeyHandler
     {
 
+        // A column of a composite key is not a foreign key by itself: a list of the values of one
+        // referenced column would offer pairs that exist on no row.
+        private static bool IsKeyedBy(TableLinkDto link, ColumnDto column) =>
+            !link.IsComposite
+            && string.Equals(link.ChildId.ColumnName, column.ColumnName, StringComparison.OrdinalIgnoreCase);
+
         /// <summary>
         /// Returns true when the column participates in a single-link relationship
         /// as the child (foreign key) side.
@@ -21,7 +27,7 @@ namespace BifrostQL.Core.Forms
         {
             foreach (var link in table.SingleLinks.Values)
             {
-                if (string.Equals(link.ChildId.ColumnName, column.ColumnName, StringComparison.OrdinalIgnoreCase))
+                if (IsKeyedBy(link, column))
                     return true;
             }
             return false;
@@ -35,7 +41,7 @@ namespace BifrostQL.Core.Forms
         {
             foreach (var link in table.SingleLinks.Values)
             {
-                if (string.Equals(link.ChildId.ColumnName, column.ColumnName, StringComparison.OrdinalIgnoreCase))
+                if (IsKeyedBy(link, column))
                     return link.ParentTable;
             }
             return null;
@@ -49,7 +55,7 @@ namespace BifrostQL.Core.Forms
         {
             foreach (var link in table.SingleLinks.Values)
             {
-                if (string.Equals(link.ChildId.ColumnName, column.ColumnName, StringComparison.OrdinalIgnoreCase))
+                if (IsKeyedBy(link, column))
                     return link.ParentId.ColumnName;
             }
             return null;

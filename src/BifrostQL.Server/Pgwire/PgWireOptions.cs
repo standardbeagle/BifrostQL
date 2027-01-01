@@ -88,10 +88,10 @@ namespace BifrostQL.Server.Pgwire
         public bool AllowCleartextPasswordWithoutTls { get; set; }
 
         /// <summary>
-        /// Maximum number of concurrent authenticated + admitted connections. The N+1th
-        /// connection is refused cleanly with <c>53300 too_many_connections</c> during
-        /// startup and closed — never left to crash or hang. Enforced lock-free by
-        /// <see cref="PgwireConnectionLimiter"/>. Default 100.
+        /// Maximum number of client connections allowed at one time, defaulting to <c>100</c> and counted
+        /// as soon as a client connects before TLS or sign-in. Any connection over the limit is rejected
+        /// with <c>53300 too_many_connections</c> and closed. Because rejection happens before TLS
+        /// starts, clients using TLS may report it as an SSL or TLS error.
         /// </summary>
         public int MaxConnections { get; set; } = 100;
 
@@ -175,7 +175,8 @@ namespace BifrostQL.Server.Pgwire
         /// <summary>
         /// Failed authentication attempts admitted from one address to one login name within
         /// <see cref="AuthRateLimitWindow"/> before that address's further attempts on that login are
-        /// refused. Other addresses keep their own count. A sign-in does not count. Default 10.
+        /// refused. Other addresses keep their own count. Login names that differ only in case share one count.
+        /// A sign-in does not count. Default 10.
         /// Counted this way in versions after NuGet <c>0.4.1326</c>.
         /// <para>An attempt still in progress counts too, until the address has signed in to the login;
         /// from then on only finished failures do, and <see cref="MaxAuthAttemptsPerSource"/> bounds how
@@ -186,9 +187,10 @@ namespace BifrostQL.Server.Pgwire
 
         /// <summary>
         /// Failed authentication attempts admitted to one login name from all addresses together within
-        /// <see cref="AuthRateLimitWindow"/> before attempts on that login are refused. An address that
-        /// signed in to the login in the last 24 hours is not refused by this limit. That is remembered in
-        /// memory, so after a restart an address has to sign in once more. Default 100.
+        /// <see cref="AuthRateLimitWindow"/> before attempts on that login are refused. Login names
+        /// that differ only in case share one count. An address that signed in to the login in the last
+        /// 24 hours is not refused by this limit. That is remembered in memory, so after a restart an
+        /// address has to sign in once more. Default 100.
         /// In versions after NuGet <c>0.4.1326</c>.
         /// </summary>
         public int MaxAuthAttemptsPerAccountAcrossSources { get; set; } = 100;

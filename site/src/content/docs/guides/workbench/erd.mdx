@@ -1,186 +1,129 @@
 ---
-title: "Automatic SQL ER Diagrams in BifrostQL Workbench"
-description: "Generate read-only ER diagrams from your live SQL schema with ELK layout, distinct foreign-key and M2M edges, N-hop filters, and PNG export."
+title: "ER Diagrams in the Workbench"
+description: "Trace table joins visually with read-only ER diagrams generated from your live SQL schema, with N-hop filtering, inline column lists, and PNG export."
 ---
 
 import DemoVideo from '../../../../components/DemoVideo.astro';
 
+When you open an unfamiliar SQL database, checking table definitions one by one to see how rows connect is slow work. The BifrostQL workbench (the `bifrostui` desktop app) draws a read-only entity-relationship (ER) diagram straight from your live schema so you can trace joins across tables, filter around one table, inspect columns inline, and export the active view as a PNG.
+
+The diagram doesn't edit rows or schema. Switch to the **Data** pane or [Forms and subforms](/BifrostQL/guides/workbench/forms/) to change data, and use the [SQL editor](/BifrostQL/guides/workbench/sql-editor/) to run queries or alter tables.
+
 <DemoVideo
-  scene="workbench-erd"
-  title="The diagram the workbench draws for a connected database"
-  description="Six tables laid out from the introspected schema: foreign keys, the posts–tags pair with its junction collapsed, an expanded column list, and the N-hop neighbourhood filter."
+  scene="erd"
+  title="See how your database fits together"
+  description="BifrostQL's desktop app draws an ER diagram straight from your SQL database, lets you focus a few hops around one table, and shows which joins the database declares."
 />
 
-The workbench draws a read-only ER diagram of the connected database using the
-[`_dbSchema`](/BifrostQL/reference/db-schema/) relationship metadata the editor
-already loads. It renders with React Flow and an ELK layered layout, and works
-in both the desktop app and headless browser mode (`bifrostui --headless`)
-because it queries `_dbSchema` over the active GraphQL transport without using
-the desktop bridge.
+## Trace a return to a customer's addresses
 
-## What it renders
+With your own database open in `bifrostui`, pick any table in **Table** and raise **N-hop** until the tables you need appear. To match the film and tables here, seed the 15-table growing shop database:
 
-- **Nodes** represent non-junction tables, including tables with no
-  relationships. Each card shows the table's humanized name, a primary-key badge
-  (`PK <columns>`, or `PK —` when the table has no primary key), and a
-  **Columns** button that expands or collapses its column list. Tables from all
-  schemas appear together by default.
-- **Edges** map `singleJoins`, polymorphic `multiJoins`, and `manyToManyJoins`
-  from `_dbSchema` into four visual styles:
+1. Run [shop.sql](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/quickstart/db/shop.sql) from [Getting started](/BifrostQL/getting-started/).
+2. Run [growing-shop.sql](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/erd/db/growing-shop.sql) on top.
 
-| Relationship kind | Edge style | Arrowhead | Hover / focus tooltip |
-|---|---|---|---|
-| Foreign key | Solid line | Closed arrow (`source` → `target`) | `Join columns: <source> → <destination>` |
-| [Name-based link](/BifrostQL/guides/joins/#automatic-joins) (inferred from matching column names when no foreign key exists) | Short-dashed line (`5 4`) | Closed arrow (`source` → `target`) | `Join columns: <source> → <destination>` |
-| Many-to-many | Long-dashed line (`8 4`), one edge per table pair with the junction table collapsed, labelled `M2M via <junction>` | None | `Join columns: <junctionSource> → <junctionTarget>` |
-| Polymorphic (listed under the parent table's `multiJoins`) | Animated line from the child to each parent it maps to, labelled `polymorphic: <typeColumn> = <typeValue>` | Closed arrow (child → parent) | `Join columns: <childId> → <parentKey>` |
-- **Self-referencing foreign keys** (such as `categories.parentCategoryId`
-  referencing `categories.id`) route in a loop `90` px above the table card so
-  the line and its hover target stay outside the node box.
-- Hovering an edge or focusing it with the keyboard (`Tab`) opens a tooltip
-  showing its join columns.
+Then connect to it by following [Connect to the shop database](/BifrostQL/guides/desktop-app/#connect-to-the-shop-database).
 
-### How `_dbSchema` maps to nodes and edges
+Suppose a parcel came back and you want to see how `returns` links to the customer's addresses on file in `addresses`. That join path connects a return through the order to the customer's saved address book; it doesn't prove which address that specific parcel shipped to.
 
-The diagram queries `_dbSchema` for each table's `singleJoins` and
-`manyToManyJoins`:
+1. **Open the diagram.** Click **ER diagram** in the top pane switcher. The growing shop has 15 tables, yet only 14 cards appear on the canvas. The missing table is `product_tags`: because it's a many-to-many junction table (a link table bridging `products` and `tags`), BifrostQL collapses it into a single long-dashed line labeled `M2M via Product Tags` between **Products** and **Tags**. Each card carries a `PK id` badge, and cards flow left to right from referencing tables toward the tables they point to.
+
+2. **Read the join lines.** Solid arrows mark declared foreign keys, such as **Returns** → **Order Items** (`order_item_id → id`) and **Addresses** → **Customers** (`customer_id → id`). The short-dashed arrow from **Order Notes** to **Orders** (`order_id → id`) is a [name-based link](/BifrostQL/guides/joins/#automatic-joins): the database declares no key between `order_notes.order_id` and `orders.id`, and BifrostQL joined them by their names. **Staff** draws a self-referencing loop above its card (`manager_id → id`) because `staff.manager_id` points back to `staff.id`. Hover any line, or press `Tab` to focus it from the keyboard, to read its join columns in the tooltip (for example, `Join columns: order_id → id`).
+
+3. **Expand a table's columns.** Click **Columns (3)** on **Returns** to inspect its columns in place: `id`, `order_item_id`, and `reason`. While the column list is open, the button changes to **Hide columns** so you can fold it back up.
+
+4. **Filter by N-hop neighborhood.** An N-hop filter narrows the diagram to tables within `N` joins of one chosen table, following lines in either direction regardless of which way arrows point. Pick **Returns** in the **Table** selector (default: **All tables**) and step **N-hop** up from its default of `1` to `4` to trace the path:
+
+   - **`1` hop**: **Order Items** appears beside **Returns**.
+   - **`2` hops**: **Orders** and **Products** join.
+   - **`3` hops**: seven more tables enter, **Customers** among them.
+   - **`4` hops**: **Addresses** completes the path from **Returns** through **Order Items**, **Orders**, and **Customers**, and the rest of the shop is there too except **Staff** (which only points to itself).
+
+   To get the whole diagram back, switch **Table** back to **All tables** (and **Schema cluster** back to **All schemas** if you set it). The pane keeps your **N-hop** depth while it stays open.
+
+   **N-hop** accepts whole numbers from `1` to `10`. If you enter an out-of-range value like `11` while at depth `2`, the pane keeps your active depth and shows `N-hop must be a whole number from 1 to 10. Keeping 2.`
+
+5. **Jump between the diagram and table grids.** Click any card's header (its name and primary-key badge) to open that table in the **Data** pane. To jump the other way from the table sidebar, open a table's actions menu (such as `Actions for Order Items`) and choose **Open in ERD**. That switches to the diagram with **Table** set to that table and keeps whichever **N-hop** depth you have set. Because collapsed junction tables don't have a card of their own, choosing **Open in ERD** on one shows the whole diagram.
+
+## How tables and relationships render
+
+Every non-junction table gets a card on the canvas, including standalone tables with no relationships at all (such as an `audit_log` table). Each card shows the table's display name (like **Order Items** for `order_items`), its primary-key badge (`PK <columns>`), and its **Columns (N)** button. When a table has no primary key, the badge reads `No primary key (read-only)`.
+
+Tables from every database schema appear together by default. When two schemas contain a table with the same name, each card appends its schema as `Name (schema)` so you can tell them apart.
+
+Self-referencing foreign keys route in a loop 90 px above the card so the line and its hover target stay clear of the table box. Polymorphic joins (not present in the shop sample) come from the parent table's `multiJoins` metadata, where one child table points to different parent tables depending on a type column. See [Line styles](#line-styles) for each relationship kind's dash pattern, arrowhead, and label.
+
+If loading the diagram fails, the canvas shows `Could not load diagram: <message>`.
+
+## Navigating large schemas
+
+Use the minimap and zoom controls to move around wide schemas.
+
+When a database has more than `100` cards, the toolbar adds a **Schema cluster** selector (default: **All schemas**) so you can focus on one database schema at a time. Combine **Schema cluster** with the **Table** and **N-hop** selectors to trim a large schema down to the tables you care about.
+
+## Exporting to PNG
+
+Click **Export PNG** in the toolbar to save `bifrostql-erd.png` from whatever tables and lines are visible after your active **Table**, **N-hop**, and **Schema cluster** filters.
+
+The image follows your active light or dark theme. Each table renders as a box with its display name and primary-key badge (matching what's shown on the canvas), and each line keeps its dash pattern, arrowhead, and label so relationship kinds stay distinct. Expanded column lists aren't included in the image.
+
+Where the file lands depends on how you run `bifrostui`:
+
+- **Desktop window**: The app opens a native save dialog and shows `Saved <path>` once the file writes. If writing fails, the toolbar shows `Export failed: <message>` with the error details.
+- **Headless browser mode (`bifrostui --headless`)**: The browser downloads `bifrostql-erd.png` directly with no status message.
+
+## Reference
+
+### Line styles
+
+| Relationship kind | Line style | Arrowhead | Label |
+| --- | --- | --- | --- |
+| Foreign key | Solid line | Closed arrow (source → target) | None |
+| [Name-based link](/BifrostQL/guides/joins/#automatic-joins) | Short-dashed line (`5 4`) | Closed arrow (source → target) | None |
+| Many-to-many | Long-dashed line (`8 4`), one line per table pair | None | `M2M via <junction>` |
+| Polymorphic (`multiJoins` on parent) | Animated line from child to each parent | Closed arrow (child → parent) | `polymorphic: <typeColumn> = <typeValue>` |
+
+### How `_dbSchema` drives the diagram
+
+Because the diagram queries [`_dbSchema`](/BifrostQL/reference/db-schema/) over GraphQL without the desktop-only SQL bridge, it runs in both the desktop window and headless browser mode (`bifrostui --headless`). The query requests each table's `columns`, `primaryKeys`, `singleJoins`, `multiJoins`, and `manyToManyJoins`.
+
+Here is a shortened excerpt of two tables from the growing shop's `_dbSchema` output (`order_notes` and `products`), trimmed to the fields that map to the diagram:
 
 ```json
 [
   {
-    "dbName": "users",
-    "graphQlName": "users",
-    "primaryKeys": ["id"],
-    "singleJoins": [],
-    "manyToManyJoins": []
-  },
-  {
-    "dbName": "posts",
-    "graphQlName": "posts",
+    "dbName": "order_notes",
     "primaryKeys": ["id"],
     "singleJoins": [
       {
-        "sourceColumnNames": ["authorId"],
-        "destinationTable": "users",
+        "sourceColumnNames": ["order_id"],
+        "destinationTable": "orders",
         "destinationColumnNames": ["id"],
-        "relationshipKind": "foreign-key",
-        "isPolymorphic": false
+        "relationshipKind": "name-based"
       }
-    ],
+    ]
+  },
+  {
+    "dbName": "products",
+    "primaryKeys": ["id"],
     "manyToManyJoins": [
       {
         "targetTable": "tags",
-        "junctionTable": "post_tags",
-        "junctionSourceColumnNames": ["postId"],
-        "junctionTargetColumnNames": ["tagId"]
+        "junctionTable": "product_tags",
+        "junctionSourceColumnNames": ["product_id"],
+        "junctionTargetColumnNames": ["tag_id"]
       }
     ]
-  },
-  {
-    "dbName": "tags",
-    "graphQlName": "tags",
-    "primaryKeys": ["id"],
-    "singleJoins": [],
-    "manyToManyJoins": [
-      {
-        "targetTable": "posts",
-        "junctionTable": "post_tags",
-        "junctionSourceColumnNames": ["tagId"],
-        "junctionTargetColumnNames": ["postId"]
-      }
-    ]
-  },
-  {
-    "dbName": "post_tags",
-    "graphQlName": "post_tags",
-    "primaryKeys": ["postId", "tagId"],
-    "singleJoins": [
-      {
-        "sourceColumnNames": ["postId"],
-        "destinationTable": "posts",
-        "destinationColumnNames": ["id"],
-        "relationshipKind": "foreign-key",
-        "isPolymorphic": false
-      },
-      {
-        "sourceColumnNames": ["tagId"],
-        "destinationTable": "tags",
-        "destinationColumnNames": ["id"],
-        "relationshipKind": "foreign-key",
-        "isPolymorphic": false
-      }
-    ],
-    "manyToManyJoins": []
-  },
-  {
-    "dbName": "comments",
-    "graphQlName": "comments",
-    "primaryKeys": ["id"],
-    "singleJoins": [
-      {
-        "sourceColumnNames": ["postId"],
-        "destinationTable": "posts",
-        "destinationColumnNames": ["id"],
-        "relationshipKind": "name-based",
-        "isPolymorphic": false
-      }
-    ],
-    "manyToManyJoins": []
   }
 ]
 ```
 
-From this payload (trimmed to the fields the mapping reads), the diagram draws
-`users`, `posts`, `tags`, and `comments` as nodes, leaves the `post_tags`
-junction and its two foreign keys out, and draws three edges: a solid arrow
-from `posts` to `users` (`authorId → id`), a short-dashed arrow from `comments`
-to `posts` (`postId → id`), and one long-dashed edge between `posts` and `tags`
-(`postId → tagId`).
-
-## Large schemas
-
-ELK lays out the graph using its `layered` algorithm flowing left to right,
-sizing each table box to `220×90` px with `36` px spacing between nodes and
-`80` px between layers. Two toolbar filters reduce the visible node count on
-large schemas:
-
-- **Table** and **N-hop** — pick a center table in the **Table** selector
-  (default: **All tables**) and set **N-hop** to an integer from `1` to `10`
-  (default `1`). For example, pick `orders` and set **N-hop** to `2` to show
-  `orders` and every table within two joins in either direction.
-- **Schema cluster** — appears when the diagram has more than `100` nodes. It
-  groups tables by the `schema` field `_dbSchema` reports for each table
-  (`dbo`, `public`, ...); choosing a schema shows only its tables and the edges
-  between them.
-
-## Interactions
-
-- **Opening the diagram** — click **ER diagram** in the top pane switcher to
-  view the whole schema, or choose **Open in ERD** from any table's kebab menu
-  in the editor sidebar to open the diagram pre-filtered to that table's 1-hop
-  neighborhood. Choosing **Open in ERD** on a collapsed many-to-many junction
-  table opens the unfiltered diagram.
-- **Opening a table in the editor** — click a table node's header (name and
-  primary-key badge) to switch to the GraphQL editor pane with that table's grid
-  loaded.
-- **Inspecting columns and joins** — click **Columns** on a table card to
-  expand its column list, and hover or tab-focus any edge to view its join
-  columns.
-- **Panning, zooming, and exporting** — use the minimap and zoom controls to
-  move around the canvas. **Export PNG** downloads `bifrostql-erd.png`, built
-  client-side from the tables and relationship lines currently shown (after the
-  **Table**, **N-hop**, and **Schema cluster** filters). Each table appears as a
-  box with its name and primary-key badge; expanded column lists and edge labels
-  are not part of the image.
+Here `primaryKeys` fills each card's `PK id` badge, `order_notes.singleJoins` produces the name-based arrow to **Orders**, and `products.manyToManyJoins` produces the `M2M via Product Tags` line from step 1.
 
 ## Related
 
-- [Schema generation](/BifrostQL/concepts/schema-generation/) — where the
-  relationship data comes from.
-- [Automatic Table Joins](/BifrostQL/guides/joins/) — foreign-key, name-based,
-  many-to-many, and polymorphic join discovery rules.
-- [SQL editor](/BifrostQL/guides/workbench/sql-editor/) — run SQL against the
-  schema shown here.
-- [Forms and subforms](/BifrostQL/guides/workbench/forms/) — the relationships
-  the diagram shows are the ones subforms bind to.
-- [Data workbench overview](/BifrostQL/guides/workbench/)
+- [Schema generation](/BifrostQL/concepts/schema-generation/) explains where BifrostQL collects the relationship metadata behind the diagram.
+- [Automatic Table Joins](/BifrostQL/guides/joins/) covers the discovery rules for foreign-key, name-based, many-to-many, and polymorphic joins.
+- [SQL editor](/BifrostQL/guides/workbench/sql-editor/) lets you run SQL against the schema shown here.
+- [Forms and subforms](/BifrostQL/guides/workbench/forms/) uses the relationships shown in the diagram to bind subforms to parent forms.
+- [Data workbench overview](/BifrostQL/guides/workbench/) introduces the rest of the workbench panes and how to launch `bifrostui`.

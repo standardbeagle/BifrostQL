@@ -1,0 +1,227 @@
+---
+title: "Performance Pane: Queries, Indexes, and Live Monitoring"
+description: "Inspect slow queries, missing indexes, disk space, and server activity across SQL Server, PostgreSQL, MySQL, and SQLite in bifrostui."
+---
+
+import DemoVideo from '../../../../components/DemoVideo.astro';
+
+When a query starts dragging on a growing table, you usually need four answers fast: why it's slow, which index is missing, what the server is doing right now, and where disk space went. The **Performance** pane in the [BifrostQL desktop app](/BifrostQL/guides/desktop-app/) (`bifrostui`) answers all four on SQL Server, PostgreSQL, and MySQL. On SQLite, it covers queries, indexes, disk space, file sizes, and cache size; because SQLite runs in process inside `bifrostui`, the pane shows no live sessions, waits, or blocking.
+
+Open your database in the desktop window to use the pane, or start `bifrostui --headless --enable-http-bridge` and open the address it prints in a browser. The HTTP bridge runs SQL with no sign-in, listens on this machine only, and refuses to start alongside `--expose`. Plain headless mode and the [embeddable data editor](/BifrostQL/guides/embedded-editor/) don't include the **Performance** pane.
+
+<DemoVideo
+  scene="missing-index"
+  title="Which index is missing?"
+  description="Sam uses BifrostQL's desktop app to find two missing indexes on a million-order SQL Server database and cut Ada Park's orders page from 93 megabytes to about one and a half."
+/>
+
+## Find and fix a missing index
+
+On your own database, connect in `bifrostui`, open **Performance**, and check **Queries** for slow statements (or capture the slow path in **Recording** first if the cache is cold or you're on SQLite). Then open **Advisor**, choose that workload under **Statements from** with **Level** set to **Covering set**, and click **Analyze** to preview the SQL before changing anything.
+
+In this walkthrough you'll run a slow query on a sample database, let the advisor suggest indexes, and create them.
+
+Use a separate SQL Server test database so the seed scripts and test indexes stay off live data. Build, launch, and connect `bifrostui` to it by following the [desktop app guide](/BifrostQL/guides/desktop-app/). Load [shop.sql](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/quickstart/db/shop.sql) first, then run [grow.sql](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/missing-index/db/grow.sql) to grow it to a million orders.
+
+Suppose you need one customer's order history (`customer_id = 1`, Ada Park: 51 orders and 101 line items), joining `orders`, `order_items`, and `products`.
+
+1. Click **SQL** in the `bifrostui` header (or choose **SQL** in the **Editor pane** menu on narrow windows). Paste the query below and click **Run** a few times so SQL Server records it in its query stats:
+
+   ```sql
+   SELECT o.id, o.status, p.name, i.quantity
+   FROM orders o
+   JOIN order_items i ON i.order_id = o.id
+   JOIN products p ON p.id = i.product_id
+   WHERE o.customer_id = 1
+   ORDER BY o.id DESC
+   ```
+
+   The query returns 101 rows. Because `orders` and `order_items` have only their primary keys, the query did 11,901 logical reads on our test server. As an optional check, run `SET STATISTICS IO ON` before the query to see the logical reads in the messages yourself.
+
+2. Click **Explain** in the SQL toolbar to inspect the estimated execution plan (if `SET STATISTICS IO ON` is still in the editor, select only the `SELECT` statement first). The **Graph** view shows two `Clustered Index Scan` operators across `dbo.orders` and `dbo.order_items`, and the missing-index notes point to `dbo.orders (customer_id)` and `dbo.order_items (order_id)`. Close the plan dialog.
+
+3. Click **Performance** in the header and open the **Advisor** tab. Set **Statements from** to **Top queries** and **Level** to **Covering set**, then click **Analyze**. A covering set is a compact group of covering indexes, where each index carries extra non-key columns so SQL Server can answer the query without returning to the base table. If your login lacks permission to read SQL Server's dynamic management views (DMVs), the tab explains why and shows the enabling statement (`GRANT VIEW SERVER STATE TO <your login>;`).
+
+   With this query in the workload, the advisor suggests two indexes:
+   - `ix_order_items_order_id_product_id_cov` indexes `order_items (order_id, product_id)` and covers `quantity`.
+   - `ix_orders_customer_id_id_cov` indexes `orders (customer_id, id)` and covers `region` and `status`.
+
+   If the list is empty or different, check that **Statements from** is set to **Top queries** and that you ran step 1 against this database. When other cached queries on the server crowd out this one, switch **Statements from** to that single query or to a recording from **Recording**.
+
+4. Weigh each index's cost before creating it. On our test server, the new `order_items` index takes about 50 MB of disk space, and every index makes writes slower.
+
+   Click **Preview DDL** on the first suggestion to check the `CREATE NONCLUSTERED INDEX` statement, then confirm to create it. Repeat for the second suggestion. Once both exist, the advisor rechecks the workload and reports `No index would help the statements analysed.`
+
+5. Return to the **SQL** pane, run the same query again, and click **Explain**. Both scans become `Index Seek` operators on the new indexes, and the query's logical reads dropped from 11,901 to 194 on our test server for the same 101 rows.
+
+You can leave both indexes on the test database to inspect their size and usage in **Index health**, or drop them from **Index health** or the **SQL** pane with `DROP INDEX ix_order_items_order_id_product_id_cov ON dbo.order_items` and `DROP INDEX ix_orders_customer_id_id_cov ON dbo.orders`.
+
+## How the pane works
+
+The **Performance** pane has eight tabs (**Explorer**, **Index health**, **Queries**, **Recording**, **Advisor**, **Monitor**, **View diff**, and **Data issues**) plus a **Find column** button (`Ctrl+Shift+F` or `Cmd+Shift+F`) in the header.
+
+If your database lacks a permission, extension, or feature for one tab, that tab explains what's missing and prints the enabling SQL when one exists, while the other tabs keep working.
+
+Every database change the pane offers goes through a preview-and-confirm step: it shows the exact SQL first and runs it only after you confirm. On a read-only connection, the SQL still appears so you can copy it, while the confirm button stays disabled with the reason. That preview-and-confirm gate covers:
+
+- **Index changes**: the pane previews SQL before creating, dropping, rebuilding, or reorganizing an index.
+- **Table maintenance**: statistics updates, `VACUUM`, `ANALYZE`, and `OPTIMIZE TABLE` all wait for confirmation.
+- **Server settings**: turning MySQL full statement history on (or turning it off manually after a crash) previews the change and waits for confirmation.
+- **Active sessions**: canceling a running statement or ending a session asks before sending the command.
+
+**Recording** is the exception for session setup: starting and stopping a recording automatically creates and drops its own Extended Events session on SQL Server, and stopping a recording turns MySQL full statement history off again by itself unless another recording still uses it.
+
+## Explorer and space
+
+**Explorer** shows what lives on the server and where disk space went, split between a catalog tree (**Objects**) and a treemap (**Space map**).
+
+**Objects** lazy-loads from the server down through databases, storage containers (filegroups and files on SQL Server, or tablespaces on PostgreSQL and MySQL), schemas, tables, indexes, and partitions. Each row shows row counts, sizes (reserved, used, data, index, and free where reported), and a bar of its share of its parent. Row counts marked `≈` are catalog estimates; click **Count rows** in the detail panel for an exact count on a table or partition, and **Cancel count** to stop it.
+
+Badges mark heaps (tables without a clustered index), columnstores (column-oriented storage), partitioned tables, disabled or filtered indexes, and `unused` indexes (no reads since usage counters started). Select a row or press Enter to view its properties and definition with a **Copy** button. On SQL Server, selecting a table displays its `CREATE TABLE` DDL (data definition language) and indexes right away; on engines that omit table DDL upfront, click **Show DDL**. Tables in the loaded schema also offer **Open in grid** and **Open in ER diagram**.
+
+Databases your login can't open appear grayed out with the reason. You can move through the tree with arrow keys, Home, End, Enter, and `*` to expand every sibling. Any level with more than 500 objects paginates with **Load more**.
+
+**Space map** draws database space as a treemap sized by reserved or used bytes and colored by allocated-but-unused share (or fragmentation where measured). Click a rectangle to drill into a schema, table, or index, use the breadcrumb to climb back up, or click **Show in space map** on a tree node to root there. **Show data table** presents the same level as an accessible table, and **Export CSV** saves it in the desktop window.
+
+| Engine | Sizes from | Row counts | Partitions |
+|---|---|---|---|
+| SQL Server | `sys.dm_db_partition_stats` (requires `VIEW DATABASE STATE`; without it, the pane displays `Sizes need VIEW DATABASE STATE; row counts still show.`) | Approximate (`sys.dm_db_partition_stats`); **Count rows** is exact | Per index, with each range's bounds |
+| PostgreSQL | `pg_relation_size` per fork | Estimate (`reltuples`, after `ANALYZE`) | Declarative partitions and their indexes |
+| MySQL | `information_schema` (stats expiry off for the session); per-index sizes from `mysql.innodb_index_stats` | Estimate | Per table, with each range or list |
+| SQLite | `dbstat` when available; otherwise parsed from the database file and committed WAL (write-ahead log) frames up to 1 GB | `sqlite_stat1` after `ANALYZE`; tables without stats are counted exactly up to 4 MB | None |
+
+## Index health and maintenance
+
+**Index health** surfaces fragmented, under-filled, unused, and overlapping indexes and previews maintenance SQL before anything runs.
+
+Opening the tab runs a **Quick** scan so you get an overview without reading every index page (on SQLite, Quick skips files larger than 25,000 pages). **Sampled** reads a sample of leaf pages to measure **page density** (how full each storage page is). **Detailed** reads every page of every index and asks first (`Run a detailed scan?`), naming the total bytes and pages it will read, before reporting page density and **ghost rows** (deleted rows waiting for background cleanup). After a Quick scan, each row offers **Rescan** to re-measure that table in Sampled mode. Engine estimates carry `≈`.
+
+Three filters isolate indexes worth attention:
+
+- **Maintenance** applies only to indexes with at least 1,000 pages, flagging any that are more than 30% fragmented or under 70% full (SQL Server also suggests reorganizing once fragmentation is above 5%).
+- **Unused** has no page minimum and flags indexes whose usage counters record writes with no reads; primary keys, unique indexes, and constraint indexes are never flagged. When counters started fewer than 7 days ago (after a restart or stats reset), a badge notes the short window and the usage line prints when counters started.
+- **Overlapping** also has no page minimum and groups exact duplicates (same keys, includes, filter, and uniqueness), redundant left prefixes of a wider index, and matching keys with different includes. Groups naming a removable index offer **Preview drop** (showing `DROP INDEX ...`).
+
+Each row's maintenance menu puts the suggested action first with **Preview** to inspect the exact SQL before confirming. Once an action finishes, the result line reports elapsed time and rescans the tab.
+
+Charts below the table include a page-density heatmap (one row per table, one cell per index), a reads-versus-writes usage heatmap, size versus reads, and a fragmentation histogram. Every chart includes **Show as table**, and each heatmap acts as one Tab stop where arrow keys announce each index and value.
+
+| Engine | Measures | Maintenance |
+|---|---|---|
+| SQL Server | `sys.dm_db_index_physical_stats` per partition (Quick omits density); `sys.dm_db_index_usage_stats` since last restart | `ALTER INDEX … REBUILD` (`ONLINE = ON` where the edition allows), `REORGANIZE`, `UPDATE STATISTICS` (needs `ALTER` on the table) |
+| PostgreSQL | Quick estimates density from `pg_stats`; Sampled and Detailed use `pgstattuple` (`CREATE EXTENSION pgstattuple;`); `pg_stat_user_indexes` since last stats reset | `REINDEX [CONCURRENTLY]`, `VACUUM (ANALYZE)`, `ANALYZE` (needs ownership, or `MAINTAIN` on PostgreSQL 17+) |
+| MySQL | Fragmentation estimated from `DATA_FREE`; sizes from `mysql.innodb_index_stats`; usage from `performance_schema` since server start | `OPTIMIZE TABLE`, `ANALYZE TABLE` (per table) |
+| SQLite | Page-by-page fragmentation and density read from the database file; no usage counters (uses recorded workload plans instead) | `REINDEX`, `ANALYZE`, `VACUUM` |
+
+## Queries and plans
+
+When you want to find which statements cost the most time or I/O, **Queries** ranks the top 50 from whichever source you pick, bounded by that source's retention window and your login's permissions.
+
+Start by choosing a source (the plan cache, Query Store, or a recording from **Recording**), then sort by the metric that matters: duration, CPU time, logical or physical reads, writes, executions, rows, or spills (sorts or hash joins that ran out of memory and wrote to disk), depending on engine support. Switch between total and average per execution to separate one slow statement from a fast one running thousands of times. Selecting a row shows its full SQL text, every counter, stored plans (with runtime trends on SQL Server Query Store), and **Open plan**.
+
+Both the **SQL** pane and the **Queries** tab use the same plan viewer. In the **SQL** pane, **Explain** requests an estimated plan for the selected statement (or the whole buffer if it holds one statement) without running it. **Explain (run)** executes the statement to show actual row counts and timings. If the statement modifies data, a dialog asks `Run the statement?` with **Run it in a rolled-back transaction** and **Cancel**; row changes roll back, though non-transactional side effects such as sequence values remain. SQLite has no actual plans, and MySQL runs `EXPLAIN ANALYZE` only for `SELECT`, `TABLE`, and multi-table `UPDATE` or `DELETE` statements; both say so.
+
+The plan viewer opens with four tabs: **Graph**, **Operators** (sorted by cost), **Icicle**, and **Raw**. In **Graph**, the statement sits on the left and tables on the right, with edge widths scaled to row counts. Each operator displays its cost share (omitted on SQLite), target object, and row count; operators whose actual rows differ from the estimate by more than 10x are outlined, and warnings (spills, implicit conversions, full scans) are marked. Every operator is a button so Tab moves between them and Enter opens predicates, output columns, and engine properties. SQL Server plans download as `.sqlplan` for SQL Server Management Studio (SSMS), missing-index hints point to **Advisor**, and a recorded statement's **Plan** opens in the same viewer.
+
+| Engine | Sources | Requirements |
+|---|---|---|
+| SQL Server | Plan cache (all databases), Query Store (this database: last hour, 24 hours, or 7 days), or a recording | `VIEW SERVER STATE` (2019) or `VIEW SERVER PERFORMANCE STATE` (2022); Query Store enabled on the database |
+| PostgreSQL | `pg_stat_statements` or a recording | `pg_stat_statements` in `shared_preload_libraries` (requires restart) and `CREATE EXTENSION pg_stat_statements;` in the database. CPU isn't tracked separately, so CPU sorting orders by duration and says so. Own queries prefixed `/* bifrostui-dba */` are excluded. |
+| MySQL | Statement digest summary (`performance_schema`) or a recording | `performance_schema` enabled (the default) and `SELECT` on it |
+| SQLite | A recording | No extra setup; start a capture in **Recording** because SQLite keeps no statement statistics. |
+
+## Recording
+
+**Recording** watches live SQL hitting the database so you can measure real traffic or build a workload when the server's cache is cold.
+
+Set a **Slower than** threshold, choose this database or all databases on the server, select which sources to include, and click **Start recording**. The table polls once a second and combines two kinds of sources:
+
+- **Statements from `bifrostui`** include SQL generated by GraphQL reads (`api`, tagged with the GraphQL field), the SQL console (`console`), and the query builder (`builder`).
+- **Server capture** collects SQL from other applications on the server (`server`), with server-measured duration, CPU, reads, and rows where reported.
+
+Because SQLite runs in process and has no server capture, recordings there capture statements from `bifrostui` only. If neither source can record, **Start recording** stays disabled and says why.
+
+When a statement from `bifrostui` and its server capture arrive within 2 seconds with the same database and normalized text (literal values taken out, so the same query counts once), they merge into one `api + server` row showing both timings (for example, `18.8 ms (24.5 ms in bifrostui)`); uncheck **Merge** to view both halves separately. The Performance pane connects with application name `bifrostui-dba` so its own queries stay out of server captures.
+
+Filter rows locally by text, application, or minimum duration, or switch to **Statement families** (grouped by normalized text, ranked by total time with 95th percentile) or **Latency over time** (counts per time slice and duration band). Live capture holds the newest 50,000 statements (64 MB), dropping and counting older ones. Click **Plan** for an estimated plan, or save a stopped recording by name with your saved queries (saved files cap at about 240 KB, keeping the newest statements and reporting the count). Saved recordings keep literal values from captured statements, so treat them with the same care as the underlying data.
+
+Stopping a recording drops the SQL Server Extended Events session or turns MySQL full statement history off again by itself unless another recording still uses it. A recording also stops automatically if unread for 30 seconds (pane closed or hidden), on connection switch, after 60 minutes, or when `bifrostui` exits. On SQL Server 2025 and Azure SQL Database, the session also sets `MAX_DURATION = 70 MINUTES` so the server stops it even if the process is killed; sessions left behind by a crash are dropped the next time the pane opens on that server.
+
+| Engine | Capture mechanism | Requirements | Behavior and limits |
+|---|---|---|---|
+| SQL Server | Extended Events session (`bifrostui_rec_…`) on `sql_batch_completed` and `rpc_completed` with a 1 MB ring buffer | `ALTER ANY EVENT SESSION` (or `CREATE ANY EVENT SESSION` on 2022+); database-scoped on Azure SQL Database | Statements completing while the ring buffer is full are reported as lost. |
+| PostgreSQL | Samples `pg_stat_activity` every 200 ms plus `pg_stat_statements` counts every 5 seconds | `pg_read_all_stats` for other users' statements; `pg_stat_statements` in `shared_preload_libraries` for exact counts | Sampling can miss statements shorter than 200 ms and marks bounded durations as **sampled**; `pg_stat_statements` still counts them. |
+| MySQL | `performance_schema.events_statements_history` per connection plus digest counts every 5 seconds | `SELECT` on `performance_schema` | MySQL keeps 10 statements per connection by default (`performance_schema_events_statements_history_size`). **Enable full history** turns on `events_statements_history_long` with a preview and a confirmation; when the recording stops, the pane turns it off again by itself unless another recording still uses it (if a crash left it on, the tab offers to turn it off with a preview and a confirmation). |
+| SQLite | None (in-process engine) | None | Captures statements from `bifrostui` only. |
+
+## Index advisor
+
+The **Advisor** tab turns a chosen workload into index suggestions that weigh estimated read savings against write costs.
+
+Pick a **Level**, choose **Statements from** (**Top queries**, a single query, or a recording from **Recording**), set **Read-mostly** if needed, and click **Analyze**. With **From the workload** and **Covering set**, the advisor uses only the statements in that chosen input rather than your server's entire history; **Engine advice** reads the engine's own list. It reads only statements that ran in the connected database and reports how many it skipped because they ran in another database, including statements run from another database with a three-part name.
+
+Three choices under **Level** control how suggestions are built:
+
+- **Engine advice** reads SQL Server missing-index DMVs, PostgreSQL `pg_stat_statements`, or MySQL digests that ran without an index and returns one suggestion per engine recommendation. On SQLite, it reports `SQLite makes no index suggestions of its own.`
+- **From the workload** analyzes the chosen statements and suggests one index per statement family: equality columns first (most selective first), then a range or sort column, then extra read columns as covered columns.
+- **Covering set** combines families that share a leading column into a compact set of covering indexes and lists existing indexes that become redundant prefixes to drop (**Preview drop**).
+
+Each suggestion shows key columns, covered columns, estimated size, page reads saved, page writes added per workload run, and **Why**. **Preview DDL** shows the exact `CREATE INDEX` statement and runs it only after you confirm.
+
+**Read-mostly** turns on automatically on a read-only connection or when writes make up under 1% of statements, favoring covering indexes so queries avoid table lookups. When off, indexes that cost more in writes than they save in reads are dropped with a note, and wide covering indexes can narrow to key-only. `TEXT`, `BLOB`, and `JSON` columns are never covered and say so.
+
+| Engine | Covering syntax and build mode | Engine rules and sizing |
+|---|---|---|
+| SQL Server | Uses `INCLUDE` and builds `ONLINE` where the edition allows | Keys cap at 1,700 bytes and 32 columns. Engine advice reads missing-index DMVs. |
+| PostgreSQL | PostgreSQL 11+ uses `INCLUDE` with `CREATE INDEX CONCURRENTLY` so the table stays writable; earlier versions put covered columns in the key | Keys cap at 2,704 bytes and 32 columns. If a concurrent build is canceled or fails, PostgreSQL can leave an `INVALID` index; the pane names it and offers **Preview drop of the invalid index**, and the next analysis lists it too. |
+| MySQL | No `INCLUDE`, so covered columns follow key columns; builds with `ALGORITHM=INPLACE, LOCK=NONE` | Keys cap at 3,072 bytes and 16 columns. InnoDB appends the primary key to every index automatically, so the advisor omits it. Recording metrics (rows examined and whether an index was used) override the advisor's own estimate when they prove a full scan, and **Why** notes what the engine measured. |
+| SQLite | No `INCLUDE`, so covered columns follow key columns | Only **Engine advice** has nothing for SQLite; **From the workload** and **Covering set** both work over a recording under **Statements from**. Table and index sizes come from the database file because the bundled SQLite lacks `dbstat`, falling back to row counts above 25,000 pages. |
+
+## Monitor
+
+Live server metrics, waits, and blocking chains live in the **Monitor** tab on SQL Server, PostgreSQL, and MySQL. On SQLite, those server-activity tiles are marked not applicable because SQLite runs inside `bifrostui`, while file sizes and cache size still show.
+
+The tab polls every 2 seconds (adjustable to 1, 2, 5, 10, or 30 seconds, or **Pause**) and keeps 15 minutes of sparkline history. Polling pauses while the tab or window is hidden and after 60 seconds unfocused. Because the server returns raw counters and the UI computes rates locally, a counter reset restarts sparklines cleanly without false spikes.
+
+Sessions waiting on each other in a cycle display **Deadlock in progress** (the engine normally ends one within seconds). The Monitor never ends a session automatically, though **Cancel statement** and **End session** preview and confirm `KILL`, `pg_cancel_backend`, `pg_terminate_backend`, or `KILL QUERY`. Without `VIEW SERVER STATE` (SQL Server), `pg_read_all_stats` (PostgreSQL), or `PROCESS` (MySQL), session tiles display only your own sessions and say so; SQL Server's server-wide tiles also require `VIEW SERVER STATE`.
+
+Below the tiles, **Flows** renders three Sankey diagrams (flow diagrams whose band widths match volume), each with **Show as table**, **Copy CSV**, and **Save CSV…**:
+
+- **Space** traces the database through filegroups or tablespaces to tables and indexes by reserved or used bytes, folding levels with more than 12 children into one `"n more"` node.
+- **Row flow (foreign keys)** connects referenced tables to referencing tables sized by estimated row count. Self-references and cycle-closing foreign keys are omitted from the diagram and listed below it. SQLite bands stay equal width until `ANALYZE` runs.
+- **Workload** maps a recording's statements from source (API, console, builder, or external app) to tables, indexes, and access type (seek, scan, or lookup) by executions or logical reads. **Read plans** explains the 15 busiest statements using estimated plans only so nothing executes.
+
+| Tile | SQL Server | PostgreSQL | MySQL 8 | SQLite |
+|---|---|---|---|---|
+| Throughput | Batch requests, compilations, and transactions per second | Transactions, rows read, and rows written per second | Statements, selects, writes, and slow queries per second | Not applicable |
+| Cache | Buffer cache hit ratio, page life expectancy, and tempdb spills | Buffer hit ratio over the last interval and temp files | InnoDB buffer pool hit ratio and on-disk temp tables | Page cache size |
+| Waits | Top 10 waits by time in the last interval (benign waits excluded) | Waiting sessions at each sample (PostgreSQL keeps no cumulative wait times) | Top 10 waits by time (notes how many wait instruments are enabled) | Not applicable |
+| Sessions | Active, idle, idle in transaction, and blocked, with full list | Same, from `pg_stat_activity` | Same, from the processlist | Not applicable |
+| Blocking chain | Tree from each head blocker to waiting sessions with head's last statement | Same, from `pg_blocking_pids` | Same, from `data_lock_waits` | Not applicable |
+| I/O by file | Bytes read/written per second and average read/write stall per file | Per backend and object (`pg_stat_io` on PostgreSQL 16+), else block reads per table | Per data file | Each file's size, free pages, and WAL size |
+| Running now | Running requests, longest first | Active statements | Running statements | Not applicable |
+
+## Data tools
+
+Three extra tools help you find columns across schemas, compare raw rows against API output, and check tables for orphans, duplicates, or skewed values:
+
+- **Find column** (`Ctrl+Shift+F`, `Cmd+Shift+F`, or the header button) opens [database search](/BifrostQL/guides/workbench/search/) prefilled with `kind: column`. Narrow matches with `type:text` (or `number`, `date`, `binary`, `bool`, `json`, `uuid`, `other`) and `match:exact` or `match:prefix`. Each hit shows column type, key status, foreign-key target, label, and API visibility, with buttons to open the table, view the ER diagram, or open View diff.
+- **View diff** compares raw database rows against what the API serves under the default profile or any selected profile (also reachable from a table's actions menu via **Raw vs API view**). Switch between **Raw** (every row and column), **API** (API output only), and **Diff** (differences only). Omitted rows state their reason (`soft-deleted`, `tenant-filtered`, `policy-filtered`, or `unknown`), hidden columns appear striped, renamed or labeled columns show API names, and active rules display above the grid (such as `soft-delete: deleted_at`). Tables with a `tenant-filter` explain why the API refuses them instead of failing, because the desktop app sends no tenant. **Show queries** places raw SQL, API SQL, and GraphQL side by side.
+- **Data issues** runs three on-demand scanners against a table only when you trigger them:
+  - **Orphans** checks declared foreign keys and name-inferred links for missing parents, wording hits like `17 (no matching Orders row)`. **Open rows** opens the Data grid filtered to those rows (across all columns for composite keys).
+  - **Duplicates** groups matching values across up to 8 chosen columns (with a choice for whether NULLs match) and shows row counts plus up to 5 sample keys per group.
+  - **Profile** reports nulls, distinct counts, and top values, plus type-specific metrics: min, max, mean, quartiles, outliers, and histogram for numbers; lengths and blanks for text; future dates and `1970-01-01` for dates; and lengths for binary. Above 1,000,000 rows, Profile switches to sampling (the first 100,000 rows by key on MySQL and SQLite, or `TABLESAMPLE` on SQL Server and PostgreSQL) and notes it with a message like `Sampled: about N% of the table's pages (TABLESAMPLE), of N rows.` Click **Every row** to scan the full table.
+
+| Engine | Orphans on declared foreign keys | Profile sampling above 1,000,000 rows |
+|---|---|---|
+| SQL Server | Skipped unless requested (database-enforced) | `TABLESAMPLE` |
+| PostgreSQL | Skipped unless requested (database-enforced) | `TABLESAMPLE` |
+| MySQL | Skipped unless requested (database-enforced) | First 100,000 rows by key |
+| SQLite | Always checked (SQLite doesn't guarantee stored rows obey declared keys) | First 100,000 rows by key |
+
+## Related
+
+- [BifrostQL Desktop App](/BifrostQL/guides/desktop-app/): Build and launch `bifrostui`, connect to databases, manage the encrypted vault, and use the other desktop panes.
+- [Database Search](/BifrostQL/guides/workbench/search/): Full-database search for tables, columns, and rows, including the `kind: column` filter opened by **Find column**.
+- [Data Workbench](/BifrostQL/guides/workbench/): Charts, pivots, reports, dashboards, ER diagrams, and exports built on the same live connection.
+- [Metadata Keys Reference](/BifrostQL/reference/metadata-keys/): Rules such as `soft-delete`, `tenant-filter`, and `visibility` that **View diff** compares against raw rows.

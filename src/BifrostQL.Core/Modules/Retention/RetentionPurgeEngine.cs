@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Globalization;
@@ -105,6 +106,11 @@ namespace BifrostQL.Core.Modules.Retention
         private readonly TimeSpan _pollInterval;
         private readonly int _batchSize;
         private readonly int _maxRowsPerPass;
+
+        // The last key of each sweep that stopped at _maxRowsPerPass. The next pass starts after it, so
+        // rows the database refuses on every pass cannot keep the rows behind them from ever being read.
+        // Kept in memory only: a restarted host starts at the lowest key again.
+        private readonly ConcurrentDictionary<SweepKey, IReadOnlyList<object?>> _resumeAfter = new();
 
         /// <param name="reader">Scoped read seam; the expired-key SELECT runs through it so tenant/
         /// soft-delete/policy transformers apply.</param>
@@ -549,7 +555,9 @@ namespace BifrostQL.Core.Modules.Retention
         // comes back short or the pass has visited _maxRowsPerPass rows. Each delete commits on its
         // own; one that throws (a row an FK or trigger refuses to let go) is logged, counted and
         // passed over, and the key cursor moves past it, so one poison row neither stops the pass
-        // nor pins every later batch behind it. Dry-run walks the identical reads and reports them.
+        // nor pins every later batch behind it. A pass that used up its rows leaves its last key in
+        // _resumeAfter; the next one starts there, and at the lowest key again once the end is reached.
+        // Dry-run walks the identical reads and reports them, and leaves _resumeAfter as it is.
         private async Task<int> PurgeExpiredAsync(
             IDbTable table, RetentionMode mode, string anchorColumn, DateTime cutoff,
             IDictionary<string, object?> readContext, object? tenantValue, string? endpoint,
@@ -559,7 +567,9 @@ namespace BifrostQL.Core.Modules.Retention
         {
             var purged = 0;
             var visited = 0;
-            IReadOnlyList<object?>? after = null;
+            var sweep = new SweepKey(endpoint, table.TableSchema, table.DbName, mode, tenantValue?.ToString());
+            var after = _resumeAfter.GetValueOrDefault(sweep);
+            var resumed = after is not null;
             while (visited < _maxRowsPerPass)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -595,12 +605,31 @@ namespace BifrostQL.Core.Modules.Retention
                         }
                     }
 
-                if (read.Count < limit)
+                // The last visited row, not the last read one: a read can hold more than the pass may visit.
+                if (visited >= _maxRowsPerPass)
+                {
+                    if (!dryRun)
+                        _resumeAfter[sweep] = rows[^1].PrimaryKey;
                     break;
+                }
+                if (read.Count < limit)
+                {
+                    if (!dryRun)
+                        _resumeAfter.TryRemove(sweep, out _);
+                    if (!resumed || visited > 0)
+                        break;
+                    // Nothing was left behind the remembered key: use this pass from the start.
+                    resumed = false;
+                    after = null;
+                    continue;
+                }
                 after = read[^1].PrimaryKey;
             }
             return purged;
         }
+
+        // One sweep's identity across passes: what _resumeAfter keeps a key for.
+        private readonly record struct SweepKey(string? Endpoint, string Schema, string Table, RetentionMode Mode, string? Tenant);
 
         // Records the read's candidate keys into the dry-run report and returns their count.
         // The keys come straight from ReadExpiredKeysAsync — the SAME selection a live pass

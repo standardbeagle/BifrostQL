@@ -115,7 +115,7 @@ public sealed class ServeCommand : ICommand
     }
 
     internal static Task<ResolvedConnection?> ResolveConnectionString(ToolConfig config, OutputFormatter output)
-        => CommandConnection.RefusingConfigFileFaultsAsync(output, () => ResolveConnectionStringFromSources(config, output));
+        => CommandConnection.RefusingUnusableSourcesAsync(output, () => ResolveConnectionStringFromSources(config, output));
 
     private static async Task<ResolvedConnection?> ResolveConnectionStringFromSources(ToolConfig config, OutputFormatter output)
     {

@@ -1,0 +1,88 @@
+{
+  "name": "erd",
+  "posterAt": 52.5,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5401/",
+    "upstreamReadyMs": 420000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5401/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "See how your database fits together",
+      "sub": "BifrostQL is an open source .NET library that serves your SQL database as an API and maps its tables in its desktop app."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "In the Returns table, Dana sees return 1: \"The burner arrived dented,\" order item 3, and no address. <#0.2#> Where does the new stove go?"
+      },
+      {
+        "id": "n2",
+        "text": "The camping shop has fifteen tables, and nobody remembers how they connect. BifrostQL, an open source .NET library, serves your SQL database as an API. In its desktop app, Dana opens ER diagram."
+      },
+      {
+        "id": "n2b",
+        "text": "It drew the tables and lines from the database, so nobody had to."
+      },
+      {
+        "id": "n3",
+        "text": "That's too many lines for one parcel, so Dana sets Table to Returns and N-hop to 1, one step away."
+      },
+      {
+        "id": "n3b",
+        "text": "Only Order Items stays beside it."
+      },
+      {
+        "id": "n4",
+        "text": "Two steps bring Orders."
+      },
+      {
+        "id": "n4b",
+        "text": "Three bring Customers."
+      },
+      {
+        "id": "n4c",
+        "text": "And four bring <#0.2#> Addresses.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n5",
+        "text": "There's Dana's route: from the return, to the order item, to the order, to the customer, to the address."
+      },
+      {
+        "id": "n6",
+        "text": "Every line on that route is solid. Solid means a foreign key the database declares, so they can trust it."
+      },
+      {
+        "id": "n7",
+        "text": "In the SQL editor, Dana writes the query, one join per step, and runs it."
+      },
+      {
+        "id": "n7b",
+        "text": "It's <#0.15#> Ben Ortiz, 9 Harbor Street, Boston.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n9",
+        "at": "card-outro+0.35",
+        "text": "The new stove goes to Ben, in Boston."
+      }
+    ]
+  }
+}

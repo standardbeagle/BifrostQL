@@ -102,7 +102,8 @@ generated allow-list.
 | `policy-self-column` | table | Single column name | `user_id` (used only when `policy-self-deny` is set on the table). |
 
 A grant bracket lists the grants that unlock that action; a caller holding ANY listed
-grant passes, and a bracketless token is unconditional:
+grant passes. A bracketless token is unconditional: it admits every caller, including one
+who hasn't signed in when the endpoint has no login gate (`DisableAuth: true`):
 
 ```text
 main.projects { policy-actions: read, create, update[projects.manage], delete[projects.manage,invoices.manage] }
@@ -591,21 +592,23 @@ Each literal is coerced to the column type at model load; a literal that
 cannot be coerced (`false` on an integer column) fails load naming the key,
 the column and the literal.
 
-## Worked example: seven application guards as metadata
+## Worked example: application guards as metadata
 
-A membership-manager application typically hand-writes seven authorization checks
+A membership-manager application typically hand-writes its authorization checks
 in endpoint code. The HostedSpa sample (`samples/HostedSpa/appsettings.json`)
 expresses each one as a metadata line:
 
 | Rule | Metadata line |
 |---|---|
 | Closed application baseline | `policy-default: deny` on `:root` |
-| Role-backed grants — roles resolve to permissions | `main.members, main.member_memberships, main.membership_plans, main.dues_invoices, main.dues_payments, main.event_attendance { policy-actions: read,create,update,delete }` |
-| Officer-only content deletion | `main.events { policy-actions: read,create,update,delete[events.manage] }` |
+| Rows of the login's own club only | `main.app_users, main.audit_log, main.members, main.member_memberships, main.membership_plans, main.dues_invoices, main.dues_payments, main.events, main.event_attendance { tenant-filter: tenant_id }` |
+| Operational tables for every signed-in caller | `main.members, main.member_memberships, main.membership_plans, main.event_attendance { policy-actions: read[signed-in],create[signed-in],update[signed-in],delete[signed-in] }` |
+| Finance-only deletion of invoices and payments | `main.dues_invoices, main.dues_payments { policy-actions: read[signed-in],create[signed-in],update[signed-in],delete[dues.manage] }` |
+| Officer-only content deletion | `main.events { policy-actions: read[signed-in],create[signed-in],update[signed-in],delete[events.manage] }` |
 | Finance-only money writes | `main.dues_payments.amount_cents { write-requires: dues.manage }` |
 | Masked salary-like reads | `main.app_users.roles { read-requires: members.manage; deny-mode: null }` |
 | Own-member rows, with officer exemption | `main.members { policy-row-scope: user_id = {user_id}; policy-row-scope-exempt: members.manage }` |
-| Constrained status and self-protected role | `main.dues_invoices.status { writable-values: open,paid,void }` and `main.app_users { policy-actions: read,update[members.manage]; policy-self-deny: roles }` |
+| Constrained status and self-protected role | `main.dues_invoices.status { writable-values: open,paid,void }` and `main.app_users { policy-actions: read[signed-in],update[members.manage]; policy-self-deny: roles }` |
 
 `app_users` is also the table the sample signs users in from, so it is served only because
 `main.app_users { visibility: visible }` names it (see
@@ -620,6 +623,10 @@ place a production app queries its `role_permissions` table instead. Grants are 
 union of the login's roles and those permissions, and `_grants` reports that set.
 The admin mapping changes nothing the evaluator decides; it keeps `_grants` honest
 for a client that shapes its controls from the discovery query.
+
+The resolver also gives every login the grant `signed-in`, whatever its role. It runs only
+for an authenticated caller, so `read[signed-in]` asks for a sign-in. Only
+`main.widgets { policy-actions: read }` has no bracket, and anyone can read that table.
 
 Clients discover these decisions through `_dbSchema`, `_grants`, `_can` and `_canCreate`
 (see [Ask first](#ask-first)); they do not recreate the guards in UI or endpoint
@@ -833,8 +840,8 @@ For a `member` caller against the HostedSpa rules above, `roles` is masked (`rea
 ```json
 {
   "data": {
-    "_grants": ["member"],
-    "_policyGrants": ["dues.manage", "events.manage", "members.manage"],
+    "_grants": ["member", "signed-in"],
+    "_policyGrants": ["dues.manage", "events.manage", "members.manage", "signed-in"],
     "_dbSchema": [
       {
         "graphQlName": "app_users",
@@ -842,7 +849,7 @@ For a `member` caller against the HostedSpa rules above, `roles` is masked (`rea
         "columns": [
           { "graphQlName": "user_id", "readable": true, "writable": true },
           { "graphQlName": "email", "readable": true, "writable": true },
-          { "graphQlName": "roles", "readable": false, "writable": true }
+          { "graphQlName": "roles", "readable": false, "writable": false }
         ]
       }
     ]

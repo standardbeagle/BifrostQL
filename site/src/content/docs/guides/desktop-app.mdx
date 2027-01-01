@@ -1,25 +1,13 @@
 ---
 title: "BifrostQL Desktop App: Local SQL & GraphQL Explorer"
-description: "Run the BifrostQL Photino desktop app against SQL Server, PostgreSQL, MySQL, or SQLite with a built-in GraphQL playground, encrypted vault, and CRUD editor."
+description: "Browse, edit, and query SQL Server, PostgreSQL, MySQL, or SQLite locally in a desktop app with GraphiQL, an encrypted vault, API profiles, and AI chat."
 ---
 
 import DemoVideo from '../../../components/DemoVideo.astro';
 
-BifrostQL ships a desktop database explorer app built on [Photino.NET](https://www.tryphotino.io/) — a lightweight native window that wraps a web view. Give it a connection string for SQL Server, PostgreSQL, MySQL, or SQLite to open a local GraphQL playground, schema browser, and table editor.
+You have a SQL database open and want to inspect rows, test a query, or check index health without scaffolding a project or writing config files. `bifrostui` is BifrostQL's local desktop app for SQL Server, PostgreSQL, MySQL, and SQLite: point it at a database to browse and edit rows, run GraphQL or raw SQL, build charts and API profiles (named views that control which tables and columns the API exposes), inspect query performance, and talk to an AI assistant. If you want a production API server or need the data grid inside your own web app, use [Hosted SPA / API Mode](/BifrostQL/guides/hosted-spa/) or the [Embeddable Data Editor](/BifrostQL/guides/embedded-editor/) instead.
 
-The recording below is an eight-minute tour, on a SQL Server database with
-made-up data and no configuration: every name, link and format in it comes from the schema.
-A saved server opens in one click, and the app follows one order through the grid: customer
-names and formatted money, the edit form, an edit saved and read back with SQL, two sort
-keys, a filter chip, grouping with a sum, export and Ctrl+G. It then shows the order's lines,
-a customer found with Ctrl+K and its orders, the ER diagram, the query builder's inferred
-join, the SQL console's plain errors and query plans, and a generated form. Charts, a pivot,
-a grouped report and a dashboard whose tiles filter each other come next, then the
-Performance pane's index health, advisor, live monitor and column profile. A table created in
-the console is in the app, with a grid and a form, after a schema reload. A second copy on a
-`SELECT`-only login shows a read-only grid and a refused `UPDATE`. The app runs headless in
-the recording, served to a browser tab with `--enable-http-bridge`; in the desktop window
-every pane shown is there without a flag.
+`bifrostui` isn't on NuGet or packaged as a release download yet, so you build it from a repository checkout for now. The tour below was recorded in a browser with the local test bridge enabled, against one SQL Server database with no configuration; in the desktop window, every pane shown opens with no flags.
 
 <DemoVideo
   scene="desktop-ui"
@@ -27,483 +15,295 @@ every pane shown is there without a flag.
   description="A tour of the BifrostQL desktop app on one SQL Server database, with no configuration: browse, edit and group, whole-database search, related rows, the ER diagram, the query builder, SQL console, query plans and form builder, charts, pivots, reports, cross-filtered dashboards, the Performance pane, a new table, and a read-only login."
 />
 
-## Install
+## Quick start
 
-The desktop app is not published to NuGet or as a release download yet; build it from source with the .NET 11 SDK (pinned in `global.json`) and the .NET 10 runtime and pnpm 11:
+To build `bifrostui` from a repository checkout, you need the .NET 11 SDK (pinned in `global.json`), the .NET 10 runtime, and pnpm 11:
 
 ```bash
 ./scripts/build-ui-spa.sh
 dotnet build src/BifrostQL.UI/BifrostQL.UI.csproj
 ```
 
-This produces `src/BifrostQL.UI/bin/Debug/net10.0/bifrostui` (`bifrostui.exe` on Windows). To launch it directly from a repository checkout without invoking the binary by path:
+That writes `src/BifrostQL.UI/bin/Debug/net10.0/bifrostui` (`bifrostui.exe` on Windows) without putting it on your `PATH`. Later commands on this page write `bifrostui` for short. For the Windows installer or frontend rebuild steps, see [Build from source](#build-from-source).
+
+### Start with a built-in sample
+
+If you want to try the app with no database set up, launch `bifrostui` with no arguments:
 
 ```bash
-dotnet run --project src/BifrostQL.UI --
+./src/BifrostQL.UI/bin/Debug/net10.0/bifrostui
 ```
 
-### Windows installer
+Open **Quick Start** on the welcome screen and pick one of the eight built-in SQLite schemas (see [Quickstart database templates](#quickstart-database-templates)). That creates a populated SQLite database in your OS temp directory and connects straight to it.
 
-To produce a Windows installer instead, run the Velopack build script (works from Linux/WSL2; needs the .NET 11 SDK, pnpm, and the `vpk` CLI — `dotnet tool install -g vpk`, matching the Velopack version referenced in `src/BifrostQL.UI/BifrostQL.UI.csproj`):
+### Connect to a database you already have
+
+From the same welcome screen, pick SQL Server, PostgreSQL, MySQL, or SQLite, choose an entry under **Saved Servers**, or open an existing SQLite file. Opening a SQLite path binds the file read-write, and reloading a SQLite session re-binds it the same way. If the file doesn't exist, the form rejects it with `No SQLite database file at <path>. Check the path, or tick "Create new database at this path".` Check **Create new database at this path** to create it instead.
+
+### Connect to the shop database
+
+To follow the walkthrough below on SQL Server, create an empty database called `shop` and load [shop.sql](https://github.com/standardbeagle/BifrostQL/blob/main/site/videos/demos/quickstart/db/shop.sql) from the [getting-started guide](/BifrostQL/getting-started/), then start `bifrostui` with your connection string:
 
 ```bash
-./scripts/build-windows-installer.sh
+./src/BifrostQL.UI/bin/Debug/net10.0/bifrostui "Server=localhost;Database=shop;User Id=sa;Password=xxx;TrustServerCertificate=True"
 ```
 
-The output is `dist/installer/BifrostUI-win-Setup.exe`. It installs per-user to `%LocalAppData%\BifrostUI` with Desktop and Start Menu shortcuts; pass `--silent` for an unattended install.
+Putting a password on the command line leaves it in your shell history, so for real databases store credentials in [Saved servers and secrets](#saved-servers-and-secrets) instead. Keep `TrustServerCertificate=True` only for a local self-signed SQL Server certificate (see [SQL Server certificate validation](#sql-server-certificate-validation)).
 
-## Usage
+The window opens directly on `shop` with the database name in the header, and the terminal prints `GraphQL endpoint: http://localhost:5000/graphql`. Click **Disconnect** to return to the welcome screen; reloading keeps you there.
 
-Pass a connection string directly:
+### Open Orders and edit a row
 
-```bash
-bifrostui "Server=localhost;Database=mydb;User Id=sa;Password=xxx"
+The left sidebar lists the four shop tables (`Customers`, `Order Items`, `Orders`, and `Products`) with row counts, column counts, and scaled size bars. Per-table row-count bars are on in the desktop build and off by default in the embeddable editor.
+
+1. Click **Orders** in the table list. The grid displays its five rows with four columns (`ID`, `Customer ID`, `Region`, and `Status`), resolving order 1's `Customer ID` to `Ada Park` with an **Open in side column** link to her customer record.
+2. Click **Edit** on an order row to open its edit dialog, change `Status`, and click **Save** (you can also double-click a cell or press `F2` to edit in place). The editor sends a GraphQL mutation to the embedded server and reloads the row.
+3. Click **Add** to open the **New row in Orders** dialog with a `Customer ID *` picker and **Create** and **Cancel** buttons.
+
+If your login can't write to a table, the grid tells you before you start typing (see [Logins with limited grants](#logins-with-limited-grants)).
+
+## Panes
+
+Every pane reads from the live schema of your active connection:
+
+- **Data grid**: Browse, filter, sort, group, and edit rows in any table. Dates and decimals (such as `249.00` for `Trail tent` in `Products`) format through native `Intl` by default while integers stay ungrouped, and the `display-format` metadata key (`date`, `datetime`, `time`, `relative`, `number`, `percent`, `raw`) sets formatting per column.
+- **Many-to-many links**: Open a record's side detail panel to attach or remove many-to-many links (rows in a join table connecting two tables) with **Add link** and **Detach**; the Add/Edit row dialog has no link picker. Join-row payload columns show read-only, **Add link** writes only the two key columns, and composite junction keys can't be attached.
+- **Charts, Pivot, Reports, Dashboards, ERD, and Export**: Build visualizations, interactive entity-relationship diagrams (ERDs), and CSV or JSON exports; see [Data Workbench](/BifrostQL/guides/workbench/). In the desktop window, a table's actions menu adds **Edit as query**, **Raw vs API view**, and **Copy DDL** alongside **Download CSV**, **Download JSON**, and **Open in ERD**.
+- **[Visual Query Builder](/BifrostQL/concepts/visual-query-builder/)**: Assemble multi-table queries with foreign-key auto-joins (adding `Orders` and `Customers` joins them on `Orders.customer_id = Customers.id`), filters, sorting, row limits, and a parameterized SQL preview, then run them inside the app. Running a query with no columns shown warns `Query must show at least one column.`
+- **Form builder**: Design single-record forms using Show, Column, Label, Control, Read-only, and Order settings, with a disabled-input live preview and related-record views; see [Data Workbench](/BifrostQL/guides/workbench/). Required columns from the schema carry `*`.
+- **Raw SQL console**: Run ad-hoc SQL directly, export results as CSV or JSON, or inspect execution plans. **Run** executes the statement for real: a plain `UPDATE` runs with no confirmation, and `CREATE`, `ALTER`, `DROP`, or `RENAME` displays **Reload schema** so every pane picks up the change without reconnecting. **Explain** shows an estimated plan without running the query, while **Explain (run)** executes inside a transaction that is rolled back, so the rows an `UPDATE` changed go back (prompting `Run the statement?` on data-changing statements such as an `UPDATE`).
+- **Database search**: Press `Ctrl+Shift+F` (`Cmd+Shift+F` on macOS) to find tables, columns, and rows across the database; see [Database Search](/BifrostQL/guides/workbench/search/).
+- **GraphiQL**: Open `http://localhost:5000/graphiql` (or the port `bifrostui` printed if `5000` was busy or you passed `--port`) to use the built-in browser GraphQL query page wired to the active database's `/graphql` endpoint. From there you can write queries and mutations and browse the generated schema.
+- **Performance, Metadata, and Assistant**: Use these desktop panes for query tuning, API profiles, and AI chat; each has its own section below ([Performance pane](#performance-pane), [Metadata pane](#metadata-pane), and [Chat assistant](#chat-assistant)).
+
+### Binary viewer
+
+Binary columns are read-only in the row edit dialog, which shows `Binary fields are read-only in this editor.` Click **Expand content** on a binary cell in the Data grid or **Inspect** on a `byte[]` cell in the SQL console to open the binary viewer with **Copy**, **Download**, **Preview**, and **Hex view**:
+
+- **Images**: Valid image bytes render inline inside **Preview**. When an image fails to render, the viewer gives a one-sentence diagnosis: an empty value, bytes in a different format than the column or MIME column claims, an unknown format, or a truncated file (a JPEG missing its end marker, a GIF missing its trailer, or a PNG missing `IEND`). For a cut-short PNG, it reports `This PNG image is cut short: its <n> bytes end without the IEND chunk.`
+- **PDFs**: PDFs render offline using a bundled PDF engine showing up to 50 page thumbnails, so nothing is fetched from the internet. A truncated or broken PDF shows `The PDF could not be shown here: Invalid PDF structure.`
+- **Hex view**: Any value opens in **Hex view**, loading 64 KiB at a time with offset, hex, ASCII, and **Find in loaded bytes** for hex or text searches.
+
+**Hex view** and **Download** always remain available even when a preview fails.
+
+### Logins with limited grants
+
+When you connect with a login that can only read some tables, the editor tells you upfront instead of waiting for a failed save. On load, `bifrostui` asks the database engine which writes the login may make on each table:
+
+| Engine | What it checks |
+|---|---|
+| SQL Server | `HAS_PERMS_BY_NAME` for `INSERT`, `UPDATE`, and `DELETE` (includes role membership, schema and database grants, `DENY`, and `sysadmin`) |
+| PostgreSQL | `has_any_column_privilege` for `INSERT` and `UPDATE` (a grant on one column lets you edit it) and `has_table_privilege` for `DELETE` (includes ownership, roles, and superuser) |
+| MySQL / MariaDB | Global, database, table, and column grants in `information_schema` (sessions with an active role aren't checked because `information_schema` doesn't list role grants, so every write stays offered) |
+| SQLite | Whether the file opened read-only via `Mode=ReadOnly`, a write-protected file, or `PRAGMA query_only` |
+
+For each write the login lacks, the grid turns off that action one at a time:
+
+- **No write at all**: On a `SELECT`-only login or read-only SQLite file, the grid displays *Read-only: your login can't change this table.* Row Edit, Delete, row selection, bulk edit, and inline editing are hidden. **Add** stays visible and focusable (`aria-disabled`) so keyboard and screen-reader users hear the reason, and clicking it opens no dialog; its accessible description reads *Your login can't add rows to this table.*
+- **Some writes**: The grid names the missing operations in *Limited: your login can't … rows in this table.* An insert-only login gets **Add** with no edit or delete controls, while an update-only login edits rows without **Delete**.
+- **Many-to-many links**: Linking and detaching follow the junction table's own grants, requiring `INSERT` to attach and `DELETE` to detach.
+
+Grants are read once when the database loads, so a `GRANT` or `REVOKE` takes effect on the next connect. If reading the login's grants fails, the schema still loads and writes stay offered. This check is presentation only: the database still enforces permissions and refuses unauthorized writes.
+
+### Light and dark themes
+
+The **System / Light / Dark** radio group (`Colour theme`) sits in the editor header and at the top right of the welcome, Quick Start, provider, and connection screens so you can pick a theme before connecting:
+
+- **System** (the default): Follows your OS light or dark setting and updates live when the OS changes.
+- **Light** or **Dark**: Stays on that theme regardless of the OS setting.
+
+Your choice persists in `localStorage` (`bifrost-ui:theme`) and applies before the first paint, avoiding a flash of the wrong theme on load. Tab reaches the chosen option once, and arrow keys, Home, or End switch between options. **Export PNG** on the ER diagram uses the active theme, so switch to Light first if you plan to paste it into a white document. Printed reports stay black on white (`@media print`) in either theme. If you're embedding the data editor in your own React app and want to customize its theme tokens, see [Embeddable Data Editor](/BifrostQL/guides/embedded-editor/).
+
+### Transport and diagnostics
+
+The editor header includes two utility controls:
+
+- **Transport toggle**: Routes all editor GraphQL requests (schema, data grid, mutations, and stats) over either HTTP or binary WebSocket (`/bifrost-ws`, confirming `Binary transport connected`).
+- **About**: Opens a panel (also linked in the welcome footer) showing UI, host, and server versions side by side alongside the .NET runtime, OS, and database provider. If those versions diverge, it warns about a likely stale frontend build with `Version mismatch — the frontend, host and server are not all on the same version.` For scripts, `GET /api/diagnostics` returns `hostVersion` and `serverVersion`, and `GET /api/health` reports connection and chat status (see [Architecture](#architecture) for the response fields).
+
+## Performance pane
+
+Open the **Performance** pane to inspect storage, index health, slow queries, live blocking sessions, and data quality across SQL Server, PostgreSQL, MySQL, and SQLite. Viewing the pane changes nothing on the database. Index maintenance, **Cancel statement**, and **End session** show the exact SQL and ask first. Starting a recording on SQL Server doesn't ask: it puts a temporary Extended Events session on the server, and the app removes it when the recording ends. For all eight tabs (**Explorer**, **Index health**, **Queries**, **Recording**, **Advisor**, **Monitor**, **View diff**, and **Data issues**), engine requirements, and limits, see the [Performance pane guide](/BifrostQL/guides/workbench/performance/).
+
+## Metadata pane
+
+The **Metadata** pane builds API profiles without hand-writing JSON. A profile shapes what goes through the API, such as the Data grid and the Assistant: visible tables and columns, labels and descriptions, soft-delete columns, and which tables the assistant can query. The Raw SQL console and Visual Query Builder read the database directly, so a profile doesn't restrict them. The pane is available in the desktop window and never alters the database.
+
+1. Click **New profile**, enter a **Profile name** (1 to 64 letters, digits, `_`, or `-`, starting with a letter or digit; `default` and bundled names are reserved), and choose a unique **Label** (`Database (raw)` is reserved). Starting from a quickstart's bundled profile opens an editable copy labeled `<label> (copy)`.
+2. On the **Tables** tab, toggle **Visible** to hide or show a table and **Expose to assistant** (for example on `Orders`) to add `dbo.orders { chat-connector: explore }`, granting `explore_orders` and `aggregate_orders`. Click **Edit** on a table such as `Products` to set the **Table label**, **Table description**, **Soft-delete column**, and per-column **Visible**, **Label**, and **Description** (for example hiding `price`).
+3. On the **Rules** tab, inspect or edit the generated [metadata rules](/BifrostQL/reference/metadata-keys/) directly, one per line (such as `dbo.orders { chat-connector: explore }` and `dbo.products.price { visibility: hidden }`). Rules outside the switches stay as written.
+4. Click **Validate** to check the profile with the server's parser and model validator against the live schema. Validation runs in two passes: first it checks every rule's selector against the schema and lists every selector that matches nothing (since the runtime would silently drop an unmatched rule), with a message like `Rule 3 dbo.no_such_table { visibility: hidden }: Selector 'dbo.no_such_table' matches nothing: it names no table in the database (expected 'schema.table'). The rule would have no effect; check the spelling.` Any selector error hides the second pass; once every selector matches, invalid metadata keys are reported by rule number and text, such as `Rule 2 … [visibilty]: unrecognized column metadata key`.
+5. Check **What the assistant sees** (with **Refresh preview**) to list every chat tool and column exposed by the profile, compared against the last applied profile (or unhidden tables before the first apply). Newly hidden columns and removed tools are struck through in red, and added tools are marked.
+6. Click **Save** to store a validated profile without activating it. Saving refuses any profile that exposes more than the rules the app started with (without the profile) allow, unless that profile explicitly sets `allowWidening`.
+7. Click **Apply** to preview added and removed rules (`Apply this profile?`), save and bind the profile, switch the header picker to it, and reload the Data grid.
+8. Click **Copy for server** to copy a `BifrostQL.Host` JSON section (also shown in a textbox):
+
+```json
+{
+  "BifrostQL": {
+    "Profiles": {
+      "sales": {
+        "label": "Sales assistant",
+        "metadata": [
+          "dbo.orders { chat-connector: explore }",
+          "dbo.products.price { visibility: hidden }"
+        ]
+      }
+    },
+    "Chat": { "Profile": "sales" }
+  }
+}
 ```
 
-The window opens on that database, with its name in the header. Disconnect returns to the welcome screen, and that tab stays there on a reload.
+`BifrostQL:Chat:Profile` pins `/_chat` to that profile. Because the rules use the schema names the desktop app sees (such as `dbo` on SQL Server or `main` on SQLite), check them against your server's schema before deploying.
 
-Or launch without one and connect through the UI:
+Profiles save to `profiles/<fingerprint>.bifrost.json` beside the vault file (`~/.config/bifrost/` by default, or the `--vault` directory), writing to a temporary file and renaming it into place so a crash can't leave a half-written file. For server engines, the fingerprint hashes provider, server, port, and database; for SQLite, it hashes provider and the file's full path; for quickstarts, it uses the schema name. Logins and passwords are never hashed into it. Saved profiles rebind automatically on reconnect, and reopening a quickstart SQLite file by path keeps its bundled profiles, saved profiles, and saved workbench objects.
+
+## Chat assistant
+
+The desktop app serves the [LLM chat endpoints](/BifrostQL/guides/llm-chat/) at `/_chat` when two conditions hold:
+
+1. `ANTHROPIC_API_KEY` is set in the environment that launches `bifrostui`. The app reads the key only from the environment, never from configuration, the vault, or the UI, and never logs it or returns it from `/api/*`.
+2. The connected database defines a [chat table pair](/BifrostQL/guides/llm-chat/#2-configure-authentication-and-chat-metadata): one table marked `chat-conversations: enabled` and one marked `chat-messages: enabled`. Conversations are stored in those tables.
 
 ```bash
+export ANTHROPIC_API_KEY=sk-ant-...
 bifrostui
 ```
 
-### Options
+Connect from **Saved Servers** (or pass a connection string as in [Quick start](#quick-start)) to a database that has chat tables. The `shop` database from Quick start contains only its four business tables and no chat tables, so `/_chat` stays off against it until you create the conversations and messages tables and mark them with `chat-conversations: enabled` and `chat-messages: enabled` (plus `chat-connector: explore` on the tables you want the assistant to query).
 
-| Flag | Short | Default | Description |
-|------|-------|---------|-------------|
-| `--port` | `-p` | `5000` | Port for the embedded server. When omitted and `5000` is in use, the host binds an OS-assigned free port instead; an explicit `--port` fails fast if taken. |
-| `--expose` | — | `false` | Bind `0.0.0.0` to expose the server to the LAN instead of `127.0.0.1`, and disable the loopback `Host`-header check. Refused with exit code `2` when `ANTHROPIC_API_KEY` is set (see [Chat assistant](#chat-assistant)). |
-| `--headless` | `-H` | `false` | Run in headless mode (server only, no desktop window). |
-| `--vault` | `-V` | `~/.config/bifrost/vault.json.enc` | Path to the encrypted vault file. |
-| `--enable-http-bridge` | — | `false` | Testing only. Expose the desktop bridge (`GET /_bridge`, `POST /_bridge/{kind}`) over loopback HTTP so desktop-only panes work headless. Refused with exit code `2` when combined with `--expose`. |
+`GET /api/health` reports chat readiness in its `chat` field:
 
-:::caution[`--expose` serves an unauthenticated server to the LAN]
-The embedded server runs with authentication disabled (`BifrostQL:DisableAuth`). Passing `--expose` binds `0.0.0.0` and drops the loopback `Host`-header allow-list, making the GraphQL, connection, SSH, vault, saved-object, and blob endpoints reachable by any host on the LAN. CORS remains same-origin only, and `/api/sqlite/*`, `POST /api/databases` and `GET /api/databases/peer-users` still refuse non-loopback callers with `403`. Use `--expose` only on a trusted network.
-:::
+| `chat` | Meaning | `/_chat` |
+|---|---|---|
+| `ready` | `ANTHROPIC_API_KEY` is set and the active model has a valid chat table pair | Served |
+| `no-key` | `ANTHROPIC_API_KEY` isn't set | `404` (`Chat is not available.`) |
+| `no-tables` | No database connected, or no valid chat table pair in the active model | `404` |
 
-### Headless mode
+- **Identity and loopback access**: Because `bifrostui` has no login, every chat request runs as one fixed identity (`sub = "desktop"`, with no roles and no tenant). The host stamps that identity only when both the peer address and the `Host` header are loopback, and refuses any other request. Chat is never served beyond loopback; combining `ANTHROPIC_API_KEY` with `--expose` exits with code `2`.
+- **Profile**: Chat follows the [profile](/BifrostQL/guides/profiles/) chosen in the header picker (`?profile=<name>` on `/_chat` and `/api/health`), so assistant tools see only what the profile exposes. Profiles requiring a role (`requireRole`) return `403`, unknown profile names return `404`, and selecting no profile exposes the raw database.
 
-Run BifrostQL as a standalone server without the desktop window:
+### The Assistant pane
 
-```bash
-bifrostui "Server=localhost;Database=mydb;..." --headless --port 8080
-```
+The **Assistant** pane checks `/api/health` for the active profile and displays one of three states:
 
-This gives you the same GraphQL endpoint and playground at `http://localhost:8080/graphql` and `http://localhost:8080/graphiql`, plus the connection management API — useful for remote servers or Docker containers.
+- **The assistant needs an API key**: `ANTHROPIC_API_KEY` is missing, so the pane displays `Start bifrostui with ANTHROPIC_API_KEY set in its environment, then reopen this pane.`
+- **&lt;profile&gt; has no chat tables**: Lists specific issues under **Still unresolved** (profile not applied, schema build error, missing conversations or messages table, or rules pointing to absent tables) and folds the general checklist (including `chat-connector: explore`) under **What a chat profile needs**. Add the rules in the [Metadata pane](#metadata-pane) or switch profiles, then click **Check again** (reopening the pane checks again too).
+- **Ready**: Activates the chat input (Enter sends, Shift+Enter starts a new line) with three starter suggestions and **Send**, **Stop**, and **New conversation** controls.
 
-In a browser, the connection screen connects SQLite files and the servers already in the vault (**Saved Servers**). A new database server needs the desktop window, which asks for its password in a window of its own; the browser form says so before anything is typed. To use a new server from a browser, add it with `bifrostui vault add` (below), then choose it under **Saved Servers**.
+Answers stream in with a chip for each tool call and a live card for each view (`show_grid`, `show_chart`, `show_pivot`, `build_dashboard`):
 
-## Credentials and vault
+| Card | What it shows |
+|---|---|
+| Table | One sortable page of rows at a time, with **Open in Data** to apply the same filter in the Data grid |
+| Chart | Chart from the Charts pane with a **Data** table toggle; click a bar, slice, or **Show rows** to view underlying filtered rows below, or **Open in Charts** to edit (top-N charts note omitted groups; over 100 categories without top-N refuses with `Too many categories (maximum 100). Refine the chart filter.`) |
+| Pivot | Matrix from the Pivot pane; click a cell to show its underlying rows underneath |
+| Dashboard | Read-only cross-filtered tiles and a filter bar (click a bar to filter sibling tiles), plus **Save to Dashboards** |
 
-A connection string passed on the command line is bound directly in-process. The UI never sends a database password over HTTP: a remote server is connected by its vault entry name (`POST /api/vault/connect`), and remote database passwords stay in the native host inside an encrypted local vault (`~/.config/bifrost/vault.json.enc` by default, or the path passed to `--vault`).
+Every card ends with `Live from <database>, as <profile>` and queries `/graphql` directly (with `X-BifrostQL-Profile`) each time it renders, so model-typed numbers are never displayed as data. Before querying, the card validates its view specification; an invalid GraphQL name or mismatched table filter sends no request and displays `This view could not be shown.`
 
-The vault is encrypted with AES-256-GCM using a 32-byte random master key auto-generated at `master.key` in the same directory as the vault file (`chmod 600` on Linux and macOS; an owner-only Full Control ACL with inheritance disabled on Windows). Because the host reads `master.key` automatically, the vault unlocks without a separate passphrase prompt. Environment variables `BIFROST_SERVERS` (a JSON array of server objects) and `BIFROST_SERVER_<NAME>` (a raw connection string) also supply server entries and override matching names from the vault file.
+When the assistant proposes `pin_to_dashboard`, a card asks `Pin “<view>” to “<dashboard>”?` with **Pin to “&lt;dashboard&gt;”** and **Not now**. Nothing saves until you click the pin button, which appends the tiles to that dashboard (or creates it). Pivots can't be pinned; trying to pin one shows `A pivot cannot be pinned to a dashboard. Open it in the Pivot pane instead.` Planned writes (`plan_<table>`) wait for **Approve** or **Deny** the same way. Click **New conversation** to reset; switching profiles also starts a new conversation.
 
-The UI can create vault entries through the Photino native bridge, or you can manage them from the CLI:
+## Saved servers and secrets
 
-```bash
-bifrostui vault add prod --provider postgres --host db.example.com --database app --username appuser
-bifrostui vault list
-bifrostui vault remove prod
-bifrostui vault export
-```
+A connection string passed on the command line binds directly in process. The browser UI never transmits remote database passwords over HTTP: saved servers connect by vault name (`POST /api/vault/connect`), keeping passwords inside an encrypted local vault (`~/.config/bifrost/vault.json.enc` by default, or the path given to `--vault`).
 
-Use `--password-stdin` for automation:
+The vault encrypts entries with AES-256-GCM (authenticated symmetric encryption) using an auto-generated 32-byte `master.key` stored beside the vault file. `master.key` is created with `chmod 600` on Linux and macOS, or an owner-only Full Control ACL with inheritance disabled on Windows, so the host unlocks the vault without a passphrase prompt. Environment variables `BIFROST_SERVERS` (a JSON array of server objects) and `BIFROST_SERVER_<NAME>` (a raw connection string) also supply server entries and override matching names from the vault file.
+
+Add and list saved servers in the desktop window or from the CLI using `--password-stdin` so the password stays out of your shell history:
 
 ```bash
 printf '%s\n' "$DB_PASSWORD" | bifrostui vault add prod --provider postgres --host db.example.com --database app --username appuser --password-stdin
+bifrostui vault list
 ```
 
-Vault entries may include SSH tunnel settings and WordPress tags. Saved entries appear on the welcome screen without exposing passwords to the renderer.
+Passing `--password` directly is also supported, but combining `--password` and `--password-stdin` fails with exit code `1`. Piping stdin without `--password-stdin` still works with a deprecation warning.
+
+Remove an entry you no longer need (removing a name that isn't in the vault exits non-zero):
+
+```bash
+bifrostui vault remove prod
+```
+
+Vault entries can also store SSH tunnel settings and WordPress (`wp-cli`) tags. SSH tunnels and WordPress credential discovery run host-side inside `POST /api/vault/connect`, while HTTP exposes only `GET /api/ssh/status` and `POST /api/ssh/disconnect`. Saved entries appear under **Saved Servers** without exposing passwords to `/api/vault/servers` or the browser UI.
+
+:::caution[`vault export` prints passwords in plain text]
+`bifrostui vault export` (and `--format env`) writes unencrypted passwords to stdout (`export BIFROST_SERVERS='[...]'` or `BIFROST_SERVER_<NAME>='...Password=...'`) and prints a warning on stderr. Keep its output out of logs, terminal scrollback, and version control.
+:::
+
+```bash
+bifrostui vault export
+```
 
 ### SQL Server certificate validation
 
-Vault-backed SQL Server connections encrypt (`Encrypt=Mandatory`) **and validate the server's certificate**. A server presenting a self-signed or internally issued certificate that your machine does not trust will therefore fail to connect, with an error naming the setting below.
+Vault-backed SQL Server connections enforce `Encrypt=Mandatory` and validate the server's TLS certificate. If a server presents a self-signed or internally issued certificate that your machine doesn't trust, the connection fails with a **Retry** button and a message saying the server's TLS certificate wasn't trusted and naming **Trust Server Certificate** (`--trust-server-certificate` on the CLI).
 
-To connect anyway, waive validation for that one entry:
+To waive validation for one entry:
 
 ```bash
-bifrostui vault add internal --provider sqlserver --host sql.internal --database app --username appuser --trust-server-certificate
+printf '%s\n' "$DB_PASSWORD" | bifrostui vault add internal --provider sqlserver --host sql.internal --database app --username appuser --password-stdin --trust-server-certificate
 ```
 
-In the desktop UI this is the "Trust Server Certificate" checkbox on the SQL Server connection form.
+In the desktop UI, check **Trust Server Certificate** on the SQL Server form. Adding or connecting with a waived entry logs a warning naming the server: `Warning: 'internal' will accept sql.internal's TLS certificate without validating it. The connection is encrypted but the server's identity is unverified.`
 
-The waiver accepts **any** certificate the server presents, so the connection is encrypted but the server's identity is unverified — anyone able to sit on the network path can terminate the TLS session themselves and read the credentials and query traffic. Use it only on a network path you trust. Connecting with such an entry logs a warning naming the server.
+The waiver accepts **any** certificate the server presents: traffic stays encrypted, yet the server's identity is unverified, so anyone on the network path can intercept credentials and query traffic. Use it only on a trusted network. It's per entry and off by default (including for older entries). It's ignored with `bifrostui vault add --ssl-mode disable` (which sets `Encrypt=False`, also useful against older SQL Servers whose TLS cipher suite OpenSSL 3 rejects) and `--ssl-mode strict` (which always validates certificates).
 
-It applies per entry and is off unless set, including for entries saved before the option existed. The waiver is ignored where it cannot mean anything: with `--ssl-mode disable` there is no certificate to trust, and `--ssl-mode strict` always validates the certificate, so the waiver is ignored there.
-
-A connection string passed straight to `bifrostui` is used verbatim, so it carries whatever `TrustServerCertificate` you put in it and nothing is added on your behalf — see [TrustServerCertificate](/BifrostQL/reference/configuration/#trustservercertificate) for what accepting it costs.
+A connection string passed directly on the command line is used verbatim, so `bifrostui` adds no certificate flags for you; see [TrustServerCertificate](/BifrostQL/reference/configuration/#trustservercertificate).
 
 ### PostgreSQL peer authentication
 
-The "peer auth" option on the PostgreSQL connection form lists databases by running `psql` as a chosen OS account. For the account the host itself runs as — the form's default — `psql` runs directly; `sudo -u` is used only for other accounts, and those must be named in the `BIFROST_UI_PSQL_PEER_USERS` environment variable (comma-separated) before `bifrostui` starts.
-
-To list databases as a different account — for example `postgres` — name it in the allow-list and it appears as a choice in the form:
+The **peer auth** option on the PostgreSQL form lists databases by running `psql` as a chosen OS account. For the host's own OS account (the default), `psql` runs directly. To run `sudo -u` for another account such as `postgres`, list allowed accounts in `BIFROST_UI_PSQL_PEER_USERS` (comma-separated) before starting `bifrostui`:
 
 ```bash
 BIFROST_UI_PSQL_PEER_USERS=postgres bifrostui
 ```
 
-The permitted accounts are read from the host (`GET /api/databases/peer-users`), so the form only offers accounts the gate accepts. A request for an account outside the list is refused before any process is started, and the refusal names the permitted accounts.
+The form reads permitted accounts from `GET /api/databases/peer-users`. Any request for an unlisted account is refused before a process starts with `The requested psql OS user is not permitted. Permitted accounts for peer auth: ...`
 
-## What it does
+## Security and exposure
 
-The desktop app bundles a full BifrostQL server inside a native window:
+### Headless mode
 
-| Capability | Details |
-|---|---|
-| Provider-aware connection flow | SQL Server, PostgreSQL, MySQL, and SQLite connection forms with per-provider validation (`GET /api/providers`, `POST /api/databases`). |
-| Encrypted credential vault | Saved servers are listed through `GET /api/vault/servers`; connecting uses `POST /api/vault/connect` so credentials stay server-side. |
-| SSH and WordPress helpers | Optional SSH tunnels and `wp-cli` WordPress credential discovery run host-side inside `POST /api/vault/connect`; HTTP exposes only `GET /api/ssh/status` and `POST /api/ssh/disconnect`. |
-| GraphQL playground and editor | Built-in editor at `/graphiql` and the React table editor loaded from the app shell. |
-| SQLite files | `POST /api/sqlite/test` and `POST /api/sqlite/connect` check, open, and bind a file (loopback callers only). The host builds the connection string from the path and opens it read-write; a missing file is an error unless **Create new database at this path** is ticked. A reloaded SQLite session re-binds its file the same way. |
-| SQLite quickstarts | Create local demo databases through `POST /api/database/create-quickstart` and stream progress with Server-Sent Events. |
-| Light and dark themes | A switch in the header (and on the screens before connecting) picks System (follows the OS), Light or Dark; the choice persists. See [Light and dark themes](#light-and-dark-themes). |
-| Transport toggle | Header toggle switches the editor between HTTP and binary WebSocket (`/bifrost-ws`) transports. All editor GraphQL queries — schema, data grid, mutations, stats — route through the selected transport. |
-| Health and diagnostics | `GET /api/health` reports server status and connection state: the bound database's `database` name (never the connection string), whether it is still the command-line one (`startupConnection`), and whether the chat assistant is available (`chat`); `GET /api/diagnostics` adds host, engine, and runtime versions. |
-| Chat assistant | `/_chat`, the [LLM chat endpoints](/BifrostQL/guides/llm-chat/), served to this computer only when `ANTHROPIC_API_KEY` is set and the database has chat tables. See [Chat assistant](#chat-assistant). |
-
-## Navigator panes
-
-The editor shell switches between several panes, each driven by the live schema:
-
-- **Data grid** — browse and edit any table. Responsive table-list and header that reflow on narrow windows, in-cell text selection (drag to copy without navigating into a row), and **locale-aware value formatting**: dates, relative times ("4 hours ago"), grouped numbers, and percentages render through native `Intl`, with the exact raw value always available on hover. Format per column with the `display-format` metadata key (`date`, `datetime`, `time`, `relative`, `number`, `percent`, `raw`).
-- **Opt-in table stats** — the desktop app shows per-table row-count bars that scale with the column width. Stats are off by default in the embeddable editor (zero extra queries) and turned on in the desktop build.
-- **[Visual Query Builder](/BifrostQL/concepts/visual-query-builder/)** — an Access-style designer: pick tables, let FK auto-join wire the relationships (composite-aware), set criteria and sort in a grid, preview the parameterized SQL, and run it over the in-process bridge — no SQL required.
-- **Form builder** — an Access-style pane for laying out single-record data-entry forms: pick a table, choose control types per column, set labels, required/read-only flags, a 1–4 column grid layout, and see a live preview.
-- **Many-to-many picker** — attach and detach junction-table links directly, with optional payload-column editing on the join row.
-- **Raw SQL console** — arbitrary SQL (including DML/DDL) over the same in-process execution path the builder uses. The schema is read once per connect, so after a `CREATE`, `ALTER`, `DROP` or `RENAME` the console offers **Reload schema**, which reads the tables and columns again without reconnecting so every pane sees the change; the button is also in the toolbar and in the Metadata pane.
-- **Assistant** — ask the LLM assistant about the database and get live tables, charts, pivots and dashboards back. See [The Assistant pane](#the-assistant-pane).
-
-### Logins with limited grants
-
-Connect with a login that can only read some tables, and the editor says so before you start typing. It doesn't wait for a refused Save. When the app loads a database, it asks the engine which writes the connected login may make on each table:
-
-| Engine | What it checks |
-|---|---|
-| SQL Server | `HAS_PERMS_BY_NAME` for `INSERT`, `UPDATE` and `DELETE`. This includes role membership, schema and database grants, `DENY` and `sysadmin`. |
-| PostgreSQL | `has_any_column_privilege` for `INSERT` and `UPDATE` (a grant on one column is enough to edit that column) and `has_table_privilege` for `DELETE`. Ownership, roles and superuser count. |
-| MySQL / MariaDB | The account's global, database, table and column grants in `information_schema`. A session with an active role is not checked, because role grants are not listed there; every write stays offered. |
-| SQLite | Whether the file was opened read-only: `Mode=ReadOnly`, a write-protected file, or `PRAGMA query_only`. |
-
-Each write the login lacks is dropped from the table's `allowedActions` in `_dbSchema`, and the grid follows that list one write at a time:
-
-- **No write at all** (a `SELECT`-only login, or a read-only SQLite file): the grid shows *Read-only: your login can't change this table.* Row Edit and Delete, row selection, bulk edit and inline cell editing are gone. **Add** stays visible but does nothing. Its accessible description reads *Your login can't add rows to this table.*, and it stays focusable, so keyboard and screen-reader users hear the reason too.
-- **Some writes**: the grid shows *Limited: your login can't … rows in this table.*, naming what is missing. An insert-only login gets Add and nothing that changes existing rows. A login that can update but not delete edits rows in place and in the dialog, with no Delete.
-- **The edit dialog** opens either way. When the login can't make the dialog's write, **Save** (or **Create**) stays disabled, with the reason beside it as its description. Pressing Enter in a field sends nothing.
-- **Many-to-many links** follow the junction table's own grants: linking needs insert, and unlinking needs delete.
-
-The grants are read once, when the database loads, so a `GRANT` or `REVOKE` takes effect at the next connect. If the check itself fails (an old server, or a catalog the login cannot read), every write stays offered. This is presentation only. The database still refuses a write the login can't make, and the app reports it as a permission refusal.
-
-### Why these panes are desktop-only
-
-The query builder, form builder, and SQL console run over the Photino bridge, in process, and never touch the HTTP/GraphQL surface. Inside the desktop app the only possible caller is the window the host itself opened, which is what lets them execute arbitrary SQL with no authentication of their own.
-
-In headless mode there is no `window.external` to talk to, so those panes are unavailable in a browser unless you pass `--enable-http-bridge`, which exposes the same bridge handlers over loopback HTTP (`GET /_bridge` and `POST /_bridge/{kind}`).
-
-`--enable-http-bridge` is for automated testing. Enabling it puts a surface that runs arbitrary SQL against the active connection onto a socket, removing the assumption the bridge's design rests on. It is off by default, is refused outright in combination with `--expose` (startup exits with code `2`: loopback binding is the bridge's only safeguard, and `--expose` removes it), and logs a warning at startup. Bridge POSTs additionally require `Content-Type: application/json` and the preflight-forcing `X-Bifrost-Bridge: 1` header, so no cross-origin `no-cors` request can reach a handler. Do not enable it on a host anyone else can reach.
-
-## Performance pane
-
-The **Performance** pane is a DBA view of the connected database, on SQL Server, PostgreSQL, MySQL and SQLite. Like the SQL console, it runs over the desktop bridge and is shown only when a bridge is available. It has eight tabs: Explorer, Index health, Queries, Recording, Advisor, Monitor, View diff and Data issues, and a **Find column** button that opens the [database search](/BifrostQL/guides/workbench/search/) on columns.
-
-A view the database can't provide (a missing permission, an extension that isn't installed, a feature the engine doesn't have) shows a note saying why, and the statement that would enable it when there is one, for example `GRANT VIEW SERVER STATE TO <your login>;`. The rest of the pane keeps working. The pane never changes server configuration on its own. Every change it can make (creating, dropping or rebuilding an index, updating statistics) is shown as the exact statements first, and runs only after you confirm. On a read-only connection the statements are still shown, and the confirm button says why it can't apply them.
-
-The tabs are being filled in. A tab that isn't ready yet says so.
-
-### Explorer and space
-
-**Objects** is a tree of the server down to partitions, one level loaded at a time as you open it: server, databases, then filegroups and files (SQL Server), tablespaces (PostgreSQL, MySQL) and schemas, then tables, their indexes, and each index's or table's partitions. Every row shows its row count and its size (reserved, used, data, index, free) where the engine reports them, and a bar of its share of its parent. A row count marked `≈` is the engine's estimate; **Count rows** in the detail panel runs an exact count over the table or one partition, and **Cancel count** stops it. Badges flag heaps, columnstores, partitioned tables, disabled or filtered indexes, and indexes with no reads since the last restart (`unused`).
-
-| Engine | Sizes from | Row counts | Partitions |
-|---|---|---|---|
-| SQL Server | `sys.dm_db_partition_stats` (needs `VIEW DATABASE STATE`; without it, row counts still show and sizes say why) | exact | per index, with each range's bounds |
-| PostgreSQL | `pg_relation_size` per fork | estimate (`reltuples`, after `ANALYZE`) | declarative partitions and their indexes |
-| MySQL | `information_schema` (stats expiry off for the session); per index from `mysql.innodb_index_stats` | estimate | per table, with each range or list |
-| SQLite | `dbstat` when the build has it; otherwise read from the database file and its committed WAL frames (files up to 1 GB) | `sqlite_stat1` after `ANALYZE`; tables up to 4 MB without one are counted exactly | none |
-
-Select a row (click, or Enter) to see its properties and definition: an index's `CREATE INDEX`, a table's DDL on **Show DDL**, with **Copy**. A table of the loaded schema has **Open in grid** and **Open in ER diagram**. Databases your login can't open are listed greyed with the reason. The tree is a keyboard tree grid: arrow keys move and open, Home and End jump, Enter selects, and `*` opens every sibling. A level with more than 500 objects ends in **Load more**.
-
-**Space map** draws the database's space as a treemap, by reserved or used bytes, coloured by the share that is allocated but unused (or by fragmentation where the engine measures it). Click a rectangle to go into a schema, table or index; the breadcrumb goes back up. **Show in space map** on a database, schema or table roots the map there. **Show data table** lists the same level as a table (the accessible equivalent), and **Export CSV** saves it.
-
-### Index health and maintenance
-
-**Index health** lists every index in the database with its size, pages, fragmentation, page density and usage, joined into one table. A quick scan runs when the tab opens; it reads allocation metadata only, so it takes seconds on a large database. **Sampled** reads a sample of leaf pages and measures page density. **Detailed** reads every page of every index and asks first, naming how many bytes and pages it will read. **Rescan** on a row rescans just that table in Sampled mode. Values the engine only estimates are marked `≈`.
-
-Filters show what needs attention, the unused indexes and the overlapping ones. An index is flagged for maintenance when it has at least 1,000 pages and is more than 30 % fragmented or less than 70 % full (and, on SQL Server, reorganize is suggested from 5 %). An index is flagged unused when the usage counters show writes but no reads; primary keys, unique and constraint indexes are never flagged. When the counters started less than 7 days ago (a server restart, a statistics reset) the badge says the window is short. The usage line names when the counters started.
-
-Duplicate and overlapping indexes are grouped with a suggestion: an exact duplicate (same keys, includes, filter and uniqueness), a redundant left prefix of a wider index, or two indexes with the same keys and different includes. A group that names an index to drop offers **Preview drop**.
-
-Each row has a maintenance menu (the suggested action first) and **Preview**, which shows the exact statements in the DDL preview. Nothing runs until you confirm; the result line gives the elapsed time and the tab rescans.
-
-| Engine | Measures | Maintenance |
-|---|---|---|
-| SQL Server | `sys.dm_db_index_physical_stats` (Quick: no density), per partition; `sys.dm_db_index_usage_stats` since the last restart | `ALTER INDEX … REBUILD` (`ONLINE = ON` where the edition allows), `REORGANIZE`, `UPDATE STATISTICS`; needs `ALTER` on the table |
-| PostgreSQL | Quick estimates density from `pg_stats`; Sampled and Detailed use `pgstattuple` (`CREATE EXTENSION pgstattuple;`); `pg_stat_user_indexes` since the last stats reset | `REINDEX [CONCURRENTLY]`, `VACUUM (ANALYZE)`, `ANALYZE`; needs ownership (or `MAINTAIN` on 17+) |
-| MySQL | Fragmentation estimated from `DATA_FREE`; sizes from `mysql.innodb_index_stats`; usage from `performance_schema` since server start | `OPTIMIZE TABLE`, `ANALYZE TABLE` (per table) |
-| SQLite | Fragmentation and density measured page by page from the database file (Quick skips files over 25,000 pages); no usage counters (a recorded workload's plans are used instead) | `REINDEX`, `ANALYZE`, `VACUUM` |
-
-The charts are a page-density heatmap (a row per table, a cell per index), a usage heatmap of reads against writes, size against reads, and a fragmentation histogram. Each has **Show as table**. The heatmaps are one Tab stop; the arrow keys move between cells and each cell reads its index and value.
-
-### Queries and plans
-
-The **Queries** tab ranks the statements the database has run. Pick the source, the order (duration, CPU time, logical or physical reads, writes, executions, rows or spills, as the engine offers them) and whether to rank totals or the average per execution.
-
-| Engine | Sources | Needs |
-|---|---|---|
-| SQL Server | Plan cache; Query Store (last hour, 24 hours or 7 days) | `VIEW SERVER STATE` (2019) or `VIEW SERVER PERFORMANCE STATE` (2022); Query Store turned on for the database |
-| PostgreSQL | `pg_stat_statements` | The library in `shared_preload_libraries` (needs a restart) and `CREATE EXTENSION pg_stat_statements;` in the database. CPU isn't tracked separately, so ordering by CPU orders by duration and says so. The pane's own reads start with `/* bifrostui-dba */` and are left out of the list. |
-| MySQL | Statement digest summary (`performance_schema`) | `performance_schema` on (the default) and `SELECT` on it |
-| SQLite | A recording | Nothing. SQLite keeps no statement statistics, so start one in the Recording tab. |
-
-A recording is also a source on the other three engines. Select a statement to see its full text, every statistic and the plans the server holds for it; on Query Store each plan has a runtime trend. **Open plan** shows a stored plan.
-
-In the SQL console, **Explain** shows the plan the database would use for the selected statement, or for the whole buffer when it holds exactly one statement, without running it. **Explain (run)** runs the statement and shows the plan it used, with actual row counts and times. A statement that changes data asks first. It then runs inside a transaction that is rolled back, so its changes to rows are undone. Effects outside the transaction, such as sequence values, are not. SQLite has no actual plans, and MySQL can't analyse a single-table `UPDATE` or `DELETE`; both say so.
-
-A plan opens as a graph with the statement on the left and the tables it reads on the right. Each operator shows its share of the estimated cost (SQLite has no cost model, so it shows none), the object it reads, and its rows. Edges are as wide as the rows they carry. An operator whose actual rows differ from the estimate by more than 10 times is outlined, and one with a warning (a spill, an implicit conversion, a full scan) is marked. Every operator is a button: Tab moves through them, and Enter shows its predicates, output columns and every property the engine reported. The same plan is also available as an operator list sorted by cost, as an icicle chart, and as the engine's raw text. SQL Server plans download as `.sqlplan`, which SSMS opens. A missing-index hint names the table and columns; the Advisor tab weighs it against the workload. A recorded statement's **Plan** opens in the same viewer.
-
-### Recording
-
-**Recording** captures statements as they run. Pick the slowest-first threshold (**Slower than**), whether to cover this database or every database on the server, and which sources to include, then **Start recording**. The table fills once a second:
-
-- **bifrostui's own statements**: the SQL the editor's GraphQL reads generate (source `api`, with the GraphQL field), the SQL console (`console`) and the query builder (`builder`).
-- **Server capture**: statements from every other application on the server (`server`), with the server's duration, CPU, reads and rows where the engine reports them.
-
-SQLite runs inside bifrostui, so it has no server capture: there a recording holds only bifrostui's own statements. If neither source can capture anything, **Start recording** stays disabled and the form says why.
-
-When an own statement and the server's measurement of it arrive within 2 seconds of each other, with the same normalized text and the same database, they're merged into one row: the generated SQL and GraphQL field, with the server's numbers and the time bifrostui spent on it. Untick **Merge** to see both halves. The pane's own catalog and monitoring queries are left out: it connects as `bifrostui-dba` and every engine's capture filters that name out.
-
-Filter the table by text, application or minimum duration without touching the server, or switch to **Statement families** (statements grouped by normalized text, ranked by total time, with the 95th percentile) or **Latency over time** (a count of statements per time slice and duration band). **Plan** shows a statement's estimated plan. A stopped recording can be saved by name with your saved queries and opened again later. Statements are saved with the values in them, so treat a saved recording like the data it came from. A saved recording holds up to about 240 KB: a longer one keeps its newest statements and says how many.
-
-How each engine captures:
-
-| Engine | Capture | What it needs | Limits |
-|---|---|---|---|
-| SQL Server | An Extended Events session (`bifrostui_rec_…`) on `sql_batch_completed` and `rpc_completed`, into a 1 MB ring buffer | `ALTER ANY EVENT SESSION` (or `CREATE ANY EVENT SESSION` on 2022 and later); on Azure SQL Database a database-scoped session | Statements that complete while the ring buffer is full are reported as lost. |
-| PostgreSQL | Samples `pg_stat_activity` (every 200 ms by default) plus `pg_stat_statements` counts every 5 seconds | `pg_read_all_stats` to see other users' statements; `pg_stat_statements` in `shared_preload_libraries` for exact counts | Sampling misses statements shorter than the interval and marks durations it only bounds as **sampled**; `pg_stat_statements` counts them. |
-| MySQL | `performance_schema.events_statements_history` per connection, plus digest counts | `SELECT` on `performance_schema` | The per-connection history keeps 10 statements. **Enable full history** turns on `events_statements_history_long` through the same preview and confirm step as any other change; the recording turns it off again when it ends, unless another bifrostui window is still recording on that server. If a crash left it on, the tab offers to turn it off once no window is recording. |
-| SQLite | None: an in-process engine has no server to watch | | Only bifrostui's own statements are recorded. |
-
-Nothing a recording puts on the server outlives it. Stopping drops the SQL Server session or restores the MySQL setting. A recording also stops when no view reads it for 30 seconds (the pane closed or hidden), when you switch connections, after 60 minutes, and when bifrostui closes. It holds the newest 50,000 statements (64 MB); older ones are dropped and counted. On SQL Server 2025 and Azure SQL the session also carries `MAX_DURATION = 70 MINUTES`, so the server stops it even if bifrostui is killed. A session left by a crash is dropped the next time the pane opens on that server; another bifrostui window's live recording is left alone.
-
-### Index advisor
-
-The **Advisor** tab suggests indexes and shows what each one costs. Pick a level, where the statements come from, and whether the workload is read-mostly, then press **Analyze**.
-
-| Level | What it reads | What you get |
-|---|---|---|
-| Engine advice | The database's own advice: SQL Server's missing-index DMVs, PostgreSQL's `pg_stat_statements`, MySQL's statement digests that used no index | One suggestion per piece of advice. SQLite has none, and says so. |
-| From the workload | Top queries, or a recording from the Recording tab (SQLite's only source) | One index per family of statements: equality columns first (most selective first), then a range or the sort, then the other columns the statements read as covered columns |
-| Covering set | The same statements | A small set of covering indexes for the whole workload: families that share a leading column share one index, and an existing index that becomes a plain prefix of a new one is listed to drop |
-
-Each suggestion shows its key columns, its covered columns, its estimated size, the page reads it saves and the page writes it adds per run of the workload, and why. **Preview DDL** shows the exact `CREATE INDEX` statement; it runs only after you confirm. The statement is built on the host from the catalog's own names, never from text the page sends.
-
-- **Read-mostly.** On a read-only connection, or when writes are under 1% of the statements, the advisor favours covering indexes: every column a query reads is in the index, so the query never touches the table. With read-mostly off, an index that costs more in writes than it saves in reads is dropped (and a note says so), and a wide covering index may come back as key-only.
-- **Covered columns per engine.** SQL Server uses `INCLUDE`, with a 1700-byte, 32-column key limit, and builds `ONLINE` where the edition can. PostgreSQL 11+ uses `INCLUDE` with `CREATE INDEX CONCURRENTLY`, which keeps the table writable; if it is cancelled or fails it leaves an INVALID index. **Create index** then says so, names the index and offers **Preview drop of the invalid index**, and the next analysis lists it to drop too. Before 11 the covered columns join the key. MySQL and SQLite have no `INCLUDE`, so covered columns follow the key columns; InnoDB adds the primary key to every index, so the advisor leaves it out, and MySQL builds with `ALGORITHM=INPLACE, LOCK=NONE`. `TEXT`, `BLOB` and `JSON` columns are never covered, and the suggestion says so.
-- **What the engine measured.** On MySQL a recording carries, per statement, the rows the server examined and whether it used an index. When those numbers show a full scan, they overrule the advisor's own estimate that an existing index already serves the statement, and the suggestion's **Why** says what the engine measured. On SQLite, table and index sizes are read from the database file (the bundled SQLite has no `dbstat`); a file over 25,000 pages falls back to row counts.
-- **Read-only logins** get the same advice and the same statements to copy. **Create index** stays disabled and says why: the connection is read-only, or the login can't alter that table.
-
-### Monitor
-
-The **Monitor** tab is a live dashboard. It samples the server every 2 seconds (choose 1 to 30 seconds, or **Pause**). Sampling stops while the tab or window is hidden, and after the window has been in the background for a minute. The server returns raw counters and the pane works out the rates itself, so a counter that resets (a restart, cleared statistics) starts its sparkline over instead of drawing a spike. Sparklines keep the last 15 minutes.
-
-| Tile | SQL Server | PostgreSQL | MySQL 8 | SQLite |
-|---|---|---|---|---|
-| Throughput | Batch requests, compilations, transactions per second | Transactions, rows read and written per second | Statements, selects, writes, slow queries per second | Not applicable |
-| Cache | Buffer cache hit ratio, page life expectancy, spills to tempdb | Buffer hit ratio over the last interval, temp files | InnoDB buffer pool hit ratio, temp tables on disk | The page cache size |
-| Waits | Top 10 by time waited in the last interval, benign waits left out | Sessions waiting at each sample (Postgres keeps no cumulative wait times) | Top 10 by time waited (most wait instruments are off by default, and the tile says how many are on) | Not applicable |
-| Sessions | Active, idle, idle in transaction, blocked, with the full list | The same, from `pg_stat_activity` | The same, from the processlist | Not applicable |
-| Blocking chain | A tree from each head blocker to the sessions waiting on it, with the head's last statement | The same, from `pg_blocking_pids` | The same, from `data_lock_waits` | Not applicable |
-| I/O by file | Bytes read and written per second and average stall per read and write, per database file | Per backend and object (`pg_stat_io`, PostgreSQL 16 and later), else block reads per table | Per data file | Each database file's size, free pages and WAL size |
-| Running now | Requests running, longest first | Active statements | Statements running | Not applicable |
-
-Sessions waiting on each other in a ring show as **Deadlock in progress**. The server normally ends one of them within seconds. The Monitor never ends a session itself. Without `VIEW SERVER STATE` (SQL Server), `pg_read_all_stats` (PostgreSQL) or `PROCESS` (MySQL), the session tiles show only your own sessions and say so. On SQL Server the server-wide tiles also need that permission, and each says so on its own.
-
-Below the tiles, **Flows** draws three sankey diagrams. Each one has **Show as table**, its text equivalent, and **Copy CSV**:
-
-- **Space**: the database through its filegroups or tablespaces to tables and indexes, by reserved or used bytes. A level with more than 12 objects keeps the largest and folds the rest into one "n more" node.
-- **Row flow (foreign keys)**: each referenced table to the tables that reference it. A band's width is the referencing table's estimated row count. A sankey can't draw a loop, so self-references, and the foreign key that closes any cycle, are left out and listed under the diagram. SQLite has row estimates only after `ANALYZE`. Until then every band has the same width.
-- **Workload**: a recording's statements from their source (the API, the SQL console, the builder, or another application) to the tables and indexes they read and how they read them (seek, scan or lookup), by executions or logical reads. **Read plans** explains the 15 busiest statements (estimated plans only, so nothing runs) to find their tables and indexes.
-
-### Data tools
-
-These tools look at the data rather than the server. They work the same on all four engines.
-
-**Find column** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> in the pane, or the button in its header) opens the [database search](/BifrostQL/guides/workbench/search/) with `kind:column` filled in, so you search every table's columns by name, comment and type. Add `type:text` (or number, date, binary, bool, json, uuid, other) to narrow by type, or `match:exact` / `match:prefix` to change how names compare. Each column shows its type, whether it is a key, the table its foreign key points to, its label, and whether the API hides it. From a hit you can open the table in the Data pane, show it in the ER diagram, or compare it in View diff.
-
-**View diff** shows one table as the database stores it next to what the API serves, under the default profile or any API profile you pick:
-
-- **Raw** shows every row and column.
-- **API** shows only what the API returns.
-- **Diff** shows only the rows that differ.
-
-A row the API leaves out carries its reason: soft-deleted, outside the tenant, outside the read policy, or unknown. A column the API hides is striped. A renamed or labelled column shows its API name. Above the grid, the rules that shape the API's view are listed with their effect, for example `soft-delete: deleted_at`. A table with a `tenant-filter` is refused by the API in the desktop app, because the app sends no tenant. View diff says so instead of failing. **Show queries** opens both sides' SQL and the API's GraphQL side by side. You can also open it from a table's actions menu in the Data pane (**Raw vs API view**).
-
-**Data issues** has three finders. Each one reads the table only when you run it:
-
-- **Orphans** finds child rows whose key has no parent row. It checks declared foreign keys and the links BifrostQL infers from column names. Values are worded the way the grid's own marker words them, for example "17 (no matching Products row)". **Open rows** opens the Data pane filtered to those rows; a composite key is filtered on every column. Keys the database enforces are skipped unless you ask for them. SQLite does not guarantee that stored rows obey a declared key, so its keys are always checked.
-- **Duplicates** finds rows that share values in the columns you choose (up to 8). Each group comes with its row count and up to five of its keys. You can choose whether NULLs count as equal.
-- **Profile** describes each column:
-  - null and distinct counts, and the most common values;
-  - for numbers: minimum, maximum, mean, quartiles, outliers and a histogram;
-  - for text: lengths and blank values;
-  - for dates: future dates and dates at 1970-01-01;
-  - for binary: lengths.
-
-  On a table above a million rows, Profile reads a sample (`TABLESAMPLE` on SQL Server and PostgreSQL, the first 100,000 rows by key on MySQL and SQLite) and says so. Choose **Every row** to read them all.
-
-**Binary values.** A binary column's **Expand** in the grid, and the **Inspect** button on a `byte[]` cell in the SQL console's results, open the same binary viewer:
-
-- An image shows inline.
-- A PDF is rendered in the app, with page thumbnails. The PDF engine is bundled, so nothing is fetched from the internet.
-- Any value can be shown as a **Hex view**. It reads 64 KiB at a time, shows offset, bytes and ASCII, and can search the loaded bytes for hex or text.
-
-When an image doesn't render, the viewer says why in one sentence: the value is empty, the bytes are a different format from the one the column or its mime type column claims, the file is cut short (a JPEG without its end marker, a PNG without `IEND`, a GIF without its trailer, a PDF without `%%EOF`), or the format is unknown. It always offers Hex view and Download.
-
-## Metadata pane
-
-The **Metadata** pane makes API profiles for the connected database without writing JSON. A profile is a named shape of the database: the tables and columns it shows, their labels and descriptions, which rows it hides as soft-deleted, and which tables the LLM assistant can read. Every pane can browse the data under it with the header's profile picker. Like the SQL console, the pane runs over the desktop bridge and appears only when a bridge is available. Applying a profile never changes the database.
-
-1. **New profile**, then give it a name (letters, digits, `-` and `_`) and a label for the picker. A quickstart database's bundled profiles are listed under **Ships with this database**; choosing one opens an editable copy.
-2. In **Tables**, the **Visible** switch hides a table and **Expose to assistant** gives it the chat tools (`chat-connector: explore`, so `explore_<table>` and `aggregate_<table>`). **Edit** opens the table's label, description and **Soft-delete column**, and a row per column with its own **Visible** switch, label and description.
-3. **Rules** shows the [metadata rules](/BifrostQL/reference/metadata-keys/) the switches write, one per line, for example `main.Product.unit_cost { visibility: hidden }`. You can edit them there; a rule the switches do not cover is kept as written.
-4. **Validate** checks the profile with the server's own rule parser and model validator, against the database's schema. A refused rule is named by its number and text, with the validator's message, for example `Rule 2 … [visibilty]: unrecognized column metadata key`. A selector that names no table or column of the database is refused too (`Selector 'main.no_such_table' matches nothing`), because the runtime would drop the rule silently. Two profiles may not show the same label in the picker; a copy of a bundled profile is labelled `<label> (copy)`.
-5. **What the assistant sees** lists the chat tools the profile gives the assistant, each with the columns it can name. It compares them with the profile as last applied (or, before the first apply, with the same tables with nothing hidden): a column the profile now hides is struck through in red, and a tool it adds or drops is marked.
-6. **Apply** shows the rules it adds and removes, saves the profile and binds it. The header's picker switches to it and the Data grid reloads under it.
-7. **Copy for server** puts the profile on the clipboard as a `BifrostQL.Host` settings section, so a server applies the same rules:
-
-   ```json
-   {
-     "BifrostQL": {
-       "Profiles": {
-         "sales": {
-           "label": "Sales assistant",
-           "metadata": ["main.Product.unit_cost { visibility: hidden }"]
-         }
-       },
-       "Chat": { "Profile": "sales" }
-     }
-   }
-   ```
-
-   `BifrostQL:Chat:Profile` pins `/_chat` to the profile (see the LLM chat guide's "Pin a profile"). The rules name the schema as the desktop sees it (`main` on SQLite), so check them against the server's database.
-
-Profiles are saved per database in `profiles/<fingerprint>.bifrost.json`, beside the vault file (`~/.config/bifrost/` by default, or the folder of `--vault`). The file uses the bundled `<schema>.bifrost.json` format, and each save writes a temporary file and renames it into place. The fingerprint is a hash of the provider, server, port and database (a quickstart database is named by its schema), never of the login or password. The pane saves a profile only once it validates, and refuses a profile that would loosen the base rules unless that profile already sets `allowWidening`. The saved profiles are bound again whenever the app connects to that database (a quickstart, a vault server or a SQLite file). A quickstart file opened again by its path (Connect SQLite, a recent connection or the command line) is still that quickstart: it keeps its bundled profiles, its saved profiles and its saved charts, dashboards, reports and queries.
-
-## Chat assistant
-
-The desktop app serves the [LLM chat endpoints](/BifrostQL/guides/llm-chat/) at `/_chat` when two things are true:
-
-1. `ANTHROPIC_API_KEY` is set in the environment `bifrostui` starts in. The app reads the key only from there: not from configuration, the vault or the UI. The key stays in the backend. No `/api/*` response carries it and it is never logged.
-2. The connected database has a [chat table pair](/BifrostQL/guides/llm-chat/#declare-the-chat-pair): one table with `chat-conversations: enabled` and one with `chat-messages: enabled`. Conversations are stored there.
+Run `bifrostui` as a standalone server without opening a desktop window:
 
 ```bash
-export ANTHROPIC_API_KEY=sk-ant-...
-bifrostui "Data Source=larkspur.db"
+bifrostui --headless --port 8080
 ```
 
-`GET /api/health` reports whether the chat is available in its `chat` field:
+Pass a connection string (as in [Quick start](#quick-start)) to connect on startup, or open `http://localhost:8080` to pick a saved server or SQLite file. By default, the embedded server serves `/graphql`, `/graphiql`, and the connection API on loopback only (`127.0.0.1`), and rejects any foreign `Host` header with `400`. Passing `--expose` binds `0.0.0.0` instead and drops the loopback `Host`-header check so other machines on the LAN can reach it; the server has no login, so anybody on that network can read and change the data.
 
-| `chat` | Meaning | `/_chat` |
-|---|---|---|
-| `ready` | The key is set and the model has the chat tables. | Served |
-| `no-key` | `ANTHROPIC_API_KEY` is not set. | `404` |
-| `no-tables` | No database is connected, or its model has no valid chat table pair. | `404` |
+In a browser without the native window, **Saved Servers** and SQLite files work as usual, while the new-server form disables **Connect** and shows `Connecting to a new database server needs the BifrostQL desktop app:` (add new remote servers with `bifrostui vault add` first, then choose them under **Saved Servers**).
 
-**Identity.** The app has no login, so every chat request runs as one fixed desktop identity (`sub = "desktop"`, no roles and no tenant). The app gives a request that identity only when the request comes from this computer: the peer address and the `Host` header must both be loopback. Any other request is refused. A conversation is stored under that identity.
+### Why some panes are desktop-only
 
-**Profile.** The chat runs under the [profile](/BifrostQL/guides/profiles/) selected in the header's profile picker. The app sends it as `?profile=<name>` on `/_chat` and `/api/health`, the same way it selects the GraphQL schema. The app pins the chat to that profile (`BifrostChatOptions.Profile`), so the model's tools see only what the profile exposes. A profile that needs a role (`requireRole`) answers `403`, because the desktop identity holds no roles. A profile name that isn't registered answers `404`. With no profile selected, the chat sees the raw database.
+The Visual Query Builder, Form builder, Raw SQL console, Performance pane, Metadata pane, and Database search talk directly to the desktop host through the native window (`window.external`), bypassing GraphQL. Only the local window can call that channel, which lets those panes run arbitrary SQL without separate authentication.
 
-**`--expose`.** The chat is never served beyond loopback. Starting `bifrostui --expose` while `ANTHROPIC_API_KEY` is set exits with code `2` and says why. Unset the key or drop `--expose`.
+In headless mode there's no `window.external`: the SQL, Performance, Metadata, and Search buttons are hidden, and the table actions menu keeps only **Download CSV**, **Download JSON**, and **Open in ERD**. Opening the Query builder shows `The visual query builder is only available in the BifrostQL desktop app.` Opening the Form builder shows `The form builder is only available in the BifrostQL desktop app.`
 
-### The Assistant pane
+For automated testing, `--enable-http-bridge` exposes those same desktop handlers on loopback HTTP (`GET /_bridge` and `POST /_bridge/{kind}`). Because that puts unauthenticated arbitrary SQL onto a socket, it's off by default and logs a warning at startup. Every `POST /_bridge/{kind}` request must send `Content-Type: application/json` and `X-Bifrost-Bridge: 1`; omitting the header returns `403` with `Missing X-Bifrost-Bridge header.` That blocks cross-origin `no-cors` requests. Never enable `--enable-http-bridge` on a host other users can reach.
 
-The **Assistant** pane is the chat's user interface. It asks `/api/health` about the profile selected in the header, and shows one of these states:
+:::caution[`--expose` serves an unauthenticated server to the LAN]
+The embedded server runs with authentication disabled (`BifrostQL:DisableAuth`). With `--expose`, the GraphQL, connection, SSH, vault, saved-object, and blob endpoints are open to every host on the LAN. CORS remains same-origin only, and `/api/sqlite/*`, `POST /api/databases`, and `GET /api/databases/peer-users` still reject non-loopback callers with `403`. Use `--expose` only on a trusted network.
+:::
 
-- **The assistant needs an API key**: `ANTHROPIC_API_KEY` is not set. Start `bifrostui` with it set.
-- **&lt;profile&gt; has no chat tables**: the profile has no usable chat table pair. Under **Still unresolved** the pane names what the server found: the profile is not applied, its schema does not build (and why), there is no conversations or no messages table, or its rules mark chat tables the schema it reads does not have. The general checklist, including that the assistant reads only tables marked `chat-connector: explore`, is folded under **What a chat profile needs**. Add them to a profile in the [Metadata pane](#metadata-pane), or choose a profile that has them. **Check again** asks the server again; so does returning to the pane.
-- **Ask about &lt;database&gt;**: the chat is ready. Type a question and press Enter (Shift+Enter starts a new line), or pick a suggestion.
+## Options
 
-An answer streams into the conversation. Each tool the assistant runs shows as a chip with its tool name, and each view it shows (`show_grid`, `show_chart`, `show_pivot`, `build_dashboard`) becomes a card:
-
-| Card | What it does |
-|---|---|
-| Table | One page of rows at a time, sortable. **Open in Data** opens the same filter in the Data grid. |
-| Chart | The Charts pane's chart. **Data** shows its numbers as a table. Click a bar or slice (or **Show rows** in the table) and the rows behind it open in a grid under the chart, filtered on that category. **Open in Charts** opens it there to edit and save. A top-N chart with more groups says so; a chart with more than 100 groups asks for a narrower question instead of drawing. |
-| Pivot | The Pivot pane's matrix. Click a cell to open its rows under it. |
-| Dashboard | The tiles, filter bar and cross-filtering of the Dashboards pane, read-only: a click on a bar filters the other tiles. **Save to Dashboards** saves it as a dashboard. |
-
-Every card ends with **Live from &lt;database&gt;, as &lt;profile&gt;**. The card reads its rows itself through `/graphql`, under the selected profile (the `X-BifrostQL-Profile` header), every time it is shown. Nothing the model typed is shown as data. The card checks the view's spec first: a name that is not a GraphQL name, or a filter typed for another table, shows **This view could not be shown.** and queries nothing.
-
-When the assistant proposes `pin_to_dashboard`, a card asks **Pin "&lt;view&gt;" to "&lt;dashboard&gt;"?**. Nothing is saved until you click **Pin**. The pin is saved as an ordinary dashboard of the Dashboards pane: the view's tiles are added below the tiles of the dashboard of that name, or a new dashboard is made. A pivot can't be pinned, because dashboards have no pivot tile. A write the assistant plans (a `plan_<table>` tool) waits for **Approve** or **Deny** in the same way.
-
-**New conversation** starts over. Switching the profile starts a new conversation under that profile.
-
-## Light and dark themes
-
-The app has a dark and a light theme. The **System / Light / Dark** switch picks one. It sits in the editor header and at the top right of the welcome, Quick Start, provider and connection screens, so the theme can be chosen before connecting:
-
-- **System** (the default) follows the operating system's light or dark setting and changes with it while the app is open.
-- **Light** or **Dark** keeps that theme whatever the OS says.
-
-The choice is saved with the app's other settings in the window's local storage, so it holds across restarts and reloads. The theme is applied before the window first paints, so a dark window never flashes white and a light one never flashes dark.
-
-Every surface follows the theme: the welcome and connection screens, the data grid and its dialogs, the query builder, the form builder, reports, charts, pivots, dashboards, the SQL console's editor and syntax colours, and the ER diagram. **Export PNG** on the ER diagram draws the image in the theme on screen, so switch to Light first for a diagram to paste into a white document. Printed reports stay black on white in either theme. Both themes meet WCAG 2.2 AA contrast.
-
-The switch is a radio group: Tab reaches it once, on the chosen option, and the arrow keys (or Home and End) move and choose.
-
-## Theming the editor
-
-The data editor ships as an embeddable React component (see [Embeddable Data Editor](/BifrostQL/guides/embedded-editor/)) and is themed through a **CSS custom-property contract** layered with `@layer` so host styles win without specificity fights. Override any of the `--ui-*` tokens — `--ui-background`, `--ui-foreground`, `--ui-primary`, `--ui-border`, `--ui-accent`, `--ui-destructive`, and their `-foreground` pairs — to re-skin every grid and form. The desktop app uses this contract to apply its Norse-industrial palette in both themes: it sets the tokens once from its own palette, and switching themes swaps the palette under them.
-
-## About & diagnostics
-
-An **About / diagnostics** panel (welcome-footer link and editor header button) reports the SPA, host, and engine versions side by side — flagging a mismatch that usually means a stale frontend build — plus the .NET runtime, OS, and current connection state. `/api/health` and `/api/diagnostics` expose the same data for scripts and monitoring.
-
-## Architecture
-
-The app runs an embedded ASP.NET Core server on localhost and opens a Photino native window pointed at it. The server hosts both the BifrostQL GraphQL endpoint and a React-based frontend.
-
-```text
-bifrostui
-├── ASP.NET Core server (127.0.0.1:5000)
-│   ├── /graphql                  — BifrostQL GraphQL endpoint
-│   ├── /bifrost-ws               — Binary WebSocket endpoint
-│   ├── /graphiql                 — GraphQL playground
-│   ├── /_saved-objects           — Saved queries, forms, reports, and dashboards
-│   ├── /_blob                    — Binary blob downloads
-│   ├── /_chat                    — Chat assistant (only with ANTHROPIC_API_KEY and chat tables; loopback only)
-│   ├── /_bridge/*                — Loopback SQL bridge (only with --enable-http-bridge)
-│   ├── /api/providers            — Available database providers
-│   ├── /api/profiles             — Selectable API profiles for the active connection
-│   ├── /api/databases            — List databases on a server
-│   ├── /api/databases/peer-users — Permitted OS users for PostgreSQL peer auth
-│   ├── /api/sqlite/*             — SQLite file test and bind (loopback only)
-│   ├── /api/vault/*              — Server-side credential vault (list and connect)
-│   ├── /api/ssh/*                — SSH tunnel status and disconnect
-│   ├── /api/database/*           — SQLite quickstart creation stream
-│   ├── /api/health               — Health check
-│   └── /api/diagnostics          — Host, engine, and runtime versions
-└── Photino native window
-    └── Loads http://localhost:5000
-```
-
-Kestrel is configured with larger request header limits (128KB) to accommodate auth tokens.
+| Flag | Short | Default | Description |
+|---|---|---|---|
+| `--port` | `-p` | `5000` | Port for the embedded server |
+| `--expose` | None | `false` | Bind `0.0.0.0` instead of `127.0.0.1`; the server has no login, so anybody on that network can read and change the data (see [Security and exposure](#security-and-exposure)) |
+| `--headless` | `-H` | `false` | Start the embedded server without opening a desktop window |
+| `--vault` | `-V` | `~/.config/bifrost/vault.json.enc` | Path to the encrypted credential vault |
+| `--enable-http-bridge` | None | `false` | Expose `GET /_bridge` and `POST /_bridge/{kind}` on loopback HTTP for testing desktop-only panes headless |
 
 ## Quickstart database templates
 
-`POST /api/database/create-quickstart` creates a populated SQLite database in the OS temp directory (`bifrost-<schema>-<yyyyMMdd-HHmmss>.db`), activates it as the current connection, and loads any bundled profile config.
-
-Request body fields (JSON):
-
-- `schema` (required) — one of the eight embedded schema names below.
-- `dataSize` (optional, default `"sample"`) — `"sample"` or `"full"`.
-
-Invalid values return `400 Bad Request` listing the accepted values.
+Each of the eight built-in templates creates a populated SQLite database at `bifrost-<schema>-<yyyyMMdd-HHmmss>.db` in the OS temp directory, connects to it, and loads any bundled API profile (such as `Showcase (config-driven)` on `crm`).
 
 | Schema | Highlights |
-|--------|------------|
+|---|---|
 | `blog` | Authors, categories, posts, comments, and many-to-many `post_tags` |
 | `classroom` | Instructors, courses, students, enrollments, assignments, and submissions |
 | `crm` | Companies, contacts, deal stages, deals, activities, polymorphic notes, and invoices |
@@ -515,13 +315,20 @@ Invalid values return `400 Bad Request` listing the accepted values.
 
 See [App Schemas](/BifrostQL/getting-started/app-schemas/) for full table lists, seed row counts, and PostgreSQL variants.
 
+For scripts, `POST /api/database/create-quickstart` creates and activates the same SQLite database over HTTP (`startupConnection` becomes `false`):
+
+- `schema` (required): Must match one of the eight templates above.
+- `dataSize` (optional, default `"sample"`): Accepts `"sample"` or `"full"`. Both `org-model` and `membership-manager` provide only `"sample"`, so requesting `"full"` on `org-model` returns `400 Bad Request` with `The org-model quickstart has no full dataset. Choose: sample.`
+
+Invalid values return `400 Bad Request` listing the accepted choices.
+
 ```bash
 curl -N -X POST http://localhost:5000/api/database/create-quickstart \
   -H "Content-Type: application/json" \
   -d '{"schema":"blog","dataSize":"sample"}'
 ```
 
-The response streams `text/event-stream` progress events with `stage`, `percent`, and `message` fields. On failure, an event includes `"error":true`; on success, the final `Complete!` event includes `connectionString` and `provider`:
+The endpoint streams Server-Sent Events (SSE, `text/event-stream`) with `stage`, `percent`, and `message` fields. Failures include `"error":true`, and the final `Complete!` event includes `connectionString` and `provider`:
 
 ```text
 data: {"stage":"Creating database","percent":10,"message":"Creating SQLite database: bifrost-blog-20260415-120000.db"}
@@ -535,29 +342,72 @@ data: {"stage":"Complete!","percent":100,"message":"Quickstart database created 
 
 The legacy `/api/database/create` endpoint returns `410 Gone` because it accepted password-bearing connection strings over HTTP.
 
-## Frontend assets
+## Build from source
 
-The desktop app serves static assets from `src/BifrostQL.UI/wwwroot`, but those files are generated Vite output and are not tracked in git. Change the React source under `src/BifrostQL.UI/frontend/src`, then rebuild with:
+### Windows installer
+
+Build a per-user Windows installer from Linux, WSL2, or Windows with the .NET 11 SDK, pnpm, and the `vpk` CLI (`dotnet tool install -g vpk`, matching the Velopack version referenced in `src/BifrostQL.UI/BifrostQL.UI.csproj`):
+
+```bash
+./scripts/build-windows-installer.sh
+```
+
+The script writes `dist/installer/BifrostUI-win-Setup.exe`, which installs per-user to `%LocalAppData%\BifrostUI` with Desktop and Start Menu shortcuts. Pass `--silent` for an unattended install.
+
+### Frontend assets
+
+The desktop app serves its single-page application (SPA) from `src/BifrostQL.UI/wwwroot`, which is generated Vite output and not tracked in git. After editing React code under `src/BifrostQL.UI/frontend/src`, rebuild the assets:
 
 ```bash
 ./scripts/build-ui-spa.sh
 ```
 
-The script installs the workspace, builds the packages the SPA imports, then the SPA, and skips all of it when no input changed since its last build.
+The script installs workspace dependencies, builds imported packages, and bundles the SPA, skipping the work when no inputs changed since the last build. Set `BIFROST_SPA_FORCE=1` to force a clean rebuild.
+
+## Architecture
+
+`bifrostui` starts an embedded ASP.NET Core server on loopback (`127.0.0.1:5000` by default, with a 128 KB request header limit; see [Security and exposure](#security-and-exposure)) and opens a lightweight native window built on [Photino.NET](https://www.tryphotino.io/) pointed at `http://localhost:5000`:
+
+```text
+bifrostui
+├── ASP.NET Core server (127.0.0.1:5000)
+│   ├── /graphql                  BifrostQL GraphQL endpoint
+│   ├── /bifrost-ws               Binary WebSocket endpoint
+│   ├── /graphiql                 GraphQL playground
+│   ├── /_saved-objects           Saved queries, forms, reports, and dashboards
+│   ├── /_upload/<secret>         Binary file uploads (mounted by UseBifrostQL)
+│   ├── /_blob                    Binary blob downloads
+│   ├── /_chat                    Chat assistant (see Chat assistant)
+│   ├── /_bridge/*                Local SQL bridge (only with --enable-http-bridge)
+│   ├── /api/providers            Available database providers
+│   ├── /api/profiles             Selectable API profiles for the active connection
+│   ├── /api/databases            List databases on a server
+│   ├── /api/databases/peer-users Permitted OS users for PostgreSQL peer auth
+│   ├── /api/sqlite/*             SQLite file test and bind
+│   ├── /api/vault/*              Server-side credential vault (list and connect)
+│   ├── /api/ssh/*                SSH tunnel status and disconnect
+│   ├── /api/database/*           SQLite quickstart creation stream
+│   ├── /api/health               Server, connection, and chat status
+│   └── /api/diagnostics          Host and server versions
+└── Desktop native window
+    └── Loads http://localhost:5000
+```
+
+`GET /api/health` never returns a connection string: it reports `status`, `connected`, `provider`, `startupConnection`, `database`, `chat`, `chatProblems`, and `version`.
 
 ## Troubleshooting
 
-- **Port already in use** — When `--port` is omitted and port `5000` is occupied, `bifrostui` falls back to an OS-assigned free port and prints `Port 5000 is in use; started on port <port> instead.` When `--port` is passed explicitly and that port is taken, startup exits with code `1`; stop the process using that port or choose another with `--port <number>`.
-- **SQL Server TLS certificate rejected** — Vault-backed SQL Server connections use `Encrypt=Mandatory` and validate certificates. For a server with a self-signed or internally issued certificate on a trusted network, re-add the entry with `--trust-server-certificate` (or check **Trust Server Certificate** in the form). Against older SQL Servers whose TLS cipher suite OpenSSL 3 rejects, pass `--ssl-mode disable` to set `Encrypt=False`.
-- **Stale SPA build or version mismatch** — Open **About** in the header or call `GET /api/diagnostics` to compare `hostVersion` and `serverVersion`. Force a clean frontend rebuild with `BIFROST_SPA_FORCE=1 ./scripts/build-ui-spa.sh` and rebuild `src/BifrostQL.UI/BifrostQL.UI.csproj`.
-- **`--expose` exits with code 2 and names `ANTHROPIC_API_KEY`** — The chat assistant runs as the fixed desktop identity and relies on loopback binding, so the app refuses to expose it to the LAN. Unset `ANTHROPIC_API_KEY` in that shell or drop `--expose`.
-- **`--expose` with `--enable-http-bridge` exits with code 2** — The two flags are mutually exclusive because `--enable-http-bridge` exposes unauthenticated raw SQL execution and relies on loopback binding. Drop one of the flags.
+- **Port already in use**: When `--port` is omitted and port `5000` is occupied, `bifrostui` binds an OS-assigned free port and prints `Port 5000 is in use; started on port <port> instead.` When `--port` is passed explicitly and taken, startup exits with code `1` after printing `Port <port> is already in use, so the BifrostQL UI server could not start.` Stop the competing process or pass a different `--port`.
+- **Stale SPA build or version mismatch**: Open **About** in the header or call `GET /api/diagnostics` to compare `hostVersion` and `serverVersion`. Run `BIFROST_SPA_FORCE=1 ./scripts/build-ui-spa.sh` and rebuild `src/BifrostQL.UI/BifrostQL.UI.csproj`.
+- **`--expose` exits with code 2 naming `ANTHROPIC_API_KEY`**: Chat requires loopback binding (see [Chat assistant](#chat-assistant)). Unset `ANTHROPIC_API_KEY` or drop `--expose`.
+- **`--expose` with `--enable-http-bridge` exits with code 2**: The HTTP bridge requires loopback binding (see [Why some panes are desktop-only](#why-some-panes-are-desktop-only)). Drop one of the flags.
 
 ## Related
 
-- [App Schemas](/BifrostQL/getting-started/app-schemas/) — table lists, seed sizes, and bundled profiles for the quickstart databases.
-- [Data Workbench](/BifrostQL/guides/workbench/) — saved queries, forms, reports, charts, pivots, and dashboards in the desktop navigator.
-- [Visual Query Builder](/BifrostQL/concepts/visual-query-builder/) — how the designer builds and runs parameterized multi-table SQL over the bridge.
-- [Embeddable Data Editor](/BifrostQL/guides/embedded-editor/) — embedding `@standardbeagle/edit-db` and customizing its `--ui-*` theme tokens.
-- [Hosted SPA / API Mode](/BifrostQL/guides/hosted-spa/) — serving a Vite SPA and BifrostQL GraphQL API together in one ASP.NET Core host.
-- [Configuration Reference](/BifrostQL/reference/configuration/) — connection string formats, metadata rules, and `TrustServerCertificate`.
+- [Performance pane](/BifrostQL/guides/workbench/performance/): Explorer, Index health, Queries, Recording, Advisor, Monitor, View diff, and Data issues in the desktop app.
+- [Embeddable Data Editor](/BifrostQL/guides/embedded-editor/): Embedding `@standardbeagle/edit-db` in your own React app and customizing its `--ui-*` theme tokens.
+- [Hosted SPA / API Mode](/BifrostQL/guides/hosted-spa/): Serving a Vite SPA and BifrostQL GraphQL API together in one ASP.NET Core host.
+- [Data Workbench](/BifrostQL/guides/workbench/): Saved queries, forms, reports, charts, pivots, and dashboards in the desktop navigator.
+- [Visual Query Builder](/BifrostQL/concepts/visual-query-builder/): Multi-table query design and parameterized SQL execution.
+- [App Schemas](/BifrostQL/getting-started/app-schemas/): Full table lists, seed sizes, and bundled profiles for the eight quickstart templates.
+- [Configuration Reference](/BifrostQL/reference/configuration/): Connection string formats, metadata rules, and `TrustServerCertificate`.

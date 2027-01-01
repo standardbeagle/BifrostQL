@@ -5,6 +5,7 @@ import { PathProvider } from '@standardbeagle/virtual-router';
 import { AppShellProvider } from '@bifrostql/app-shell';
 import { EmailSegments } from './email-segments';
 import type { AppMetadataWithSegments } from './segment-definitions';
+import { answerSchemaQuery } from '../test-support/server-schema';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
@@ -80,6 +81,10 @@ function createFetchMock(identity: TestIdentity) {
   graphqlRequests = [];
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
+    const schema = answerSchemaQuery(init);
+    if (schema) {
+      return schema;
+    }
 
     if (url.includes('/auth/session')) {
       return Promise.resolve({

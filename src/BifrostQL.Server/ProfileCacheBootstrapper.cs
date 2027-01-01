@@ -67,6 +67,7 @@ namespace BifrostQL.Server
             var profileCache = new ProfileModelCache(
                 loader, read, metadataRules, additionalMetadata, registry, enumValues, operations)
             {
+                EndpointPath = endpointPath,
                 FilterTransformers = filterTransformers,
             };
             var (model, schema) = EndpointConfigurationException.From(() =>

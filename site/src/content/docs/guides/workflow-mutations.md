@@ -56,6 +56,8 @@ using BifrostQL.Core.Resolvers;
 using BifrostQL.Core.Workflows;
 using BifrostQL.Server;
 
+app.UseAuthorization(); // after app.UseBifrostQL(...), before your routes
+
 // POST /workflows/membership/renew
 app.MapPost("/workflows/membership/renew", async (
     RenewMembershipRequest request,
@@ -215,6 +217,8 @@ A workflow endpoint **must not reimplement authorization**. The repository alrea
 Because both paths terminate in the same evaluator and the same policy metadata, a permission change is made in one place — the table's `policy-*` metadata — and it applies to raw CRUD and every workflow endpoint at once.
 
 `GetBifrostUserContextAsync()` projects the request's principal into a user context; it does not enforce authentication. An unauthenticated request yields an empty context, which restricts only tables that declare tenant metadata, so the endpoint must gate authentication itself (`RequireAuthorization()` or an explicit `IsAuthenticated` check) before calling it. When an authenticated principal cannot be identified (such as a token from an OIDC issuer with no registered claim mapper, or a principal with no subject claim), `GetBifrostUserContextAsync()` throws `BifrostIdentityRejectedException` instead of returning an empty context. Catch it and return `403`, matching the GraphQL, frontend, binary, and chat mounts. Its message is a constant (`"The caller identity is not accepted by this deployment."`) and carries no issuer or claim detail. When a server dependency failed under the projection (the database the `user-context-function` or grant resolver reads is unreachable or its pool is exhausted), it throws `BifrostIdentityUnavailableException` instead: return `503` with `Retry-After`, as the mounts do, so the client retries rather than treating the caller as refused.
+
+When you gate a route with `.RequireAuthorization()`, register `builder.Services.AddAuthorization();` before `builder.Build()` and call `app.UseAuthorization();` after `app.UseBifrostQL(...)` and before your routes, or the route returns 500 or 401 even for a signed-in caller.
 
 ```csharp
 IDictionary<string, object?> userContext;

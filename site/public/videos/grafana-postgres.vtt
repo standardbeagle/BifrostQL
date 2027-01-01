@@ -1,0 +1,119 @@
+WEBVTT
+
+00:00:00.001 --> 00:00:02.288
+Mia runs the west region, and the Grafana
+
+00:00:02.288 --> 00:00:04.687
+total says eight hundred fifty-two dollars.
+
+00:00:04.687 --> 00:00:07.197
+It should be four hundred nine dollars fifty.
+
+00:00:07.197 --> 00:00:08.759
+Somebody left the WHERE out,
+
+00:00:09.059 --> 00:00:10.956
+so it counts Leo's east sales too.
+
+00:00:12.308 --> 00:00:15.017
+Both regions share one SQL Server orders table,
+
+00:00:15.017 --> 00:00:16.746
+so every panel somebody writes
+
+00:00:16.746 --> 00:00:18.245
+has to repeat that filter.
+
+00:00:19.562 --> 00:00:22.323
+BifrostQL stands in front of the database you
+
+00:00:22.323 --> 00:00:25.022
+already have. One settings line says a login
+
+00:00:25.022 --> 00:00:27.844
+only sees orders whose region matches its own.
+
+00:00:29.218 --> 00:00:31.192
+This file calls that region Tenant:
+
+00:00:31.192 --> 00:00:32.715
+Mia's west login gets west.
+
+00:00:32.715 --> 00:00:34.238
+It opens the Postgres port.
+
+00:00:36.450 --> 00:00:39.516
+In Grafana, a new PostgreSQL data source points
+
+00:00:39.516 --> 00:00:42.387
+at BifrostQL's address and signs in as west.
+
+00:00:42.687 --> 00:00:44.276
+Grafana has no idea there's
+
+00:00:44.276 --> 00:00:45.629
+a SQL Server behind it.
+
+00:00:46.125 --> 00:00:47.581
+We press Save and test,
+
+00:00:47.881 --> 00:00:49.894
+and the database connection is OK.
+
+00:00:53.194 --> 00:00:55.450
+Here's that same query with no WHERE.
+
+00:00:55.450 --> 00:00:56.914
+Grafana totals the rows.
+
+00:00:58.367 --> 00:01:00.485
+For sales by status, open and shipped,
+
+00:01:00.735 --> 00:01:02.228
+the Postgres port won't sum
+
+00:01:02.228 --> 00:01:04.219
+or GROUP BY. A SQL Server view does.
+
+00:01:04.219 --> 00:01:06.265
+This settings line filters by region.
+
+00:01:08.589 --> 00:01:10.333
+On Mia's dashboard, the panel
+
+00:01:10.333 --> 00:01:12.378
+that said eight fifty-two now says
+
+00:01:12.628 --> 00:01:14.684
+four hundred nine dollars fifty:
+
+00:01:14.684 --> 00:01:16.162
+three orders, all west.
+
+00:01:16.685 --> 00:01:19.247
+Leo's dashboard is the same one on a second
+
+00:01:19.247 --> 00:01:21.809
+data source that signs in as east. It shows
+
+00:01:22.109 --> 00:01:24.970
+four hundred forty-two dollars fifty: two orders.
+
+00:01:26.648 --> 00:01:28.745
+We add a ninety-dollar west order
+
+00:01:28.745 --> 00:01:30.588
+in SQL Server. Refresh Mia's,
+
+00:01:30.888 --> 00:01:33.959
+and it's four hundred ninety-nine dollars fifty.
+
+00:01:33.959 --> 00:01:35.943
+Refresh Leo's: nothing changed.
+
+00:01:37.316 --> 00:01:39.567
+Nobody has to type that region filter,
+
+00:01:39.567 --> 00:01:40.989
+so nobody can forget it.
+

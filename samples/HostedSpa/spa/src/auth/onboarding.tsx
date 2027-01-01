@@ -17,7 +17,7 @@ export function Onboarding() {
         admin credentials created during setup to get started.
       </p>
       <p>
-        The seeded username and password are listed in your deployment docs —
+        The seeded email and password are listed in your deployment docs —
         once you are signed in you can change them and invite the rest of your
         club&apos;s officers.
       </p>

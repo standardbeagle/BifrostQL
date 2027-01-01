@@ -1,4 +1,5 @@
 import { BinaryReader, BinaryWriter, WireType } from "@bufbuild/protobuf/wire";
+import { joinErrors } from "./join-errors.js";
 import {
   CHUNK_FIELD,
   ChunkReassembler,
@@ -1934,7 +1935,7 @@ export class BifrostBinaryClient implements StreamingClientInternals {
       queue.error(
         new Error(
           response.errors.length > 0
-            ? response.errors.join("; ")
+            ? joinErrors(response.errors)
             : `Server error for request ${response.requestId}`
         )
       );

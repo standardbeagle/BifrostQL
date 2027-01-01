@@ -87,7 +87,9 @@ public class FtsSearchPredicateTests
 
         // The pinned semantic: terms are conjunctive. The two per-term predicates are
         // joined by AND, never OR (an OR would widen the result set).
-        sql.Should().Contain(" AND ");
+        // PostgreSQL ANDs the two tsqueries with && instead: a stopword parses to an empty
+        // query, which && drops and a separate @@ answers with false.
+        sql.Should().Contain(flavor == SqlFlavor.Postgres ? " && " : " AND ");
         sql.Should().NotContain(" OR ");
         _ = flavor;
     }
@@ -147,6 +149,35 @@ public class FtsSearchPredicateTests
         sql.Should().Contain("MATCH(`Articles`.`Title`, `Articles`.`Body`) AGAINST(@p0 IN BOOLEAN MODE)");
         sql.Should().Contain("AGAINST(@p1 IN BOOLEAN MODE)");
         parameters.Should().HaveCount(2);
+    }
+
+    [Theory]
+    [InlineData("the fox", 0)]
+    [InlineData("fox THE", 1)]
+    [InlineData("\"of the\" fox", 0)]
+    public void Search_MySql_StopwordBesideASearchableTerm_IsOptional(string search, int stopword)
+    {
+        var (sql, parameters) = RenderSearch(MySqlDialect.Instance, search);
+
+        string Match(int p) => $"MATCH(`Articles`.`Title`, `Articles`.`Body`) AGAINST(@p{p} IN BOOLEAN MODE)";
+        var optional = $"({Match(stopword)} OR (@@innodb_ft_enable_stopword = 1 AND " +
+            "COALESCE(@@innodb_ft_server_stopword_table, '') = '' AND COALESCE(@@innodb_ft_user_stopword_table, '') = ''))";
+        sql.Should().Be(stopword == 0
+            ? $"({optional} AND {Match(1)})"
+            : $"({Match(0)} AND {optional})");
+        parameters.Should().HaveCount(2, "the stopword is still searched for, and still bound");
+    }
+
+    [Theory]
+    [InlineData("the")]
+    [InlineData("the of")]
+    [InlineData("& fox")]
+    public void Search_MySql_NoTermIsOptional_WithoutASearchableTermOrAStopword(string search)
+    {
+        // With every term optional the search would match the whole table.
+        var (sql, _) = RenderSearch(MySqlDialect.Instance, search);
+
+        sql.Should().NotContain(" OR ");
     }
 
     [Fact]
@@ -289,7 +320,10 @@ public class FtsSearchPredicateTests
         const string tsvector =
             "(to_tsvector('english'::regconfig, coalesce(\"Articles\".\"Title\", '') || ' ' || coalesce(\"Articles\".\"Body\", '')))";
         rendered.Where.Should().Be(
-            $"({tsvector} @@ plainto_tsquery('english'::regconfig, @p0) AND {tsvector} @@ phraseto_tsquery('english'::regconfig, @p1))");
+            $"({tsvector} @@ (plainto_tsquery('english'::regconfig, @p0) && phraseto_tsquery('english'::regconfig, @p1)) AND " +
+            "(numnode(phraseto_tsquery('english'::regconfig, @p1)) = 0" +
+            " OR to_tsvector('english'::regconfig, coalesce(\"Articles\".\"Title\", '')) @@ phraseto_tsquery('english'::regconfig, @p1)" +
+            " OR to_tsvector('english'::regconfig, coalesce(\"Articles\".\"Body\", '')) @@ phraseto_tsquery('english'::regconfig, @p1)))");
         rendered.Parameters.Select(p => p.Value).Should().Equal(new object[] { "lazy", "brown dog" },
             "only the terms are bound; the configuration is not a parameter");
     }

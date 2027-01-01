@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from '@standardbeagle/virtual-router';
 import {
   FieldControl,
-  entityKeyToQueryName,
   useAppMetadata,
   useSession,
 } from '@bifrostql/app-shell';
@@ -14,6 +13,7 @@ import {
 } from '@bifrostql/react';
 import { buildMemberFormFields } from './member-form-fields';
 import { useWriteFeedback, WriteFeedbackRegion } from '../common/write-feedback';
+import { useQueryNames, withQueryNames } from '../common/query-names';
 
 /** Qualified entity key of the members entity in the app-metadata overlay. */
 const MEMBERS_ENTITY_KEY = 'main.members';
@@ -52,7 +52,8 @@ const CREATE_PARAM = 'new';
  * Must be mounted within an `AppShellProvider` and is intended to sit inside
  * `AppLayout` / `ProtectedRoute`.
  */
-export function MemberForm() {
+function MemberFormScreen() {
+  const resolveName = useQueryNames();
   const navigate = useNavigate();
   const params = useParams();
   const { entities, isLoading: metadataLoading, isError, error } =
@@ -65,8 +66,8 @@ export function MemberForm() {
 
   const entity = entities[MEMBERS_ENTITY_KEY];
   const queryName = useMemo(
-    () => entityKeyToQueryName(MEMBERS_ENTITY_KEY),
-    [],
+    () => resolveName(MEMBERS_ENTITY_KEY),
+    [resolveName],
   );
 
   const canWrite = permissions.includes(MEMBERS_WRITE);
@@ -239,3 +240,5 @@ export function MemberForm() {
     </section>
   );
 }
+
+export const MemberForm = withQueryNames(MemberFormScreen);

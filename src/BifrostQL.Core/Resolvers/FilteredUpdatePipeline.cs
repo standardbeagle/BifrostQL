@@ -79,6 +79,8 @@ namespace BifrostQL.Core.Resolvers
                     throw new BifrostExecutionError("Filtered update cannot set a primary-key column.");
 
             var userFilter = whereArg is null ? null : TableFilter.FromObject(whereArg, table);
+            // The caller names enum members here as in a read filter; translate them as a read does.
+            ctx.Model.EnumColumns?.RewriteFilterValues(userFilter, table);
             if (userFilter is null)
                 throw new BifrostExecutionError(
                     "Filtered update requires a non-empty 'where'. A whole-table update must be written as an explicit filter.");

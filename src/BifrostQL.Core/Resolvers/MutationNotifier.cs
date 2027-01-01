@@ -52,7 +52,7 @@ namespace BifrostQL.Core.Resolvers
             var errors = await hooks.RunAsync(context with { Result = null });
 
             if (errors.Count > 0)
-                throw new BifrostExecutionError(string.Join("; ", errors));
+                throw new BifrostExecutionError(RefusalText.Join(errors));
         }
 
         /// <summary>

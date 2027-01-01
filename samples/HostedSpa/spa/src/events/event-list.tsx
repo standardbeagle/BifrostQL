@@ -2,12 +2,12 @@ import { useMemo } from 'react';
 import { useNavigate } from '@standardbeagle/virtual-router';
 import {
   buildColumns,
-  entityKeyToQueryName,
   useAppMetadata,
   useSession,
 } from '@bifrostql/app-shell';
 import { BifrostTable } from '@bifrostql/react';
 import type { RowAction } from '@bifrostql/react';
+import { useQueryNames, withQueryNames } from '../common/query-names';
 
 /** Qualified entity key of the events entity in the overlay. */
 const EVENTS_ENTITY_KEY = 'main.events';
@@ -34,15 +34,16 @@ const MEMBERS_WRITE = 'main.members.write';
  * Mirrors the `PlanList` screen structure. Must be mounted within an
  * `AppShellProvider`, inside `AppLayout` / `ProtectedRoute`.
  */
-export function EventList() {
+function EventListScreen() {
+  const resolveName = useQueryNames();
   const navigate = useNavigate();
   const { entities, isLoading, isError, error } = useAppMetadata();
   const { permissions } = useSession();
 
   const entity = entities[EVENTS_ENTITY_KEY];
   const queryName = useMemo(
-    () => entityKeyToQueryName(EVENTS_ENTITY_KEY),
-    [],
+    () => resolveName(EVENTS_ENTITY_KEY),
+    [resolveName],
   );
 
   const columns = useMemo(
@@ -107,3 +108,5 @@ export function EventList() {
     </section>
   );
 }
+
+export const EventList = withQueryNames(EventListScreen);

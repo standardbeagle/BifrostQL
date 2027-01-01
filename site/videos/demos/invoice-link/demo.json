@@ -1,0 +1,88 @@
+{
+  "name": "invoice-link",
+  "posterAt": 50,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5467/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5467/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Open an invoice without an account",
+      "sub": "BifrostQL is a .NET library that serves your SQL schema as a GraphQL API and lets views open by token without sign-in.",
+      "dur": 3.2
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Here's a drawing of Ada Park's phone. Change 1 to 2 in the invoice link, <#0.2#> and somebody else's invoice opens."
+      },
+      {
+        "id": "n2",
+        "text": "Ada won't sign up for one invoice, so the link swaps the number for a long random secret. BifrostQL is a .NET library, and this whole twelve-line host program serves your SQL schema as a GraphQL API."
+      },
+      {
+        "id": "n3",
+        "text": "Whoever has the link can read only rows matching its secret. Every order gets its own random secret. A link reads only what we put in a view, so we make one for the invoice and one for its items."
+      },
+      {
+        "id": "n4",
+        "text": "In appsettings.json, /i/ loads without sign-in, both views match their token column to that secret, and orders hides it. The shop's page reads the link. BifrostQL doesn't make that page."
+      },
+      {
+        "id": "n5",
+        "text": "In a fresh browser with no session, Ada's link <#0.2#> opens Invoice 1: one trail tent, two headlamps, 313.00.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n6",
+        "text": "The query filters both views by this secret. What's after the hash isn't in the address the browser asks for. The page then sends it in the request body."
+      },
+      {
+        "id": "n7",
+        "text": "Without signing in, asking for orders or the invoice view with no secret returns <#0.2#> 401. A made-up secret of the right length gives two empty lists.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n8",
+        "text": "Signed-in staff still read orders, <#0.2#> but link_token isn't there. Otherwise, they'd see everybody's links.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n9",
+        "text": "If a link leaks, one UPDATE gives order 1 a new secret. The old link says <#0.2#> \"This link no longer opens an invoice.\" The new one opens it.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n10",
+        "text": "Ada has their invoice, and there's no 1 to change to 2."
+      }
+    ]
+  }
+}

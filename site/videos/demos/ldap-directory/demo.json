@@ -1,0 +1,96 @@
+{
+  "name": "ldap-directory",
+  "posterAt": 66.5,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5411/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5411/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Your users table as an LDAP directory",
+      "sub": "BifrostQL is a .NET library that stands in front of your SQL database and serves it as an LDAP directory."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Grafana wants an LDAP directory for sign-in. Everybody's already in Sam's SQL Server staff table, and a second list goes stale the day somebody leaves. <#0.2#> BifrostQL lets that table be the directory."
+      },
+      {
+        "id": "n2",
+        "text": "Here are staff and teams. Mia's in managers, Leo's in warehouse, and Priya's in support."
+      },
+      {
+        "id": "n3",
+        "text": "BifrostQL is a .NET library. Its settings file maps staff to people in the directory and teams to groups. password_hash is used to check the sign-in and is never handed out."
+      },
+      {
+        "id": "n4",
+        "text": "Staff already has its own password hashes, so Sam writes two short classes. One reads the hash and active flag. The other checks a password against the hash.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n5",
+        "text": "Mia signs in and runs ldapsearch for Leo. Leo Grant comes back with an email address and the group warehouse, <#0.2#> all straight from SQL Server.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n6",
+        "text": "Ask for mail and the password hash, <#0.2#> and only mail comes back. A wrong password gets Invalid credentials."
+      },
+      {
+        "id": "n7",
+        "text": "Grafana's LDAP settings point at BifrostQL. People in managers become Admins. Everybody else is a Viewer."
+      },
+      {
+        "id": "n7b",
+        "text": "Mia's signed in. Grafana shows the role Admin."
+      },
+      {
+        "id": "n7c",
+        "text": "Leo, then Priya, sign in as Viewers."
+      },
+      {
+        "id": "n8",
+        "text": "One update moves Leo to managers. The next time Leo signs in, <#0.2#> it's as an Admin. Nobody touched a second list.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n9",
+        "text": "Priya leaves. Sam sets active to zero. Grafana only asks LDAP at sign-in, so open sessions stay open, <#0.2#> but Priya's next sign-in is refused.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n10",
+        "at": "card-outro+0.35",
+        "text": "Grafana gets its directory. Sam keeps one list: the staff table."
+      }
+    ]
+  }
+}

@@ -424,6 +424,17 @@ public sealed class WritePathTableIdentityTests : IAsyncLifetime
         _storage.DeletedKeys.Should().ContainSingle().Which.Should().Be("arch-doc.bin");
     }
 
+    [Fact]
+    public async Task FileDelete_BareNameOfTwoTables_IsTheOneTheCallerIsShown()
+    {
+        _model.GetTableFromDbName("sales", "docs").Metadata[MetadataKeys.Policy.Actions] = "read[boss], update[boss]";
+
+        (await new FileDeleteResolver(_storageService).ResolveAsync(FileContext("docs", "1"))).Should().Be(true);
+
+        (await Scalar("SELECT file_data FROM archive.docs WHERE id = 1")).Should().BeNull();
+        (await Scalar("SELECT file_data FROM sales.docs WHERE id = 1")).Should().Be(Pointer("sale-doc.bin"));
+    }
+
     // ---- fixture plumbing ----------------------------------------------------
 
     /// <summary>

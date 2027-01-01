@@ -1,6 +1,7 @@
-import { useContext, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { BifrostContext } from '@bifrostql/react';
 import { useSession } from '@bifrostql/app-shell';
+import { useNavigate } from '@standardbeagle/virtual-router';
 import { Onboarding } from './onboarding';
 
 /**
@@ -41,7 +42,7 @@ function resolveAuthUrl(graphqlEndpoint: string, path: string): string {
  *
  * Rendered by the `/login` route, which the app's {@link ProtectedRoute} gates
  * redirect to when the session is unauthenticated. Submitting the form posts
- * the username/password to `/auth/login` with `credentials: 'include'` so the
+ * `{ login, password }` to `/auth/login` with `credentials: 'include'` so the
  * host can issue its auth cookie. A 200 from `/auth/login` is not on its own
  * proof that the operator is signed in — the cookie can still be rejected
  * (cross-origin, `SameSite`) or the read-session endpoint can fail — so the
@@ -49,7 +50,8 @@ function resolveAuthUrl(graphqlEndpoint: string, path: string): string {
  * refreshes the shared session via {@link useSession} to flip the app's gates.
  * A failed login, or a login whose session never opens, surfaces inline and
  * re-enables the form; the submit button stays disabled until the session has
- * actually resolved, so the form cannot be double-submitted in the gap.
+ * actually resolved, so the form cannot be double-submitted in the gap. Once the
+ * shared session is authenticated the screen navigates to `/`.
  *
  * The screen also composes the {@link Onboarding} panel so a first-run operator
  * sees the "sign in with the seeded admin credentials" guidance alongside the
@@ -61,11 +63,19 @@ export function Login() {
     throw new Error('Login must be used within a BifrostProvider');
   }
 
-  const { refresh } = useSession();
-  const [username, setUsername] = useState('');
+  const { refresh, isAuthenticated } = useSession();
+  const navigate = useNavigate();
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  // `/login` is a route of its own, so a signed-in session has to leave it.
+  useEffect(() => {
+    if (isAuthenticated) {
+      navigate('/');
+    }
+  }, [isAuthenticated, navigate]);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -78,7 +88,7 @@ export function Login() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
-          body: JSON.stringify({ username, password }),
+          body: JSON.stringify({ login: email, password }),
         },
       );
 
@@ -108,8 +118,8 @@ export function Login() {
       }
 
       // The session is real: drop the password and refresh the shared session
-      // so the app's gates re-evaluate. `submitting` stays set — the gates
-      // replace this screen, and until they do the form must not re-submit.
+      // so the app's gates re-evaluate. `submitting` stays set — the app
+      // leaves this screen, and until it does the form must not re-submit.
       setPassword('');
       refresh();
     } catch {
@@ -123,12 +133,13 @@ export function Login() {
       <h1>Sign in to Membership Manager</h1>
       <form data-testid="login-form" onSubmit={handleSubmit}>
         <div>
-          <label htmlFor="login-username">Username</label>
+          <label htmlFor="login-email">Email</label>
           <input
-            id="login-username"
-            name="username"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
+            id="login-email"
+            name="email"
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
             autoComplete="username"
           />
         </div>

@@ -36,6 +36,7 @@ public sealed class WorkflowTriggerHost : IStateTransitionObserver, IMutationObs
         if (Resolvers.MutationNotifier.IsWorkflowTriggerSuppressed(userContext))
             return;
 
+        using var write = WriteEndpoint.Enter(transition.Model);
         foreach (var workflow in Matching("on-state-transition", (candidate, payload) =>
                  MatchesTable(candidate, payload, transition.Model, transition.Table)
                  && Matches(payload, "from", transition.From)
@@ -58,6 +59,7 @@ public sealed class WorkflowTriggerHost : IStateTransitionObserver, IMutationObs
         var action = context.MutationType.ToString().ToLowerInvariant();
         var model = context.Model
             ?? throw new InvalidOperationException("A mutation observer context carries no model; workflow trigger tables cannot be resolved.");
+        using var write = WriteEndpoint.Enter(model);
         foreach (var workflow in Matching("on-mutation", (candidate, payload) =>
                  MatchesTable(candidate, payload, model, context.Table)
                  && Matches(payload, "action", action)))
@@ -99,8 +101,9 @@ public sealed class WorkflowTriggerHost : IStateTransitionObserver, IMutationObs
         IDictionary<string, object?> userContext,
         CancellationToken cancellationToken)
     {
-        var scopedContext = UserContexts.Copy(userContext);
-        // The reason was given for the write that set the workflow off, not for what the workflow does.
+        // The workflow's writes are the caller's: neither the engine's marks nor the reason given
+        // for the write that set the workflow off speaks of them.
+        var scopedContext = UserContexts.Copy(EngineWriteMarks.Without(userContext));
         scopedContext.Remove(Modules.StateAudit.TransitionReason.UserContextKey);
         scopedContext[SuppressTriggersKey] = WorkflowTriggerSuppression.Instance;
         await _runner.RunAsync(workflow, inputs, scopedContext, cancellationToken);

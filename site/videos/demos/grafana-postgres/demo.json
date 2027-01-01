@@ -1,0 +1,96 @@
+{
+  "name": "grafana-postgres",
+  "posterAt": 72.0,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5361/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5361/",
+      "script": "./segments/film.mjs",
+      "keep": [
+        [
+          "mark:open",
+          "end"
+        ]
+      ],
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "One config behind every panel",
+      "sub": "BifrostQL stands in front of your SQL database, enforces your row rules, and speaks Postgres to tools like Grafana."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Mia runs the west region, and the Grafana total says eight hundred fifty-two dollars. It should be four hundred nine dollars fifty. Somebody left the WHERE out, <#0.2#> so it counts Leo's east sales too."
+      },
+      {
+        "id": "n2",
+        "text": "Both regions share one SQL Server orders table, so every panel somebody writes has to repeat that filter."
+      },
+      {
+        "id": "n3",
+        "text": "BifrostQL stands in front of the database you already have. One settings line says a login only sees orders whose region matches its own."
+      },
+      {
+        "id": "n4",
+        "text": "This file calls that region Tenant: Mia's west login gets west. It opens the Postgres port."
+      },
+      {
+        "id": "n5",
+        "text": "In Grafana, a new PostgreSQL data source points at BifrostQL's address and signs in as west. <#0.2#> Grafana has no idea there's a SQL Server behind it."
+      },
+      {
+        "id": "n6",
+        "text": "We press Save and test, <#0.2#> and the database connection is OK."
+      },
+      {
+        "id": "n7",
+        "text": "Here's that same query with no WHERE. Grafana totals the rows."
+      },
+      {
+        "id": "n8",
+        "text": "For sales by status, open and shipped, <#0.15#> the Postgres port won't sum or GROUP BY. A SQL Server view does. This settings line filters by region.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n9",
+        "text": "On Mia's dashboard, the panel that said eight fifty-two now says <#0.15#> four hundred nine dollars fifty: three orders, all west.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n10",
+        "text": "Leo's dashboard is the same one on a second data source that signs in as east. It shows <#0.2#> four hundred forty-two dollars fifty: two orders.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n11",
+        "text": "We add a ninety-dollar west order in SQL Server. Refresh Mia's, <#0.2#> and it's four hundred ninety-nine dollars fifty. Refresh Leo's: nothing changed.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n12",
+        "at": "card-outro+0.35",
+        "text": "Nobody has to type that region filter, so nobody can forget it."
+      }
+    ]
+  }
+}

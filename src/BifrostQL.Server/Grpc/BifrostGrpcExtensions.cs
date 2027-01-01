@@ -2,6 +2,7 @@ using BifrostQL.Core.Observers;
 using Grpc.AspNetCore.Server.Model;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
@@ -170,6 +171,14 @@ namespace BifrostQL.Server.Grpc
             var options = endpoints.ServiceProvider.GetRequiredService<GrpcWireOptions>();
             GrpcListenerIsolation.GuardGrpcEndpoints(endpoints.MapGrpcService<BifrostDynamicGrpcService>(), options);
             GrpcListenerIsolation.GuardGrpcEndpoints(endpoints.MapGrpcService<GrpcReflectionService>(), options);
+            // What is left under the service's path is no gRPC call and names no method: 404 here, as
+            // for a method that is not available to the caller, and not the host's fallback page.
+            var service = endpoints.ServiceProvider.GetRequiredService<GrpcContractProvider>().ServiceFullName;
+            endpoints.Map($"/{service}/{{**rest}}", http =>
+            {
+                http.Response.StatusCode = StatusCodes.Status404NotFound;
+                return Task.CompletedTask;
+            });
         }
     }
 }

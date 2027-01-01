@@ -1,0 +1,116 @@
+WEBVTT
+
+00:00:00.209 --> 00:00:02.219
+Ada Park calls: how many does the Trail
+
+00:00:02.219 --> 00:00:04.023
+tent sleep, what does it look like,
+
+00:00:04.023 --> 00:00:05.775
+and what does the camp stove burn?
+
+00:00:06.075 --> 00:00:10.305
+Ben's query gives squashed JSON and "395 bytes".
+
+00:00:10.820 --> 00:00:13.248
+BifrostQL is a .NET library that serves
+
+00:00:13.248 --> 00:00:14.992
+your SQL database as an API,
+
+00:00:14.992 --> 00:00:16.922
+with this desktop app included.
+
+00:00:16.922 --> 00:00:19.288
+Ben opens the same product_docs table.
+
+00:00:20.023 --> 00:00:22.596
+First, how many does the Trail tent sleep?
+
+00:00:22.596 --> 00:00:23.882
+Ben checks its Specs.
+
+00:00:24.372 --> 00:00:26.013
+That's much easier to read.
+
+00:00:26.263 --> 00:00:28.766
+The panel lays it out: sleeps 2,
+
+00:00:28.766 --> 00:00:31.504
+weighs 2.4 kilos, green and orange.
+
+00:00:31.996 --> 00:00:34.651
+Turns out the supplier just told Ben it sleeps
+
+00:00:34.651 --> 00:00:37.306
+three. Ben hits Edit, bumps 2 to 3, and saves.
+
+00:00:39.409 --> 00:00:41.608
+Right away, the panel shows 3.
+
+00:00:42.894 --> 00:00:45.720
+To see what it looks like, Ben pulls up Content.
+
+00:00:46.235 --> 00:00:48.318
+There's the whole tent right on screen.
+
+00:00:48.568 --> 00:00:51.173
+That beats staring at "395 bytes".
+
+00:00:51.663 --> 00:00:53.257
+How does BifrostQL know
+
+00:00:53.257 --> 00:00:55.197
+it's a picture? In Hex view,
+
+00:00:55.497 --> 00:00:58.578
+the three bytes after the first,
+
+00:00:58.578 --> 00:01:01.852
+50 4E 47, are the letters P, N, G.
+
+00:01:02.348 --> 00:01:03.786
+That leaves Ada's question
+
+00:01:03.786 --> 00:01:05.556
+about what the camp stove burns.
+
+00:01:05.556 --> 00:01:07.879
+Its manual is a PDF, sitting one row down.
+
+00:01:08.387 --> 00:01:10.361
+It renders right in the panel.
+
+00:01:10.361 --> 00:01:11.874
+Ben flips to Next page,
+
+00:01:12.124 --> 00:01:14.122
+and page two answers it: gas,
+
+00:01:14.122 --> 00:01:15.844
+from a screw-on canister.
+
+00:01:17.177 --> 00:01:19.109
+Ben runs the first query again.
+
+00:01:19.409 --> 00:01:21.318
+The raw line now says sleeps 3:
+
+00:01:21.318 --> 00:01:23.535
+the edit went into the table itself.
+
+00:01:24.923 --> 00:01:27.673
+Your own app can show the same picture too.
+
+00:01:27.673 --> 00:01:30.168
+It lives at /_blob/product_docs/content
+
+00:01:30.168 --> 00:01:31.383
+with the row's I.D.
+
+00:01:32.283 --> 00:01:33.905
+Ada gets all three answers,
+
+00:01:33.905 --> 00:01:35.887
+and nobody reads raw bytes aloud.
+

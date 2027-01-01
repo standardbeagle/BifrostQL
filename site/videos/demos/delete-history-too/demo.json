@@ -1,0 +1,79 @@
+{
+  "name": "delete-history-too",
+  "posterAt": 45.0,
+  "setup": {
+    "upstream": "./upstream.mjs",
+    "waitFor": "http://127.0.0.1:5551/",
+    "upstreamReadyMs": 180000
+  },
+  "segments": [
+    {
+      "id": "film",
+      "type": "browser",
+      "raw": true,
+      "contentFrame": "app",
+      "url": "http://127.0.0.1:5551/",
+      "script": "./segments/film.mjs",
+      "endAt": "mark:tagline-0.7"
+    },
+    {
+      "id": "card-outro",
+      "title": "Delete it, and its history too",
+      "sub": "BifrostQL reads your SQL database, serves it as a GraphQL API, and purges expired rows and their history trail on a schedule."
+    }
+  ],
+  "narration": {
+    "segments": [
+      {
+        "id": "n1",
+        "text": "Here's the customers table in SQL Server. BifrostQL reads the shop's SQL database and serves it as a GraphQL API. Customer Dev Rao asks to be deleted. Dana runs the shop and deletes him, <#0.2#> so he's gone from the list."
+      },
+      {
+        "id": "n2",
+        "text": "In SQL Server, though, Dev's still there. His row is only marked deleted, <#0.2#> and the history table still holds both of his email addresses."
+      },
+      {
+        "id": "n3",
+        "text": "So we add one rule on customers, setting retain to 30 days. Marked rows past 30 days get deleted for good."
+      },
+      {
+        "id": "n4",
+        "text": "A pass runs at startup and hourly after. Nothing's old enough yet, so it logs one table swept, <#0.15#> zero rows purged."
+      },
+      {
+        "id": "n5",
+        "text": "Nobody's waiting 31 days, so we move the date back in SQL and restart. It logs one row purged, <#0.2#> one failed. Dev's row is gone, and his trail is one erase line with a time, his I.D., and no values."
+      },
+      {
+        "id": "n6",
+        "text": "The row that failed is Ada, another customer Dana deleted. Her orders point at her, so SQL Server refuses, <#0.2#> and the purge leaves them alone.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n7",
+        "text": "Someone has to decide. Petra may delete for good, so she removes Ada's orders and items. The next pass takes Ada: <#0.2#> one row purged, zero failed.",
+        "minimax": {
+          "emotion": "happy"
+        }
+      },
+      {
+        "id": "n8",
+        "text": "Look in sessions, <#0.2#> and ada@example.com is still there. No rule names sessions, so nothing touches it."
+      },
+      {
+        "id": "n9",
+        "text": "Cleanup takes a rule per table, a decision per child table, and a list of what the purge doesn't reach, <#0.2#> backups first.",
+        "minimax": {
+          "emotion": "calm"
+        }
+      },
+      {
+        "id": "n10",
+        "at": "card-outro+0.35",
+        "text": "Dev's row and trail are gone, and Dana knows what stays."
+      }
+    ]
+  }
+}

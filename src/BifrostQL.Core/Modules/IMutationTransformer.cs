@@ -135,7 +135,7 @@ public sealed class MutationTransformResult
     {
         if (Errors.Length == 0)
             return;
-        throw new Resolvers.BifrostExecutionError(string.Join("; ", Errors))
+        throw new Resolvers.BifrostExecutionError(Resolvers.RefusalText.Join(Errors))
         {
             ErrorCode = ErrorCode,
             IsDeclaredRefusal = DeclaredRefusal,

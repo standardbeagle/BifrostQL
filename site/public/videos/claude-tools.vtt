@@ -1,0 +1,110 @@
+WEBVTT
+
+00:00:00.199 --> 00:00:02.097
+This shop's app has a Claude chat.
+
+00:00:02.097 --> 00:00:04.107
+Wes covers the west region and asks,
+
+00:00:04.107 --> 00:00:05.950
+"How many orders are still open?"
+
+00:00:06.662 --> 00:00:08.880
+Claude can't answer, which is fair.
+
+00:00:08.880 --> 00:00:11.415
+Orders sit in SQL Server behind the app,
+
+00:00:11.715 --> 00:00:13.391
+and nothing lets Claude in.
+
+00:00:14.887 --> 00:00:17.278
+To look things up, Claude uses tools: name,
+
+00:00:17.278 --> 00:00:19.557
+description, and every input spelled out.
+
+00:00:19.557 --> 00:00:22.114
+You'd write this by hand, with the code behind
+
+00:00:22.114 --> 00:00:24.505
+it, and change both when the table changes.
+
+00:00:24.893 --> 00:00:27.124
+BifrostQL, the .NET library running
+
+00:00:27.124 --> 00:00:29.609
+this chat in front of the SQL database,
+
+00:00:29.609 --> 00:00:31.840
+writes it from the table's columns.
+
+00:00:33.357 --> 00:00:35.810
+In appsettings.json, orders already
+
+00:00:35.810 --> 00:00:37.912
+has a tenant filter on region.
+
+00:00:37.912 --> 00:00:40.084
+We add chat-connector: explore,
+
+00:00:40.384 --> 00:00:43.078
+giving Claude tools like explore_orders to look
+
+00:00:43.078 --> 00:00:45.543
+up rows and aggregate_orders to count them.
+
+00:00:46.996 --> 00:00:48.891
+Wes asks again. Claude calls
+
+00:00:48.891 --> 00:00:50.785
+aggregate_orders and answers
+
+00:00:51.085 --> 00:00:53.975
+two. SQL Server shows two open orders in west,
+
+00:00:53.975 --> 00:00:56.803
+one in east. The tenant filter keeps the east
+
+00:00:56.803 --> 00:00:59.693
+order away from Claude, because Wes is asking.
+
+00:01:02.226 --> 00:01:03.857
+For pictures, a second line
+
+00:01:03.857 --> 00:01:05.790
+on products adds chat-connector:
+
+00:01:05.790 --> 00:01:08.145
+media with picture and caption columns,
+
+00:01:08.145 --> 00:01:09.474
+making media_products.
+
+00:01:09.474 --> 00:01:11.286
+Customers gets no line at all.
+
+00:01:12.819 --> 00:01:15.245
+Wes types, "Show me the trail tent."
+
+00:01:15.245 --> 00:01:17.131
+Claude calls media_products,
+
+00:01:17.431 --> 00:01:19.212
+and the picture appears in the chat.
+
+00:01:20.801 --> 00:01:23.743
+Next, Wes asks for Ada Park's email address.
+
+00:01:24.043 --> 00:01:25.443
+With no tool for customers,
+
+00:01:25.443 --> 00:01:27.205
+Claude says it can't look that up.
+
+00:01:28.816 --> 00:01:30.704
+Claude counts open orders for Wes,
+
+00:01:30.704 --> 00:01:32.536
+using only tables the shop chose.
+

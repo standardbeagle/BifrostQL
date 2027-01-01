@@ -114,6 +114,11 @@ namespace BifrostQL.Core.Forms
 
             var isRequired = BifrostFormBuilder.IsFieldRequired(column, metadata);
 
+            // A cleared checkbox posts nothing, and means false. Only a column the host marked
+            // required must be checked.
+            if (metadata?.Required != true && TypeMapper.IsBooleanType(column.EffectiveDataType))
+                return true;
+
             if (isRequired && string.IsNullOrEmpty(value))
             {
                 errors.Add(new ValidationError(column.ColumnName, $"{FormatLabel(column.ColumnName)} is required"));

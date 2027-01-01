@@ -211,7 +211,7 @@ namespace BifrostQL.Core.Model
         /// <remarks>
         /// Detection rules:
         /// <list type="bullet">
-        /// <item>"Data Source=*.db" or "Data Source=:memory:" or "Filename=" -> SQLite</item>
+        /// <item>"Data Source=*.db", "Data Source=:memory:", "Data Source=file:..." (a SQLite URI) or "Filename=" -> SQLite</item>
         /// <item>"Host=" or "Username=" (PostgreSQL-style keys) -> PostgreSQL</item>
         /// <item>"Uid=", "Port=" or "SslMode=" (MySQL-style keys) -> MySQL</item>
         /// <item>"Server=" (port as "host,1433"), "Data Source=", "Initial Catalog=", "Trusted_Connection=" and other SQL Server keys -> SQL Server</item>
@@ -290,6 +290,10 @@ namespace BifrostQL.Core.Model
 
             if (parts.TryGetValue("data source", out var dataSource))
             {
+                // A path with a space or an "=" arrives quoted from a connection string builder.
+                dataSource = dataSource.Trim('"', '\'');
+                if (dataSource.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+                    return true;
                 if (string.Equals(dataSource, ":memory:", StringComparison.OrdinalIgnoreCase))
                     return true;
                 if (dataSource.EndsWith(".db", StringComparison.OrdinalIgnoreCase) ||

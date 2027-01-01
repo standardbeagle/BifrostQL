@@ -51,7 +51,7 @@ public sealed class EnumLoadingTests : IAsyncLifetime
         {
             "DROP TABLE IF EXISTS orders",
             "DROP TABLE IF EXISTS status",
-            "CREATE TABLE status (id INTEGER PRIMARY KEY, code TEXT)",
+            "CREATE TABLE status (id INTEGER PRIMARY KEY, code TEXT UNIQUE)",
             "INSERT INTO status(code) VALUES ('active'),('inactive')",
             "CREATE TABLE orders (id INTEGER PRIMARY KEY, status TEXT REFERENCES status(code))",
         };
@@ -85,5 +85,22 @@ public sealed class EnumLoadingTests : IAsyncLifetime
 
         map.TryGetEnumType(_model.GetTableFromDbName("orders"), "status", out var name).Should().BeTrue();
         name.Should().Be("statusValues");
+    }
+
+    [Fact]
+    public async Task ValuesThatShareAName_AllReadAndFilter()
+    {
+        await using (var cmd = new SqliteCommand(
+            "INSERT INTO status(code) VALUES ('on-hold'),('on hold')", _keepAlive))
+            await cmd.ExecuteNonQueryAsync();
+
+        var result = await _loader.LoadEnumValuesAsync(_model);
+        var map = EnumColumnMap.Build(_model, result.Values, result.ValueColumns);
+        var orders = _model.GetTableFromDbName("orders");
+
+        map.ValueToName(orders, "status", "on hold").Should().Be("ON_HOLD");
+        map.ValueToName(orders, "status", "on-hold").Should().Be("ON_HOLD_2", "a stored value the foreign key accepts must not read as null");
+        map.NameToValue(orders, "status", "ON_HOLD").Should().Be("on hold");
+        map.NameToValue(orders, "status", "ON_HOLD_2").Should().Be("on-hold");
     }
 }

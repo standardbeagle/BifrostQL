@@ -153,12 +153,20 @@ export function createDatabase(engine, purpose, {name: fixed} = {}) {
     : engine === 'postgres'
       ? `Host=127.0.0.1;Port=${e.port};Database=${name};Username=${e.user};Password=${e.password}`
       : `Server=127.0.0.1;Port=${e.port};Database=${name};User Id=${e.user};Password=${e.password};AllowPublicKeyRetrieval=True;SslMode=Preferred`;
+  // Which database this take made: a fixed name may belong to the next take by
+  // the time this one's teardown runs, and that one must stay.
+  const mine = !fixed ? '' : engine === 'sqlserver'
+    ? `name = '${name}' AND CONVERT(varchar(23), create_date, 126) = '${/\d{4}-\d\d-\d\dT[\d:.]+/.exec(runSql(engine, `SELECT CONVERT(varchar(23), create_date, 126) FROM sys.databases WHERE name = '${name}';\nGO\n`))[0]}'`
+    : `oid = ${/\b\d+\b/.exec(runSql(engine, `SELECT 'oid ' || oid FROM pg_database WHERE datname = '${name}';`))[0]}`;
+  const stillMine = () => !fixed || /\bstill-mine\b/.test(runSql(engine, engine === 'sqlserver'
+    ? `SELECT 'still-mine' FROM sys.databases WHERE ${mine};\nGO\n` : `SELECT 'still-mine' FROM pg_database WHERE ${mine};`));
   const db = {
     engine, name, conn,
     display: conn.replace(/(Password=)[^;]*/i, '$1•••'),
     sql: (text) => runSql(engine, text, {db: name}),
     drop: () => {
       try {
+        if (!stillMine()) return log('not dropped, a later take made its own:', name);
         if (engine === 'sqlserver') runSql(engine, `ALTER DATABASE [${name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;\nGO\nDROP DATABASE [${name}];\nGO\n`);
         else if (engine === 'postgres') runSql(engine, `DROP DATABASE IF EXISTS "${name}" WITH (FORCE);`);
         else runSql(engine, `DROP DATABASE IF EXISTS \`${name}\`;`);
@@ -195,6 +203,11 @@ async function httpOk(url,{method = 'GET', body, headers = {}, accept = () => tr
     const text = await res.text();
     return accept(text) ? text : false;
   } catch { return false; }
+}
+
+// Whether an anonymous POST is answered with this status.
+async function answers(url, status) {
+  try { return (await fetch(url, {method: 'POST', signal: AbortSignal.timeout(3000)})).status === status; } catch { return false; }
 }
 
 export async function gql(url, query, variables, headers = {}) {
@@ -237,12 +250,15 @@ export class Stage {
       const r = spawnSync(cmd, args, {cwd: root, stdio: 'inherit', ...opts});
       if (r.status !== 0) throw new Error(`${cmd} ${args.join(' ')} failed (exit ${r.status})`);
     };
-    if (pnpm && !spa) run('pnpm', ['install', '--frozen-lockfile', '--prefer-offline']);
+    // CI: after a change of packages pnpm replaces node_modules, and without a
+    // terminal it refuses to unless told that nobody is there to answer.
+    const unattended = {env: {...process.env, CI: 'true'}};
+    if (pnpm && !spa) run('pnpm', ['install', '--frozen-lockfile', '--prefer-offline'], unattended);
     if (spa) {
       // The repo's one SPA build (skips itself when its inputs are unchanged).
       // A stale bundle records a grid of NULLs. It hashes inputs with git
       // ls-files, so a synced copy needs `git init` once (remote.sh does it).
-      run('bash', ['scripts/build-ui-spa.sh']);
+      run('bash', ['scripts/build-ui-spa.sh'], unattended);
     }
     for (const p of projects) {
       const [proj, tfm] = Array.isArray(p) ? p : [p, 'net10.0'];
@@ -344,8 +360,9 @@ export class Stage {
   // and restarts: what an operator does after editing metadata. A host with
   // auth on (settings.BifrostQL.DisableAuth false plus JwtSettings) answers an
   // anonymous probe with 401: pass `readyHeaders` (a bearer token, devToken).
+  // A host whose callers sign in on camera has no such token: `readyStatus: 401`.
   async startHost(id, {db, port, provider, metadata = [], settings = {}, project = 'src/BifrostQL.Host', tfm = 'net10.0',
-    ports = [], env = {}, environment = 'Development', readyQuery = SCHEMA_PROBE, readyHeaders = {}} = {}) {
+    ports = [], env = {}, environment = 'Development', readyQuery = SCHEMA_PROBE, readyHeaders = {}, readyStatus} = {}) {
     const root = path.join(this.workDir, id);
     fs.mkdirSync(root, {recursive: true});
     const appsettings = {
@@ -363,10 +380,10 @@ export class Stage {
     const url = `http://127.0.0.1:${port}`;
     await this.stopProc(id); // a restart: free our own port first
     for (const p of [port, ...ports]) await portFree(p); // ports: the others its settings open
-    const spec = {db, port, ports, provider, metadata, settings, project, tfm, env, environment, readyQuery, readyHeaders};
+    const spec = {db, port, ports, provider, metadata, settings, project, tfm, env, environment, readyQuery, readyHeaders, readyStatus};
     const {readyMs} = await this.spawn(id, 'dotnet', [dll, '--contentRoot', root, '--urls', url], {
       env: {ASPNETCORE_ENVIRONMENT: environment, DOTNET_NOLOGO: '1', ...env},
-      ready: () => httpOk(`${url}/graphql`, {method: 'POST', headers: {'Content-Type': 'application/json', ...readyHeaders},
+      ready: () => readyStatus ? answers(`${url}/graphql`, readyStatus) : httpOk(`${url}/graphql`, {method: 'POST', headers: {'Content-Type': 'application/json', ...readyHeaders},
         body: JSON.stringify({query: readyQuery}), accept: (t) => t.includes('"data"') && !t.includes('"errors"')}),
     });
     // The command as run, relative to the repo, for a lane to show verbatim.
@@ -375,6 +392,22 @@ export class Stage {
     this.state[id] = {url, graphql: host.graphql, readyMs, appsettings: file, metadata};
     this[`_host_${id}`] = host;
     return host;
+  }
+
+  // A host's appsettings.json as it is on disk, for a settings page: the
+  // password masked, and the lines no film is about left out. Throws when a
+  // secret from the host's environment stands in the file.
+  shownSettings(id) {
+    const h = this[`_host_${id}`];
+    if (!h) throw new Error(`no host ${id}`);
+    const text = fs.readFileSync(h.appsettings, 'utf8');
+    for (const [k, v] of Object.entries(h.spec.env)) {
+      if (/key|secret|password/i.test(k) && String(v).length > 15 && text.includes(v)) throw new Error(`${k} leaked into ${id}'s appsettings.json`);
+    }
+    const a = JSON.parse(text.replace(/((?:Password|Pwd)=)[^;"]*/gi, '$1•••'));
+    delete a.Logging;
+    delete a.BifrostQL.Path; delete a.BifrostQL.Playground;
+    return a;
   }
 
   async restartHost(id, {metadata} = {}) {
@@ -622,6 +655,20 @@ export function signedIn({issuer, audience, people}) {
 // The column names of a SELECT list: the text after AS, else the expression.
 export const selectColumns = (sql) => sql.replace(/^\s*SELECT\s+(TOP\s+\d+\s+)?/i, '').split(/\s+FROM\s+/i)[0]
   .split(/,(?![^(]*\))/).map((c) => c.trim().split(/\s+AS\s+/i).pop());
+
+// The settings and environment that let a host's chat call a real model through
+// model-proxy.mjs, which has to be running. The host trusts the proxy's
+// certificate beside the machine's own; the key it sends is this run's token.
+export function modelAccess(model, port = 5440) {
+  const dir = path.join(os.homedir(), 'work/scratch/bifrost-videos/model-proxy');
+  if (!fs.existsSync(path.join(dir, 'token'))) throw new Error('no model proxy: start site/videos/stage/model-proxy.mjs first');
+  const bundle = path.join(dir, 'bundle.crt');
+  fs.writeFileSync(bundle, fs.readFileSync('/etc/ssl/certs/ca-certificates.crt', 'utf8') + fs.readFileSync(path.join(dir, 'proxy.crt'), 'utf8'));
+  return {
+    chat: {Model: model, MaxTokens: 4096, BaseUrl: `https://localhost:${port}`},
+    env: {ANTHROPIC_API_KEY: fs.readFileSync(path.join(dir, 'token'), 'utf8').trim(), SSL_CERT_FILE: bundle},
+  };
+}
 
 // Bring a stage up from a demo's upstream script with teardown on any failure.
 export async function runUpstream(name, workDir, up, {roots = []} = {}) {

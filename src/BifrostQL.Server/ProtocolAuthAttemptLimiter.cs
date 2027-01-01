@@ -69,9 +69,9 @@ namespace BifrostQL.Server
         private readonly ConcurrentDictionary<string, Window> _windows = new(StringComparer.Ordinal);
         // The shared windows for keys the full map cannot track, keyed by axis ("s:"/"p:"/"a:").
         private readonly ConcurrentDictionary<string, Window> _overflow = new(StringComparer.Ordinal);
-        // The last sign-in per account and source. Only a verified credential adds an entry, and past the
-        // account's cap its longest unused source goes. So the map is bounded by the accounts that
-        // exist, and sign-ins to one account never push out the sources of another.
+        // The last sign-in per account key, then per KnownSourceKey. Only a verified credential adds an entry,
+        // and past the account key's cap its longest unused entry goes. So the map is bounded by the accounts
+        // that exist, and sign-ins under one account key never push out the sources of another.
         private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, DateTimeOffset>> _lastSignIns = new(StringComparer.Ordinal);
         // Plain object + Monitor: the sweep needs Monitor.TryEnter, so a skipped sweep never
         // blocks an admission behind another thread's sweep.
@@ -142,7 +142,7 @@ namespace BifrostQL.Server
             var admitted = known
                 ? HasRoom(perPair) && TryAdmit([perSource], out slots)
                 : TryAdmit([perSource, perPair, perAccount], out slots);
-            attempt = new Attempt(slots, known, source, perPair, perAccount);
+            attempt = new Attempt(slots, known, KnownSourceKey(source, account), perPair, perAccount);
             return admitted;
         }
 
@@ -153,7 +153,7 @@ namespace BifrostQL.Server
             {
                 case Outcome.SignedIn:
                     Refund(attempt.Slots);
-                    Remember(attempt.PerAccount.Key, attempt.Source);
+                    Remember(attempt.PerAccount.Key, attempt.KnownSourceKey);
                     break;
                 case Outcome.NotChecked:
                     Refund(attempt.Slots);
@@ -189,7 +189,7 @@ namespace BifrostQL.Server
         {
             var accountKey = AccountKey(account);
             var known = _lastSignIns.TryGetValue(accountKey, out var sources)
-                && sources.TryGetValue(source, out var last)
+                && sources.TryGetValue(KnownSourceKey(source, account), out var last)
                 && _clock() - last < KnownSourceLifetime;
             // The known sources are bounded by their own map, so their windows never fall back to the
             // shared overflow window, which other clients can fill.
@@ -202,26 +202,26 @@ namespace BifrostQL.Server
         /// <summary>An attempt <see cref="TryBegin"/> admitted, opaque outside the limiter.</summary>
         internal readonly struct Attempt
         {
-            internal Attempt(Admission slots, bool known, string source, Axis perPair, Axis perAccount)
+            internal Attempt(Admission slots, bool known, string knownSourceKey, Axis perPair, Axis perAccount)
             {
                 Slots = slots;
                 Known = known;
-                Source = source;
+                KnownSourceKey = knownSourceKey;
                 PerPair = perPair;
                 PerAccount = perAccount;
             }
 
             internal Admission Slots { get; }
             internal bool Known { get; }
-            internal string Source { get; }
+            internal string KnownSourceKey { get; }
             internal Axis PerPair { get; }
             internal Axis PerAccount { get; }
         }
 
-        private void Remember(string accountKey, string source)
+        private void Remember(string accountKey, string knownSourceKey)
         {
             var sources = _lastSignIns.GetOrAdd(accountKey, _ => new(StringComparer.Ordinal));
-            sources[source] = _clock();
+            sources[knownSourceKey] = _clock();
             while (sources.Count > _maxKnownSourcesPerAccount)
                 sources.TryRemove(sources.MinBy(entry => entry.Value));
         }
@@ -284,6 +284,10 @@ namespace BifrostQL.Server
         /// <summary>The key of an account name in any axis: its canonical form, hashed.</summary>
         private string AccountKey(string account) => HashAccountKey(CanonicalAccountName(account));
 
+        /// <summary>The key a source is known under for an account, within the account's own entries.</summary>
+        private string KnownSourceKey(string source, string account) =>
+            $"{source}|{HashAccountKey(KnownAccountName(account))}";
+
         /// <summary>
         /// Gives back the slots <paramref name="admission"/> took, on every axis, after the
         /// credential verified. Each slot is released only while its window is still the one it
@@ -335,6 +339,14 @@ namespace BifrostQL.Server
         /// overrides this so every respelling of one account shares ONE window.
         /// </summary>
         protected virtual string CanonicalAccountName(string account) => account;
+
+        /// <summary>
+        /// The form of the account name a sign-in is remembered under (<see cref="KnownSourceLifetime"/>).
+        /// The default is the canonical form, for a door whose canonical form names one account. A door
+        /// where two accounts may have one canonical form returns the exact name, so a source that
+        /// signed in to one of them is not known for the other.
+        /// </summary>
+        protected virtual string KnownAccountName(string account) => CanonicalAccountName(account);
 
         /// <summary>
         /// Every account key is stored as the SHA-256 of its canonical name, here in the base so

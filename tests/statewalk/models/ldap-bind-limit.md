@@ -17,6 +17,7 @@ stateDiagram-v2
     [*] --> Connected
     Connected --> Connected : beginRight by client when not known and failures < 2 and slots < 3 and svc.failures < 3
     Connected --> Connected : beginWrong by client when not known and failures < 2 and slots < 3 and svc.failures < 3
+    Connected --> Connected : beginWrongOtherCase by client [not known] when known or failures < 2 and slots < 3 and svc.failures < 3
     Connected --> Connected : heldSignsIn [heldRight > 0]
     Connected --> Connected : heldFails [heldWrong > 0]
     Connected --> Connected : heldLosesTheStore [heldWrong > 0]
@@ -90,6 +91,11 @@ machine Address (instances home, away)
     beginWrong (by client): a sign-in with a wrong password arrives
       case known and failures < 2 and slots < 3: add inProgress 1; add slots 1; add freeWrong 1
       case not known and failures < 2 and slots < 3 and svc.failures < 3: add inProgress 1; add slots 1; add heldWrong 1; add failures 1; add svc.failures 1; add svc.guessed 1
+      refusals: (not stated in the model)
+      controls: (not stated in the model)
+    beginWrongOtherCase (by client): a sign-in with a wrong password arrives under the login name in another case, from an address that is not known
+      case known or failures < 2 and slots < 3 and svc.failures < 3: add inProgress 1; add slots 1; add heldWrong 1; add failures 1; add svc.failures 1; add svc.guessed 1
+      requires: not known
       refusals: (not stated in the model)
       controls: (not stated in the model)
     heldSignsIn [environment]: a right password is verified; the sign-in began before the address was known

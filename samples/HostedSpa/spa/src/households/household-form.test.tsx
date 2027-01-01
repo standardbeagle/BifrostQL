@@ -5,6 +5,7 @@ import { PathProvider, Routes, Route } from '@standardbeagle/virtual-router';
 import { AppShellProvider } from '@bifrostql/app-shell';
 import type { AppMetadata } from '@bifrostql/app-shell';
 import { HouseholdForm } from './household-form';
+import { answerSchemaQuery } from '../test-support/server-schema';
 
 const ENDPOINT = 'http://localhost:5000/graphql';
 
@@ -90,6 +91,10 @@ function createFetchMock(
   graphqlRequests = [];
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
+    const schema = answerSchemaQuery(init);
+    if (schema) {
+      return schema;
+    }
 
     if (url.includes('/auth/session')) {
       if (identity === null) {
@@ -140,18 +145,18 @@ function createFetchMock(
           ok: true,
           status: 200,
           statusText: 'OK',
-          json: () => Promise.resolve({ data: { main_households: 1 } }),
+          json: () => Promise.resolve({ data: { households: 1 } }),
         } as Response);
       }
       // A query: the members child list vs. the single household load are
       // distinguished by which query name the body asks for.
-      if (/main_members/.test(body.query)) {
+      if (/\bmembers\b/.test(body.query)) {
         return Promise.resolve({
           ok: true,
           status: 200,
           statusText: 'OK',
           json: () =>
-            Promise.resolve({ data: { main_members: paged(memberRows) } }),
+            Promise.resolve({ data: { members: paged(memberRows) } }),
         } as Response);
       }
     }
@@ -162,7 +167,7 @@ function createFetchMock(
       json: () =>
         Promise.resolve({
           data: {
-            main_households: paged(householdRow ? [householdRow] : [])},
+            households: paged(householdRow ? [householdRow] : [])},
         }),
     } as Response);
   });

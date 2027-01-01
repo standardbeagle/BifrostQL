@@ -8,6 +8,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_call: # by merge-batch.yml
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
@@ -58,6 +59,9 @@ jobs:
           node scripts/check-line-endings.mjs --self-test
           if [ -n "$PR_BASE" ]; then
             node scripts/check-line-endings.mjs "$PR_BASE" "$PR_HEAD"
+          elif [[ $GITHUB_REF == refs/heads/merge-batch/* ]]; then
+            # Several pull requests: every commit since main, not those of the last push.
+            node scripts/check-line-endings.mjs "$(git merge-base origin/main HEAD)" "$GITHUB_SHA"
           elif [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != 0000000000000000000000000000000000000000 ]; then
             node scripts/check-line-endings.mjs "$PUSH_BEFORE" "$GITHUB_SHA"
           else

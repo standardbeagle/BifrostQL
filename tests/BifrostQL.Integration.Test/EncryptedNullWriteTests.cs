@@ -141,3 +141,24 @@ public sealed class SqlServerEncryptedNullWriteTests : EncryptedNullWriteTestsBa
     protected override async Task<long> CountAsync(string where)
         => Convert.ToInt64(await _host!.ScalarAsync($"SELECT COUNT(*) FROM people WHERE {where}"));
 }
+
+public sealed class MySqlEncryptedNullWriteTests : EncryptedNullWriteTestsBase
+{
+    private MySqlGraphQlHost? _host;
+
+    public override async ValueTask InitializeAsync()
+    {
+        if (!MySqlGraphQlHost.IsConfigured) return;
+        _host = await MySqlGraphQlHost.StartAsync("encrypted_null", Ddl, Metadata, AddKeys);
+    }
+
+    public override async ValueTask DisposeAsync()
+    {
+        if (_host is not null) await _host.DisposeAsync();
+    }
+
+    protected override void SkipUnlessConfigured() => Assert.SkipWhen(_host is null, MySqlGraphQlHost.SkipReason);
+    protected override Task<JsonDocument> PostAsync(string query) => _host!.PostAsync(query);
+    protected override async Task<long> CountAsync(string where)
+        => Convert.ToInt64(await _host!.ScalarAsync($"SELECT COUNT(*) FROM people WHERE {where}"));
+}

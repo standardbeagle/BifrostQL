@@ -113,6 +113,15 @@ The new-front-door checklist is in `.claude/rules/protocol-adapter-security.md`.
 
 - **Client stack:** the shipped chain is `src/BifrostQL.UI/frontend` → `@standardbeagle/edit-db` → `@bifrostql/react`. `@bifrostql/react` is the supported low-level hook and client layer; edit-db's data layer is built on it (#88), so a breaking change in react is a breaking change for the shipped UI. `@bifrostql/app-shell` is experimental. Client rules (fetch clients, transport, table hook, GraphQL text) are in `.claude/rules/clients.md`; composite keys in `.claude/rules/composite-pk-compliance.md`. Both load when you touch client code.
 
+## Merging
+
+Reviewed, and its own checks green: put the label `merge-ready` on the pull request (`gh pr edit <PR> --add-label merge-ready`) and go on with other work. Do not merge by hand, do not wait for it, and do not merge main into it again unless it conflicts.
+
+- The merge queue merges the labelled pull requests onto main's tip, tests them together once (`.github/workflows/merge-batch.yml`) and moves main to the commit that was tested. It splits a batch that fails, and only the pull request that breaks it loses the label and gets a comment naming the failing test: fix that, push, label it again.
+- A change under the paths that start `docs.yml` (`site/**`), or of `docs.yml` itself, publishes the docs site when it lands. It also needs the label `docs-approved`, which stands for the owner's yes: only the coordinating session sets it, never the agent of the pull request. Without it the queue passes the pull request over with a comment, and the rest of the batch goes on.
+- Security fixes go first: label it, then `MERGE_BATCH_REPO=standardbeagle/BifrostQL merge-batch.py first <PR>`.
+- A new check goes into `merge-batch.yml` too, or a batch lands without it. The queue takes no pull request from a fork.
+
 ## Releases & Changelog
 
 - The NuGet version is `0.4.<CI run number>`, not the tag: tag `v0.4.28` shipped as NuGet `0.4.740`. The tag's CI run also dispatches `bifrostql-npm-publish.yml` (`@bifrostql/types` + `@bifrostql/react`) with the same version, and its last step dispatches `npm-publish.yml` (`@standardbeagle/edit-db`, which depends on react) with that version; `npm-publish.yml` waits for `@bifrostql/react@<version>` on the registry and publishes a `pnpm pack` tarball. npm trusted publishing names those two workflows, so publish only through them. `@bifrostql/react` 0.4.2 and earlier were dispatched by hand.

@@ -76,7 +76,7 @@ namespace BifrostQL.Server.Resp
 
             if (_options.EnableWrites)
                 _logger.LogWarning(
-                    "resp front door on port {Port} started with WRITE commands ENABLED (SET/MSET/HSET/DEL) — " +
+                    "resp front door on port {Port} started with WRITE commands ENABLED (SET/MSET/HSET/HMSET/DEL) — " +
                     "row mutations route through the mutation pipeline under the session identity. This is a " +
                     "deliberate opt-in; leave EnableWrites off unless writes are intended.",
                     _options.Port);

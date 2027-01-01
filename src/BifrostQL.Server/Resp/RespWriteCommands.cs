@@ -9,7 +9,7 @@ using BifrostQL.Core.Auth;
 namespace BifrostQL.Server.Resp
 {
     /// <summary>
-    /// Base for the RESP key-space WRITE commands (SET/MSET/HSET/DEL) — the front door's opt-in row
+    /// Base for the RESP key-space WRITE commands (SET/MSET/HSET/HMSET/DEL) — the front door's opt-in row
     /// mutation surface. Owns the machinery every write command shares, and it is deliberately
     /// fail-closed at three layers before any database work happens:
     ///
@@ -144,9 +144,13 @@ namespace BifrostQL.Server.Resp
     /// tenant/policy scope, the two indistinguishable so a scoped-away write neither leaks a hidden row's
     /// existence nor reports a phantom field count.
     /// </summary>
-    internal sealed class RespHSetCommandHandler : RespWriteCommandHandler
+    internal class RespHSetCommandHandler : RespWriteCommandHandler
     {
         public override string Name => RespProtocol.HSet;
+
+        /// <summary>The reply, given how many fields an update that did or did not reach a row named.</summary>
+        protected virtual RespValue Reply(bool wroteRow, int fieldCount, int protocol) =>
+            RespValue.Int(wroteRow ? fieldCount : 0);
 
         protected override RespValue? ValidateArity(int argumentCount) =>
             // HSET key field value [field value …]: the command name + key + at least one even pair.
@@ -174,8 +178,22 @@ namespace BifrostQL.Server.Resp
 
             // Report the fields written only when the update actually affected a row; a zero-affected
             // write (missing OR scoped away) reports 0, never the supplied field count.
-            return RespValue.Int(RespWriteEngine.WroteRow(result) ? fields.Count : 0);
+            return Reply(RespWriteEngine.WroteRow(result), fields.Count, context.Session.Protocol);
         }
+    }
+
+    /// <summary>
+    /// <c>HMSET &lt;table&gt;:&lt;pk…&gt; &lt;field&gt; &lt;value&gt; [&lt;field&gt; &lt;value&gt; …]</c> — HSET with the
+    /// reply of SET: <c>+OK</c> when the row was updated, Null when no row was (missing or scoped away).
+    /// StackExchange.Redis sends it for <c>HashSet</c> with several fields and fails on the Null, so a
+    /// write that reached no row is never reported as done.
+    /// </summary>
+    internal sealed class RespHMSetCommandHandler : RespHSetCommandHandler
+    {
+        public override string Name => RespProtocol.HMSet;
+
+        protected override RespValue Reply(bool wroteRow, int fieldCount, int protocol) =>
+            wroteRow ? RespValue.Simple(RespProtocol.Ok) : RespValue.NullFor(protocol);
     }
 
     /// <summary>

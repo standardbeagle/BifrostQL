@@ -22,7 +22,7 @@ namespace BifrostQL.Server.Resp
         /// <see cref="IRespCredentialStore"/> (the identity source AUTH authenticates against) —
         /// a hard requirement, resolved fail-fast at startup, so an auth-required port can never
         /// come up without an identity source. It also registers the built-in command handlers: GET,
-        /// MGET, EXISTS, TYPE, HGETALL, HGET, SCAN, and the SET, HSET, DEL and MSET write commands.
+        /// MGET, EXISTS, TYPE, HGETALL, HGET, HMGET, SCAN, and the SET, HSET, HMSET, DEL and MSET write commands.
         /// Any other <see cref="IRespCommandHandler"/> registered in DI joins the connection
         /// handler's dispatch table.
         /// </summary>
@@ -59,6 +59,7 @@ namespace BifrostQL.Server.Resp
             // field/value hash (HGETALL) or a single visible column (HGET).
             services.AddSingleton<IRespCommandHandler, RespHGetAllCommandHandler>();
             services.AddSingleton<IRespCommandHandler, RespHGetCommandHandler>();
+            services.AddSingleton<IRespCommandHandler, RespHMGetCommandHandler>();
 
             // How long a SCAN cursor stays usable. The positions themselves are per connection.
             services.TryAddSingleton(new RespScanCursorPolicy(options.ScanCursorTtl));
@@ -67,13 +68,14 @@ namespace BifrostQL.Server.Resp
             // through IQueryIntentExecutor under the session identity so only visible PKs are emitted.
             services.AddSingleton<IRespCommandHandler, RespScanCommandHandler>();
 
-            // Slice-5 WRITE commands (SET/MSET/HSET/DEL) route through IMutationIntentExecutor under the
+            // Slice-5 WRITE commands (SET/MSET/HSET/HMSET/DEL) route through IMutationIntentExecutor under the
             // session identity, so the full mutation transformer chain (tenant scoping, audit actor,
             // soft-delete, field-encryption-on-write, CDC/history hooks) is unskippable. They are gated
             // OFF BY DEFAULT: each handler refuses with a clean -ERR and executes nothing unless the
             // deployment set RespWireOptions.EnableWrites — registering them here is inert until then.
             services.AddSingleton<IRespCommandHandler, RespSetCommandHandler>();
             services.AddSingleton<IRespCommandHandler, RespHSetCommandHandler>();
+            services.AddSingleton<IRespCommandHandler, RespHMSetCommandHandler>();
             services.AddSingleton<IRespCommandHandler, RespDelCommandHandler>();
             services.AddSingleton<IRespCommandHandler, RespMSetCommandHandler>();
 

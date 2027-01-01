@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
+using FluentAssertions.Execution;
 using Xunit;
 
 namespace BifrostQL.Server.Test;
@@ -14,7 +15,7 @@ namespace BifrostQL.Server.Test;
 /// </summary>
 public sealed class HostedSpaSignInRequiredTests
 {
-    /// <summary>Every table of the sample but <c>widgets</c>, with its key column.</summary>
+    /// <summary>Every table the sample serves but <c>widgets</c>, with its key column.</summary>
     public static readonly TheoryData<string, string> ClosedTables = new()
     {
         { "app_users", "user_id" },
@@ -26,7 +27,6 @@ public sealed class HostedSpaSignInRequiredTests
         { "member_memberships", "member_membership_id" },
         { "members", "member_id" },
         { "membership_plans", "plan_id" },
-        { "tenants", "tenant_id" },
     };
 
     private static readonly IReadOnlyDictionary<string, string> Inserts = new Dictionary<string, string>
@@ -40,7 +40,6 @@ public sealed class HostedSpaSignInRequiredTests
         ["member_memberships"] = "tenant_id: 1, member_id: 1, plan_id: 1, start_date: \"2025-01-01\", status: \"active\"",
         ["members"] = "tenant_id: 1, first_name: \"New\", last_name: \"Member\", status: \"pending\", joined_on: \"2025-01-01\"",
         ["membership_plans"] = "tenant_id: 1, name: \"New\", billing_period: \"annual\", price_cents: 1, is_active: 1",
-        ["tenants"] = "name: \"New\", slug: \"new\", plan: \"standard\", is_active: 1, created_at: \"2025-01-01\"",
         ["widgets"] = "name: \"New\", color: \"red\"",
     };
 
@@ -143,9 +142,6 @@ public sealed class HostedSpaSignInRequiredTests
             ["membership_plans"] = all,
             ["widgets"] = "read",
         };
-        // The admin role is shown a table no rule opens; no one else is.
-        if (role == "admin")
-            expected["tenants"] = all;
         actions.Should().BeEquivalentTo(expected);
 
         foreach (var (table, allowed) in expected)
@@ -154,7 +150,7 @@ public sealed class HostedSpaSignInRequiredTests
             read.TryGetProperty("errors", out _).Should().BeFalse($"{table} is read by a signed-in caller");
 
             // amount_cents asks for dues.manage, which HostedSpaPolicyTests covers.
-            if (!allowed.Contains("create", StringComparison.Ordinal) || table is "dues_payments" or "tenants")
+            if (!allowed.Contains("create", StringComparison.Ordinal) || table == "dues_payments")
                 continue;
             var insert = await GraphQlAsync(client, $"mutation {{ {table}(insert: {{ {Inserts[table]} }}) }}");
             insert.TryGetProperty("errors", out var errors).Should().BeFalse($"{table} takes a row from a signed-in caller: {errors}");
@@ -193,8 +189,6 @@ public sealed class HostedSpaSignInRequiredTests
         foreach (var row in ClosedTables)
         {
             var (table, key) = row.Data;
-            if (table == "tenants")
-                continue;
             var read = await GraphQlAsync(client, $"{{ {table}(filter: {{ {key}: {{ _eq: 90 }} }}) {{ total data {{ {key} }} }} }}");
             read.GetProperty("data").GetProperty(table).GetProperty("data").GetArrayLength()
                 .Should().Be(0, $"{table} row 90 belongs to the other club");
@@ -209,6 +203,35 @@ public sealed class HostedSpaSignInRequiredTests
         static string[] OtherClub(HostedSpaPolicyTests.PolicyFactory factory) => factory.Dump().Split('\n')
             .Where(line => line.StartsWith("membership_plans|", StringComparison.Ordinal) && line.Split('|')[2] == "2")
             .ToArray();
+    }
+
+    /// <summary>The list of clubs is hidden: no login, the admin role included, reads or writes it through the API.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("officer")]
+    [InlineData("admin")]
+    public async Task Tenants_AreNotServed(string role)
+    {
+        await using var factory = new HostedSpaPolicyTests.PolicyFactory();
+        var client = factory.CreateClient();
+        factory.Run("INSERT INTO tenants (tenant_id, name, slug) VALUES (2, 'Hilltop Tennis Club', 'hilltop-tennis');");
+        await HostedSpaLogins.SignInAsync(client, HostedSpaLogins.ByRole(role));
+        var before = factory.Dump();
+
+        using var scope = new AssertionScope();
+        var read = await GraphQlAsync(client, "{ tenants { data { tenant_id name } } }");
+        read.GetRawText().Should().NotContain("Hilltop");
+
+        foreach (var write in new[]
+        {
+            "update: { tenant_id: 2, name: \"Changed\" }",
+            "insert: { name: \"New\", slug: \"new\", plan: \"standard\", is_active: 1, created_at: \"2025-01-01\" }",
+            "delete: { tenant_id: 2 }",
+        })
+        {
+            await GraphQlAsync(client, $"mutation {{ tenants({write}) }}");
+            (factory.Dump() == before).Should().BeTrue($"`{write}` changes nothing");
+        }
     }
 
     [Fact]

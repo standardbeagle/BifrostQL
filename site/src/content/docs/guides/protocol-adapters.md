@@ -453,6 +453,8 @@ On `dbo.orders` with the west-region caller:
 
 Always check `MutationIntentResult.AffectedRows` instead of `Value` to know whether a write changed a row. Single-key updates put the primary key in `Value` (so key `2` looks nonzero on zero affected rows and key `0` looks empty), while deletes return the affected count. Copy your wire's idempotency token, such as gRPC `idempotency-key` or MCP `operation_id`, into `MutationIntent.OperationId` to share replay with GraphQL [operation IDs](/BifrostQL/guides/mutations/#operation-ids).
 
+Pass module arguments in `MutationIntent.ModuleArguments`, keyed by the module's server-side key. For example, `SoftDeleteModuleApi.HardDeleteKey` (`"hard_delete"`, in `BifrostQL.Core.Modules`) asks for a real delete on a soft-delete table; it only works where the table sets `soft-delete-hard-role` and only for a caller with that role.
+
 ### Batch writes
 
 Run multiple writes on one table in one transaction with `ExecuteBatchAsync` and `MutationBatchIntent`:
@@ -474,7 +476,7 @@ var batchResult = await _mutations.ExecuteBatchAsync(new MutationBatchIntent
 
 The table's `batch-max-size` setting (default `100`) caps batch length. Batches accept `Insert`, `Update`, and `Delete`; `Restore` throws `Unsupported mutation intent action 'Restore'.` before running. `MutationBatchIntent` resolves `Table` as a client name, accepts `ModuleArguments`, and records no operation ID.
 
-For concurrency tokens, composite keys, trigger-dropped inserts, `ModuleArguments` keys, and batch duplicate-key or [set-based fast path](/BifrostQL/reference/bulk-batch-performance/) behavior, see [Mutations](/BifrostQL/guides/mutations/#batch-mutations).
+For concurrency tokens, composite keys, trigger-dropped inserts, and batch duplicate-key or [set-based fast path](/BifrostQL/reference/bulk-batch-performance/) behavior, see [Mutations](/BifrostQL/guides/mutations/#batch-mutations).
 
 ## Hosting a raw TCP protocol
 

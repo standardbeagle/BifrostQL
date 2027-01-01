@@ -265,6 +265,8 @@ The third argument of `query()` and `mutate()` takes an `AbortSignal` or an opti
 
 Unsupported headers throw before sending, for example: `The binary transport cannot carry the "X-Trace" request header: only Idempotency-Key has a per-request field. Identity and profile are read from the WebSocket upgrade request.` Because `Authorization`, cookies, `X-BifrostQL-Profile`, and `?profile=` are read once on upgrade, reconnect to change them.
 
+The client can't send GraphQL request `extensions` or a persisted `documentId`, because the binary transport doesn't support either.
+
 ## Streaming a file
 
 The server finishes database execution and JSON serialization before sending, splitting payloads over `chunkThreshold` (64 KB default) into verified chunks. `query()` and `mutate()` acknowledge chunks immediately and reassemble JSON in memory. `client.stream()` and `client.streamMutation()` return an `AsyncIterableIterator<StreamChunk>` with `requestId`, 0-based `sequence`, `totalChunks`, `bytes`, and `isLast`; they reorder out-of-order chunks and acknowledge each one only as your loop consumes it.

@@ -23,6 +23,9 @@ namespace BifrostQL.Server.Test.Grpc
     {
         private const string Curated = "curated";
         private const string Keyless = "keyless";
+        private const string ReadOnly = "read-only";
+        private const string ReadOnlyWidening = "read-only-widening";
+        private const string Writing = "writing";
 
         private static readonly string[] BaseRules = { "*.customers { grpc-write: enabled }" };
 
@@ -43,6 +46,14 @@ namespace BifrostQL.Server.Test.Grpc
                 Metadata = new[] { "*.customers.email { visibility: hidden }", "*.order_items { visibility: hidden }" },
             },
             new() { Name = Keyless, Metadata = new[] { "*.customers.id { visibility: hidden }" } },
+            new() { Name = ReadOnly, Metadata = new[] { "*.customers { grpc-write: disabled }" } },
+            new() { Name = ReadOnlyWidening, Metadata = new[] { "*.customers { grpc-write: disabled }" }, AllowWidening = true },
+            new()
+            {
+                Name = Writing,
+                Metadata = new[] { "*.customers { grpc-write: enabled }", "*.order_items { grpc-write: enabled }" },
+                AllowWidening = true,
+            },
         };
 
         private static readonly string[] CustomerReads = { "Getcustomers", "Listcustomers", "Streamcustomers" };
@@ -121,6 +132,16 @@ namespace BifrostQL.Server.Test.Grpc
             Fields(curated, "InsertcustomersRequest").Keys.Should().BeEquivalentTo("id", "name");
             Fields(curated, "UpdatecustomersRequest").Keys.Should().BeEquivalentTo("id", "name");
             ShouldBePartOf(curated, harness.Contract);
+
+            // An export from the profile's model is the same file.
+            var identity = new Dictionary<string, object?>
+            {
+                ["user_id"] = "u1", ["roles"] = new[] { "member" },
+                [BifrostProfile.UserContextKey] = harness.Services.GetRequiredService<BifrostProfileRegistry>().Get(Curated),
+            };
+            var profileModel = await harness.Services.GetRequiredService<GrpcContractProvider>().GetModelAsync(identity);
+            var export = GrpcSchemaGenerator.Generate(profileModel, GrpcFieldNumberManifest.Empty(), identity, includeWrites: true);
+            FileDescriptorSet.Parser.ParseFrom(export.DescriptorSet).File.Single(f => f.Name == curated.Name).Should().Be(curated);
 
             // The data calls run on the same model.
             (await client.ListAsync("customers", Caller(Curated))).Single().Keys.Should().BeEquivalentTo("id", "name");
@@ -206,6 +227,102 @@ namespace BifrostQL.Server.Test.Grpc
             (await client.InsertAsync("order_items",
                 new Dictionary<string, object?> { ["id"] = 3, ["sku"] = "C-3" }, Caller())).AffectedRows.Should().Be(1);
             (await client.ListAsync("order_items", Caller(), orderBy: "id")).Select(r => r["sku"]).Should().Equal("A-1", "C-3");
+        }
+
+        /// <summary>Insert, Update and Delete of <c>customers</c>, each refused like a method that does not exist.</summary>
+        private static async Task ShouldHaveNoWriteMethodsAsync(GrpcWireTestClient client, GrpcMetadata caller)
+        {
+            var writes = new Func<Task>[]
+            {
+                () => client.InsertAsync("customers", new Dictionary<string, object?> { ["id"] = 2, ["name"] = "Bo" }, caller),
+                () => client.UpdateAsync("customers", new Dictionary<string, object?> { ["id"] = 1, ["name"] = "Bo" }, caller),
+                () => client.DeleteAsync("customers", new Dictionary<string, object?> { ["id"] = 1 }, caller),
+            };
+            foreach (var write in writes)
+            {
+                var status = (await write.Should().ThrowAsync<RpcException>()).Which.Status;
+                status.StatusCode.Should().Be(StatusCode.Unimplemented);
+                status.Detail.Should().Be("Method is unimplemented.");
+            }
+        }
+
+        [Theory]
+        [InlineData(TestEngine.SqlServer, ReadOnly)]
+        [InlineData(TestEngine.SqlServer, ReadOnlyWidening)]
+        [InlineData(TestEngine.Postgres, ReadOnly)]
+        [InlineData(TestEngine.Postgres, ReadOnlyWidening)]
+        public async Task A_profile_without_grpc_write_has_no_write_methods(TestEngine engine, string profile)
+        {
+            await using var harness = await StartAsync(engine);
+            var client = new GrpcWireTestClient(harness.Invoker, harness.Contract);
+
+            await ShouldHaveNoWriteMethodsAsync(client, Caller(profile));
+            var described = await DescribeAsync(harness, Caller(profile));
+            Methods(described).Should().BeEquivalentTo(CustomerReads.Concat(OrderItemReads));
+            described.MessageType.Select(m => m.Name).Should().NotContain(n => n.StartsWith("Insert"));
+            (await client.ListAsync("customers", Caller(profile))).Single()["name"].Should().Be("Ada");
+
+            // Control: a caller without the profile is described the methods and can use each of them.
+            Methods(await DescribeAsync(harness, Caller())).Should().Contain(CustomerWrites);
+            (await client.InsertAsync("customers",
+                new Dictionary<string, object?> { ["id"] = 3, ["name"] = "Cy" }, Caller())).AffectedRows.Should().Be(1);
+            (await client.UpdateAsync("customers",
+                new Dictionary<string, object?> { ["id"] = 3, ["name"] = "Di" }, Caller())).AffectedRows.Should().Be(1);
+            (await client.DeleteAsync("customers",
+                new Dictionary<string, object?> { ["id"] = 3 }, Caller())).AffectedRows.Should().Be(1);
+        }
+
+        [Theory]
+        [InlineData(TestEngine.SqlServer)]
+        [InlineData(TestEngine.Postgres)]
+        public async Task A_profile_cannot_open_writes_the_endpoint_does_not_allow(TestEngine engine)
+        {
+            var source = new SwitchableMetadataSource
+            {
+                Tables = new Dictionary<string, IDictionary<string, object?>>
+                {
+                    [$"{Schema(engine)}.customers"] = new Dictionary<string, object?> { ["grpc-write"] = "enabled" },
+                },
+            };
+            await using var harness = await StartAsync(engine, source);
+            var client = new GrpcWireTestClient(harness.Invoker, harness.Contract);
+
+            // order_items is open in the profile only.
+            Methods(await DescribeAsync(harness, Caller(Writing))).Should()
+                .BeEquivalentTo(CustomerReads.Concat(CustomerWrites).Concat(OrderItemReads));
+
+            // The endpoint withdraws customers too; its methods are mapped and the profile still names it.
+            source.Tables = new Dictionary<string, IDictionary<string, object?>>();
+            await ReloadAsync(harness);
+
+            await ShouldHaveNoWriteMethodsAsync(client, Caller(Writing));
+            Methods(await DescribeAsync(harness, Caller(Writing))).Should().BeEquivalentTo(CustomerReads.Concat(OrderItemReads));
+        }
+
+        [Fact]
+        public async Task Callers_of_one_model_who_may_use_the_same_share_an_answer_until_a_reload()
+        {
+            var tables = Enumerable.Range(0, GrpcContractProvider.MaxDescribedPerModel + 1).ToList();
+            await using var harness = await GrpcRealDbHarness.StartAsync("reflection-shared",
+                tables.Select(i => $"*.t{i} {{ policy-actions: read[r{i}] }}").ToArray(),
+                tables.Select(i => $"CREATE TABLE t{i} (id INTEGER NOT NULL PRIMARY KEY)").ToArray());
+            var contracts = harness.Services.GetRequiredService<GrpcContractProvider>();
+            Task<FileDescriptorSet> Describe(string user, int role) => contracts.DescribeAsync(
+                new Dictionary<string, object?> { ["user_id"] = user, ["roles"] = new[] { $"r{role}" } });
+
+            var first = await Describe("u1", 0);
+            (await Describe("u2", 0)).Should().BeSameAs(first, "both callers see the same table");
+            Methods(first.File.Single()).Should().BeEquivalentTo("Gett0", "Listt0", "Streamt0");
+
+            // Another role gets its own answer, also past the number that is kept.
+            foreach (var i in tables.Skip(1))
+                Methods((await Describe("u1", i)).File.Single()).Should().BeEquivalentTo($"Gett{i}", $"Listt{i}", $"Streamt{i}");
+            (await Describe("u1", 0)).Should().NotBeSameAs(first, "one view too many starts the collection over").And.Be(first);
+
+            var before = await Describe("u1", 0);
+            await harness.Exec("CREATE TABLE later (id INTEGER NOT NULL PRIMARY KEY)");
+            await ReloadAsync(harness);
+            (await Describe("u1", 0)).Should().NotBeSameAs(before, "a reload drops the kept answers").And.Be(before);
         }
 
         [Fact]

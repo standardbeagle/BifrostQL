@@ -104,7 +104,7 @@ public sealed class BifrostProfile
     /// change a tenant filter, grant an action the base withholds, change an audit, history,
     /// approval, encryption, raw SQL, row ceiling or storage key). Off by default: an overlay may
     /// then set presentation keys such as labels, add chat tables, connectors, links and a
-    /// concurrency token, and tighten tenant, soft-delete, visibility and policy rules.
+    /// concurrency token, tighten tenant, soft-delete, visibility and policy rules, and close gRPC writes.
     /// Any other change fails the profile's build, so a caller who selects the
     /// profile by header or query parameter gets an error instead of the wider schema. Set it only
     /// on a profile gated by <see cref="RequireRole"/> or assigned by the host's identity.

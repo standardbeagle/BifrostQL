@@ -394,7 +394,10 @@ namespace BifrostQL.Core.Resolvers
                 var request = new BifrostContextAdapter(context);
                 var mutations = context.RequestServices?.GetService<IMutationIntentExecutor>()
                     ?? throw new BifrostExecutionError("Approval decisions require the mutation intent executor.");
-                var service = new ApprovalDecisionService(request.Model, request.ConnFactory, mutations, endpoint: request.Endpoint);
+                var service = new ApprovalDecisionService(request.Model, request.ConnFactory, mutations, endpoint: request.Endpoint)
+                {
+                    Reader = context.RequestServices?.GetService<IQueryIntentExecutor>(),
+                };
                 var id = context.GetArgument<long>("pendingChangeId");
 
                 if (string.Equals(context.FieldName, "approve", StringComparison.Ordinal))

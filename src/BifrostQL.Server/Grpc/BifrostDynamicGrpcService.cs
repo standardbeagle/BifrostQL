@@ -152,8 +152,6 @@ namespace BifrostQL.Server.Grpc
                 // Identity first, as for a method that is not registered (GrpcListenerIsolation), so a
                 // withdrawn opt-in answers every caller, anonymous included, like a missing method.
                 var userContext = await ResolveIdentityAsync(context);
-                if (!GrpcContractProvider.IsWritable(await _contracts.GetModelAsync(userContext: null), table))
-                    throw UnimplementedMethod();
                 var live = await ResolveWrittenTableAsync(table, action, userContext);
                 var values = GrpcMessageCodec.DecodeRequest(requestMessage, request);
                 var outcome = await op(
@@ -164,9 +162,10 @@ namespace BifrostQL.Server.Grpc
 
         /// <summary>
         /// The write methods were mapped for tables that carried <c>grpc-write: enabled</c> when the
-        /// routes were mapped. The opt-in is re-read from the endpoint's live table (same schema and
-        /// name) on every call, so a schema reload that withdraws it, or removes the table, closes
-        /// Insert/Update/Delete at once, answering like a method that was never registered. The
+        /// routes were mapped. The opt-in is re-read on every call from the live table (same schema and
+        /// name) of both the endpoint's model and the caller's (<see cref="GrpcContractProvider.IsWritable"/>),
+        /// so a schema reload that withdraws it, a removed table, or a profile without it closes
+        /// Insert/Update/Delete, answering like a method that was never registered. The
         /// pipeline then runs on the table of the caller's own model, as reads do; a table that
         /// model does not have, or that is closed to the caller, answers the same way before the
         /// request is decoded (invariant 9). Which rows and columns the caller may write is the
@@ -176,7 +175,9 @@ namespace BifrostQL.Server.Grpc
             IDbTable registered, PolicyAction action, IDictionary<string, object?> userContext)
         {
             var model = await _contracts.GetModelAsync(userContext);
-            return model.TryGetTableFromDbName(registered.TableSchema, registered.DbName, out var live)
+            var endpointModel = await _contracts.GetModelAsync(userContext: null);
+            return GrpcContractProvider.IsWritable(endpointModel, model, registered)
+                && model.TryGetTableFromDbName(registered.TableSchema, registered.DbName, out var live)
                 && SchemaReadVisibility.AddressableTables(new[] { live }, action, userContext).Count == 1
                 ? live
                 : throw UnimplementedMethod();

@@ -12,6 +12,15 @@ const DANA = {name: 'Dana', role: 'manager', color: '#39c5cf'}, PETRA = {name: '
 const PEOPLE = 'SELECT id, name, email, deleted_at FROM customers ORDER BY id';
 const TRAIL = 'SELECT entity_id, op, actor, LEFT(before, 60) AS before, LEFT(after, 60) AS after FROM dbo.__history ORDER BY id';
 
+// Before the recording starts: Dev's account and its change of address, made
+// through the API, and the first answer, which the film opens on.
+export const setup = async (d) => {
+  const act = (query) => stageClient(d).act('graphql-dana', {query});
+  must(Number((await act('mutation { customers(insert: { name: "Dev Rao", email: "dev.old@example.com" }) }')).data?.customers) === 4, 'Dev is customer 4');
+  must(Number((await act('mutation { customers(update: { id: 4, email: "dev@example.com" }) }')).data?.customers) === 4, 'with a new address');
+  return consoleIn(d, () => d.cf()).first({title: 'SQL Server', endpoint: 'shop', action: 'sql-rows', request: 'SELECT id, name, email FROM customers ORDER BY id'}, {width: 1000});
+};
+
 export default async function run(d) {
   const stage = stageClient(d);
   const page = `${stage.base}/console`;
@@ -30,22 +39,13 @@ export default async function run(d) {
   };
   const log = {title: 'Terminal', endpoint: 'the host, restarted', action: 'pass', text: true};
 
-  // Dev's account and its change of address, made through the API before the film opens.
-  must(Number((await act('mutation { customers(insert: { name: "Dev Rao", email: "dev.old@example.com" }) }')).data?.customers) === 4, 'Dev is customer 4');
-  must(Number((await act('mutation { customers(update: { id: 4, email: "dev@example.com" }) }')).data?.customers) === 4, 'with a new address');
-
-  await main.ready();
-  await d.stage();
-  await d.hideCursor();
-  await main.set(sql('SELECT id, name, email FROM customers ORDER BY id'));
-  await cf().evaluate(() => window.consoleReveal());
+  must(d.prep.rows.length === 4, 'four customers');
+  await main.open();
   const n1 = beat(d, 'n1');
-  await n1.at(900);
-  must((await main.run()).rows.length === 4, 'four customers');
-  await n1.at(7600);
+  await n1.at(4300);
   await main.set(ask(DANA, 'mutation {\n  customers(delete: { id: 4 })\n}', {hero: {path: 'data.customers', label: 'rows deleted'}}));
   must(Number((await main.click()).data?.customers) === 1, 'Dev is deleted');
-  await n1.at(10800);
+  await n1.at(5700);
   await main.set(ask(DANA, '{\n  customers(sort: [id_asc]) { data { id name email } }\n}', {rows: {path: 'data.customers.data', title: 'customers'}}));
   must((await main.run()).data?.customers.data.every((c) => c.name !== 'Dev Rao'), 'he is gone from the list');
   await n1.said;
@@ -65,7 +65,7 @@ export default async function run(d) {
   await stage.act('pass'); // the rule goes into the settings and the host starts with it
   await settings();
   const n3 = beat(d, 'n3');
-  await n3.at(1200); await light(1);
+  await n3.at(7200); await light(1);
   await n3.said;
 
   await consoleBack({...log, request: 'dotnet BifrostHost.dll'});
@@ -78,10 +78,10 @@ export default async function run(d) {
   const n5 = beat(d, 'n5');
   await n5.at(900);
   await main.click();
-  await n5.at(3400);
+  await n5.at(4700);
   await main.set({...log, request: 'dotnet BifrostHost.dll'});
   await pass('1 rows purged, 0 tables skipped, 1 rows failed');
-  await n5.at(9000);
+  await n5.at(10300);
   await main.set(sql(TRAIL));
   const after = (await main.run()).rows.filter((r) => r.entity_id.includes('4'));
   must(after.length === 1 && after[0].op === 'erase' && after[0].before === 'NULL' && after[0].after === 'NULL', `Dev's trail is one line without values (${JSON.stringify(after)})`);

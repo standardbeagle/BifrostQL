@@ -61,7 +61,9 @@ the SPA. If your SPA renders its own sign-in screen (for example using
 endpoint and the playground are gated; every other host route must then carry
 its own authorization. `samples/HostedSpa/Program.cs` instead runs with
 `BifrostQL:DisableAuth` set to `true`, signs members in through
-`UseBifrostLocalAuth()`, and lets policy metadata decide what each caller sees.
+`UseBifrostLocalAuth()`, and lets policy metadata decide what each caller sees. With no
+login gate, an action without a bracket is open to everyone, so the sample names a grant
+that every login holds (`read[signed-in]`) on all tables but `widgets`.
 
 ### `BifrostSpaOptions`
 

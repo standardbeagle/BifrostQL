@@ -692,8 +692,8 @@ namespace BifrostQL.Core.Resolvers
         {
             if (services is null || outcomes.Count == 0) return;
 
-            var mutationObservers = services.GetService<MutationObservers>();
-            var transitionObservers = services.GetService<StateTransitionObservers>();
+            var mutationObservers = MutationNotifier.ObserversAfterCommit<MutationObservers>(services);
+            var transitionObservers = MutationNotifier.ObserversAfterCommit<StateTransitionObservers>(services);
             var triggersSuppressed = MutationNotifier.IsWorkflowTriggerSuppressed(userContext);
 
             foreach (var outcome in outcomes)
@@ -1472,12 +1472,13 @@ namespace BifrostQL.Core.Resolvers
 
             // A key-only upsert of an existing row is insert-or-nothing: there is
             // nothing to SET, so it skips the update (which would refuse it), but not the
-            // chain the update would have run.
+            // chain the update would have run. Columns only the server sets count as nothing.
             if (keyData.Count > 0 && await RowExistsAsync(ctx, keyData))
             {
-                if (setData.Count > 0)
+                if (setData.Count > 0 && !AuditMutationTransformer.SetsOnlyServerColumns(table, setData.Keys))
                     return await ExecuteUpdate(ctx, data);
-                (await ctx.MutationTransformers.TransformAsync(table, MutationType.Update, caseData, ctx.TransformContext)).ThrowIfDenied();
+                TableMutationPipeline.ThrowIfNoOpDenied(
+                    await ctx.MutationTransformers.TransformAsync(table, MutationType.Update, caseData, ctx.TransformContext));
                 return null;
             }
 

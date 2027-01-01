@@ -49,6 +49,7 @@ public sealed class WorkflowRunner : IWorkflowRunner
 {
     private const string InputError = "Invalid workflow input.";
     private const string StepError = "Workflow step failed.";
+    private const string NotRunError = "Workflow step did not run, because another step failed.";
 
     private readonly IReadOnlyDictionary<string, WorkflowDefinition> _workflows;
     private readonly IWorkflowDataExecutor _executor;
@@ -225,9 +226,20 @@ public sealed class WorkflowRunner : IWorkflowRunner
             BifrostErrorSink.Logger?.LogWarning(ex,
                 "Workflow step '{StepName}' ({StepType}) failed as {Code}.", step.Name, step.Type, code);
             return StepRunResult.Failure(
-                new WorkflowStepTrace(step.Name, step.Type, false, Error: StepError),
+                new WorkflowStepTrace(step.Name, step.Type, false, Error: WasTurnedAway(ex) ? NotRunError : StepError),
                 code);
         }
+    }
+
+    // A sibling of a `parallel` step whose failure had already ended the run's transaction.
+    private static bool WasTurnedAway(Exception? ex)
+    {
+        for (var current = ex; current != null; current = current.InnerException)
+        {
+            if (OperationWriteScope.WasTurnedAway(current))
+                return true;
+        }
+        return false;
     }
 
     private static bool IsConflict(Exception? ex)
@@ -293,7 +305,18 @@ public sealed class WorkflowRunner : IWorkflowRunner
         var values = ResolveObject(RequiredProperty(payload, "values"), context);
 
         if (string.Equals(action, "insert", StringComparison.OrdinalIgnoreCase))
-            await context.Executor.InsertAsync(table, values, context.UserContext, context.CancellationToken);
+        {
+            var key = new WorkflowInsertedKey();
+            var keyedContext = Auth.UserContexts.Copy(context.UserContext);
+            keyedContext[WorkflowInsertedKey.ContextKey] = key;
+            await context.Executor.InsertAsync(table, values, keyedContext, context.CancellationToken);
+            // A later step refers to the row by the key it got. What the step sent stays as sent.
+            foreach (var (field, value) in key.Fields)
+            {
+                if (!values.TryGetValue(field, out var sent) || sent is null)
+                    values[field] = value;
+            }
+        }
         else if (string.Equals(action, "update", StringComparison.OrdinalIgnoreCase))
         {
             // An update that finds no row passes unless the step requires it: running workflows rely on that.
@@ -418,8 +441,12 @@ public sealed class WorkflowRunner : IWorkflowRunner
         }).ToArray();
 
         var results = await Task.WhenAll(branches.Select(b => b.task));
-        foreach (var branch in branches)
+        foreach (var (branch, result) in branches.Zip(results))
+        {
+            // A composite step's own entry follows its inner steps', as in a sequence.
             context.Trace.AddRange(branch.trace);
+            context.Trace.Add(result.Trace);
+        }
 
         if (results.Any(r => !r.Succeeded))
             throw new WorkflowStepException("step_failed", StepError);

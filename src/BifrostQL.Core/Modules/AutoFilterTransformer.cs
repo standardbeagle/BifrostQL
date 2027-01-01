@@ -81,9 +81,12 @@ public sealed class AutoFilterTransformer : IFilterTransformer, IModuleNamed
     /// <summary>
     /// The row filter the table's <c>auto-filter</c> mappings put on this caller, shared by
     /// reads and writes. Fail-closed: a missing or null claim throws an access denial; an empty
-    /// array claim yields a filter that matches no rows.
+    /// array claim yields a filter that matches no rows. <paramref name="carrier"/> is another
+    /// table that carries the filter's columns under the same names (a history table): the
+    /// predicate is then built on its columns.
     /// </summary>
-    internal static TableFilter? CallerFilter(IDbModel model, IDbTable table, IDictionary<string, object?> userContext)
+    internal static TableFilter? CallerFilter(
+        IDbModel model, IDbTable table, IDictionary<string, object?> userContext, IDbTable? carrier = null)
     {
         var mappingStr = table.Metadata[MetadataKey]?.ToString();
         if (string.IsNullOrWhiteSpace(mappingStr))
@@ -95,7 +98,8 @@ public sealed class AutoFilterTransformer : IFilterTransformer, IModuleNamed
         // insert-only alternative is built for that check too, then left out: it scopes no read,
         // update or delete.
         var alternatives = ParseAlternatives(mappingStr, fullTableName)
-            .Select(alternative => (alternative.InsertOnly, Filter: AllOf(model, table, userContext, alternative, fullTableName)))
+            .Select(alternative => (alternative.InsertOnly, Filter: AllOf(
+                model, alternative.InsertOnly ? table : carrier ?? table, userContext, alternative, fullTableName)))
             .ToList()
             .Where(built => !built.InsertOnly)
             .Select(built => built.Filter)
@@ -133,7 +137,7 @@ public sealed class AutoFilterTransformer : IFilterTransformer, IModuleNamed
         string fullTableName)
     {
         // Verify the column exists
-        if (!table.ColumnLookup.ContainsKey(mapping.Column))
+        if (!table.ColumnLookup.TryGetValue(mapping.Column, out var column))
         {
             throw new BifrostExecutionError(
                 $"Auto-filter column '{mapping.Column}' not found in table '{fullTableName}'.");
@@ -141,9 +145,9 @@ public sealed class AutoFilterTransformer : IFilterTransformer, IModuleNamed
 
         var values = ClaimValues(model, table, userContext, mapping, fullTableName);
         if (values is null)
-            return TableFilterFactory.Equals(table, mapping.Column,
+            return TableFilterFactory.Equals(table, column.ColumnName,
                 ScalarClaimValue(model, table, userContext, mapping));
-        return TableFilterFactory.In(table, mapping.Column, values);
+        return TableFilterFactory.In(table, column.ColumnName, values);
     }
 
     /// <summary>

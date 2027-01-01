@@ -526,4 +526,129 @@ public class HistoryMetadataValidationTests
             .And.Contain("reed")
             .And.Contain("no_such_column");
     }
+
+    // orders filtered on region, recorded in a history table with the given extra columns.
+    private static IDbModel AutoFilteredOrders(
+        string filter, string? requireScope = null, Action<DbModelTestFixture.TableBuilder>? historyTable = null)
+    {
+        var fixture = DbModelTestFixture.Create().WithModelMetadata(MetadataKeys.History.Table, "dbo.__history");
+        if (requireScope is not null)
+            fixture = fixture.WithModelMetadata(MetadataKeys.History.RequireScope, requireScope);
+        return fixture
+            .WithTable("orders", t => t
+                .WithSchema("dbo")
+                .WithPrimaryKey("Id")
+                .WithColumn("Region", "nvarchar", isNullable: true)
+                .WithColumn("Op", "nvarchar", isNullable: true)
+                .WithMetadata(MetadataKeys.Security.AutoFilter, filter)
+                .WithMetadata(MetadataKeys.History.Enabled, MetadataKeys.History.AllOperations))
+            .WithTable("__history", t =>
+            {
+                WithHistoryColumns(t);
+                historyTable?.Invoke(t);
+            })
+            .Build();
+    }
+
+    [Theory]
+    [InlineData("Region:region", "'Region'")]
+    [InlineData("Region:region | Op:ops", "'Region', 'Op'")]
+    public void AutoFilteredTable_HistoryTableWithoutItsColumns_IsAnAdvisory_AndAnErrorWhenScopeIsRequired(string filter, string columns)
+    {
+        var lenient = AutoFilteredOrders(filter);
+        ModelConfigValidator.Validate(lenient);
+        ModelConfigValidator.HistoryScopeAdvisories(lenient).Should().ContainSingle()
+            .Which.Should().Contain("dbo.orders").And.Contain("dbo.__history").And.Contain(columns)
+            .And.Contain(MetadataKeys.History.RequireScope);
+
+        var strict = () => ModelConfigValidator.Validate(AutoFilteredOrders(filter, "enabled"));
+        strict.Should().Throw<InvalidOperationException>().Which.Message.Should().Contain("dbo.orders").And.Contain(columns);
+    }
+
+    [Fact]
+    public void AutoFilteredTable_ColumnNamedLikeAContractColumn_IsNotCarried()
+    {
+        // The history table has an 'op' column: the contract's, not the row's.
+        var model = AutoFilteredOrders("Op:ops");
+        ModelConfigValidator.HistoryScopeAdvisories(model).Should().ContainSingle().Which.Should().Contain("'Op'");
+    }
+
+    [Fact]
+    public void AutoFilteredTable_HistoryTableThatCarriesOrFiltersTheScope_HasNoAdvisory()
+    {
+        var models = new[]
+        {
+            AutoFilteredOrders("Region:region", "enabled", t => t.WithColumn("region", "nvarchar", isNullable: true)),
+            AutoFilteredOrders("Region:region", "enabled", t => t
+                .WithColumn("area", "nvarchar", isNullable: true).WithMetadata(MetadataKeys.Security.AutoFilter, "area:area")),
+        };
+        foreach (var model in models)
+        {
+            ModelConfigValidator.Validate(model);
+            ModelConfigValidator.HistoryScopeAdvisories(model).Should().BeEmpty();
+        }
+    }
+
+    [Fact]
+    public void RequireScope_ThatIsNotASwitch_Throws()
+    {
+        var act = () => ModelConfigValidator.Validate(AutoFilteredOrders("Region:region", "maybe"));
+        act.Should().Throw<InvalidOperationException>().Which.Message.Should().Contain(MetadataKeys.History.RequireScope);
+    }
+
+    [Fact]
+    public void AutoFilteredTable_ScopeColumnThatCannotTakeEveryValue_IsNotCarried()
+    {
+        foreach (var historyTable in new Action<DbModelTestFixture.TableBuilder>[]
+                 {
+                     t => t.WithColumn("region", "nvarchar", isNullable: false),
+                     t => t.WithColumn("region", "int", isNullable: true),
+                 })
+            ModelConfigValidator.HistoryScopeAdvisories(AutoFilteredOrders("Region:region", historyTable: historyTable))
+                .Should().ContainSingle().Which.Should().Contain("'Region'");
+    }
+
+    [Fact]
+    public void ProfileThatStopsTheTrailFromFollowingTheAutoFilter_Widens()
+    {
+        static void Carrying(DbModelTestFixture.TableBuilder t) => t.WithColumn("region", "nvarchar", isNullable: true);
+        var scoped = AutoFilteredOrders("Region:region", historyTable: Carrying);
+        var replaced = AutoFilteredOrders("Region:region", historyTable: t =>
+        {
+            Carrying(t);
+            t.WithMetadata(MetadataKeys.Security.AutoFilter, "actor:sub");
+        });
+
+        BifrostQL.Core.Schema.ProfileOverlayGuard.FindWidening(scoped, scoped).Should().BeEmpty();
+        BifrostQL.Core.Schema.ProfileOverlayGuard.FindWidening(scoped, replaced)
+            .Should().ContainSingle().Which.Should().Contain("dbo.orders").And.Contain(MetadataKeys.Security.AutoFilter);
+    }
+
+    [Theory]
+    [InlineData(null, null, "tenant_id : Int!")]
+    [InlineData("tenant_id", null, "tenant_id : Int\n")]
+    [InlineData("tenant_id", "guest", "tenant_id : Int\n")]
+    public void HistoryTableColumn_IsNullableWhenTheTrackedTableWithholdsIt(string? readDeny, string? deniedRoles, string field)
+    {
+        var model = DbModelTestFixture.Create()
+            .WithModelMetadata(MetadataKeys.History.Table, "dbo.__history")
+            .WithTable("orders", t =>
+            {
+                t.WithSchema("dbo").WithPrimaryKey("Id").WithColumn("tenant_id", "int")
+                    .WithMetadata(MetadataKeys.History.Enabled, MetadataKeys.History.AllOperations);
+                if (readDeny is not null)
+                    t.WithMetadata(MetadataKeys.Policy.ReadDeny, readDeny);
+                if (deniedRoles is not null)
+                    t.WithMetadata(MetadataKeys.Policy.ReadDenyRoles, deniedRoles);
+            })
+            .WithTable("__history", t =>
+            {
+                WithHistoryColumns(t);
+                t.WithColumn("tenant_id", "int");
+            })
+            .Build();
+
+        var sdl = new BifrostQL.Core.Schema.TableSchemaGenerator(model.GetTableFromDbName("__history")).GetTableTypeDefinition(model);
+        sdl.ReplaceLineEndings("\n").Should().Contain(field);
+    }
 }

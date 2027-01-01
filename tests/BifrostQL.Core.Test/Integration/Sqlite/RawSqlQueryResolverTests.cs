@@ -1,5 +1,7 @@
+using System.Data.Common;
 using System.Security.Claims;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.QueryModel.TestFixtures;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.Sqlite;
@@ -203,6 +205,60 @@ public sealed class RawSqlQueryResolverTests : IDisposable
         await act.Should().ThrowAsync<OperationCanceledException>();
     }
 
+    [Theory]
+    [InlineData("3", null, 3)]
+    [InlineData("3", 60, 3)]
+    [InlineData("3", 0, 3)]
+    [InlineData("3", -1, 3)]
+    [InlineData("3", 2, 2)]
+    [InlineData("45", 0, 45)]
+    [InlineData(null, 0, RawSqlQueryResolver.DefaultTimeoutSeconds)]
+    [InlineData(null, 60, RawSqlQueryResolver.DefaultTimeoutSeconds)]
+    public async Task Timeout_IsTheRequestedOne_UpToTheConfiguredLimit(string? configured, int? requested, int expected)
+    {
+        await SeedAsync();
+        var fixture = DbModelTestFixture.Create();
+        if (configured is not null)
+            fixture = fixture.WithModelMetadata(RawSqlQueryResolver.TimeoutMetadataKey, configured);
+        var model = fixture.WithTable("widget", t => t.WithPrimaryKey("id").WithColumn("name", "text")).Build();
+        var recording = new CommandRecordingFactory($"Data Source={_dbPath}");
+        var context = new RawSqlContext(recording, model, "SELECT id FROM widget", null)
+        {
+            Timeout = requested,
+        };
+        context.UserContext["user"] = PrincipalWithRole(Role);
+
+        await new RawSqlQueryResolver(model).ResolveAsync(context);
+
+        recording.Commands.Single(c => c.CommandText.Contains("FROM widget")).CommandTimeout.Should().Be(expected);
+    }
+
+    /// <summary>
+    /// Keeps every command created on its connections. The connection is a real
+    /// <see cref="SqliteConnection"/>, which the dialect's read-only scope needs.
+    /// </summary>
+    private sealed class CommandRecordingFactory(string connectionString) : IDbConnFactory
+    {
+        private readonly SqliteDbConnFactory _inner = new(connectionString);
+
+        public List<SqliteCommand> Commands { get; } = new();
+        public DbConnection GetConnection() => new RecordingConnection(connectionString, Commands);
+        public ISqlDialect Dialect => _inner.Dialect;
+        public ISchemaReader SchemaReader => _inner.SchemaReader;
+        public ITypeMapper TypeMapper => _inner.TypeMapper;
+
+        private sealed class RecordingConnection(string connectionString, List<SqliteCommand> commands)
+            : SqliteConnection(connectionString)
+        {
+            public override SqliteCommand CreateCommand()
+            {
+                var command = base.CreateCommand();
+                commands.Add(command);
+                return command;
+            }
+        }
+    }
+
     /// <summary>Minimal raw-SQL resolver context backed by a real connection factory.</summary>
     private sealed class RawSqlContext : IBifrostFieldContext
     {
@@ -225,6 +281,7 @@ public sealed class RawSqlQueryResolverTests : IDisposable
         public IServiceProvider? RequestServices => null;
         public IDictionary<string, object?> InputExtensions { get; }
         public CancellationToken CancellationToken { get; init; }
+        public int? Timeout { get; init; }
         public string FieldName => "_rawQuery";
         public string? FieldAlias => null;
         public object? Source => null;
@@ -238,6 +295,7 @@ public sealed class RawSqlQueryResolverTests : IDisposable
         {
             "sql" => true,
             "params" => _params != null,
+            "timeout" => Timeout is not null,
             _ => false,
         };
 
@@ -247,6 +305,7 @@ public sealed class RawSqlQueryResolverTests : IDisposable
             {
                 "sql" => _sql,
                 "params" => _params,
+                "timeout" => Timeout,
                 _ => null,
             };
             return value is T typed ? typed : default;

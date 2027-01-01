@@ -142,12 +142,15 @@ function MemberPlanAssignmentScreen() {
   const canAssign = assignments.can('create');
 
   const handleAssign = async () => {
-    if (!canAssign || !newMemberId || !newPlanId) {
+    if (!canAssign) {
       return;
     }
     const assigned = await feedback.run(
-      () =>
-        insert.mutateAsync({
+      async () => {
+        if (!newMemberId || !newPlanId || !newStartDate) {
+          throw new Error('Choose a member, a plan and a start date.');
+        }
+        return insert.mutateAsync({
           detail: insertDetail(
             assignments,
             {
@@ -158,7 +161,8 @@ function MemberPlanAssignmentScreen() {
             },
             tenantId,
           ),
-        }),
+        });
+      },
       'Plan assigned.',
     );
     // A rejected insert leaves the selection in place so it can be retried.

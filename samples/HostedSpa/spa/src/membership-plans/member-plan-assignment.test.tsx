@@ -296,7 +296,7 @@ describe('MemberPlanAssignment', () => {
     });
   });
 
-  it('does not assign when no member or plan is selected', async () => {
+  it('asks for a member, a plan and a start date before it assigns', async () => {
     // Arrange
     const user = userEvent.setup();
     globalThis.fetch = createFetchMock(identityWith(NO_FINANCE));
@@ -309,6 +309,10 @@ describe('MemberPlanAssignment', () => {
 
     // Act: click Assign without picking a member/plan.
     await user.click(screen.getByRole('button', { name: 'Assign plan' }));
+
+    expect(
+      await screen.findByText('Choose a member, a plan and a start date.'),
+    ).toBeInTheDocument();
 
     // Assert: no insert mutation issued.
     expect(
@@ -337,6 +341,7 @@ describe('MemberPlanAssignment', () => {
     // Act
     await user.selectOptions(screen.getByLabelText('member_id'), '8');
     await user.selectOptions(screen.getByLabelText('plan_id'), '4');
+    await user.type(screen.getByLabelText('start_date'), '2025-06-01');
     await user.click(screen.getByRole('button', { name: 'Assign plan' }));
 
     // Assert: the rejection is visible and the selection survives for a retry.

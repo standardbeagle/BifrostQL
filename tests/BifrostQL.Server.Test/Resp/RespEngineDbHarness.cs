@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using BifrostQL.Core.Model;
+using BifrostQL.Core.Modules;
 using BifrostQL.Core.Resolvers;
 using BifrostQL.MySql;
 using BifrostQL.Ngsql;
@@ -29,10 +30,14 @@ namespace BifrostQL.Server.Test.Resp
 
         private TestDatabase _database = null!;
         private IHost _host = null!;
-        // One options instance and one cursor key for the harness's life: each RunAsync is a new
-        // session, and a SCAN cursor minted in one session must validate in the next.
-        private RespWireOptions _options = null!;
-        private RespScanCursorKey? _cursorKey;
+        private readonly RespWireOptions _options = new()
+        {
+            RequireAuthentication = true,
+            Endpoint = EndpointPath,
+            AllowCleartextAuth = true,
+        };
+
+        private readonly StatementCounter _statements = new();
 
         public TestEngine Engine { get; private init; }
 
@@ -43,21 +48,15 @@ namespace BifrostQL.Server.Test.Resp
 
         public string ConnectionString => _database.ConnectionString;
 
+        /// <summary>How many read statements the pipeline has run against <paramref name="table"/>.</summary>
+        public int ReadStatements(string table) => _statements.Count(table);
+
         public static async Task<RespEngineDbHarness> StartAsync(
             TestEngine engine, string purpose, IEnumerable<string> seedSql,
             string[]? metadataRules = null, bool enableWrites = false)
         {
-            var harness = new RespEngineDbHarness
-            {
-                Engine = engine,
-                _options = new RespWireOptions
-                {
-                    RequireAuthentication = true,
-                    Endpoint = EndpointPath,
-                    AllowCleartextAuth = true,
-                    EnableWrites = enableWrites,
-                },
-            };
+            var harness = new RespEngineDbHarness { Engine = engine };
+            harness._options.EnableWrites = enableWrites;
             harness._database = await TestDatabases.CreateAsync(engine, purpose);
             foreach (var sql in seedSql)
                 await harness._database.ExecuteAsync(sql);
@@ -68,19 +67,23 @@ namespace BifrostQL.Server.Test.Resp
             harness._host = await new HostBuilder().ConfigureWebHost(web =>
             {
                 web.UseTestServer();
-                web.ConfigureServices(services => services.AddBifrostEndpoints(o => o.AddEndpoint(e =>
+                web.ConfigureServices(services => services.AddBifrostEndpoints(o =>
                 {
-                    e.ConnectionString = harness._database.ConnectionString;
-                    e.Provider = engine switch
+                    o.AddQueryObservers(new IQueryObserver[] { harness._statements });
+                    o.AddEndpoint(e =>
                     {
-                        TestEngine.Postgres => "postgres",
-                        TestEngine.MySql => "mysql",
-                        _ => "sqlserver",
-                    };
-                    e.Path = EndpointPath;
-                    e.Metadata = metadataRules ?? Array.Empty<string>();
-                    e.DisableAuth = true;
-                })));
+                        e.ConnectionString = harness._database.ConnectionString;
+                        e.Provider = engine switch
+                        {
+                            TestEngine.Postgres => "postgres",
+                            TestEngine.MySql => "mysql",
+                            _ => "sqlserver",
+                        };
+                        e.Path = EndpointPath;
+                        e.Metadata = metadataRules ?? Array.Empty<string>();
+                        e.DisableAuth = true;
+                    });
+                }));
                 web.Configure(_ => { });
             }).StartAsync();
             return harness;
@@ -91,17 +94,31 @@ namespace BifrostQL.Server.Test.Resp
         {
             var store = new FakeRespCredentialStore().Add(LoginUser, LoginSecret, principal);
             var options = _options;
-            _cursorKey ??= RespScanCursorKey.Resolve(options, NullLogger.Instance);
             var handlerServices = new ServiceCollection()
                 .AddSingleton(_host.Services.GetRequiredService<IQueryIntentExecutor>())
                 .AddSingleton(_host.Services.GetRequiredService<IMutationIntentExecutor>())
                 .AddSingleton(options)
-                .AddSingleton(_cursorKey)
+                .AddSingleton(new RespScanCursorPolicy(options.ScanCursorTtl))
                 .BuildServiceProvider();
 
             await using var fixture = await RespFixture.StartAsync(store, handlerServices, options, RespDataHandlers.All());
             await RespWire.AuthenticateAsync(fixture.Client, LoginUser, LoginSecret);
             return await script(fixture.Client);
+        }
+
+        private sealed class StatementCounter : IQueryObserver
+        {
+            private readonly System.Collections.Concurrent.ConcurrentQueue<string> _tables = new();
+
+            public QueryPhase[] Phases { get; } = { QueryPhase.AfterExecute };
+
+            public ValueTask OnQueryPhaseAsync(QueryPhase phase, QueryObserverContext context)
+            {
+                _tables.Enqueue(context.Table.DbName);
+                return ValueTask.CompletedTask;
+            }
+
+            public int Count(string table) => _tables.Count(t => string.Equals(t, table, StringComparison.OrdinalIgnoreCase));
         }
 
         public async ValueTask DisposeAsync()

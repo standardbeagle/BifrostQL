@@ -43,6 +43,7 @@ namespace BifrostQL.Core.Modules.Crypto
 
             var result = new Dictionary<string, object?>(data, StringComparer.OrdinalIgnoreCase);
             var errors = new List<string>();
+            var valueRefusals = 0;
 
             // An approved replay re-applies this transformer's own output (ciphertext plus its
             // original token), and an undo's restore the row as the database held it.
@@ -76,10 +77,12 @@ namespace BifrostQL.Core.Modules.Crypto
             // here, before encryption. Stored values were validated when they were first written.
             if (!writesStoredValues)
             {
+                var before = errors.Count;
                 foreach (var column in table.Columns)
                     if (IsEncrypted(column))
                         Validation.ExtendedServerValidationTransformer.ValidatePlaintext(
                             table, column, mutationType, data, context, errors);
+                valueRefusals = errors.Count - before;
             }
 
             foreach (var (key, value) in data)
@@ -168,6 +171,9 @@ namespace BifrostQL.Core.Modules.Crypto
                 MutationType = mutationType,
                 Data = result,
                 Errors = errors.ToArray(),
+                // A missing key manager is the server's fault, so only a refusal made wholly of
+                // plaintext rules is the caller's value.
+                RefusesValue = errors.Count > 0 && errors.Count == valueRefusals,
                 AdditionalFilter = mutationType == MutationType.Update ? ReEncryptionPredicate(table, context) : null,
             };
         }

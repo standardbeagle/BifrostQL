@@ -10,10 +10,8 @@ namespace BifrostQL.Core.QueryModel;
 /// sole caller (<see cref="GqlAggregateColumn.ToSqlParameterized"/>) already holds
 /// an <see cref="ISqlDialect"/>, so nothing in Model needs a dialect anymore.
 ///
-/// These use the link's FIRST source/destination column only — a single-column FK
-/// assumption. <see cref="QueryField.ToAggregateSql"/> refuses a composite link
-/// through <see cref="TableLinkResolver.RequireSingleColumnKey(TableLinkDto, string, string)"/>
-/// before any of this runs.
+/// A link joins on one column pair per key column: render every pair, <c>column</c> from 0 to
+/// <see cref="ColumnCount"/> - 1. One pair of a composite key matches other rows' relations.
 /// </summary>
 public static class TableLinkSql
 {
@@ -31,9 +29,16 @@ public static class TableLinkSql
         return dialect.TableReference(table.TableSchema, table.DbName);
     }
 
+    /// <summary>The number of column pairs the link joins on.</summary>
+    public static int ColumnCount(TableLinkDto link) => link.ChildIds.Count;
+
+    /// <summary>The source-side join column of one pair, per direction.</summary>
+    public static ColumnDto SourceJoinColumn(TableLinkDto link, LinkDirection direction, int column = 0)
+        => direction == LinkDirection.ManyToOne ? link.ChildIds[column] : link.ParentIds[column];
+
     /// <summary>Raw (unescaped) destination-side join column DbName, per direction.</summary>
-    public static string DestJoinColumn(TableLinkDto link, LinkDirection direction)
-        => direction == LinkDirection.ManyToOne ? link.ParentId.DbName : link.ChildId.DbName;
+    public static string DestJoinColumn(TableLinkDto link, LinkDirection direction, int column = 0)
+        => (direction == LinkDirection.ManyToOne ? link.ParentIds[column] : link.ChildIds[column]).DbName;
 
     /// <summary>
     /// Qualified, escaped source-side join-column expression, optionally aliased.
@@ -45,7 +50,8 @@ public static class TableLinkSql
         ISqlDialect dialect,
         LinkDirection direction,
         string? tableName = null,
-        string? columnName = null)
+        string? columnName = null,
+        int column = 0)
     {
         var builder = new StringBuilder();
         if (!string.IsNullOrWhiteSpace(tableName))
@@ -55,9 +61,7 @@ public static class TableLinkSql
         else
             builder.Append($"{dialect.EscapeIdentifier(link.ParentTable.DbName)}.");
 
-        builder.Append(direction == LinkDirection.ManyToOne
-            ? dialect.EscapeIdentifier(link.ChildId.DbName)
-            : dialect.EscapeIdentifier(link.ParentId.DbName));
+        builder.Append(dialect.EscapeIdentifier(SourceJoinColumn(link, direction, column).DbName));
 
         if (!string.IsNullOrWhiteSpace(columnName))
             builder.Append($" AS {dialect.EscapeIdentifier(columnName)}");

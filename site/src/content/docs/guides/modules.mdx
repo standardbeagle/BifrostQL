@@ -1,0 +1,589 @@
+---
+title: "BifrostQL Modules: Soft Delete, Tenancy & Audit Columns"
+description: "Turn on soft delete, tenant isolation, claim auto-filters, audit columns, visibility rules, and query observers with BifrostQL."
+---
+
+import DemoVideo from '../../../components/DemoVideo.astro';
+
+Suppose you're serving the `shop` database (`customers`, `products`, `orders`, `order_items`) and want deletes to hide products instead of erasing them, keep each organization's orders separate, and stop clients from forging `created_by`. BifrostQL handles these with modules (a module is a rule BifrostQL runs on every read or write), most of them configured with metadata alone. For custom filters, mutation vetoes, async validators, or computed columns, see [Extending BifrostQL (Hooks & Providers)](/BifrostQL/guides/extensibility/).
+
+- [Soft delete](#soft-delete) hides deleted rows instead of erasing them.
+- [Tenant isolation](#tenant-isolation) separates each tenant's reads, writes, and foreign keys.
+- [Automatic claim filters](#automatic-claim-filters) filter tables by sign-in claims.
+- [Audit columns](#audit-columns) fill timestamps and actor columns.
+- [Visibility control](#visibility-control) hides internal tables and columns.
+- [Query observers](#query-observers) and [priority bands](#priority-bands) cover read-side C# hooks and ordering.
+
+<DemoVideo
+  scene="deleted-not-gone"
+  title="Deleted, but not gone"
+  description="Turning on soft delete for the shop products table, deleting the headlamp as dana, viewing it with _onlyDeleted, and restoring a deleted product with undo."
+/>
+
+## Soft delete
+
+Soft delete rewrites GraphQL `delete` mutations into an `UPDATE` that stamps a UTC deletion time and hides the row from normal queries. Without it, deleting an unreferenced product removes the row from SQL, while deleting a product that `order_items` still points to fails with `This Products record is still referenced by Order Items (Product ID). Delete or reassign those Order Items first.` (`FOREIGN_KEY_VIOLATION`).
+
+Before you configure soft delete, you need a running BifrostQL host on the `shop` database ([Quickstart](/BifrostQL/getting-started/)) with [Authentication](/BifrostQL/guides/authentication/) turned on and a signed-in caller, `dana`.
+
+Add two nullable columns to `products` (`deleted_at` must be a date and time column, such as `DATETIME2` on SQL Server):
+
+```sql
+ALTER TABLE products ADD deleted_at DATETIME2 NULL, deleted_by NVARCHAR(100) NULL;
+```
+
+BifrostQL metadata rules follow a CSS-like `selector { key: value }` grammar, where the selector targets the whole model (`:root`), a table (`schema.table`), or a column (`schema.table.column`). See the [Metadata Key Reference](/BifrostQL/reference/metadata-keys/) for the full syntax.
+
+When a caller signs in through local auth, OIDC, or JWT, BifrostQL builds a per-request `UserContext` dictionary from their claims and copies the signed-in user's ID into both `user_id` and `id`. Setting `user-audit-key: user_id` in `:root` tells BifrostQL which `UserContext` entry to stamp into actor columns like `deleted_by`.
+
+Add the rules to `appsettings.json`:
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      ":root { user-audit-key: user_id }",
+      "dbo.products { soft-delete: deleted_at; soft-delete-by: deleted_by }"
+    ]
+  }
+}
+```
+
+Restart the host so it reloads the schema and rules before you run a delete, or a plain delete can still erase a row. Then delete product 3 as `dana`:
+
+```graphql
+mutation {
+  products(delete: { id: 3 })
+}
+```
+
+BifrostQL stamps the current UTC time in `deleted_at` and `"dana"` in `deleted_by`, returning `{"data":{"products":1}}`. Instead of a SQL `DELETE`, it runs this statement:
+
+```sql
+UPDATE [dbo].[products]
+SET [deleted_at] = @deleted_at, [deleted_by] = @deleted_by
+WHERE [id] = @id AND ([deleted_at] IS NULL);
+```
+
+In SQL, product 3 (`Headlamp`, `32.00`) is still in the `products` table with `deleted_at` and `deleted_by` populated. Only a delete or restore sets the deletion time and actor, whichever way a write comes in. That covers columns named by `soft-delete` or `soft-delete-by` and columns marked `populate: deleted-on` or `deleted-by`. BifrostQL ignores client values for them instead of refusing the write, so a whole row can be sent back. An update carrying nothing else answers `NO_UPDATE_COLUMNS`. A direct SQL `DELETE` still removes the row, and someone writing with direct SQL can change these columns.
+
+Default queries add `WHERE deleted_at IS NULL` across the generated API; `_rawQuery` doesn't apply soft delete and is off by default behind its own role. Query the live product list:
+
+```graphql
+{
+  products(sort: [id_asc]) {
+    total
+    data {
+      id
+      name
+      price
+    }
+  }
+}
+```
+
+Product 3 is now hidden, so only products 1 and 2 return:
+
+```json
+{
+  "data": {
+    "products": {
+      "total": 2,
+      "data": [
+        { "id": 1, "name": "Trail tent", "price": "249.00" },
+        { "id": 2, "name": "Camp stove", "price": "64.50" }
+      ]
+    }
+  }
+}
+```
+
+Looking up product 3 with `_primaryKey: ["3"]` (the primary-key lookup argument) returns an empty list. `productsAggregate { _count }` returns `2` because the same filter applies to it.
+
+To inspect deleted rows, pass `_onlyDeleted: true` or `_includeDeleted: true` on any table query, root or nested; aggregates don't have them. GraphQL keeps your database column names (`deleted_at` and `deleted_by`, instead of camelCase):
+
+```graphql
+{
+  products(_onlyDeleted: true) {
+    data {
+      id
+      name
+      deleted_at
+      deleted_by
+    }
+  }
+}
+```
+
+That returns product 3 (`Headlamp`) with its `deleted_at` timestamp and `deleted_by: "dana"`. Passing `_includeDeleted: true` returns all three products, and passing both arguments gives `_onlyDeleted` precedence.
+
+Soft delete has three limits:
+
+- Soft delete isn't a permission. Every caller who can read the table can pass `_includeDeleted` or `_onlyDeleted` (so another signed-in reader like `sam` sees product 3 too); only `_hardDelete` checks a role.
+- Soft delete leaves child rows alone. Rows in `order_items` that point to product 3 still appear in queries, with their `products` link set to `null`.
+- Normal writes skip deleted rows. Both `update` and `delete` add `WHERE deleted_at IS NULL`, so deleting product 3 again or updating another column on it returns `0`. Running `mutation { products(update: { id: 3, deleted_at: null }) }` answers `NO_UPDATE_COLUMNS` because BifrostQL ignores `deleted_at`.
+
+If you misconfigure metadata (for example, a misspelled column, a `NOT NULL` delete column, or `soft-delete-by` without `:root { user-audit-key }`), the host starts and stays up while refusing GraphQL requests with HTTP 200 and this message:
+
+```json
+{
+  "errors": [
+    {
+      "message": "The server's BifrostQL configuration is invalid; an operator must correct it. The server log names the problem."
+    }
+  ]
+}
+```
+
+Check the server log for the exact table, key, and reason, such as `dbo.products [soft-delete]: 'removed_at' - column does not exist` or `the model declares no 'user-audit-key', so the actor column would never be stamped.` Every load-time metadata failure on this page behaves the same way.
+
+### Hard delete is off by default
+
+Because `_hardDelete` physically removes rows from the database, BifrostQL leaves it out of the GraphQL schema on a plain soft-delete table. Sending `_hardDelete: true` fails GraphQL validation with `Unknown argument '_hardDelete' on field 'products' ...`. A programmatic mutation intent (a write invoked directly from host C# code instead of GraphQL) is also refused with `ACCESS_DENIED` (`"Hard delete on 'dbo.products' is not enabled for this table."`).
+
+To allow permanent deletes, name a role in `soft-delete-hard-role` (BifrostQL compares metadata role names against `UserContext["roles"]` without regard to case):
+
+```text
+"dbo.products { soft-delete: deleted_at; soft-delete-by: deleted_by; soft-delete-hard-role: purge_admin }"
+```
+
+Then send the hard delete:
+
+```graphql
+mutation {
+  products(delete: { id: 3 }, _hardDelete: true)
+}
+```
+
+Because `dana` doesn't hold `purge_admin`, she gets `ACCESS_DENIED` with `"Hard delete on 'dbo.products' requires role 'purge_admin'."`
+
+When `petra` (a signed-in caller who holds `purge_admin`) runs the same mutation on product 3, `order_items` still references that product, so SQL Server refuses the delete with the foreign-key violation until those order lines are removed or reassigned. On a product with no order lines pointing at it, `petra`'s hard delete runs a real SQL `DELETE`, returns `{"data":{"products":1}}`, and removes the row from the database. Hard delete skips `WHERE deleted_at IS NULL`, so `purge_admin` can permanently delete live rows as well as soft-deleted ones.
+
+### Restoring soft-deleted rows
+
+Because normal GraphQL updates skip deleted rows, the direct way to restore a row without extra setup is a SQL update:
+
+```sql
+UPDATE products SET deleted_at = NULL, deleted_by = NULL WHERE id = 3;
+```
+
+To let callers restore soft-deleted rows through GraphQL, turn on [Deferred Effects](/BifrostQL/guides/deferred-effects/). Add these pieces before changing metadata:
+
+- A concurrency column on `products`: `ALTER TABLE products ADD version INT NOT NULL DEFAULT 1;`
+- The `__history`, `change_sets`, and `change_set_deltas` tables from the [Deferred Effects](/BifrostQL/guides/deferred-effects/) guide.
+
+Update `appsettings.json` and restart the host:
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      ":root { user-audit-key: user_id; history-table: dbo.__history }",
+      "dbo.products { soft-delete: deleted_at; soft-delete-by: deleted_by; history: enabled; deferrable: enabled; undo-window: 7d; concurrency-token: version }"
+    ]
+  }
+}
+```
+
+Because `concurrency-token` is now active, every update and delete on `products` must include `version`. Delete product 2 (`Camp stove`) as `dana`:
+
+```graphql
+mutation {
+  products(delete: { id: 2, version: 1 })
+}
+```
+
+That mutation returns `1` (the affected row count), so query `change_sets` to get the held change set's ID:
+
+```graphql
+{
+  change_sets {
+    data {
+      id
+      state
+      requester
+      tables
+      undo_window_expires_at
+    }
+  }
+}
+```
+
+That returns a held change set with `id: "1"`, `state: "held"`, `requester: "dana"`, `tables: "[\"dbo.products\"]"`, and an expiration seven days ahead. Note that `change_sets` returns `id` as a string (`"1"`), while `undo` expects a number (`1`). Call `undo` with the `id` that `change_sets` shows for your delete (`1` on a fresh database):
+
+```graphql
+mutation {
+  undo(changeSetId: 1) {
+    undoneRows
+    conflictRows
+    alreadyUndone
+  }
+}
+```
+
+BifrostQL clears `deleted_at` and `deleted_by`, bumps `version` to `2`, puts product 2 back in the live list, and returns `undoneRows: 1` and `conflictRows: 0`.
+
+Three rules apply to `undo`:
+
+- Undo works only when three conditions hold: the delete ran after `deferrable: enabled` was active, `undo` arrives inside `undo-window`, and the row hasn't changed since. Calling `undo` a second time returns `undoneRows: 0, alreadyUndone: true`. Unknown IDs fail with `"The deferred change set was not found."` and late calls fail with `"The deferred change set undo window has expired."` (both `BIFROST_EXECUTION_ERROR`).
+- Undo runs through the normal mutation pipeline, so tenant, policy, audit, and concurrency rules still apply. It also counts as a write of its own, creating a history row (`update`) and a new change set.
+- By default, any signed-in writer in the same tenant (such as `sam`) can undo `dana`'s delete. To restrict who may undo, add `policy-actions: read, delete[manager], update[manager], create[manager]` on `dbo.products`. From then on, only managers can write `products` at all, and `sam` is refused with `"The caller may not undo this deferred change set."` (`ACCESS_DENIED`).
+
+## Tenant isolation
+
+Tenant isolation keeps each tenant's rows separate in SQL. On configured tables, reads, updates, and deletes automatically get a parameterized tenant condition in `WHERE`, while inserts set the tenant column to the caller's tenant. Generated queries have no per-query opt-out because the filter runs in SQL. The one surface outside table filters is `_rawQuery`, which is off by default and gated by its own role.
+
+Each section starts from its own sample rows. To try tenant isolation on `shop`, start with:
+
+- A `tenant_id` column on `customers` and `orders`, with five orders inserted across two orgs: org `1` owns 3 orders, and org `2` owns 2.
+- Two signed-in callers, `dana` in org `1` and `sam` in org `2` (see [Configuring the user-context key](#configuring-the-user-context-key) for the tenant claim).
+
+Enable `tenant-filter` on each table that holds tenant data (a missing column fails model load):
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      "dbo.customers { tenant-filter: tenant_id; }",
+      "dbo.orders { tenant-filter: tenant_id; }"
+    ]
+  }
+}
+```
+
+If many tables share the same column name, match them with a pattern instead:
+
+```text
+"dbo.*|has(tenant_id) { tenant-filter: tenant_id; }"
+```
+
+When `dana` and `sam` run the same query (`{ orders { total data { id tenant_id customers { name } } } }`), BifrostQL reads `tenant_id` from `UserContext` and adds a parameterized predicate to the generated SQL (`total` and `customers` run as separate queries in the same batch):
+
+```sql
+SELECT [id],[tenant_id]
+FROM [dbo].[orders]
+WHERE [orders].[tenant_id] = @p0
+ORDER BY [id] asc OFFSET 0 ROWS FETCH NEXT 100 ROWS ONLY
+```
+
+`dana` gets 3 orders and `sam` gets 2. If `sam` explicitly filters for `tenant_id: 1`, `total` is `0`.
+
+Only tables with `tenant-filter` are filtered. If `order_items` doesn't declare `tenant-filter`, `sam` reads all 7 order lines. Declare `tenant-filter` on every table that holds tenant data, and remember that `dbo.*|has(tenant_id)` matches only tables that actually have a `tenant_id` column.
+
+If the tenant value is missing, null, multi-valued, or can't be converted to the column's type, BifrostQL fails closed with `ACCESS_DENIED`:
+
+```json
+{
+  "errors": [
+    {
+      "message": "Tenant context required but not found. Expected 'tenant_id' in user context for table 'dbo.orders'.",
+      "extensions": { "code": "ACCESS_DENIED" }
+    }
+  ]
+}
+```
+
+A null tenant returns `"Tenant ID cannot be null for table 'dbo.orders'."`, and two claims or `"not-a-number"` for an `INT` column returns `"Tenant context value is invalid for the target column."`
+
+### Writes and foreign keys
+
+Inserts set the tenant column to the caller's tenant, and updates or deletes reach only the caller's rows. If `sam` (org `2`) sends `tenant_id: 1` on an insert or update, BifrostQL drops it without error and keeps org `2`. If `sam` tries to update or delete one of org `1`'s orders, the mutation returns `0` and changes nothing.
+
+Writes also can't point a database foreign key at another tenant's row. When an insert, update, upsert, batch, `updateWhere`, or nested `sync`/`save` tree (multi-table writes in one transaction; see [Mutations](/BifrostQL/guides/mutations/)) sets a foreign key whose **parent** table declares `tenant-filter`, BifrostQL checks inside the transaction that the parent exists in the caller's tenant and locks that parent row until commit so its tenant can't change underneath the write. A parent inserted earlier in the same save tree passes.
+
+Note that `updateWhere` requires `filtered-update: enabled` on the table. Without it, GraphQL returns `Unknown argument 'updateWhere' on field 'orders' of type 'databaseInput'. Did you mean 'update'`.
+
+If `sam` points an order at org `1`'s customer or at nonexistent customer `999`, BifrostQL refuses with `ACCESS_DENIED` and one constant message so callers can't probe other tenants' keys:
+
+```text
+A referenced row is not available.
+```
+
+In a batch mutation, the error also includes `actionIndex` (such as `actionIndex: 1`) and rolls back the whole batch.
+
+Foreign-key checks follow these rules:
+
+- A `NULL` foreign key references nothing, so it skips the check and passes.
+- A parent table without `tenant-filter` (like a shared countries table) skips tenant checks. To also require that the parent row is live, declare [`fk-requires`](/BifrostQL/guides/authorization/#require-a-live-parent-row) on the foreign-key column.
+- There's no admin bypass, matching the rest of tenant isolation. A missing tenant claim always fails closed.
+- Turning on `tenant-filter` doesn't re-validate existing rows; only new writes are checked.
+- Tables with a tenant-filtered parent foreign key run batches per row instead of using the bulk set-based fast path.
+
+<details>
+<summary>Edge cases: composite keys, defaulted columns, and convention links</summary>
+
+- Composite foreign keys are checked across all of their columns together. When an update sets only some columns (such as `task_id` of `(project_id, task_id)`), BifrostQL locks and reads the row's stored values inside the transaction and checks the merged key. If a stored column is `NULL`, the row references nothing and passes; if the row is missing or belongs to another tenant, the update answers as it does for any missing row. Updates without a full primary key (such as `updateWhere`) must send every column of the composite key.
+- Foreign-key columns with a database default or computed definition must be sent explicitly on insert, because omitting one would let the database fill an unchecked reference. Omitting a nullable column with no default stores `NULL` and passes, while `NOT NULL` columns without a default are already required.
+- Name-based and polymorphic links are conventions rather than database constraints, so this guard doesn't check them.
+
+</details>
+
+### Configuring the user-context key
+
+By default, BifrostQL reads `tenant_id` from `UserContext`. Sign-in fills that slot from the caller's `TenantId` (the `bifrost:tenant` claim or an OIDC mapper), so a raw `tenant_id` claim on a token is ignored. Set `tenant-context-key` on `:root` to name another `UserContext` entry instead:
+
+```text
+":root { tenant-context-key: org_id; }"
+```
+
+That entry must hold one value from a claim on the principal or a column returned by `user-context-function`, since BifrostQL still writes `TenantId` under `tenant_id`. A caller without `org_id` gets `Tenant context required but not found. Expected 'org_id' in user context for table 'dbo.orders'.` Unlike load-time metadata errors, an empty or non-string `tenant-context-key` fails at request time with `BIFROST_EXECUTION_ERROR`. See [Changing claim keys](/BifrostQL/guides/authentication/#changing-claim-keys).
+
+You can also load the tenant from SQL by naming a function such as `:root { user-context-function: public.sign_in_context }`, whose `tenant_id` column replaces the auth provider's value. See [Loading the user context from a SQL function](/BifrostQL/guides/authentication/#loading-the-user-context-from-a-sql-function-user-context-function).
+
+## Automatic claim filters
+
+Use `auto-filter` to scope a table's reads and writes to any claim in `UserContext` instead of only a tenant ID, or to enforce several column-to-claim mappings on the same table.
+
+This section starts from its own rows, separate from the five orders above. To try `auto-filter` on `shop`, start with:
+
+- A `region` column on `orders`, with six orders inserted (1, 3, and 4 in `west`; 2, 5, and 6 in `east`).
+- Signed-in callers carrying a `region` claim: `dana` has `west`, `sam` has `east`, and `ada` holds the `ADMIN` role.
+
+Configure the mapping and optional bypass role in `appsettings.json`:
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      ":root { user-audit-key: user_id; auto-filter-bypass-role: admin; }",
+      "dbo.orders { auto-filter: region:region; }"
+    ]
+  }
+}
+```
+
+Each entry has the form `column:claim`, and comma-separated entries (such as `organization_id:org_id,region_id:region`) are ANDed together. Queries, nested collections, and aggregates (`ordersAggregate`) all apply the same predicate, so `dana` sees orders 1, 3, and 4 while `sam` sees orders 2, 5, and 6. When `ada` carries the `ADMIN` role, she bypasses the filter because BifrostQL compares role names without case. Leave `auto-filter-bypass-role` blank to disable bypass.
+
+Malformed syntax (`Expected format 'column:claim'.`) or a column that doesn't exist fails model load.
+
+Missing or null claims fail closed with `ACCESS_DENIED`:
+
+- A missing key returns `"Auto-filter claim 'region' required but not found in user context for column 'region' on table 'dbo.orders'."`
+- A null value returns `"Auto-filter claim 'region' cannot be null for column 'region' on table 'dbo.orders'."`
+
+When a claim holds an array (for example `region:regions`), BifrostQL generates a SQL `IN` filter. An empty array in `UserContext` (such as one returned by `user-context-function`) renders as `1 = 0`, so reads return an empty list, updates and deletes match zero rows, and inserts are refused, all without needing a placeholder ID in the claim. Be careful with JWTs, though: a token with an empty array carries no claim at all, so it fails as missing (`Auto-filter claim 'regions' required but not found ...`). Arrays that contain a `null` element are refused too.
+
+Writes follow the same scope and bypass role:
+
+- `UPDATE` and `DELETE` append the read predicate to their `WHERE` clause, so when `sam` (`east`) updates a `west` order, the mutation matches zero rows.
+- `INSERT` must store an allowed value in every mapped column. If a column is `NOT NULL` with no database default, GraphQL marks that input field as required, so validation rejects an omitted value with `Missing required field 'region' of type 'String'.` before auto-fill runs. A scalar claim therefore auto-fills an omitted column only when the schema lets you omit it. When the claim is an array holding several allowed values, BifrostQL can't pick one for you: the client must send the single value it wants to store, and that value must be one of the values in the claim.
+- `UPDATE` can't move a row out of scope. If `sam` sets `region: "west"` on his own order, or inserts a `west` order, BifrostQL refuses with `ACCESS_DENIED` (`"The write is outside the caller's auto-filter scope."`). Customize that message per table with [`write-scope-message`](/BifrostQL/guides/authorization/#say-whose-rows-the-caller-may-write).
+
+### Alternatives (`|`)
+
+Separate alternatives with `|` when a row can be in scope through more than one route. Mappings inside one alternative are ANDed and alternatives are ORed, so `a:x,b:y | c:z` means `(a AND b) OR c`. BifrostQL wraps the `OR` in parentheses so it never binds looser than tenant, soft-delete, or policy filters beside it.
+
+For example, this rule lets a caller access orders they created or orders in their region:
+
+```json
+"dbo.orders { auto-filter: created_by:user_id | region:region }"
+```
+
+Leaving one side of `|` empty (such as `region:region | `) fails model load.
+
+Every claim named across all alternatives must be present and non-null, or the whole read or write fails with `ACCESS_DENIED`. To turn off one branch while keeping the other active, pass an empty array in `UserContext` for that claim so its branch renders as `1 = 0`.
+
+On writes, the row must stay inside at least one alternative:
+
+- `INSERT` must satisfy every mapping of at least one alternative. Under the rule above, `sam` (`east`) can insert a `west` order if he sets `created_by: "sam"`, while `created_by: "dana"` is refused. Scalar auto-fill runs only when there's no `|`, so send the scoping column explicitly when using alternatives.
+- `UPDATE` fails with `ACCESS_DENIED` if no alternative admits the new values (for instance, if `sam` sets both `created_by: "dana"` and `region: "west"`). If `sam` updates only `created_by: "dana"` on a `west` order he created, BifrostQL guards the untouched column in `WHERE` (`region = 'east'`), so the update matches zero rows instead of moving the row out of scope.
+- `DELETE` uses the read predicate.
+
+### Insert-only alternatives (`insert-only`)
+
+This case steps outside the `shop` database to a time-tracking schema with `public.project_fees` and `public.project_people`. A claim built at sign-in can't include a parent row created later in the same request. When a `save` transaction creates a new project and its fees together, a plain `project_id:report_project_ids` filter rejects the fees because the new project isn't in `report_project_ids` yet.
+
+Prefix an alternative with `insert-only` and pair it with [`policy-write-scope`](/BifrostQL/guides/authorization/#scope-writes-through-a-membership-table) so the membership table checks the parent inside the save's transaction:
+
+```text
+public.project_fees {
+  auto-filter: project_id:report_project_ids | insert-only created_by:person_id;
+  policy-write-scope: project_id in public.project_people(project_id: person_id = {person_id}, manages)
+}
+```
+
+Without `policy-write-scope`, an `insert-only` alternative would let a caller insert under any parent, so model load requires a write scope on the table. Callers exempt from `policy-write-scope` (`policy-write-scope-exempt` or model admin) can still insert under any parent. Model load also refuses rules where every alternative is `insert-only` (nothing would scope reads) and `insert-only` branches that name no mapping.
+
+Because `policy-write-scope` reads `public.project_people` inside the save's own transaction, a manager row written earlier in the same save counts (whether inserted by the save or by a trigger on the project).
+
+| Operation or condition | Behavior |
+|---|---|
+| `INSERT` | The row must pass both the `auto-filter` (by satisfying any one alternative, including `insert-only` ones) and the parent's `policy-write-scope`. If either check refuses the row, the whole `save` rolls back. |
+| Reads, `UPDATE`, `DELETE` | These ignore `insert-only` alternatives. Until the project enters the claim, the caller can't read, change, or delete the row through it, and an update can't use it to move a row into scope. |
+| Missing or null claims | Claims named in an `insert-only` alternative stay required on both reads and writes, failing with `ACCESS_DENIED` if missing or null. |
+
+<details>
+<summary>Edge case: when the write scope runs on omitted columns</summary>
+
+When a row is admitted only by an `insert-only` alternative, `policy-write-scope` normally runs before the `INSERT`, so existing and missing projects get the same refusal and omitted columns count as empty (a row trigger on the fee itself can't grant membership). The exception is an omitted column that the database or BifrostQL fills (a default, identity, computed, `populate`, or tenant column): BifrostQL checks that row after `INSERT` only, which can distinguish an existing project from a missing one.
+
+</details>
+
+## Audit columns
+
+The audit module fills timestamp columns with the server's current UTC time and fills actor columns with the sign-in value named by `user-audit-key`. Those columns also become optional in GraphQL inputs.
+
+To try audit columns on `shop`, start with this setup:
+
+- Four nullable or server-populated audit columns (`created_on`, `updated_on`, `created_by`, and `updated_by`) on `products` (or any table matching `dbo.*`).
+- Signed-in callers `sam`, `dana`, and `petra`, whose `user_id` comes from sign-in.
+
+Configure the rules in `appsettings.json`:
+
+```json
+{
+  "BifrostQL": {
+    "Metadata": [
+      ":root { user-audit-key: user_id; }",
+      "dbo.*.created_on { populate: created-on; }",
+      "dbo.*.updated_on { populate: updated-on; }",
+      "dbo.*.created_by { populate: created-by; }",
+      "dbo.*.updated_by { populate: updated-by; }"
+    ]
+  }
+}
+```
+
+`user-audit-key` must point to a single scalar value, such as a string username (`"dana"`) or an integer user ID. If the claim holds a sequence or a non-integer JSON number, mutations fail at runtime with `"The claim named by user-audit-key is not a single value. Name a claim the identity mapper writes, such as user_id."`
+
+For `created-on`, `created-by`, `updated-on`, and `updated-by`, BifrostQL overwrites client-supplied values when stamping and drops `created-*` fields on update. If `sam` inserts `{ name: "Stove fuel", price: 9, created_by: "boss" }`, BifrostQL writes `"sam"`. If `dana` later updates that row with `created_by: "boss", updated_by: "boss"`, `created_by` stays `"sam"` and `updated_by` becomes `"dana"`. With `deleted_at`, `deleted_by`, and the `soft-delete` rule from [Soft delete](#soft-delete) active, soft-deleting the row as `petra` updates `updated_on` to UTC time and sets both `updated_by` and `deleted_by` to `"petra"`.
+
+### Populate values
+
+| Values | When stamped | Value written |
+|---|---|---|
+| `created-on`, `created-by` | Insert | Server UTC time; `user-audit-key` actor |
+| `updated-on`, `updated-by` | Insert, update, soft delete | Server UTC time; `user-audit-key` actor |
+| `deleted-on`, `deleted-by` | Soft delete | Server UTC time; `user-audit-key` actor |
+| `host` | Never by the audit module | Filled by your own mutation transformer |
+
+`deleted-on` and `deleted-by` require `soft-delete` on the table, because `soft-delete` is what turns soft delete and read filtering on (`soft-delete-by` only names the actor column).
+
+Use `populate: host` for a column your own mutation transformer fills. It makes the column optional in GraphQL insert inputs even when `NOT NULL`, while leaving the audit module out of it; if nothing fills the column, the database rejects the insert.
+
+Unrecognized `populate` values fail model load with `[populate]: 'creator' is not a recognized populator (expected one of created-by, created-on, deleted-by, deleted-on, updated-by, updated-on, or host ...)`.
+
+## Visibility control
+
+Visibility rules hide internal tables and sensitive columns from GraphQL queries, mutations, and introspection. Add `visibility: hidden` (case-insensitive) to any table or column selector:
+
+```text
+"dbo.sys* { visibility: hidden; }"
+"dbo.*.__* { visibility: hidden; }"
+"dbo.customers.email { visibility: hidden; }"
+"dbo.*.password_hash { visibility: hidden; }"
+"dbo.*.internal_notes { visibility: hidden; }"
+```
+
+Hidden tables are omitted from the loaded schema and every client surface, so querying one returns `Cannot query field 'sys_jobs' on type 'database'.` Hidden columns stay in the model for joins and internal SQL, while selecting or filtering on `email` returns `Cannot query field 'email' on type 'customers'.` or `In field 'email': Unknown field.`
+
+Watch for typos on both sides of the colon:
+
+- A misspelled key fails model load. Writing `visiblity` logs `[visiblity]: unrecognized table metadata key. ... prefix it with 'x-' (e.g. 'x-visiblity').` The `x-` prefix is reserved for custom extension keys.
+- A misspelled value isn't rejected and leaves the table or column visible. Writing `visibility: hide` exposes the table or column just as if no rule were set.
+
+## Query observers
+
+Query observers are C# hooks you register in `Program.cs` for read-side logging, metrics, and auditing. Observers never modify queries; if an observer throws, BifrostQL logs the exception and returns the query result normally.
+
+Observers can subscribe to four lifecycle phases:
+
+1. `Parsed` fires after GraphQL parses the query into the internal query tree. Reads through non-GraphQL protocol adapters skip this phase and start at `Transformed`.
+2. `Transformed` fires once filter transformers have added their `WHERE` predicates.
+3. `BeforeExecute` fires right before the SQL runs, with `Sql` populated on `QueryObserverContext`.
+4. `AfterExecute` fires when SQL execution finishes, with `Sql`, `RowCount`, and `Duration` populated on `QueryObserverContext`.
+
+Implement `IQueryObserver` and register it with `AddQueryObserver<T>()` inside `AddBifrostQL`:
+
+```csharp
+using BifrostQL.Core.Modules;
+using Microsoft.Extensions.Logging;
+
+public sealed class SlowQueryObserver : IQueryObserver
+{
+    private readonly ILogger<SlowQueryObserver> _logger;
+
+    public SlowQueryObserver(ILogger<SlowQueryObserver> logger) => _logger = logger;
+
+    public QueryPhase[] Phases { get; } = [QueryPhase.AfterExecute];
+
+    public ValueTask OnQueryPhaseAsync(QueryPhase phase, QueryObserverContext context)
+    {
+        if (context.Duration is { } duration && duration > TimeSpan.FromSeconds(1))
+        {
+            _logger.LogWarning(
+                "Slow query on {Table} ({Rows} rows) in {Ms}ms",
+                context.Table.DbName,
+                context.RowCount,
+                duration.TotalMilliseconds);
+        }
+
+        return ValueTask.CompletedTask;
+    }
+}
+```
+
+```csharp
+builder.Services.AddBifrostQL(o => o
+    .BindStandardConfig(builder.Configuration)
+    .AddQueryObserver<SlowQueryObserver>());
+```
+
+## Priority bands
+
+Built-in transformers auto-register from metadata; you don't wire them up in code. When you write a custom filter or mutation transformer, choose its `Priority` based on when it should run and whether [Request Profiles](/BifrostQL/guides/profiles/) should be able to toggle it.
+
+Transformers run in ascending `Priority` order. On reads, lower-priority filters wrap innermost; on writes, earlier transformers see the original operation before a later one rewrites it (for example, audit at `50` sees `Delete` before soft delete at `100` rewrites it to `Update`).
+
+| Band | Range | Built-in features |
+|------|-------|-------------------|
+| Security (always active) | `0–99` | Tenant isolation (`0`, `1`), [authorization policies](/BifrostQL/guides/authorization/) (`0`, `1`), automatic claim filters (`1`), [state machines](/BifrostQL/guides/state-machines/) (`2`), [field encryption](/BifrostQL/concepts/field-encryption/) (`40`), audit columns (`50`), [optimistic concurrency](/BifrostQL/reference/metadata-keys/#concurrency) (`60`) |
+| Data and integrity (always active) | `100–199` | Soft delete (`100`), lookup enum values (`150`), cross-tenant foreign-key checks (`155`), extended server validation (`199`) |
+| Application (toggleable via [Request Profiles](/BifrostQL/guides/profiles/)) | `200+` | Your custom filters and mutation transformers |
+
+Priorities `0–99` (`BifrostProfile.SecurityBandFloor = 100`) are reserved for security. A custom transformer below `100` throws `InvalidOperationException` the first time the host composes transformers unless it implements `IAllowSecurityBandPriority`. Put custom transformers at `200+` if profiles should toggle them; priorities `100–199` stay always active alongside data-integrity rules. See [Extending BifrostQL](/BifrostQL/guides/extensibility/) for the built-in transformer class names and how to register your own.
+
+## Reference
+
+### Metadata keys
+
+| Key | Scope | Value | Default |
+|-----|-------|-------|---------|
+| [`soft-delete`](/BifrostQL/reference/metadata-keys/#soft-delete) | table | Nullable date/time column | none (hard delete) |
+| [`soft-delete-by`](/BifrostQL/reference/metadata-keys/#soft-delete) | table | Nullable column | none |
+| [`soft-delete-hard-role`](/BifrostQL/reference/metadata-keys/#soft-delete) | table | Role name | none ([`_hardDelete` off](#hard-delete-is-off-by-default)) |
+| [`tenant-filter`](/BifrostQL/reference/metadata-keys/#security) | table | Column name | none |
+| [`tenant-context-key`](/BifrostQL/reference/metadata-keys/#security) | `:root` | Non-empty `UserContext` key | [`tenant_id`](#configuring-the-user-context-key) |
+| [`auto-filter`](/BifrostQL/reference/metadata-keys/#security) | table | `column:claim` pairs, optional `\|` and `insert-only` | none |
+| [`auto-filter-bypass-role`](/BifrostQL/reference/metadata-keys/#security) | `:root` | Role name | none |
+| [`user-audit-key`](/BifrostQL/reference/metadata-keys/#audit) | `:root` | Scalar actor ID key (`user_id`, `id`) | none |
+| [`populate`](/BifrostQL/reference/metadata-keys/#auto-populate) | column | `created-on`, `created-by`, `updated-on`, `updated-by`, `deleted-on`, `deleted-by`, `host` (case-insensitive) | none |
+| [`visibility`](/BifrostQL/reference/metadata-keys/#ui) | table, column | `hidden` (case-insensitive) | visible |
+
+### Extension points
+
+See [Extending BifrostQL](/BifrostQL/guides/extensibility/) and [Mutation Hooks](/BifrostQL/guides/mutation-hooks/) to implement and register these C# interfaces.
+
+| Interface | Behavior |
+|-----------|----------|
+| `IFilterTransformer` | Filter transformers inject `WHERE` clauses and column guards (`IColumnReadGuard`, `IColumnFilterGuard`) on reads; throwing aborts the query. |
+| `IMutationTransformer` | `TransformAsync` rewrites mutations (such as `DELETE` to `UPDATE`), fields, or filters, or returns validation errors. |
+| `IBeforeCommitMutationHook` | Before-commit hooks run in-transaction before writes and roll back on returned errors or thrown exceptions. |
+| `IInTransactionMutationHook` | In-transaction hooks run after each write, see generated insert IDs, and roll back on throw. |
+| `IInTransactionSetMutationHook` | In-transaction set hooks run after writes with every changed row at once and roll back on throw. |
+| `IMutationObserver` | Mutation observers run post-commit side effects; BifrostQL swallows exceptions so writes still commit. |
+| `IQueryObserver` | Query observers run read-phase side effects; BifrostQL logs exceptions and returns the query normally. |
+| `IServerValidationProvider` | Server validators run async per-mutation checks and abort on any error ([async server validation](/BifrostQL/guides/extensibility/#async-server-validation)). |
+| `IComputedColumnProvider` | Computed-column providers supply virtual fields calculated after reads ([Computed Columns & Validation](/BifrostQL/concepts/computed-columns-and-validation/)). |
+
+## Related
+
+- [Authentication](/BifrostQL/guides/authentication/): identity contract, claim mapping, and changing user-context keys.
+- [Authorization Policies](/BifrostQL/guides/authorization/): table actions, row scopes, and column read/write rules.
+- [Field Encryption & Masking](/BifrostQL/concepts/field-encryption/): `encrypt`, `key-ref`, `mask`, and blind indexes.
+- [State Machines](/BifrostQL/guides/state-machines/): lifecycle transition guards on the mutation pipeline.
+- [Deferred Effects](/BifrostQL/guides/deferred-effects/): `concurrency-token` and reversible `undo` for soft-deleted rows.
+- [Mutation Hooks](/BifrostQL/guides/mutation-hooks/): in-transaction hooks and post-commit mutation observers.
+- [Extending BifrostQL (Hooks & Providers)](/BifrostQL/guides/extensibility/): custom transformers, built-in class names, and async validators.
+- [Request Profiles](/BifrostQL/guides/profiles/): toggling application-band modules (priority `200+`) per profile.
+- [Metadata Key Reference](/BifrostQL/reference/metadata-keys/): full allow-list of model, table, and column metadata keys.

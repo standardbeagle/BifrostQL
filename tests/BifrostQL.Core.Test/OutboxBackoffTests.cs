@@ -54,16 +54,46 @@ public sealed class OutboxBackoffTests
     // there capped drain at one batch per interval while the backlog grew.
     [Fact]
     public void FullBatchDelivered_RunsTheNextPassAtOnce()
-        => OutboxDispatcher.NextDelay(new DrainOutcome(Delivered: 100, FailedAttempts: null), batchSize: 100, () => 0.5)
+        => OutboxDispatcher.NextDelay(new DrainOutcome(Delivered: 100, NextRetry: null), batchSize: 100)
             .Should().Be(TimeSpan.Zero);
 
     [Fact]
     public void ShortBatchDelivered_WaitsThePollInterval()
-        => OutboxDispatcher.NextDelay(new DrainOutcome(Delivered: 99, FailedAttempts: null), batchSize: 100, () => 0.5)
+        => OutboxDispatcher.NextDelay(new DrainOutcome(Delivered: 99, NextRetry: null), batchSize: 100)
             .Should().Be(TimeSpan.FromSeconds(5));
 
     [Fact]
-    public void FailedDelivery_BacksOff_EvenAfterAFullBatch()
-        => OutboxDispatcher.NextDelay(new DrainOutcome(Delivered: 100, FailedAttempts: 2), batchSize: 100, () => 1.0)
-            .Should().Be(TimeSpan.FromSeconds(2));
+    public void FailedDelivery_BacksOffItsRow_NotTheQueueBehindAFullBatch()
+    {
+        new OutboxRetrySchedule(OutboxDeliverySettings.Default, () => 1.0, TimeProvider.System)
+            .WaitAfter(attempts: 2, retryAfter: null).Should().Be(TimeSpan.FromSeconds(2));
+        OutboxDispatcher.NextDelay(new DrainOutcome(Delivered: 100, NextRetry: TimeSpan.FromSeconds(2)), batchSize: 100)
+            .Should().Be(TimeSpan.Zero);
+    }
+
+    [Theory]
+    [InlineData(2000, 2000)]   // due before the next poll: come back for it
+    [InlineData(1, 500)]       // due at once: many such rows share passes half a base back-off apart
+    [InlineData(300_000, 5000)] // due later: poll for the other rows as an idle loop does, never faster
+    public void ARetry_BringsTheNextPassForward_OnlyWhenItIsDueBeforeThePoll(int retryMs, int expectedMs)
+        => OutboxDispatcher.NextDelay(new DrainOutcome(Delivered: 0, NextRetry: TimeSpan.FromMilliseconds(retryMs)), batchSize: 100)
+            .Should().Be(TimeSpan.FromMilliseconds(expectedMs));
+
+    [Fact]
+    public void ARow_WaitsOutItsBackoff_UnlessItWasRequeuedSince()
+    {
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        var retries = new OutboxRetrySchedule(OutboxDeliverySettings.Default, () => 0.0, clock);
+        retries.Hold("7", attempts: 3, TimeSpan.FromMinutes(4));
+        clock.Advance(TimeSpan.FromMinutes(1));
+        retries.Prune();
+
+        retries.Remaining("7", attempts: 3).Should().Be(TimeSpan.FromMinutes(3));
+        retries.Remaining("7", attempts: 4).Should().Be(TimeSpan.FromMinutes(3), "another host's try does not free it here");
+        retries.Remaining("7", attempts: 0).Should().BeNull("a re-queue set its attempts back");
+        retries.Remaining("8", attempts: 3).Should().BeNull("only the failed row waits");
+
+        clock.Advance(TimeSpan.FromMinutes(3));
+        retries.Remaining("7", attempts: 3).Should().BeNull("its back-off ended");
+    }
 }

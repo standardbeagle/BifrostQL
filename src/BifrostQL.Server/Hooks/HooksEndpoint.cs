@@ -36,7 +36,7 @@ namespace BifrostQL.Server.Hooks
             var logger = services.GetService<ILoggerFactory>()?.CreateLogger("BifrostQL.Server.Hooks")
                 ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
             var time = services.GetService<TimeProvider>() ?? TimeProvider.System;
-            var database = new HookDatabase(settings, endpoints, logger);
+            var database = new HookDatabase(settings, endpoints, logger, time);
             var hub = new HookAwaitHub(settings.AwaitChannel, settings.MaxWaiters, settings.MaxWaitersPerCaller, time, logger);
 
             foreach (var route in settings.Routes)
@@ -57,7 +57,7 @@ namespace BifrostQL.Server.Hooks
             if (lifetime is not null)
             {
                 // Checked once the host is up, so a missing table or function is named in the log at
-                // startup rather than at the first call. A database that is down is retried on that call.
+                // startup rather than at the first call. Whatever fails here, a later call checks again.
                 lifetime.ApplicationStarted.Register(() => _ = Task.Run(async () =>
                 {
                     try
@@ -66,7 +66,7 @@ namespace BifrostQL.Server.Hooks
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
-                        logger.LogWarning(ex, "Inbound hooks: the startup check could not run; the first call retries it.");
+                        logger.LogWarning(ex, "Inbound hooks: the startup check could not run; a later call retries it.");
                     }
                 }));
                 lifetime.ApplicationStopping.Register(() => _ = hub.DisposeAsync().AsTask());

@@ -77,6 +77,8 @@
 		<!-- The bulk-path benchmark runner drives BatchMutationPipeline directly so the
 		     numbers isolate pipeline cost from GraphQL parsing. -->
 		<InternalsVisibleTo Include="BifrostQL.Benchmarks" />
+		<!-- The driver of tests/statewalk/models/outbox-backoff.kdl runs the dispatcher on a fake clock. -->
+		<InternalsVisibleTo Include="OutboxBackoff.Driver" />
 		<!-- The desktop bridge words a payload of the wrong shape with JsonShapeRefusal. -->
 		<InternalsVisibleTo Include="bifrostui" />
 	</ItemGroup>

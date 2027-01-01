@@ -201,7 +201,7 @@ namespace BifrostQL.Server.Hooks
 
         private async Task HandleInboxAsync(HttpContext context, HookRoute route, byte[] body)
         {
-            var (factory, report) = await _database.ResolveAsync(context.RequestAborted).ConfigureAwait(false);
+            var (factory, report) = await _database.ResolveAsync(route, context.RequestAborted).ConfigureAwait(false);
             if (report.InboxProblem is not null)
                 throw new HookUnavailableException("The inbox table cannot be used: " + report.InboxProblem);
 
@@ -221,9 +221,10 @@ namespace BifrostQL.Server.Hooks
                 {
                     using var json = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 64 });
                     // JSON .NET reads but jsonb refuses (a \u0000 or a lone surrogate escape) is stored
-                    // as a JSON string, so a provider's retries do not fail for ever.
+                    // as a JSON string, so a provider's retries do not fail for ever. Its delivery id
+                    // is read all the same, or each of those retries would be a new row.
                     isJson = FitsJsonb(json.RootElement);
-                    if (isJson && route.DeliveryIdPath is { } path)
+                    if (route.DeliveryIdPath is { } path)
                         deliveryId = ReadPath(json.RootElement, path);
                 }
                 catch (JsonException)
@@ -245,7 +246,7 @@ namespace BifrostQL.Server.Hooks
         private async Task HandleFunctionAsync(
             HttpContext context, HookRoute route, string? key, byte[] body, string? callerJson, string callerKey)
         {
-            var (factory, report) = await _database.ResolveAsync(context.RequestAborted).ConfigureAwait(false);
+            var (factory, report) = await _database.ResolveAsync(route, context.RequestAborted).ConfigureAwait(false);
             var (problem, functionSql, resumeSql) = report.Functions[route.Name];
             if (problem is not null)
                 throw new HookUnavailableException("The route's function cannot run: " + problem);
@@ -289,8 +290,11 @@ namespace BifrostQL.Server.Hooks
                 }
 
                 if (resumeSql is null)
+                {
+                    report.ResumeMissed[route.Name] = true;
                     throw new InvalidOperationException(
                         $"The function asked to await, but its resume function {route.ResumeFunction} does not exist.");
+                }
                 // Registered before the commit: a NOTIFY the function's own transaction sends is
                 // delivered at that commit, and must find the waiter already there. A refusal rolls
                 // the function's work back.
@@ -373,7 +377,7 @@ namespace BifrostQL.Server.Hooks
             {
                 case JsonValueKind.Object:
                     foreach (var property in element.EnumerateObject())
-                        if (!FitsText(property.Name) || !FitsJsonb(property.Value))
+                        if (ReadName(property) is not { } name || !FitsText(name) || !FitsJsonb(property.Value))
                             return false;
                     return true;
                 case JsonValueKind.Array:
@@ -382,38 +386,58 @@ namespace BifrostQL.Server.Hooks
                             return false;
                     return true;
                 case JsonValueKind.String:
-                    try
-                    {
-                        return FitsText(element.GetString()!);
-                    }
-                    catch (InvalidOperationException)
-                    {
-                        return false;
-                    }
+                    return ReadText(element) is not null;
                 default:
                     return true;
             }
+        }
 
-            static bool FitsText(string text)
+        // A JSON string PostgreSQL's text can hold, or null: one with a NUL or a lone surrogate.
+        private static string? ReadText(JsonElement element)
+        {
+            try
             {
-                for (var i = 0; i < text.Length; i++)
-                {
-                    var c = text[i];
-                    if (c == '\0')
-                        return false;
-                    if (char.IsHighSurrogate(c))
-                    {
-                        if (i + 1 >= text.Length || !char.IsLowSurrogate(text[i + 1]))
-                            return false;
-                        i++;
-                    }
-                    else if (char.IsLowSurrogate(c))
-                    {
-                        return false;
-                    }
-                }
-                return true;
+                var text = element.GetString()!;
+                return FitsText(text) ? text : null;
             }
+            catch (InvalidOperationException)
+            {
+                return null; // an escaped lone surrogate, which .NET does not unescape
+            }
+        }
+
+        // A member's name, or null when it holds an escaped lone surrogate.
+        private static string? ReadName(JsonProperty property)
+        {
+            try
+            {
+                return property.Name;
+            }
+            catch (InvalidOperationException)
+            {
+                return null;
+            }
+        }
+
+        private static bool FitsText(string text)
+        {
+            for (var i = 0; i < text.Length; i++)
+            {
+                var c = text[i];
+                if (c == '\0')
+                    return false;
+                if (char.IsHighSurrogate(c))
+                {
+                    if (i + 1 >= text.Length || !char.IsLowSurrogate(text[i + 1]))
+                        return false;
+                    i++;
+                }
+                else if (char.IsLowSurrogate(c))
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         private void Refuse(HttpContext context, HookRoute route, int status, string reason)
@@ -587,17 +611,27 @@ namespace BifrostQL.Server.Hooks
             }
         }
 
-        // A dotted member path ("data.object.id"); a string or number leaf is the id.
+        // A dotted member path ("data.object.id"); a string or number leaf is the id, unless it is
+        // text the delivery_id column cannot hold.
         private static string? ReadPath(JsonElement element, string path)
         {
             foreach (var member in path.Split('.'))
             {
-                if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(member, out element))
+                if (element.ValueKind != JsonValueKind.Object)
                     return null;
+                // Not TryGetProperty: it throws on a neighbour's name it cannot read. The last of
+                // two members with one name wins, as in jsonb.
+                JsonElement? found = null;
+                foreach (var property in element.EnumerateObject())
+                    if (ReadName(property) == member)
+                        found = property.Value;
+                if (found is not { } value)
+                    return null;
+                element = value;
             }
             return element.ValueKind switch
             {
-                JsonValueKind.String => element.GetString(),
+                JsonValueKind.String => ReadText(element),
                 JsonValueKind.Number => element.GetRawText(),
                 _ => null,
             };

@@ -27,11 +27,11 @@ public sealed class DeferredUndoEncryptedColumnTests : IAsyncLifetime
     {
         $"public.people {{ {Deferrable} }}",
         // The envelope is longer than the plaintext rule allows, so the rule must not see it.
-        "public.people.ssn { encrypt: aes-256-gcm; key-ref: config:pii; blind-index: ssn_bidx; maxlength: 20 }",
+        "public.people.ssn { encrypt: aes-256-gcm; key-ref: config:pii; unmask-role: compliance; blind-index: ssn_bidx; maxlength: 20 }",
         $"public.memos {{ {Deferrable} }}",
-        "public.memos.ssn { encrypt: aes-256-gcm; key-ref: config:pii; maxlength: 20 }",
+        "public.memos.ssn { encrypt: aes-256-gcm; key-ref: config:pii; unmask-role: compliance; maxlength: 20 }",
         $"public.members {{ {Deferrable}; soft-delete: deleted_at }}",
-        "public.members.ssn { encrypt: aes-256-gcm; key-ref: config:pii; blind-index: ssn_bidx }",
+        "public.members.ssn { encrypt: aes-256-gcm; key-ref: config:pii; unmask-role: compliance; blind-index: ssn_bidx }",
         ":root { history-table: public.undo_history }",
     };
 
@@ -151,9 +151,10 @@ public sealed class DeferredUndoEncryptedColumnTests : IAsyncLifetime
         return rows;
     }
 
+    /// <summary>The plaintext, as a caller who may see it reads it.</summary>
     private async Task<string?[]> ReadSsnAsync(string table, string filter)
     {
-        var reply = await _host!.PostAsync($"{{ {table}(filter: {{ {filter} }}) {{ data {{ ssn }} }} }}");
+        var reply = await _host!.PostAsync($"{{ {table}(filter: {{ {filter} }}) {{ data {{ ssn }} }} }}", "auditor", "compliance");
         PostgresGraphQlHost.AssertNoErrors(reply);
         return reply.RootElement.GetProperty("data").GetProperty(table).GetProperty("data").EnumerateArray()
             .Select(row => row.GetProperty("ssn").GetString()).ToArray();

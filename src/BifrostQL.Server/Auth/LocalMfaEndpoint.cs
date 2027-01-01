@@ -209,13 +209,15 @@ namespace BifrostQL.Server.Auth
             await context.Response.WriteAsJsonAsync(new { error = "mfa_challenge_invalid" }, context.RequestAborted).ConfigureAwait(false);
         }
 
-        /// <summary>The signed-in local user the request carries, re-read from the user row; null after writing 401.</summary>
-        private static async Task<(LocalAccount Account, bool Pending)?> SignedInAsync(HttpContext context)
+        /// <summary>The signed-in local user the request carries, re-read from the user row; null after writing 401, or 403 for an ambiguous identity.</summary>
+        internal static async Task<(LocalAccount Account, bool Pending)?> SignedInAsync(HttpContext context)
         {
             var user = context.User;
-            var userId = user.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (!LocalAuthEndpoint.TryReadSingle(context, ClaimTypes.NameIdentifier, out var userId)
+                || !LocalAuthEndpoint.TryReadSingle(context, LocalAuthClaims.Provider, out var provider))
+                return null;
             if (user.Identity?.IsAuthenticated != true || userId is null
-                || user.FindFirst(LocalAuthClaims.Provider)?.Value != LocalUserStore.ProviderName)
+                || provider != LocalUserStore.ProviderName)
             {
                 context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                 return null;

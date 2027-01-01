@@ -147,7 +147,13 @@ namespace BifrostQL.Server.Resp
             await _sessions.RunAsync(
                 ct,
                 deadline => RunConnectionAsync(stream, deadline, ct, confidentialTransport, source, closeRequested),
-                () => RespWriter.WriteAsync(stream, RespValue.Err(RespProtocol.TooManyConnectionsError), ct));
+                async () =>
+                {
+                    // A peer that never reads must not park the refusal on a full window.
+                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    deadline.CancelAfter(_options.WriteTimeout);
+                    await RespWriter.WriteAsync(stream, RespValue.Err(RespProtocol.TooManyConnectionsError), deadline.Token);
+                });
         }
 
         private async Task RunConnectionAsync(

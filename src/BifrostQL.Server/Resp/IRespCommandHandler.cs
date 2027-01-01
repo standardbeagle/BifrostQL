@@ -44,6 +44,9 @@ namespace BifrostQL.Server.Resp
         /// <summary>The optional client-supplied connection name (HELLO SETNAME / CLIENT SETNAME).</summary>
         public string? Name { get; set; }
 
+        /// <summary>The SCAN positions this connection has been handed cursors for.</summary>
+        public RespScanCursors ScanCursors { get; } = new();
+
         /// <summary>Marks the session authenticated under the given projected identity. Never anonymous.</summary>
         public void Authenticate(IDictionary<string, object?> userContext)
         {
@@ -58,6 +61,7 @@ namespace BifrostQL.Server.Resp
             UserContext = new Dictionary<string, object?>();
             Protocol = RespProtocol.Resp2;
             Name = null;
+            ScanCursors.Clear();
         }
     }
 

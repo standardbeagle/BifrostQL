@@ -1,6 +1,7 @@
 using BifrostQL.Core.Auth;
 using BifrostQL.Core.Model;
 using BifrostQL.Core.Modules;
+using BifrostQL.Core.Modules.Approval;
 using BifrostQL.Core.QueryModel;
 using BifrostQL.Core.QueryModel.TestFixtures;
 using BifrostQL.Core.Resolvers;
@@ -348,6 +349,43 @@ public sealed class LinkReadTests
             new Dictionary<string, object?> { ["id"] = 1, ["number"] = "INV-9" }, context);
 
         result.Errors.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// An approved change carries the columns the server stamped when it was queued; a closed one
+    /// among them was not sent by the caller. Any other write naming it is still refused.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnApprovedWrite_ToALinkObject_MayCarryAStampedColumn_OnAnEmptyChain(bool approved)
+    {
+        var model = Model(t => t.WithMetadata(MetadataKeys.Security.LinkRead, "token")
+            .WithMetadata(MetadataKeys.Approval.Marker, MetadataKeys.Approval.Enabled)
+            .WithMetadata(MetadataKeys.Approval.ApproverRole, "manager")
+            .WithMetadata(MetadataKeys.Policy.Actions, "read,update[staff]")
+            .WithMetadata(MetadataKeys.Policy.WriteDeny, "total"));
+        var context = new MutationTransformContext
+        {
+            Model = model,
+            UserContext = new Dictionary<string, object?>
+            {
+                ["user_id"] = "u1", ["roles"] = new[] { "staff" },
+                ["bifrost.approval.stamped-columns"] = new object?[] { "total" },
+            },
+        };
+        if (approved)
+            foreach (var (key, value) in new ApprovedReplay(1, "priya").ToMutationState())
+                context.MutationState[key] = value;
+
+        var result = await new MutationTransformersWrap { Transformers = Array.Empty<IMutationTransformer>() }.TransformAsync(
+            model.GetTableFromDbName("invoice_link"), MutationType.Update,
+            new Dictionary<string, object?> { ["id"] = 1, ["number"] = "INV-9", ["total"] = 5 }, context);
+
+        if (approved)
+            result.Errors.Should().BeEmpty();
+        else
+            result.ErrorCode.Should().Be(BifrostExecutionError.AccessDeniedCode);
     }
 
     [Fact]
